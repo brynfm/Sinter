@@ -297,13 +297,19 @@ def test_failure_exit_1_with_log_tail(project):
 
 
 def test_timeout_records_fail_reason_timeout(project, tmp_path):
-    marker = tmp_path / 'grandchild-survived'
+    # No clock bound tight enough to fail on a loaded machine: flaked 5.47 s vs 4.5 s, 2026-10-30.
+    heartbeat, beats = tmp_path / 'heartbeat.py', tmp_path / 'beats'
+    heartbeat.write_text("import sys, time\n"
+                         "for _ in range(300):\n"
+                         "    with open(sys.argv[1], 'a') as beats:\n"
+                         "        beats.write('x')\n"
+                         "    time.sleep(0.1)\n", encoding='utf-8')
     body = ("import subprocess\n"
-            "subprocess.Popen([sys.executable, '-c', \"import sys, time; time.sleep(3); open(sys.argv[1], 'w')\","
-            f" {str(marker)!r}], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
-            "time.sleep(5)")
+            f"subprocess.Popen([sys.executable, {str(heartbeat)!r}, {str(beats)!r}],"
+            " creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
+            "time.sleep(60)")
     project.repo.write('a/t.py', script('a', body=body))
-    project.data['targets'][0]['timeout_seconds'] = 2
+    project.data['targets'][0]['timeout_seconds'] = 3
     project.set_map()
     started = time.monotonic()
     result = project.run('--since', 'HEAD')
@@ -311,12 +317,15 @@ def test_timeout_records_fail_reason_timeout(project, tmp_path):
     assert result.code == 1, result.out
     failed = line_of('FAIL', 'a', result.out)
     # The cause is named: a timeout on a loaded machine must not read as a test failure (final review I2).
-    assert failed and 'timed out after 2 s: raise timeout_seconds if the machine was busy' in failed, result.out
-    assert elapsed < 4.5
+    assert failed and 'timed out after 3 s: raise timeout_seconds if the machine was busy' in failed, result.out
+    assert elapsed < 30  # the run did not wait for the child's 60 s
     line = project.lines()[-1]
     assert line['reason'] == 'timeout' and line['passed'] is False and line['exit'] is None
-    time.sleep(max(0.0, started + 4.5 - time.monotonic()))
-    assert not marker.exists()  # the grandchild died with the tree
+    assert beats.exists(), 'the grandchild never started: this run proves nothing'
+    time.sleep(0.3)
+    size = beats.stat().st_size
+    time.sleep(1)
+    assert beats.stat().st_size == size  # the grandchild died with the tree
 
 
 def test_paused_exit_75_records_nothing(project):

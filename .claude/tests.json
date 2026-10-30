@@ -13,7 +13,7 @@
     },
     {
       "name": "root",
-      "budget_seconds": 30,
+      "budget_seconds": 36,
       "paths": ["tests/**", "cide.py", "cidelib/**", "rules/**", "machines/**", "settings/**", "hooks/**",
                 "agents/**", "third-party/**", "README.md", ".gitignore", ".claude/skills/**"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
