@@ -23,6 +23,14 @@
       "junit": true
     },
     {
+      "name": "benchmark",
+      "budget_seconds": 10,
+      "paths": ["benchmark/**"],
+      "command": ["{python}", "-m", "pytest", "benchmark/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
       "name": "backup",
       "budget_seconds": 10,
       "paths": ["skills/backup/**"],

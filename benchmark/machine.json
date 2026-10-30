@@ -1,0 +1,30 @@
+{
+  "system": "linux",
+  "remote": true,
+  "root": "/app",
+  "python": "python3",
+  "skills": [
+    "sessions", "knowledge", "backup", "testing", "new-project", "stacks", "project-analysis", "project-design",
+    "production-change", "project-report", "project-tracker", "redesign-page", "toolbox"
+  ],
+  "third_party": ["mattpocock", "superpowers", "frontend-design", "cloudflare", "humanizer"],
+  "vscode_extensions": [],
+  "rules": [
+    "compacting", "agents", "python", "compact-instructions", "writing", "values", "budget", "attribution",
+    "languages", "heavy-work", "testing", "working-with-the-user", "sandbox"
+  ],
+  "settings": {
+    "enabledPlugins": {
+      "guard@cide-mods": true,
+      "screen-share@cide-mods": false,
+      "coordinator@cide-mods": false,
+      "playwright@claude-plugins-official": false,
+      "superpowers@claude-plugins-official": false,
+      "frontend-design@claude-plugins-official": false,
+      "code-simplifier@claude-plugins-official": false,
+      "claude-code-setup@claude-plugins-official": false,
+      "claude-security@claude-plugins-official": false
+    },
+    "permissions": {"additionalDirectories": ["{claude}"]}
+  }
+}
