@@ -104,6 +104,7 @@
     "claude-code-setup@claude-plugins-official": false
   },
   "autoCompactWindow": 400000,
+  "outputStyle": "Concise",
   "cide:retire": {
     "hooks": [
       "powershell -NoProfile -ExecutionPolicy Bypass -File {home}/.claude/hooks/compact-handoff.ps1"
