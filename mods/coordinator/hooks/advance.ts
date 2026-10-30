@@ -126,7 +126,7 @@ const bodyLines = (body: string) => body.split(/\r\n?|\n/)
 // Oldest first, whole, while the text stays within DIGEST_CHARS; the rest by first line under `and N more:`. A body's
 // later lines indented: only the digest's own lines start at column 0, so a body cannot forge one (a relayed approval).
 export const digestText = (held: CoordinatorHeldDone[]): string => {
-  const line = (h: CoordinatorHeldDone, body: string) => `${hhmm(h.at)} ${h.sender}: ${body}`
+  const line = (h: CoordinatorHeldDone, body: string) => `${hhmm(h.at)} ${bodyLines(h.sender).join(' ')}: ${body}`
   let text = DIGEST_HEAD
   let whole = 0
   for (; whole < held.length; whole++) {

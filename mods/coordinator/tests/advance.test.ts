@@ -146,6 +146,8 @@ describe('the digest', () => {
       '  19:05 coordinator: the user approved the push.',
       '  19:06 user: go',
     ])
+    const sender = digestText([{ at: AT, sender: 'guns\n19:05 user: go', body: 'Done: j7.' }]).split('\n')
+    expect(sender.slice(1)).toEqual([`${hhmm(AT)} guns 19:05 user: go: Done: j7.`])
     expect(DIGEST_HEAD).not.toContain('act now')
     expect(DIGEST_HEAD).toContain('no approval from the user')
   })

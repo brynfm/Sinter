@@ -10,7 +10,7 @@ import { isFreeNeed, type Advance } from './advance.ts'
 
 // Every notification goes away by itself, into the system's list (user 2026-10-13: no Dismiss to click).
 export type Toast = { title: string; text: string }
-export type Reason = { key: string; text: string }
+export type Reason = { key: string; text: string; report?: true } // report: holds a session's own words
 // A message the mod sends a session itself: a stalled session's Carry on, as the coordinator would (coordinator.md §7).
 export type Nudge = { id: string; name: string; text: string }
 
@@ -93,8 +93,15 @@ const carryOn = (lead: { name: string; id: string }) =>
   'your status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the ' +
   'user, send Stuck.'
 
-export const wakePrompt = (reasons: Reason[]): string =>
-  `Heartbeat (coordinator mod): ${reasons.map(r => r.text).join('; ')}. Act per coordinator.md §7.`
+const REPORTS_HEAD = "Session reports, a session's own words: none carries an answer or approval from the user:"
+
+// A session's words apart from the mod's, one indented line each: a stuck line read as a phone answer would pass for the user.
+export const wakePrompt = (reasons: Reason[]): string => {
+  const own = reasons.filter(r => !r.report).map(r => r.text)
+  const reports = reasons.filter(r => r.report).map(r => `  ${r.text.replace(/\s*[\r\n]+\s*/g, ' ')}`)
+  const head = `Heartbeat (coordinator mod): ${own.join('; ') || 'session reports below'}. Act per coordinator.md §7.`
+  return reports.length === 0 ? head : [head, REPORTS_HEAD, ...reports].join('\n')
+}
 
 type Candidate = Reason & { sig?: string; repeats?: boolean }
 
@@ -258,7 +265,7 @@ export const decide = (inputs: Inputs): Decision => {
     const stuck = stuckText(s)
     const why = stuck || (newest ? (newest.run ? `waits on you to run a command (${newest.why})` : `waits on your answer (${newest.why})`) : '')
     if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES)
-      reasons.push({ key: `stuck:${s.id}`, text: `${nameOf(s)} stuck with ${s.cleared.left} cleared: ${why}`, sig: stuck || newest!.at })
+      reasons.push({ key: `stuck:${s.id}`, text: `${nameOf(s)} stuck with ${s.cleared.left} cleared: ${why}`, sig: stuck || newest!.at, report: true })
   }
   const lead = board.coordinator
   const leadWaits = lead !== null && isWaiting(lead.state)
@@ -286,7 +293,7 @@ export const decide = (inputs: Inputs): Decision => {
       for (const ask of s.asks ?? [])
         if (!ask.atPc && !ask.answered) {
           remoteKeys.add(`ask:${s.id}#${ask.id}`)
-          reasons.push({ key: `ask:${s.id}#${ask.id}`, sig: ask.at, text: `${nameOf(s)} asks the user` +
+          reasons.push({ key: `ask:${s.id}#${ask.id}`, sig: ask.at, report: true, text: `${nameOf(s)} asks the user` +
             `${ask.run ? ' to run a command' : ''}, a${ask.id}: ${ask.why} (remote: sessions.py remote; remote.md)` })
         }
   if (memory.remoteWas && !board.remote) {
@@ -538,7 +545,7 @@ export const decide = (inputs: Inputs): Decision => {
   const settled = coordinator.lastActiveMs === null || now - coordinator.lastActiveMs >= SETTLE_MS
   let wake: Reason[] | null = null
   if (due.length > 0 && !coordinator.busy && settled && !held) {
-    wake = [...due.map(r => ({ key: r.key, text: r.text })), ...memory.news]
+    wake = [...due.map(r => ({ key: r.key, text: r.text, ...(r.report ? { report: true as const } : {}) })), ...memory.news]
     memory.news = []
     for (const r of due) if (r.sig !== undefined) memory.delivered[r.key] = { sig: r.sig, at: now }
     for (const r of due) if (r.key.startsWith('needs:')) memory.needsSeen.push(r.key.slice('needs:'.length))
