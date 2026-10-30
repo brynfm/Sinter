@@ -418,6 +418,23 @@ def test_no_record(project):
     assert not project.folder.exists()  # logs and JUnit went to a temporary folder
 
 
+def test_a_run_records_machine_cpu_and_its_spike_names_it(project, tmp_path):
+    stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
+    stub.parent.mkdir(parents=True)
+    stub.write_text("import json\nprint(json.dumps({'cpu': 92.4}))\n")
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    line = json.loads((project.folder / 'runs.jsonl').read_text().splitlines()[-1])
+    assert line['cpu_percent'] == 92.4
+    assert testing._spike_text({'target': 'a', 'flag': 'over budget', 'time': '2026-10-28', 'seconds': 40.5,
+                                'limit_seconds': 10, 'cpu_percent': line['cpu_percent']}).endswith(
+        '(40.5 s > 10 s, CPU 92%)')
+    stub.write_text("print('not json')\n")  # a failed reading never fails the run
+    project.repo.write('a/x.py', 'changed again\n')
+    assert project.run('--since', 'HEAD').code == 0
+    assert json.loads((project.folder / 'runs.jsonl').read_text().splitlines()[-1])['cpu_percent'] is None
+
+
 def test_busy_pauses_full(project, tmp_path):
     stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
     stub.parent.mkdir(parents=True)

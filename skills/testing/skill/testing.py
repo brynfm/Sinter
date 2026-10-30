@@ -1090,7 +1090,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             seconds = _number(record['seconds']) or 0.0
             if seconds > budget and unseen(moment):
                 spikes.append({'target': name, 'flag': 'over budget', 'time': stamp(moment), 'seconds': seconds,
-                               'limit_seconds': budget})
+                               'limit_seconds': budget, 'cpu_percent': _number(record.get('cpu_percent'))})
                 raised.append(moment)
         if own and (_number(own[-1][1]['seconds']) or 0.0) > budget:
             over.append(name)
@@ -1129,7 +1129,8 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
                 slower.append(name)
             if unseen(moment):
                 spikes.append({'target': name, 'flag': 'slower', 'time': stamp(moment), 'seconds': found[0],
-                               'limit_seconds': round(SLOWER_RATIO * found[1], 3), 'median_seconds': found[1]})
+                               'limit_seconds': round(SLOWER_RATIO * found[1], 3), 'median_seconds': found[1],
+                               'cpu_percent': _number(passed[index][1].get('cpu_percent'))})
                 raised.append(moment)
     spikes.sort(key=lambda spike: spike['time'], reverse=True)  # stable: newest first
     forced = [(moment, [p for p in record['forced_full_by'] if isinstance(p, str)]) for moment, record in full_runs
@@ -1200,6 +1201,7 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
 TAIL_LINES = 20        # a FAIL prints its log's last lines
 SHOWN_SLOWEST = 5      # the output names the slowest five; the record keeps `slowest` (default 10)
 BUSY_TIMEOUT_SECONDS = 60
+CPU_PROBE_TIMEOUT_SECONDS = 10
 PAUSED_EXIT = 75
 TIMEOUT_BUDGETS = 5                 # default target timeout: 5 x budget_seconds, at least the floor
 TIMEOUT_FLOOR_SECONDS = 300
@@ -1219,6 +1221,7 @@ class Outcome:
     slowest: list[list[Any]] = field(default_factory=list)  # every JUnit testcase [[name, seconds]], slowest first
     log: Path | None = None
     timeout: float | None = None  # the limit it was killed at (output only)
+    cpu_percent: float | None = None  # machine CPU as it started: a slow run under load explains itself
 
 
 def junit_times(path: Path) -> tuple[float | None, list[list[Any]]]:
@@ -1316,6 +1319,34 @@ def _busy_reason(env: Mapping[str, str]) -> str | None:
         output.seek(0)
         lines = output.read().decode('utf-8', 'replace').strip().splitlines()
     return lines[0] if lines else 'sessions.py busy'
+
+
+def _start_cpu_probe(env: Mapping[str, str]) -> subprocess.Popen | None:
+    """`sessions.py busy --json` alongside the run: asked in the background, so the tests never wait for its sample.
+    None without that skill: the run records no load."""
+    script = config_root(env) / 'skills' / 'sessions' / 'sessions.py'
+    if not script.is_file():
+        return None
+    try:
+        return subprocess.Popen([sys.executable, str(script), 'busy', '--json'], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **tree_popen_kwargs())
+    except OSError:
+        return None
+
+
+def _read_cpu_probe(probe: subprocess.Popen | None) -> float | None:
+    """The probe's CPU percent; None for any failure: load is a note, never a reason to fail a run."""
+    if probe is None:
+        return None
+    try:
+        output = probe.communicate(timeout=CPU_PROBE_TIMEOUT_SECONDS)[0]
+        found = json.loads(output.decode('utf-8', 'replace'))
+    except subprocess.TimeoutExpired:
+        kill_tree(probe)
+        return None
+    except ValueError:
+        return None
+    return _number(found.get('cpu')) if isinstance(found, dict) else None
 
 
 def _young_passes(config: Config, records: Sequence[Mapping[str, Any]], now: datetime) -> list[Mapping[str, Any]]:
@@ -1508,7 +1539,7 @@ SHOWN_SPIKES = 3  # CHECK DUE names the newest three spikes; status.json keeps t
 
 
 def _spike_text(spike: Any) -> str:
-    """`a over budget 2026-10-28 (40.5 s > 10 s)`, `b slower 2026-10-27 (16.0 s > 1.5 x median 10.0 s)`."""
+    """`a over budget 2026-10-28 (40.5 s > 10 s, CPU 92%)`, `b slower 2026-10-27 (16.0 s > 1.5 x median 10.0 s)`."""
     spike = spike if isinstance(spike, dict) else {}
     limit, median = _number(spike.get('limit_seconds')), _number(spike.get('median_seconds'))
     if spike.get('flag') == 'slower' and median is not None:
@@ -1517,8 +1548,10 @@ def _spike_text(spike: Any) -> str:
         bound = f'{limit / 60:g} min'
     else:
         bound = f'{limit:g} s' if limit is not None else '?'
+    cpu = _number(spike.get('cpu_percent'))
+    load = f', CPU {cpu:.0f}%' if cpu is not None else ''
     return f'{spike.get("target")} {spike.get("flag")} {str(spike.get("time"))[:10]} ' \
-           f'({_seconds_text(spike.get("seconds"))} > {bound})'
+           f'({_seconds_text(spike.get("seconds"))} > {bound}{load})'
 
 
 def _flag_texts(flags: Any) -> list[str]:
@@ -1749,7 +1782,9 @@ def _run(args: argparse.Namespace) -> int:
                 outcome = Outcome(unit, 'CANNOT RUN', None, 0.0, now_utc(), cannot[unit])
             else:
                 argv, junit = _unit_command(config, unit)
+                probe = _start_cpu_probe(os.environ) if recordable else None
                 outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
+                outcome.cpu_percent = _read_cpu_probe(probe)
                 if outcome.word == 'CANNOT RUN':
                     report.say(f'{"CANNOT RUN":<11}{unit}  ({outcome.reason})')
             outcomes[unit] = outcome
@@ -1810,7 +1845,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'command': list(command), 'config': config_hash, 'target_id': target_id_, 'full_id': fid,
                 'covers_ids': covers, 'exit': outcome.exit, 'passed': passed, 'seconds': outcome.seconds,
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
-                'forced_full_by': forced, 'reason': outcome.reason, 'who': who}
+                'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
+                'cpu_percent': outcome.cpu_percent}
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
@@ -1823,7 +1859,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                           round(sum(o.seconds for o in tier), 3), tier[0].started,
                           first_bad.reason if first_bad is not None and first_bad.reason == 'timeout' else None,
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
-                          sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]))
+                          sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
+                          cpu_percent=tier[0].cpu_percent)
         covers = None if plan.entries is None else \
             {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None}
         lines.append(line('full', config.full.command or (), config.hashes['full'], None, covers, summary, passed))
