@@ -22,7 +22,8 @@ SHIPPED = ['cide.py', 'cidelib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/
            'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macbook-clone.md']  # the two colleague docs
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
-            'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json']
+            'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json',
+            'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py']
 
 
 def git(cwd: Path, *args: str) -> str:

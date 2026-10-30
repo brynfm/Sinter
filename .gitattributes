@@ -22,3 +22,6 @@
 /mods/*/test/** export-ignore
 # A machine's own list: gitignored; if ever force-added, still never shipped.
 /machine.local.json export-ignore
+# The benchmark kit: tracked to reach the Linux server, never shipped; its hidden tests stay out of the bundle too.
+/benchmark export-ignore
+/benchmark/** export-ignore
