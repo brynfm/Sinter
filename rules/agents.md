@@ -70,7 +70,8 @@ size a job to finish before its agent compacts, else split it. A project keeps t
 Name a model by its alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or a dated id,
 in an agent call, a setting, a skill or a script: an alias runs the newest of its family (2026-10-17:
 `fable` ran Fable 5.1), a version stays behind when a new one comes out. Settings that hold for
-every model go top-level (`autoCompactWindow`, `effortLevel`), never under `modelSettings.<model>`.
+every model go top-level (`autoCompactWindow`), never under `modelSettings.<model>`. Exception: session effort =
+`modelSettings.opus.effortLevel`, alias key; top-level `effortLevel` alone ran medium (probed 2026-10-31, `CLAUDE_EFFORT`).
 
 Never pass a level below `high`. `haiku` (Haiku 4.5 on 2026-10-11) takes no effort setting, so
 prefer Sonnet for cheap work.
