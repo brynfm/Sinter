@@ -1,6 +1,6 @@
 # Agents: the model and effort for each one
 
-Sessions run the newest Opus (`opus[1m]`) at extra high effort. Pick an agent's model by what its work steers:
+Sessions run the newest Opus (`opus`: 1M context by default; `opus[1m]` hides the VS Code panel's effort control, 2.1.314) at extra high effort. Pick an agent's model by what its work steers:
 the documents that drive the work (spec, plan) get the strongest model; the narrower the job, the cheaper the
 model may be. Efficient, never at accuracy's cost (the user, 2026-10-17).
 
