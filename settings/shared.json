@@ -1,0 +1,113 @@
+{
+  "env": {
+    "PYTHON_BASIC_REPL": "1"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/compact-handoff.py\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/compact-handoff.py\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/cide-notice.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/compact-handoff.py\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/skills/sessions/sessions.py\" after-clear",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/knowledge-nudge.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/skills/sessions/sessions.py\" remote --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    },
+    "cide-mods": {
+      "source": {
+        "source": "directory",
+        "path": "{cide}/mods"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": true,
+    "claude-security@claude-plugins-official": true,
+    "playwright@claude-plugins-official": false,
+    "claude-code-setup@claude-plugins-official": false
+  },
+  "autoCompactWindow": 400000,
+  "cide:retire": {
+    "hooks": [
+      "powershell -NoProfile -ExecutionPolicy Bypass -File {home}/.claude/hooks/compact-handoff.ps1"
+    ],
+    "files": ["{claude}/hooks/compact-handoff.ps1"]
+  }
+}

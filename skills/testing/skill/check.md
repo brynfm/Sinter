@@ -1,0 +1,32 @@
+# check: the routine
+
+When: `testing.py status` shows a flag (OVER BUDGET, SLOWER, FELL BACK) or CHECK DUE (30 days, or the past
+over-budget or slower runs it names). The testing role runs it; fixes what it owns, hands the rest to owners
+(`/sessions`), then records the check.
+
+1. `python "${CLAUDE_SKILL_DIR}/testing.py" status`: flags, slowest tests, targets' last and median times.
+2. Slowest tests and targets: make cheap (injected clock, small input, no sleeps, no real network), move to the full
+   tier, or record why it stays. OVER BUDGET (or a past one CHECK DUE names): same, then revise the budget only
+   from a fresh measurement. Cargo target: no JUnit, so `slowest` is empty: per-test times with
+   `-Z unstable-options --report-time` and `RUSTC_BOOTSTRAP=1` in the test binary's environment, measuring only.
+3. SLOWER, or a timeout: compare the target's log with an earlier one; a new slow test or a machine effect. Slow with
+   CPU free: `sessions.py strays` (handles; a Rust project 2026-10-30: 9.0 M vs 0.15 M quiet, one test file 22 -> 160 s),
+   the temp folder's entry count, then an old test exe beside today's on this machine (code or machine). Profiling
+   in a shared build folder: copy the test exe out first; run in place it blocks another session's link (LNK1104).
+4. FELL BACK: the top paths that forced full runs -> map them (target `paths`/`inputs`, `full_on`, `no_tests`).
+   `testing.py check-map` until exit 0.
+5. Dependents re-derived (manifests, `.uplugin`, `cargo metadata`); tests' outside reads re-grepped into `inputs`.
+6. Tests checking nothing (no assert, assert on a fixture) or the same thing twice: name them to the owner.
+7. Whole-system tests (real editor, real server, full app) in the targeted tier: move to the full tier.
+8. Drift: CLAUDE.md test/gate lines vs the gate scripts and the map; CI rules (full suite before merge, never only
+   after).
+9. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
+   pathspec (a CRLF blob in the index hashes differently from the worktree: reuse misses).
+10. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.
+11. `testing.py checked`: records the check, clears CHECK DUE.
+
+Shared tree (several sessions, one working tree):
+- A gate script edit is live for every session at once, and content ids hash the working tree: another session's run
+  tests it and counts as proof, or fails on it. Prove the edit by its self-check first (a worktree when it can break a
+  run); commit once it holds.
+- Costly run for an owner: owner sends `go: tree green at <hash>` and holds the tree; this role runs, replies `done`.

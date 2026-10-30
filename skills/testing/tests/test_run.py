@@ -1,0 +1,634 @@
+"""run: selection, reuse, the record lines, timeouts, JUnit, exit codes, --plan, --no-record, --json (plan Task 3)."""
+import copy
+import json
+import os
+import re
+import shutil
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import testing
+
+WINDOWS = os.name == 'nt'
+T0 = '2026-10-01T12:00:00Z'
+
+
+def script(name: str, code: int = 0, body: str = '') -> str:
+    """A target: writes its name to RAN_LOG (proof it ran), runs body, exits with code."""
+    return ("import os, sys, time\n"
+            "with open(os.environ['RAN_LOG'], 'a', encoding='utf-8') as ran:\n"
+            f"    ran.write({name!r} + '\\n')\n"
+            f"{body}\n"
+            f"sys.exit({code})\n")
+
+
+class Project:
+    """Targets a (a/**) and b (b/**) run a/t.py and b/t.py; docs/** and .claude/** are no_tests."""
+
+    def __init__(self, repo, data, tmp_path, monkeypatch):
+        self.repo, self.data, self.tmp, self.mp = repo, data, tmp_path, monkeypatch
+
+    def run(self, *args, cwd=None):
+        return self.repo.cli('run', *args, cwd=cwd)
+
+    def ran(self) -> list[str]:
+        log = self.tmp / 'ran.txt'
+        return log.read_text(encoding='utf-8').split() if log.exists() else []
+
+    @property
+    def folder(self):
+        return testing.record_dir(self.repo.path, os.environ)
+
+    def lines(self) -> list[dict]:
+        return testing.read_records(self.folder)
+
+    def set_map(self, data=None):
+        self.data = data if data is not None else self.data
+        self.repo.write_map(self.data)
+
+    def at(self, hours: float):
+        """CIDE_TESTS_NOW = T0 + hours."""
+        moment = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc) + timedelta(hours=hours)
+        self.mp.setenv('CIDE_TESTS_NOW', moment.strftime('%Y-%m-%dT%H:%M:%SZ'))
+
+    def use_record(self, name: str):
+        """A new, empty record folder."""
+        self.mp.setenv('CIDE_TESTS_DIR', str(self.tmp / name))
+
+
+@pytest.fixture
+def project(repo, simple_map, tmp_path, monkeypatch):
+    monkeypatch.setenv('RAN_LOG', str(tmp_path / 'ran.txt'))
+    monkeypatch.setenv('CIDE_TESTS_NOW', T0)
+    data = simple_map()
+    for target in data['targets']:
+        target['command'] = ['{python}', f'{target["name"]}/t.py']
+    repo.write_map(data)
+    repo.write('a/t.py', script('a'))
+    repo.write('b/t.py', script('b'))
+    repo.write('a/x.py')
+    repo.write('b/y.py')
+    repo.write('docs/x.md')
+    repo.commit()
+    return Project(repo, data, tmp_path, monkeypatch)
+
+
+def line_of(word: str, name: str, out: str) -> str | None:
+    found = re.search(rf'^{word}\s+{re.escape(name)}(\s.*)?$', out, re.M)
+    return found.group(0) if found else None
+
+
+def with_full_command(project, covers, body=''):
+    data = copy.deepcopy(project.data)
+    data['full'] = {'command': ['{python}', 'ci/full.py'], 'covers': covers, 'budget_minutes': 5}
+    data['full_on'] = ['ci/**']
+    project.set_map(data)
+    project.repo.write('ci/full.py', script('full', body=body))
+    project.repo.commit()
+
+
+def test_targeted_run_records_and_reuses(project, monkeypatch):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sess4242-abcd')
+    project.repo.write('a/x.py', 'changed\n')
+    first = project.run('--since', 'HEAD')
+    assert first.code == 0, first.out + first.err
+    assert line_of('RUN', 'a', first.out) and line_of('PASS', 'a', first.out)
+    assert line_of('RUN', 'b', first.out) is None
+    assert re.search(r'^\s+b\s', first.out.split('NOT RUNNING')[1], re.M)
+    assert project.ran() == ['a']
+    lines = project.lines()
+    assert [line['target'] for line in lines] == ['a'] and lines[0]['passed'] is True
+    head = project.repo.git('rev-parse', 'HEAD')
+    assert lines[0]['head'] == head and lines[0]['who']['session'] == 'sess4242-abcd'
+
+    second = project.run('--since', 'HEAD')
+    assert second.code == 0, second.out
+    reused = line_of('REUSED', 'a', second.out)
+    assert reused and 'ago' in reused and 'sess4242' in reused and head[:12] in reused
+    assert line_of('RUN', 'a', second.out) is None
+    assert project.ran() == ['a'] and len(project.lines()) == 1
+
+
+def test_reuse_survives_commit_and_worktree(project, tmp_path):
+    repo = project.repo
+    base = repo.git('rev-parse', 'HEAD')
+    repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', base).code == 0
+    repo.commit()
+    worktree = tmp_path / 'wt'
+    repo.git('worktree', 'add', '-q', '--detach', str(worktree), 'HEAD')
+    result = project.run('--since', base, cwd=worktree)
+    assert result.code == 0, result.out + result.err
+    assert line_of('REUSED', 'a', result.out), result.out
+    assert project.ran() == ['a']
+
+
+def test_nothing_changed_needs_a_record(project):
+    first = project.run('--since', 'HEAD')
+    assert 'no passed run covers this code' in first.out
+    assert first.code == 0, first.out
+    assert sorted(project.ran()) == ['a', 'b']
+    assert [line['target'] for line in project.lines()] == ['a', 'b', 'full']  # the full tier ran
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0, again.out
+    assert line_of('REUSED', 'a', again.out) and line_of('REUSED', 'b', again.out)
+    assert 'no passed run covers this code' not in again.out
+    assert len(project.ran()) == 2 and len(project.lines()) == 3
+
+    project.use_record('failing')  # exit 0 only after it passed
+    project.repo.write('b/t.py', script('b', code=1))
+    project.repo.commit()
+    failed = project.run('--since', 'HEAD')
+    assert failed.code == 1 and line_of('FAIL', 'b', failed.out)
+
+
+def test_nothing_selected_needs_a_record(project):
+    repo = project.repo
+    repo.write('docs/x.md', 'edited by another session\n')  # dirty, no_tests
+    since = project.run('--since', 'HEAD')
+    assert 'no passed run covers this code' in since.out and since.code == 0
+    assert sorted(project.ran()) == ['a', 'b']
+
+    project.use_record('second')
+    files = project.run('--files', 'docs/x.md')
+    assert 'no passed run covers this code' in files.out and files.code == 0
+    assert len(project.ran()) == 4
+    count = len(project.lines())
+    covered = project.run('--files', 'docs/x.md')
+    assert covered.code == 0, covered.out
+    assert line_of('REUSED', 'a', covered.out) and line_of('REUSED', 'b', covered.out)
+    assert 'no passed run covers this code' not in covered.out
+    assert len(project.ran()) == 4 and len(project.lines()) == count
+
+    project.use_record('third')  # a passed for a only: b runs, a is reused, no full tier
+    repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    partial = project.run('--files', 'docs/x.md')
+    assert partial.code == 0 and 'no passed run covers this code' in partial.out
+    assert line_of('REUSED', 'a', partial.out) and line_of('RUN', 'b', partial.out)
+    assert project.ran()[-2:] == ['a', 'b']
+    assert [line['target'] for line in project.lines()] == ['a', 'b']
+
+
+def test_reused_writes_no_line(project):
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--full').code == 0
+    assert len(project.lines()) == 3 and len(project.ran()) == 2
+    project.at(hours=23)
+    full = project.run('--full')
+    assert full.code == 0 and line_of('REUSED', 'full', full.out), full.out
+    targeted = project.run('--since', 'HEAD')
+    assert targeted.code == 0 and line_of('REUSED', 'a', targeted.out)
+    assert len(project.lines()) == 3 and len(project.ran()) == 2  # the age cap counts from the run that executed
+    project.at(hours=25)
+    targeted = project.run('--since', 'HEAD')
+    assert line_of('RUN', 'a', targeted.out) and len(project.ran()) == 3
+    full = project.run('--full')  # a's fresh line is never reused inside the full tier
+    assert full.code == 0 and line_of('RUN', 'a', full.out) and line_of('RUN', 'b', full.out)
+    assert len(project.ran()) == 5 and len(project.lines()) == 7
+
+
+def test_reuse_refused_on_changed_command(project):
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    project.data['targets'][0]['command'] = ['{python}', 'a/t.py', '--edited']
+    project.set_map()
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0 and line_of('RUN', 'a', result.out), result.out
+    assert project.ran() == ['a', 'a']
+    assert project.lines()[-1]['command'] == ['{python}', 'a/t.py', '--edited']
+
+
+def test_covers_reuse_needs_the_targets_config(project):
+    with_full_command(project, 'all')
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--full').code == 0
+    assert project.ran() == ['full']
+    assert [line['target'] for line in project.lines()] == ['full']
+    reused = project.run('--since', 'HEAD')
+    assert reused.code == 0 and line_of('REUSED', 'a', reused.out), reused.out
+    assert project.ran() == ['full']
+    project.data['targets'][0]['command'] = ['{python}', 'a/t.py', '--edited']
+    project.set_map()
+    rerun = project.run('--since', 'HEAD')
+    assert rerun.code == 0 and line_of('RUN', 'a', rerun.out), rerun.out
+    assert project.ran() == ['full', 'a']
+
+
+def test_full_without_command_runs_every_target_and_writes_a_full_line(project):
+    result = project.run('--full')
+    assert result.code == 0, result.out
+    assert project.ran() == ['a', 'b']
+    lines = project.lines()
+    assert [line['target'] for line in lines] == ['a', 'b', 'full']
+    full = lines[-1]
+    assert full['passed'] is True and full['command'] == [] and full['full_id']
+    assert full['covers_ids'] == {line['target']: {'id': line['target_id'], 'config': line['config']}
+                                  for line in lines[:2]}
+    assert all(line['target_id'] for line in lines[:2])
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out), again.out
+    assert project.ran() == ['a', 'b'] and len(project.lines()) == 3
+
+
+def test_full_command_and_covers(project):
+    with_full_command(project, ['a'])
+    result = project.run('--full')
+    assert result.code == 0, result.out
+    assert project.ran() == ['full', 'b']  # b is outside covers: it runs beside the full command
+    lines = project.lines()
+    assert [line['target'] for line in lines] == ['b', 'full']
+    assert set(lines[-1]['covers_ids']) == {'a', 'b'}
+    assert lines[-1]['command'] == ['{python}', 'ci/full.py']
+    assert line_of('REUSED', 'full', project.run('--full').out)
+    # A covered target's own command is not run by the tier: editing it keeps the tier reusable.
+    project.data['targets'][0]['command'] = ['{python}', 'a/t.py', '--edited']
+    project.set_map()
+    assert line_of('REUSED', 'full', project.run('--full').out)
+    # A beside target's command is: editing it re-runs the tier at the next key gate.
+    project.data['targets'][1]['command'] = ['{python}', 'b/t.py', '--edited']
+    project.set_map()
+    again = project.run('--full')
+    assert again.code == 0 and line_of('RUN', 'full', again.out), again.out
+    assert project.ran() == ['full', 'b', 'full', 'b']
+
+
+def test_full_reuse_keys_on_the_whole_tree(project):
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--full').code == 0
+    project.repo.write('other/z.txt', 'new\n')  # in the full id, in no target's inputs
+    targeted = project.run('--files', 'a/x.py')
+    assert targeted.code == 0 and line_of('REUSED', 'a', targeted.out), targeted.out
+    full = project.run('--full')
+    assert full.code == 0 and line_of('RUN', 'a', full.out), full.out
+    assert project.ran() == ['a', 'b', 'a', 'b']
+
+
+def test_fresh_reuses_nothing(project):
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    fresh = project.run('--since', 'HEAD', '--fresh')
+    assert fresh.code == 0 and line_of('RUN', 'a', fresh.out)
+    assert project.ran() == ['a', 'a'] and len(project.lines()) == 2
+
+
+def test_age_cap(project):
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    project.at(hours=25)
+    assert line_of('RUN', 'a', project.run('--since', 'HEAD').out)
+    project.at(hours=-2)  # the clock went back: a record from the future is not reused
+    assert line_of('RUN', 'a', project.run('--since', 'HEAD').out)
+    assert project.ran() == ['a', 'a', 'a']
+
+
+def test_failure_exit_1_with_log_tail(project):
+    body = "for i in range(30):\n    print(f'line {i:02d}')"
+    project.repo.write('a/t.py', script('a', code=1, body=body))
+    result = project.run('--since', 'HEAD')
+    assert result.code == 1 and line_of('FAIL', 'a', result.out), result.out
+    assert 'line 29' in result.out and 'line 10' in result.out and 'line 09' not in result.out
+    line = project.lines()[-1]
+    assert line['passed'] is False and line['exit'] == 1 and line['reason'] is None
+    again = project.run('--since', 'HEAD')  # a failed run is never reused
+    assert again.code == 1 and project.ran() == ['a', 'a']
+
+
+def test_timeout_records_fail_reason_timeout(project, tmp_path):
+    marker = tmp_path / 'grandchild-survived'
+    body = ("import subprocess\n"
+            "subprocess.Popen([sys.executable, '-c', \"import sys, time; time.sleep(3); open(sys.argv[1], 'w')\","
+            f" {str(marker)!r}], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
+            "time.sleep(5)")
+    project.repo.write('a/t.py', script('a', body=body))
+    project.data['targets'][0]['timeout_seconds'] = 2
+    project.set_map()
+    started = time.monotonic()
+    result = project.run('--since', 'HEAD')
+    elapsed = time.monotonic() - started
+    assert result.code == 1, result.out
+    failed = line_of('FAIL', 'a', result.out)
+    # The cause is named: a timeout on a loaded machine must not read as a test failure (final review I2).
+    assert failed and 'timed out after 2 s: raise timeout_seconds if the machine was busy' in failed, result.out
+    assert elapsed < 4.5
+    line = project.lines()[-1]
+    assert line['reason'] == 'timeout' and line['passed'] is False and line['exit'] is None
+    time.sleep(max(0.0, started + 4.5 - time.monotonic()))
+    assert not marker.exists()  # the grandchild died with the tree
+
+
+def test_paused_exit_75_records_nothing(project):
+    project.repo.write('a/t.py', script('a', code=75))
+    project.repo.write('b/y.py', 'changed\n')
+    result = project.run('--since', 'HEAD')
+    assert result.code == 75 and 'PAUSED' in result.out, result.out
+    assert project.ran() == ['a']  # b, after a in map order, never started
+    assert not (project.folder / 'runs.jsonl').exists()
+
+
+def test_cannot_run_exit_3(project, monkeypatch):
+    project.repo.write('a/x.py', 'changed\n')
+    project.data['targets'][0]['command'] = ['no-such-program-xyz']
+    project.set_map()
+    missing = project.run('--since', 'HEAD')
+    assert missing.code == 3 and line_of('CANNOT RUN', 'a', missing.out), missing.out
+    assert line_of('PASS', 'a', missing.out) is None
+    assert project.lines() == []
+
+    real_which = shutil.which
+    monkeypatch.setattr(testing.shutil, 'which', lambda cmd, mode=os.F_OK | os.X_OK, path=None:
+                        None if cmd in ('node', 'code') else real_which(cmd, mode, path))
+    monkeypatch.setattr(testing, 'NODE_FALLBACKS', ())
+    project.data['targets'][0]['command'] = ['{node}', 'a/t.js']
+    project.set_map()
+    node = project.run('--since', 'HEAD')
+    assert node.code == 3 and line_of('CANNOT RUN', 'a', node.out), node.out
+    assert project.lines() == []
+
+    project.repo.write('b/t.py', script('b', code=1))  # a failure beside a CANNOT RUN: exit 1
+    both = project.run('--since', 'HEAD')
+    assert both.code == 1 and line_of('CANNOT RUN', 'a', both.out) and line_of('FAIL', 'b', both.out)
+    assert [line['target'] for line in project.lines()] == ['b']
+
+
+JUNIT_BODY = (
+    "cases = [('t1', 0.5), ('t2', 2.0), ('t3', 1.0)]\n"
+    "xml = '<testsuites><testsuite name=\"s\">' + ''.join("
+    "'<testcase classname=\"m\" name=\"%s\" time=\"%s\"/>' % case for case in cases) + '</testsuite></testsuites>'\n"
+    "with open(sys.argv[1], 'w', encoding='utf-8') as out:\n"
+    "    out.write(xml)")
+
+
+def test_junit_slowest(project):
+    project.repo.write('a/t.py', script('a', body=JUNIT_BODY))
+    project.data['targets'][0].update(command=['{python}', 'a/t.py', '{junit}'], junit=True)
+    project.set_map()
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0, result.out + result.err
+    positions = [result.out.find(name) for name in ('m::t2', 'm::t3', 'm::t1')]
+    assert -1 not in positions and positions == sorted(positions), result.out
+    line = project.lines()[-1]
+    assert line['test_seconds'] == 3.5
+    assert line['slowest'] == [['m::t2', 2.0], ['m::t3', 1.0], ['m::t1', 0.5]]
+    assert not list(project.repo.path.rglob('*.xml'))  # the JUnit file lives in the record folder
+
+
+def test_plan_runs_nothing(project):
+    project.repo.write('a/x.py', 'changed\n')
+    plan = project.run('--plan', '--since', 'HEAD')
+    assert plan.code == 0, plan.out
+    assert line_of('RUN', 'a', plan.out) and 'expected unknown' in plan.out
+    assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
+    assert project.run('--since', 'HEAD').code == 0
+    assert line_of('REUSED', 'a', project.run('--plan', '--since', 'HEAD').out)
+    fresh = project.run('--plan', '--fresh', '--since', 'HEAD')
+    assert line_of('RUN', 'a', fresh.out) and re.search(r'expected \d', fresh.out), fresh.out
+    assert project.ran() == ['a'] and len(project.lines()) == 1
+
+
+def test_plan_runs_no_tool_versions_command(project, tmp_path):
+    """Security scan F1: a dry run runs none of a project's commands, tests.json's id-joining ones included."""
+    marker = tmp_path / 'tool-ran'
+    project.data['tool_versions'] = [['{python}', '-c', f'open({str(marker)!r}, "w").close()']]
+    project.repo.write_map(project.data)
+    project.repo.write('a/x.py', 'changed\n')
+    plan = project.run('--plan', '--since', 'HEAD')
+    assert plan.code == 0, plan.out
+    assert not marker.exists() and 'tool_versions' in plan.out and 'not checked' in plan.out
+    assert line_of('RUN', 'a', plan.out)
+    assert project.run('--since', 'HEAD').code == 0 and marker.exists()
+
+
+def test_no_record(project):
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--no-record', '--since', 'HEAD')
+    assert result.code == 0 and line_of('PASS', 'a', result.out), result.out
+    assert project.ran() == ['a']
+    assert not project.folder.exists()  # logs and JUnit went to a temporary folder
+
+
+def test_busy_pauses_full(project, tmp_path):
+    stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
+    stub.parent.mkdir(parents=True)
+    stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
+    full = project.run('--full')
+    assert full.code == 75 and 'PAUSED' in full.out, full.out
+    assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
+    project.repo.write('a/x.py', 'changed\n')
+    targeted = project.run('--since', 'HEAD')
+    assert targeted.code == 0 and project.ran() == ['a']
+    stub.write_text("import sys\nsys.exit(1)\n")  # any other answer: proceed
+    assert project.run('--full').code == 0 and project.ran() == ['a', 'a', 'b']
+
+
+def test_busy_pauses_a_fallback_full_tier(project, tmp_path):
+    """Final review M2: an unmatched path, or no ref to compare with, falls back to the full tier: the same heavy run
+    as --full, so it waits for a free machine too. --plan never waits."""
+    stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
+    stub.parent.mkdir(parents=True)
+    stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
+    project.repo.write('other/z.txt', 'new\n')  # matches no glob
+    unmatched = project.run('--since', 'HEAD')
+    assert unmatched.code == 75 and 'PAUSED' in unmatched.out, unmatched.out
+    no_ref = project.run()  # no passed full run to compare with
+    assert no_ref.code == 75 and 'PAUSED' in no_ref.out, no_ref.out
+    assert project.run('--plan', '--since', 'HEAD').code == 0
+    assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
+
+
+def test_json_output(project):
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--json', '--since', 'HEAD')
+    data = json.loads(result.out)
+    assert {'selected', 'reused', 'not_running', 'results', 'flags', 'exit'} <= set(data)
+    assert data['exit'] == result.code == 0
+    assert data['selected'] == ['a'] and 'b' in data['not_running']
+    assert [(r['name'], r['outcome']) for r in data['results']] == [('a', 'PASS')]
+    again = json.loads(project.run('--json', '--since', 'HEAD').out)
+    assert [r['name'] for r in again['reused']] == ['a'] and again['results'] == []
+
+
+def test_relative_program_resolves_against_the_root(project, monkeypatch):
+    """Controller ruling: an argv[0] naming a folder is the repo's own program, found from the root."""
+    rel, text = ('scripts/ok.cmd', '@exit /b 0\r\n') if WINDOWS else ('scripts/ok.sh', '#!/bin/sh\nexit 0\n')
+    path = project.repo.write(rel, text)
+    if not WINDOWS:
+        os.chmod(path, 0o755)
+    project.data['targets'][0]['command'] = [rel]
+    project.set_map()
+    project.repo.commit()
+    sub = project.repo.path / 'a'
+    monkeypatch.chdir(sub)
+    resolved = testing.resolve_argv([rel], dict(os.environ), None, project.repo.path)
+    assert resolved is not None
+    assert os.path.normcase(os.path.normpath(resolved[0][0])) == os.path.normcase(str(path))
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--since', 'HEAD', cwd=sub)
+    assert result.code == 0 and line_of('PASS', 'a', result.out), result.out
+
+
+def test_nothing_selected_with_no_targets_uses_the_full_tier(project):
+    """Review I2: a map whose only coverage is the full command (`targets: []`) runs or reuses the full tier."""
+    data = {'version': 1, 'targets': [], 'no_tests': ['docs/**', '.claude/**'], 'full_on': ['ci/**', 'a/**', 'b/**'],
+            'full': {'command': ['{python}', 'ci/full.py'], 'covers': 'all', 'budget_minutes': 5}}
+    project.set_map(data)
+    project.repo.write('ci/full.py', script('full'))
+    project.repo.commit()
+    first = project.run('--since', 'HEAD')
+    assert first.code == 0 and line_of('RUN', 'full', first.out), first.out
+    assert 'no passed run covers this code' in first.out and project.ran() == ['full']
+    count = len(project.lines())
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out), again.out
+    project.repo.write('docs/x.md', 'docs only\n')
+    docs = project.run('--since', 'HEAD')
+    assert docs.code == 0 and line_of('REUSED', 'full', docs.out), docs.out
+    assert project.ran() == ['full'] and len(project.lines()) == count
+
+
+def test_each_run_keeps_its_own_log(project):
+    """Review M1: logs (and JUnit files) are unique per run; old ones are removed at the status rebuild."""
+    project.repo.write('a/x.py', 'changed\n')
+    old = project.folder / 'logs' / 'a-1-1.log'
+    old.parent.mkdir(parents=True)
+    old.write_text('old')
+    os.utime(old, (time.time() - 8 * 86400,) * 2)
+    other = project.folder / 'logs' / 'notes.txt'  # not the runner's: kept
+    other.write_text('x')
+    os.utime(other, (time.time() - 8 * 86400,) * 2)
+    assert project.run('--since', 'HEAD').code == 0
+    assert project.run('--since', 'HEAD', '--fresh').code == 0
+    logs = sorted(p.name for p in (project.folder / 'logs').glob('a-*.log'))
+    assert len(logs) == 2 and not old.exists() and other.exists(), logs
+
+
+def test_json_on_config_error(project):
+    """Review M2: --json callers get one JSON object on a config error."""
+    project.repo.write('.claude/tests.json', '{not json')
+    result = project.run('--json', '--since', 'HEAD')
+    assert result.code == 2 and 'not JSON' in result.err
+    data = json.loads(result.out)
+    assert data['exit'] == 2 and 'not JSON' in data['error']
+    status = project.repo.cli('status', '--json')  # status still answers: budgets unknown
+    assert json.loads(status.out)['budget_minutes'] is None
+
+
+def test_nothing_selected_reuses_per_target_passes_under_a_full_command(project):
+    """Re-review N1: a full command covering every target; each target passed on its own; docs-only -> free."""
+    with_full_command(project, 'all')
+    project.repo.write('a/x.py', 'changed a\n')
+    project.repo.write('b/y.py', 'changed b\n')
+    assert project.run('--since', 'HEAD').code == 0
+    assert sorted(project.ran()) == ['a', 'b']
+    project.repo.commit()
+    project.repo.write('docs/x.md', 'docs only\n')
+    count = len(project.lines())
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0, result.out
+    assert line_of('REUSED', 'a', result.out) and line_of('REUSED', 'b', result.out), result.out
+    assert sorted(project.ran()) == ['a', 'b'] and len(project.lines()) == count
+
+
+def test_prune_goes_on_past_a_locked_file(tmp_path, monkeypatch):
+    """Re-review N2: one file that cannot be removed never stops the others."""
+    folder = tmp_path / 'prune'
+    old = time.time() - 8 * 86400
+    names = ['a-1-1.log', 'b-1-2.log', 'c-1-3.log']
+    for name in names:
+        path = folder / 'logs' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('x')
+        os.utime(path, (old, old))
+    real_unlink = testing.Path.unlink
+
+    def locked(self, *args, **kwargs):
+        if self.name == 'a-1-1.log':
+            raise PermissionError('held by a reader')
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(testing.Path, 'unlink', locked)
+    testing._remove_old_files(folder)
+    assert sorted(p.name for p in (folder / 'logs').iterdir()) == ['a-1-1.log']
+
+
+def test_full_on_bump_outside_the_range_is_not_reused(project):
+    """Final review C1: a full_on file (a lockfile) changed and committed with no run, then a docs-only --since the
+    new head: the target runs, never REUSED from its pass before the bump."""
+    project.data['full_on'] = ['lock.txt']
+    project.set_map()
+    project.repo.write('lock.txt', 'v1\n')
+    project.repo.commit()
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0 and project.ran() == ['a']
+    project.repo.commit()
+    project.repo.write('lock.txt', 'v2\n')
+    head = project.repo.commit()  # another session's commit, a pull: no run here
+    project.repo.write('docs/x.md', 'docs only\n')
+    result = project.run('--since', head)
+    assert result.code == 0, result.out
+    assert line_of('REUSED', 'a', result.out) is None and line_of('RUN', 'a', result.out), result.out
+
+
+def test_timeout_default_has_a_floor(repo, simple_map):
+    """Final review I2: the default timeout catches a hang, never load noise: a target max(5 x budget, 300 s), the
+    full tier max(2 x budget, 600 s), a target without a budget the full tier's; timeout_seconds wins."""
+    data = simple_map()
+    data['targets'][0]['budget_seconds'] = 10
+    data['targets'][1]['budget_seconds'] = 100
+    repo.write_map(data)
+    config = testing.load_config(repo.path)
+    assert testing._timeout(config, 'a') == 300 and testing._timeout(config, 'b') == 500
+    assert testing._timeout(config, 'full') == 600  # budget 5 min
+    data['full']['budget_minutes'] = 10
+    del data['targets'][1]['budget_seconds']
+    repo.write_map(data)
+    config = testing.load_config(repo.path)
+    assert testing._timeout(config, 'full') == 1200 and testing._timeout(config, 'b') == 1200
+    data['targets'][0]['timeout_seconds'] = 7
+    data['full']['timeout_seconds'] = 9
+    repo.write_map(data)
+    config = testing.load_config(repo.path)
+    assert testing._timeout(config, 'a') == 7 and testing._timeout(config, 'full') == 9
+
+
+def test_budget_edit_keeps_reuse(project):
+    """Final review M3: a budget or timeout edit (the routine check's own action) changes no result, so REUSED stays;
+    a command edit re-runs (test_reuse_refused_on_changed_command)."""
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--full').code == 0 and project.ran() == ['a', 'b']
+    project.data['targets'][0].update(budget_seconds=30, timeout_seconds=400)
+    project.data['full'].update(budget_minutes=9, timeout_seconds=900)
+    project.set_map()
+    targeted = project.run('--since', 'HEAD')
+    assert targeted.code == 0 and line_of('REUSED', 'a', targeted.out), targeted.out
+    full = project.run('--full')
+    assert full.code == 0 and line_of('REUSED', 'full', full.out), full.out
+    assert project.ran() == ['a', 'b']
+
+
+def test_full_command_edit_ends_cover_reuse(project):
+    """Final review M4: a covered target reuses a full line only while that line's full config is the current one."""
+    with_full_command(project, 'all')
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--full').code == 0
+    assert line_of('REUSED', 'a', project.run('--since', 'HEAD').out)
+    project.data['full']['command'] = ['{python}', 'ci/full.py', '--edited']
+    project.set_map()
+    rerun = project.run('--since', 'HEAD')
+    assert rerun.code == 0 and line_of('RUN', 'a', rerun.out), rerun.out
+    assert project.ran() == ['full', 'a']
+
+
+def test_files_with_a_folder_selects_its_files(project):
+    """Final review M5: a folder given to --files is the files under it (tracked and untracked, not ignored), never
+    one unmatched path forcing the full tier."""
+    project.repo.write('.gitignore', 'a/*.log\n')
+    project.repo.write('a/new.py', 'untracked\n')
+    project.repo.write('a/debug.log', 'ignored\n')
+    changed = testing.changed_paths(project.repo.path, None, [str(project.repo.path / 'a')], None)
+    assert changed is not None and changed.paths == ('a/new.py', 'a/t.py', 'a/x.py')
+    result = project.run('--files', 'a')
+    assert result.code == 0 and 'full tier' not in result.out and line_of('RUN', 'a', result.out), result.out
+    assert project.ran() == ['a']

@@ -1,0 +1,271 @@
+"""The skill's text files stay within what the design lets them cost, and point where they should."""
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent / 'skill'
+
+
+def text(name):
+    return (SKILL / name).read_text(encoding='utf-8')
+
+
+def test_skill_md_stays_under_13800_characters():
+    # Loaded by every session that uses /sessions: some 3,300 to 3,600 tokens, under the 5,000-token re-attach cap,
+    # which cuts from the end. Raised from 12,700 for the Stuck line on a question only the user can answer
+    # (2026-10-11); from 12,900 for spaces and the survey (2026-10-14); from 13,200 for board truth (2026-10-14):
+    # --on, and go/wait keeping the status line; from 13,600 for cold sessions and queued items (j201, 2026-10-17).
+    assert len(text('SKILL.md')) <= 13800
+
+
+def test_a_session_sends_its_stuck_line_when_only_the_user_can_answer_and_done_once_answered():
+    # Released on its Stuck line, it holds no grant: without its Done line the coordinator would never learn
+    # that the user answered (go says only "not cleared"). Its status line goes first, so its turn ends sooner
+    # after the line that wakes the coordinator.
+    skill = text('SKILL.md')
+    assert '**When work it gave you ends:** your status line, then one line to it' in skill
+    assert 'A question only the user can answer ends it too: ask it (above), then send Stuck.' in skill
+    assert 'Answered: `ask --done`, finish the task, send Done.' in skill
+
+
+def test_the_agreements_coordinator_section_stays_under_210_words():
+    # Loaded by every session in a project with a coordinator, once per conversation: about 200 words with
+    # stage 2's go rule (spec 4.10).
+    assert len(text('coordinator-rules.md').split()) <= 210
+
+
+def test_the_coordinators_instructions_stay_under_2000_words():
+    # Read by the coordinator alone, once per conversation. Raised from 1,600 for the heartbeat and the stuck
+    # sessions' release (2026-10-11).
+    assert len(text('coordinator.md').split()) <= 2000
+
+
+def test_skill_md_has_the_coordinator_section_and_points_to_its_instructions_by_the_skill_folder():
+    skill = text('SKILL.md')
+    assert '## 8. With a coordinator' in skill and '${CLAUDE_SKILL_DIR}/coordinator.md' in skill
+    assert '`suggest`, `space`, `survey`: §8.' in skill
+
+
+def test_the_agreements_coordinator_section_asks_every_session_to_check_go_first():
+    assert 'Start other work only when `sessions.py go` says go' in text('coordinator-rules.md')
+
+
+def test_skill_md_says_how_to_run_go_and_names_it_among_the_writing_commands():
+    skill = text('SKILL.md')
+    assert '`sessions.py go --entry j<id>`' in skill and '`status`, `go` or `job` from a subagent' in skill
+    assert "each becomes a job you keep by its `j<id>`" in skill  # stage 4
+
+
+def test_the_coordinators_instructions_cover_the_day_the_grants_and_autonomous_mode():
+    coordinator = text('coordinator.md')
+    assert '`sessions.py day open --total N` or `--unlimited`' in coordinator and 'sessions.py grant SESSION' in coordinator
+    assert '## 7. Autonomous mode' in coordinator and 'suggest.md' in coordinator
+
+
+def test_the_coordinator_never_hands_the_user_a_clear_but_copes_after_one():
+    # the user, 2026-10-20 (j387): each /clear leaves a conversation to archive by hand. No advice to clear; a clear
+    # that happens anyway still has the coordinator read its notebook and the board first.
+    import sessions_board
+    import inspect
+    assert '/clear' not in inspect.getsource(sessions_board._board_row_lines)
+    coordinator = text('coordinator.md')
+    assert 'worth a /clear' not in coordinator and 'tell the user: `/clear`' not in coordinator
+    assert 'After `/clear` or a compaction, read the notebook and the board first.' in coordinator
+
+
+def test_the_coordinator_leaves_design_and_planning_to_the_sessions_and_puts_approved_work_first():
+    # The user's rules, 2026-10-11: "the sessions should always do the design and planning. We're just the
+    # coordinator", and work already designed and approved finishes before new design starts.
+    coordinator = text('coordinator.md')
+    assert '**Sessions design and plan their own work.**' in coordinator
+    start, during = (coordinator.split(heading)[1].split('\n## ')[0]
+                     for heading in ('## 3. Starting the day', '## 4. During the day'))
+    assert 'approved work in progress' in start and 'approved work in progress' in during
+
+
+def test_a_stuck_session_gives_up_its_place_and_a_day_left_running_has_a_heartbeat():
+    # The user, 2026-10-11: a stuck session should not hold its seat all day while another has approved work,
+    # and the user answers every waiting question in one go on return.
+    coordinator = text('coordinator.md')
+    cheap, during, winding, autonomous = (' '.join(coordinator.split(heading)[1].split('\n## ')[0].split())
+                                          for heading in ('## 2. Staying cheap', '## 4. During the day',
+                                                          '## 6. Winding down', '## 7. Autonomous mode'))
+    assert '- A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user.' in during
+    assert 'give them every one of these on the board, by session, in one message' in during
+    # j441: a decision a Done or Stuck line hands the user, unrecorded by its session, still reaches Needs you; j533: on
+    # that session's card, not the coordinator's.
+    assert ('handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`'
+            in during)
+    assert '`/loop 30m Heartbeat: coordinator.md §7.`' in autonomous and 'not yet verified' not in autonomous
+    # Seen 2026-10-11: the ticks a usage limit held back arrived together, as one turn, after the reset. Since the
+    # coordinator mod became the heartbeat (2026-10-14) the /loop note keeps only that it outlasts the limit.
+    assert 'outlasts a usage limit' in autonomous
+    assert '`cleared: 0 of N left`' in autonomous and 'No `cleared:` line' in autonomous
+    assert 'CronDelete' in autonomous and 'end the heartbeat' in winding and 'CronList' in cheap
+
+
+def test_queued_work_reaches_the_owning_session_and_the_notebook_holds_no_rules():
+    # The coordinator's handover, 2026-10-14: queued work lived only in its notebook, unseen by the sessions and the
+    # board; and two rules the user gave it lived there too, outside the skill.
+    coordinator = ' '.join(text('coordinator.md').split())
+    skill = ' '.join(text('SKILL.md').split())
+    assert '`sessions.py queue SESSION --job "<task>"`' in coordinator and 'never only in the notebook' in coordinator
+    assert 'Never rules: send a rule the user gives you to the /sessions skill' in coordinator
+    assert 'queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`' in skill
+    assert 'q<id>' not in skill and '--entry N' not in skill and 'done N`' not in skill
+
+
+def test_skill_md_says_how_to_ask_the_user_to_run_a_command_and_names_ask_among_the_writing_commands():
+    # Stage C: a command the sandbox refused goes on the board's Needs you, where the side bar types it, unrun, into
+    # the session's terminal; the session itself only tells the user and stops.
+    skill = text('SKILL.md')
+    assert ('`sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line '
+            'and stop.') in skill
+    assert '`sessions.py ask --done <id>`' in skill
+    assert '`ask`, `space`, `status`, `go` or `job` from a subagent' in skill
+    # CIDE #17: any step only the user may do, by sandbox, project rule or policy; its task stays current till done.
+    # j441: a decision too, kept in Needs you until done; never only in a Done line or a notes file.
+    assert 'What only the user may do or decide' in skill and 'push, open or merge an MR' in skill
+    assert "a command's task stays current till then" in skill
+    assert 'Never leave a decision only in a Done line or a notes file.' in skill
+
+
+def test_skill_md_keeps_adopt_and_forget_to_the_users_word_and_asks_for_a_rename():
+    # Stage D: both act on another session's file; adopt writes this session's own, so never from a subagent.
+    skill = text('SKILL.md')
+    assert "- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role" in skill
+    assert '(then ask the user to /rename it); `sessions.py forget SESSION`' in skill
+    assert '`adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent' in skill
+
+
+def test_suggest_md_says_to_survey_and_propose_spaces_first_and_skill_md_points_to_it():
+    # Spaces design §4: suggestions start from the survey, propose spaces before sessions, and write what the user
+    # approves with `space add`; SKILL.md sends both the coordinator and a session asked to suggest there.
+    suggest = text('suggest.md')
+    assert '`sessions.py survey`' in suggest and '**Spaces first.**' in suggest and 'sessions.py space add' in suggest
+    assert 'in the <space> space' in suggest and "repository's project, with its own board" in suggest
+    # CIDE #8: /rename sends the session no message, so a prompt that waits for the name never registers
+    assert 'Ask the user to name this session' not in suggest
+    assert 'Register now with /sessions' in suggest and 'with /rename; the listing picks the name up' in suggest
+    skill = text('SKILL.md')
+    assert '${CLAUDE_SKILL_DIR}/suggest.md' in skill and '**Spaces** group sessions on the board' in skill
+
+
+def test_suggest_md_names_the_tests_session_and_the_testing_skill():
+    # Test strategy D6: every project gets a `tests` session owning .claude/tests.json; one session runs the skill.
+    suggest = ' '.join(text('suggest.md').split())
+    assert '`tests` session' in suggest and '`testing` skill' in suggest and '.claude/tests.json' in suggest
+
+
+def test_every_plan_task_is_its_own_go_and_a_stuck_line_says_who_can_unstick_it():
+    # Board truth §1, §3 (2026-10-14): grants, the day's total and the board count plan tasks; only a stuck line
+    # the user must answer is theirs.
+    skill = ' '.join(text('SKILL.md').split())
+    rules = ' '.join(text('coordinator-rules.md').split())
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'once before every task: each plan task, backlog or queued item its own `go`' in skill  # stage 4 wording
+    assert '`--stuck` needs `--on`' in skill and '`wait --on` sets `--stuck`' in skill
+    assert 'before every task, each task of a plan its own' in rules
+    assert '`--count` counts tasks: each plan task one' in coordinator
+    assert '`stuck, waiting on X:`: send X one line, once' in coordinator and '`stuck, blocked:`' in coordinator
+
+
+def test_the_coordinator_paces_priority_first_then_warmth_and_bundles_tasks_per_wake():
+    # j290 (the user, 2026-10-18): priority first, warm as the tie-breaker, several tasks per wake, context size
+    # weighed; and whether a reload costs the caches (measured 2026-10-18: it does not).
+    coordinator = text('coordinator.md')
+    during = ' '.join(coordinator.split('## 4. During the day')[1].split('\n## ')[0].split())
+    assert 'priority first' in during and '`warm to HH:MM`' in during and '`stays warm`' in during
+    assert '`Nk context`' in during and 'several tasks per grant' in during
+    assert 'Plugin reloads and VS Code restarts keep every cache' in during
+
+
+def test_the_coordinators_texts_name_jobs_by_handle():
+    coordinator, rules = (' '.join(text(name).split()) for name in ('coordinator.md', 'coordinator-rules.md'))
+    assert 'q<id>' not in coordinator and 'q7' not in coordinator and '`j<id>`, and on the board' in coordinator
+    assert '(`--entry j<id>` for a job, else' in rules and '--entry N' not in rules
+
+
+def test_the_coordinator_grants_listed_jobs_by_handle():  # stage 4
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert '--tasks "<its jobs, by j<id>>"' in coordinator and 'sessions.py jobs lists them' in coordinator
+
+
+def test_remote_rules_exist_and_the_coordinator_points_to_them():
+    # j631 T6: the coordinator's rules while the user is away on Remote Control, in their own file.
+    remote = text('remote.md')
+    assert len(remote.split()) <= 350
+    for words in ('remote --buzz', 'ask --for', '--answer'):
+        assert words in remote, words
+    coordinator = text('coordinator.md')
+    assert 'remote.md' in coordinator
+    assert len(coordinator.split()) <= 2000
+
+
+def test_every_skill_md_bullet_starts_its_own_line():
+    # Final review 1b I1: a deleted bullet took its newline and glued the next bullet onto the line before it.
+    assert '.- **' not in text('SKILL.md')
+
+
+def test_stage_2_added_no_net_text_to_skill_md():
+    # Spec J24: stage 2's job lines were paid for by cuts in §2-§4 (13,377 characters before it). Later growth is
+    # its feature's own (j201 cold sessions +421, 2026-10-17); the total cap above holds it.
+    assert len(text('SKILL.md')) <= 13377 + 421
+
+
+def test_skill_md_says_how_jobs_move_and_how_to_correct_them():
+    skill = text('SKILL.md')
+    assert '(not in an Agent). `sessions.py job` shows it' in skill and '`job --stage <stage>`' in skill
+    assert 'To hand over a whole job of yours, name its `j<id>`.' in skill
+    assert 'for a whole job named `j<id>`: `--job j<id>` (it moves to you)' in skill
+    assert '`--job-done [j<id>]` closes your current job or that one' in skill  # CIDE #19
+    assert '`job [j<id>] done|drop|current|reopen`' in skill and '`job new "<title>"`' in skill  # M7, CIDE #19
+
+
+def test_projects_are_one_pointer_away_and_say_the_handover_line():
+    """Projects spec: SKILL.md points at projects.md; the handover's Project: line and the receiver's flags are
+    there; the coordinator never clears a held task."""
+    assert '${CLAUDE_SKILL_DIR}/projects.md' in text('SKILL.md')
+    projects = text('projects.md')
+    assert 'Project: p1 <name> (<phase>)' in projects and '--project p1 --phase <phase>' in projects
+    assert 'Never clear a held task' in text('coordinator.md')
+
+
+def test_projects_md_points_at_the_phase_skills_and_the_dropped_stop():
+    """Analysis and design spec: projects.md names the phase skills (production change spec: and /production-change),
+    and what go does with a dropped project's task."""
+    projects = text('projects.md')
+    assert '/project-analysis' in projects and '/project-design' in projects and '/production-change' in projects
+    assert '## Phase skills' in projects
+    assert 'dropped' in projects and 'job j<id> --project none' in projects
+    # project report and tracker spec: the two skills and the data they read
+    assert '## Reports and outside trackers' in projects
+    for words in ('/project-report', '/project-tracker', 'project p1 --json', 'projects --json [--all]'):
+        assert words in projects, words
+
+
+def test_suggested_session_names_are_short_and_the_coordinator_names_its_project_first():
+    # CIDE #13 (2026-10-19): Claude's tabs are narrow, so long names are cut off; an area prefix is fine.
+    # j639 (2026-10-24): two projects' coordinators both `coordinator`; names resolve across the machine.
+    suggest = text('suggest.md')
+    assert 'one or two words' in suggest
+    assert "the coordinator is the project's short name, then `coordinator`" in suggest
+    assert 'Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide)' in text('coordinator.md')
+
+
+def test_suggest_md_offers_a_security_session_in_every_project_with_an_audit_plan_and_no_daily_cap():
+    # j439 (the user, 2026-10-21): every project gets a security session keeping an audit plan of units, each sized for
+    # one security-audit run, riskiest first; how many run a day is the coordinator's and the user's call, never a cap.
+    suggest = ' '.join(text('suggest.md').split())
+    assert '**Security, every project, outside the sizing rule:** a `security` session' in suggest
+    assert '`docs/security/audit-plan.md`' in suggest and 'each one trust boundary' in suggest
+    assert 'quick, standard or deep' in suggest and 'finishes without compacting; riskiest first' in suggest
+    assert 'How many run, and when, the coordinator and the user decide.' in suggest
+    assert 'one a day' not in suggest
+
+
+def test_go_has_a_new_task_pick_its_skills_and_a_handover_names_one_only_for_a_clear_fit():
+    # j438 (the user, 2026-10-21): skills went unused; the session picks the ones that fit each task itself, and a
+    # handover names one only when it is a clear win, never as an order.
+    import inspect
+    import sessions_go
+    assert inspect.getsource(sessions_go).count('Think which of your skills fit it, then start.') == 1
+    assert '    Skills: <one that clearly fits, else no line>' in text('SKILL.md')

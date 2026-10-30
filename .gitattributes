@@ -1,0 +1,24 @@
+* text=auto eol=lf
+
+# cide.py pack: the owner's docs and every test stay out of a colleague's zip (j786 D2). Each folder twice: the
+# folder itself, so git archive skips it whole (no empty folder left), and /** so check-attr marks each file inside
+# (pack's dirty check reads it per path).
+/docs/** export-ignore
+# ...except the two colleague docs README points at. No `/docs` line: it would skip the folder whole.
+/docs/macbook-clone.md -export-ignore
+/docs/linux-team-sandbox.md -export-ignore
+/skills/*/docs export-ignore
+/skills/*/docs/** export-ignore
+/mods/docs export-ignore
+/mods/docs/** export-ignore
+/tests export-ignore
+/tests/** export-ignore
+/skills/*/tests export-ignore
+/skills/*/tests/** export-ignore
+/mods/*/tests export-ignore
+/mods/*/tests/** export-ignore
+# The mods' node tests use test/ (cide-look, vscode-board).
+/mods/*/test export-ignore
+/mods/*/test/** export-ignore
+# A machine's own list: gitignored; if ever force-added, still never shipped.
+/machine.local.json export-ignore

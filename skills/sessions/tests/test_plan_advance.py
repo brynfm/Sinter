@@ -1,0 +1,324 @@
+"""Tests for `plan` and `advance` (spec docs/2026-10-23-routine-done-design.md D1, D2, D5; j549)."""
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_store as store
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl,
+                     me, project, put_file, title, wait_on, write_record, write_transcript)
+
+AT = '2026-10-06T19:00:00Z'
+
+
+def status(*next_lines, stuck='', on=''):
+    return {'doing': '', 'next': list(next_lines), 'stuck': stuck, 'at': AT, **({'stuckOn': on} if on else {})}
+
+
+def setting(root, at_once=3, total=None, ui=False):
+    """guns (100) j1 j2, ships (101) j3, terrain (102) the coordinator; UI (103) j4 with `ui`; a day open."""
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    put_file(root, SID_A, 'Weapons.', status=status('recoil', 'spread'))
+    put_file(root, SID_B, 'Craft.', status=status('hull'))
+    if ui:
+        write_record(root, 103, SID_D)
+        write_transcript(root, SID_D, jsonl(title(SID_D, 'UI')))
+        put_file(root, SID_D, 'UI.', status=status('panel'))
+    sessions.run_day(root, me(root, sid=SID_C, pid=102), NOW, 'open', at_once=at_once, total=total,
+                     unlimited=total is None, state_of=alive)
+
+
+def plan(root, action='list', session=None, count=None, tasks=None, item=None, sid=SID_C, pid=102, before=None):
+    return sessions.run_plan(root, me(root, sid=sid, pid=pid), NOW, action, session=session, count=count,
+                             tasks=tasks, item=item, before=before, state_of=alive)
+
+
+def advance(root, capsys, as_json=False, now=NOW):
+    capsys.readouterr()
+    assert sessions.run_advance(root, me(root, sid=SID_C, pid=102), now, as_json=as_json, state_of=alive) == 0
+    out = capsys.readouterr().out
+    return json.loads(out) if as_json else out.splitlines()
+
+
+def role(root):
+    return sessions.load_coordinator(project(root))
+
+
+def close(root, number, how='done'):
+    with sessions._writing(project(root)) as conn:
+        store.close_job(conn, number, how, '2026-10-06T19:30:00Z', 'command')
+
+
+def states(root):
+    return [(item['id'], item['state']) for item in role(root).data.get('plan', [])]
+
+
+def send(name, jobs):
+    return (f'Send {name} (acme-{dict(guns=100, ships=101, UI=103)[name] % 256:02x}): Cleared from terrain '
+            f"({SID_C}): {jobs}; sessions.py jobs lists them; backlog has queued ones' text.")
+
+
+# -- plan --------------------------------------------------------------------------------------------------------
+
+def test_plan_adds_lists_and_drops_items_and_never_reuses_an_id(tmp_path, capsys):
+    setting(tmp_path)
+    assert plan(tmp_path, 'add', 'guns', 2, 'j1, j2') == 0
+    plan(tmp_path, 'add', 'ships', 1, 'j3 the hull')
+    assert plan(tmp_path, 'drop', item='p2') == 0
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    capsys.readouterr()
+    assert plan(tmp_path) == 0
+    assert capsys.readouterr().out == 'p1 pending guns 2: j1, j2\np3 pending ships 1: j3\n'
+
+
+def test_plan_add_before_an_item_goes_ahead_of_it_and_an_unknown_one_is_refused(tmp_path, capsys):
+    # j573: overnight 2026-10-23 every reorder was a drop and re-add of each later item (~40 calls for 5 edits).
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert plan(tmp_path, 'add', 'ships', 1, 'j3', before='p2') == 0
+    assert capsys.readouterr().out.splitlines()[-1] == 'Added p3 before p2: ships, 1 task: j3.'
+    assert states(tmp_path) == [('p1', 'pending'), ('p3', 'pending'), ('p2', 'pending')]
+    with pytest.raises(sessions.Refusal, match='No plan item is called p9'):
+        plan(tmp_path, 'add', 'ships', 1, 'j3', before='p9')
+    assert [item['id'] for item in role(tmp_path).data['plan']] == ['p1', 'p3', 'p2']
+
+
+def test_plan_add_before_is_parsed(tmp_path, monkeypatch):
+    setting(tmp_path)
+    seen = {}
+    monkeypatch.setattr(sessions, 'run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    sessions.main(['plan', 'add', 'ships', '--count', '1', '--tasks', 'j3', '--before', 'p2'],
+                  me(tmp_path, sid=SID_C, pid=102), NOW)
+    assert seen['before'] == 'p2'
+
+
+@pytest.mark.parametrize('session, count, tasks, refusal', [
+    ('guns', 0, 'j1', '--count must be 1 to 10'), ('guns', 11, 'j1', '--count must be 1 to 10'),
+    ('guns', 1, 'the recoil', 'names no job'), ('guns', 1, 'j3', 'j3 is not an open job of guns'),
+    ('guns', 1, 'j99', 'j99 is not an open job of guns')])
+def test_plan_add_refuses_a_bad_count_no_job_or_a_job_not_open_or_not_that_sessions(tmp_path, session, count, tasks,
+                                                                                      refusal):
+    setting(tmp_path)
+    with pytest.raises(sessions.Refusal, match=refusal):
+        plan(tmp_path, 'add', session, count, tasks)
+    close(tmp_path, 1)
+    with pytest.raises(sessions.Refusal, match='j1 is not an open job of guns'):
+        plan(tmp_path, 'add', 'guns', 1, 'j1')
+    assert role(tmp_path).data.get('plan', []) == []
+
+
+def test_plan_is_the_coordinators_and_a_granted_item_is_not_dropped(tmp_path, capsys):
+    setting(tmp_path)
+    with pytest.raises(sessions.Refusal, match='terrain is the coordinator, not this session'):
+        plan(tmp_path, 'add', 'ships', 1, 'j3', sid=SID_A, pid=100)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    with pytest.raises(sessions.Refusal, match=r'p1 is granted: take it back first \(grant guns --count 0\)'):
+        plan(tmp_path, 'drop', item='p1')
+    # The documented two steps work at once: the grant taken back, the item drops with no advance between.
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, state_of=alive)
+    assert plan(tmp_path, 'drop', item='p1') == 0
+    assert states(tmp_path) == []
+
+
+def test_day_close_drops_the_plan_and_prints_the_pending_items(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    capsys.readouterr()
+    sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'close', state_of=alive)
+    assert capsys.readouterr().out.splitlines()[1] == 'Plan dropped, pending: p1 guns j1; p2 ships j3.'
+    assert 'plan' not in role(tmp_path).data
+
+
+# -- advance -----------------------------------------------------------------------------------------------------
+
+def test_advance_grants_pending_items_in_order_up_to_the_places_and_a_second_run_writes_nothing(tmp_path, capsys):
+    setting(tmp_path, at_once=1, ui=True)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    assert advance(tmp_path, capsys) == [send('guns', 'j1, j2')]
+    assert [(g.name, g.count, g.tasks) for g in role(tmp_path).grants] == [('guns', 2, 'j1, j2')]
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]
+    with sessions._writing(project(tmp_path)) as conn:
+        before = store.read_coordinator(conn)
+    assert advance(tmp_path, capsys) == ['Nothing to advance.']
+    with sessions._writing(project(tmp_path)) as conn:
+        assert store.read_coordinator(conn) == before
+
+
+def test_a_finished_grant_is_released_its_item_done_and_the_freed_place_taken_by_the_next(tmp_path, capsys):
+    setting(tmp_path, at_once=1)
+    write_record(tmp_path, 100, SID_A, status='busy')  # guns: its Done turn is still running
+    plan(tmp_path, 'add', 'guns', 3, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    close(tmp_path, 1)  # clearance left (3 of 3): released all the same
+    assert advance(tmp_path, capsys) == ['Released guns: j1 done.', send('ships', 'j3')]
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'granted')]
+    assert 'released' not in role(tmp_path).data or SID_A not in role(tmp_path).data['released']
+    assert 'advanced' not in role(tmp_path).data  # advance's own release blocks nothing, so nothing records it
+
+
+def test_a_session_released_this_run_takes_its_next_item_with_the_open_jobs_only(tmp_path, capsys):
+    setting(tmp_path, at_once=1)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    advance(tmp_path, capsys)
+    close(tmp_path, 1)
+    assert advance(tmp_path, capsys) == ['Released guns: j1 done.', send('guns', 'j2')]
+    assert [(g.count, g.tasks) for g in role(tmp_path).grants] == [(2, 'j2')]
+
+
+def test_all_dropped_needs_you_and_keeps_the_grant_and_another_sessions_job_or_none_is_left_alone(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j1', state_of=alive)
+    close(tmp_path, 1, 'dropped')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'] == [{'sig': f'dropped:{SID_A}:j1', 'text': "guns's j1 was dropped, nothing done."}]
+    assert {g.name for g in role(tmp_path).grants} == {'guns', 'ships'}
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == out['needs']  # the same sig: one wake
+
+
+def test_each_skip_keeps_the_items_order(tmp_path, capsys):
+    setting(tmp_path, ui=True)
+    put_file(tmp_path, SID_B, 'Craft.', status=status('hull', stuck='the user decides', on='user'))
+    put_file(tmp_path, SID_D, 'UI.', status=status('panel'), waiting=wait_on(SID_A, 'guns'))
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    assert advance(tmp_path, capsys) == [send('guns', 'j1')]
+    assert states(tmp_path) == [('p1', 'pending'), ('p2', 'pending'), ('p3', 'granted')]
+
+
+@pytest.mark.parametrize('how', ['closed', 'hand release', 'spoken', 'held', 'ask'])
+def test_a_session_that_cannot_take_its_item_is_skipped(tmp_path, capsys, how):
+    setting(tmp_path)
+    if how == 'closed':
+        (tmp_path / 'sessions' / '100.json').unlink()
+    elif how == 'hand release':
+        sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, 'j1', state_of=alive)
+        sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, None, state_of=alive)
+    elif how == 'spoken':
+        sessions.run_spoke(tmp_path, me(tmp_path), NOW - timedelta(minutes=5))
+    elif how == 'held':
+        with sessions._writing(project(tmp_path)) as conn:
+            store.set_after(conn, 1, [3])  # j1 comes after ships's j3
+    else:
+        sessions.run_ask(tmp_path, me(tmp_path), NOW, None, 'Which colour?', None)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    assert advance(tmp_path, capsys)[0] == send('ships', 'j3')
+    assert states(tmp_path)[0] == ('p1', 'pending')
+
+
+def test_the_total_is_respected_and_a_refused_grant_needs_you(tmp_path, capsys):
+    setting(tmp_path, total=2)
+    plan(tmp_path, 'add', 'guns', 3, 'j1, j2')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert [s['name'] for s in out['sends']] == ['ships']
+    assert out['needs'][0] == {'sig': f'refused:{SID_A}:j1,j2', 'text': "p1 guns: That would pass today's total of 2: "
+                               '0 started, 0 cleared for other sessions, and 3 more. Grant fewer, or ask the user.'}
+
+
+def test_plan_sync_both_ways(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, None, state_of=alive)  # by hand
+    close(tmp_path, 3)  # ships's job closed while its grant stands
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 0, None, state_of=alive)
+    advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'pending'), ('p2', 'done')]  # guns: released by hand, so not granted again
+
+
+def test_a_paused_day_grants_nothing_and_says_so(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'pause', until='tomorrow', reason='usage',
+                     state_of=alive)
+    lines = advance(tmp_path, capsys)
+    assert len(lines) == 1 and lines[0].startswith('Paused until') and role(tmp_path).grants == ()
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == []
+
+
+def test_a_free_place_no_item_can_take_needs_you_naming_the_ready_and_each_blocker(tmp_path, capsys):
+    setting(tmp_path)
+    (tmp_path / 'sessions' / '101.json').unlink()  # ships closes
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'] == [{'sig': f'free:{SID_A}:j3', 'text': '3 places free; ready: guns; p1 ships: not running'}]
+
+
+def test_an_item_follows_its_session_across_a_clear(tmp_path, capsys):
+    setting(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=status('recoil', 'spread'), pid=100, procStart=str(START + 100),
+             name='guns')
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    write_record(tmp_path, 100, SID_D)  # guns ran /clear: conversation D, process 100
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'guns')))
+    out = advance(tmp_path, capsys, as_json=True)
+    assert [(s['sessionId'], s['name']) for s in out['sends']] == [(SID_D, 'guns')]
+
+
+def test_the_json_shape(tmp_path, capsys):
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out == {'released': [], 'needs': [], 'sends': [{
+        'sessionId': SID_A, 'name': 'guns', 'address': 'acme-64',
+        'text': f"Cleared from terrain ({SID_C}): j1, j2; sessions.py jobs lists them; backlog has queued ones' text."}],
+        'cleared': [{'sessionId': SID_A, 'name': 'guns', 'address': 'acme-64', 'left': 2,
+                     'open': ['j1', 'j2']}]}
+    close(tmp_path, 1)
+    close(tmp_path, 2)
+    # The mod reads a Done's sender from the message's from-name, which is this address, not the name.
+    assert advance(tmp_path, capsys, as_json=True)['released'] == [
+        {'sessionId': SID_A, 'name': 'guns', 'address': 'acme-64'}]
+
+
+def test_only_the_free_place_need_has_a_sig_starting_free(tmp_path, capsys):
+    # The mod sends `free*` needs to its deduped free wake and every other need to a once-per-sig wake.
+    setting(tmp_path, total=2)
+    plan(tmp_path, 'add', 'guns', 3, 'j1, j2')
+    kinds = {need['sig'].split(':')[0]: need['text'] for need in advance(tmp_path, capsys, as_json=True)['needs']}
+    assert sorted(kinds) == ['free', 'refused']
+    assert kinds['free'].startswith('3 places free') and "today's total of 2" in kinds['refused']
+
+
+def test_the_command_line_takes_plan_and_advance(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(sessions, 'run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr(sessions, 'run_advance', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    assert cli(tmp_path, 'plan', 'add', 'guns', '--count', '2', '--tasks', 'j1, j2') == 0
+    assert (seen['session'], seen['count'], seen['tasks']) == ('guns', 2, 'j1, j2')
+    assert cli(tmp_path, 'plan', 'drop', 'p3') == 0 and seen['item'] == 'p3'
+    assert cli(tmp_path, 'advance', '--json') == 0 and seen['as_json'] is True
+
+
+def test_the_board_shows_the_plan_line(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive)
+    assert 'Plan: p1 guns j1, j2 granted; p2 ships j3 granted.' in capsys.readouterr().out.splitlines()
+
+
+def test_the_coordinators_instructions_run_advance_on_a_done():
+    text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
+    during = text.split('## 4.')[1].split('## 5.')[0]
+    assert '`sessions.py advance`' in during
+    # A refused item and a change of plan each have an instruction (final review 9).
+    assert 'A refused item: wait for a place or ask the user' in during
+    assert '`plan drop p<n>`' in during

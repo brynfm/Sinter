@@ -1,0 +1,75 @@
+"""Tests for the rule budget (j278): what one rule file, one file read and every session load, as warnings."""
+import knowledge
+import knowledge_budget as budget
+
+BIG = 'word ' * 400  # 2,000 characters
+
+
+def rule(write, name, paths, body=BIG):
+    head = f'---\npaths:\n' + ''.join(f'  - "{pattern}"\n' for pattern in paths) + '---\n' if paths else ''
+    return write(f'.claude/rules/{name}', head + f'# {name}\n' + body)
+
+
+def test_patterns_match_as_claude_code_globs_do():
+    assert budget.pattern_regex('src/**/*.ts').fullmatch('src/a.ts')
+    assert budget.pattern_regex('src/**/*.ts').fullmatch('src/x/y/a.ts')
+    assert not budget.pattern_regex('*.md').fullmatch('docs/a.md')
+    assert budget.pattern_regex('*.md').fullmatch('README.md')
+    assert budget.pattern_regex('**/*.h').fullmatch('a.h')
+    assert budget.pattern_regex('src/**/*.{ts,tsx}').fullmatch('src/ui/x.tsx')
+    assert budget.pattern_regex('Scripts/{perf,run}*.ps1').fullmatch('Scripts/perf-gate.ps1')
+    assert not budget.pattern_regex('src/a?.py').fullmatch('src/a/b.py')
+
+
+def test_a_rule_file_over_its_budget_is_named_and_one_under_is_not(write, project):
+    rule(write, 'areas/big.md', ['src/**'])
+    rule(write, 'areas/small.md', ['lib/**'], body='one line\n')
+    lines = budget.report(project, rule_tokens=400, read_tokens=100_000, always_tokens=100_000)
+    assert lines == ['.claude/rules/areas/big.md: ~576 tokens, over the 400 one rule file may hold: rules only '
+                     '(history to docs/evidence/), split by subsystem']
+
+
+def test_a_rule_file_is_priced_without_its_frontmatter_which_claude_code_strips(write, project):
+    # A long paths: list costs nothing in context: the injected text starts at the body (transcript 5e0612ba).
+    rule(write, 'areas/long.md', [f'src/module{number}/file.py' for number in range(200)], body='one line\n')
+    write('src/module0/file.py', 'x\n')
+    assert budget.report(project, rule_tokens=50, read_tokens=50, always_tokens=100_000) == []
+
+
+def test_a_read_that_loads_rule_files_past_the_budget_names_the_file_and_the_rules(write, project):
+    rule(write, 'areas/a.md', ['src/**'])
+    rule(write, 'doctrine/b.md', ['src/net/*.py'])
+    write('src/net/socket.py', 'x\n')
+    write('src/ui/view.py', 'x\n')
+    lines = budget.report(project, rule_tokens=100_000, read_tokens=1_000, always_tokens=100_000)
+    assert lines == ['src/net/socket.py: reading it loads 2 rule files (.claude/rules/areas/a.md, '
+                     '.claude/rules/doctrine/b.md), ~1,151 tokens, over 1,000: narrow their paths: or split them']
+
+
+def test_only_the_worst_reads_are_listed_then_a_count(write, project):
+    rule(write, 'areas/a.md', ['src/**'])
+    for number in range(8):
+        write(f'src/f{number}.py', 'x\n')
+    lines = budget.report(project, rule_tokens=100_000, read_tokens=100, always_tokens=100_000)
+    assert len(lines) == budget.WORST_READS + 1
+    assert lines[-1] == f'and {8 - budget.WORST_READS} more files whose read loads over 100 tokens'
+
+
+def test_claude_md_and_rules_without_paths_count_as_always_loaded(write, project):
+    write('CLAUDE.md', '# Project\n' + BIG)
+    rule(write, 'sessions.md', None)
+    rule(write, 'areas/scoped.md', ['src/**'])
+    lines = budget.report(project, rule_tokens=100_000, read_tokens=100_000, always_tokens=1_000)
+    assert lines == ['always loaded: CLAUDE.md + 1 rule file without paths:, ~1,149 tokens, over 1,000']
+
+
+def test_budget_lines_print_after_errors_and_never_fail_the_check(write, project, capsys, monkeypatch):
+    monkeypatch.setattr(budget, 'RULE_FILE_TOKENS', 400)
+    rule(write, 'areas/big.md', ['src/**'])
+    write('docs/knowledge/glossary.md', '# Glossary\n')
+    knowledge.main(['index'])
+    capsys.readouterr()
+    assert knowledge.main(['check']) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        'budget: .claude/rules/areas/big.md: ~576 tokens, over the 400 one rule file may hold: rules only '
+        '(history to docs/evidence/), split by subsystem']

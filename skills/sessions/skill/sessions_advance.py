@@ -1,0 +1,310 @@
+"""plan and advance: the day's plan, and the routine step a Done takes (spec docs/2026-10-23-routine-done-design.md).
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, _line, parse_filetime, process_state, Refusal, _same_start,
+                           _stamp, State, UNKNOWN_ADDRESS)
+from sessions_files import load_session_files, _reading
+from sessions_coordination import (_coordinator_from, Coordinator, _grant, grant_for, _pause_text, _plan_named as _named,
+                                   plan_items, _queued_of, _save_coordinator)
+from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
+from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _releases, _releases_kept, _spoken,
+                          _started_today, _working)
+from sessions_pace import places_now
+
+
+def _handles(numbers) -> str:
+    return ', '.join(f'j{number}' for number in numbers)
+
+
+def _ids_of(directory: Directory, session_id: str) -> set[str]:
+    """Every conversation id a session has had (a /clear changes it), its own included."""
+    current = directory.aliases.get(session_id, session_id)
+    return {former for former, now in directory.aliases.items() if now == current} | {session_id, current}
+
+
+def _item_row(item: Mapping, directory: Directory) -> Row | None:
+    """An item's running session: by conversation, through former ids, else by process (R6)."""
+    current = directory.aliases.get(item['sessionId'], item['sessionId'])
+    proc_start = parse_filetime(item.get('procStart'))
+    return next((row for row in directory.running if row.session_id == current), None) or next(
+        (row for row in directory.running if row.record is not None and row.record.pid == item.get('pid')
+         and proc_start is not None and row.record.proc_start is not None
+         and _same_start(row.record.proc_start, proc_start)), None)
+
+
+def _jobs(project: Path, numbers) -> tuple[dict[int, Any], set[int]]:
+    """The named jobs' rows, and the open jobs another open job holds (job_after)."""
+    with _reading(project) as conn:
+        if conn is None:
+            return {}, set()
+        rows = {number: row for number in set(numbers) if (row := store.job(conn, number)) is not None}
+        return rows, set(sessions_projects.held(store.after_edges(conn)))
+
+
+def _holds(project: Path, job: int) -> list[int]:
+    """The open jobs `job` waits on."""
+    with _reading(project) as conn:
+        edges = store.after_edges(conn) if conn is not None else []
+    return [edge['after'] for edge in edges if edge['job'] == job and edge['after_closed_at'] is None]
+
+
+def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'list', session: str | None = None,
+             count: int | None = None, tasks: str | None = None, item: str | None = None,
+             before: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`plan`: the day's approved items in order (D1), coordinator only: list, add (at the end, or `before` an
+    item: a reorder is one drop and one add, j573), drop (a pending item)."""
+    with _coordinating(root, env, state_of) as (caller, coordinator):
+        data, items = dict(coordinator.data), plan_items(coordinator.data)
+        if action == 'list':
+            for entry in items:
+                print(f"{entry['id']} {entry['state']} {entry.get('name')} {entry.get('count')}: {entry['tasks']}")
+            if not items:
+                print('No plan: plan add SESSION --count N --tasks "j7, j9".')
+            return 0
+        if action == 'drop':
+            found = next((entry for entry in items if entry['id'] == item), None)
+            if found is None:
+                raise Refusal(f'No plan item is called {item}: `sessions.py plan` lists them.')
+            if found['state'] == 'granted':
+                directory = build_directory(root, env, now, state_of, caller=caller)
+                row = _item_row(found, directory)
+                if grant_for(coordinator, row.session_id if row else found['sessionId'],
+                             row.record if row else None) is not None:  # taken back: as pending, before any advance
+                    raise Refusal(f"{item} is granted: take it back first (grant {found.get('name')} --count 0).")
+            data['plan'] = [entry for entry in items if entry is not found]
+            _save_coordinator(caller, data, f'drop {item}', now)
+            print(f"Dropped {item}: {found.get('name')} {found['tasks']}.")
+            return 0
+        if count is None or not 1 <= count <= GRANT_MAX:
+            raise Refusal(f'--count must be 1 to {GRANT_MAX}: the tasks the item clears.')
+        at = next((index for index, entry in enumerate(items) if entry['id'] == before), None)
+        if before is not None and at is None:
+            raise Refusal(f'No plan item is called {before}: `sessions.py plan` lists them.')
+        line = _line('--tasks', tasks)
+        numbers = _named(line)
+        if not numbers:
+            raise Refusal('--tasks names no job: name its jobs by handle, in order ("j7, j9").')
+        directory = build_directory(root, env, now, state_of, caller=caller)
+        who = resolve_session(directory, session or '', include_closed=True)
+        rows, _ = _jobs(caller.root, numbers)
+        ids = _ids_of(directory, who.session_id)
+        for number in numbers:
+            row = rows.get(number)
+            if row is None or row['closed_at'] is not None or row['owner_id'] not in ids:
+                raise Refusal(f'j{number} is not an open job of {who.name}: `sessions.py jobs --all` lists them.')
+        record = next((row.record for row in directory.running if row.session_id == who.session_id), None)
+        stored = data.get('planLast')
+        last: int = stored if isinstance(stored, int) else 0
+        number = 1 + max([last, *(int(entry['id'][1:]) for entry in items if entry['id'][1:].isdigit())])
+        items.insert(len(items) if at is None else at, {
+            'id': f'p{number}', 'sessionId': who.session_id, 'name': who.name, 'count': count, 'tasks': line,
+            'state': 'pending', 'at': _stamp(now), 'pid': record.pid if record is not None else None,
+            'procStart': str(record.proc_start) if record is not None and record.proc_start else None})
+        _save_coordinator(caller, {**data, 'plan': items, 'planLast': number}, f'add p{number}', now)
+        place = '' if at is None else f' before {before}'
+        print(f'Added p{number}{place}: {who.name}, {count} task{"s" if count > 1 else ""}: {line}.')
+        return 0
+
+
+def _sig(kind: str, sessions: list[str], jobs: list[int]) -> str:
+    """A Needs-you condition's key: the same condition, the same key (R4), so the mod wakes once per change."""
+    return f'{kind}:{",".join(sorted(set(sessions)))}:{_handles(sorted(set(jobs)))}'.replace(' ', '')
+
+
+def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool = False,
+                state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`advance` (D2): finished grants taken back, the plan synced, pending items granted in order while places and
+    the total allow; what to send, and what needs the coordinator. One transaction; no write when nothing changes."""
+    with _coordinating(root, env, state_of) as (caller, coordinator):
+        directory = build_directory(root, env, now, state_of, caller=caller)
+        data = dict(coordinator.data)
+        grants = dict(data['grants']) if isinstance(data.get('grants'), dict) else {}
+        items = plan_items(data)
+        named_all = [n for entry in items for n in _named(entry['tasks'])] + [
+            n for value in grants.values() if isinstance(value, dict) for n in _named(str(value.get('tasks', '')))]
+        jobs, held = _jobs(caller.root, named_all)
+        stamp, changed = _stamp(now), False
+        released: list[dict] = []
+        sends: list[dict] = []
+        needs: list[dict] = []
+        ending: set[str] = set()  # released this run: its Done turn is ending, so busy holds no place
+
+        def closed(number: int) -> bool:
+            return number not in jobs or jobs[number]['closed_at'] is not None
+
+        def address_of(row: Row | None) -> str | None:
+            """As `reach` prints it: the mod matches a Done's from-name against it."""
+            if row is None:
+                return None
+            return send_address(row, directory.sharing(row))
+
+        # 1. Finished: every named job of its own session closed, one at least done or merged (R2).
+        for key, value in list(grants.items()):
+            grant = _grant(key, value)
+            if grant is None:
+                continue
+            row = _grant_row(coordinator, grant, directory)
+            ids = _ids_of(directory, row.session_id if row is not None else key)
+            named = _named(grant.tasks)
+            if not named or any(n not in jobs or jobs[n]['owner_id'] not in ids for n in named):
+                continue  # names no job, or another session's: the coordinator's
+            if not all(closed(n) for n in named):
+                continue
+            if all(jobs[n]['closed_how'] == 'dropped' for n in named):
+                needs.append({'sig': _sig('dropped', [row.session_id if row else key], named),
+                              'text': f"{grant.name}'s {_handles(named)} {'was' if len(named) == 1 else 'were'} "
+                                      'dropped, nothing done.'})
+                continue
+            del grants[key]
+            sid = row.session_id if row is not None else key
+            changed = True  # no `released` stamp: only a hand release keeps a session from its next item (R3)
+            ending.add(sid)
+            released.append({'sessionId': sid, 'name': grant.name, 'address': address_of(row),
+                             'text': f'Released {grant.name}: {_handles(named)} done.'})
+        current = _coordinator_from({**data, 'grants': grants}) or coordinator
+
+        # 2. Plan sync: an item taken back by hand or finished follows its jobs.
+        for entry in items:
+            row = _item_row(entry, directory)
+            grant = grant_for(current, row.session_id if row else entry['sessionId'], row.record if row else None)
+            done = all(closed(n) for n in _named(entry['tasks']))
+            state = entry['state']
+            if state == 'granted' and grant is None:
+                state = 'done' if done else 'pending'
+            elif state == 'pending' and done:
+                state = 'done'
+            if state != entry['state']:
+                entry['state'], changed = state, True
+
+        # 3. Fill: pending items in order, while the day is open, not paused, and places and the total allow.
+        day = current.day
+        filling = day is not None and day.open and not day.paused_at(now)
+        files = load_session_files(caller.root)
+        blockers: list[tuple[dict, str]] = []
+        hand = {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+
+        def working(over: Coordinator) -> list[Row]:
+            holding = []
+            for row in _working(over, directory, caller.own, now):
+                file = directory.files.get(row.session_id)
+                if row.session_id in ending and not _clearance_of(over, row, file)[1] and _spoken(file, now) is None:
+                    continue  # busy only with its ending Done turn
+                holding.append(row)
+            return holding
+
+        places = places_now(day, current, caller.root, now)[0] if filling and day is not None else 0
+        coordinator_name = _holder_name(root, coordinator, caller.records)
+        for entry in items if filling else []:
+            if entry['state'] != 'pending':
+                continue
+            row = _item_row(entry, directory)
+            file = directory.files.get(row.session_id) if row is not None else None
+            open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
+            status = file.status if file is not None else None
+            waiting_on = [after for n in open_jobs if n in held for after in _holds(caller.root, n)
+                          if after not in open_jobs]
+            blocker = ('not running' if row is None or row.record is None else
+                       'holds a grant' if grant_for(current, row.session_id, row.record) is not None else
+                       'stuck' if status is not None and status.stuck else
+                       'waits on another session' if file is not None and file.waiting is not None else
+                       'asks the user' if (file is not None and file.asks) or row.record.waiting_for else
+                       'released by hand' if row.session_id in hand else
+                       'the user is talking to it' if _spoken(file, now) is not None else
+                       f'held by {_handles(waiting_on)}' if waiting_on else None)
+            if blocker is None and row is not None:
+                holding = working(current)
+                if row.session_id not in {other.session_id for other in holding} and len(holding) >= places:
+                    blocker = 'no place free'
+            if blocker is not None or row is None or row.record is None:
+                blockers.append((entry, blocker or 'not running'))
+                continue
+            count = int(entry.get('count') or 1)
+            if day is not None and day.total is not None:
+                started = _started_today(day, files.values())
+                elsewhere = sum(_grant_left(current, other, directory) for other in current.grants)
+                if started + elsewhere + count > day.total:
+                    needs.append({'sig': _sig('refused', [row.session_id], open_jobs), 'text': (
+                        f"{entry['id']} {entry.get('name')}: That would pass today's total of {day.total}: {started} "
+                        f'started, {elsewhere} cleared for other sessions, and {count} more. Grant fewer, or ask the '
+                        'user.')})
+                    blockers.append((entry, 'past the total'))
+                    continue
+            name = row.name or row.short_id
+            gone = [g.session_id for g in current.grants if g.name == name and _grant_row(current, g, directory) is None]
+            for key in gone:
+                grants.pop(key, None)
+            line = _handles(open_jobs)
+            grants[row.session_id] = {'name': name, 'count': count, 'tasks': line, 'granted': stamp,
+                                      'pid': row.record.pid, 'procStart': str(row.record.proc_start)
+                                      if row.record.proc_start is not None else None}
+            data['released'] = _releases_kept(current, now, row.session_id)
+            entry['state'], changed = 'granted', True
+            current = _coordinator_from({**data, 'grants': grants}) or current
+            sends.append({'sessionId': row.session_id, 'name': name, 'address': address_of(row),
+                          'text': f'Cleared from {coordinator_name} ({caller.session_id}): {line}; sessions.py jobs '
+                                  "lists them; backlog has queued ones' text."})
+
+        # 4. Needs you: a place free that no pending item can take, while a running session is ready.
+        if filling and day is not None:
+            holding = working(current)
+            room = day.total is None or (_started_today(day, files.values()) + sum(
+                _grant_left(current, other, directory) for other in current.grants)) < day.total
+            ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now)]
+            if len(holding) < places and room and ready:
+                free = places - len(holding)
+                text = (f'{free} place{"s" if free > 1 else ""} free; ready: '
+                        + ', '.join(row.name or row.short_id for row in ready)
+                        + ''.join(f"; {entry['id']} {entry.get('name')}: {why}" for entry, why in blockers))
+                needs.append({'sig': _sig('free', [row.session_id for row in ready],
+                                          [n for entry, _ in blockers for n in _named(entry['tasks'])]),
+                              'text': text})
+        paused = day is not None and day.open and day.paused_at(now)
+
+        if changed:
+            data.pop('advanced', None)  # written by the first j549 build, never read
+            _save_coordinator(caller, {**data, 'grants': grants, 'plan': items}, 'advance the plan', now)
+        cleared = []
+        for grant in current.grants:
+            row = _grant_row(current, grant, directory)
+            cleared.append({'sessionId': row.session_id if row is not None else grant.session_id, 'name': grant.name,
+                            'address': address_of(row), 'left': _grant_left(current, grant, directory),
+                            'open': [f'j{n}' for n in _named(grant.tasks) if n in jobs and not closed(n)]})
+        if as_json:
+            print(json.dumps({'released': [{key: r[key] for key in ('sessionId', 'name', 'address')} for r in released],
+                              'sends': sends, 'needs': needs, 'cleared': cleared}))
+            return 0
+        lines = [r['text'] for r in released]
+        lines += [f"Send {s['name']} ({s['address'] or UNKNOWN_ADDRESS.strip('()')}): {s['text']}" for s in sends]
+        lines += [f"Needs you: {n['text']}" for n in needs]
+        if paused and day is not None:
+            lines.append(f'{_pause_text(day)}: advance grants nothing until then; day resume lifts it.')
+        print('\n'.join(lines) if lines else 'Nothing to advance.')
+        return 0
+
+
+def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
+           now: datetime) -> bool:
+    """decide.ts's `ready`, simply: next jobs of its own or queued work not held, no clearance left, not busy (its
+    ending Done turn apart), not waiting on anyone, not released by hand, no wait."""
+    record, file = row.record, directory.files.get(row.session_id)
+    if record is None or row.empty or file is None or row.coordinator or (
+            caller.own is not None and record.pid == caller.own.pid):
+        return False
+    status = file.status
+    own_next = (any(n not in held for n in file.next_jobs) if file.next_jobs
+                else bool(status is not None and status.next))
+    queued = any(item.id not in held for item in _queued_of(coordinator, row.session_id, file))
+    busy = record.status == 'busy' and row.session_id not in ending
+    on_someone = bool(status is not None and status.stuck) or bool(file.asks) or record.status == 'waiting'
+    return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
+            and row.session_id not in _releases(coordinator) and file.waiting is None)

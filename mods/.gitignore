@@ -1,0 +1,3 @@
+guard/tests/zz-corpus/
+__pycache__/
+*.vsix

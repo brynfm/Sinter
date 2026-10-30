@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "full": {"budget_minutes": 4},
+  "targets": [
+    {
+      "name": "testing",
+      "budget_seconds": 71,
+      "paths": ["skills/testing/**", ".claude/tests.json"],
+      "inputs": ["machines/**", "mods/vscode-board/test/**", "mods/cide-look/test/**", "mods/build/*.test.mts"],
+      "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "root",
+      "budget_seconds": 30,
+      "paths": ["tests/**", "cide.py", "cidelib/**", "rules/**", "machines/**", "settings/**", "hooks/**",
+                "agents/**", "third-party/**", "README.md", ".gitignore", ".claude/skills/**"],
+      "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
+                 "mods/build/**",
+                 "mods/cide-look/**", "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/vscode-board/**"],
+      "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "backup",
+      "budget_seconds": 10,
+      "paths": ["skills/backup/**"],
+      "command": ["{python}", "-m", "pytest", "skills/backup/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "knowledge",
+      "budget_seconds": 10,
+      "paths": ["skills/knowledge/**"],
+      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "new-project",
+      "budget_seconds": 10,
+      "paths": ["skills/new-project/**"],
+      "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "sessions",
+      "budget_seconds": 96,
+      "paths": ["skills/sessions/**"],
+      "inputs": ["mods/coordinator/hooks/board.ts", "mods/coordinator/hooks/jobs.ts", "rules/sandbox.md",
+                 "skills/project-analysis/skill/**", "skills/project-design/skill/**",
+                 "skills/production-change/skill/**", "skills/project-report/skill/**",
+                 "skills/project-tracker/skill/**"],
+      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "stacks",
+      "budget_seconds": 10,
+      "paths": ["skills/stacks/**"],
+      "command": ["{python}", "-m", "pytest", "skills/stacks/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "toolbox",
+      "budget_seconds": 10,
+      "paths": ["skills/toolbox/**"],
+      "inputs": ["settings/shared.json", "machines/**"],
+      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "coordinator",
+      "budget_seconds": 16,
+      "paths": ["mods/coordinator/**"],
+      "command": ["claude", "plugin", "test", "mods/coordinator"]
+    },
+    {
+      "name": "guard",
+      "budget_seconds": 10,
+      "paths": ["mods/guard/**"],
+      "command": ["claude", "plugin", "test", "mods/guard"]
+    },
+    {
+      "name": "screen-share",
+      "budget_seconds": 10,
+      "paths": ["mods/screen-share/**"],
+      "command": ["claude", "plugin", "test", "mods/screen-share"]
+    },
+    {
+      "name": "vscode-board",
+      "budget_seconds": 21,
+      "paths": ["mods/vscode-board/**"],
+      "inputs": ["mods/coordinator/dashboard/**", "mods/coordinator/tests/fixtures/**",
+                 "skills/sessions/tests/pace_cases.json"],
+      "command": ["{node}", "--test", "mods/vscode-board/test/board.test.js",
+                  "mods/vscode-board/test/extension.test.js",
+                  "mods/vscode-board/test/page.test.js"]
+    },
+    {
+      "name": "cide-look",
+      "budget_seconds": 10,
+      "paths": ["mods/cide-look/**"],
+      "command": ["{node}", "--test", "mods/cide-look/test/contrast.test.js", "mods/cide-look/test/look.test.js"]
+    },
+    {
+      "name": "build",
+      "budget_seconds": 10,
+      "paths": ["mods/build/**"],
+      "inputs": ["mods/vscode-board/tsconfig.json"],
+      "command": ["{node}", "--test", "mods/build/lib.test.mts", "mods/build/build.test.mts"]
+    },
+    {
+      "name": "vscode-board-install",
+      "budget_seconds": 10,
+      "paths": ["mods/vscode-board/**"],
+      "inputs": ["mods/cide-look/**", "mods/coordinator/dashboard/style.css"],
+      "command": ["{python}", "-m", "pytest", "mods/vscode-board/test/test_install.py", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    }
+  ],
+  "full_on": [".gitattributes"],
+  "no_tests": ["docs/**", "*.md", ".superpowers/**", "issues/**", "mods/docs/**"]
+}

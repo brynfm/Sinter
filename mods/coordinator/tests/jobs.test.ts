@@ -1,0 +1,60 @@
+import { expect, test } from 'claude-code/testing'
+import { answered, commandEvent, compileGates, skillName, toolEvent, withResult } from '../hooks/jobs.ts'
+
+test('a skill or command is named without its plugin', () => {
+  expect(skillName('superpowers:writing-plans')).toBe('writing-plans')
+  expect(skillName('brainstorming')).toBe('brainstorming')
+})
+
+test("a subagent's call is never an event", () => {
+  expect(toolEvent({ tool: 'Skill', skill: 'brainstorming', agentId: 'a1' }, [])).toBe(null)
+  expect(toolEvent({ tool: 'Bash', command: 'task-start plan.md 1', agentId: 'a1' }, [])).toBe(null)
+})
+
+test('a mapped skill is an event; another skill or tool is not', () => {
+  expect(toolEvent({ tool: 'Skill', skill: 'superpowers:requesting-code-review' }, [])).toEqual({
+    kind: 'skill', skill: 'superpowers:requesting-code-review', args: '',
+  })
+  expect(toolEvent({ tool: 'Skill', skill: 'frontend-design:frontend-design' }, [])).toBe(null)
+  expect(toolEvent({ tool: 'Read', file_path: 'task-start' } as never, [])).toBe(null)
+})
+
+test('a typed command is the same event as the Skill call; one a plugin ran is none', () => {
+  const event = { kind: 'skill', skill: 'superpowers:brainstorming', args: 'x' }
+  expect(commandEvent({ command: 'superpowers:brainstorming', args: 'x', origin: { kind: 'composer' } })).toEqual(event)
+  expect(toolEvent({ tool: 'Skill', skill: 'superpowers:brainstorming', args: 'x' }, [])).toEqual(event)
+  expect(commandEvent({ command: 'superpowers:brainstorming', args: 'x', origin: { kind: 'plugin' } })).toBe(null)
+  expect(commandEvent({ command: 'compact', args: '', origin: { kind: 'composer' } })).toBe(null)
+  expect(commandEvent({ command: 'superpowers:brainstorming', args: 'x' })).toEqual(event) // no origin: not a plugin's (R16)
+})
+
+test('a shell command is an event when it names a plan script or meets a gate pattern', () => {
+  const { gates } = compileGates(['Scripts[\\\\/]netcheck\\.ps1\\b'])
+  expect(toolEvent({ tool: 'Bash', command: 'git status' }, gates)).toBe(null)
+  expect(toolEvent({ tool: 'Bash', command: 'bash x/task-done p.md 3 b -- t' }, gates)).toEqual({
+    kind: 'shell', command: 'bash x/task-done p.md 3 b -- t',
+  })
+  expect(toolEvent({ tool: 'PowerShell', command: 'Scripts\\netcheck.ps1' }, gates)).toEqual({
+    kind: 'shell', command: 'Scripts\\netcheck.ps1',
+  })
+})
+
+test('a gate pattern JavaScript cannot read is named and left out', () => {
+  const { gates, bad } = compileGates(['ok\\b', '(?P<x>a)', 7])
+  expect(gates.length).toBe(1)
+  expect(bad).toEqual(['(?P<x>a)'])
+})
+
+test('a call is answered unless refused or failed', () => {
+  expect(answered({})).toBe(true)
+  expect(answered({ deny: 'no' })).toBe(false)
+  expect(answered({ isError: true })).toBe(false)
+})
+
+test("task-done's event carries the last 2 KB of its answer; another shell event none", () => {
+  const long = `${'x'.repeat(3000)}\nledger: Task 3: complete`
+  const done = withResult({ kind: 'shell', command: 'task-done p.md 3 b -- t' }, long)
+  expect(done.kind === 'shell' && done.resultText?.length).toBe(2048)
+  expect(done.kind === 'shell' && done.resultText?.endsWith('ledger: Task 3: complete')).toBe(true)
+  expect(withResult({ kind: 'shell', command: 'task-start p.md 3' }, long)).toEqual({ kind: 'shell', command: 'task-start p.md 3' })
+})

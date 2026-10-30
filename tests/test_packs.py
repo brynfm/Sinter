@@ -1,0 +1,293 @@
+"""`cide.py packs` (the user, 2026-10-29): is each copy in third-party/ still its source's current text?"""
+import json
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT, World
+from cidelib import packs
+
+NOW = datetime(2026, 10, 29, 9, 0)
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def upstream(tmp: Path) -> Path:
+    """A repo standing in for a pack's GitHub origin: one copied skill and one file nobody copies."""
+    repo = tmp / 'upstream'
+    repo.mkdir()
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'config', 'user.email', 'u@example.com')
+    git(repo, 'config', 'user.name', 'u')
+    git(repo, 'config', 'commit.gpgsign', 'false')
+    git(repo, 'config', 'uploadpack.allowFilter', 'true')  # file:// clones then really are blobless
+    commit(repo, {'skills/eng/x/SKILL.md': 'x v1\n', 'skills/eng/x/notes.md': 'n\n', 'README.md': 'r1\n'})
+    return repo
+
+
+def commit(repo: Path, files: dict, gone=()) -> str:
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding='utf-8')
+    for rel in gone:
+        git(repo, 'rm', '-r', '-q', rel)
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'change')
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+def git_pack(world: World, repo: Path, pin: str, name='pack', paths='skills/eng/x\n-> x'):
+    world.cide_file(f'third-party/{name}/LICENSE', 'MIT\n')
+    world.cide_file(f'third-party/{name}/x/SKILL.md', 'x v1\n')
+    world.cide_file(f'third-party/{name}/SOURCE.md', (
+        f'# {name}\n\nOrigin: {repo.as_uri()}. Upstream commit {pin}\n(date), copied.\n'
+        f'Upstream paths: {paths}\n\n## Local changes\n\nNone.\n'))
+
+
+def check(world: World):
+    return packs.check_all(world.claude, world.cide / 'third-party', NOW)
+
+
+def test_a_git_pack_at_upstreams_head_is_current(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    git_pack(world, repo, git(repo, 'rev-parse', 'HEAD'))
+    lines, ok = check(world)
+    assert ok and lines == [f'pack: current (upstream {git(repo, "rev-parse", "HEAD")[:12]}).']
+
+
+def test_upstream_moving_without_touching_a_copied_path_is_still_current(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin)
+    head = commit(repo, {'README.md': 'r2\n'})
+    lines, ok = check(world)
+    assert ok and lines == [f'pack: current; upstream moved {pin[:12]} -> {head[:12]} (1 commit), nothing copied '
+                            'changed.']
+
+
+def test_a_change_to_a_copied_path_upstream_is_behind_and_names_the_path(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin)
+    head = commit(repo, {'skills/eng/x/SKILL.md': 'x v2\n', 'skills/eng/x/more.md': 'm\n'})
+    lines, ok = check(world)
+    assert not ok
+    assert lines == [f'pack: BEHIND upstream {pin[:12]} -> {head[:12]}: skills/eng/x (2 files changed). Refresh as '
+                     'third-party/pack/SOURCE.md says.']
+
+
+def test_a_copied_path_gone_upstream_is_behind(tmp_path):
+    # Upstream renamed or dropped the skill (mattpocock 2026-10: diagnose -> diagnosing-bugs).
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin)
+    commit(repo, {'skills/eng/y/SKILL.md': 'y\n'}, gone=['skills/eng/x'])
+    lines, ok = check(world)
+    assert not ok and 'skills/eng/x (gone upstream)' in lines[0]
+
+
+def test_an_unreachable_upstream_is_not_called_current(tmp_path):
+    world = World(tmp_path)
+    git_pack(world, tmp_path / 'no-such-repo', 'a' * 40)
+    lines, ok = check(world)
+    assert not ok and lines[0].startswith('pack: could not reach upstream')
+
+
+def test_a_pin_upstream_no_longer_has_is_not_called_current(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    git_pack(world, repo, 'b' * 40)
+    lines, ok = check(world)
+    assert not ok and lines[0].startswith(f'pack: pinned commit {"b" * 12} is not upstream')
+
+
+def test_a_pack_with_no_upstream_record_says_it_cannot_be_checked(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('third-party/odd/LICENSE', 'MIT\n')
+    world.cide_file('third-party/odd/SOURCE.md', '# odd\n\nOrigin: somewhere.\n')
+    lines, ok = check(world)
+    assert not ok and lines == ['odd: no upstream commit and paths in its SOURCE.md: cannot be checked.']
+
+
+# -- plugin packs: rebuilt from the installed plugin and compared, SOURCE.md aside
+
+def plugin(world: World, text: str, version='1.0.0'):
+    folder = world.home / 'plugin-cache' / 'superpowers' / version
+    (folder / 'skills' / 'brainstorming').mkdir(parents=True)
+    (folder / 'skills' / 'brainstorming' / 'SKILL.md').write_text(text, encoding='utf-8')
+    (folder / 'LICENSE').write_text('MIT\n', encoding='utf-8')
+    world.live_file('plugins/installed_plugins.json', json.dumps({'plugins': {
+        'superpowers@claude-plugins-official': [{'installPath': str(folder), 'version': version}]}}))
+
+
+def plugin_pack(world: World, text: str, version='0.9'):
+    world.cide_file('third-party/superpowers/LICENSE', 'MIT\n')
+    world.cide_file('third-party/superpowers/brainstorming/SKILL.md', text)
+    world.cide_file('third-party/superpowers/SOURCE.md', (
+        f'# superpowers\n\nOrigin: plugin `superpowers@claude-plugins-official`, version {version}, copied from an '
+        'installed plugin.\n'))
+
+
+def test_a_plugin_pack_with_the_installed_plugins_text_is_current_whatever_its_label(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Use superpowers:brainstorming first.\n', version='7.0.0')
+    plugin_pack(world, 'Use brainstorming first.\n')  # the copy rewrites the plugin prefix
+    lines, ok = check(world)
+    assert ok and lines == ['superpowers: current (plugin superpowers@claude-plugins-official 7.0.0).']
+
+
+def test_a_plugin_pack_whose_text_differs_from_the_installed_plugin_is_behind(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'New text.\n', version='7.0.1')
+    plugin_pack(world, 'Old text.\n')
+    lines, ok = check(world)
+    assert not ok and lines == ['superpowers: BEHIND the installed plugin superpowers@claude-plugins-official 7.0.1: '
+                                'python cide.py copy-plugins.']
+
+
+def test_a_plugin_not_installed_here_is_said_and_not_counted_as_behind(tmp_path):
+    world = World(tmp_path)
+    plugin_pack(world, 'Text.\n')
+    lines, ok = check(world)
+    assert ok and lines == ['superpowers: superpowers@claude-plugins-official is not installed here: not checked.']
+
+
+def test_a_plugin_whose_install_folder_is_gone_is_said_and_the_other_packs_still_checked(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    plugin_pack(world, 'Text.\n')
+    world.live_file('plugins/installed_plugins.json', json.dumps({'plugins': {'superpowers@claude-plugins-official': [
+        {'installPath': str(tmp_path / 'removed'), 'version': '7.0.0'}]}}))
+    git_pack(world, repo, git(repo, 'rev-parse', 'HEAD'))
+    lines, ok = check(world)
+    assert not ok and lines[0].startswith('pack: current') and lines[1].startswith(
+        'superpowers: the installed plugin superpowers@claude-plugins-official 7.0.0 could not be read')
+    assert json.loads((world.claude / 'cide' / 'packs-checked.json').read_text(encoding='utf-8'))['ok'] is False
+
+
+def test_an_installed_plugin_older_than_the_copy_says_update_the_plugin_not_copy_over_it(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Old text.\n', version='6.4.1')
+    plugin_pack(world, 'New text.\n', version='7.0.0')
+    lines, ok = check(world)
+    assert not ok and lines == ['superpowers: the installed plugin superpowers@claude-plugins-official 6.4.1 is older '
+                                'than the copy (7.0.0): claude plugin update superpowers@claude-plugins-official, '
+                                'then check again.']
+
+
+# -- odd inputs: a file as an upstream path, an unreadable listing, a note in another encoding, no login prompts
+
+def test_a_copied_file_changing_upstream_is_behind(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin, paths='README.md -> x/README.md')
+    commit(repo, {'README.md': 'r2\n'})
+    lines, ok = check(world)
+    assert not ok and 'README.md (1 file changed)' in lines[0]
+
+
+def test_a_path_upstream_cannot_list_is_an_error_not_gone(tmp_path, monkeypatch):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin)
+    commit(repo, {'README.md': 'r2\n'})
+    real = packs._git
+
+    def failing_listing(*args, cwd=None):
+        if 'ls-tree' in args:
+            return subprocess.CompletedProcess(list(args), 128, '', 'fatal: unable to read tree')
+        return real(*args, cwd=cwd)
+    monkeypatch.setattr(packs, '_git', failing_listing)
+    lines, ok = check(world)
+    assert not ok and 'gone' not in lines[0] and 'could not list skills/eng/x upstream' in lines[0]
+
+
+def test_a_source_note_with_a_bom_and_crlf_parses_and_one_not_in_utf8_is_said(tmp_path):
+    text = ('Origin: https://github.com/o/r. Upstream commit ' + 'c' * 40 + '\r\nUpstream paths: skills/a -> a\r\n')
+    assert packs.parse_source(('﻿' + text).encode('utf-8').decode('utf-8-sig')).paths == ['skills/a']
+    world = World(tmp_path)
+    world.cide_file('third-party/odd/LICENSE', 'MIT\n')
+    world.cide_file('third-party/odd/SOURCE.md', b'Origin: \xff\xfe bad\n')
+    lines, ok = check(world)
+    assert not ok and lines == ['odd: no upstream commit and paths in its SOURCE.md: cannot be checked.']
+
+
+def test_git_never_asks_for_a_login(monkeypatch):
+    # A private or moved repo answers 401: with no helper and no prompt, git fails at once instead of waiting.
+    seen = {}
+
+    def record(command, **kwargs):
+        seen.update(command=command, env=kwargs['env'])
+        return subprocess.CompletedProcess(command, 0, '', '')
+    monkeypatch.setattr(packs.subprocess, 'run', record)
+    packs._git('ls-remote', 'https://github.com/o/r', 'HEAD')
+    assert seen['command'][:3] == ['git', '-c', 'credential.helper=']
+    assert seen['env']['GIT_TERMINAL_PROMPT'] == '0' and seen['env']['GCM_INTERACTIVE'] == 'never'
+
+
+def test_a_record_that_cannot_be_written_is_said_and_the_lines_kept(tmp_path):
+    world = World(tmp_path)
+    (world.claude / 'cide' / 'packs-checked.json').mkdir(parents=True)  # a folder where the file goes
+    lines, ok = check(world)
+    assert not ok and lines[-1].startswith('Could not record this check')
+
+
+# -- the record of the last check, and install's reminder
+
+def test_a_check_records_its_date_and_install_reminds_only_when_a_week_has_passed(tmp_path):
+    world = World(tmp_path)
+    assert packs.reminder(world.claude, NOW) == [
+        'Third-party copies never checked against their sources here: python cide.py packs.']
+    check(world)
+    stamp = json.loads((world.claude / 'cide' / 'packs-checked.json').read_text(encoding='utf-8'))
+    assert stamp['checked'] == NOW.isoformat(timespec='seconds') and stamp['ok'] is True
+    assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS)) == []
+    assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS, hours=1)) == [
+        'Third-party copies last checked against their sources 7 days ago: python cide.py packs.']
+
+
+def test_a_failed_check_is_reminded_at_once(tmp_path):
+    world = World(tmp_path)
+    git_pack(world, tmp_path / 'no-such-repo', 'a' * 40)
+    check(world)
+    assert packs.reminder(world.claude, NOW) == [
+        'Third-party copies: the last check found one behind or unchecked: python cide.py packs.']
+
+
+def test_the_cli_prints_each_pack_and_fails_when_one_is_behind(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    pin = git(repo, 'rev-parse', 'HEAD')
+    git_pack(world, repo, pin)
+    code, out = world.run('packs', now=NOW)
+    assert code == 0 and out.startswith('pack: current')
+    commit(repo, {'skills/eng/x/SKILL.md': 'x v2\n'})
+    code, out = world.run('packs', now=NOW)
+    assert code == 1 and 'BEHIND' in out
+
+
+def test_every_committed_git_pack_names_its_upstream_commit_and_paths():
+    for folder in sorted(path for path in (ROOT / 'third-party').iterdir() if path.is_dir()):
+        if folder.name in packs.plugin_copies.PACKS:
+            continue
+        source = packs.parse_source((folder / 'SOURCE.md').read_text(encoding='utf-8'))
+        assert source and source.url.startswith('https://github.com/') and len(source.commit) == 40, folder.name
+        assert source.paths and all(' ' not in path for path in source.paths), (folder.name, source.paths)
+
+
+def test_the_path_list_ends_at_the_next_field_and_may_wrap():
+    # cloudflare's "Why a copy:" follows its list on the next line; mattpocock's list wraps over several.
+    assert packs.parse_source((ROOT / 'third-party' / 'cloudflare' / 'SOURCE.md').read_text(
+        encoding='utf-8')).paths == ['skills/security-audit']
+    paths = packs.parse_source((ROOT / 'third-party' / 'mattpocock' / 'SOURCE.md').read_text(encoding='utf-8')).paths
+    assert len(paths) == 9 and 'skills/productivity/writing-for-agents' in paths
+    text = ('Origin: https://github.com/o/r. Upstream commit ' + 'c' * 40 + '\nUpstream paths: skills/a -> a,\n'
+            'skills/b -> b\nRefresh: run the tests, then copy x -> y.\n')
+    assert packs.parse_source(text).paths == ['skills/a', 'skills/b']
+
+
+def test_install_shows_the_reminder_in_its_plan(tmp_path):
+    world = World(tmp_path)
+    code, out = world.run('install', '--machine', 'home', now=NOW)
+    assert code == 0 and 'Third-party copies never checked against their sources here' in out

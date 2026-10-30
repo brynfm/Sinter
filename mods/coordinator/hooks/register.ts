@@ -1,0 +1,1432 @@
+// The coordinator mod's loop (design §5): every two minutes, in the session holding a /sessions project's
+// coordinator role, read the board, raise desktop notifications for the user, wake the coordinator when something
+// needs it, and write the dashboard's data; sooner when a session file changes or a message arrives (user: the
+// board lagged up to two minutes). Each step of a tick runs in its own short timer callback (one long callback was
+// seen to die silently). One tick at a time, one timer for the next. What to do is decide.ts's; this file only
+// talks to the engine.
+
+import type { EngineInterface, Register } from 'claude-code'
+import {
+  addressKey, deliveryOf, digestText, heldKey, isRoutineDone, leaksPlace, parseAdvance, senderOf, type Advance,
+} from './advance.ts'
+import type { CoordinatorHeldDone } from '../types'
+import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
+import { answered, commandEvent, compileGates, toolEvent, withResult, type JobEvent } from './jobs.ts'
+import { decide, freshMemory, wakePrompt, type Decision, type Memory, type Toast } from './decide.ts'
+import {
+  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
+} from './pane.ts'
+import { drawPane } from './panedraw.tsx'
+import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
+import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
+import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
+import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
+import { refreshesStatusLine } from './statusline.ts'
+import {
+  agentEnded, agentHeard, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskRows, deskSpawned,
+  deskStarted, deskStepped, deskTotal, type Desk, type Running,
+} from './agents.ts'
+import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Platform, type Program } from './toast.ts'
+
+const MIN = 60_000
+const TICK_MS = 2 * MIN
+const ROLE_RECHECK_MS = 10 * MIN
+const AGREEMENT_RECHECK_MS = 30 * MIN
+const STEP_MS = 50
+const SUSPECT_WINDOW_MS = 10 * MIN // an API error this soon after a wake: a usage limit, likely
+const BUSY_EXPIRES_MS = 30 * MIN // a turn with no end seen (a background agent's) stops counting as busy
+const LOG_LINES = 20
+const PAGE_FILES = ['index.html', 'style.css', 'app.js']
+const BEAT_MS = 10_000 // how often the coordinator session looks for changed session files
+const POKE_MS = 3_000 // a message's sender may write its status just after sending
+const TICK_STALE_MS = 5 * MIN // a tick this old never finished: a callback died
+const NOTICES_KEPT = 20
+const TIDY_EVERY_MS = 24 * 60 * MIN
+const TIDY_KEY = 'tidy' // in $.store, shared by every session on this machine: one tidy a day between them
+// The project's sessions database (sessions.py, stage 1a): every session's write lands in it. Its journal
+// (`sessions.db-journal`) comes and goes inside a write; only the database itself is watched.
+const DB_FILE = 'sessions.db'
+const BACKUP_KEY = 'backup:' // + the project root, in $.store: one backup a day per project, between its sessions
+const TOKENS_EVERY_MS = 60 * MIN
+const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: one scan start an hour between sessions
+const REQUESTS_KEPT = 5
+const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
+const EVENT_RETRY_MS = 2_000
+const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wait is no failure (R29)
+const STATUS_LINE_TIMEOUT_MS = 20_000
+// One heartbeat (the user, 2026-10-23): while this mod beats for the coordinator (its board read this recent, coordinator.md
+// §7), a /loop tick is told once to end the /loop, then dropped. 47 ticks on 10-22 and 10-23 acted 3 times; one came
+// back after a compaction. Where the mod is not loaded (a sandbox), nothing here runs and the /loop is the heartbeat.
+// Only the bare tick: a scheduled prompt carrying more (a reset-time Carry on) goes on.
+const LOOP_TICK = 'Heartbeat: coordinator.md §7.'
+const BEAT_FRESH_MS = 5 * MIN
+const LOOP_END = 'The coordinator mod is this session\'s heartbeat: it reads the board every two minutes and wakes you ' +
+  'when something needs you, so a /loop only doubles the cost (the user, 2026-10-23: one heartbeat). End this /loop ' +
+  'now (CronList, then CronDelete on its "Heartbeat: coordinator.md §7." job) and do nothing else this turn.'
+const LOOP_DROPPED = 'A /loop heartbeat tick was dropped: the coordinator mod is the heartbeat. End the /loop ' +
+  '(CronList, then CronDelete).'
+// Routine Done without a coordinator turn (j549 D3, docs/2026-10-23-routine-done-design.md).
+const ADVANCE_TIMEOUT_MS = 20_000 // a run past this counts as failed and frees the lock
+const DONE_SETTLE_MS = 5_000 // a Done's sender writes its status just after sending (POKE_MS): advance after that
+const DONE_HELD = 'routine Done: the mod sent the next work'
+const DONE_CUT_SHORT = 'a Done hold ran out of time: delivered' // the dispatch went on without the hook
+const DONE_SHAPE_CHARS = 200 // the first delivery logged, to see whether `e.text` carries the wrapper
+// + the project root, in $.store: the held Dones outlive a restart (a consumed message has no other copy).
+const HELD_DONES_KEY = 'heldDones:'
+// An older load's list, in $.state (lost at a restart): moved to the store by the first read or write of a load.
+const HELD_DONES_STATE = { plugin: 'coordinator', key: 'heldDones' } as const
+
+const slashes = (path: string) => path.replace(/\\/g, '/')
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// This load's own state: a reload starts it over (memory that must outlast one is in $.store).
+const live = {
+  started: false,
+  pid: null as string | null,
+  platform: null as Platform | null,
+  heavyPrograms: [] as Program[], // the `heavyPrograms` option: notifications wait while one of these runs
+  keep: { subagentDays: 30, conversationDays: 365 }, // the `subagentDays` and `conversationDays` options
+  nudge: true, // the `nudge` option: the mod sends a stalled session Carry on itself
+  nudgeRefused: [] as string[], // sessions whose Carry on the engine did not deliver, for the next tick
+  busySince: null as number | null,
+  lastActiveMs: null as number | null,
+  usageSuspect: false,
+  lastWakeAt: null as number | null,
+  lastWake: null as { at: string; reasons: string[] } | null,
+  refusedWake: null as string[] | null, // reason keys of a wake the engine refused: told again next tick
+  dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
+  roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
+  boardReadAt: null as number | null, // the last board read that worked: the mod is the heartbeat while it is recent
+  loopTold: false, // a /loop tick was told to end its /loop: later ones are dropped
+  gates: [] as RegExp[], // the board's gate patterns (R15)
+  badGates: '', // the patterns last named as unreadable
+  pageCopied: false,
+  log: [] as string[],
+  tick: 0, // the running tick's number: a tick given up as stale finds a newer number and changes nothing
+  tickRunning: false,
+  tickStartedAt: 0,
+  timer: null as { cancel: () => void } | null, // the next tick's, the only one
+  dueAt: null as number | null, // when `timer` fires
+  pokedDuringTick: false,
+  beating: false,
+  signature: null as string | null, // the session files' names, times and sizes at the last beat
+  saidHeadless: false,
+  budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
+  requests: [] as RequestResult[], // the last side-bar requests, as `sessions.py requests` answered them
+  requesting: false,
+  requestsRetryAt: 0,
+  statusLineRunning: false,
+  statusLineAgain: false, // asked for while a run was under way: one more run after it
+  asked: null as string | null, // the question this mod last made the stuck line, for `asked --answered`
+  askQueue: [] as string[][], // `asked` runs waiting, in order: a clear never overtakes its set
+  asking: false,
+  speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
+  paneOption: true, // the `pane` option: open the session pane by itself in VS Code
+  paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
+  paneTimer: false, // a two-minute read is waiting
+  here: null as Here | null, // `here --json`'s last answer, which the pane draws
+  paneError: null as string | null, // why the last `here --json` gave no data; null once one did
+  paneRows: new Set<number>(), // the job rows the person opened
+  terminalNote: null as string | null, // why the pane's last Open terminal opened none; cleared by the next press
+  agents: new Map() as Running, // this session's agents running now (agents.ts)
+  agentsSaved: null as number | null, // the count `sessions.py agents` last saved; null: none yet by this load
+  agentsQueued: false, // a save waits for the burst to settle
+  agentsChain: Promise.resolve(), // one save at a time, in order
+  desk: new Map() as Desk, // the helper desk's per-agent records (agents.ts, j775 D1)
+  deskPending: { ids: [] as string[], cost: 0 }, // seen since the last write of the conversation total
+  deskWrittenMs: 0, // when the total was last written
+  deskQueued: false, // a throttled step's write waits
+  deskChain: Promise.resolve(), // one total write at a time, in order
+  deskTicking: false, // the 30 s redraw waits
+  holdDone: true, // the `holdDone` option: routine Dones held once advance sent the next work (j549 D3)
+  advanceChain: Promise.resolve() as Promise<unknown>, // one `sessions.py advance` at a time
+  advanceSaid: '', // the last advance failure noted: told once per change
+  addressNames: new Map<string, string>(), // session names by addressKey, from every advance answer: a Done's sender
+  jobs: [] as BoardJob[], // the last board's jobs: a Done with no wrapper is its first job's owner's
+  dayOpen: false, // the last board's day open, paused or not: a closed day wakes for no digest, so its Dones go through
+  saidDoneShape: false,
+  heldChain: Promise.resolve() as Promise<unknown>, // the held Dones' reads and writes, one at a time
+  heldMoved: false, // this load moved an older load's $.state list to the store
+}
+
+// Every session of a set-up project: its running agents, saved through `sessions.py agents` AGENTS_SETTLE_MS after a
+// change (a burst of starts is one run), only when the count moved; sessions.db changes, so the board follows.
+const AGENTS_SETTLE_MS = 1_000
+
+const reportAgents = ($: EngineInterface) => {
+  if (live.agentsQueued) return
+  live.agentsQueued = true
+  $.clock.after(AGENTS_SETTLE_MS, () => {
+    live.agentsQueued = false
+    live.agentsChain = live.agentsChain.then(() => saveAgents($)).catch(() => {})
+  })
+}
+
+const saveAgents = async ($: EngineInterface) => {
+  const running = agentsRunning(live.agents, await $.clock.now())
+  if (running === live.agentsSaved) return
+  const root = await projectRoot($)
+  if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
+  await readPid($)
+  const ran = await runSessions($, ['agents', '--running', String(running)])
+  if (ran.exitCode === 0) live.agentsSaved = running
+  else await note($, `agents failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+}
+
+// j775 D1, the helper desk's conversation total, in $.state: the pane reads it while drawing, so a write redraws it.
+// Written at an agent's start and end; for its steps at most once per DESK_WRITE_MS (the throttle gates the write).
+const DESK_STATE = { plugin: 'coordinator', key: 'desk' } as const
+const DESK_WRITE_MS = 5_000
+const DESK_TICK_MS = 30_000 // while an agent runs: its elapsed time moves
+
+const deskSeen = ($: EngineInterface, id: string, cost: number, now: number, force: boolean) => {
+  const pending = live.deskPending
+  if (!pending.ids.includes(id)) pending.ids.push(id)
+  pending.cost += cost
+  const due = live.deskWrittenMs + DESK_WRITE_MS
+  if (force || now >= due) return writeDesk($, now)
+  if (live.deskQueued) return
+  live.deskQueued = true
+  $.clock.after(due - now, async () => {
+    live.deskQueued = false
+    try {
+      writeDesk($, await $.clock.now())
+    } catch (error) {
+      await note($, `desk total not saved: ${String(error).slice(0, 120)}`).catch(() => {})
+    }
+  })
+}
+
+const writeDesk = ($: EngineInterface, now: number) => {
+  const { ids, cost } = live.deskPending
+  if (ids.length === 0 && cost === 0) return
+  live.deskPending = { ids: [], cost: 0 }
+  live.deskWrittenMs = now
+  live.deskChain = live.deskChain.then(async () => {
+    const { value } = await $.state.get(DESK_STATE)
+    await $.state.set(DESK_STATE, deskTotal(value, ids, cost))
+  }).catch(error => note($, `desk total not saved: ${String(error).slice(0, 120)}`).catch(() => {}))
+}
+
+// While an agent runs and the pane is placed, a redraw every DESK_TICK_MS; never refreshStatusLine (a Python run).
+const deskTick = ($: EngineInterface) => {
+  if (live.deskTicking) return
+  live.deskTicking = true
+  $.clock.after(DESK_TICK_MS, async () => {
+    live.deskTicking = false
+    try {
+      if (agentsRunning(live.agents, await $.clock.now()) === 0) return
+      if ((await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)) $.ui.invalidate('ui.render')
+      deskTick($)
+    } catch (error) {
+      await note($, `desk redraw failed: ${String(error).slice(0, 120)}`).catch(() => {})
+    }
+  })
+}
+
+// The pane's Agents section: rows from module memory, the total from $.state (read here: its writes redraw). A
+// description no spawn gave comes from the agent list, asked once per agent, else the pane reads `agent`. The total
+// counts at least the rows (a write not landed yet). Any failure: no section.
+const paneDesk = async ($: EngineInterface): Promise<PaneDesk | null> => {
+  try {
+    const { value } = await $.state.get(DESK_STATE)
+    const rows = deskRows(live.agents, live.desk, await $.clock.now())
+    const unlisted = rows.filter(row => !row.description && !live.desk.get(row.id)?.listTried)
+    if (unlisted.length > 0) {
+      const listed = await $.agent.list().catch(() => [])
+      for (const row of unlisted) {
+        row.description = listed.find(agent => agent.id === row.id)?.description ?? ''
+        deskListed(live.desk, row.id, row.description)
+      }
+    }
+    return { rows, agents: Math.max(value?.ids.length ?? 0, rows.length), cost: value?.cost ?? 0 }
+  } catch {
+    return null
+  }
+}
+
+const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
+const TERMINAL_ASK_WAIT_MS = 10_000 // the extension looks every 3 s: an ask still there 10 s on was taken by none
+const PANE_OPENED_KEY = 'paneOpened' // the conversations whose pane opened by itself: never again, a reload included
+const PANE_OPENED_KEPT = 100
+
+const note = async ($: EngineInterface, line: string) => {
+  live.log = [...live.log, `${iso(await $.clock.now())} ${line}`].slice(-LOG_LINES)
+}
+
+type Usages = { fiveHour: Usage | null; sevenDay: Usage | null }
+type Reading = Usages & { at: string } // board --json's usage: the newest reading any session saved
+type Tick = {
+  board?: Board
+  error?: string
+  heavy?: boolean // a heavy program runs
+  usage?: Usages
+  reading?: Reading
+  decision?: Decision
+  advance?: Advance | null // this tick's `sessions.py advance --json`; absent: not run
+  memoryKey?: string
+  notices?: Notice[]
+}
+// A step returns nothing to go on, or how long until the next tick to stop this one there.
+type Step = ($: EngineInterface, tick: Tick) => Promise<number | undefined>
+
+const usagesOf = (limits: { kind: string; percentUsed: number; resetsAt?: string }[]): Usages => {
+  const pick = (kind: string): Usage | null => {
+    const limit = limits.find(l => l.kind === kind)
+    return limit ? { percentUsed: limit.percentUsed, resetsAt: limit.resetsAt ?? null } : null
+  }
+  return { fiveHour: pick('five_hour'), sevenDay: pick('seven_day') }
+}
+
+const usageNow = async ($: EngineInterface): Promise<Usages> => usagesOf((await $.session.usage()).rateLimits)
+
+// The board's usage as a reading, or null when it is missing or lacks a time.
+const readingFrom = (value: unknown): Reading | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const raw = value as Record<string, unknown>
+  const usage = (part: unknown): Usage | null => {
+    const u = part as Record<string, unknown> | null
+    if (typeof u !== 'object' || u === null || typeof u.percentUsed !== 'number' || !Number.isFinite(u.percentUsed)) return null
+    return { percentUsed: u.percentUsed, resetsAt: typeof u.resetsAt === 'string' ? u.resetsAt : null }
+  }
+  if (typeof raw.at !== 'string' || !Number.isFinite(Date.parse(raw.at))) return null
+  return { at: raw.at, sevenDay: usage(raw.sevenDay), fiveHour: usage(raw.fiveHour) }
+}
+
+// The project root, never the working directory: a shell `cd` moves the latter (2026-10-14: the coordinator's
+// `cd .claude/session-roles` stopped the board for good).
+const projectRoot = async ($: EngineInterface) => slashes(await $.session.root())
+
+const agreement: Step = async $ => {
+  return (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)) ? undefined : AGREEMENT_RECHECK_MS
+}
+
+// Windows names itself in OS; elsewhere `uname -s` says Linux or Darwin.
+const platformOf = async ($: EngineInterface): Promise<Platform> => {
+  if ((await $.env.get('OS')) === 'Windows_NT') return 'windows'
+  const ran = await $.process.run(['uname', '-s'], { timeoutMs: 15_000 })
+  const name = ran.stdout.trim()
+  return name === 'Linux' ? 'linux' : name === 'Darwin' ? 'mac' : 'other'
+}
+
+// The /sessions skill's own rule: `python` on Windows, `python3` elsewhere.
+const python = () => (live.platform === 'windows' ? 'python' : 'python3')
+
+// sessions.py tells sessions apart by Claude Code's process id, which a mod's child does not inherit: the
+// child's parent is the engine, so a python child's getppid() is it (probe, 2026-10-13). Read once, by the first
+// tick, measure or event: a reading or call before the first tick needs it too (R32).
+const readPid = async ($: EngineInterface) => {
+  if (live.platform === null) live.platform = await platformOf($)
+  if (live.pid === null) {
+    const ran = await $.process.run([python(), '-c', 'import os;print(os.getppid())'], { timeoutMs: 15_000 })
+    live.pid = ran.stdout.trim() || null
+  }
+}
+
+const enginePid: Step = async $ => {
+  await readPid($)
+  return undefined
+}
+
+// Where the /sessions installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
+const sessionsScript = async ($: EngineInterface) => {
+  const home = slashes((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '')
+  return `${slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)}/skills/sessions/sessions.py`
+}
+
+// Once a day per project, by any of its sessions: `sessions.py backup` copies the database to
+// session-roles/backup/ (seven kept). Marked before it runs, so a failing backup waits a day. Never stops the tick.
+const backupProject = async ($: EngineInterface) => {
+  const root = await projectRoot($)
+  const key = `${BACKUP_KEY}${root}`
+  const now = await $.clock.now()
+  const mark = (await $.store.get(key)) as { at: number } | undefined
+  if (mark && now - mark.at < TIDY_EVERY_MS) return
+  await $.store.set(key, { at: now })
+  try {
+    const ran = await runSessions($, ['backup'])
+    const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
+    await note($, ran.exitCode === 0 ? `backup: ${said}` : `backup failed (exit ${ran.exitCode}): ${said}`)
+  } catch (error) {
+    await note($, `backup failed: ${String(error).slice(0, 160)}`)
+  }
+}
+
+// Once a day, between all sessions on this machine: subagent transcripts past `subagentDays` deleted, Claude Code's
+// conversation retention set to `conversationDays` (sessions.py tidy). Marked before it runs, so a failing tidy
+// waits a day; a changed setting runs it at once. Never stops the tick: the board matters more. The project's
+// daily backup runs first.
+const tidy: Step = async $ => {
+  await backupProject($)
+  const now = await $.clock.now()
+  const { subagentDays, conversationDays } = live.keep
+  const mark = (await $.store.get(TIDY_KEY)) as { at: number; subagentDays: number; conversationDays: number } | undefined
+  const same = mark && mark.subagentDays === subagentDays && mark.conversationDays === conversationDays
+  if (same && now - mark.at < TIDY_EVERY_MS) return undefined
+  await $.store.set(TIDY_KEY, { at: now, subagentDays, conversationDays })
+  try {
+    const argv = [python(), await sessionsScript($), 'tidy', '--subagent-days', String(subagentDays),
+      '--conversation-days', String(conversationDays)]
+    const ran = await $.process.run(argv, { cwd: await projectRoot($), timeoutMs: 120_000 })
+    const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
+    await note($, ran.exitCode === 0 ? `tidy: ${said}` : `tidy failed (exit ${ran.exitCode}): ${said}`)
+  } catch (error) {
+    await note($, `tidy failed: ${String(error).slice(0, 160)}`)
+  }
+  return undefined
+}
+
+// Once an hour, between all sessions on this machine: `sessions.py tokens --update --detach` starts the token scan as
+// its own console-less, low-priority process and returns at once; the scan itself skips a fresh store or a busy
+// machine. Marked before it runs, so a failing start waits an hour. A failure is noted, never stops the tick.
+const tokens: Step = async $ => {
+  const now = await $.clock.now()
+  const mark = (await $.store.get(TOKENS_KEY)) as { at: number } | undefined
+  if (mark && now - mark.at < TOKENS_EVERY_MS) return undefined
+  await $.store.set(TOKENS_KEY, { at: now })
+  try {
+    const ran = await runSessions($, ['tokens', '--update', '--detach', '--if-older', '60', '--quiet'])
+    const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
+    if (ran.exitCode !== 0) await note($, `tokens failed (exit ${ran.exitCode}): ${said}`)
+  } catch (error) {
+    await note($, `tokens failed: ${String(error).slice(0, 160)}`)
+  }
+  return undefined
+}
+
+// sessions.py run as this session: its id and Claude Code's process id say who asks (the coordinator's commands
+// refuse anyone else).
+const runSessions = async ($: EngineInterface, args: string[], timeoutMs = 60_000, stdin?: string) => {
+  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id() }
+  if (live.pid) env.CLAUDE_PID = live.pid
+  return $.process.run([python(), await sessionsScript($), ...args], {
+    cwd: await projectRoot($),
+    env,
+    timeoutMs,
+    ...(stdin === undefined ? {} : { stdin }),
+  })
+}
+
+// The usage budget (spec B3): a reading on the board newer than the ledger's goes to `sessions.py budget`, which
+// counts today's share of the week; spent, decide tells the user and the coordinator once, and nothing pauses (j275).
+// After the board (it carries the reading, R9): its write changes sessions.db, so the next beat shows the spend. A
+// failed run is tried again next tick.
+const readUsage = (tick: Tick): Reading | null => readingFrom(tick.board?.usage)
+
+const budget: Step = async ($, tick) => {
+  if (!live.dashboard) return undefined // the coordinator's alone (spec J6)
+  const reading = readUsage(tick)
+  if (reading === null) return undefined
+  tick.reading = reading
+  const at = Date.parse(reading.at)
+  const seven = reading.sevenDay
+  if (seven === null || (live.budgetAt !== null && at <= live.budgetAt)) return undefined
+  const ran = await runSessions($, [
+    'budget', '--percent', String(seven.percentUsed), ...(seven.resetsAt ? ['--resets-at', seven.resetsAt] : []), '--at', reading.at,
+  ])
+  if (ran.exitCode !== 0) {
+    await note($, `budget failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+    return undefined
+  }
+  live.budgetAt = at
+  let reply: { justSpent?: unknown; used?: unknown; budget?: unknown } = {}
+  try {
+    reply = JSON.parse(ran.stdout.trim().split('\n').pop() ?? '')
+  } catch {
+    // An older sessions.py: the board still shows what it did.
+  }
+  if (reply.justSpent === true) {
+    live.pokedDuringTick = true // this tick's board predates the reading: read it again in POKE_MS, so decide tells it
+    const worth = typeof reply.used === 'number' && typeof reply.budget === 'number' && reply.budget > 0
+      ? `${(reply.used / reply.budget).toFixed(1)} days' worth`
+      : `${String(reply.used)}% used`
+    await note($, `today's usage share spent (${worth}): a warning, the day runs on`)
+  }
+  return undefined
+}
+
+const readTheBoard: Step = async ($, tick) => {
+  const ran = await runSessions($, ['board', '--json'])
+  const got = readBoard(ran.exitCode, ran.stdout)
+  if ('error' in got) {
+    tick.error = got.error
+    await note($, `board failed: ${got.error.slice(0, 160)}`)
+    return live.dashboard ? undefined : ROLE_RECHECK_MS
+  }
+  tick.board = got.board
+  live.boardReadAt = await $.clock.now()
+  live.jobs = got.board.jobs ?? []
+  live.dayOpen = !!got.board.day?.open
+  const { gates, bad } = compileGates(got.board.gates)
+  live.gates = gates
+  if (bad.join('\n') !== live.badGates) {
+    live.badGates = bad.join('\n')
+    if (bad.length > 0) await note($, `gate patterns JavaScript cannot read, left out: ${bad.join(', ').slice(0, 160)}`)
+  }
+  const held = Date.parse(got.board.budget?.at ?? '') // the ledger's newest reading: after a reload, not given again
+  if (Number.isFinite(held)) live.budgetAt = Math.max(live.budgetAt ?? held, held)
+  live.roles = got.board.caller.isCoordinator ? `${slashes(got.board.project)}/.claude/session-roles` : null
+  live.dashboard = live.roles && `${live.roles}/dashboard`
+  if (live.dashboard && !live.beating) {
+    live.beating = true
+    $.clock.every(BEAT_MS, () => {
+      beat($).catch(error => note($, `beat failed: ${String(error).slice(0, 160)}`).catch(() => {}))
+    })
+  }
+  // Each board read runs the day plan's routine step (j549 D3): what it grants goes out with no model call.
+  if (live.dashboard && planOpen(got.board.day, live.boardReadAt)) tick.advance = await advancePlan($)
+  return live.dashboard ? undefined : ROLE_RECHECK_MS
+}
+
+// The day open and not paused: advance's fill runs only then (spec D2 step 3), so the mod runs it only then.
+const planOpen = (day: Board['day'] | null, now: number) =>
+  !!day?.open && !(day.pausedUntil && Date.parse(day.pausedUntil) > now)
+
+// One `sessions.py advance --json`, given up after ADVANCE_TIMEOUT_MS (a hung run counts as failed). Null: no answer.
+const advanceOnce = ($: EngineInterface): Promise<{ advance: Advance | null; why: string }> => new Promise(resolve => {
+  const timer = $.clock.after(ADVANCE_TIMEOUT_MS, () => resolve({ advance: null, why: 'timed out' }))
+  runSessions($, ['advance', '--json'], ADVANCE_TIMEOUT_MS).then(ran => {
+    timer.cancel()
+    const advance = parseAdvance(ran.exitCode, ran.stdout)
+    resolve({ advance, why: advance ? '' : `exit ${ran.exitCode}: ${(ran.stdout + ran.stderr).trim().slice(0, 160)}` })
+  }, error => {
+    timer.cancel()
+    resolve({ advance: null, why: String(error).slice(0, 160) })
+  })
+})
+
+// Advance, one run at a time (a board read's and a Done's may overlap), then its grants sent as the mod's Carry on is.
+const advancePlan = async ($: EngineInterface): Promise<Advance | null> => {
+  const run = live.advanceChain.then(() => advanceOnce($))
+  live.advanceChain = run.catch(() => {})
+  const { advance, why } = await run
+  if (advance === null) {
+    if (why !== live.advanceSaid) await note($, `advance failed (${why})`)
+    live.advanceSaid = why
+    return null
+  }
+  live.advanceSaid = ''
+  for (const entry of [...advance.cleared, ...advance.sends, ...advance.released])
+    if (entry.address) live.addressNames.set(addressKey(entry.address), entry.name)
+  for (const r of advance.released) await note($, `released ${r.name}`)
+  for (const s of advance.sends) {
+    try {
+      const sent = await $.session.send({ to: { sessionId: s.sessionId }, text: s.text })
+      await note($, sent.isDelivered ? `granted ${s.name}` : `granted ${s.name}, not delivered: ${sent.reason}`)
+    } catch (error) {
+      await note($, `granted ${s.name}, send failed: ${String(error).slice(0, 120)}`)
+    }
+  }
+  return advance
+}
+
+// While this session beats for the coordinator (its board read this recent): the /loop guard's test (j546).
+const beatsForCoordinator = async ($: EngineInterface) =>
+  live.dashboard !== null && live.boardReadAt !== null && (await $.clock.now()) - live.boardReadAt < BEAT_FRESH_MS
+
+// A routine Done from another session (spec D3): held, the reason, once advance after the settle answered and the
+// sender's place does not leak; else null, and it is delivered. Needs are no reason to deliver: decide's deduped
+// `free` and `needs:<sig>` wake for them, the digest in that wake, so a standing need costs no turn per Done.
+// `signal`: the dispatch's. Aborted mid-settle or mid-advance (the budget ran out and the hook's .catch delivered it, or
+// a hook above answered): nothing held, one note, and the wait for advance given up (its run goes on, its sends too).
+const holdRoutineDone = async (
+  $: EngineInterface, e: { text: string; origin: { kind: string }; agentId?: string }, signal: AbortSignal,
+): Promise<string | null> => {
+  if (!live.holdDone || e.agentId !== undefined) return null
+  if (e.origin.kind !== 'peer-send-message' && e.origin.kind !== 'peer') return null
+  if (!(await beatsForCoordinator($))) return null
+  if (!live.saidDoneShape) {
+    live.saidDoneShape = true
+    await note($, `a peer's message arrives as: ${e.text.slice(0, DONE_SHAPE_CHARS)}`)
+  }
+  if (!isRoutineDone(e.text)) return null
+  const delivery = deliveryOf(e.text)
+  const sender = senderOf(delivery, live.jobs)
+  if (sender === null) return null
+  // Closed: nothing would wake for the digest. Paused: held, the next turn carries it.
+  if (!live.dayOpen) return null
+  const at = await $.clock.now()
+  const abandoned = new Promise<null>(resolve => {
+    if (signal.aborted) resolve(null)
+    else signal.addEventListener('abort', () => resolve(null), { once: true })
+  })
+  const settled = await $.clock.sleep(DONE_SETTLE_MS, { signal }).then(() => true, () => false)
+  const advance = settled ? await Promise.race([advancePlan($), abandoned]) : null
+  if (signal.aborted) {
+    await note($, DONE_CUT_SHORT)
+    return null
+  }
+  if (advance === null || leaksPlace(advance, sender)) return null
+  // By address: the name an advance answer gave either of them (this one's included), else the first address.
+  const name = 'addresses' in sender
+    ? (sender.addresses.map(a => live.addressNames.get(addressKey(a))).find(n => n !== undefined) ?? sender.addresses[0])
+    : sender.name
+  await changeHeld($, held => [...held, { at, sender: name, body: delivery.body }])
+  await note($, `held a routine Done from ${name}`)
+  return DONE_HELD
+}
+
+// The held Dones, in $.store by project. Every read and write in turn (an in-process chain), so a hold and a clear
+// never drop each other's change; the first of a load moves an older load's $.state list in.
+const withHeld = <T>($: EngineInterface, work: (key: string, held: CoordinatorHeldDone[]) => Promise<T>): Promise<T> => {
+  const run = live.heldChain.then(async () => {
+    const key = `${HELD_DONES_KEY}${await projectRoot($)}`
+    if (!live.heldMoved) {
+      live.heldMoved = true
+      await moveStateHeld($, key).catch(error => note($, `held Dones not moved from $.state: ${String(error).slice(0, 120)}`))
+    }
+    return work(key, ((await $.store.get(key)) as CoordinatorHeldDone[] | undefined) ?? [])
+  })
+  live.heldChain = run.catch(() => {})
+  return run
+}
+const readHeld = ($: EngineInterface) => withHeld($, async (_key, held) => held)
+const changeHeld = ($: EngineInterface, change: (held: CoordinatorHeldDone[]) => CoordinatorHeldDone[]) =>
+  withHeld($, (key, held) => $.store.set(key, change(held)))
+
+// Oldest first, none twice (a move that stopped between its two writes is made again by the next load).
+const moveStateHeld = async ($: EngineInterface, key: string) => {
+  const { value: old = [] } = await $.state.get(HELD_DONES_STATE)
+  if (old.length === 0) return
+  const kept = ((await $.store.get(key)) as CoordinatorHeldDone[] | undefined) ?? []
+  const keys = new Set(kept.map(heldKey))
+  await $.store.set(key, [...kept, ...old.filter(h => !keys.has(heldKey(h)))].sort((a, b) => a.at - b.at))
+  await $.state.set(HELD_DONES_STATE, [])
+}
+
+// The page itself, from the plugin into the project, once a load and only where it changed.
+const copyPage: Step = async $ => {
+  if (live.pageCopied || !live.dashboard) return undefined
+  for (const file of PAGE_FILES) {
+    const text = await $.fs.read(`${$.plugin.root}/dashboard/${file}`)
+    let old: string | null = null
+    try {
+      old = await $.fs.read(`${live.dashboard}/${file}`)
+    } catch {
+      // Not copied yet.
+    }
+    if (old !== text) await $.fs.write(`${live.dashboard}/${file}`, text)
+  }
+  live.pageCopied = true
+  return undefined
+}
+
+const heavy: Step = async ($, tick) => {
+  if (!tick.board || live.heavyPrograms.length === 0) return undefined
+  const windows = live.platform === 'windows'
+  const ran = await $.process.run(windows ? ['tasklist', '/FO', 'CSV', '/NH'] : ['ps', '-A', '-o', 'comm='], { timeoutMs: 15_000 })
+  tick.heavy = isRunning(windows ? tasklistNames(ran.stdout) : psNames(ran.stdout), live.heavyPrograms)
+  return undefined
+}
+
+const think: Step = async ($, tick) => {
+  tick.usage = await usageNow($)
+  if (!tick.board) return undefined
+  const key = `memory:${tick.board.projectName}`
+  const memory = ((await $.store.get(key)) as Memory | undefined) ?? freshMemory()
+  if (live.refusedWake) {
+    const refused = live.refusedWake
+    for (const reason of refused) delete memory.delivered[reason]
+    memory.needsSeen = (memory.needsSeen ?? []).filter(sig => !refused.includes(`needs:${sig}`))
+    await note($, `the last wake was refused; telling it again`)
+    live.refusedWake = null
+  }
+  const now = await $.clock.now()
+  const busy = live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS
+  const heldDones = await readHeld($)
+  tick.decision = decide({
+    board: tick.board,
+    memory,
+    now,
+    usage: tick.usage.fiveHour,
+    usageSuspect: live.usageSuspect,
+    quiet: tick.heavy ?? false,
+    coordinator: { busy, lastActiveMs: live.lastActiveMs },
+    nudge: live.nudge,
+    nudgeRefused: live.nudgeRefused,
+    advance: tick.advance ?? null,
+    held: heldDones.length === 0 ? null : { count: heldDones.length, oldestAt: Math.min(...heldDones.map(h => h.at)) },
+  })
+  live.usageSuspect = false
+  live.nudgeRefused = []
+  tick.memoryKey = key
+  return undefined
+}
+
+// Memory is kept only after the notifications and the wake have gone: a step that fails before this leaves the
+// last memory, so the next tick decides the same again (Fable review I4).
+const remember: Step = async ($, tick) => {
+  if (tick.decision && tick.memoryKey) await $.store.set(tick.memoryKey, tick.decision.memory)
+  return undefined
+}
+
+// The notifications, numbered and kept (the last twenty, across reloads), for the side bar to raise where the
+// system's own cannot reach: a VS Code window on a remote machine.
+const recordNotices = async ($: EngineInterface, project: string, toasts: Toast[]): Promise<Notice[]> => {
+  const key = `notices:${project}`
+  const kept = ((await $.store.get(key)) as { last: number; items: Notice[] } | undefined) ?? { last: 0, items: [] }
+  if (toasts.length === 0) return kept.items
+  const at = iso(await $.clock.now())
+  let last = kept.last
+  const items = [...kept.items, ...toasts.map(toast => ({ id: ++last, at, title: toast.title, text: toast.text }))]
+  await $.store.set(key, { last, items: items.slice(-NOTICES_KEPT) })
+  return items.slice(-NOTICES_KEPT)
+}
+
+// Linux with no desktop (a server reached over SSH): notify-send has nowhere to show.
+const headless = async ($: EngineInterface) =>
+  live.platform === 'linux' && !(await $.env.get('DISPLAY')) && !(await $.env.get('WAYLAND_DISPLAY'))
+
+const notify: Step = async ($, tick) => {
+  const toasts = tick.decision?.toasts ?? []
+  if (tick.board) tick.notices = await recordNotices($, tick.board.projectName, toasts)
+  if (toasts.length > 0 && (await headless($))) {
+    if (!live.saidHeadless) await note($, 'no desktop here: notifications show in the VS Code side bar only')
+    live.saidHeadless = true
+    return undefined
+  }
+  for (const toast of toasts) {
+    const command = toastCommand($.plugin.root, toast, live.platform ?? 'other')
+    if (command === null) {
+      await note($, `no notifier on this system: ${toast.title}`)
+      continue
+    }
+    const { argv, env } = command
+    // One failed notification must not stop the rest of the tick: the wake and the page still go out.
+    try {
+      const ran = await $.process.run(argv, { env, timeoutMs: 20_000 })
+      await note($, `notified: ${toast.title}${ran.exitCode === 0 ? '' : ` (failed, exit ${ran.exitCode})`}`)
+    } catch (error) {
+      await note($, `notify failed: ${toast.title}: ${String(error).slice(0, 120)}`)
+    }
+  }
+  return undefined
+}
+
+// A stalled session's Carry on, from the coordinator's session with no model call (j100). One the engine does not
+// deliver (the receiver's permission mode differs, it closed) wakes the coordinator next tick.
+const nudge: Step = async ($, tick) => {
+  for (const n of tick.decision?.nudges ?? []) {
+    try {
+      const sent = await $.session.send({ to: { sessionId: n.id }, text: n.text })
+      if (sent.isDelivered) await note($, `sent ${n.name} Carry on`)
+      else {
+        live.nudgeRefused.push(n.id)
+        await note($, `Carry on to ${n.name} not delivered: ${sent.reason}`)
+      }
+    } catch (error) {
+      live.nudgeRefused.push(n.id)
+      await note($, `Carry on to ${n.name} failed: ${String(error).slice(0, 120)}`)
+    }
+  }
+  return undefined
+}
+
+const wake: Step = async ($, tick) => {
+  const reasons = tick.decision?.wake
+  if (!reasons) return undefined
+  const now = await $.clock.now()
+  live.lastWakeAt = now
+  live.lastWake = { at: iso(now), reasons: reasons.map(r => r.text) }
+  await note($, `woke the coordinator: ${reasons.map(r => r.text).join('; ')}`)
+  // Not awaited: the prompt enters once the session is idle. A refusal (a `drop`, or a failure) is told again next
+  // tick.
+  const refused = () => {
+    live.refusedWake = reasons.map(r => r.key)
+  }
+  // Held Dones (j549 D3) ride in the wake's own text: the engine runs none of this mod's hooks for its own prompt (a
+  // re-entry), so prompt.submit below cannot attach them. Cleared once it entered, as there.
+  const held = await readHeld($)
+  const digest = held.length === 0 ? null : digestText(held)
+  const text = digest === null ? wakePrompt(reasons) : `${wakePrompt(reasons)}\n\n${digest}`
+  $.prompt.submit({ text }).then(async result => {
+    if (result.drop !== undefined) return refused()
+    if (digest !== null && result.text.includes(digest)) await clearCarried($, held)
+  }, refused)
+  return undefined
+}
+
+// The held Dones a digest carried, by heldKey: one held while it was entering stays for the next.
+const clearCarried = async ($: EngineInterface, carried: readonly CoordinatorHeldDone[]) => {
+  const keys = new Set(carried.map(heldKey))
+  await changeHeld($, now => now.filter(h => !keys.has(heldKey(h))))
+}
+
+const publish: Step = async ($, tick) => {
+  if (!live.dashboard) return undefined
+  const now = await $.clock.now()
+  const hold = tick.decision?.memory.holdUntil ?? null
+  // The freshest figures: the coordinator's own, as old as its last turn, or the newest any session wrote.
+  const readAt = live.lastActiveMs === null ? null : iso(live.lastActiveMs)
+  const reading = tick.reading ?? readUsage(tick)
+  const usage =
+    reading && (readAt === null || Date.parse(reading.at) > Date.parse(readAt))
+      ? { fiveHour: reading.fiveHour, sevenDay: reading.sevenDay, readAt: reading.at }
+      : { ...(tick.usage ?? { fiveHour: null, sevenDay: null }), readAt }
+  const data: DashboardData = {
+    board: tick.board ?? null,
+    error: tick.error ?? null,
+    usage,
+    mod: {
+      writtenAt: iso(now),
+      nextTickAt: iso(now + TICK_MS),
+      lastWake: live.lastWake,
+      holdUntil: hold === null ? null : iso(hold),
+      log: live.log,
+      notices: tick.notices ?? [],
+      requests: live.requests,
+    },
+  }
+  await $.fs.write(`${live.dashboard}/board-data.js`, dataScript(data))
+  return undefined
+}
+
+// The engine traces `$` only through direct calls to named functions, so the steps are called by name.
+const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'readTheBoard', 'budget', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
+
+const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number | undefined> => {
+  switch (index) {
+    case 0:
+      return agreement($, tick)
+    case 1:
+      return enginePid($, tick)
+    case 2:
+      return tidy($, tick)
+    case 3:
+      return tokens($, tick)
+    case 4:
+      return readTheBoard($, tick)
+    case 5:
+      return budget($, tick)
+    case 6:
+      return copyPage($, tick)
+    case 7:
+      return heavy($, tick)
+    case 8:
+      return think($, tick)
+    case 9:
+      return notify($, tick)
+    case 10:
+      return nudge($, tick)
+    case 11:
+      return wake($, tick)
+    case 12:
+      return remember($, tick)
+    default:
+      return publish($, tick)
+  }
+}
+
+// The next tick in `ms`; an earlier one already set stands. Not while a tick runs: its end sets the next. One timer
+// only: an extra self-scheduling chain doubled every toast and wake (Fable review 2026-10-13).
+const schedule = async ($: EngineInterface, ms: number) => {
+  if (live.tickRunning) return
+  const at = (await $.clock.now()) + ms
+  if (live.timer && live.dueAt !== null && live.dueAt <= at) return
+  live.timer?.cancel()
+  live.dueAt = at
+  live.timer = $.clock.after(ms, () => {
+    live.timer = null
+    live.dueAt = null
+    runTick($)
+  })
+}
+
+const runTick = ($: EngineInterface) => {
+  if (live.tickRunning) return
+  const number = ++live.tick
+  live.tickRunning = true
+  live.pokedDuringTick = false
+  const tick: Tick = {}
+  const finish = (ms: number) => {
+    if (live.tick !== number) return
+    live.tickRunning = false
+    if (live.dashboard !== null) refreshStatusLine($) // the coordinator's line is its day: new with each board
+    schedule($, live.pokedDuringTick ? Math.min(ms, POKE_MS) : ms).catch(() => {})
+  }
+  const step = (index: number) => {
+    $.clock.after(index === 0 ? 0 : STEP_MS, async () => {
+      if (live.tick !== number) return
+      let stop: number | undefined
+      try {
+        if (index === 0) live.tickStartedAt = await $.clock.now()
+        stop = await runStep($, index, tick)
+      } catch (error) {
+        await note($, `${STEP_NAMES[index]} failed: ${String(error).slice(0, 160)}`).catch(() => {})
+        stop = TICK_MS
+      }
+      if (stop !== undefined) finish(stop)
+      else if (index + 1 < STEP_NAMES.length) step(index + 1)
+      else finish(TICK_MS)
+    })
+  }
+  step(0)
+}
+
+// The session database's time and size (every record is in it since stage 1a; no .json is watched). Null when the
+// folder cannot be listed.
+const rolesSignature = async ($: EngineInterface, folder: string): Promise<string | null> => {
+  try {
+    const entries = await $.fs.list(folder)
+    return entries
+      .filter(entry => entry.kind === 'file' && entry.name === DB_FILE)
+      .map(entry => `${entry.name}:${entry.mtimeMs}:${entry.size}`)
+      .sort()
+      .join('|')
+  } catch {
+    return null
+  }
+}
+
+// The side bar's requests (spec B1): `.json` files in the dashboard's `requests` folder go to `sessions.py requests`,
+// which applies and deletes them; then the board at once, so the side bar shows the change. A `.json.tmp` is still
+// being written. A failed run waits a minute.
+const applyRequests = async ($: EngineInterface) => {
+  if (!live.dashboard || live.requesting) return
+  const now = await $.clock.now()
+  if (now < live.requestsRetryAt) return
+  let waiting = false
+  try {
+    waiting = (await $.fs.list(`${live.dashboard}/requests`)).some(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+  } catch {
+    return // no folder: no requests yet
+  }
+  if (!waiting) return
+  live.requesting = true
+  try {
+    const ran = await runSessions($, ['requests'])
+    if (ran.exitCode !== 0) {
+      live.requestsRetryAt = now + REQUESTS_RETRY_MS
+      await note($, `requests failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+      return
+    }
+    const results: RequestResult[] = []
+    for (const line of ran.stdout.split('\n')) {
+      try {
+        const r = JSON.parse(line)
+        if (typeof r?.id === 'string' && typeof r.ok === 'boolean' && typeof r.said === 'string')
+          results.push({ id: r.id, ok: r.ok, said: r.said, at: iso(now) })
+      } catch {
+        // A blank line, or a stray one.
+      }
+    }
+    live.requests = [...live.requests, ...results].slice(-REQUESTS_KEPT)
+    for (const r of results) await note($, `request ${r.id}: ${r.said}`)
+    if (live.tickRunning) live.pokedDuringTick = true
+    else await schedule($, 0)
+  } finally {
+    live.requesting = false
+  }
+}
+
+// Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed session file
+// starts the next tick now; a tick running five minutes is given up (its callback died) and another started.
+const beat = async ($: EngineInterface) => {
+  await applyRequests($).catch(error => note($, `requests failed: ${String(error).slice(0, 160)}`))
+  const now = await $.clock.now()
+  if (live.tickRunning) {
+    if (now - live.tickStartedAt < TICK_STALE_MS) return
+    await note($, 'a tick ran five minutes without finishing; starting another')
+    live.tick++
+    live.tickRunning = false
+    await schedule($, 0)
+    return
+  }
+  if (!live.roles) return
+  const signature = await rolesSignature($, live.roles)
+  if (signature === null) return
+  const changed = live.signature !== null && signature !== live.signature
+  live.signature = signature
+  if (changed) await schedule($, 0)
+}
+
+// A message for the coordinator: the board again in a few seconds, its sender's status written by then.
+const poke = async ($: EngineInterface) => {
+  if (!live.dashboard) return
+  if (live.tickRunning) live.pokedDuringTick = true
+  else await schedule($, POKE_MS)
+}
+
+// Every session, coordinator or not: its rate-limit reading, whenever a window moves a whole point, saved through
+// `sessions.py usage` for the coordinator's usage budget (spec B2, J6). Only in a project set up for /sessions.
+const writeUsage = async ($: EngineInterface, e: { rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]; changed: string[] }) => {
+  if (!e.changed.includes('rateLimits') || e.rateLimits.length === 0) return
+  const root = await projectRoot($)
+  if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
+  await readPid($) // a measure can come before the first tick (R32)
+  const { fiveHour, sevenDay } = usagesOf(e.rateLimits)
+  if (!fiveHour && !sevenDay) return
+  const window = (flag: string, usage: Usage | null) =>
+    usage ? [`--${flag}`, String(usage.percentUsed), ...(usage.resetsAt ? [`--${flag}-resets`, usage.resetsAt] : [])] : []
+  const ran = await runSessions($, ['usage', ...window('seven-day', sevenDay), ...window('five-hour', fiveHour)])
+  if (ran.exitCode !== 0) await note($, `usage failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+}
+
+// A call that may move a job's stage, to `sessions.py job --event-file` (spec J27): written to the project's events
+// folder, then run and awaited (mapped calls only, ~0.3 s). A failed run is tried once more after 2 s unless the
+// call was abandoned, then noted, as is an event that cannot be written. The call's result never changes; a throw
+// here is the hook's .catch's.
+const sendEvent = async ($: EngineInterface, event: JobEvent, signal?: AbortSignal) => {
+  const root = await projectRoot($)
+  if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
+  await readPid($)
+  const name = `${await $.clock.now()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}.json`
+  const path = `${root}/.claude/session-roles/events/${name}`
+  try {
+    await $.fs.write(path, JSON.stringify(event))
+  } catch (error) {
+    await note($, `job event not written (${String(error).slice(0, 160)})`)
+    return
+  }
+  let failure = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      if (signal?.aborted) break
+      await $.clock.sleep(EVENT_RETRY_MS, signal ? { signal } : undefined).catch(() => {})
+      if (signal?.aborted) break
+    }
+    try {
+      const ran = await runSessions($, ['job', '--event-file', path], EVENT_TIMEOUT_MS)
+      if (ran.exitCode === 0) return
+      failure = `exit ${ran.exitCode}: ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`
+    } catch (error) {
+      failure = String(error).slice(0, 160)
+    }
+  }
+  await note($, `job event failed (${failure})`)
+}
+
+// Warm and cold (spec 2026-10-17 D5): a model's message to a session gone cold re-writes its whole prompt cache, so it
+// is filed in that session's queue instead (`sessions.py queue`, as this session, the message on standard input) and the
+// send is refused with where it went. `sessions.py reach` judges; anything unclear lets the message go (a wrong refusal
+// strands work, a wrong delivery costs one cold write): no answer in SEND_TIMEOUT_MS, an error, output that is no
+// verdict, a filing that did not take. One line of the mod's log says so.
+const SEND_TIMEOUT_MS = 5_000
+
+const sendRun = async ($: EngineInterface, args: string[], stdin?: string) => {
+  try {
+    return await runSessions($, args, SEND_TIMEOUT_MS, stdin)
+  } catch (error) {
+    return { exitCode: -1, stdout: '', stderr: String(error) }
+  }
+}
+
+const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): Promise<string | null> => {
+  if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return null
+  await readPid($)
+  if (live.pid === null) {
+    await note($, 'send not checked: no process id') // the coordinator could not be told from a peer, and its sends would be filed
+    return null
+  }
+  // Values as --opt=<value>: an address or a first line like `---` or `-v2` would else be read as an option.
+  const asked = await sendRun($, ['reach', `--to=${e.to}`, '--json'])
+  const reach = parseReach(asked.exitCode, asked.stdout)
+  if (reach === null) {
+    await note($, `send not checked (exit ${asked.exitCode}): ${(asked.stdout + asked.stderr).trim().slice(0, 120)}`)
+    return null
+  }
+  const job = jobLine(e.text, reach.handBack)
+  if (reach.allow || reach.id === null || job === null) return null
+  const filed = await sendRun($, ['queue', reach.id, `--job=${job}`, '--text-file', '-'], e.text)
+  const number = filedNumber(filed.exitCode, filed.stdout)
+  if (number === null) {
+    await note($, `send not filed (exit ${filed.exitCode}): ${(filed.stdout + filed.stderr).trim().slice(0, 120)}`)
+    return null
+  }
+  await note($, `filed a message for ${reach.name ?? reach.id.slice(0, 8)} as j${number}: it is cold`)
+  return coldRefusal(reach, number, e.text.length)
+}
+
+// The session's own line above its chat box (user 2026-10-15): `sessions.py here` prints it (job, clearance, next;
+// the coordinator's day), nothing outside a /sessions project. Off the hook's path, one run at a time; asked for
+// during a run, once more after it. An empty answer or a failed run clears the line.
+const refreshStatusLine = ($: EngineInterface) => {
+  if (live.statusLineRunning) {
+    live.statusLineAgain = true
+    return
+  }
+  live.statusLineRunning = true
+  $.clock.after(0, async () => {
+    try {
+      do {
+        live.statusLineAgain = false
+        if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
+        await openPaneUnasked($)
+        await readPid($)
+        const pane = (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
+        let ran = await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
+        let line = ''
+        const here = pane && ran.exitCode === 0 ? parseHere(ran.stdout) : undefined
+        if (pane && here !== undefined) {
+          live.here = here
+          live.paneError = null
+          line = here?.line ?? ''
+        } else if (pane) { // the pane keeps its data under a warning; the line comes from plain `here`
+          const error = paneReadError(ran)
+          if (error !== live.paneError) await note($, `pane: ${error}`)
+          live.paneError = error
+          ran = await runSessions($, ['here'], STATUS_LINE_TIMEOUT_MS)
+        }
+        if (pane) $.ui.invalidate('ui.render')
+        if (here === undefined && ran.exitCode === 0) line = ran.stdout.split('\n')[0].trim()
+        $.ui.status(line || undefined)
+        if (pane) schedulePaneRead($)
+      } while (live.statusLineAgain)
+    } catch (error) {
+      await note($, `status line failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    } finally {
+      live.statusLineRunning = false
+    }
+  })
+}
+
+// The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the claude-board extension takes
+// and opens the session's terminal as the board's [term] does. A pane cannot reach VS Code itself (a Link draws only
+// https:). Still there 10 s on: no window took it, and the pane says so.
+const askTerminal = async ($: EngineInterface, id: string) => {
+  const file = `${await projectRoot($)}/.claude/session-roles/dashboard/${TERMINAL_ASK}`
+  const ask = JSON.stringify({ id, at: new Date(await $.clock.now()).toISOString() })
+  await $.fs.write(file, ask)
+  if (live.terminalNote !== null) {
+    live.terminalNote = null
+    $.ui.invalidate('ui.render')
+  }
+  await $.clock.sleep(TERMINAL_ASK_WAIT_MS)
+  const left = await $.fs.read(file).catch(() => null)
+  if (left !== ask) return // taken, or a later press's
+  live.terminalNote = 'Terminal not opened: no VS Code window took the ask. Reload the VS Code window (claude-board 0.8.0 or later).'
+  $.ui.invalidate('ui.render')
+}
+
+// j116: the session pane opens by itself once a conversation, where it docks beside the chat (VS Code alone: a
+// terminal drawing the session too would get it inline), unless the option is off. Kept in the store, so closed by
+// the person it stays closed, a /reload-plugins included. `/session-pane` opens it anywhere, at any time.
+const openPaneUnasked = async ($: EngineInterface) => {
+  if (!live.paneOption || live.paneOpened) return
+  const surfaces = await $.session.surfaces()
+  if (!surfaces.includes('vscode') || surfaces.includes('terminal')) return
+  live.paneOpened = true
+  const id = await $.session.id()
+  const opened = ((await $.store.get(PANE_OPENED_KEY)) as string[] | undefined) ?? []
+  if (opened.includes(id)) return
+  await $.store.set(PANE_OPENED_KEY, [...opened, id].slice(-PANE_OPENED_KEPT))
+  await $.ui.open({ id: PANE, title: PANE_TITLE })
+}
+
+// While the pane is open, one read every two minutes; the first read after it closed schedules none. The
+// coordinator reads its line with every board already.
+const schedulePaneRead = ($: EngineInterface) => {
+  if (live.paneTimer || live.dashboard !== null) return
+  live.paneTimer = true
+  $.clock.after(PANE_REFRESH_MS, () => {
+    live.paneTimer = false
+    refreshStatusLine($)
+  })
+}
+
+// j54, j444: a question put to the person is a turn's ask (`sessions.py asked`), in Needs you whatever turns follow:
+// a later question never answers it, nor does another session's message; the person's next prompt does (`spoke`), and
+// a question dialog's own answer closes its question. Off the hook's path, one run at a time.
+const runAsked = ($: EngineInterface, args: string[]) => {
+  live.askQueue.push(args)
+  if (live.asking) return
+  live.asking = true
+  $.clock.after(0, async () => {
+    try {
+      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) {
+        live.askQueue = []
+        return
+      }
+      await readPid($)
+      for (let args = live.askQueue.shift(); args !== undefined; args = live.askQueue.shift()) {
+        const ran = await runSessions($, ['asked', ...args], STATUS_LINE_TIMEOUT_MS)
+        if (ran.exitCode !== 0) await note($, `asked failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
+      }
+    } catch (error) {
+      await note($, `asked failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    } finally {
+      live.asking = false
+      live.askQueue = []
+      refreshStatusLine($)
+    }
+  })
+}
+
+const questionAsked = ($: EngineInterface, question: string) => {
+  if (live.asked === question) return
+  live.asked = question
+  runAsked($, [question])
+}
+
+const questionAnswered = ($: EngineInterface, question: string | null = live.asked) => {
+  if (question === null || live.asked !== question) return
+  live.asked = null
+  runAsked($, ['--answered', question])
+}
+
+// j631 D2: while remote is in force (`sessions.py remote --check` exits 0, its words the refusal) a question dialog
+// would hold the session until the user is back: refused, the question goes to the board. Any other answer (not in
+// force, a failure, a timeout): null, the dialog opens as before.
+const remoteRefusal = async ($: EngineInterface, isAgent: boolean): Promise<string | null> => {
+  try {
+    if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return null
+    await readPid($)
+    const ran = await runSessions($, ['remote', '--check', ...(isAgent ? ['--agent'] : [])], STATUS_LINE_TIMEOUT_MS)
+    if (ran.exitCode === 0) return ran.stdout.trim() || null
+    const said = (ran.stderr || ran.stdout).trim().slice(0, 160)
+    if (ran.exitCode !== 1) await note($, `remote --check failed (${ran.exitCode}): ${said}`)
+    return null
+  } catch (error) {
+    await note($, `remote --check failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    return null
+  }
+}
+
+// j289: the person's prompt, off the hook's path, so this session holds a place at once while they talk to it
+// (`sessions.py spoke`); its own turns never do. j631 D1: one typed at the PC (`--typed`) also ends remote.
+const runSpoke = ($: EngineInterface, typed: boolean) => {
+  if (live.speaking) return
+  live.speaking = true
+  $.clock.after(0, async () => {
+    try {
+      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
+      await readPid($)
+      const ran = await runSessions($, typed ? ['spoke', '--typed'] : ['spoke'], STATUS_LINE_TIMEOUT_MS)
+      if (ran.exitCode !== 0) await note($, `spoke failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
+    } catch (error) {
+      await note($, `spoke failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    } finally {
+      live.speaking = false
+    }
+  })
+}
+
+// j105: the sessions tool, and j116 the pane's command, in each session of a set-up project; registered off the
+// hook's path, once bound.
+const registerSessionsTool = ($: EngineInterface) => {
+  $.clock.after(0, async () => {
+    try {
+      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
+      await $.tool.register(SESSIONS_TOOL_SPEC)
+      await $.command.register({ name: PANE_COMMAND,
+        description: "Show this session's job, plan, next list and requests in a pane beside the chat" })
+    } catch (error) {
+      await note($, `sessions tool or pane command not registered: ${String(error).slice(0, 160)}`).catch(() => {})
+    }
+  })
+}
+
+const ensureStarted = ($: EngineInterface) => {
+  if (live.started) return
+  live.started = true
+  runTick($)
+}
+
+export const register: Register = (on, options) => {
+  live.heavyPrograms = parsePrograms(typeof options.heavyPrograms === 'string' ? options.heavyPrograms : '')
+  const days = (value: unknown, fallback: number) => {
+    const number = Number(value)
+    return Number.isInteger(number) && number >= 1 ? number : fallback
+  }
+  live.keep = { subagentDays: days(options.subagentDays, 30), conversationDays: days(options.conversationDays, 365) }
+  live.nudge = options.nudge !== false
+  live.paneOption = options.pane !== false
+  live.holdDone = options.holdDone !== false
+  on('session.start', ($, e, next) => {
+    ensureStarted($)
+    refreshStatusLine($)
+    registerSessionsTool($)
+    return next(e)
+  })
+
+  // The sessions tool's calls, answered here: a registered tool no hook answers fails.
+  on('tool.call', { tool: SESSIONS_TOOL }, async ($, e) => {
+    // The stage-move hook below never sees this tool's calls: a subagent recording an answer is refused here (j631 D4),
+    // as this tool's own refusals are.
+    if (answersByAgent(e as never)) return { isError: true as const, result: AGENT_ANSWER_DENY, text: AGENT_ANSWER_DENY }
+    const call = sessionsCall(e as never)
+    // The engine holds the answer to a registered tool's output schema: `result` is the text, never an object.
+    if ('refuse' in call) return { isError: true as const, result: call.refuse, text: call.refuse }
+    await readPid($)
+    const ran = await runSessions($, call.args, 60_000, call.stdin)
+    if (e.agentId === undefined) refreshStatusLine($)
+    const said = sessionsText(ran)
+    return ran.exitCode === 0 ? { result: said } : { isError: true as const, result: said, text: said }
+  })
+
+  // j116: the session pane. Drawn from `here --json`'s last answer; a job row's press opens or closes it.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const desk = await paneDesk($)
+    const id = paneSessionId(live.here)
+    const terminal = e.surface === 'vscode' && id !== null ? {
+      note: live.terminalNote,
+      ask: () => void askTerminal($, id).catch(error => note($, `terminal ask failed: ${String(error).slice(0, 160)}`)),
+    } : null
+    return drawPane($.ui.resolve(e), paneLines(live.here, live.paneRows, live.paneError, desk), job => {
+      if (!live.paneRows.delete(job)) live.paneRows.add(job)
+      $.ui.invalidate('ui.render')
+    }, terminal)
+  })
+
+  on('command.run', { command: PANE_COMMAND }, async $ => {
+    const opened = await $.ui.open({ id: PANE, title: PANE_TITLE })
+    refreshStatusLine($)
+    return { text: opened.isPlaced ? 'Session pane opened.' : `Session pane opened; it shows once a surface places it (${opened.reason}).` }
+  })
+
+  // A surface attached after the start (VS Code's panel opening late): the pane may open now.
+  on('session.attach', async ($, e, next) => {
+    const result = await next(e)
+    if (e.surface === 'vscode') refreshStatusLine($)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('turn.start', async ($, e, next) => {
+    // A background agent's turn is not the coordinator's: it neither makes it busy nor counts as its last turn.
+    if (e.agentId !== undefined) {
+      const now = await $.clock.now()
+      agentStarted(live.agents, e.agentId, now)
+      deskStarted(live.desk, e.agentId, now)
+      deskSeen($, e.agentId, 0, now, true)
+      deskTick($)
+      reportAgents($)
+      ensureStarted($)
+      return next(e)
+    }
+    const now = await $.clock.now()
+    live.busySince = now
+    live.lastActiveMs = now
+    ensureStarted($)
+    return next(e)
+  })
+
+  // j775 D1: the helper desk's description; a resume keeps the first.
+  on('agent.spawn', async ($, e, next) => {
+    const spawned = await next(e)
+    const id = e.resume?.agentId ?? spawned.agentId
+    if (id !== undefined) deskSpawned(live.desk, id, e.description)
+    return spawned
+  }).catch(($, e, next) => next(e))
+
+  // j775 D1: an agent's step: its context, its cost. Main-loop steps ignored; an error never fails the step. An agent
+  // in flight across a mod reload is known again from its first step here, and the 30 s redraw runs for it.
+  on('turn.step', async function* ($, e, next) {
+    const response = yield* next(e)
+    if (e.agentId === undefined) return response
+    try {
+      const usage = response?.usage
+      if (!usage) return response
+      const now = await $.clock.now()
+      agentStepped(live.agents, e.agentId, now)
+      deskSeen($, e.agentId, deskStepped(live.desk, e.agentId, usage, now), now, false)
+      deskTick($)
+    } catch (error) {
+      await note($, `desk step not read: ${String(error).slice(0, 120)}`).catch(() => {})
+    }
+    return response
+  })
+
+  // Observe only, like session.receive below.
+  on('session.measure', async ($, e, next) => {
+    await writeUsage($, e).catch(() => {})
+    return next(e)
+  })
+
+  // Stage moves (spec stage 2): a workflow skill, plan script or gate command the main loop ran, once it answered.
+  // A subagent's call, a refused or failed one: nothing. A hook that throws never fails the call (J28).
+  // j631: refusals first, before a question is recorded and before the call runs: a subagent recording the user's
+  // answer (D4); a question dialog while remote is in force (D2).
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined) agentHeard(live.agents, e.agentId, await $.clock.now())
+    if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
+    if (e.tool === 'AskUserQuestion') {
+      const refusal = await remoteRefusal($, e.agentId !== undefined)
+      if (refusal !== null) return { deny: refusal }
+    }
+    const question = toolQuestion(e as never)
+    if (question !== null) questionAsked($, question)
+    const result = await next(e)
+    if (question !== null) questionAnswered($, question)
+    const event = answered(result) ? toolEvent(e, live.gates) : null
+    if (event !== null) await sendEvent($, withResult(event, result.text), next.signal)
+    if (refreshesStatusLine(e)) refreshStatusLine($)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin?.kind === 'scheduled-trigger' && e.text.trim() === LOOP_TICK && (await beatsForCoordinator($))) {
+      if (live.loopTold) return { drop: LOOP_DROPPED }
+      live.loopTold = true
+      return next({ ...e, text: LOOP_END })
+    }
+    if (fromThePerson(e)) {
+      live.asked = null // `spoke` answers every turn's question
+      runSpoke($, typedByPerson(e))
+    }
+    // Held Dones (j549 D3) ride on the next prompt, whatever starts it, as one context entry (never the system prompt:
+    // that re-writes the cache). Cleared only once that entry entered; one held meanwhile stays (by heldKey). The
+    // coordinator's session only: the list is the project's, in the store every session of it reads.
+    if (e.command || live.dashboard === null) return next(e)
+    const held = await readHeld($)
+    if (held.length === 0) return next(e)
+    const digest = digestText(held)
+    const result = await next({ ...e, context: [...(e.context ?? []), digest] })
+    if (result.drop === undefined && (result.context ?? []).includes(digest)) await clearCarried($, held)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('command.run', async ($, e, next) => {
+    const result = await next(e)
+    const event = commandEvent(e)
+    if (event !== null) await sendEvent($, event, next.signal)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // Every message goes on, but a routine Done the mod held (j549 D3): answered without `next`, it never reaches the
+  // model. A hold that fails delivers.
+  on('session.receive', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await poke($).catch(() => {})
+      refreshStatusLine($) // a grant or a handover may change its line
+    }
+    const held = await holdRoutineDone($, e, next.signal).catch(async error => {
+      await note($, `Done not held: ${String(error).slice(0, 120)}`).catch(() => {})
+      return null
+    })
+    if (held !== null) return { consumed: held }
+    // Abandoned: the dispatch went on without this hook (its .catch delivered, or a hook above answered); a `next` now
+    // would deliver the message beneath again. The answer is read by nobody.
+    if (next.signal.aborted) return { consumed: DONE_CUT_SHORT }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Warm and cold: only the model's own SendMessage is judged; a plugin's send (the mod's Carry on and wake) goes.
+  // Refusing is answering without `next`; a hook that fails goes on as if it were absent (fail open).
+  on('session.send', async ($, e, next) => {
+    if (e.origin.kind !== 'model') return next(e)
+    const refusal = await judgeSend($, e).catch(async error => {
+      await note($, `send not checked: ${String(error).slice(0, 120)}`).catch(() => {})
+      return null
+    })
+    return refusal === null ? next(e) : { isDelivered: false as const, reason: refusal }
+  }).catch(($, e, next) => next(e))
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      const now = await $.clock.now()
+      live.busySince = null
+      live.lastActiveMs = now
+      if (e.reason === 'error' && live.lastWakeAt !== null && now - live.lastWakeAt < SUSPECT_WINDOW_MS) live.usageSuspect = true
+      const question = e.reason === 'answer' ? questionOf(e.answer) : null
+      if (question !== null) questionAsked($, question)
+      refreshStatusLine($)
+    } else {
+      agentEnded(live.agents, e.agentId)
+      deskEnded(live.desk, live.agents, e.agentId)
+      deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw
+      reportAgents($)
+    }
+    ensureStarted($)
+    return next(e)
+  })
+}

@@ -1,0 +1,286 @@
+"""Copies of marketplace plugins' skills (j361): the copy script, the packs it made, the machines that take them."""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from cidelib import plugin_copies as copy  # noqa: E402
+PLUGIN_PACKS = sorted(copy.PACKS)
+
+
+def test_a_reference_to_a_pack_skill_loses_its_plugin_prefix_and_any_other_stays():
+    text = 'Use superpowers:writing-plans, then superpowers:code-reviewer; not mysuperpowers:writing-plans.'
+    assert (copy.rewrite(text, 'superpowers', {'writing-plans'})
+            == 'Use writing-plans, then superpowers:code-reviewer; not mysuperpowers:writing-plans.')
+
+
+def test_a_pack_holds_the_skills_rewritten_the_binaries_as_they_were_the_licence_and_its_source(tmp_path):
+    plugin = tmp_path / 'plugin'
+    (plugin / 'skills' / 'plan' / 'scripts').mkdir(parents=True)
+    (plugin / 'skills' / 'plan' / 'SKILL.md').write_text('Then fake:build.\n', encoding='utf-8')
+    (plugin / 'skills' / 'plan' / 'scripts' / 'start').write_bytes(b'#!/usr/bin/env bash\necho fake:plan\n')
+    (plugin / 'skills' / 'plan' / '__pycache__').mkdir()
+    (plugin / 'skills' / 'plan' / '__pycache__' / 'x.pyc').write_bytes(b'\x00')
+    (plugin / 'skills' / 'build').mkdir()
+    (plugin / 'skills' / 'build' / 'SKILL.md').write_text('Build.\n', encoding='utf-8')
+    (plugin / 'skills' / 'build' / 'shot.png').write_bytes(b'\x89PNG\xff\xfe fake:plan')
+    (plugin / 'LICENSE').write_text('MIT\n', encoding='utf-8')
+    out = tmp_path / 'fake'
+    out.mkdir()
+    assert copy.build_pack(plugin, 'fake@market', '1.2.0', out, '2026-10-19') == ['build', 'plan']
+    assert (out / 'plan' / 'SKILL.md').read_text(encoding='utf-8') == 'Then build.\n'
+    assert (out / 'plan' / 'scripts' / 'start').read_bytes() == b'#!/usr/bin/env bash\necho plan\n'
+    assert (out / 'build' / 'shot.png').read_bytes() == b'\x89PNG\xff\xfe fake:plan'
+    assert not (out / 'plan' / '__pycache__').exists()
+    assert (out / 'LICENSE').read_text(encoding='utf-8') == 'MIT\n'
+    source = (out / 'SOURCE.md').read_text(encoding='utf-8')
+    assert 'plugin `fake@market`, version 1.2.0' in source and 'Skills: build, plan.' in source
+
+
+def test_each_committed_pack_has_its_licence_its_source_and_no_prefixed_reference_left():
+    for pack in PLUGIN_PACKS:
+        folder = ROOT / 'third-party' / pack
+        assert (folder / 'LICENSE').is_file() and (folder / 'SOURCE.md').is_file(), pack
+        skills = {path.name for path in folder.iterdir() if path.is_dir()}
+        plugin = copy.PACKS[pack].split('@', 1)[0]
+        for path in folder.rglob('*.md'):
+            text = path.read_text(encoding='utf-8')
+            assert copy.rewrite(text, plugin, skills) == text, path
+
+
+def test_only_a_machine_without_the_marketplace_takes_the_copies_and_it_turns_the_plugins_off():
+    # The user, 2026-10-19: the marketplace where it is reachable (it stays current), the copies where it is not.
+    # 2026-10-29: a plugin off by default (shared.json) is off there too: its copy is the toolbox's to set up per
+    # project, never a personal skill.
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['enabledPlugins']
+    on_by_default = {pack for pack in PLUGIN_PACKS if shared.get(copy.PACKS[pack])}
+    assert on_by_default and on_by_default != set(PLUGIN_PACKS)
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        machine = json.loads(path.read_text(encoding='utf-8'))
+        packs = set(machine.get('third_party', [])) & set(PLUGIN_PACKS)
+        enabled = machine.get('settings', {}).get('enabledPlugins', {})
+        if path.stem == 'work-ubuntu':
+            assert packs == on_by_default
+            assert all(enabled[copy.PACKS[pack]] is False for pack in PLUGIN_PACKS)
+        else:
+            assert not packs, path.name
+
+
+def test_every_pack_has_its_licence_and_says_where_it_came_from():
+    # CIDE #16: the hand-copied git packs (mattpocock, cloudflare) as well as the plugin copies
+    for folder in sorted(path for path in (ROOT / 'third-party').iterdir() if path.is_dir()):
+        assert (folder / 'LICENSE').is_file(), folder.name
+        assert (folder / 'SOURCE.md').read_text(encoding='utf-8').count('Origin: ') == 1, folder.name
+
+
+def test_no_two_skills_share_a_name_across_cide_and_its_packs():
+    names = [path.name for path in (ROOT / 'skills').iterdir() if (path / 'skill' / 'SKILL.md').is_file()]
+    names += [skill.name for pack in (ROOT / 'third-party').iterdir() if pack.is_dir()
+              for skill in pack.iterdir() if (skill / 'SKILL.md').is_file()]
+    assert sorted(names) == sorted(set(names))
+
+
+AUDIT = ROOT / 'third-party' / 'cloudflare' / 'security-audit'
+
+
+def test_every_machine_takes_the_security_audit_pack_and_it_loads_only_on_an_explicit_request():
+    # CIDE #16: a run spawns many agents, so not on any passing security question. j401: a core skill, on every
+    # machine (the user, 2026-10-20: security matters in every project).
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        assert 'cloudflare' in json.loads(path.read_text(encoding='utf-8'))['third_party'], path.name
+    head = (AUDIT / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
+    assert 'description: ' in head and 'Use only when the user explicitly asks' in head
+    assert 'python3 <skill-dir>/run-node.py' in (AUDIT / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'Upstream commit c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' in (
+        ROOT / 'third-party' / 'cloudflare' / 'SOURCE.md').read_text(encoding='utf-8')
+
+
+# -- j401: the validators need Node; a machine without it runs them with VS Code's own runtime
+
+def run_node():
+    spec = importlib.util.spec_from_file_location('cide_run_node', AUDIT / 'run-node.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def server_node(home, layout, mtime):
+    """A VS Code Server's bundled node under `home`, in one of its two layouts."""
+    path = home / '.vscode-server' / layout / 'node'
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'')
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_node_on_the_path_comes_first(tmp_path):
+    found = run_node().runtime(which=lambda name: '/usr/bin/node' if name == 'node' else None, home=tmp_path,
+                               env={}, platform='linux', exists=lambda path: True)
+    assert found == (['/usr/bin/node'], {}, 'node on PATH')
+
+
+def test_without_node_a_remote_hosts_vscode_server_node_runs_the_newest(tmp_path):
+    server_node(tmp_path, 'bin/aaa', 1000)
+    newest = server_node(tmp_path, 'cli/servers/Stable-bbb/server', 2000)
+    found = run_node().runtime(which=lambda name: None, home=tmp_path, env={}, platform='linux',
+                               exists=lambda path: False)
+    assert found == ([str(newest)], {}, 'VS Code Server\'s node')
+
+
+def test_without_node_or_a_server_vscode_itself_runs_as_node(tmp_path):
+    module = run_node()
+    code = 'C:/Users/u/AppData/Local/Programs/Microsoft VS Code/Code.exe'
+    found = module.runtime(which=lambda name: None, home=tmp_path, env={'LOCALAPPDATA': 'C:/Users/u/AppData/Local'},
+                           platform='win32', exists=lambda path: path == code)
+    assert found == ([code], {'ELECTRON_RUN_AS_NODE': '1'}, 'VS Code run as Node')
+    mac = '/Applications/Visual Studio Code.app/Contents/MacOS/Electron'
+    assert module.runtime(which=lambda name: None, home=tmp_path, env={}, platform='darwin',
+                          exists=lambda path: path == mac)[0] == [mac]
+
+
+def test_with_no_runtime_at_all_it_says_the_audit_ends_incomplete(tmp_path, monkeypatch, capsys):
+    module = run_node()
+    monkeypatch.setattr(module, 'runtime', lambda **kwargs: None)
+    assert module.main(['validate-findings.cjs', str(tmp_path / 'findings.json')]) == module.NO_RUNTIME
+    err = capsys.readouterr().err
+    assert 'No Node runtime' in err and 'incomplete' in err
+
+
+def test_it_runs_only_this_skills_own_validators(capsys):
+    module = run_node()
+    for script in ('../../../cide.py', 'SKILL.md', 'missing.cjs'):
+        assert module.main([script, 'x.json']) == module.REFUSED, script
+    assert 'validate-coverage-ledger.cjs, validate-findings.cjs' in capsys.readouterr().err
+
+
+def test_a_validator_really_runs_on_this_machines_runtime(tmp_path):
+    module = run_node()
+    if module.runtime() is None:
+        pytest.skip('no Node runtime here')
+    done = subprocess.run([sys.executable, str(AUDIT / 'run-node.py'), 'validate-findings.cjs'],
+                          capture_output=True, text=True, timeout=60)
+    assert 'Usage: node validate-findings.cjs' in done.stderr and done.returncode not in (0, module.NO_RUNTIME)
+
+
+def node_command(module):
+    """This machine's Node runtime as run-node.py finds it, with its environment; skips the test when there is none."""
+    found = module.runtime()
+    if found is None:
+        pytest.skip('no Node runtime here')
+    command, extra, _ = found
+    return command, {**os.environ, **extra}
+
+
+def test_the_validators_pass_their_own_tests_on_this_machine():
+    # j401: upstream refused every input on Windows (no O_NOFOLLOW or O_NONBLOCK there), so no Windows audit could
+    # validate; the local patch opens the file there and proves it is the regular file lstat saw.
+    command, env = node_command(run_node())
+    done = subprocess.run(command + ['--test', 'validate-findings.test.cjs', 'validate-coverage-ledger.test.cjs'],
+                          cwd=AUDIT, env=env, capture_output=True, text=True, encoding='utf-8', timeout=300)
+    assert done.returncode == 0, done.stdout[-3000:]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='the O_NOFOLLOW path, tested by upstream, covers the rest')
+def test_on_windows_a_validator_refuses_a_symlink(tmp_path):
+    module = run_node()
+    command, env = node_command(module)
+    real = tmp_path / 'findings.json'
+    real.write_text('[]', encoding='utf-8')
+    link = tmp_path / 'link.json'
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip('this Windows account cannot make symlinks')
+    for validator in module.validators():
+        done = subprocess.run(command + [str(AUDIT / validator), str(link)], env=env, capture_output=True, text=True,
+                              timeout=60)
+        assert done.returncode == 1 and 'input must not be a symlink' in done.stderr, validator
+
+
+def test_the_tdd_skill_confines_a_destructive_bug_before_its_red_run():
+    # j512 (data-app, 2026-10-23): a red run executes the bug; an unconfined test of a delete deleted the
+    # project's real, gitignored models. A CIDE local change to the mattpocock copy, recorded in its SOURCE.md.
+    text = (ROOT / 'third-party' / 'mattpocock' / 'tdd' / 'SKILL.md').read_text(encoding='utf-8')
+    rule = text.index('confine the test before its first run')
+    assert text.index('## Rules of the loop') < text.index('CIDE local change') < rule  # upstream 2026-10-27 layout
+    source = (ROOT / 'third-party' / 'mattpocock' / 'SOURCE.md').read_text(encoding='utf-8')
+    assert '## Local changes' in source and 'tdd/SKILL.md' in source.split('## Local changes')[1]
+
+
+# -- Humanizer and Claude Security (the user, 2026-10-29)
+
+HUMANIZER = ROOT / 'third-party' / 'humanizer'
+CLAUDE_SECURITY = 'claude-security@claude-plugins-official'
+
+
+def test_every_machine_takes_the_humanizer_pack_at_its_pinned_commit():
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        assert 'humanizer' in json.loads(path.read_text(encoding='utf-8'))['third_party'], path.name
+    head = (HUMANIZER / 'humanizer' / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
+    assert 'name: humanizer' in head
+    assert 'Upstream commit 0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0' in (HUMANIZER / 'SOURCE.md').read_text(
+        encoding='utf-8')
+
+
+def test_text_for_people_goes_through_humanizer_and_text_for_claude_never_does():
+    # Product text too: a site's pages written at length no one reads, and read as AI by anyone who does.
+    rule = (ROOT / 'rules' / 'writing.md').read_text(encoding='utf-8')
+    people = ' '.join(rule.split('# Writing for people', 1)[1].split())  # wrapped lines as one
+    assert 'humanizer' in people and 'product' in people and 'Never on text for Claude' in people
+    for skill in ('project-report', 'production-change'):
+        assert 'humanizer' in (ROOT / 'skills' / skill / 'skill' / 'SKILL.md').read_text(encoding='utf-8'), skill
+
+
+def test_claude_security_is_on_from_the_marketplace_and_off_where_none_is_reachable():
+    # Its licence forbids copies, so CIDE holds none: a machine without the marketplace has only security-audit.
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    assert shared['enabledPlugins'][CLAUDE_SECURITY] is True
+    work = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
+    assert work['settings']['enabledPlugins'][CLAUDE_SECURITY] is False
+    assert not any('claude-security' in path.name for path in (ROOT / 'third-party').rglob('*'))
+    head = (AUDIT / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
+    assert '/claude-security' in head
+
+
+# -- mattpocock refresh (the user, 2026-10-29): upstream's current skills, with the companions they call
+
+MATTPOCOCK = ROOT / 'third-party' / 'mattpocock'
+MATTPOCOCK_SKILLS = {'codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grill-with-docs', 'grilling',
+                     'implement', 'improve-codebase-architecture', 'tdd', 'writing-for-agents'}
+BUILT_IN_SKILLS = {'code-review'}  # Claude Code's own; upstream's skill of that name is not copied
+
+
+def test_the_mattpocock_pack_is_upstreams_current_skills_without_other_agents_files():
+    assert {path.name for path in MATTPOCOCK.iterdir() if path.is_dir()} == MATTPOCOCK_SKILLS
+    assert 'Upstream commit 59db609eb1e18aaf59b63284d0e52255aff0c63c' in (MATTPOCOCK / 'SOURCE.md').read_text(
+        encoding='utf-8')
+    assert not [path for path in MATTPOCOCK.rglob('agents') if path.is_dir()]  # openai.yaml: not Claude's
+
+
+def test_a_mattpocock_skill_calls_only_skills_a_machine_has():
+    import re
+    known = {path.name for path in (ROOT / 'skills').iterdir() if (path / 'skill' / 'SKILL.md').is_file()}
+    known |= {skill.name for pack in (ROOT / 'third-party').iterdir() if pack.is_dir()
+              for skill in pack.iterdir() if (skill / 'SKILL.md').is_file()}
+    called = set()
+    for path in MATTPOCOCK.rglob('*.md'):
+        text = path.read_text(encoding='utf-8')
+        called |= set(re.findall(r'Skill tool with "([a-z0-9-]+)"', text))
+        called |= set(re.findall(r'the `([a-z0-9-]+)` skill', text))
+        called |= {name for name in re.findall(r'`/([a-z0-9-]+)`', text) if name != 'tmp'}
+    assert called and called <= known | BUILT_IN_SKILLS, sorted(called - known - BUILT_IN_SKILLS)
+
+
+def test_no_cide_file_names_a_retired_mattpocock_skill():
+    retired = ('write-a-skill', 'writing-great-skills', '`/diagnose`', '(diagnose)', 'grill-with-docs/ADR-FORMAT',
+               'grill-with-docs/CONTEXT-FORMAT')
+    for folder in ('skills', 'rules', 'agents'):
+        for path in (ROOT / folder).rglob('*.md'):
+            text = path.read_text(encoding='utf-8')
+            assert not [name for name in retired if name in text], path

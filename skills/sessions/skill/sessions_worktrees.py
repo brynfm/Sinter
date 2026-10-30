@@ -1,0 +1,376 @@
+"""worktrees (CIDE #22): the agent worktrees the Agent tool's `isolation: "worktree"` leaves in a repository
+(`.claude/worktrees/agent-<id>`, branch `worktree-agent-<id>`), each with a verdict; `--clean` removes the ones whose
+agent is done and whose work is on the main branch. The harness removes an agent's worktree only when it is unchanged,
+so one holding commits stays, with its build folder, until someone removes it (a Rust project 2026-10-28: 22, 114 GiB).
+
+Removable = not locked, on its own branch, no uncommitted change, every commit its branch or its HEAD ever held (the
+reflogs: commits reset away or made on a detached HEAD too; an amend's replaced commit excepted) on the main branch
+(`git cherry`: merged or cherry-picked; a squash of several commits does not match them, and a merge commit not on the
+main branch cannot be judged: kept), and its agent done: named by the controller (`--clean agent-<id>`, its task
+closed) or idle a day. A builder resumed for review fixes works on in the same worktree after its first commits merge,
+so recent activity keeps an unnamed one. Everything else is kept and reported, never deleted. Agent branches whose
+worktree is gone are listed, never deleted. Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from sessions_base import Refusal
+from sessions_busy import NO_WINDOW
+
+STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
+MAX_AGENT_WORKTREES = 5  # more at once than parallel work needs: piling up
+AGENT_FOLDER = ('.claude', 'worktrees')  # where the Agent tool puts them, under the main tree
+AGENT_PREFIX = 'agent-'
+BRANCH_PREFIX = 'worktree-'  # the Agent tool's branch for folder NAME: worktree-NAME
+NAMES_SHOWN = 3  # names a brief line lists before "..."
+REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
+
+
+@dataclass
+class AgentWorktree:
+    path: Path
+    branch: str | None
+    locked: bool
+    gone: bool  # git lists it as prunable: its folder no longer exists
+    named: bool = False  # the controller named it: its agent is done, recent activity no reason to keep it
+    active: float | None = None  # unix time of its last git activity: branch reflog, its own index and HEAD
+    unmerged: int = 0  # commits on its branch not on the main branch (`git cherry` +)
+    rewound: int = 0  # commits reset away from its branch and not on the main branch either
+    dirty: int = 0  # `git status --porcelain` lines: uncommitted changes, untracked files
+    reasons: list[str] = field(default_factory=list)  # why it is kept whoever asks; empty = merged and clean
+    outcome: str = ''  # what --clean did
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+    def idle_hours(self, now: float) -> float | None:
+        return None if self.active is None else max(0.0, (now - self.active) / 3600)
+
+    def waiting(self, now: float) -> bool:
+        """Merged and clean, but active in the last day and not named: its agent may be resumed."""
+        idle = self.idle_hours(now)
+        return not self.reasons and not self.named and (idle is None or idle < STALE_HOURS)
+
+    def removable(self, now: float) -> bool:
+        return not self.reasons and not self.waiting(now)
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    # stdin closed: Git for Windows asks "Should I try again? (y/n)" on a held file only when it can read an answer
+    try:
+        return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', stdin=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except OSError as error:  # no git, or a command line too long (Windows: a reflog of ~800 shas): that tree's reason
+        return subprocess.CompletedProcess(['git', *args], -1, '', str(error))
+
+
+def _blocks(porcelain: str) -> list[dict[str, str]]:
+    """`git worktree list --porcelain`: one dict per worktree, the main tree first."""
+    blocks: list[dict[str, str]] = []
+    block: dict[str, str] = {}
+    for line in porcelain.splitlines() + ['']:
+        if not line:
+            if block:
+                blocks.append(block)
+            block = {}
+            continue
+        key, _, value = line.partition(' ')
+        block[key] = value
+    return blocks
+
+
+def _short(ref: str | None) -> str | None:
+    return ref[len('refs/heads/'):] if ref and ref.startswith('refs/heads/') else ref
+
+
+def _plural(count: int, word: str) -> str:
+    return f'{count} {word}' if count == 1 else f'{count} {word}s'
+
+
+def _hours(hours: float) -> str:
+    return f'{hours:.0f} h' if hours < 48 else f'{hours / 24:.0f} days'
+
+
+def _folder_name(name: str) -> str:
+    """A name the controller gives: the folder name, the agent id, or the worktree's path."""
+    base = Path(name).name
+    return base if base.startswith(AGENT_PREFIX) else AGENT_PREFIX + base
+
+
+def _failed(ran: subprocess.CompletedProcess, what: str) -> str:
+    return f'{what} failed ({ran.stderr.strip()[:120]}): look by hand'
+
+
+def _cherry(main: Path, into: str, head: str) -> set[str] | None:
+    """Commits of `head` whose change is not on branch `into` (`git cherry` +), or None when git failed. Full ref
+    names: a tag called like the branch must not stand in for it."""
+    ran = _git(main, 'cherry', f'refs/heads/{into}', head)
+    if ran.returncode != 0:
+        return None
+    return {line[2:].strip() for line in ran.stdout.splitlines() if line.startswith('+')}
+
+
+Entry = tuple[str, float | None, str]  # a reflog line: sha, unix time, what moved it ("commit (amend): ...")
+
+
+def _reflog(cwd: Path, ref: str) -> list[Entry] | None:
+    """A reflog, newest first; None when git cannot read one or it is empty."""
+    ran = _git(cwd, 'reflog', 'show', '--format=%H %gd %gs', '--date=unix', ref)
+    if ran.returncode != 0:
+        return None
+    entries = []
+    for line in ran.stdout.splitlines():
+        sha, _, rest = line.partition(' ')
+        label, _, subject = rest.partition(' ')
+        found = REFLOG_STAMP.search(label)
+        entries.append((sha, float(found.group(1)) if found else None, subject))
+    return entries or None
+
+
+def _amended(entries: list[Entry]) -> set[str]:
+    """Commits an amend replaced, by intent: the entry just older than each `commit (amend)` one."""
+    return {entries[index + 1][0] for index, (_, _, subject) in enumerate(entries[:-1])
+            if subject.startswith('commit (amend)')}
+
+
+def _history(main: Path, into: str, branch: str,
+             head_log: list[Entry] | None = None) -> tuple[int, int, list[float], list[str]]:
+    """Commits on `branch` not on `into`; commits its reflog or its worktree's HEAD log held that are on neither (reset
+    away, made on a detached HEAD; an amend's replaced commit excepted); the logs' times; and reasons to keep it the
+    counts do not give (a merge commit not on `into`, which git cherry cannot judge; git could not tell)."""
+    tip = f'refs/heads/{branch}'
+    log = _reflog(main, tip)
+    if log is None:
+        return 0, 0, [], ['no branch history (reflog): look by hand']
+    logs = log + (head_log or [])
+    stamps = [stamp for _, stamp, _ in logs if stamp is not None]
+    amended = _amended(log) | _amended(head_log or [])
+    shas = [sha for sha in dict.fromkeys(sha for sha, _, _ in logs) if sha not in amended]
+    revs = [tip, *shas, '--not', f'refs/heads/{into}']
+    left = _git(main, 'rev-list', '--count', *revs)
+    if left.returncode != 0:
+        return 0, 0, stamps, [_failed(left, 'git rev-list')]
+    if left.stdout.strip() == '0':
+        return 0, 0, stamps, []  # every commit it ever held is on `into` itself: merged or fast-forwarded
+    merges = _git(main, 'rev-list', '--count', '--merges', *revs)
+    if merges.returncode != 0:
+        return 0, 0, stamps, [_failed(merges, 'git rev-list')]
+    reasons = [f"{_plural(int(merges.stdout), 'merge commit')} not on {into}: look by hand"] \
+        if merges.stdout.strip() != '0' else []
+    resolved = _git(main, 'rev-parse', '--verify', '--quiet', tip)
+    heads = _git(main, 'merge-base', '--independent', tip, *shas)
+    if resolved.returncode != 0 or heads.returncode != 0:
+        return 0, 0, stamps, [_failed(heads if resolved.returncode == 0 else resolved, 'git merge-base')]
+    unmerged = _cherry(main, into, tip)
+    if unmerged is None:
+        return 0, 0, stamps, reasons + ['git cherry failed: look by hand']
+    rewound: set[str] = set()
+    for head in heads.stdout.split():
+        if head == resolved.stdout.strip():
+            continue
+        lost = _cherry(main, into, head)  # a logged commit the tip no longer reaches: reset away or made detached
+        if lost is None:
+            return len(unmerged), 0, stamps, reasons + ['git cherry failed: look by hand']
+        rewound |= lost - unmerged
+    return len(unmerged), len(rewound), stamps, reasons
+
+
+def _admin_stamps(path: Path) -> list[float]:
+    """When git last touched the worktree's own files (index, HEAD, logs/HEAD): add, commit, reset, checkout."""
+    try:
+        pointer = (path / '.git').read_text(encoding='utf-8').strip()
+    except OSError:
+        return []
+    if not pointer.startswith('gitdir:'):
+        return []
+    admin = Path(pointer[len('gitdir:'):].strip())
+    admin = admin if admin.is_absolute() else path / admin
+    stamps = []
+    for part in ('index', 'HEAD', 'logs/HEAD'):
+        try:
+            stamps.append((admin / part).stat().st_mtime)
+        except OSError:
+            pass
+    return stamps
+
+
+def scan(cwd: Path, now: float, into: str | None = None,
+         names: Sequence[str] = ()) -> tuple[Path, str, list[AgentWorktree], set[str]]:
+    """The main tree, the branch agents' work goes to (`into`, default the main tree's), its agent worktrees (only the
+    `names` given, if any), each with the reasons it is kept, and every branch checked out anywhere."""
+    listed = _git(cwd, 'worktree', 'list', '--porcelain')
+    if listed.returncode != 0:
+        raise Refusal(f'{cwd.as_posix()} is not in a git repository: run worktrees from the project.')
+    blocks = _blocks(listed.stdout)
+    main = Path(blocks[0]['worktree'])
+    into = into or _short(blocks[0].get('branch'))
+    if not into:
+        raise Refusal("The main tree is not on a branch: pass --into BRANCH, the branch agents' work goes to.")
+    if _git(main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{into}').returncode != 0:
+        raise Refusal(f'No branch {into} here: pass --into BRANCH.')
+    folder = main.joinpath(*AGENT_FOLDER).resolve()
+    wanted = {_folder_name(name) for name in names}
+    candidates = []
+    for block in blocks[1:]:
+        path = Path(block['worktree'])
+        if path.resolve().parent != folder or not path.name.startswith(AGENT_PREFIX):
+            continue  # a worktree of someone's own: never this command's
+        if wanted and path.name not in wanted:
+            continue
+        candidates.append(AgentWorktree(path, _short(block.get('branch')), 'locked' in block, 'prunable' in block,
+                                        named=path.name in wanted))
+    missing = wanted - {tree.name for tree in candidates}
+    if missing:
+        raise Refusal(f"No agent worktree {', '.join(sorted(missing))} here: `worktrees` lists them.")
+    checked_out = {branch for block in blocks if (branch := _short(block.get('branch')))}
+    return main, into, [_judge(main, into, tree) for tree in candidates], checked_out
+
+
+def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
+    own = BRANCH_PREFIX + tree.name
+    stamps: list[float] = []
+    if tree.gone:
+        tree.reasons.append("folder gone (--clean removes git's entry for it; the branch stays)")
+    if tree.locked:
+        tree.reasons.append('locked')
+    if tree.branch is None:
+        tree.reasons.append('no branch (detached HEAD)')
+    elif tree.branch != own:
+        tree.reasons.append(f'on branch {tree.branch}, not its own ({own}): look by hand')
+    elif own == into:
+        tree.reasons.append(f'its branch {own} is the one work goes to (--into): look by hand')
+    else:
+        head_log = None if tree.gone else _reflog(tree.path, 'HEAD')  # its own HEAD: detached commits live there
+        tree.unmerged, tree.rewound, stamps, kept = _history(main, into, own, head_log)
+        tree.reasons += kept
+    if not tree.gone:
+        stamps += _admin_stamps(tree.path)
+        # --no-optional-locks: a plain status rewrites the index, which would reset the idle clock read above
+        status = _git(tree.path, '--no-optional-locks', 'status', '--porcelain')
+        tree.dirty = len(status.stdout.splitlines()) if status.returncode == 0 else -1
+    tree.active = max(stamps, default=None)
+    if tree.dirty < 0:
+        tree.reasons.append('git status failed: look by hand')
+    elif tree.dirty:
+        tree.reasons.append(_plural(tree.dirty, 'uncommitted change'))
+    if tree.unmerged:
+        tree.reasons.append(f"{_plural(tree.unmerged, 'commit')} not on {into}")
+    if tree.rewound:
+        tree.reasons.append(f"{_plural(tree.rewound, 'commit')} no longer on its branch (reset away or made on a "
+                            f'detached HEAD), not on {into}: look by hand')
+    return tree
+
+
+def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> None:
+    """Removes each removable tree, then its own branch, and git's entry alone for an agent tree whose folder is gone
+    (never `git worktree prune`: it drops the entries of the user's own worktrees on a drive not mounted now). A
+    refusal from git keeps both and says why. Never --force: git refuses a dirty or locked tree. Not atomic: on
+    Windows a file a program holds stops it partway."""
+    for tree in trees:
+        if tree.gone and not tree.locked and not tree.path.exists():
+            dropped = _git(main, 'worktree', 'remove', str(tree.path))  # folder missing: removes the entry only
+            tree.outcome = "folder gone: git's entry removed, branch kept" if dropped.returncode == 0 else \
+                f"folder gone; removing git's entry failed: {dropped.stderr.strip()[:120]}"
+            continue
+        if not tree.removable(now) or tree.branch != BRANCH_PREFIX + tree.name:
+            continue  # its own branch only, whatever the verdict said
+        removed = _git(main, 'worktree', 'remove', str(tree.path))
+        if removed.returncode != 0:
+            tree.reasons.append(
+                f'git worktree remove failed ({removed.stderr.strip()[:160]}); if a program holds a file there, the '
+                f'folder may be partly deleted: close it, delete the folder, then git worktree remove '
+                f'{tree.path.as_posix()} and git branch -D {tree.branch} (its work is on {into})')
+            continue
+        deleted = _git(main, 'branch', '-D', tree.branch)  # -D: a cherry-picked branch is not an ancestor
+        tree.outcome = 'removed' if deleted.returncode == 0 else \
+            f'removed; branch delete failed: {deleted.stderr.strip()[:120]}'
+
+
+def _orphans(main: Path, into: str, checked_out: set[str]) -> list[str]:
+    """Agent branches no worktree holds, each with its state; never deleted here."""
+    refs = _git(main, 'for-each-ref', '--format=%(refname)', f'refs/heads/{BRANCH_PREFIX}{AGENT_PREFIX}*')
+    found = []
+    for ref in refs.stdout.split():
+        branch = _short(ref) or ref
+        if branch in checked_out:
+            continue
+        unmerged, rewound, _, kept = _history(main, into, branch)
+        state = kept + ([f"{_plural(unmerged, 'commit')} not on {into}"] if unmerged else []) + \
+            ([f"{_plural(rewound, 'commit')} no longer on it, not on {into}"] if rewound else [])
+        found.append(f"{branch} {'; '.join(state) or 'merged'}")
+    return found
+
+
+def _command() -> str:
+    python = 'python' if sys.platform == 'win32' else 'python3'
+    return f'{python} {Path(__file__).with_name("sessions.py").as_posix()}'
+
+
+def _names(trees: list[AgentWorktree]) -> str:
+    shown = ', '.join(tree.name for tree in trees[:NAMES_SHOWN])
+    return shown + (', ...' if len(trees) > NAMES_SHOWN else '')
+
+
+def brief_line(trees: list[AgentWorktree], now: float) -> str:
+    """One line when agent worktrees need attention (removable, nothing unmerged but recent, kept a day, or too many),
+    else ''."""
+    removable = [tree for tree in trees if tree.removable(now)]
+    waiting = [tree for tree in trees if tree.waiting(now)]
+    stale = [tree for tree in trees if tree.reasons and (tree.idle_hours(now) or 0) >= STALE_HOURS]
+    parts = ([f'{len(removable)} removable now'] if removable else []) + \
+        ([f'{len(waiting)} with nothing unmerged, active in the last day: {_names(waiting)}'] if waiting else []) + \
+        ([f'{len(stale)} kept, idle over {STALE_HOURS} h'] if stale else []) + \
+        ([f'more than {MAX_AGENT_WORKTREES}'] if len(trees) > MAX_AGENT_WORKTREES else [])
+    if not parts:
+        return ''
+    return (f"Agent worktrees here: {len(trees)} ({'; '.join(parts)}). {_command()} worktrees --clean NAME removes "
+            f"one once its agent is done and its work is on the main branch; bare --clean, those idle a day; it "
+            f"reports the rest (CIDE #22).")
+
+
+def _verdict(tree: AgentWorktree, now: float) -> str:
+    if tree.outcome:
+        return tree.outcome
+    if tree.reasons:
+        return 'kept: ' + '; '.join(tree.reasons)
+    if tree.waiting(now):
+        return f'nothing unmerged, active in the last day: once its agent is done, --clean {tree.name}'
+    return 'removable'
+
+
+def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = False, into: str | None = None,
+                  names: Sequence[str] = ()) -> int:
+    stamp = now.timestamp()
+    main, into, trees, checked_out = scan(cwd, stamp, into, names)
+    if brief:
+        line = brief_line(trees, stamp)
+        if line:
+            print(line)
+        return 0
+    if clean:
+        _clean(main, into, trees, stamp)
+    if trees:
+        print(f'Agent worktrees in {main.as_posix()} (work goes to {into}):')
+        for tree in trees:
+            idle = tree.idle_hours(stamp)
+            print(f"  {tree.name}  {tree.branch or '-'}  idle {'?' if idle is None else _hours(idle)}  "
+                  f'{_verdict(tree, stamp)}')
+        if not clean and any(not tree.reasons for tree in trees):
+            print(f'{_command()} worktrees --clean removes the removable ones; --clean NAME also one whose agent is '
+                  'done.')
+    elif not names:
+        print(f'No agent worktrees in {main.as_posix()}.')
+    if not names:
+        orphans = _orphans(main, into, checked_out)
+        if orphans:
+            print(f"Agent branches with no worktree: {'; '.join(orphans)}. A merged one can go: git branch -D NAME.")
+    return 0

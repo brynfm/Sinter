@@ -1,0 +1,12 @@
+# Choosing a stack or a piece
+
+1. Read `INDEX.md`. Starting a project: the stack for this kind of app. One piece: the pieces of its realm and `any`.
+2. Read that stack, then only the pieces it needs.
+3. Adopt, swap or add pieces to fit the project: the project decides. Language still follows the Languages rule
+   (where the code runs).
+4. A choice off the catalog, or a stack not taken: the project's design or spec says why, in one line.
+5. Status `suggested` or `gap`, or nothing fits: research as usual (the knowledge skill's research mode) and say the
+   catalog had nothing proven for it.
+6. An adopted entry's Lessons apply from day one: carry each one that fits into the project's rules or plan.
+7. Later, a piece off the catalog has worked for weeks, or a lesson about an entry was learned: offer once, in one
+   line, to contribute it (`contribute.md`).

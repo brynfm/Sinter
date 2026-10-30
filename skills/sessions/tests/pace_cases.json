@@ -1,0 +1,60 @@
+{
+  "about": "j440: the week's pace, one table for both copies: sessions_pace.py (test_pace.py) and the side bar's pace() and combinedPace() (mods/vscode-board/test/page.test.js). The forward list is Python only (sessions_pace.py): rho and the places per base. The days list is TS only (the side bar's daysText): days of even pace from used, gone and weekDays. Instants are UTC; a five-day case keeps every instant at noon UTC, so the local day is the same in every time zone from UTC-11 to UTC+11.",
+  "windows": [
+    {"name": "seven-day week half gone", "sevenDay": {"percentUsed": 38, "resetsAt": "2026-10-10T08:00:00Z"},
+     "now": "2026-10-06T20:00:00Z", "weekDays": 7, "used": 38, "gone": 50},
+    {"name": "five-day week, Tuesday noon to Thursday noon", "sevenDay": {"percentUsed": 30, "resetsAt": "2026-10-13T12:00:00Z"},
+     "now": "2026-10-08T12:00:00Z", "weekDays": 5, "used": 30, "gone": 40},
+    {"name": "five-day week across a weekend: Friday noon to Monday noon is a day", "sevenDay": {"percentUsed": 10, "resetsAt": "2026-10-16T12:00:00Z"},
+     "now": "2026-10-12T12:00:00Z", "weekDays": 5, "used": 10, "gone": 20},
+    {"name": "budget off paces on seven days", "sevenDay": {"percentUsed": 70, "resetsAt": "2026-10-10T08:00:00Z"},
+     "now": "2026-10-06T20:00:00Z", "weekDays": 0, "used": 70, "gone": 50},
+    {"name": "no reset time: use alone", "sevenDay": {"percentUsed": 12, "resetsAt": null},
+     "now": "2026-10-06T20:00:00Z", "weekDays": 7, "used": 12, "gone": null}
+  ],
+  "combined": [
+    {"name": "two accounts weighted by size", "now": "2026-10-06T20:00:00Z", "weekDays": 7,
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 10, "resetsAt": "2026-10-10T08:00:00Z"}},
+                  {"size": 5, "sevenDay": {"percentUsed": 60, "resetsAt": "2026-10-07T20:00:00Z"}}],
+     "used": 20, "gone": 57},
+    {"name": "a window already reset counts nothing used, on its next week", "now": "2026-10-06T20:00:00Z", "weekDays": 7,
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 10, "resetsAt": "2026-10-10T08:00:00Z"}},
+                  {"size": 20, "sevenDay": {"percentUsed": 90, "resetsAt": "2026-10-05T20:00:00Z"}}],
+     "used": 5, "gone": 32}
+  ],
+  "days": [
+    {"name": "ahead, rounds to tenths", "used": 50.6, "gone": 25, "weekDays": 7, "text": "1.8 days ahead of even pace"},
+    {"name": "behind", "used": 12, "gone": 40, "weekDays": 7, "text": "2.0 days behind even pace"},
+    {"name": "level", "used": 30, "gone": 30, "weekDays": 7, "text": "on even pace"},
+    {"name": "under a twentieth of a day is even pace", "used": 30.5, "gone": 30, "weekDays": 7, "text": "on even pace"},
+    {"name": "a twentieth of a day and over is a tenth", "used": 31, "gone": 30, "weekDays": 7, "text": "0.1 days ahead of even pace"},
+    {"name": "five-day week", "used": 63, "gone": 43, "weekDays": 5, "text": "1.0 days ahead of even pace"}
+  ],
+  "forward": [
+    {"name": "the report: Gmail resets first, iCloud in use", "now": "2026-10-22T20:22:00Z", "weekDays": 7, "inUse": 1, "rho": 0.627,
+     "places": {"2": 1, "3": 2},
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 63, "resetsAt": "2026-10-27T18:00:00Z"}},
+                  {"size": 5, "sevenDay": {"percentUsed": 1, "resetsAt": "2026-10-29T15:00:00Z"}}]},
+    {"name": "an account not in use counts at most its even", "now": "2026-10-26T18:00:00Z", "weekDays": 7, "inUse": 1, "rho": 1.092,
+     "places": {"2": 2},
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 63, "resetsAt": "2026-10-27T18:00:00Z"}},
+                  {"size": 5, "sevenDay": {"percentUsed": 40, "resetsAt": "2026-10-29T15:00:00Z"}}]},
+    {"name": "in use two hours before its reset, 30% left", "now": "2026-10-06T20:00:00Z", "weekDays": 7, "inUse": 0, "rho": 25.2,
+     "places": {"2": 4},
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 70, "resetsAt": "2026-10-06T22:00:00Z"}}]},
+    {"name": "budget off paces on seven days", "now": "2026-10-22T20:22:00Z", "weekDays": 0, "inUse": 1, "rho": 0.627,
+     "places": {"2": 1, "3": 2},
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 63, "resetsAt": "2026-10-27T18:00:00Z"}},
+                  {"size": 5, "sevenDay": {"percentUsed": 1, "resetsAt": "2026-10-29T15:00:00Z"}}]},
+    {"name": "five-day week, a reset over the weekend floors at FORWARD_MIN_HOURS", "now": "2026-10-10T12:00:00Z", "weekDays": 5, "inUse": 0, "rho": 60.0,
+     "places": {"2": 4},
+     "accounts": [{"size": 1, "sevenDay": {"percentUsed": 50, "resetsAt": "2026-10-11T12:00:00Z"}}]},
+    {"name": "five-day week counts weekday time to the reset", "now": "2026-10-09T12:00:00Z", "weekDays": 5, "inUse": 0, "rho": 2.5,
+     "places": {"2": 4},
+     "accounts": [{"size": 1, "sevenDay": {"percentUsed": 50, "resetsAt": "2026-10-12T12:00:00Z"}}]},
+    {"name": "no account in use: all capped", "now": "2026-10-22T20:22:00Z", "weekDays": 7, "inUse": null, "rho": 0.623,
+     "places": {"2": 1},
+     "accounts": [{"size": 20, "sevenDay": {"percentUsed": 63, "resetsAt": "2026-10-27T18:00:00Z"}},
+                  {"size": 5, "sevenDay": {"percentUsed": 1, "resetsAt": "2026-10-29T15:00:00Z"}}]}
+  ]
+}

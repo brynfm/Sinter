@@ -1,0 +1,347 @@
+import json
+import os
+import stat
+from datetime import datetime
+
+import pytest
+
+from helpers import World
+from cidelib import config, plan
+
+NOW = datetime(2026, 10, 15, 9, 30, 0)
+
+
+def skill(world, files):
+    for name, text in files.items():
+        world.cide_file(f'skills/s/skill/{name}', text)
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+
+
+def test_install_without_apply_writes_nothing(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and 'add      skills/s/SKILL.md' in out
+    assert world.live_bytes('skills/s/SKILL.md') is None and not (world.claude / 'cide').exists()
+
+
+def test_apply_writes_the_plan_skill_md_last_and_the_record_last(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'a.py': 'A'})
+    world.shared({'env': {'A': '1'}})
+    order = []
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', lambda path, data: (order.append(path.name), real(path, data)))
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert order == ['a.py', 'SKILL.md', 'settings.json', 'CLAUDE.md', 'installed.json']
+    assert world.settings() == {'env': {'A': '1'}}
+    record = plan.load_record(world.claude)
+    assert record.machine == 'home' and set(record.files) == {'skills/s/SKILL.md', 'skills/s/a.py', 'CLAUDE.md'}
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_machine_is_required_until_the_first_apply_and_cannot_change_silently(tmp_path):
+    world = World(tmp_path)
+    code, out = world.run('install')
+    assert code == 1 and 'install --machine NAME' in out
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.machine({'root': 'C:/Dev', 'rules': ['one']}, name='work')
+    code, out = world.run('install', '--machine', 'work')
+    assert code == 1 and 'recorded as "home"' in out
+
+
+def test_edited_in_place_refuses_the_whole_apply_until_discarded(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'a.py': 'A'})
+    world.live_file('skills/s/a.py', 'mine')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and 'skills/s/a.py (no record)' in out
+    assert world.live_bytes('skills/s/SKILL.md') is None
+    code, out = world.run('install', '--machine', 'home', '--apply', '--discard', 'skills/s/a.py', now=NOW)
+    assert code == 0 and world.live_bytes('skills/s/a.py') == b'A'
+    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000'
+    assert (backup / 'skills' / 's' / 'a.py').read_bytes() == b'mine'
+
+
+def test_a_discard_naming_nothing_in_the_plan_is_refused(tmp_path):
+    world = World(tmp_path)
+    code, out = world.run('install', '--machine', 'home', '--apply', '--discard', 'nope', now=NOW)
+    assert code == 1 and 'nope' in out
+
+
+def test_settings_are_backed_up_merged_and_unowned_keys_survive(tmp_path):
+    world = World(tmp_path)
+    world.shared({'env': {'A': '1'}})
+    world.settings({'env': {'B': 'theirs'}, 'permissions': {'allow': ['x']}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert world.settings() == {'env': {'B': 'theirs', 'A': '1'}, 'permissions': {'allow': ['x']}}
+    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'settings.json'
+    assert json.loads(backup.read_text(encoding='utf-8')) == {'env': {'B': 'theirs'}, 'permissions': {'allow': ['x']}}
+
+
+def test_apply_plans_afresh_and_keeps_what_others_wrote(tmp_path):
+    world = World(tmp_path)
+    world.shared({'env': {'A': '1'}})
+    world.run('install', '--machine', 'home')            # the plan Robin read
+    world.settings({'effortLevel': 'xhigh', 'env': {'A': '2'}})  # another session writes meanwhile
+    code, out = world.run('install', '--apply', '--machine', 'home', now=NOW)
+    assert code == 1 and 'settings:env.A (no record)' in out
+    assert world.settings() == {'effortLevel': 'xhigh', 'env': {'A': '2'}}
+
+
+def test_an_interrupted_apply_converges_on_the_next_run(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'a.py': 'A'})
+    world.shared({'env': {'A': '1'}})
+    from cidelib import apply as applying
+    real = applying.write_bytes
+
+    def failing(path, data):
+        if path.name == 'settings.json':
+            raise OSError('locked')
+        real(path, data)
+    monkeypatch.setattr(applying, 'write_bytes', failing)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and 'locked' in out
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert world.live_bytes('skills/s/a.py') == b'A' and world.settings() == {'env': {'A': '1'}}
+
+
+def test_removals_and_retired_items_go_after_the_backup(tmp_path):
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'files': ['{claude}/hooks/old.ps1']}})
+    world.live_file('hooks/old.ps1', 'old')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert world.live_bytes('hooks/old.ps1') is None
+    assert (world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'hooks' / 'old.ps1').read_bytes() == b'old'
+
+
+def test_only_twenty_backups_are_kept(tmp_path):
+    world = World(tmp_path)
+    for day in range(25):
+        (world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
+    world.shared({'env': {'A': '1'}})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    assert len(kept) == 20 and kept[-1] == '2026-10-15_093000'
+
+
+def test_adopt_copies_an_edit_back_into_cide_and_the_record(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('skills/s/SKILL.md', 'better')
+    code, out = world.run('adopt', 'skills/s/SKILL.md')
+    assert code == 0 and (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'better'
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_adopt_of_an_unknown_skill_makes_it_cides_and_this_machines(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('skills/new/SKILL.md', 'N')
+    world.live_file('skills/new/__pycache__/x.pyc', 'junk')
+    assert world.run('adopt', 'skills/new')[0] == 0
+    assert (world.cide / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
+    assert not (world.cide / 'skills/new/skill/__pycache__').exists()
+    assert 'new' in json.loads((world.cide / 'machines/home.json').read_text())['skills']
+
+
+def test_adopt_of_an_agent_definition_puts_it_in_cides_agents_and_installs_it(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('agents/worker.md', 'W')
+    assert world.run('adopt', 'agents/worker.md')[0] == 0
+    assert (world.cide / 'agents/worker.md').read_bytes() == b'W'
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_adopt_of_a_settings_value_restores_placeholders(tmp_path):
+    world = World(tmp_path)
+    world.shared({'mods': {'path': '{root}/CIDE/mods'}})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.settings({'mods': {'path': 'C:/Dev/CIDE2/mods'}})
+    world.machine({'root': 'C:/Dev', 'rules': ['one']})
+    assert world.run('adopt', 'settings:mods.path')[0] == 0
+    assert json.loads((world.cide / 'settings/shared.json').read_text())['mods']['path'] == '{root}/CIDE2/mods'
+
+
+def test_adopt_of_a_hook_entry_is_refused(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    code, out = world.run('adopt', 'settings:hooks.SessionStart.compact:x')
+    assert code == 1 and 'by hand' in out
+
+
+def test_adopt_claude_md_sends_changed_parts_home_and_new_headings_to_new_parts(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('CLAUDE.md', b'# One\r\n\r\nChanged.\r\n# Two new\r\n\r\nT.\r\n')  # an editor saving CRLF
+    assert world.run('adopt', 'CLAUDE.md')[0] == 0
+    assert (world.cide / 'rules/one.md').read_bytes() == b'# One\n\nChanged.\n'
+    assert (world.cide / 'rules/two-new.md').read_bytes() == b'# Two new\n\nT.\n'
+    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['one', 'two-new']
+    # Plan review I2: the record holds the live file's own bytes, so the next install converges (LF written).
+    assert 'replace  CLAUDE.md' in world.run('install')[1]
+
+
+def test_adopt_takes_windows_backslashes(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('skills/new/SKILL.md', 'N')
+    assert world.run('adopt', 'skills\\new')[0] == 0
+    assert (world.cide / 'skills/new/skill/SKILL.md').read_bytes() == b'N'
+
+
+def test_adopt_of_a_new_file_in_a_pack_skill_goes_to_the_pack(tmp_path):
+    # Final review I1: it went to skills/tdd/skill/ and onto the machine list, and then "comes from both" refused
+    # every later command.
+    world = World(tmp_path)
+    world.cide_file('third-party/pack/tdd/SKILL.md', 'T')
+    world.machine({'root': 'C:/Dev', 'third_party': ['pack'], 'rules': ['one']})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('skills/tdd/extra.md', 'E')
+    assert world.run('adopt', 'skills/tdd/extra.md')[0] == 0
+    assert (world.cide / 'third-party/pack/tdd/extra.md').read_bytes() == b'E'
+    assert not (world.cide / 'skills/tdd').exists()
+    assert 'tdd' not in json.loads((world.cide / 'machines/home.json').read_text()).get('skills', [])
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_adopt_claude_md_drops_deleted_sections_and_follows_renames_and_order(tmp_path):
+    # Final review I2: a deleted or renamed section said "already matches" and install put the old text back.
+    world = World(tmp_path)
+    world.cide_file('rules/two.md', '# Two\n\nB.\n')
+    world.cide_file('rules/three.md', '# Three\n\nC.\n')
+    world.machine({'root': 'C:/Dev', 'rules': ['one', 'two', 'three']})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('CLAUDE.md', '# One renamed\n\nText.\n# Three\n\nC.\n')  # Two deleted, One renamed
+    code, out = world.run('adopt', 'CLAUDE.md')
+    assert code == 0 and 'Dropped' in out and 'two' in out
+    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['one-renamed', 'three']
+    assert (world.cide / 'rules/two.md').is_file()  # another machine may still use it
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_adopt_claude_md_never_overwrites_another_machines_part(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('rules/two-new.md', '# Something else\n\nTheirs.\n')
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    world.live_file('CLAUDE.md', '# One\n\nText.\n# Two new\n\nT.\n')
+    assert world.run('adopt', 'CLAUDE.md')[0] == 0
+    assert (world.cide / 'rules/two-new.md').read_bytes() == b'# Something else\n\nTheirs.\n'
+    assert (world.cide / 'rules/two-new-2.md').read_bytes() == b'# Two new\n\nT.\n'
+    assert 'Nothing to write.' in world.run('install')[1]
+
+
+def test_adopt_refuses_a_path_outside_the_config_dir(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    (world.home / 'x.md').write_text('x')
+    code, out = world.run('adopt', '../x.md')
+    assert code == 1 and 'outside' in out
+
+
+def test_keep_local_refuses_a_path_cide_manages(tmp_path):
+    # Final review minor: it was recorded and changed nothing; status still listed the file and install still blocked.
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    for path in ('skills/s', 'skills/s/SKILL.md', 'CLAUDE.md', 'skills'):
+        code, out = world.run('keep-local', path)
+        assert code == 1 and 'adopt' in out, path
+    assert plan.load_record(world.claude).keep_local == []
+
+
+def test_a_home_with_a_space_installs_and_reads_clean(tmp_path):
+    # Review Focus 2 end to end (the settings test covers the expansion only).
+    world = World(tmp_path, home_name='A B')
+    world.cide_file('hooks/h.py', 'H')
+    world.shared({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [
+        {'type': 'command', 'command': '{python} "{claude}/hooks/h.py"', 'timeout': 30}]}]}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    command = world.settings()['hooks']['SessionStart'][0]['hooks'][0]['command']
+    assert command == f'python "{config.posix(world.claude)}/hooks/h.py"' and world.live_bytes('hooks/h.py') == b'H'
+    assert world.run('status')[1].strip() == 'This machine matches CIDE.'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX file modes; Windows keeps only a read-only flag')
+def test_installed_files_get_the_usual_mode_not_owner_only(tmp_path):
+    # Final review minor: mkstemp makes 0600 and os.replace kept it, so every installed file was owner-only on Linux.
+    from cidelib import apply as applying
+    old = os.umask(0o022)
+    try:
+        new = tmp_path / 'new.txt'
+        applying.write_bytes(new, b'x')
+        kept = tmp_path / 'kept.sh'
+        kept.write_bytes(b'a')
+        os.chmod(kept, 0o755)
+        applying.write_bytes(kept, b'b')
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(new.stat().st_mode) == 0o644
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o755
+
+
+def test_a_script_is_installed_runnable(tmp_path):
+    # j361: install wrote every new file 0644 on Linux, so a copied skill's own scripts (superpowers' task-start,
+    # run as `scripts/task-start`) were refused. A file starting `#!` gets execute bits where it has read bits.
+    from cidelib import apply as applying
+    old = os.umask(0o022)
+    try:
+        assert applying._mode(tmp_path / 'task-start', b'#!/usr/bin/env bash\n') & 0o111 == 0o111
+        assert applying._mode(tmp_path / 'notes.md', b'# notes\n') & 0o111 == 0  # Windows: umask keeps no bits
+    finally:
+        os.umask(old)
+
+
+def test_a_temp_file_a_day_old_is_swept_and_a_fresh_one_kept(tmp_path):
+    import os
+    import time
+    world = World(tmp_path)
+    world.shared({'env': {'A': '1'}})
+    old = world.live_file('settings.json.abc.tmp', 'x')
+    fresh = world.live_file('settings.json.def.tmp', 'y')
+    theirs = world.live_file('other.tmp', 'z')
+    then = time.time() - 25 * 3600
+    os.utime(old, (then, then))
+    os.utime(theirs, (then, then))
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert not old.exists() and fresh.exists() and theirs.exists()
+
+
+def test_keep_local_is_recorded(tmp_path):
+    world = World(tmp_path)
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert world.run('keep-local', 'skills/engineering')[0] == 0
+    assert plan.load_record(world.claude).keep_local == ['skills/engineering']
+
+
+def test_adopt_of_a_new_file_in_a_skill_with_includes_goes_to_its_own_folder(tmp_path):
+    """j357: an include's source is elsewhere in CIDE; the skill's own folder still comes from its SKILL.md."""
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
+    world.cide_file('mods/m/dashboard/app.js', 'A')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert (world.claude / 'skills/s/dashboard/app.js').read_bytes() == b'A'
+    world.live_file('skills/s/extra.md', 'E')
+    assert world.run('adopt', 'skills/s/extra.md')[0] == 0
+    assert (world.cide / 'skills/s/skill/extra.md').read_bytes() == b'E'
+
+
+def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugins(tmp_path):
+    # CIDE #14 (macOS, 2026-10-19): after a first install /reload-plugins left the mods unloaded; Reload Window
+    # loaded them
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.shared({'enabledPlugins': {'guard@cide-mods': True}})
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert 'A marketplace or plugin changed: in VS Code run "Developer: Reload Window"' in out
+    assert '/reload-plugins can miss a newly installed mod' in out

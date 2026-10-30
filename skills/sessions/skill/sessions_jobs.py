@@ -1,0 +1,397 @@
+"""Job stages (spec 2026-10-15 "Stage 2"): which stage a workflow skill, plan script or gate command moves a
+session's job to, and which job. The coordinator mod reports each such call of a session's main loop to `sessions.py
+job --event-file`; this module reads it and moves the rows through sessions_store (R15)."""
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+import sessions_next
+import sessions_store as store
+
+TITLE_MAX = 200  # sessions.py's LINE_MAX: a job's title is one line
+SKILL_STAGES = {'brainstorming': 'spec', 'writing-plans': 'plan', 'executing-plans': 'build',
+                'subagent-driven-development': 'build', 'requesting-code-review': 'review', 'code-review': 'review',
+                'security-review': 'review'}  # the mod's MAPPED_SKILLS: a test holds the two equal
+BUILD_SKILLS = ('executing-plans', 'subagent-driven-development')
+REVIEW_SKILLS = tuple(name for name, stage in SKILL_STAGES.items() if stage == 'review')
+SCRIPTS = ('task-start', 'task-brief', 'task-done', 'review-package')  # the mod's PLAN_SCRIPTS
+RUNNERS = frozenset({'bash', 'sh', 'pwsh', 'powershell', 'cmd'})  # run a script named after their flags
+LINE_FLAGS = frozenset({'-c', '-command', '/c'})  # the runner runs the next word as a command line (R36)
+VALUE_FLAGS = frozenset({'-executionpolicy'})  # a runner flag whose value is the next word
+ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=.*')  # `VAR=1 cmd`: the command's environment, not the command
+CONTINUED = re.compile(r'(?:^|[ \t])[\\`]$')  # a line ending in a space and `\` (sh) or a backtick (PowerShell) goes on
+LEDGER_MARK = 'ledger: Task'  # task-done prints it once the ledger holds the task (J17)
+UNTITLED = re.compile(r'untitled \([^)]*\)')
+TASK_HEADING = re.compile(r'#+[ \t]+Task[ \t]+[0-9]+')  # as task-brief counts (J19)
+FENCE = re.compile(r'[ \t]*(```|~~~)')
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+HERE_STRING = re.compile(r"@(['\"])[ \t]*$")  # PowerShell's @' ... '@
+REDIRECT = re.compile(r'[0-9]*[<>]')  # `2>`, `>`, `>>out`: never a script's argument
+# Commands that only show or search text: a gate named in their arguments is not a gate run (R20, plan review P6).
+TEXT_TOOLS = frozenset({'grep', 'rg', 'git', 'echo', 'printf', 'cat', 'sed', 'awk', 'findstr', 'Select-String',
+                        'Write-Output', 'Write-Host'})
+
+
+@dataclasses.dataclass(frozen=True)
+class Event:
+    """A call the mod reported: a workflow skill or typed command (`skill`, its `args`), or a shell command (and,
+    for task-done, the end of its answer)."""
+    kind: str
+    skill: str = ''
+    args: str = ''
+    command: str = ''
+    result_text: str = ''
+
+
+@dataclasses.dataclass(frozen=True)
+class Invocation:
+    script: str
+    args: tuple[str, ...]
+    folder: Path  # where a relative path in it resolves: the session's folder, or a `cd` before it
+
+
+@dataclasses.dataclass(frozen=True)
+class Shell:
+    invocations: tuple[Invocation, ...]
+    commands: tuple[tuple[str, ...], ...]  # each command's words from its command word; what never runs dropped (R20)
+
+    def meets(self, patterns: Iterable[str]) -> bool:
+        """A gate pattern meets a command when its match starts in the command word, each command tested alone
+        (R20, R36): a gate named in another command's arguments (a viewer, a search, a message) is no gate run."""
+        for words in self.commands:
+            line = ' '.join(words)
+            for pattern in patterns:
+                try:
+                    match = re.search(pattern, line)
+                except re.error:
+                    continue
+                if match is not None and match.start() < len(words[0]):
+                    return True
+        return False
+
+
+def read_event(data: object) -> Event | None:
+    if not isinstance(data, dict) or data.get('kind') not in ('skill', 'shell'):
+        return None
+
+    def text(key: str) -> str:
+        value = data.get(key)
+        return value if isinstance(value, str) else ''
+
+    event = Event(kind=data['kind'], skill=text('skill'), args=text('args'), command=text('command'),
+                  result_text=text('resultText'))
+    return event if (event.skill if event.kind == 'skill' else event.command) else None
+
+
+def _unquoted(line: str) -> list[bool]:
+    """Each character of the line: whether it stands outside quotes."""
+    marks, quote = [], ''
+    for char in line:
+        marks.append(not quote and char not in '\'"')
+        if quote:
+            quote = '' if char == quote else quote
+        elif char in '\'"':
+            quote = char
+    return marks
+
+
+def _body_opens(line: str) -> tuple[int, tuple[str, bool]] | None:
+    """Where a heredoc (`<<EOF`, never `<<<`) or a here-string (`@'`) opens outside quotes, and what ends its body."""
+    free = _unquoted(line)
+    for match in HEREDOC.finditer(line):
+        at = match.start()
+        if free[at] and line[at - 1:at] != '<':
+            return at, (match.group(2), False)
+    for match in HERE_STRING.finditer(line):
+        if free[match.start()]:
+            return match.start(), (match.group(1) + '@', True)
+    return None
+
+
+def _lines(command: str) -> list[str]:
+    """The command's lines, continuations joined, heredoc and here-string bodies dropped (never run as commands)."""
+    lines: list[str] = []
+    ending: tuple[str, bool] | None = None  # (the line that ends the body, whether it only starts that line)
+    carried = ''
+    for line in command.splitlines():
+        if ending is not None:
+            word, starts = ending
+            if (line.lstrip().startswith(word) if starts else line.strip() == word):
+                ending = None
+            continue
+        line, carried = carried + line, ''
+        opened = _body_opens(line)
+        if opened is not None:
+            at, ending = opened
+            line = line[:at]
+        elif CONTINUED.search(line):
+            carried = line[:-1]
+            continue
+        lines.append(line)
+    if carried:
+        lines.append(carried)
+    return lines
+
+
+def _words(line: str) -> list[str | None]:
+    """A line's words, quotes stripped; None between commands (`&&`, `||`, `;`, `|`, `&`). A `#` that starts a word
+    outside quotes starts a comment."""
+    words: list[str | None] = []
+    word: list[str] = []
+    quote, started = '', False
+    for char in line:
+        if quote:
+            if char == quote:
+                quote = ''
+            else:
+                word.append(char)
+            continue
+        if char in '\'"':
+            quote, started = char, True
+            continue
+        if char.isspace() or char in '&|;':
+            if started or word:
+                words.append(''.join(word))
+                word, started = [], False
+            if char in '&|;' and words and words[-1] is not None:
+                words.append(None)
+            continue
+        if char == '#' and not word and not started:
+            break
+        word.append(char)
+    if started or word:
+        words.append(''.join(word))
+    return words
+
+
+def _script_name(word: str) -> str:
+    return os.path.splitext(re.split(r'[\\/]', word)[-1])[0]
+
+
+def windows_path(word: str) -> str:
+    """Git Bash's `/c/Dev/x` as `C:/Dev/x` on Windows; anything else as written."""
+    match = re.fullmatch(r'/([A-Za-z])(/.*)?', word)
+    if sys.platform == 'win32' and match is not None:
+        return f'{match.group(1).upper()}:{match.group(2) or "/"}'
+    return word
+
+
+def _resolved(folder: Path, word: str) -> Path:
+    path = Path(windows_path(word))
+    return Path(os.path.normpath(path if path.is_absolute() else folder / path))
+
+
+def _command_start(segment: list[str]) -> tuple[int, str | None]:
+    """Where a command's command word is: past `VAR=value` words, PowerShell's `.`, and a runner with its flags; or
+    the command line a runner's `-c`, `-Command` or `/c` runs (R36)."""
+    start = 0
+    while start < len(segment) and (ASSIGNMENT.fullmatch(segment[start]) or segment[start] == '.'):
+        start += 1
+    if start < len(segment) and _script_name(segment[start]).lower() in RUNNERS:
+        cmd = _script_name(segment[start]).lower() == 'cmd'
+        start += 1
+        while start < len(segment) and (segment[start].startswith('-') or cmd and segment[start].startswith('/')):
+            flag = segment[start].lower()
+            if flag in LINE_FLAGS:
+                return len(segment), (segment[start + 1] if start + 1 < len(segment) else None)
+            start += 2 if flag in VALUE_FLAGS else 1
+    return start, None
+
+
+def parse_shell(command: str, folder: Path) -> Shell:
+    """The plan-script invocations of a shell command, in order, and its commands for gate patterns (J5, R19, R20,
+    R36)."""
+    invocations: list[Invocation] = []
+    commands: list[tuple[str, ...]] = []
+    here = folder
+    for line in _lines(command):
+        segment: list[str] = []
+        for word in [*_words(line), None]:
+            if word is not None:
+                if not REDIRECT.match(word):
+                    segment.append(word)
+                continue
+            start, runs = _command_start(segment)
+            segment, words = [], segment[start:]
+            if runs is not None:
+                inner = parse_shell(runs, here)
+                invocations += inner.invocations
+                commands += inner.commands
+            if not words:
+                continue
+            if words[0] == 'cd' and len(words) > 1:
+                here = _resolved(here, words[1])
+            name = _script_name(words[0])
+            if name in SCRIPTS:
+                args = words[1:]
+                if name == 'task-done' and '--' in args:
+                    args = args[:args.index('--')]  # the test command after `--` is never matched (J5)
+                    words = words[:1 + len(args)]
+                invocations.append(Invocation(name, tuple(args), here))
+            if name not in TEXT_TOOLS:
+                commands.append(tuple(words))
+    return Shell(tuple(invocations), tuple(commands))
+
+
+def plan_file(word: str, folder: Path, root: Path) -> tuple[str, Path]:
+    """A plan as a job stores it (relative to the project root with `/`, else absolute with `/`: R19), and where to
+    read it. A relative plan the folder cannot read is tried from the root (R33)."""
+    path, top = _resolved(folder, word), Path(os.path.normpath(root))
+    if not path.is_file() and not Path(windows_path(word)).is_absolute() and (top / word).is_file():
+        path = Path(os.path.normpath(top / word))
+    try:
+        inside = os.path.commonpath([os.path.normcase(path), os.path.normcase(top)]) == os.path.normcase(top)
+    except ValueError:  # another drive
+        inside = False
+    return (Path(os.path.relpath(path, top)).as_posix() if inside else path.as_posix()), path
+
+
+def plan_facts(path: Path) -> tuple[int | None, str | None]:
+    """A plan's task count (Task headings outside fences; none: unknown, J19) and its `# ` title; (None, None) when
+    it cannot be read."""
+    try:
+        text = path.read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return None, None
+    count, title, fenced = 0, None, False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if TASK_HEADING.match(line):
+            count += 1
+        elif title is None and line.startswith('# '):
+            title = ' '.join(line[2:].split())
+    return count or None, title
+
+
+def _same_plan(stored: str | None, other: str) -> bool:
+    """One plan however its case is spelled on Windows (R33)."""
+    return stored is not None and os.path.normcase(stored) == os.path.normcase(other)
+
+
+def _title(name: str, args: str) -> str:
+    first = next((line for line in args.splitlines() if line.strip()), '')
+    return ' '.join(first.split())[:TITLE_MAX] or f'untitled ({name})'
+
+
+def apply_event(conn: store.Connection, owner: int, event: Event, stamp: str, root: Path, folder: Path,
+                gates: list[str]) -> list[str]:
+    """What the event changed for this session's jobs, a line each; none when nothing."""
+    if event.kind == 'skill':
+        return _skill(conn, owner, event, stamp)
+    shell = parse_shell(event.command, folder)
+    said: list[str] = []
+    for invocation in shell.invocations:
+        if invocation.script == 'review-package':
+            said += _review(conn, owner, invocation, stamp, root)
+        elif invocation.script != 'task-done' or LEDGER_MARK in event.result_text:
+            said += _plan(conn, owner, invocation, stamp, root)
+    if shell.meets(gates):
+        current = store.current_job(conn, owner)
+        if current is not None and store.rank(current['stage']) < store.rank('gates'):
+            store.set_stage(conn, current['id'], 'gates', stamp, 'mod', 'gate')
+            said.append(f"j{current['id']}: {current['stage']} -> gates")
+    return said
+
+
+def _skill(conn: store.Connection, owner: int, event: Event, stamp: str) -> list[str]:
+    """A workflow skill: the current job forward to its stage; none, or an earlier stage: a new job (J4: a build
+    skill on a planned job past build resumes it)."""
+    name = event.skill.rsplit(':', 1)[-1].strip()
+    stage = SKILL_STAGES.get(name)
+    if stage is None:
+        return []
+    current = store.current_job(conn, owner)
+    if current is not None:
+        if name in BUILD_SKILLS and current['plan_file'] and current['stage'] in ('build', 'review', 'gates'):
+            return []
+        if name in REVIEW_SKILLS and current['stage'] == 'gates':
+            return []  # the review after a checkpoint's gates: the same work (R35)
+        if store.rank(stage) >= store.rank(current['stage']):
+            moved = store.set_stage(conn, current['id'], stage, stamp, 'mod', name)
+            return [f"j{current['id']}: {current['stage']} -> {stage}"] if moved else []
+    title = _title(name, event.args)
+    # R46: a job of that title (listed first) instead of a twin; never by an untitled title (P8: an old one)
+    named = None if UNTITLED.fullmatch(title) else sessions_next.job_named(title, store.open_jobs(conn, owner))
+    if named is not None and current is not None and named == current['id']:
+        return []  # a lower-stage skill on the current job's title: the same job, not a twin (R46)
+    if named is not None:
+        store.make_current(conn, named, stamp)
+        found = store.job(conn, named)
+        if store.rank(stage) > store.rank(found['stage']):
+            store.set_stage(conn, named, stage, stamp, 'mod', name)
+            return [f"j{named}: current, {found['stage']} -> {stage}"]
+        return [f'j{named}: current']
+    number = store.new_job(conn, owner, title, stage, stamp, 'mod', current=True)
+    return [f'j{number}: new at {stage}']
+
+
+def _task(invocation: Invocation) -> int | None:
+    if len(invocation.args) < 2 or not invocation.args[1].isdigit():
+        return None
+    return int(invocation.args[1]) or None
+
+
+def _plan(conn: store.Connection, owner: int, invocation: Invocation, stamp: str, root: Path) -> list[str]:
+    """task-start, task-brief, task-done: the job of that plan becomes current; none, and the current job has no
+    plan: it takes this one; else a new job at build (plan rules, R22). Fields always; the stage forward to build, or
+    back to it from review or gates within the plan (R21)."""
+    task = _task(invocation)
+    if task is None:
+        return []
+    stored, path = plan_file(invocation.args[0], invocation.folder, root)
+    total, title = plan_facts(path)
+    jobs = store.open_jobs(conn, owner)
+    found = next((job for job in jobs if _same_plan(job['plan_file'], stored)), None)
+    current = next((job for job in jobs if job['current']), None)
+    said: list[str] = []
+    if found is not None:
+        number = found['id']
+        if not found['current']:
+            store.make_current(conn, number, stamp)
+            said.append(f'j{number}: current')
+    elif current is not None and not current['plan_file']:
+        number = current['id']
+    else:
+        number = store.new_job(conn, owner, (title or Path(stored).name)[:TITLE_MAX], 'build', stamp, 'mod',
+                               current=True)
+        said.append(f'j{number}: new at build')
+    row = store.job(conn, number)
+    fields: dict[str, object] = {'plan_file': stored}
+    if total is not None:
+        fields['plan_total'] = total
+    fields['plan_task'] = max(row['plan_task'] or 0, task)  # the furthest task started (R22, R37)
+    if invocation.script == 'task-done':
+        fields['plan_done'] = task
+    elif invocation.script == 'task-brief':
+        fields['plan_done'] = task - 1
+    store.set_fields(conn, number, **fields)
+    known = fields.get('plan_total', row['plan_total'])
+    back = (invocation.script != 'task-done' and row['stage'] in ('review', 'gates')
+            and (known is None or task <= known))
+    if (store.rank(row['stage']) < store.rank('build') or back) and store.set_stage(
+            conn, number, 'build', stamp, 'mod', f'{invocation.script} {task}'):
+        said.append(f"j{number}: {row['stage']} -> build")
+    return said
+
+
+def _review(conn: store.Connection, owner: int, invocation: Invocation, stamp: str, root: Path) -> list[str]:
+    """review-package: the plan's job to review once its last task started (SDD runs it per task too)."""
+    if not invocation.args:
+        return []
+    stored, _ = plan_file(invocation.args[0], invocation.folder, root)
+    found = next((job for job in store.open_jobs(conn, owner) if _same_plan(job['plan_file'], stored)), None)
+    if found is None or found['plan_total'] is None or (found['plan_task'] or 0) < found['plan_total']:
+        return []
+    if store.rank(found['stage']) < store.rank('review') and store.set_stage(
+            conn, found['id'], 'review', stamp, 'mod', 'review-package'):
+        return [f"j{found['id']}: {found['stage']} -> review"]
+    return []

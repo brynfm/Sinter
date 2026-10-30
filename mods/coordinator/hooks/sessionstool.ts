@@ -1,0 +1,54 @@
+// j105: the `sessions` tool (user 2026-10-15): a session runs sessions.py with no shell, so no quoting breaks a
+// line, a handover's text goes in the same call, and a subagent's write is refused here, not only by the skill's
+// rule. Pure; register.ts registers it and runs the script.
+
+export const SESSIONS_TOOL = 'mcp__coordinator__sessions'
+
+export const SESSIONS_TOOL_SPEC = {
+  name: 'sessions',
+  description:
+    'Runs the /sessions script (sessions.py) with no shell: the same commands and output as `sessions.py ARGS`. ' +
+    'Use it instead of Bash for sessions.py.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      args: { type: 'array', items: { type: 'string' }, description: 'The words after sessions.py, one per item.' },
+      text: { type: 'string', description: "`backlog add` or `queue`: the message, in place of --text-file." },
+    },
+    required: ['args'],
+  },
+  isDeferred: false,
+} as const
+
+const MAX_ARGS = 40
+const MAX_ARG = 4_000
+// What a subagent may run: reads only (SKILL.md: a subagent carries the session's identity and writes its file).
+const SUBAGENT_READS = ['all', 'board', 'jobs', 'here', 'state', 'check']
+// Run by hooks and mods alone, never by a session.
+const NOT_FOR_SESSIONS = ['asked', 'usage']
+const TAKES_TEXT = (args: string[]) => (args[0] === 'backlog' && args[1] === 'add') || args[0] === 'queue'
+
+export type SessionsCall = { args: string[]; stdin?: string } | { refuse: string }
+
+export const sessionsCall = (e: { args?: unknown; text?: unknown; agentId?: string }): SessionsCall => {
+  const { args, text } = e
+  if (!Array.isArray(args) || args.length > MAX_ARGS || !args.every(a => typeof a === 'string' && a.length <= MAX_ARG && !a.includes('\0')))
+    return { refuse: `args must be a list of at most ${MAX_ARGS} strings, the words after sessions.py.` }
+  const words = args as string[]
+  const command = words[0]
+  if (command !== undefined && NOT_FOR_SESSIONS.includes(command))
+    return { refuse: `sessions.py ${command} is run by the coordinator mod and the hooks, never by a session.` }
+  if (e.agentId !== undefined) {
+    const read = command === undefined || SUBAGENT_READS.includes(command) || (['backlog', 'job'].includes(command) && words.length === 1)
+    if (!read) return { refuse: `sessions.py ${command} from a subagent is refused: it carries the session's identity. Run it in the main conversation.` }
+  }
+  if (text === undefined) return { args: words }
+  if (typeof text !== 'string') return { refuse: 'text must be a string.' }
+  if (!TAKES_TEXT(words)) return { refuse: 'text goes with `backlog add` or `queue` only.' }
+  if (words.includes('--text-file')) return { refuse: 'Give the message as text or as --text-file, not both.' }
+  return { args: [...words, '--text-file', '-'], stdin: text }
+}
+
+// What the model reads: the script's output, its errors, and the exit code when not 0 (3 from go: stop).
+export const sessionsText = (ran: { exitCode: number | null; stdout: string; stderr: string }) =>
+  [ran.stdout.trimEnd(), ran.stderr.trimEnd(), ran.exitCode === 0 ? '' : `(exit ${ran.exitCode})`].filter(Boolean).join('\n') || '(no output)'

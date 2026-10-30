@@ -1,0 +1,47 @@
+# Stacks index
+
+## web
+
+- [local-data-web-app](stacks/local-data-web-app.md) stack, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.
+- [public-web-site](stacks/public-web-site.md) stack, suggested: Public web site or web app for many users: TypeScript, typecheck, unit + Playwright end-to-end gates.
+- [clientside-js-module](pieces/clientside-js-module.md) piece, tried: One hand-written JS module in a Dash app, no Node or bundler, for interaction a round trip cannot serve.
+- [dash](pieces/dash.md) piece, proven: Dash + dash-bootstrap-components: Python-only GUI for local data apps; no JS build chain.
+- [design-tokens-mirror](pieces/design-tokens-mirror.md) piece, proven: CSS custom-property tokens + semantic CSS, mirrored by a Python theme for tables and charts; test-locked.
+- [flask-routes](pieces/flask-routes.md) piece, tried: Plain Flask routes beside Dash for pages Dash should not own, e.g. login; security headers.
+- [playwright-python](pieces/playwright-python.md) piece, proven: Playwright through Python bindings: page checks, JS unit tests, end-to-end; no Node needed.
+- [plotly](pieces/plotly.md) piece, proven: Plotly charts in Dash apps with one shared template; matplotlib only in offline scripts.
+- [thin-callbacks-pure-core](pieces/thin-callbacks-pure-core.md) piece, proven: Logic in a pure core behind named functions; GUI callbacks only wire inputs to it.
+- [typescript-web](pieces/typescript-web.md) piece, suggested: TypeScript for a public web site: tsc --noEmit, unit tests, Playwright end-to-end, dev-server run check.
+- [vercel](pieces/vercel.md) piece, suggested: Vercel: managed hosting and agentic infrastructure for public web apps and AI agents; serverless, pay per use.
+
+## desktop
+
+- [local-desktop-app](stacks/local-desktop-app.md) stack, gap: Desktop app for the user: proven only as a local web app in the browser; native toolkits unproven.
+
+## game
+
+- [unreal-multiplayer-game](stacks/unreal-multiplayer-game.md) stack, proven: Unreal 5 C++ multiplayer game: plugins, CSV tuning, scripted editor and Blender content, gated runs.
+- [blender-recipes](pieces/blender-recipes.md) piece, proven: Every 3D asset built by Blender script recipes; 2D by SVG. Never AI 3D generators.
+- [csv-datatables](pieces/csv-datatables.md) piece, proven: Game tuning in CSV-backed DataTables or .ini, never binary assets: diffable, tunable in conversation.
+- [editor-python-recipes](pieces/editor-python-recipes.md) piece, proven: Unreal content (maps, materials, Niagara, imports) authored by committed Python recipes, run headless.
+- [elevenlabs-audio](pieces/elevenlabs-audio.md) piece, proven: Game sound effects generated with ElevenLabs; recordings only where generation fails.
+- [git-lfs](pieces/git-lfs.md) piece, proven: Binary game assets through Git LFS, without lockable when there is no lock server.
+- [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md) piece, proven: Unreal 5 game code in C++, one plugin per system; Blueprint only for materials, Niagara, data subclasses.
+
+## tools
+
+- [claude-tooling](stacks/claude-tooling.md) stack, proven: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins with committed JS, Electron-run tests.
+- [electron-node-tests](pieces/electron-node-tests.md) piece, proven: JS/TS tests run on VS Code's own Electron as Node, so no Node install is needed.
+- [python-stdlib-cli](pieces/python-stdlib-cli.md) piece, proven: CLI tools in Python standard library only, SQLite via sqlite3, pytest: run on any machine.
+- [typescript-committed-js](pieces/typescript-committed-js.md) piece, proven: VS Code extensions and Claude Code plugins in TypeScript, JS output committed so install needs no build.
+
+## any
+
+- [ci-pipelines](pieces/ci-pipelines.md) piece, suggested: CI test jobs that save runs without skipping the gate: the full suite before merge, early jobs path-filtered, no duplicate pipelines.
+- [daemon-thread-jobs](pieces/daemon-thread-jobs.md) piece, proven: Small in-process registry of named daemon threads for a local GUI's background jobs.
+- [decision-records](pieces/decision-records.md) piece, proven: Numbered decision records with considered options, including "not building X"; or doctrine + evidence.
+- [gate-scripts](pieces/gate-scripts.md) piece, proven: Test, lint/build and run-check scripts: exit non-zero, print only failures, enforce a minimum test count.
+- [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
+- [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md) piece, proven: SQLite WAL + SQLAlchemy 2 ORM + Alembic behind a repository layer; schema kept Postgres-portable.
+- [test-selection](pieces/test-selection.md) piece, suggested: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
+- [windows-service-and-tasks](pieces/windows-service-and-tasks.md) piece, proven: Long-running workers as a Windows service with a single-runner lease; unattended jobs as Scheduled Tasks.

@@ -1,0 +1,845 @@
+"""tokens (j743): Claude Code transcript lines -> exact input token sums per bucket (local day, project, kind, model,
+effort), split by content category and cache view, plus the wall time of shell test runs (j752 D8). Pure: reads one
+transcript from a byte offset, resumable with ReadState; no store, no model calls. Definitions:
+docs/2026-10-29-token-view-design.md, Data and Definitions. Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import struct
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+Key = tuple[str, str, str, str, str]  # (day YYYY-MM-DD local, project, kind, model, effort)
+
+START_CHARS_PER_TOKEN = 3.0  # estimate: a first step's recorded content (instructions, listings, prompt) per token
+IMAGE_PIXELS_PER_TOKEN = 750  # an image costs w*h/750 tokens (docs/2026-10-24-usage-scan/scan.py)
+BUCKET_FLOOR = 1_000  # input histogram: index 0 = under this
+BUCKET_RATIO = 1.12  # log-spaced; value = geometric middle -> error <= sqrt(1.12) - 1 = 5.8%
+TOOL_IDS_KEPT = 64  # tool_use id -> name: results and Skill texts arrive within a few calls of their tool_use
+# A shell command that runs tests (j752 D8), as docs/2026-10-29-test-strategy/measure.py decides it: TEST_COMMAND = its
+# TEST_PATTERNS, matched per segment (command_segments) whose first word (TEST_FIRST_WORD) is not a non-running one
+# (NOT_RUNNING_FIRST: grep, git, echo ...). The runner: only `testing.py run` without --plan (is_test_command).
+TEST_COMMAND = re.compile('|'.join((
+    r'\bpytest\b',
+    r'\bcargo\s+(?:\S+\s+)*(?:test|nextest)\b',
+    r'\bnpm\s+(?:run\s+)?test\b',
+    r'\bnpx\s+(?:--?\S+\s+)*(?:vitest|jest)\b',
+    r'\b(?:vitest|jest)\b',
+    r'\bclaude\s+plugin\s+test\b',
+    r'(?:^|[\\/\s"\'&.])(?:test|test-python|gates?|netcheck|run|perf|perf-survey|botmatch)\.ps1\b',
+    r'(?:^|[\\/\s"\'&.])gate-(?!build\b)[\w-]+\.ps1\b',
+    r'scripts[\\/]gates[\\/]\w+\.py')), re.I)
+# measure.py's two test-script patterns ([\w.-]*test[\w.-]*\.ps1; python|node|bash|sh [-flags] *test*.py) backtrack
+# cubically on a long word of "test"s: checked per [\w.-] run instead (_test_script), linear.
+TEST_SHELL_SCRIPT = re.compile(r'\.(?:ps1|sh|cmd|bat)\b', re.I)
+TEST_RUN_SCRIPT = re.compile(r'\.(?:py|js|mjs|cjs|sh)\b', re.I)
+TEST_INTERPRETER = re.compile(r'\bpython|(?:^|\W)(?:py|node|bash|sh)$', re.I)
+TEST_WORD_RUN = re.compile(r'[\w.-]+')
+TEST_SEGMENT_CHARS = 4096  # text examined per segment: a long inline script is read no further
+TEST_HEREDOC = re.compile(r'<<-?\s*([\'"]?)(\w+)\1')
+TEST_FIRST_WORD = re.compile(r'^\s*(?:[&.]\s+)?["\']?([^\s"\']+)')  # past a `&` / `.` call operator and a quote
+NOT_RUNNING_FIRST = frozenset({
+    'grep', 'rg', 'cat', 'git', 'ls', 'echo', 'sed', 'head', 'tail', 'wc', 'find', 'awk', 'less', 'get-content',
+    'select-string', 'get-childitem', 'write-host', 'write-output', 'test-path', 'dir', 'type', 'cd', 'set-location',
+    'mkdir', 'cp', 'mv', 'rm', 'touch', 'stat', 'diff', 'gh', 'start-sleep', 'sleep', 'tee', 'sort', 'uniq', 'cut',
+    'tr', 'ps', 'tasklist', 'taskkill'})
+RUNNER = re.compile(r'\btesting\.py\b', re.I)  # the test runner: its other commands (status, check-map) run no test
+RUNNER_RUN = re.compile(r'\btesting\.py\s+run\b(?!.*\s--plan\b)', re.I)
+SHELL_TOOLS = frozenset({'Bash', 'PowerShell'})
+LONG_TEST_SECONDS = 180  # a test run longer than this is `test_runs_long`
+# Sent entries remembered by uuid, so a compaction's preserved segment (seen 7-35 entries) keeps its categories;
+# past the bound its oldest entries are lost and fall to system and tools.
+RECORD_KEPT = 120
+
+SYSTEM = 'system and tools'
+OUTPUT_KEPT = 'output kept'
+THINKING_DROPPED = 'thinking dropped'
+MODEL_CHANGE = 'model change'
+UNEXPLAINED = 'unexplained'
+IMAGE = 'image'
+MALFORMED = 'malformed line'
+
+# Entry types never sent to the model (spec Data).
+NOT_SENT_TYPES = frozenset({
+    'api-request', 'api-request-blob', 'api-request-shape', 'custom-title', 'ai-title', 'agent-name',
+    'queue-operation', 'atis-latch', 'last-prompt', 'mode', 'frame-link', 'file-history-snapshot',
+    'file-history-delta', 'cost-state', 'artifact-autoreact-ledger',
+    # Local records: no message, no uuid (field names of real lines, 2026-10-29).
+    'dev-mods', 'bridge-session', 'history-suppression', 'worktree-state', 'relocated', 'artifact-comment-monitor',
+    'tools-used', 'fork-context-ref'})
+# `system` entries: local records, except local_command output (found in request blobs); compact_boundary starts a
+# segment. Another subtype: tallied in skipped.
+SYSTEM_NOT_SENT = frozenset({'stop_hook_summary', 'informational', 'api_error', 'model_refusal_fallback',
+                             'model_refusal_no_fallback'})
+# Attachments never sent: none carries `rendered` text (sent ones do; sample of 600 transcripts, 2026-10-29).
+NOT_SENT_ATTACHMENTS = frozenset({
+    'prompt_snapshot', 'deferred_tools_record', 'credential_org', 'command_permissions', 'batching_reminder_sent',
+    'budget_usd', 'session_cron_carry'})
+# Sent only when the entry carries `rendered` (the rule above, per entry): none -> not sent, not skipped.
+RENDERED_ONLY_ATTACHMENTS = frozenset({'plan_mode_exit'})
+# Announce thinking removed from the context: a negative step after one is `thinking dropped`.
+DROP_ATTACHMENTS = frozenset({'thinking_drop', 'thinking_stripped'})
+ATTACHMENT_CATEGORY = {
+    'instructions': 'instructions', 'nested_memory': 'instructions',
+    'skill_listing': 'listings', 'agent_listing_delta': 'listings', 'deferred_tools_delta': 'listings',
+    'mcp_instructions_delta': 'listings',
+    'session_context': 'harness', 'environment': 'harness', 'model': 'harness', 'date_change': 'harness',
+    'total_tokens_reminder': 'harness', 'file': 'harness', 'edited_text_file': 'harness',
+    'compact_file_reference': 'harness',
+    # Sent (carry `rendered` text), not in the spec's first list: its "other sent attachments".
+    'date': 'harness', 'silent_turn_reminder': 'harness', 'read_truncation_notice': 'harness',
+    'task_status': 'harness', 'task_reminder': 'harness', 'skill_mention': 'harness', 'invoked_skills': 'harness',
+    'auto_mode': 'harness', 'remote_session_change': 'harness', 'auto_mode_exit': 'harness',
+    'workflow_size_guideline_change': 'harness', 'todo_reminder': 'harness', 'plan_mode_exit': 'harness',
+    'queued_command': 'messages'}  # other sessions' messages, agent hand-backs
+# An attachment without `rendered` (older transcripts): its content fields, never its whole JSON (review I5).
+CONTENT_FIELDS = ('content', 'files', 'text', 'banner', 'addedLines', 'addedBlocks', 'context', 'prompt', 'skills',
+                  'snippet')
+BINARY_FIELDS = frozenset({'source', 'data', 'base64'})  # image payloads inside a content field: not text
+_TYPE_PREFIX = re.compile(rb'\{"type": ?"([A-Za-z0-9_-]+)"')  # not-sent lines skipped unparsed (api-request-blob)
+
+
+@dataclass
+class Source:
+    """What the transcript's location and agent meta say: Task 2 builds it."""
+    project: str  # the folder key: the project when no entry carries a cwd
+    kind: str  # `main` | `agent:<type>`
+    meta_model: str
+    meta_effort: str
+    warm_minutes: int  # cache TTL assumed until a call's usage names one (sessions_base WARM_MINUTES)
+
+
+@dataclass
+class Totals:
+    calls: int = 0
+    uncached: int = 0
+    cache_write: int = 0
+    cache_read: int = 0
+    output: int = 0
+    compactions: int = 0
+    compaction_pre: int = 0  # compact_boundary preTokens: an estimate, never inside input or categories
+    # Shell test runs started by this bucket's calls (TEST_COMMAND): wall seconds tool_use -> tool_result, which
+    # include lock waits and permission prompts. Background runs are counted apart, untimed.
+    test_runs: int = 0
+    test_wait_seconds: int = 0
+    test_runs_long: int = 0  # over LONG_TEST_SECONDS
+    test_background: int = 0
+    categories: dict[str, int] = field(default_factory=dict)  # sums to input exactly
+    cache: dict[str, int] = field(default_factory=dict)  # read, uncached, new, rewrite cold / after drop / other
+    input_buckets: dict[int, int] = field(default_factory=dict)  # bucket_of(call input) -> calls
+
+    @property
+    def input(self) -> int:
+        return self.uncached + self.cache_write + self.cache_read
+
+    def add(self, other: Totals) -> None:
+        for name in ('calls', 'uncached', 'cache_write', 'cache_read', 'output', 'compactions', 'compaction_pre',
+                     'test_runs', 'test_wait_seconds', 'test_runs_long', 'test_background'):
+            setattr(self, name, getattr(self, name) + getattr(other, name))
+        _merge(self.categories, other.categories)
+        _merge(self.cache, other.cache)
+        _merge(self.input_buckets, other.input_buckets)
+
+
+@dataclass
+class AgentStats:
+    """One agent transcript's share of one read: Task 2 adds reads together."""
+    first_input: int | None  # the agent's first call's input, when this read holds that call
+    total_input: int
+    output: int
+    calls: int
+    day: str  # the first call's, as are project, model and effort
+    project: str
+    kind: str
+    model: str
+    effort: str
+
+
+@dataclass
+class ReadState:
+    """The open state between reads (spec Stored); ReadState() = a transcript not started."""
+    project: str = ''  # fixed by the first entry with a cwd, else at the first call from Source.project
+    last_time: float | None = None  # epoch seconds of the previous entry: an entry without a timestamp takes it
+    running: dict[str, int] = field(default_factory=dict)  # the segment's input per category (sums to last_in)
+    last_in: int = 0  # the previous call's input in this segment
+    first_step: bool = True  # the next call starts the transcript or a segment
+    pending: dict[str, int] = field(default_factory=dict)  # chars per category sent since the previous call
+    pending_images: int = 0  # image tokens sent since the previous call
+    dropped: bool = False  # a thinking_drop attachment since the previous call
+    tools: dict[str, str] = field(default_factory=dict)  # recent tool_use id -> tool name
+    # Test runs awaiting their result: tool_use id -> [epoch seconds, the call's Key]; the last TOOL_IDS_KEPT.
+    test_starts: dict[str, list] = field(default_factory=dict)
+    schemas: dict[str, int] = field(default_factory=dict)  # deferred tool name -> schema chars (deferred_tools_record)
+    record: list = field(default_factory=list)  # [uuid] or [uuid, {category: chars}, image tokens]: recent sent
+    last_id: str = ''  # the last call's message.id (else requestId, else input fields): later entries raise output
+    output_so_far: int = 0
+    last_key: list[str] = field(default_factory=list)  # the last call's Key
+    last_call_time: float | None = None  # the last call's first entry, epoch seconds
+    last_ttl: int | None = None  # minutes the cache was last bought for (5 or 60)
+    calls: int = 0  # calls counted in this transcript
+    first_call: list[str] = field(default_factory=list)  # day, project, model, effort of the first call
+    seen: str = ''  # base64 of every entry's uuid_mark (8 bytes each), in read order: a uuid again = a copy
+
+    def to_json(self) -> dict:
+        return json.loads(json.dumps(self.__dict__))
+
+    @classmethod
+    def from_json(cls, data: dict) -> ReadState:
+        state = cls()
+        for name in state.__dict__:
+            if name in data:
+                setattr(state, name, data[name])
+        return state
+
+
+@dataclass
+class Contribution:
+    buckets: dict[Key, Totals] = field(default_factory=dict)
+    agent: AgentStats | None = None
+    skipped: dict[str, int] = field(default_factory=dict)  # kind -> lines: new kinds, malformed lines
+
+
+def _merge(mine: dict, theirs: dict) -> None:
+    for key, value in theirs.items():
+        mine[key] = mine.get(key, 0) + value
+
+
+def bucket_of(tokens: int) -> int:
+    if tokens < BUCKET_FLOOR:
+        return 0
+    return 1 + int(math.log(tokens / BUCKET_FLOOR) / math.log(BUCKET_RATIO))
+
+
+def bucket_value(index: int) -> int:
+    if index <= 0:
+        return BUCKET_FLOOR // 2
+    return round(BUCKET_FLOOR * BUCKET_RATIO ** (index - 0.5))
+
+
+def command_segments(command: str) -> list[str]:
+    """The command split at `&&`, `||`, `;`, `|` and line ends (measure.py's SPLIT_RE) outside quotes; a heredoc's
+    body (the lines after `<<EOF` up to its terminator line) is no segment. Escapes are not read. Linear."""
+    segments: list[str] = []
+    current: list[str] = []
+    quote, index = '', 0
+    heredocs: list[str] = []  # terminators of heredocs opened on this line
+    while index < len(command):
+        char = command[index]
+        if quote:
+            quote = '' if char == quote else quote
+        elif char == '\n':
+            segments.append(''.join(current))
+            current = []
+            index += 1
+            for terminator in heredocs:  # skip each body, in order, through its terminator line
+                while index < len(command):
+                    end = command.find('\n', index)
+                    end = len(command) if end < 0 else end
+                    line, index = command[index:end], end + 1
+                    if line.strip() == terminator:
+                        break
+            heredocs = []
+            continue
+        elif char in '"\'':
+            quote = char
+        elif char == '<' and (heredoc := TEST_HEREDOC.match(command, index)):
+            heredocs.append(heredoc.group(2))
+            current.append(heredoc.group(0))
+            index = heredoc.end()
+            continue
+        elif char in '&;|' and (char != '&' or command.startswith('&&', index)):
+            segments.append(''.join(current))
+            current = []
+            index += 2 if command.startswith(('&&', '||'), index) else 1
+            continue
+        current.append(char)
+        index += 1
+    segments.append(''.join(current))
+    return [segment.strip() for segment in segments if segment.strip()]
+
+
+def _names_test(token: str, extension: re.Pattern[str]) -> bool:
+    """A [\\w.-] run of the token holds `test`, then the extension: measure.py's `[\\w.-]*test[\\w.-]*\\.ext\\b`."""
+    for run in TEST_WORD_RUN.findall(token):
+        at = run.lower().find('test')
+        if at >= 0 and extension.search(run, at + 4):
+            return True
+    return False
+
+
+def _test_script(segment: str) -> bool:
+    """A test-named shell script (.ps1 .sh .cmd .bat), or an interpreter (python node bash sh) whose first argument
+    after its flags is a test-named script (.py .js .mjs .cjs .sh)."""
+    words = segment.split()
+    for index, word in enumerate(words):
+        if _names_test(word, TEST_SHELL_SCRIPT):
+            return True
+        if TEST_INTERPRETER.search(word):
+            after = index + 1
+            while after < len(words) and len(words[after]) > 1 and words[after].startswith('-'):
+                after += 1
+            if after < len(words) and _names_test(words[after], TEST_RUN_SCRIPT):
+                return True
+    return False
+
+
+def is_test_command(command: str) -> bool:
+    """A segment of the command runs tests: its first word (path dropped) not a non-running one, and it matches
+    TEST_COMMAND or _test_script, read to TEST_SEGMENT_CHARS; a segment naming the runner counts only as
+    `testing.py run` without --plan."""
+    for whole in command_segments(command):
+        segment = whole[:TEST_SEGMENT_CHARS]
+        first = TEST_FIRST_WORD.match(segment)
+        word = (first.group(1) if first else '').lower().replace('\\', '/').rsplit('/', 1)[-1]
+        if word in NOT_RUNNING_FIRST:
+            continue
+        if RUNNER.search(segment):
+            if RUNNER_RUN.search(segment):
+                return True
+        elif TEST_COMMAND.search(segment) or _test_script(segment):
+            return True
+    return False
+
+
+def normalise_model(model: str) -> str:
+    """`claude-opus-5-5[1m]` -> `claude-opus-5-5`: meta and cost-state add the context suffix, message.model not."""
+    return re.sub(r'\[[^\]]*\]$', '', model.strip())
+
+
+def model_family(model: str) -> str:
+    """`claude-opus-5-5` -> `opus`, `claude-3-5-sonnet-20241022` -> `sonnet`: the first word of letters after
+    `claude-`; none -> the id. A shrink is `model change` only across families (spec Definitions)."""
+    words = re.findall(r'[a-z]+', model.casefold().removeprefix('claude-'))
+    return words[0] if words else model
+
+
+def project_of(cwd: str, key: str) -> str:
+    """The project an entry's cwd is in. Under the system temp dir -> `temporary`. Else the cwd's prefix (ending at a
+    folder boundary) whose encoding (`:` `\\` `/` -> `-`, any case) is the transcript's folder key names it, by its
+    last folder: an agent inherits its parent's `cd` into a subfolder (final review I2). The encoding keeps length,
+    so only the prefix as long as the key can match. None: an agent worktree (`<project>/.claude/worktrees/<name>`)
+    -> its project, else the cwd's last folder; no folder -> the key."""
+    normal = os.path.normcase(os.path.normpath(cwd))
+    for temp in {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}:
+        root = os.path.normcase(os.path.normpath(temp))
+        if normal == root or normal.startswith(root.rstrip(os.sep) + os.sep):
+            return 'temporary'
+    prefix = cwd[:len(key)]
+    if (key and cwd[len(key):len(key) + 1] in ('', '\\', '/')
+            and re.sub(r'[:\\/]', '-', prefix).casefold() == key.casefold()):
+        named = [part for part in re.split(r'[\\/]+', prefix) if part]
+        if named:
+            return named[-1]
+    parts = [part for part in re.split(r'[\\/]+', cwd) if part]
+    for index in range(len(parts) - 1):
+        if parts[index] == '.claude' and parts[index + 1] == 'worktrees' and index > 0:
+            return parts[index - 1]
+    return parts[-1] if parts else key
+
+
+def dims(b64: str, media: str) -> tuple[int | None, int | None]:
+    """Width and height from a base64 PNG or JPEG header (docs/2026-10-24-usage-scan/scan.py)."""
+    try:
+        if 'png' in media:
+            raw = base64.b64decode(b64[:64])
+            width, height = struct.unpack('>II', raw[16:24])
+            return width, height
+        if 'jpeg' in media or 'jpg' in media:
+            raw = base64.b64decode(b64[:200000][: len(b64[:200000]) // 4 * 4])
+            i = 2
+            while i < len(raw) - 9:
+                if raw[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = raw[i + 1]
+                if marker in (0xC0, 0xC1, 0xC2):
+                    h, w = struct.unpack('>HH', raw[i + 5:i + 9])
+                    return w, h
+                i += 2 + struct.unpack('>H', raw[i + 2:i + 4])[0]
+    except Exception:
+        pass
+    return None, None
+
+
+def image_tokens(part: dict) -> int:
+    """w*h/750; dimensions unreadable -> decoded kilobytes, as scan.py did."""
+    source = _dict(part.get('source'))
+    data, media = _str(source.get('data')), _str(source.get('media_type'))
+    width, height = dims(data, media)
+    if width and height:
+        return int(width * height / IMAGE_PIXELS_PER_TOKEN)
+    return int(len(data) * 3 / 4 / 1000)
+
+
+def text_chars(value: object) -> int:
+    """Characters of a content field: strings through lists; a dict counts its own content fields when it has any
+    (`files[].content`; nested_memory's `content.content`, not `rawContent`; file's `content.file.content`), else
+    every string in it (session_context's `context`) except image payloads."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, list):
+        return sum(text_chars(item) for item in value)
+    if isinstance(value, dict):
+        keys = [key for key in CONTENT_FIELDS + ('file',) if key in value]
+        if keys:
+            return sum(text_chars(value[key]) for key in keys)
+        return sum(text_chars(item) for key, item in value.items() if key not in BINARY_FIELDS)
+    return 0
+
+
+def uuid_mark(uuid: str) -> bytes:
+    """64-bit hash of an entry's uuid: a collision needs ~4e9 entries. Stored packed, base64 (ReadState.seen): ~11
+    bytes a mark, against 20 as a JSON list of hex strings (ledger #3: 39.9 MB over the store, 2026-10-29)."""
+    return hashlib.blake2b(uuid.encode('utf-8'), digest_size=8).digest()
+
+
+def apportion(total: int, weights: dict[str, int]) -> dict[str, int]:
+    """Split total by integer weights, largest remainder: the parts sum to total exactly."""
+    whole = sum(weights.values())
+    parts = {key: total * weight // whole for key, weight in weights.items()}
+    order = sorted(weights, key=lambda key: (-(total * weights[key] % whole), key))
+    for key in order[:total - sum(parts.values())]:
+        parts[key] += 1
+    return {key: value for key, value in parts.items() if value}
+
+
+def tool_category(name: str) -> str:
+    if name.startswith('mcp__'):
+        return 'mcp:' + name.split('__')[1]
+    return 'tool:' + name
+
+
+def _compact_json(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')))
+
+
+def _epoch(text: object) -> float | None:
+    """Epoch seconds of an ISO timestamp; None when absent, unreadable or outside 1970-2242 (fromtimestamp's
+    range on Windows)."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:  # Python 3.10's fromisoformat reads no `Z`
+        moment = datetime.fromisoformat(text[:-1] + '+00:00' if text.endswith('Z') else text).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return moment if 0 < moment < 2 ** 33 else None
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ''
+
+
+class _Reader:
+    def __init__(self, path: Path, state: ReadState, source: Source):
+        self.path = path
+        self.state = state
+        self.source = source
+        self.contribution = Contribution()
+        self.entry_chars: dict[str, int] = {}  # what the current entry sent, for the record
+        self.entry_images = 0
+        self.marks = bytearray(base64.b64decode(state.seen))  # packed into state.seen when the read ends
+        self.seen = {bytes(self.marks[index:index + 8]) for index in range(0, len(self.marks), 8)}
+
+    def line(self, raw: bytes) -> None:
+        if not raw.strip():
+            return
+        prefix = _TYPE_PREFIX.match(raw)
+        if prefix and prefix.group(1).decode('ascii') in NOT_SENT_TYPES:
+            return
+        try:
+            entry = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            entry = None
+        if not isinstance(entry, dict):
+            self._skip(MALFORMED)
+            return
+        uuid = entry.get('uuid')
+        if isinstance(uuid, str) and uuid:
+            mark = uuid_mark(uuid)
+            if mark in self.seen:
+                return  # a resume or /compact re-wrote the chain: counted when first read (spec Data)
+            self.seen.add(mark)
+            self.marks += mark
+        when = _epoch(entry.get('timestamp'))
+        if when is None:  # the previous entry's; the file's first entries: its mtime
+            if self.state.last_time is None:
+                self.state.last_time = self.path.stat().st_mtime
+            when = self.state.last_time
+        self.state.last_time = when
+        cwd = entry.get('cwd')
+        if not self.state.project and isinstance(cwd, str) and cwd:
+            self.state.project = project_of(cwd, self.source.project)
+        self.entry_chars, self.entry_images = {}, 0
+        kind = entry.get('type')
+        if kind == 'assistant':
+            self._assistant(entry, when)
+        elif kind == 'user':
+            self._user(entry, when)
+        elif kind == 'attachment':
+            self._attachment(entry)
+        elif kind == 'system':
+            self._system(entry, when)
+            return
+        else:
+            if kind not in NOT_SENT_TYPES:
+                self._skip(str(kind))
+            return
+        self._remember(entry)
+
+    def _remember(self, entry: dict) -> None:
+        uuid = entry.get('uuid')
+        if not isinstance(uuid, str) or not uuid:
+            return
+        record = self.state.record
+        record.append([uuid, self.entry_chars, self.entry_images] if self.entry_chars or self.entry_images
+                      else [uuid])
+        if len(record) > RECORD_KEPT:
+            del record[:len(record) - RECORD_KEPT]
+
+    def _skip(self, kind: str) -> None:
+        self.contribution.skipped[kind] = self.contribution.skipped.get(kind, 0) + 1
+
+    def _add(self, category: str, chars: int) -> None:
+        if chars > 0:
+            self.state.pending[category] = self.state.pending.get(category, 0) + chars
+            self.entry_chars[category] = self.entry_chars.get(category, 0) + chars
+
+    def _add_image(self, tokens: int) -> None:
+        self.state.pending_images += tokens
+        self.entry_images += tokens
+
+    def _project(self) -> str:
+        if not self.state.project:
+            self.state.project = self.source.project
+        return self.state.project
+
+    def _bucket(self, key: Key) -> Totals:
+        return self.contribution.buckets.setdefault(key, Totals())
+
+    # -- calls
+
+    def _assistant(self, entry: dict, when: float) -> None:
+        message = entry.get('message')
+        usage = message.get('usage') if isinstance(message, dict) else None
+        if not isinstance(message, dict) or not isinstance(usage, dict):
+            return
+        uncached = _int(usage.get('input_tokens'))
+        write = _int(usage.get('cache_creation_input_tokens'))
+        read = _int(usage.get('cache_read_input_tokens'))
+        output = _int(usage.get('output_tokens'))
+        if uncached + write + read <= 0:
+            return  # synthetic (an API error, a rate limit): no request was made, nothing of it is sent later
+        # One call per message.id; without one, its requestId; without either, consecutive entries with the same
+        # input fields (a response's entries repeat them). Known limit (ledger #2): a real second call with identical
+        # input fields and neither id would merge into the first; it would be a zero step, never seen.
+        call_id = (str(message.get('id') or '') or str(entry.get('requestId') or '')
+                   or 'inputs:%d/%d/%d' % (uncached, write, read))
+        state = self.state
+        if call_id == state.last_id:
+            extra = max(0, output - state.output_so_far)  # first entries can hold a placeholder output
+            last = state.last_key
+            if extra and len(last) == 5:
+                self._bucket((last[0], last[1], last[2], last[3], last[4])).output += extra
+                if self.source.kind.startswith('agent'):
+                    self._agent().output += extra
+            state.output_so_far += extra
+        else:
+            self._call(entry, message, usage, when, (uncached, write, read, output))
+            state.last_id = call_id
+        self._keep_output(message, when)
+
+    def _call(self, entry: dict, message: dict, usage: dict, when: float, numbers: tuple[int, int, int, int]) -> None:
+        uncached, write, read, output = numbers
+        state, source = self.state, self.source
+        total = uncached + write + read
+        step = total - state.last_in
+        model = normalise_model(str(message.get('model') or '')) or normalise_model(source.meta_model) or '-'
+        previous = state.last_key[3] if len(state.last_key) == 5 and not state.first_step else model
+        # Known limit (ledger #4): a positive step at a change splits as any step, its re-tokenisation charged to the
+        # content sent (not separable from it).
+        changed = '-' not in (previous, model) and model_family(previous) != model_family(model)
+        for category, tokens in self._split(step, changed).items():
+            state.running[category] = state.running.get(category, 0) + tokens
+        effort = str(entry.get('effort') or source.meta_effort or '-')
+        day = datetime.fromtimestamp(when).date().isoformat()
+        key: Key = (day, self._project(), source.kind, model, effort)
+        totals = self._bucket(key)
+        totals.calls += 1
+        totals.uncached += uncached
+        totals.cache_write += write
+        totals.cache_read += read
+        totals.output += output
+        _merge(totals.categories, {name: value for name, value in state.running.items() if value})
+        totals.input_buckets[bucket_of(total)] = totals.input_buckets.get(bucket_of(total), 0) + 1
+        new = min(write, max(step, 0))
+        cache = {'read': read, 'uncached': uncached, 'new': new}
+        if write > new:
+            ttl = state.last_ttl if state.last_ttl is not None else source.warm_minutes
+            gap = (when - state.last_call_time) / 60 if state.last_call_time is not None else 0.0
+            label = ('rewrite after thinking drop' if state.dropped else
+                     'rewrite cold' if gap >= ttl else 'rewrite other')
+            cache[label] = write - new
+        _merge(totals.cache, {name: value for name, value in cache.items() if value})
+        bought = _dict(usage.get('cache_creation'))
+        if _int(bought.get('ephemeral_5m_input_tokens')):  # the shorter TTL expires first
+            state.last_ttl = 5
+        elif _int(bought.get('ephemeral_1h_input_tokens')):
+            state.last_ttl = 60
+        if source.kind.startswith('agent'):
+            first = state.calls == 0
+            if first:
+                state.first_call = [day, key[1], model, effort]
+            agent = self._agent()
+            if first:
+                agent.first_input = total
+            agent.total_input += total
+            agent.output += output
+            agent.calls += 1
+        state.calls += 1
+        state.last_in = total
+        state.first_step = False
+        state.pending = {}
+        state.pending_images = 0
+        state.dropped = False
+        state.output_so_far = output
+        state.last_key = list(key)
+        state.last_call_time = when
+
+    def _split(self, step: int, model_changed: bool = False) -> dict[str, int]:
+        """A step's tokens by category, summing to the step exactly."""
+        state = self.state
+        if step < 0:  # another model family tokenises the same context in fewer tokens (spec Definitions)
+            return {THINKING_DROPPED if state.dropped else MODEL_CHANGE if model_changed else UNEXPLAINED: step}
+        if step == 0:
+            return {}
+        chars = {category: count for category, count in state.pending.items() if count > 0}
+        if state.first_step:
+            # Recorded content estimated at START_CHARS_PER_TOKEN; the rest (system prompt, tool schemas: not
+            # recorded) is system and tools. Estimate above the step -> scaled down to it.
+            weights = dict(chars)
+            if state.pending_images:
+                weights[IMAGE] = round(state.pending_images * START_CHARS_PER_TOKEN)
+            estimate = sum(weights.values()) / START_CHARS_PER_TOKEN
+            if estimate > step:
+                return apportion(step, weights)
+            estimated = {category: int(weight / START_CHARS_PER_TOKEN) for category, weight in weights.items()}
+            estimated = {category: value for category, value in estimated.items() if value}
+            rest = step - sum(estimated.values())
+            if rest:  # adds to a loaded schema's own share (a ToolSearch result kept across a compaction)
+                estimated[SYSTEM] = estimated.get(SYSTEM, 0) + rest
+            return estimated
+        # Images first (w*h/750), then the previous reply at its output tokens: its thinking is re-sent but recorded
+        # without text (survey 2026-10-29: step ~ chars/3 + 1.2 x previous thinking tokens). The rest by chars.
+        parts: dict[str, int] = {}
+        images = min(state.pending_images, step)
+        if images:
+            parts[IMAGE] = images
+        rest = step - images
+        kept = min(state.output_so_far, rest)
+        if kept:
+            parts[OUTPUT_KEPT] = kept
+        rest -= kept
+        others = {category: count for category, count in chars.items() if category != OUTPUT_KEPT}
+        if rest and others:
+            _merge(parts, apportion(rest, others))
+        elif rest:
+            category = OUTPUT_KEPT if OUTPUT_KEPT in chars else UNEXPLAINED
+            parts[category] = parts.get(category, 0) + rest
+        return parts
+
+    def _agent(self) -> AgentStats:
+        if self.contribution.agent is None:
+            day, project, model, effort = (self.state.first_call + ['-'] * 4)[:4]
+            self.contribution.agent = AgentStats(first_input=None, total_input=0, output=0, calls=0, day=day,
+                                                 project=project, kind=self.source.kind, model=model, effort=effort)
+        return self.contribution.agent
+
+    def _keep_output(self, message: dict, when: float) -> None:
+        """The assistant turn is sent back on the next call: its text and tool-call inputs."""
+        content = message.get('content')
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'text':
+                self._add(OUTPUT_KEPT, text_chars(part.get('text')))
+            elif part.get('type') == 'tool_use':
+                self._add(OUTPUT_KEPT, _compact_json(part.get('input')))
+                if isinstance(part.get('id'), str):
+                    self.state.tools[part['id']] = str(part.get('name') or '?')
+                    for old in list(self.state.tools)[:-TOOL_IDS_KEPT]:
+                        del self.state.tools[old]
+                    self._test_start(part, when)
+        if isinstance(content, str):
+            self._add(OUTPUT_KEPT, len(content))
+
+    def _test_start(self, part: dict, when: float) -> None:
+        """A shell tool_use running tests: in the background counted at once (its wait is not a wait), else kept
+        until its result with the call's Key."""
+        arguments = _dict(part.get('input'))
+        last = self.state.last_key
+        if (part.get('name') not in SHELL_TOOLS or len(last) != 5
+                or not is_test_command(_str(arguments.get('command')))):
+            return
+        if arguments.get('run_in_background') is True:
+            self._bucket((last[0], last[1], last[2], last[3], last[4])).test_background += 1
+            return
+        starts = self.state.test_starts
+        starts[part['id']] = [when, list(last)]
+        for old in list(starts)[:-TOOL_IDS_KEPT]:
+            del starts[old]
+
+    def _test_end(self, tool_use_id: str, when: float) -> None:
+        """A test run's result: its wall seconds to the call that started it."""
+        start = self.state.test_starts.pop(tool_use_id, None)
+        if not start:
+            return
+        began, key = start
+        seconds = max(0, round(when - began))
+        totals = self._bucket((key[0], key[1], key[2], key[3], key[4]))
+        totals.test_runs += 1
+        totals.test_wait_seconds += seconds
+        totals.test_runs_long += int(seconds > LONG_TEST_SECONDS)
+
+    # -- content sent between calls
+
+    def _user(self, entry: dict, when: float) -> None:
+        message = entry.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        category = self._user_category(entry)
+        if isinstance(content, str):
+            self._add(category, len(content))
+            return
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get('type')
+            if kind == 'text':
+                self._add(category, text_chars(part.get('text')))
+            elif kind == 'image':
+                self._add_image(image_tokens(part))
+            elif kind == 'tool_result':
+                name = self.state.tools.get(str(part.get('tool_use_id')), '?')
+                self._test_end(str(part.get('tool_use_id')), when)
+                result = part.get('content')
+                if isinstance(result, str):
+                    self._add(tool_category(name), len(result))
+                for block in result if isinstance(result, list) else []:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get('type') == 'image':
+                        self._add_image(image_tokens(block))
+                    elif block.get('type') == 'tool_reference':  # ToolSearch loads a deferred tool's schema
+                        schema = self.state.schemas.get(str(block.get('tool_name')))
+                        self._add(SYSTEM, schema if schema is not None else _compact_json(block))
+                    else:
+                        self._add(tool_category(name), text_chars(block.get('text')))
+
+    def _user_category(self, entry: dict) -> str:
+        if entry.get('isCompactSummary'):
+            return 'compaction summary'
+        if not entry.get('isMeta'):
+            return 'prompt'
+        origin = entry.get('origin')
+        if isinstance(origin, dict) and origin.get('kind') == 'peer':
+            return 'messages'  # an agent's hand-back, another session's message
+        tool = self.state.tools.get(str(entry.get('sourceToolUseID')))
+        return tool_category(tool) if tool else 'harness'  # a Skill's text goes to its tool
+
+    def _attachment(self, entry: dict) -> None:
+        attachment = entry.get('attachment')
+        kind = attachment.get('type') if isinstance(attachment, dict) else None
+        if not isinstance(attachment, dict) or not isinstance(kind, str):
+            self._skip('attachment:?')
+            return
+        if kind in DROP_ATTACHMENTS:
+            # Known limit (ledger #9): thinking_stripped seen only right after compact_boundary, where the next call is
+            # a first step: neither the split nor the cache label reads the flag there.
+            self.state.dropped = True
+            return
+        if kind == 'deferred_tools_record':  # not sent; sizes the schemas a later tool_reference loads
+            for tool in attachment.get('entries') or []:
+                if isinstance(tool, dict) and isinstance(tool.get('name'), str):
+                    self.state.schemas[tool['name']] = _compact_json(tool)
+            return
+        if kind in NOT_SENT_ATTACHMENTS:
+            return
+        if kind in RENDERED_ONLY_ATTACHMENTS and not isinstance(entry.get('rendered'), list):
+            return
+        category = 'hooks' if kind.startswith('hook_') else ATTACHMENT_CATEGORY.get(kind)
+        if category is None:
+            self._skip('attachment:' + kind)
+            return
+        rendered = entry.get('rendered')
+        if isinstance(rendered, list):  # the exact text sent; `renderedInHumanTurn` is an alternative, never both
+            self._add(category, sum(text_chars(part.get('content')) for part in rendered if isinstance(part, dict)))
+        else:
+            self._add(category, sum(text_chars(attachment[name]) for name in CONTENT_FIELDS if name in attachment))
+
+    def _system(self, entry: dict, when: float) -> None:
+        subtype = str(entry.get('subtype'))
+        if subtype == 'compact_boundary':
+            self._compaction(entry, when)
+        elif subtype == 'local_command':
+            self._add('harness', text_chars(entry.get('content')))
+            self._remember(entry)
+        elif subtype not in SYSTEM_NOT_SENT:
+            self._skip('system:' + subtype)
+
+    def _compaction(self, entry: dict, when: float) -> None:
+        state, source = self.state, self.source
+        metadata = _dict(entry.get('compactMetadata'))
+        last = state.last_key if len(state.last_key) == 5 else []
+        model = last[3] if last else normalise_model(source.meta_model) or '-'
+        effort = last[4] if last else source.meta_effort or '-'
+        day = datetime.fromtimestamp(when).date().isoformat()
+        totals = self._bucket((day, self._project(), source.kind, model, effort))
+        totals.compactions += 1
+        totals.compaction_pre += _int(metadata.get('preTokens'))
+        state.running = {}
+        state.last_in = 0
+        state.first_step = True
+        state.pending = {}
+        state.pending_images = 0
+        state.dropped = False
+        # Messages kept verbatim (head..tail, before the boundary) open the new segment under their own categories.
+        segment = _dict(metadata.get('preservedSegment'))
+        uuids = [item[0] for item in state.record]
+        tail = segment.get('tailUuid')
+        if tail in uuids:
+            head = segment.get('headUuid')
+            start = uuids.index(head) if head in uuids else 0  # past the bound: from the oldest kept
+            for item in state.record[start:uuids.index(tail) + 1]:
+                if len(item) == 3:
+                    _merge(state.pending, item[1])
+                    state.pending_images += item[2]
+
+
+def read_file(path: Path, offset: int, state: ReadState, source: Source) -> tuple[Contribution, int, ReadState]:
+    """Read complete lines from byte `offset`; return this read's contribution, the offset just past the last newline
+    consumed (a half-written last line waits for the next read), and the state to resume from."""
+    reader = _Reader(path, ReadState.from_json(state.to_json()), source)
+    with open(path, 'rb') as handle:
+        handle.seek(offset)
+        for raw in handle:
+            if not raw.endswith(b'\n'):
+                break
+            offset += len(raw)
+            reader.line(raw)
+    reader.state.seen = base64.b64encode(reader.marks).decode('ascii')
+    return reader.contribution, offset, reader.state

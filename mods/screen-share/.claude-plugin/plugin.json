@@ -1,0 +1,14 @@
+{
+  "name": "screen-share",
+  "version": "0.1.0",
+  "description": "Screen-share mode, off by default: /screen-share hides personal and secret text in what Claude Code draws (emails, the home folder's user name, names you list, keys and tokens, IP addresses, amounts, phone numbers) while you share your screen. The model still reads everything. The switch holds for every session on this computer.",
+  "author": { "name": "CIDE" },
+  "userConfig": {
+    "screenShareWords": {
+      "type": "string",
+      "title": "Words to hide while sharing",
+      "description": "Names, companies and hosts, comma-separated, drawn as [name] while screen share is on: whole words, any case; a name of several words is hidden whole. Your git user.name and user.email are hidden too.",
+      "default": ""
+    }
+  }
+}

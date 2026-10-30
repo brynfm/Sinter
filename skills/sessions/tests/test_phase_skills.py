@@ -1,0 +1,230 @@
+"""The project skills (specs docs/2026-10-17-analysis-and-design-design.md, docs/2026-10-17-production-change-design.md,
+docs/2026-10-17-project-report-and-tracker-design.md): each stays small, keeps its spec's rules, and names only
+commands this script takes, whole and as it would run them."""
+import importlib.util
+import re
+import shlex
+from pathlib import Path
+
+import pytest
+
+import sessions
+
+SKILLS = Path(__file__).resolve().parents[3] / 'skills'  # the repo's skills/
+PHASE_SKILLS = ['project-analysis', 'project-design', 'production-change', 'project-report', 'project-tracker']
+COMMAND = re.compile(r'^(sessions\.py )?(project |projects(?= |$)|job |backlog |status |go )')
+NEGATION = re.compile(r'\b(no|not|never|none|nothing)\b')
+
+
+def only_negated(text: str, names) -> None:
+    """Every line that names an effort word says it is never written (projects anti-goal: no effort, no ETA)."""
+    for line in text.splitlines():
+        if names(line):
+            assert NEGATION.search(line.lower()), line
+
+
+def skill_text(name: str, file: str = 'SKILL.md') -> str:
+    return (SKILLS / name / 'skill' / file).read_text(encoding='utf-8')  # the default here is cp1252: it garbles —
+
+
+def commands_in(text: str) -> list[list[str]]:
+    """Each backticked command as argv: placeholders `<...>` become 1, `a | b` keeps a, brackets go."""
+    found = []
+    for span in re.findall(r'`([^`\n]+)`', text):
+        if not COMMAND.match(span):
+            continue
+        line = re.sub(r'<[^<>]*>', '1', span.removeprefix('sessions.py '))
+        line = re.sub(r'\s*\|\s*[^\s\]]+', '', line).replace('[', '').replace(']', '')
+        found.append(shlex.split(line))
+    return found
+
+
+def files(skill: str) -> list[str]:
+    return sorted(path.name for path in (SKILLS / skill / 'skill').glob('*.md'))
+
+
+def test_commands_in_reads_a_span_as_the_script_would_take_it():
+    assert commands_in('run `project p<id> --note "decided: <option>"` and `job j<task> [done | drop]`; '
+                       'read `projects.md`, `projects`') == [
+        ['project', 'p1', '--note', 'decided: 1'], ['job', 'j1', 'done'], ['projects']]
+
+
+@pytest.mark.parametrize('skill', PHASE_SKILLS)
+def test_skill_has_frontmatter_and_stays_under_6000_characters(skill):
+    text = skill_text(skill)
+    assert text.startswith(f'---\nname: {skill}\ndescription: ')
+    assert len(text) <= 6000
+
+
+@pytest.mark.parametrize('skill, file', [(skill, file) for skill in PHASE_SKILLS for file in files(skill)])
+def test_every_command_a_skill_names_parses(skill, file):
+    found = commands_in(skill_text(skill, file))
+    if file != 'SKILL.md' and not found:
+        pytest.skip('this file names no command')
+    assert found
+    for argv in found:
+        try:
+            sessions.build_parser().parse_args(argv)
+        except SystemExit:
+            pytest.fail(f'{skill}/{file} names a command the script does not take: {" ".join(argv)}')
+
+
+@pytest.mark.parametrize('skill', PHASE_SKILLS)
+def test_skill_commands_avoid_runtime_refusals(skill):
+    for file in files(skill):
+        for argv in commands_in(skill_text(skill, file)):
+            assert not (argv[:2] == ['job', 'new'] and {'--project', '--phase', '--after'} & set(argv)), argv
+            assert argv != ['job', 'done'], argv  # by handle: the current job moves when the lead takes an entry
+            assert not (argv[:2] == ['project', 'new'] and '--note' in argv), argv
+            assert not (argv[0] == 'project' and {'done', 'drop', 'reopen'} & set(argv[2:3])
+                        and {'--note', '--docs', '--due', '--start', '--lead'} & set(argv)), argv
+
+
+def test_analysis_keeps_the_specs_rules():
+    text = skill_text('project-analysis')
+    for words in ('capability', 'Task: j', 'never effort', 'deep-research', 'grilling', '—', 'analysis decided:',
+                  'analysis rejected:', 'analysis deferred:', 'job j<task> done', 'house template',
+                  '.claude/templates/analysis.md'):
+        assert words in text, words
+    template = skill_text('project-analysis', 'analysis-template.md')
+    for heading in ('1 Summary', '2 Need and trigger', '3 Requirements', '4 Options', '5 Recommendation', '6 Shape',
+                    '7 Running it', '8 Out of scope', '9 Staging', '10 Risks and assumptions', '11 Deferred to design',
+                    '12 Decision asked', '13 Sources'):
+        assert heading in template, heading
+    assert 'shoulds met' in template
+
+
+def test_design_keeps_the_specs_rules():
+    extra = SKILLS / 'project-design' / 'skill' / 'handovers.md'
+    text = skill_text('project-design') + (skill_text('project-design', 'handovers.md') if extra.exists() else '')
+    for words in ('Project: p<id>', '(design)', '(build)', '--after', 'superpowers:brainstorming',
+                  'backlog add --from <id> --job j<id>', 'backlog done j<entry>', 'not closed', 'design closed',
+                  'design reopened:', 'Registered, not running', 'job j<lead task> current',
+                  '.claude/templates/design.md', 'product given by', '--next', 'job j<task> done',
+                  'project p<id> --docs <folder>',  # final review 1: the docs folder when design comes first
+                  'meant for another session',  # 2: no build piece left as the lead's current job
+                  '(when ordered)',  # 5: the after line only for an ordered piece
+                  'constraints:',  # 6: a design question carries its constraints
+                  'one round',  # 7: drafted first, one round of asks
+                  '/production-change', 'Change p<id>:', '--phase rollout',  # production change: rollout tasks early
+                  'its outcome is recorded'):  # final review 6: the early change task has its own done condition
+        assert words in text, words
+    assert 'never run superpowers:brainstorming' in text.lower()
+    template = skill_text('project-design', 'design-template.md')
+    for heading in ('Shape', 'Decisions', 'Pieces', 'Seams', 'change task', 'Exit gate', 'Parked'):
+        assert heading in template, heading
+
+
+def test_design_serves_a_feature_across_sessions_and_its_seams():
+    # The user, 2026-10-21: a game feature (a tank: hull, turret, guns, HUD, sound, effects, look) is a project too.
+    # The lead designs the whole and the seams between pieces; each piece's session designs, plans and builds its own.
+    skill = skill_text('project-design')
+    description = skill.split('\n')[2]
+    assert 'a feature built across sessions' in description
+    assert 'one session builds' in description  # still not for a feature one session builds alone
+    assert 'Seams.' in skill
+    assert 'meeting the seams' in skill_text('project-design', 'handovers.md')
+    assert 'a feature built across sessions' in (SKILLS / 'sessions' / 'skill' / 'projects.md').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('skill', PHASE_SKILLS)
+def test_no_backticked_span_wraps_across_a_line(skill):
+    # A command split over two lines escapes commands_in, and so the parse test (Task 7 ruling).
+    for file in files(skill):
+        for number, line in enumerate(skill_text(skill, file).splitlines(), 1):
+            assert line.startswith('    ') or line.count('`') % 2 == 0, f'{skill}/{file}:{number}: {line}'
+
+
+def test_project_notes_only_in_the_leads_steps():
+    # Only a project's lead or the coordinator may write its notes (_may_change_project): an owner session closing a
+    # handed-over change would be refused, so its steps hand the result back and the lead's steps write the note.
+    named = set()
+    for file in files('production-change'):
+        for argv in commands_in(skill_text('production-change', file)):
+            if argv[0] == 'project' and '--note' in argv:
+                assert file == 'lead-rollout.md', (file, argv)
+                named.add(file)
+    assert named == {'lead-rollout.md'}
+
+
+def test_change_keeps_the_specs_rules():
+    text = '\n'.join(skill_text('production-change', file) for file in files('production-change'))
+    for words in ('Task: j', 'reads `none`', '.claude/templates/change.md', 'template: <path>', 'check_record.py',
+                  '${CLAUDE_SKILL_DIR}', 'abort-safe', 'irreversible', 'at most 80 characters', 'job j<task> done',
+                  'job j<task> drop', 'every record final',  # final review 1: the retry is the same task
+                  'retry <slug>',  # 5: a retried change's row keeps its earlier attempts
+                  'stays open', 'never push', 'interview.md', 'record.md', 'runbook.md', 'profile-halo.md',
+                  'lead-rollout.md', 'change-plan', 'Status: submitted', '## Outcome', '--next', 'Change p<id>:',
+                  '--phase rollout', 'Rollout: <project>', 'rollout done', 'only on an open task',
+                  'backlog add --from <id> --job j<id> --text-file <file>', 'backlog done j<entry>',
+                  'Registered, not running', 'job j<rollout task> current'):
+        assert words in text, words
+    for tenant in ('data/docs/', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'Contoso', 'ExampleName',
+                   'ExampleName'):
+        assert tenant not in text, tenant  # one framework: no tenant's values in the skill
+
+
+def test_record_contract_names_every_gate_section():
+    path = SKILLS / 'production-change' / 'skill' / 'scripts' / 'check_record.py'
+    spec = importlib.util.spec_from_file_location('check_record', path)
+    assert spec is not None and spec.loader is not None
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    record = skill_text('production-change', 'record.md')
+    for section in gate.REQUIRED_SECTIONS:
+        assert f'## {section}' in record, section
+    assert '950' in record
+
+
+def test_the_halo_example_shows_no_tenants_values_as_halos():
+    # Halo's change form is configured per tenant: an enum row shown with bare values would be pasted as if every
+    # tenant had them (final review 2). Each enum row carries a `<your form's ...>` placeholder.
+    rows = {line.split('|')[1].strip(): line for line in skill_text('production-change', 'profile-halo.md').splitlines()
+            if line.startswith('| ') and not line.startswith('| Field')}
+    for field in ('change_category', 'site', 'environment', 'reason_for_change', 'level_of_risk', 'level_of_impact'):
+        assert '<' in rows[field], rows[field]
+
+
+def joined(skill: str) -> str:
+    return '\n'.join(skill_text(skill, file) for file in files(skill))
+
+
+def test_report_keeps_the_specs_rules():
+    text = joined('project-report')
+    for words in ('project p<id> --json', 'projects --json', 'Reported:', 'Progress:', 'to date', 'Changes to the plan',
+                  '.claude/templates/report.md', 'template: <path>', 'on track, at risk, late, no date', 'scope grew',
+                  'suffix `-2`', "on the user's word", 'Needs attention', '.claude/rules/sessions.md',
+                  'done 5 -> 7, counted 24 -> 31',  # final review M3: a done jump with no task listed is said
+                  'reopened',  # M4: a reopen is a change to the plan
+                  'no lead'):  # M1: a project whose lead was forgotten
+        assert words in text, words
+    only_negated(text, lambda line: 'estimat' in line.lower() or re.search(r'\bETA\b', line))
+    template = skill_text('project-report', 'report-template.md')
+    for heading in ('Headline', 'Progress', 'Changes to the plan', 'Done in the period', 'In progress',
+                    'Risks and blockers', 'Decisions needed', 'Next', 'Needs attention'):
+        assert heading in template, heading
+
+
+def test_only_the_tracker_and_the_rollout_write_project_notes_among_the_new_skills():
+    # project-report is read-only; the tracker's one note is the lead's first push (only a lead may write notes).
+    for skill, allowed in (('project-report', set()), ('project-tracker', {'SKILL.md'})):
+        named = {file for file in files(skill) for argv in commands_in(skill_text(skill, file))
+                 if argv[0] == 'project' and '--note' in argv}
+        assert named == allowed, (skill, named)
+
+
+def test_tracker_keeps_the_specs_rules():
+    text = joined('project-tracker')
+    for words in ('Lead check, first', 'before any connector call', '(j<id>)', 'adopted',
+                  'the moment its create returns', 'never closed as done', "Won't Do", 'not planned', '`dropped: `',
+                  'not mirrored', 'tools/list', '.claude/templates/tracker.md', 'template: <path>', 'Dropped:',
+                  'Confirm:', 'project p<id> --json', 'never applied to CIDE', 'paste-ready',
+                  'https://mcp.asana.com/v2/mcp', 'at most 30 dependencies', 'a house skill that already pushes plans',
+                  'No mapping file', 'history row `tracker: <tool> <url>`',  # final review I1: no twin project
+                  'lead.id', 'CLAUDE_CODE_SESSION_ID',  # M2: the lead compared by id, not by a name that changes
+                  'lead is null'):  # M1: a lead-less project
+        assert words in text, words
+    for tenant in ('data/docs/', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'ExampleName', 'Contoso', 'ExampleName',
+                   'ExampleName'):
+        assert tenant not in text, tenant
+    only_negated(text, lambda line: 'estimat' in line.lower() or ('task' in line.lower() and 'due' in line.lower()))

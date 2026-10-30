@@ -1,0 +1,34 @@
+---
+name: stacks
+description: Use when starting a project, or choosing its language, framework, library, database, UI toolkit, test tool, hosting or packaging (a new piece too), or to contribute a project's pieces or lessons. The user's starter stacks and swappable pieces, each with pros, cons, lessons and proof.
+---
+
+# stacks: what has worked for the user, per kind of app
+
+A starter stack per kind of app, made of swappable pieces. Each entry = a decision with its reasons: when to pick it,
+pros, cons, lessons, proof, what else was considered. Suggestions, never rules: every project is unique and decides
+for itself. Grows through issues on the CIDE repo from every machine and project that uses it.
+
+Statuses (how proven an entry is; say it when citing one):
+- `proven`: in real use in one of the user's projects for weeks.
+- `tried`: used in one project, early or small.
+- `suggested`: a default or a contribution no project of the user's has used yet.
+- `gap`: nothing proven for this need (stacks only).
+
+Files: `${CLAUDE_SKILL_DIR}/INDEX.md` (one line per entry, by realm: read it first), `stacks/<name>.md`,
+`pieces/<name>.md`. Never read the folders whole.
+
+Read the mode file for the job, only that one:
+- choosing a stack or a piece: `${CLAUDE_SKILL_DIR}/choose.md`
+- contributing a project's pieces or lessons: `${CLAUDE_SKILL_DIR}/contribute.md`
+- integrating contributions (CIDE's own session only): `${CLAUDE_SKILL_DIR}/integrate.md`
+
+Entry rules (contributions and integration follow them; CIDE's `skills/stacks/tests/test_stacks.py` checks them):
+- Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
+  `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
+  `description` (the index line).
+- Piece sections: Pick it when, Pros, Cons, Lessons (trap -> fix, each with a generic project description and
+  month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Proven by,
+  Gaps.
+- A decision with its reasons, never a code snippet or tutorial. No machine path, no project folder, no person's
+  name ("the user"). A number is a dated measurement from its project.

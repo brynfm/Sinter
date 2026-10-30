@@ -1,0 +1,13 @@
+[
+  {"date": "2026-10-11", "title": "compact window 1M -> 500k",
+   "metrics": ["inputPerCallMedian", "inputPerCallP90"]},
+  {"date": "2026-10-17", "title": "compact window 500k -> 400k; a cold session is never messaged (j201)",
+   "metrics": ["inputPerCallMedian", "inputPerCallP90", "rewriteCold"]},
+  {"date": "2026-10-18",
+   "title": "warm-cache pacing (j290); agent context cap (j296); effort by task; doctrine split",
+   "metrics": ["rewriteCold", "agentInputMedian", "instructionsShare"]},
+  {"date": "2026-10-24", "title": "lean-worker agent type; Sonnet max retired",
+   "metrics": ["agentStartMedian", "agentInputMedian"]},
+  {"date": "2026-10-27", "title": "review rounds (j698)",
+   "metrics": ["agentInputMedian"]}
+]

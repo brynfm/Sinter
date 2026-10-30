@@ -1,0 +1,266 @@
+"""The record: torn lines, status.json and its flags, the 90-day trim, checked, status --all, an unwritable record."""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import testing
+
+NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
+
+
+def stamp(moment: datetime) -> str:
+    return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def run_line(target: str, days_ago: float = 1.0, seconds: float = 1.0, passed: bool = True,
+             test_seconds: float | None = None, forced: tuple[str, ...] = ()) -> dict:
+    return {'kind': 'run', 'time': stamp(NOW - timedelta(days=days_ago)), 'head': '0' * 40, 'target': target,
+            'command': [], 'config': 'c', 'target_id': None, 'full_id': None, 'covers_ids': None,
+            'exit': 0 if passed else 1, 'passed': passed, 'seconds': seconds, 'test_seconds': test_seconds,
+            'slowest': [], 'forced_full_by': list(forced), 'reason': None, 'who': {'session': None, 'pid': None}}
+
+
+def checked_line(days_ago: float) -> dict:
+    return {'kind': 'checked', 'time': stamp(NOW - timedelta(days=days_ago)), 'who': {'session': None, 'pid': None}}
+
+
+def write_lines(folder: Path, records: list[dict], tail: bytes = b'') -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'runs.jsonl').write_bytes(b''.join(json.dumps(r).encode() + b'\n' for r in records) + tail)
+
+
+def budget_config(repo, simple_map):
+    data = simple_map()
+    data['targets'][0]['budget_seconds'] = 10
+    repo.write_map(data)
+    return testing.load_config(repo.path)
+
+
+def status_of(tmp_path: Path, config, records: list[dict], name: str) -> dict:
+    folder = tmp_path / 'status' / name
+    write_lines(folder, records)
+    return testing.rebuild_status(folder, config, tmp_path, NOW)
+
+
+def history(target: str, values: list[float], key: str = 'seconds', other: float = 100.0) -> list[dict]:
+    """Passed runs, oldest first, one a day, the last one a day ago; `other` fills the metric not tested."""
+    lines = []
+    for index, value in enumerate(values):
+        days_ago = len(values) - index
+        if key == 'seconds':
+            lines.append(run_line(target, days_ago, seconds=value))
+        else:
+            lines.append(run_line(target, days_ago, seconds=other, test_seconds=value))
+    return lines
+
+
+def test_torn_line_skipped(tmp_path, repo, simple_map, monkeypatch):
+    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))  # the hand-made line stays inside the 90-day trim
+    folder = tmp_path / 'torn'
+    folder.mkdir()
+    raw = (json.dumps(run_line('a')).encode() + b'\r\n' + b'{"kind": "run", "ti\n' + b'not json at all\n'
+           + b'[1, 2]\n' + b'\n' + json.dumps(run_line('b')).encode() + b'\n')
+    (folder / 'runs.jsonl').write_bytes(raw)
+    assert [r['target'] for r in testing.read_records(folder)] == ['a', 'b']
+    assert testing.read_records(tmp_path / 'missing') == []
+
+    # A torn last line without its newline: the next append still lands on a line of its own.
+    repo.write_map(simple_map())
+    repo.write('a/x.py')
+    repo.commit()
+    record = testing.record_dir(repo.path, os.environ)
+    write_lines(record, [run_line('b')], tail=b'{"kind": "run", "ti')
+    repo.write('a/x.py', 'changed\n')
+    assert repo.cli('run', '--since', 'HEAD').code == 0
+    assert [r['target'] for r in testing.read_records(record)] == ['b', 'a']
+
+
+def test_status_flags(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)  # full 5 min; a 10 s; b no budget
+
+    over = status_of(tmp_path, config, [run_line('full', seconds=301), run_line('a', seconds=11),
+                                        run_line('b', seconds=1000)], 'over')
+    assert over['flags']['over_budget'] == ['full', 'a']
+    under = status_of(tmp_path, config, [run_line('full', seconds=299), run_line('a', seconds=9)], 'under')
+    assert under['flags']['over_budget'] == []
+
+    assert status_of(tmp_path, config, history('b', [10] * 6 + [16]), 'slow')['flags']['slower'] == ['b']
+    assert status_of(tmp_path, config, history('b', [10] * 6 + [14]), 'ok')['flags']['slower'] == []
+    assert status_of(tmp_path, config, history('b', [10] * 4 + [16]), 'few')['flags']['slower'] == []
+    # Only the last 10 earlier runs count: 10 at 10 s after 12 at 100 s (the median of all 22 would be 100).
+    window = status_of(tmp_path, config, history('b', [100] * 12 + [10] * 10 + [16]), 'last10')
+    assert window['flags']['slower'] == ['b']
+    # test_seconds present: SLOWER uses them, not the wall time.
+    by_tests = status_of(tmp_path, config, history('b', [10] * 6 + [16], key='test_seconds'), 'tests')
+    assert by_tests['flags']['slower'] == ['b']
+    steady = history('b', [10] * 7, key='test_seconds')
+    steady[-1]['seconds'] = 1000  # wall time jumped (waits), the tests did not
+    assert status_of(tmp_path, config, steady, 'steady')['flags']['slower'] == []
+
+    forced = [run_line('full', 5, forced=('x', 'y')), run_line('full', 6, forced=('x',)),
+              run_line('full', 7, forced=('x', 'z')), run_line('full', 8, forced=('y', 'q')),
+              run_line('full', 9), run_line('a', 4, forced=('x',)), run_line('full', 40, forced=('w',))]
+    fell = status_of(tmp_path, config, forced, 'fell')['flags']
+    assert fell['fell_back'] == 4 and fell['fell_back_top'] == ['x', 'y', 'q']
+
+    quiet = [run_line('a', 31, seconds=1)]
+    assert status_of(tmp_path, config, [run_line('a', 20)], 'young')['flags']['check_due'] is False
+    assert status_of(tmp_path, config, quiet, 'due')['flags']['check_due'] is True
+    assert status_of(tmp_path, config, quiet + [checked_line(1)], 'checked')['flags']['check_due'] is False
+    raised = quiet + [checked_line(1), run_line('a', 0.5, seconds=11)]  # over budget after the check
+    assert status_of(tmp_path, config, raised, 'raised')['flags']['check_due'] is True
+    before = [run_line('a', 2, seconds=11), checked_line(1)]  # raised before the check: seen
+    assert status_of(tmp_path, config, before, 'seen')['flags']['check_due'] is False
+    assert status_of(tmp_path, config, [checked_line(31)], 'stale')['flags']['check_due'] is True
+
+
+def test_a_spike_keeps_check_due_until_checked(repo, simple_map, monkeypatch):
+    """Final review I3: OVER BUDGET and SLOWER describe the last run, but every over-budget or slower run since the
+    last check keeps CHECK DUE raised and named, until `testing.py checked`."""
+    budget_config(repo, simple_map)  # a: budget 10 s
+    repo.commit()
+    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    slow_b = [run_line('b', days, seconds=10) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=16)]
+    write_lines(testing.record_dir(repo.path, os.environ),
+                [checked_line(10), *slow_b, run_line('a', 2, seconds=40.5), run_line('a', 1, seconds=9),
+                 run_line('b', 1, seconds=10)])
+    status = json.loads(repo.cli('status', '--json').out)
+    flags = status['flags']
+    assert flags['over_budget'] == [] and flags['slower'] == [] and flags['check_due'] is True, flags
+    text = repo.cli('status').out
+    assert 'OVER BUDGET a' not in text and 'SLOWER b' not in text, text
+    due = text[text.index('CHECK DUE'):]
+    assert 'a over budget 2026-10-28 (40.5 s > 10 s)' in due, text
+    assert 'b slower 2026-10-27 (16.0 s > 1.5 x median 10.0 s)' in due, text
+    checked = repo.cli('checked')
+    assert checked.code == 0 and 'still raised' not in checked.out, checked.out
+    after = json.loads(repo.cli('status', '--json').out)['flags']
+    assert after['check_due'] is False and after['spikes'] == [], after
+    assert 'CHECK DUE' not in repo.cli('status').out
+
+
+def test_status_json_names_who_head_and_exit(repo, simple_map, monkeypatch):
+    """Final review I1: the rule quotes `status --json` record lines by `who`: each target's last run and the last
+    full run carry who, head and exit."""
+    repo.write_map(simple_map())
+    repo.write('a/x.py')
+    head = repo.commit()
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sess-i1')
+    monkeypatch.setenv('CLAUDE_PID', '777')
+    assert repo.cli('run', '--full').code == 0
+    status = json.loads(repo.cli('status', '--json').out)
+    for last in (status['targets']['a']['last'], status['last_full']):
+        assert last['who'] == {'session': 'sess-i1', 'pid': '777'} and last['head'] == head and last['exit'] == 0, last
+    assert 'session sess-i1' in repo.cli('status').out
+
+
+def test_trim_90_days(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)
+    folder = tmp_path / 'trim'
+    write_lines(folder, [run_line('a', 91, seconds=5), checked_line(95), run_line('a', 89, seconds=7)])
+    status = testing.rebuild_status(folder, config, tmp_path, NOW)
+    kept = testing.read_records(folder)
+    assert [(r['kind'], r['seconds']) for r in kept] == [('run', 7)]
+    assert status['targets']['a']['last']['seconds'] == 7 and status['checked'] is None
+
+
+def test_status_json_shape(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)
+    folder = tmp_path / 'shape'
+    write_lines(folder, [run_line('a', 3, seconds=2), run_line('a', 2, seconds=4), run_line('full', 1, seconds=60),
+                         checked_line(0.5)])
+    status = testing.rebuild_status(folder, config, tmp_path, NOW)
+    assert json.loads((folder / 'status.json').read_text(encoding='utf-8')) == status
+    assert set(status) == {'version', 'root', 'updated', 'budget_minutes', 'last_full', 'checked', 'targets', 'flags'}
+    assert status['version'] == 1 and status['root'] == Path(os.path.abspath(tmp_path)).as_posix()
+    assert status['updated'] == stamp(NOW) and status['budget_minutes'] == 5
+    facts = {'head': '0' * 40, 'exit': 0, 'who': {'session': None, 'pid': None}}
+    assert status['last_full'] == {'time': stamp(NOW - timedelta(days=1)), 'seconds': 60, 'passed': True, **facts}
+    assert status['checked'] == stamp(NOW - timedelta(days=0.5))
+    assert list(status['targets']) == ['a', 'b']
+    assert status['targets']['a'] == {'last': {'time': stamp(NOW - timedelta(days=2)), 'seconds': 4, 'passed': True,
+                                               **facts},
+                                      'median_seconds': 3.0, 'budget_seconds': 10}
+    assert status['targets']['b'] == {'last': None, 'median_seconds': None, 'budget_seconds': None}
+    assert set(status['flags']) == {'over_budget', 'slower', 'fell_back', 'fell_back_top', 'check_due', 'spikes'}
+    no_config = testing.rebuild_status(folder, None, tmp_path, NOW)
+    assert no_config['budget_minutes'] is None and list(no_config['targets']) == ['a']
+
+
+def test_checked_appends_a_line(repo, simple_map, monkeypatch):
+    repo.write_map(simple_map())
+    repo.commit()
+    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sess-1')
+    monkeypatch.setenv('CLAUDE_PID', '4321')
+    result = repo.cli('checked')
+    assert result.code == 0, result.out + result.err
+    folder = testing.record_dir(repo.path, os.environ)
+    assert testing.read_records(folder) == [{'kind': 'checked', 'time': stamp(NOW),
+                                             'who': {'session': 'sess-1', 'pid': '4321'}}]
+    status = json.loads((folder / 'status.json').read_text(encoding='utf-8'))
+    assert status['checked'] == stamp(NOW) and status['flags']['check_due'] is False
+
+
+def same_folder(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def test_status_all_lists_every_project(make_repo, simple_map, tmp_path):
+    roots = []
+    for name in ('one', 'two'):
+        project = make_repo(name)
+        project.write_map(simple_map())
+        project.write('a/x.py')
+        project.commit()
+        project.write('a/x.py', 'changed\n')
+        assert project.cli('run', '--since', 'HEAD').code == 0
+        roots.append(same_folder(str(project.path)))
+    listed = json.loads(project.cli('status', '--all', '--json', cwd=tmp_path).out)
+    shown = [status['root'] for status in listed['projects']]
+    assert sorted(same_folder(root) for root in shown) == sorted(roots)
+    plain = project.cli('status', '--all', cwd=tmp_path)
+    assert plain.code == 0 and all(root in plain.out for root in shown), plain.out
+    one = json.loads(project.cli('status', '--json').out)
+    assert same_folder(one['root']) == roots[1]
+    assert one['targets']['a']['last']['passed'] is True
+
+
+def test_unwritable_record_runs_and_says_not_recorded(repo, simple_map, tmp_path, monkeypatch):
+    repo.write_map(simple_map())
+    repo.write('a/x.py')
+    repo.commit()
+    blocker = tmp_path / 'blocker'
+    blocker.write_text('a file where the record folder would go')
+    monkeypatch.setenv('CIDE_TESTS_DIR', str(blocker))
+    repo.write('a/x.py', 'changed\n')
+    result = repo.cli('run', '--since', 'HEAD')
+    assert result.code == 0 and 'not recorded' in result.out, result.out
+    assert 'PASS' in result.out
+
+    # status.json held (here: a folder in its place): the run still passes, the status is not rewritten.
+    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'records-two'))
+    assert repo.cli('run', '--since', 'HEAD').code == 0
+    folder = testing.record_dir(repo.path, os.environ)
+    (folder / 'status.json').unlink()
+    (folder / 'status.json').mkdir()
+    held = repo.cli('run', '--since', 'HEAD', '--fresh')
+    assert held.code == 0, held.out
+    assert 'status not rewritten' in held.out + held.err
+    assert len(testing.read_records(folder)) == 2
+
+
+def test_a_few_milliseconds_more_is_never_slower(repo, simple_map, monkeypatch):
+    """new-project, 2026-10-30: 0.009 s against a median of 0.002 s raised SLOWER and kept CHECK DUE up: a ratio means
+    nothing on a target this small. Only a run a second past its median counts."""
+    repo.commit()
+    monkeypatch.setenv('CIDE_TESTS_NOW', stamp(NOW))
+    small = [run_line('b', days, seconds=0.002) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=0.9)]
+    write_lines(testing.record_dir(repo.path, os.environ), [checked_line(10), *small])
+    flags = json.loads(repo.cli('status', '--json').out)['flags']
+    assert flags['slower'] == [] and flags['check_due'] is False, flags
+    write_lines(testing.record_dir(repo.path, os.environ),
+                [checked_line(10), *[run_line('b', days, seconds=0.5) for days in (9, 8, 7, 6, 5, 4)],
+                 run_line('b', 3, seconds=1.6)])
+    assert json.loads(repo.cli('status', '--json').out)['flags']['slower'] == ['b']

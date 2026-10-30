@@ -1,0 +1,364 @@
+"""cide.py doctor --json (j786 D2): a read-only survey of this machine before any install, for the setup skill.
+
+Runs before any install: never through cide.py's `_context` (it refuses with no record); exit 0 on an empty or missing
+config dir. A missing tool gives null, never a failure. Every outside call (programs, PATH, drives, clock) goes through
+`Probes`, so tests start nothing and touch no network."""
+import dataclasses
+import json
+import os
+import platform as platform_module
+import re
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from cidelib import config
+from cidelib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
+from cidelib.plan import record_path
+from cidelib.process import NO_PROMPT_ENV, Ran, run_bounded
+
+TOOL_TIMEOUT_S = 10
+LS_REMOTE_TIMEOUT_S = 10
+# Refusals from the remote itself -> false; anything else (proxy, DNS, timeout) -> unknown.
+REMOTE_REFUSED = re.compile(r'not found|authentication failed|could not read username|terminal prompts disabled|'
+                            r'permission denied|access denied|returned error: 40[134]\b', re.IGNORECASE)
+FOLDER_NAMES = ('dev', 'data', 'github', 'source', 'src', 'repos', 'projects', 'code', 'work')
+LINUX_ROOTS = ('/data', '/srv', '/opt')
+FOLDER_BUDGET_S = 3.0  # all folder listings together: a roaming home on a network share can be slow
+ENTRY_CAP = 1000
+REPO_NAME_CAP = 50
+EXTENSION_GLOB = 'anthropic.claude-code-*'
+SYSTEMS = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}
+
+
+def run_tool(args: list[str], env: Mapping[str, str] | None, timeout: float) -> Ran | None:
+    """None when the program is missing or did not finish in time (its whole process tree killed)."""
+    return run_bounded(args, timeout=timeout, env=env)
+
+
+def fixed_drives() -> list[Path]:
+    """Windows' fixed drives (DRIVE_FIXED = 3): no network share, no removable or optical drive."""
+    if sys.platform != 'win32':
+        return []
+    import ctypes
+    kernel = getattr(ctypes, 'windll').kernel32
+    mask = kernel.GetLogicalDrives()
+    roots = [f'{chr(ord("A") + index)}:\\' for index in range(26) if mask >> index & 1]
+    return [Path(root) for root in roots if kernel.GetDriveTypeW(root) == 3]
+
+
+@dataclasses.dataclass
+class Probes:
+    env: Mapping[str, str]
+    home: Path
+    platform: str = sys.platform
+    run: Callable[[list[str], Mapping[str, str] | None, float], Ran | None] = run_tool
+    which: Callable[[str], str | None] = shutil.which
+    drives: Callable[[], list[Path]] = fixed_drives
+    clock: Callable[[], float] = time.monotonic
+    python: tuple[str, str] = (platform_module.python_version(), posix(sys.executable))
+    os_detail: str = platform_module.platform()
+    linux_roots: tuple = tuple(Path(root) for root in LINUX_ROOTS)
+
+
+def default_probes(env: Mapping[str, str]) -> Probes:
+    return Probes(env=env, home=config.home_dir(env))
+
+
+def _first_line(text: str) -> str:
+    return text.strip().splitlines()[0].strip() if text.strip() else ''
+
+
+def _version(probes: Probes, args: list[str]) -> str | None:
+    """First word of the first line: `2.0.30 (Claude Code)` -> 2.0.30."""
+    ran = probes.run(args, None, TOOL_TIMEOUT_S)
+    if ran is None or ran.code != 0 or not _first_line(ran.out):
+        return None
+    return _first_line(ran.out).split()[0]
+
+
+def _git(probes: Probes) -> dict:
+    ran = probes.run(['git', '--version'], None, TOOL_TIMEOUT_S)
+    if ran is None or ran.code != 0:
+        return {'present': False, 'version': None}
+    words = _first_line(ran.out).split()  # git version 2.47.1.windows.1
+    return {'present': True, 'version': words[2] if len(words) > 2 else _first_line(ran.out) or None}
+
+
+def _number_key(folder: Path) -> tuple:
+    """anthropic.claude-code-2.0.30-win32-x64 -> (2, 0, 30): numbers, so 2.0.30 is newer than 2.0.9."""
+    found = re.search(r'claude-code-(\d+(?:\.\d+)*)', folder.name)
+    return tuple(int(part) for part in found.group(1).split('.')) if found else ()
+
+
+def _extension_binaries(probes: Probes) -> list[Path]:
+    """VS Code extension binaries, newest first, under every ~/.vscode* (-server, -insiders); Windows too."""
+    parents = [folder / 'extensions' for folder in sorted(probes.home.glob('.vscode*'))]
+    binary = 'claude.exe' if probes.platform == 'win32' else 'claude'
+    found = []
+    for parent in parents:
+        for folder in parent.glob(EXTENSION_GLOB) if parent.is_dir() else []:
+            path = folder / 'resources' / 'native-binary' / binary
+            if path.is_file():
+                found.append(path)
+    return sorted(found, key=lambda path: _number_key(path.parents[2]), reverse=True)
+
+
+def _claude(probes: Probes) -> dict:
+    on_path = probes.which('claude')
+    if on_path:
+        return {'present': True, 'path': posix(on_path), 'source': 'path',
+                'version': _version(probes, [on_path, '--version'])}
+    binaries = _extension_binaries(probes)
+    if not binaries:
+        return {'present': False, 'path': None, 'source': None, 'version': None}
+    newest = binaries[0]
+    folder_version = '.'.join(str(part) for part in _number_key(newest.parents[2])) or None
+    return {'present': True, 'path': posix(newest), 'source': 'vscode-extension',
+            'version': _version(probes, [str(newest), '--version']) or folder_version}
+
+
+def _code(probes: Probes) -> dict:
+    path = probes.which('code')
+    return {'present': bool(path), 'path': posix(path) if path else None}
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+
+
+def _marketplace_policy():
+    """The managed `strictKnownMarketplaces`: managed-settings.json, then its drop-ins in order; the last wins."""
+    found = None
+    for folder in config.managed_folders():
+        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+            data = _read_json(path)
+            if isinstance(data, dict) and 'strictKnownMarketplaces' in data:
+                found = data['strictKnownMarketplaces']
+    return found
+
+
+def _remote_reachable(probes: Probes, cide: Path) -> bool | str:
+    env = {**probes.env, **NO_PROMPT_ENV}
+    ran = probes.run(['git', '-C', str(cide), '-c', 'credential.interactive=false', 'ls-remote', 'origin', 'HEAD'],
+                     env, LS_REMOTE_TIMEOUT_S)
+    if ran is None:
+        return 'unknown'
+    if ran.code == 0:
+        return True
+    return False if REMOTE_REFUSED.search(ran.err) else 'unknown'
+
+
+def _cide(probes: Probes, cide: Path) -> dict:
+    """A clone (.git, a folder or a worktree's file): version `<sha> <date>` from git; a zip: VERSION's first line."""
+    if (cide / '.git').exists():
+        log = probes.run(['git', '-C', str(cide), 'log', '-1', '--format=%H %cs'], None, TOOL_TIMEOUT_S)
+        remote = probes.run(['git', '-C', str(cide), 'remote', 'get-url', 'origin'], None, TOOL_TIMEOUT_S)
+        version = _first_line(log.out) if log is not None and log.code == 0 else ''
+        url = _first_line(remote.out) if remote is not None and remote.code == 0 else ''
+        return {'folder': posix(cide), 'kind': 'clone', 'version': version or None, 'remote': url or None,
+                'remote_reachable': _remote_reachable(probes, cide) if url else 'unknown'}
+    try:
+        version = _first_line((cide / 'VERSION').read_text(encoding='utf-8-sig'))
+    except OSError:
+        version = ''
+    return {'folder': posix(cide), 'kind': 'zip', 'version': version or None, 'remote': None,
+            'remote_reachable': 'unknown'}
+
+
+def _record(claude: Path) -> dict:
+    data = _read_json(record_path(claude))
+    return data if isinstance(data, dict) else {}
+
+
+def _plugin_names(claude: Path) -> list | None:
+    data = _read_json(claude / 'plugins' / 'installed_plugins.json')
+    plugins = data.get('plugins') if isinstance(data, dict) else None
+    return sorted(plugins) if isinstance(plugins, dict) else None
+
+
+def _unrecorded(claude: Path, record: dict) -> dict:
+    """Skills, agents and hooks here with no file in the install record; keep-local ones left out, as status does."""
+    raw = record.get('files')
+    files: dict = raw if isinstance(raw, dict) else {}
+    kept = [str(path).rstrip('/') for path in record.get('keep_local') or []]
+
+    def known(rel: str) -> bool:
+        return rel in files or any(path.startswith(rel + '/') for path in files) or \
+            any(rel == path or rel.startswith(path + '/') for path in kept)
+
+    def listed(folder: str) -> list[Path]:
+        try:
+            return sorted((claude / folder).iterdir())
+        except OSError:
+            return []
+
+    return {'skills': sum(1 for path in listed('skills') if path.is_dir() and path.name not in UNMANAGED_SKILLS
+                          and not known(f'skills/{path.name}')),
+            'agents': sum(1 for path in listed('agents') if path.is_file() and path.suffix == '.md'
+                          and not known(f'agents/{path.name}')),
+            'hooks': sum(1 for path in listed('hooks') if path.is_file() and path.suffix in HOOK_SCRIPT_SUFFIXES
+                         and not known(f'hooks/{path.name}'))}
+
+
+def _claude_dir(claude: Path, record: dict) -> dict:
+    return {'path': posix(claude), 'exists': claude.is_dir(), 'settings_json': (claude / 'settings.json').is_file(),
+            'record_machine': record.get('machine') or None, 'plugins': _plugin_names(claude),
+            'unrecorded': _unrecorded(claude, record)}
+
+
+def _recorded_root(probes: Probes, cide: Path, claude: Path, record: dict) -> Path | None:
+    """The record's root (install --root); else the recorded machine list's root, {home} and {claude} expanded."""
+    root = record.get('root')
+    machine = record.get('machine')
+    if not root and isinstance(machine, str) and machine:
+        listed = claude / 'cide' / 'machine.json' if machine == 'local' else cide / 'machines' / f'{machine}.json'
+        data = _read_json(listed)
+        root = data.get('root') if isinstance(data, dict) else None
+    if not isinstance(root, str) or not root:
+        return None
+    return Path(config.expand(root, {'home': posix(probes.home), 'claude': posix(claude)}))
+
+
+class _Budget:
+    def __init__(self, clock: Callable[[], float]):
+        self.clock, self.start = clock, clock()
+
+    def over(self) -> bool:
+        return self.clock() - self.start > FOLDER_BUDGET_S
+
+    def remaining(self) -> float:
+        return max(0.0, FOLDER_BUDGET_S - (self.clock() - self.start))
+
+
+def _named_children(folder: Path, budget: _Budget) -> list[Path]:
+    """Lazy listing, budget checked per entry: a home on a slow share is never read whole."""
+    found: list[Path] = []
+    if budget.over():
+        return found
+    try:
+        with os.scandir(folder) as listing:
+            for child in listing:
+                if budget.over():
+                    break
+                if child.name.lower() in FOLDER_NAMES and child.is_dir():
+                    found.append(folder / child.name)
+    except OSError:
+        pass
+    return sorted(found)
+
+
+def _candidates(probes: Probes, cide: Path, claude: Path, record: dict, budget: _Budget) -> list[tuple[Path, str]]:
+    """Strongest first, so the budget reaches them: the recorded root, the CIDE folder's parent, then the names."""
+    found: list[tuple[Path, str]] = []
+    root = _recorded_root(probes, cide, claude, record)
+    if root is not None:
+        found.append((root, 'the recorded root'))
+    parent = cide.parent
+    if parent != Path(parent.anchor) and os.path.normcase(str(parent)) != os.path.normcase(str(probes.home)):
+        found.append((parent, "the CIDE folder's parent"))
+    found += [(path, 'in home') for path in _named_children(probes.home, budget)]
+    if probes.platform == 'win32':
+        for drive in probes.drives():
+            found += [(path, 'at a drive root') for path in _named_children(drive, budget)]
+    elif probes.platform.startswith('linux'):
+        found += [(Path(root), 'a shared Linux folder') for root in probes.linux_roots]
+    return found
+
+
+def _survey_folder(path: Path, why: str, budget: _Budget) -> dict:
+    """One listing; each child costs a stat for its `.git`. Past ENTRY_CAP entries: `1000+`, repos among those
+    seen."""
+    out: dict[str, Any] = {'path': posix(path), 'why': why, 'repos': None, 'entries': None, 'empty': None,
+                           'partial': True, 'error': None}
+    entries, repos, partial = 0, [], False
+    try:
+        with os.scandir(path) as listing:  # lazy: Path.iterdir reads every name first, a huge folder spent the budget
+            for child in listing:
+                if budget.over():
+                    partial = True
+                    break
+                entries += 1
+                if entries > ENTRY_CAP:
+                    break
+                if os.path.exists(os.path.join(child.path, '.git')):
+                    repos.append(child.name)
+    except OSError as error:
+        out.update(partial=False, error=str(error))
+        return out
+    out.update(repos={'count': len(repos), 'names': sorted(repos)[:REPO_NAME_CAP]},
+               entries=f'{ENTRY_CAP}+' if entries > ENTRY_CAP else entries, empty=entries == 0, partial=partial)
+    return out
+
+
+def _within(work: Callable[[], Any], seconds: float) -> tuple[bool, Any]:
+    """work() in a daemon thread, waited on `seconds`: isdir and scandir on a dead NFS or autofs mount have no
+    timeout of their own. (False, None) when it did not finish; the thread is left to end with the process."""
+    outcome: list = []
+
+    def run():
+        try:
+            outcome.append((True, work()))
+        except BaseException as error:  # re-raised in the caller's thread, as a direct call would
+            outcome.append((False, error))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if not outcome:
+        return False, None
+    finished, value = outcome[0]
+    if not finished:
+        raise value
+    return True, value
+
+
+def _folders(probes: Probes, cide: Path, claude: Path, record: dict) -> list[dict]:
+    budget = _Budget(probes.clock)
+    merged: dict[str, tuple[Path, list[str]]] = {}
+    for path, why in _candidates(probes, cide, claude, record, budget):
+        key = os.path.normcase(os.path.abspath(path))  # text only: no filesystem call outside the budget
+        if key not in merged:
+            merged[key] = (path, [why])
+        elif why not in merged[key][1]:
+            merged[key][1].append(why)
+    out = []
+    for path, whys in merged.values():
+        why = '; '.join(whys)
+        unreached = {'path': posix(path), 'why': why, 'repos': None, 'entries': None, 'empty': None,
+                     'partial': True, 'error': None}
+        if budget.over():  # not reached: even is_dir can hang on a dead share
+            out.append(unreached)
+            continue
+        finished, surveyed = _within(
+            lambda path=path, why=why: _survey_folder(path, why, budget) if os.path.isdir(path) else None,
+            budget.remaining())
+        if not finished:  # hung past the budget: the loop goes on
+            out.append(unreached)
+        elif surveyed is not None:
+            out.append(surveyed)
+    return out
+
+
+def survey(cide: Path, probes: Probes) -> dict:
+    claude = config.config_dir(probes.env)
+    record = _record(claude)
+    system = SYSTEMS.get(probes.platform, 'linux' if probes.platform.startswith('linux') else probes.platform)
+    return {
+        'os': {'system': system, 'detail': probes.os_detail},
+        'python': {'version': probes.python[0], 'command': probes.python[1]},
+        'git': _git(probes),
+        'claude': _claude(probes),
+        'code': _code(probes),
+        'sandbox': config.sandbox_source(probes.env),
+        'marketplace_policy': _marketplace_policy(),
+        'cide': _cide(probes, cide),
+        'claude_dir': _claude_dir(claude, record),
+        'folders': _folders(probes, cide, claude, record),
+    }

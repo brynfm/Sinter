@@ -1,0 +1,171 @@
+"""j786 D3/D4: the setup-cide project skill and the README a colleague installs from stay true to cide.py."""
+import re
+
+from helpers import ROOT
+from cidelib import config, doctor
+
+SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-cide'
+SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail goes in a file beside it
+# `--flags` the README names that belong to other commands (claude plugin, gh, sessions.py, the board installer,
+# xcode-select)
+OTHER_FLAGS = {'--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
+               '--text-file'}
+SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
+
+
+def skill_text() -> str:
+    return (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
+
+
+def frontmatter(text: str) -> dict:
+    head = text.split('---\n')[1]
+    return dict(line.split(': ', 1) for line in head.strip().splitlines())
+
+
+def test_setup_skill_frontmatter_names_its_folder_and_says_when():
+    fields = frontmatter(skill_text())
+    assert fields['name'] == SKILL_DIR.name
+    assert fields['description'].startswith('Use when') and len(fields['description']) <= 300
+
+
+def test_setup_skill_fits_its_budget_and_names_no_machine():
+    for path in SKILL_DIR.iterdir():
+        text = path.read_text(encoding='utf-8')
+        assert not re.search(r'[A-Za-z]:[\\/]|/home/[a-z]|Users/', text), path.name
+    assert len(skill_text()) < SKILL_LIMIT
+
+
+def a_survey(tmp_path, monkeypatch) -> dict:
+    """A real survey() with no program run: every probe injected, as tests/test_doctor.py does; one repo beside CIDE
+    so `folders` holds an entry with its repos."""
+    home = tmp_path / 'home'
+    (tmp_path / 'some-repo' / '.git').mkdir(parents=True)
+    cide = tmp_path / 'CIDE'
+    cide.mkdir()
+    (home / '.claude').mkdir(parents=True)
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    probes = doctor.Probes(env={'USERPROFILE': str(home), 'HOME': str(home)}, home=home, platform='win32',
+                           run=lambda args, env, timeout: None, which=lambda name: None, drives=lambda: [],
+                           clock=lambda: 0.0, python=('3.12.4', 'C:/Tools/Python312/python.exe'),
+                           os_detail='Windows-11', linux_roots=())
+    return doctor.survey(cide, probes)
+
+
+def resolve(found, parts: list):
+    """Walk a jq-style path (`.a.b`, `.a[].b`) through the survey; KeyError when a step is no key there."""
+    if not parts:
+        return
+    step, rest = parts[0], parts[1:]
+    if step.endswith('[]'):
+        items = found[step[:-2]]
+        assert isinstance(items, list) and items, step
+        for item in items:
+            resolve(item, rest)
+        return
+    if not isinstance(found, dict) or step not in found:
+        raise KeyError(step)
+    if rest:
+        resolve(found[step], rest)
+
+
+def test_setup_skill_reads_only_fields_doctor_writes(tmp_path, monkeypatch):
+    # The skill names doctor fields jq-style (`.claude_dir.record_machine`); each must be a path in a real survey,
+    # top-level names included, so a wrong name cannot read as null and take a wrong branch.
+    found = a_survey(tmp_path, monkeypatch)
+    named = re.findall(r'`(\.[a-z_]+(?:\[\])?(?:\.[a-z_]+(?:\[\])?)*)`', skill_text())
+    for token in named:
+        try:
+            resolve(found, token[1:].split('.'))
+        except KeyError as missing:
+            raise AssertionError(f'{token}: no {missing} in doctor --json') from None
+    assert {'.claude_dir.record_machine', '.sandbox', '.marketplace_policy', '.folders[].path'} <= set(named)
+
+
+def cide_flags() -> set:
+    source = (ROOT / 'cide.py').read_text(encoding='utf-8')
+    return set(re.findall(r"add_argument\(\s*'(--[a-z-]+)'", source))
+
+
+def cide_commands() -> set:
+    source = (ROOT / 'cide.py').read_text(encoding='utf-8')
+    return set(re.findall(r"add_parser\(\s*'([a-z-]+)'", source))
+
+
+def named_flags_and_commands(text: str) -> tuple[set, set]:
+    flags = set(re.findall(r'(?<![\w-])(--[a-z][a-z-]*)', text))
+    commands = set(re.findall(r'cide\.py"? ([a-z][a-z-]*)', text))
+    return flags, commands
+
+
+def test_every_cide_flag_the_readme_names_exists():
+    flags, commands = named_flags_and_commands((ROOT / 'README.md').read_text(encoding='utf-8'))
+    assert {'--machine-file', '--root', '--apply', '--discard'} <= flags
+    assert flags - OTHER_FLAGS - cide_flags() == set()
+    assert commands and commands <= cide_commands(), commands - cide_commands()
+
+
+def test_every_cide_flag_and_command_the_setup_skill_names_exists():
+    flags, commands = named_flags_and_commands(skill_text())
+    assert {'--machine-file', '--root', '--apply', '--discard', '--json'} <= flags
+    assert flags - OTHER_FLAGS - SKILL_OTHER_FLAGS - cide_flags() == set()
+    assert {'doctor', 'install', 'status', 'keep-local'} <= commands <= cide_commands(), commands - cide_commands()
+
+
+def step(number: int) -> str:
+    text = skill_text()
+    start = text.index(f'## {number}.')
+    following = text.find('\n## ', start + 1)
+    return text[start:] if following < 0 else text[start:following]
+
+
+def test_python_counts_only_from_3_10():
+    # Review C1: cidelib needs 3.10 (a `str | None` dataclass field); macOS's python3 is 3.9.
+    assert 'sys.version_info >= (3, 10)' in step(0) and 'python.org' in step(0) and '3.9' in step(0)
+
+
+def test_no_claude_binary_never_stops_the_setup():
+    # j786 final review I2: the session runs inside Claude Code; false = no binary for `marketplace add`
+    [line] = [line for line in step(1).splitlines() if '`.claude.present`' in line]
+    assert 'Stop' not in line and 'copies path' in line
+
+
+def test_copies_path_drops_both_marketplace_entries():
+    # j786 T2-L2: under a policy the plan told them to take the copies path they took; settings.json kept two dead
+    # entries. The cide-mods path check belongs to the plugins path only (M4).
+    removed = [line for line in step(4).splitlines() if '`settings_remove`' in line and 'Copies path' in line]
+    assert len(removed) == 1, removed
+    assert '`extraKnownMarketplaces.cide-mods`' in removed[0] and '`extraKnownMarketplaces.ponytail`' in removed[0]
+    checks = [line for line in step(5).splitlines() if '`cide-mods`' in line]
+    assert len(checks) == 1 and 'Plugins path: check' in checks[0] and 'section. check' not in checks[0], checks
+
+
+def test_a_new_folder_is_made_before_the_plan_never_in_the_apply_command():
+    # Review I1: install refuses a --root that does not exist, the plan included.
+    text = skill_text()
+    assert 'mkdir -p "<root>"' in text[:text.index('## 5.')]
+    assert not [line for line in text.splitlines() if '--apply' in line and 'mkdir' in line]
+
+
+def test_output_the_skill_does_not_cover_is_a_stop():
+    # Review I2: never guess past a refusal or a half-done apply on someone else's config.
+    stop = skill_text()[skill_text().index('## Stop'):]
+    for case in ('non-zero', 'Refusal', '`remove`', '`replace`', 'exits 1', 'issues/'):
+        assert case in stop, case
+
+
+def test_every_path_after_keep_local_is_quoted():
+    assert 'keep-local "<path>"' in skill_text() and 'keep-local <path>' not in skill_text()
+
+
+SHIPPED_TEXT = ['README.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md',
+                'docs/macbook-clone.md']
+
+
+def test_no_shipped_text_puts_cide_under_the_projects_folder():
+    # j786 F1/M11: CIDE sits wherever it was cloned or unpacked; `<root>/CIDE` sent issues and installs elsewhere.
+    for top in SHIPPED_TEXT:
+        base = ROOT / top
+        for path in [base] if base.is_file() else base.rglob('*'):
+            if path.is_file() and path.suffix in {'.md', '.json', '.py', '.ts', '.txt'} and \
+                    not {'tests', 'test', 'node_modules'} & set(path.relative_to(ROOT).parts):
+                assert '<root>/CIDE' not in path.read_text(encoding='utf-8', errors='replace'), path

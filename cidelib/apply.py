@@ -1,0 +1,341 @@
+"""Writing a plan: backup first, files (SKILL.md last), removals, settings, CLAUDE.md, the record. And adopt."""
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from cidelib import plan as planning
+from cidelib import settings as owned_settings
+from cidelib.config import (CLAUDE_MD, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE, context_list_label, desired,
+                            desired_settings, ignored, list_path, local_list, machine_source, posix, read_json,
+                            split_parts, unexpand, worktree_text)
+
+VERSION_FILE = 'VERSION'
+REPLACE_TRIES = 10
+REPLACE_PAUSE_SECONDS = 0.05  # os.replace fails on Windows while another process has the old file open
+TEMP_MAX_AGE_SECONDS = 24 * 3600
+BACKUPS_KEPT = 20
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+def _replace(source: str, target: Path):
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(REPLACE_PAUSE_SECONDS)
+
+
+def _sweep_temp(path: Path):
+    """A write stopped part way leaves <name>.<random>.tmp; one a day old is no running install's. Only ours:
+    other programs' .tmp files in the config dir are theirs."""
+    for temp in path.parent.glob(f'{path.name}.*.tmp'):
+        try:
+            if time.time() - temp.stat().st_mtime > TEMP_MAX_AGE_SECONDS:
+                temp.unlink()
+        except OSError:
+            pass
+
+
+def _mode(path: Path, data: bytes = b'') -> int:
+    """The target's own mode, or a new file's usual one: mkstemp makes 0600, which os.replace would keep. A script
+    (`#!` first) also gets execute bits where it has read bits: a skill runs its own scripts (j361)."""
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    return mode | (mode & 0o444) >> 2 if data.startswith(b'#!') else mode
+
+
+def write_bytes(path: Path, data: bytes):
+    """Atomic: a temporary file beside the target, moved into place, so no reader sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _sweep_temp(path)
+    mode = _mode(path, data)
+    descriptor, temp = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'wb') as handle:
+            handle.write(data)
+        os.chmod(temp, mode)
+        _replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def cide_version(cide: Path) -> str:
+    """The record's name for the installed CIDE: the commit when `cide` is a clone's top folder; else VERSION's first
+    line (`pack` adds it to a zip: `<sha> <YYYY-MM-DD>`); else `no git` (GitHub's Download ZIP). A zip unpacked inside
+    another repo is not that repo's commit: git answers with a prefix there."""
+    try:
+        done = subprocess.run(['git', '-C', str(cide), 'rev-parse', '--show-prefix', 'HEAD'], capture_output=True,
+                              timeout=10, creationflags=NO_WINDOW)
+        prefix, _, commit = done.stdout.decode().partition('\n')
+        if done.returncode == 0 and not prefix.strip() and commit.strip():
+            return commit.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        lines = (cide / VERSION_FILE).read_text(encoding='utf-8-sig').splitlines()
+    except (OSError, ValueError):
+        lines = []
+    return lines[0].strip() if lines and lines[0].strip() else NO_GIT
+
+
+def _backup(ctx, items, now) -> Path:
+    folder = ctx.claude / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
+    folder.mkdir(parents=True, exist_ok=True)  # made even when nothing is replaced: one folder per apply
+    for item in items:
+        if item.entry is None and item.old is not None:
+            target = folder / item.id
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(item.old)
+    settings_file = ctx.claude / 'settings.json'
+    if any(item.entry is not None for item in items) and settings_file.is_file():
+        shutil.copyfile(settings_file, folder / 'settings.json')
+    backups = sorted(path for path in folder.parent.iterdir() if path.is_dir())
+    for old in backups[:-BACKUPS_KEPT]:
+        shutil.rmtree(old, ignore_errors=True)
+    return folder
+
+
+def run(ctx, record, items: list, discard: list, now) -> list:
+    worktree = worktree_text(ctx.cide, applying=True)
+    if worktree:  # review M7: a dev worktree never re-points the live marketplace
+        raise Refusal(worktree)
+    ids = {item.id for item in items}
+    unknown = [each for each in discard if each not in ids]
+    if unknown:
+        raise Refusal('Nothing in the plan is called ' + ', '.join(unknown) + '. Nothing was written.')
+    blocked = [item for item in items if item.action == planning.EDITED and item.id not in discard]
+    if blocked:
+        raise Refusal('Edited on this machine, so nothing was written: ' +
+                      '; '.join(f'{item.id} ({item.why})' for item in blocked) +
+                      '. For each: ' + planning.edited_route(ctx))
+    changing = [item for item in items if item.action in planning.CHANGES]
+    listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
+    written = changing + ([listed] if listed is not None else [])
+    out = []
+    if written:
+        folder = _backup(ctx, changing, now)
+        if listed is not None and listed.old is not None:
+            kept = folder / posix(local_list(ctx.claude).relative_to(ctx.claude))
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_bytes(listed.old)
+        out.append(f'Backup: {posix(folder)}')
+    files = [item for item in changing if item.entry is None and item.id != CLAUDE_MD]
+    for item in files:
+        if item.new is not None:
+            write_bytes(ctx.claude / item.id, item.new)
+    for item in files:
+        if item.new is None:
+            (ctx.claude / item.id).unlink(missing_ok=True)
+    entries = [item for item in changing if item.entry is not None]
+    if entries:
+        live = owned_settings.load(ctx.claude / 'settings.json')
+        for item in entries:
+            if item.new is None:
+                owned_settings.remove(live, item.entry)
+            else:
+                owned_settings.write(live, item.entry, item.new)
+        write_bytes(ctx.claude / 'settings.json', owned_settings.dump(live))
+    for item in changing:
+        if item.id == CLAUDE_MD:
+            write_bytes(ctx.claude / CLAUDE_MD, item.new)
+    if listed is not None:  # this machine's own copy of the list, which every later install reads
+        write_bytes(local_list(ctx.claude), listed.new)
+    record.machine, record.cide, record.commit = ctx.machine_name, posix(ctx.cide), cide_version(ctx.cide)
+    if ctx.root_from_flag:
+        record.root = ctx.values['root']
+    record.files = {item.id: planning.sha(item.new) for item in items if item.entry is None and item.new is not None}
+    record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
+                       for item in items if item.entry is not None and item.new is not None}
+    write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+    counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
+    out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)
+               if written else 'Nothing to write; the record is up to date.')
+    if any(item.id.startswith('settings:extraKnownMarketplaces') or item.id.startswith('settings:enabledPlugins')
+           for item in changing):
+        out.append('A marketplace or plugin changed: in VS Code run "Developer: Reload Window" (or restart each open '
+                   'session); /reload-plugins can miss a newly installed mod (CIDE #14).')
+    return out
+
+
+def _save_json(path: Path, data):
+    write_bytes(path, (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
+
+
+def record_sandbox_rule(ctx, record) -> None:
+    """`install --sandbox --apply`, after the apply: the machine's list names rules/sandbox.md from now on (CIDE #21).
+    A local machine's is its own copy (machine_source), never a repo list named local."""
+    path, name = machine_source(record, ctx.cide, ctx.claude)
+    listed = read_json(path, f'The machine list "{name}"')
+    rules = list(listed.get('rules', []))
+    if SANDBOX_RULE not in rules:
+        _save_json(path, {**listed, 'rules': [*rules, SANDBOX_RULE]})
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r'[^a-z0-9]+', '-', heading.lstrip('#').strip().lower()).strip('-') or 'part'
+
+
+def _adopt_claude_md(ctx, live: bytes) -> list:
+    """The machine's rules become the live file's parts, in its order: a changed part rewritten, a new heading a new
+    part, a deleted one dropped from this machine's list (its file stays: another machine may use it)."""
+    text = live.replace(b'\r\n', b'\n').decode('utf-8')
+    rules = list(ctx.machine.get('rules', []))
+    folder = ctx.cide / 'rules'
+    by_heading = {}
+    # Every part's first heading; this machine's parts last, so they win a heading two parts share.
+    others = sorted(path.stem for path in folder.glob('*.md') if path.stem not in rules) if folder.is_dir() else []
+    for name in others + rules:
+        path = folder / f'{name}.md'
+        parts = split_parts(path.read_text(encoding='utf-8')) if path.is_file() else []
+        if parts:
+            by_heading[parts[0][0]] = name
+    out, order = [], []
+    for heading, chunk in split_parts(text):
+        name = by_heading.get(heading)
+        if name is None or name in order:
+            name = _slug(heading)
+            while name in order or (folder / f'{name}.md').is_file():  # never another part's file
+                name += '-2'
+            out.append(f'New part: rules/{name}.md')
+        order.append(name)
+        path = folder / f'{name}.md'
+        if not path.is_file() or path.read_text(encoding='utf-8') != chunk:
+            write_bytes(path, chunk.encode('utf-8'))
+            out.append(f'Updated: rules/{name}.md')
+    dropped = [name for name in rules if name not in order]
+    if dropped:
+        out.append(f'Dropped from this machine\'s rules (the files stay in CIDE): {", ".join(dropped)}')
+    if order != rules:
+        _save_json(list_path(ctx), {**ctx.machine, 'rules': order})
+    return out
+
+
+def _skill_folder(wants: dict, name: str):
+    """CIDE folder (relative) of a skill this machine installs, from its SKILL.md (an include's source lies elsewhere
+    in CIDE, j357); None if none."""
+    want = wants.get(f'skills/{name}/SKILL.md')
+    return want.source[:-len('SKILL.md')].rstrip('/') if want is not None else None
+
+
+def _local_file_refusal(ctx, record, item_id: str, wants: dict) -> str:
+    """adopt of a file on a local list (review I1): CIDE's skills, hooks and agents are every list's, as rules/ is, and
+    a zip update replaces them; the line names the way that works. CIDE's own file (installed or recorded, as keep_local
+    judges it): --discard, or drop its skill from the list; the machine's own: keep-local."""
+    managed = [each for each in set(wants) | set(record.files) if each == item_id or each.startswith(item_id + '/')]
+    lead = "A local list adopts no files: CIDE's skills, hooks and agents are every list's."
+    if not managed:
+        return f"{lead} keep-local {item_id} keeps it as this machine's own."
+    discard = f'--discard {item_id}' if item_id in managed else '--discard <id> (each file the plan lists)'
+    return f"{lead} install --apply {discard} takes CIDE's version{_drop_skill(ctx, item_id)}."
+
+
+def _drop_skill(ctx, item_id: str) -> str:
+    """`, or drop "<skill>" from "skills" in <list>` when the item is in a skill the local list names; else ''."""
+    parts = item_id.split('/')
+    return (f', or drop "{parts[1]}" from "skills" in {context_list_label(ctx)}'
+            if parts[0] == 'skills' and len(parts) >= 2 and parts[1] in ctx.machine.get('skills', []) else '')
+
+
+def adopt(ctx, record, item_id: str) -> list:
+    if not item_id.startswith('settings:'):
+        item_id = item_id.strip('/\\').replace('\\', '/')  # `skills\new` from a Windows habit
+    if item_id.startswith('settings:hooks.'):
+        raise Refusal('A hook entry is adopted by hand: edit settings/shared.json (or the machine list).')
+    if item_id.startswith('settings:'):
+        entry_id = item_id[len('settings:'):]
+        machine_entries = owned_settings.owned(ctx.machine.get('settings', {}))
+        live_entry = owned_settings.owned(desired_settings(ctx)).get(entry_id) or (
+            owned_settings.Entry(entry_id, tuple(record.settings[entry_id]['path']), None)
+            if entry_id in record.settings else None)
+        if live_entry is None:
+            raise Refusal(f'CIDE owns no settings entry {entry_id}.')
+        value = owned_settings.read(owned_settings.load(ctx.claude / 'settings.json'), live_entry)
+        if value is owned_settings.MISSING:
+            raise Refusal(f'{entry_id} is not in this machine\'s settings.')
+        if entry_id in machine_entries or ctx.machine_name == LOCAL:  # local: its own list, never shared.json (I1)
+            target, data, label = list_path(ctx), dict(ctx.machine), context_list_label(ctx)
+            holder = data.setdefault('settings', {})
+        else:
+            target, label = ctx.cide / 'settings' / 'shared.json', 'settings/shared.json'
+            data = read_json(target, 'The shared settings')
+            holder = data
+        owned_settings.write(holder, live_entry, unexpand(value, ctx.values))
+        _save_json(target, data)
+        record.settings[entry_id] = {'path': list(live_entry.path), 'hook': False, 'value': value}
+        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+        return [f'Adopted {entry_id} into {label}.']
+
+    planning.inside(ctx, item_id, 'adopt')
+    live_path = ctx.claude / item_id
+    if not live_path.exists():
+        raise Refusal(f'Nothing here at {item_id}.')
+    if item_id == CLAUDE_MD:
+        if ctx.machine_name == LOCAL:  # rules/ is shared by every list; a local list only picks among them
+            raise Refusal(f"A local list's rules are yours: drop or add them in {context_list_label(ctx)}. To take "
+                          "CIDE's CLAUDE.md: install --apply --discard CLAUDE.md (this one goes to the backup folder "
+                          "first); carry any text you keep into a project's CLAUDE.md.")
+        out = _adopt_claude_md(ctx, live_path.read_bytes())
+        # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
+        # LF form would read `edited` forever (plan review I2).
+        record.files[CLAUDE_MD] = planning.sha(live_path.read_bytes())
+        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+        return out or ['CLAUDE.md already matches CIDE.']
+    wants = desired(ctx)
+    if ctx.machine_name == LOCAL:
+        raise Refusal(_local_file_refusal(ctx, record, item_id, wants))
+    adopted = []
+    files = [live_path] if live_path.is_file() else \
+        [path for path in sorted(live_path.rglob('*')) if path.is_file() and not ignored(path.relative_to(live_path))]
+    parts = item_id.split('/')
+    for path in files:
+        rel = posix(path.relative_to(ctx.claude))
+        if rel in wants and wants[rel].source != 'rules':
+            source = ctx.cide / wants[rel].source
+        elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]) and \
+                _skill_folder(wants, parts[1]) is not None:
+            # A new file in a skill CIDE already ships: into that skill's own folder, a pack's included.
+            source = ctx.cide / _skill_folder(wants, parts[1]) / Path(rel).relative_to(f'skills/{parts[1]}')
+        elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]):
+            source = ctx.cide / 'skills' / parts[1] / 'skill' / Path(rel).relative_to(f'skills/{parts[1]}')
+            if parts[1] not in ctx.machine.get('skills', []):
+                _save_json(list_path(ctx), {**ctx.machine, 'skills': ctx.machine.get('skills', []) + [parts[1]]})
+                ctx.machine.setdefault('skills', []).append(parts[1])
+        elif parts[0] in ('hooks', 'agents') and len(parts) == 2:
+            source = ctx.cide / parts[0] / parts[1]
+        else:
+            raise Refusal(f'CIDE has no place for {rel}.')
+        data = path.read_bytes()
+        write_bytes(source, data)
+        record.files[rel] = planning.sha(data)
+        adopted.append(rel)
+    write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+    return [f'Adopted into CIDE: {", ".join(adopted)}.'] if adopted else ['Nothing to adopt.']
+
+
+def keep_local(ctx, record, path: str) -> list:
+    path = path.strip('/').replace('\\', '/')
+    managed = sorted(each for each in set(desired(ctx)) | set(record.files)
+                     if each == path or each.startswith(path + '/'))
+    if managed:  # keep-local only quietens what CIDE does not install; a managed file's edit stays a choice
+        route = (f"install --apply --discard <id> takes CIDE's{_drop_skill(ctx, path)}." if ctx.machine_name == LOCAL
+                 else "adopt <id> keeps this machine's version; install --apply --discard <id> takes CIDE's.")
+        raise Refusal(f'{path} is installed by CIDE ({managed[0]}' + (f' and {len(managed) - 1} more' if
+                      len(managed) > 1 else '') + f'): {route}')
+    if path not in record.keep_local:
+        record.keep_local.append(path)
+        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+    return [f'Kept as this machine\'s own: {path}.']

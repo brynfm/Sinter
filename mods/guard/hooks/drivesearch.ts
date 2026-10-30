@@ -1,0 +1,135 @@
+// G5: a recursive search over a whole drive or home folder (CIDE #23, 2026-10-30). Three Git Bash `find /` runs hunting
+// CIDE files outlived their agents for 3-4 h and held ~30M handles; every test on the machine ran 6x slower. A tool
+// call past its timeout moves to the background and keeps running, so nothing ever ends such a search. Acts in every
+// project: the cost is the machine's. Pure. What it cannot read (a variable, a script's own walk) it lets through.
+
+import { cmdName, resolvePath, type Command } from './shell.ts'
+
+const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
+const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$/i
+
+// Whether `path` names a drive, the filesystem's root, a home folder or the folder holding the homes.
+export const drivePath = (path: string, dir: string | null, home?: string): boolean => {
+  if (path === '') return false
+  const text = path.replace(/\\/g, '/').replace(/(\/\*+)+$/, '/')
+  if (VARIABLE.test(text.replace(/\/+$/, ''))) return true
+  if (/^\/+$/.test(text) || /^\/mnt\/[a-zA-Z]\/*$/.test(text)) return true
+  const posix = dir?.startsWith('/') ?? false
+  const full = resolvePath(dir, text, home, posix)
+  if (full === null) return false
+  const same = (value: string) => {
+    const clean = value.replace(/\\/g, '/').replace(/\/+$/, '')
+    return posix ? clean : clean.toLowerCase()
+  }
+  const target = same(full)
+  if (target === '' || /^[a-z]:$/.test(target)) return true
+  if (!home) return false
+  const homeFolder = same(home)
+  return target === homeFolder || target === homeFolder.replace(/\/[^/]*$/, '')
+}
+
+const flags = (args: string[]) => args.filter(a => a.startsWith('-'))
+const words = (args: string[]) => args.filter(a => !a.startsWith('-'))
+const orHere = (roots: string[]) => (roots.length > 0 ? roots : ['.'])
+const bounded = (args: string[], flag: RegExp) => {
+  const at = args.findIndex(a => flag.test(a))
+  return at >= 0 && Number(args[at + 1]) <= MAX_DEPTH
+}
+
+const findRoots = (args: string[]): string[] | null => {
+  if (bounded(args, /^-maxdepth$/)) return null
+  let i = 0
+  while (i < args.length && /^-([HLP]|O\d*|D)$/.test(args[i])) i += args[i] === '-D' ? 2 : 1
+  const roots: string[] = []
+  for (; i < args.length && !/^[-(!]/.test(args[i]); i++) roots.push(args[i])
+  return orHere(roots)
+}
+
+const POWERSHELL_PATH = /^-(path|pspath|literalpath|lp)$/i
+const POWERSHELL_VALUE = /^-(filter|include|exclude|attributes|depth|de|dep|dept|fi|in|ex|at)$/i
+
+const listRoots = (name: string, args: string[], shell: Command['shell']): string[] | null => {
+  if (name === 'dir' && args.some(a => /^\/\/?s$/i.test(a))) return orHere(args.filter(a => !/^\/\/?[a-z](:.*)?$/i.test(a)))
+  if (shell === 'powershell') {
+    if (!args.some(a => /^-r(e(c(u(r(s(e)?)?)?)?)?)?$/i.test(a)) || bounded(args, /^-de(p(t(h)?)?)?$/i)) return null
+    const roots: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      if (POWERSHELL_PATH.test(args[i])) roots.push(args[++i] ?? '')
+      else if (POWERSHELL_VALUE.test(args[i])) i++
+      else if (!args[i].startsWith('-')) roots.push(args[i])
+    }
+    return orHere(roots)
+  }
+  return args.some(a => /^-[a-zA-Z]*R/.test(a) || a === '--recursive') ? orHere(words(args)) : null
+}
+
+// Words past the pattern: the first word is the pattern unless a flag gave it (or, for ripgrep, there is none).
+const pastPattern = (args: string[], named: RegExp) => {
+  const all = words(args)
+  return orHere(flags(args).some(a => named.test(a)) ? all : all.slice(1))
+}
+
+// The folders a command searches through recursively, as typed; null when it is no recursive search.
+const searchRoots = (cmd: Command): string[] | null => {
+  const name = cmdName(cmd.argv[0])
+  const args = cmd.argv.slice(1)
+  switch (name) {
+    case 'find': // PowerShell's `find` is Windows' text search of named files, where `/c` means count
+      return cmd.shell === 'powershell' ? null : findRoots(args)
+    case 'ls':
+    case 'dir':
+    case 'gci':
+    case 'get-childitem':
+      return listRoots(name, args, cmd.shell)
+    case 'grep':
+    case 'egrep':
+    case 'fgrep':
+    case 'zgrep':
+      return args.some(a => /^-[a-zA-Z]*[rR]/.test(a) || /^--(dereference-)?recursive$/.test(a))
+        ? pastPattern(args, /^(-[a-zA-Z]*[ef]|--regexp(=.*)?|--file(=.*)?)$/)
+        : null
+    case 'rg':
+    case 'ag':
+    case 'ack':
+    case 'fd':
+    case 'fdfind':
+      return pastPattern(args, /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$/)
+    case 'du':
+      return orHere(words(args))
+    case 'tree':
+      return orHere(words(args).filter(a => !/^\/[fa]$/i.test(a)))
+    case 'where': {
+      const at = args.findIndex(a => /^\/\/?r$/i.test(a))
+      return at >= 0 && args[at + 1] ? [args[at + 1]] : null
+    }
+    default:
+      return null
+  }
+}
+
+const refusal = (shown: string) =>
+  `Refused by the guard mod (guard G5): \`${shown}\` searches a whole drive or home folder. It can run for hours, ` +
+  'slows every session on this machine, and keeps running after the agent that started it is gone (CIDE #23). ' +
+  'Search the folder the file is in, with Glob or Grep. Where things are: a skill: its base directory, printed ' +
+  'when it loads (installed ones: `~/.claude/skills/<name>`). A plugin: ' +
+  '`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>`. A plan\'s SDD workspace: ' +
+  '`<repo>/.superpowers/sdd/<plan>`. Mod API types (`claude-code.d.ts`, which also declares `claude-code/testing`): ' +
+  '`$TEMP/claude/bundled-skills/<version>/<hash>/plugin-authoring/types`, or load the plugin-authoring skill.'
+
+export const driveSearch = (cmd: Command, home?: string): string | null => {
+  const root = searchRoots(cmd)?.find(path => drivePath(path, cmd.dir, home))
+  return root === undefined ? null : refusal(`${cmdName(cmd.argv[0])} ${root}`)
+}
+
+// Glob and Grep run a real walk too. `pattern` is Glob's: absolute, it names where the walk starts.
+export const driveTool = (
+  tool: string,
+  path: string | undefined,
+  pattern: string | undefined,
+  dir: string | null,
+  home?: string,
+): string | null => {
+  const start = pattern?.replace(/\\/g, '/').match(/^(?:[a-zA-Z]:)?\/[^*?[{]*/)?.[0].replace(/[^/]*$/, '')
+  const root = path ?? start ?? '.'
+  return drivePath(root, dir, home) ? refusal(`${tool} ${root}`) : null
+}

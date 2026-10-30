@@ -1,0 +1,78 @@
+import json
+import subprocess
+
+import pytest
+
+from helpers import ROOT
+from cidelib import config, pack
+
+
+def test_home_rules_assemble_in_list_order_a_blank_line_apart():
+    # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: CIDE is the source.
+    context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home')
+    parts = [(ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
+    assert config.assemble_rules(context) == b''.join(parts)
+    assert all(part.endswith(b'\n\n') for part in parts[:-1])  # else a heading runs into the rule before it
+
+
+def test_every_machine_installs_every_rule():
+    """Except `sandbox` (CIDE #21): only a machine whose Bash is sandboxed takes it, by its list or the install."""
+    rules = {path.stem for path in (ROOT / 'rules').glob('*.md')} - {'sandbox'}
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        assert set(json.loads(path.read_text(encoding='utf-8'))['rules']) - {'sandbox'} == rules, path.stem
+
+
+def test_every_machine_installs_the_framework_skills():
+    # j227: the knowledge core and new-project start every project the same way, on every machine; j405: so does
+    # the backup role; j446: and stacks, what new-project picks from and every machine contributes to.
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        skills = json.loads(path.read_text(encoding='utf-8'))['skills']
+        assert {'knowledge', 'new-project', 'backup', 'stacks'} <= set(skills), path.stem
+
+
+def test_every_machine_list_loads_and_names_only_what_cide_has():
+    paths = sorted((ROOT / 'machines').glob('*.json'))
+    assert paths  # an empty loop would pass with no machine lists at all
+    for path in paths:
+        context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X', 'HOME': '/home/x'}, path.stem)
+        wants = config.desired(context)
+        assert 'skills/sessions/SKILL.md' in wants and 'hooks/compact-handoff.py' in wants
+        assert list(wants)[-1] == 'CLAUDE.md'
+
+
+def test_shared_settings_hold_no_machine_path_and_no_effort():
+    text = (ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8')
+    assert 'C:/Users' not in text and 'C:\\\\' not in text and 'effortLevel' not in text
+    shared = json.loads(text)
+    assert 'cleanupPeriodDays' not in shared and 'skillOverrides' not in shared and 'pluginConfigs' not in shared
+    assert not any(key.endswith('@cide-mods') for key in shared['enabledPlugins'])
+
+
+def test_every_cide_hook_entry_has_a_timeout():
+    # Spec: each hook entry CIDE owns carries a timeout, so a hung script never holds a session.
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    hooks = [hook for groups in shared['hooks'].values() for group in groups for hook in group['hooks']]
+    assert hooks and all(isinstance(hook.get('timeout'), int) and hook['timeout'] > 0 for hook in hooks)
+
+
+def test_each_third_party_pack_says_where_it_came_from():
+    for pack in (ROOT / 'third-party').iterdir():
+        assert (pack / 'SOURCE.md').is_file()
+
+
+def test_no_tracked_file_holds_a_private_name():
+    """The owner's name and projects (the user, 2026-10-30: a clone holds no private name, person or work detail). Their
+    list, private-names.local.txt, is on the owner's machine only: elsewhere there is nothing to check."""
+    if not (ROOT / pack.PRIVATE_NAMES).is_file():
+        pytest.skip('no private names list on this machine')
+    assert pack.private_hits(ROOT) == []
+
+
+def test_no_commit_holds_a_private_name():
+    """A clone holds every message and author too; the commit-msg hook is one machine's and can be skipped."""
+    names = pack._names(ROOT)
+    if not names:
+        pytest.skip('no private names list on this machine')
+    log = subprocess.run(['git', '-C', str(ROOT), 'log', '--format=%an%n%ae%n%cn%n%ce%n%B'], capture_output=True,
+                         text=True, encoding='utf-8', check=True).stdout
+    assert pack.private_pattern(names).findall(log) == []

@@ -1,0 +1,363 @@
+"""Constants and helpers the test files share. Each block arrived with the task that first needed it.
+
+The fake Claude config folder is tmp_path itself (session records and transcripts, shaped like Claude Code
+2.1.291's, measured 2026-10-06); projects live under tmp_path/work.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
+
+import sessions  # noqa: E402
+import sessions_store as store  # noqa: E402
+from sessions import State  # noqa: E402
+
+
+def patch_all(monkeypatch, name, value, raising=True):
+    """Set `name` in every sessions part that holds it: a name one part imports from another is the importer's own
+    binding (j207 split), so patching where it is defined alone misses its callers. raising=False: every part
+    (a builtin, such as open)."""
+    parts = [part for part in (sessions, *sessions._PARTS) if name in vars(part)]
+    if not parts and raising:
+        raise AttributeError(f'no sessions part holds {name}')
+    for part in parts or (sessions, *sessions._PARTS):
+        monkeypatch.setattr(part, name, value, raising=raising)
+
+HOST = socket.gethostname()
+SID_A = 'fe81d7a0-f69f-4560-9c4a-c374ba821894'
+SID_B = '73239255-5541-4fe5-a139-c1bcc509206e'
+SID_C = '2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc'
+SID_D = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+START = 134357832219800188
+NOW = datetime(2026, 10, 6, 20, 0, tzinfo=timezone.utc)
+WINDOWS = pytest.mark.skipif(sys.platform != 'win32', reason='Windows process checks')
+LINUX = pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux process checks')
+NOT_ROOT = pytest.mark.skipif(getattr(os, 'geteuid', lambda: 1)() == 0, reason='root ignores permissions')
+FOLDER_MODES = pytest.mark.skipif(sys.platform == 'win32' or getattr(os, 'geteuid', lambda: 1)() == 0,
+                                  reason='a folder made read-only by its mode: POSIX, not as root')
+
+
+def _can_symlink():
+    folder = tempfile.mkdtemp()
+    try:
+        os.symlink('missing', os.path.join(folder, 'link'))
+        return True
+    except (OSError, NotImplementedError):
+        return False
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+SYMLINKS = pytest.mark.skipif(not _can_symlink(), reason='symbolic links not allowed here (Windows: Developer Mode)')
+
+
+def project(root, name='Acme', set_up=True):
+    """A project folder, <root>/work/<name>, set up for /sessions unless told otherwise."""
+    folder = root / 'work' / name
+    folder.mkdir(parents=True, exist_ok=True)
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    if set_up and not agreement.exists():
+        agreement.parent.mkdir(parents=True, exist_ok=True)
+        agreement.write_text('<!-- /sessions agreement for: Robin -->\n# Working with the other sessions\n',
+                             encoding='utf-8')
+    return folder
+
+
+# -- session records ------------------------------------------------------------------------------
+
+STAMP = sessions.machine_stamp(sys.platform, HOST)
+
+
+def write_record(root, number, sid, **fields):
+    """A session record as Claude Code writes it, as <root>/sessions/<number>.json, for process <number>.
+
+    A field passed as None is left out; `pid=` overrides the process id written inside the file.
+    """
+    data = {'pid': number, 'sessionId': sid, 'cwd': str(project(root)), 'startedAt': 1791309622527,
+            'procStart': str(START + number), 'version': '2.1.291', 'kind': 'interactive',
+            'entrypoint': 'claude-vscode', 'pidDomain': STAMP, 'name': f'acme-{number % 256:02x}',
+            'nameSource': 'derived', 'status': 'idle', 'statusUpdatedAt': 1791403162979}
+    data.update(fields)
+    path = root / 'sessions' / f'{number}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({k: v for k, v in data.items() if v is not None}), encoding='utf-8')
+    return path
+
+
+# -- transcripts ----------------------------------------------------------------------------------
+
+def jsonl(*entries):
+    """Transcript lines exactly as Claude Code writes them: compact JSON, LF endings, UTF-8."""
+    return ''.join(json.dumps(e, separators=(',', ':'), ensure_ascii=False) + '\n' for e in entries).encode('utf-8')
+
+
+def title(sid, text):
+    return {'type': 'custom-title', 'customTitle': text, 'sessionId': sid}
+
+
+def message(text, sid=SID_A):
+    return {'type': 'assistant', 'sessionId': sid,
+            'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}
+
+
+def model_request(at, context=120_000, sid=SID_A, **row):
+    """The assistant row of one model request, as Claude Code writes it: when it ended, and the prompt it carried
+    (input + cache read + cache write tokens, `context` in all)."""
+    fresh, written = min(3, context), min(500, max(0, context - 3))
+    usage = {'input_tokens': fresh, 'cache_creation_input_tokens': written,
+             'cache_read_input_tokens': context - fresh - written, 'output_tokens': 120}
+    return {'type': 'assistant', 'sessionId': sid, 'timestamp': at.strftime('%Y-%m-%dT%H:%M:%S.000Z'),
+            'message': {'role': 'assistant', 'model': 'claude-opus-5-5', 'usage': usage,
+                        'content': [{'type': 'text', 'text': 'ok'}]}, **row}
+
+
+def write_transcript(root, sid, body, folder='C--Dev-Acme'):
+    path = root / 'projects' / folder / f'{sid}.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+    return path
+
+
+# -- session files ----------------------------------------------------------------------------------
+
+class Stored:
+    """A session's record in the project's database, standing where its file stood: `exists()` asks the database."""
+
+    def __init__(self, folder, sid):
+        self.folder, self.sid = folder, sid
+        self.name, self.stem = f'{sid}.json', sid
+
+    def exists(self):
+        return self.sid in sessions.load_session_files(self.folder)
+
+    def __fspath__(self):
+        return str(self.folder / '.claude' / 'session-roles' / self.name)
+
+
+def _record(root, sid, note, folder, fields):
+    folder = folder or project(root)
+    data = {'sessionId': sid, 'note': note, 'name': None, 'pid': None, 'procStart': None, 'cwd': str(folder),
+            'updatedAt': '2026-09-01T00:00:00Z', 'backlog': [], 'waiting': None}
+    data.update(fields)
+    return folder, data
+
+
+def put_file(root, sid, note, folder=None, **fields):
+    """A session's record in its project's database, as the script writes it: last written over 14 days before NOW,
+    so its session counts as recent only through its transcript, unless a test says otherwise. Read through the
+    script's own parser first, as an import would."""
+    folder, data = _record(root, sid, note, folder, fields)
+    parsed = sessions._session_file(data, folder / '.claude' / 'session-roles' / f'{sid}.json')
+    assert parsed is not None, f'put_file: not a session record: {data}'
+    sessions.write_session_file(folder, {**sessions._payload(parsed, sid), 'formerIds': list(parsed.former_ids)})
+    lines = list(parsed.status.next) if parsed.status is not None else []
+    if lines:  # stage 4: next lines live as jobs; a record written with some lists them, as an import does
+        with sessions._writing(folder) as conn:
+            store.import_next(conn, store.key_of(conn, sid), lines, parsed.status.at, parsed.status.at)
+    return Stored(folder, sid)
+
+
+def put_json_file(root, sid, note, folder=None, **fields):
+    """A session's JSON file as scripts before the database wrote it (stage 1a): read until the first write imports
+    it."""
+    folder, data = _record(root, sid, note, folder, fields)
+    path = folder / '.claude' / 'session-roles' / f'{sid}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding='utf-8')
+    return path
+
+
+def read_file(root, sid=SID_A, folder=None):
+    """A session's record as its payload, from the project's database; FileNotFoundError when it has none."""
+    folder = folder or project(root)
+    path = folder / '.claude' / 'session-roles' / store.DB_NAME
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    conn = store.connect(path, read_only=True)
+    try:
+        found = {data['sessionId']: data for data in store.read_sessions(conn)}
+    finally:
+        conn.close()
+    if sid not in found:
+        raise FileNotFoundError(f'{sid} in {path}')
+    return found[sid]
+
+
+def no_record(root, sid=SID_A, folder=None):
+    """The session has no record in the project (a command that must write nothing wrote none)."""
+    return sid not in sessions.load_session_files(folder or project(root))
+
+
+def request(from_id, from_name, job='Fit the gun', text='The whole message.', received='2026-10-06T19:00:00Z'):
+    return {'from': from_name, 'fromId': from_id, 'job': job, 'text': text, 'received': received}
+
+
+def wait_on(on_id, on_name, job='Fit the gun', then='Test it', since='2026-10-06T19:00:00Z'):
+    return {'on': on_name, 'onId': on_id, 'job': job, 'then': then, 'since': since}
+
+
+# -- the listing ----------------------------------------------------------------------------------
+
+def directory(root, pid=None, states=None, everything=False):
+    env = {'CLAUDE_PID': str(pid)} if pid else {}
+    states = states or {}
+    return sessions.build_directory(root, env, NOW, state_of=lambda p, start: states.get(p, State.RUNNING),
+                                    everything=everything)
+
+
+def listing(root, pid=None, states=None, everything=False):
+    return sessions.format_directory(directory(root, pid, states, everything))
+
+
+def crew(root, statuses=('idle', 'idle', 'idle')):
+    """Three running sessions in one project: guns (process 100), ships (101) and terrain (102)."""
+    for (pid, sid, name), status in zip(((100, SID_A, 'guns'), (101, SID_B, 'ships'), (102, SID_C, 'terrain')),
+                                        statuses):
+        write_record(root, pid, sid, status=status)
+        write_transcript(root, sid, jsonl(title(sid, name)))
+
+
+# -- registering ----------------------------------------------------------------------------------
+
+def register_env(root, sid=SID_A, pid=None):
+    env = {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_CODE_SESSION_ID': sid}
+    if pid is not None:
+        env['CLAUDE_PID'] = str(pid)
+    return env
+
+
+def live_record(root, sid=SID_A, **fields):
+    """A record for this test process, so the real liveness check finds it running."""
+    created = sessions.process_creation_time(os.getpid())
+    return write_record(root, os.getpid(), sid, procStart=str(created) if created else None, **fields)
+
+
+# -- setting a project up -------------------------------------------------------------------------
+
+def git(folder, *args):
+    return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True)
+
+
+def fresh_repo(root, monkeypatch, name='Analysis'):
+    """A new git repository with nothing set up, made the current directory."""
+    folder = project(root, name, set_up=False)
+    git(folder, 'init', '-q')
+    monkeypatch.chdir(folder)
+    return folder
+
+
+def setup(root, user=None, part=None, refresh=False, dry_run=False, env=None, coordinator=None):
+    return sessions.run_setup(root, env or {'CLAUDE_CONFIG_DIR': str(root)}, user, str(part) if part else None,
+                              refresh, dry_run, coordinator)
+
+
+def use_home(monkeypatch, home):
+    """Make `home` the user's home folder, as Path.home() reads it on Windows and on Linux."""
+    for name in ('HOME', 'USERPROFILE'):
+        monkeypatch.setenv(name, str(home))
+
+
+def refuse_replace(monkeypatch):
+    """Every file write fails, as when another process holds the file for good."""
+    def refuse(source, target):
+        raise PermissionError(5, 'Access is denied')
+
+    monkeypatch.setattr(sessions.os, 'replace', refuse)
+    monkeypatch.setattr(sessions.time, 'sleep', lambda seconds: None)
+
+
+def coordinated(root, folder=None):
+    """The project's agreement with the coordinator section, as setup --coordinator writes it."""
+    agreement = (folder or project(root)) / '.claude' / 'rules' / 'sessions.md'
+    agreement.parent.mkdir(parents=True, exist_ok=True)
+    agreement.write_text(sessions.render_agreement(sessions._template(), 'Robin', 'sessions.py', '',
+                                                   sessions.render_coordinator_part('Robin', 'sessions.py')),
+                         encoding='utf-8')
+
+
+def with_spaces(root, *spaces, folder=None):
+    """The project's agreement as it stands, with this `## Spaces` part (none: the section goes)."""
+    path = (folder or project(root)) / '.claude' / 'rules' / 'sessions.md'
+    path.write_text(sessions._assemble(path.read_text(encoding='utf-8'), sessions.render_spaces(spaces)),
+                    encoding='utf-8')
+    return path
+
+
+def coordinator_file(root, holder, pid, proc_start, folder=None, **fields):
+    """The project's coordinator record, as register --coordinator writes it."""
+    folder = folder or project(root)
+    data = {'holder': holder, 'holderPid': pid,
+            'holderProcStart': str(proc_start) if proc_start is not None else None, 'since': '2026-10-08T21:00:00Z'}
+    data.update(fields)
+    sessions.write_coordinator(folder, data, '2026-10-08T21:00:00Z')
+    return folder / '.claude' / 'session-roles' / store.DB_NAME
+
+
+def read_coordinator(root, folder=None):
+    coordinator = sessions.load_coordinator(folder or project(root))
+    return coordinator.data if coordinator is not None else None
+
+
+def drop_coordinator(root, folder=None):
+    """No session holds the coordinator role any more (the record gone, as deleting _coordinator.json did)."""
+    with sessions._writing(folder or project(root)) as conn:
+        store.delete_coordinator(conn, '2026-10-08T21:00:00Z')
+
+
+def refuse_database(monkeypatch):
+    """Every database write fails busy, as when another process holds the write lock past its wait."""
+    def refuse(conn):
+        raise store.StoreBusy(conn.path, 'database is locked')
+
+    monkeypatch.setattr(store, 'begin_write', refuse)
+
+
+# -- the backlog and waits ------------------------------------------------------------------------
+
+def me(root, sid=SID_A, pid=100):
+    return {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_CODE_SESSION_ID': sid, 'CLAUDE_PID': str(pid)}
+
+
+def alive(pid, start):
+    return State.RUNNING
+
+
+def message_file(root, text):
+    path = root / 'scratch' / 'message.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
+    return path
+
+
+def add(root, sender, job='Fit the gun', text='The whole message.', env=None):
+    return sessions.run_backlog(root, env or me(root), NOW, 'add', sender=sender, job=job,
+                                text_file=str(message_file(root, text)), state_of=alive)
+
+
+# -- the command line -----------------------------------------------------------------------------
+
+def cli(root, *argv, **env):
+    return sessions.main(list(argv), {'CLAUDE_CONFIG_DIR': str(root), **env}, NOW)
+
+
+def event_file(root, data, name='1791316810000-a1b2.json'):
+    """An event file as the coordinator mod writes it, in the project's events folder."""
+    folder = project(root) / '.claude' / 'session-roles' / 'events'
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(json.dumps(data), encoding='utf-8')
+    return path
+
+
+def jobs_of(root):
+    """Every job row of the project, by id."""
+    with sessions._reading(project(root)) as conn:
+        return [dict(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')] if conn is not None else []

@@ -1,0 +1,525 @@
+"""register, the agreement and its parts, spaces as written, settings, tidy, migrate, backup, setup.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import (
+    AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
+    NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, _real, RecordsUnavailable, Refusal,
+    SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
+from sessions_files import (
+    _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
+from sessions_agreement import (
+    _agreement_user, _coordinator_part, _in_order, _project_part, project_spaces, render_agreement,
+    render_coordinator_part, _script_path, space_of, _spaces_part, _template)
+from sessions_coordination import agreement_lock, load_coordinator, write_coordinator
+from sessions_directory import (
+    build_directory, _columns, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
+    _folder, _identity, _mine, _running_cells, _session_caller)
+from sessions_state_dir import (
+    describe_state_dir, make_state_dir, plan_state_dir, refuse_windows, state_dir_excludes, StateDirPlan)
+
+
+def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: str, coordinator: bool = False,
+                 state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`register`: set this session's note, then print its row as the listing now shows it."""
+    if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
+        print('register must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
+        return 2
+    text = _one_line(note_text)
+    if not 1 <= len(text) <= NOTE_MAX:
+        print(f'The note must be 1-{NOTE_MAX} characters; this one is {len(text)}. Keep it to a line or two.')
+        return 2
+    try:
+        caller = _session_caller(root, env, need_records=False)
+    except Refusal as refusal:
+        print(refusal)
+        return 2
+    address = _derived_address_in(text, {_folder(record.cwd) for record in caller.records} | {caller.folder.name})
+    if address:
+        print('A note names other sessions by name, as the listing does (guns, ships), never by address: '
+              f'addresses change at every restart. This note mentions {address}.')
+        return 2
+    if coordinator:
+        refusal = _coordinator_refusal(root, caller, state_of)
+        if refusal:
+            print(refusal)
+            return 2
+    mine, previous = _mine(caller, load_session_files(caller.root))
+    payload = {**_payload(mine, caller.session_id), 'note': text, **_identity(root, env, caller, now)}
+    try:
+        write_session_file(caller.root, payload, previous)
+    except OSError as error:
+        print(f'Could not write the note ({error}). Nothing changed; try again in a moment.')
+        return 1
+    if coordinator:
+        current = load_coordinator(caller.root)
+        data = dict(current.data) if current is not None else {}
+        data.update(holder=caller.session_id, holderPid=caller.own.pid,
+                    holderProcStart=str(caller.own.proc_start), since=_stamp(now))
+        write_coordinator(caller.root, data, _stamp(now))
+    try:
+        directory = build_directory(root, env, now, caller=caller)
+    except RecordsUnavailable:
+        directory = None
+    mine_rows = [row for row in directory.running if row.session_id == caller.session_id] if directory else []
+    if mine_rows:
+        print('Registered. Your row now reads:')
+        print('\n'.join(_columns([_running_cells(row, False, Counter(), Counter()) for row in mine_rows])))
+    else:
+        print(f'Registered: {text}')
+    if coordinator:
+        print(f"You are this project's coordinator: read {_coordinator_instructions()} now.")
+    spaces = project_spaces(caller.root)
+    if spaces.spaces and not coordinator and not any(row.coordinator for row in mine_rows):
+        name = (mine_rows[0].name if mine_rows else None) or _identity(root, env, caller, now)['name']
+        where = space_of(spaces, name)
+        print(f'Space: {where}.' if where else
+              f'No space lists {name}: with the user\'s OK, sessions.py space move "{name}" <space>.' if name else
+              'No space: this session has no name yet; ask the user to /rename it.')
+    return 0
+
+
+def _git(folder: Path, *args: str) -> str | None:
+    """A git command's output in `folder`, or None when git is missing or the folder is not in a repository."""
+    try:
+        done = subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True,
+                              encoding='utf-8', errors='replace', timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _repository_problem(folder: Path) -> str | None:
+    """Why git could not say whether `folder` is in a repository, or None when it plainly is not one.
+
+    A missing git, or a repository git refuses (another user's, without safe.directory), must not read as
+    "not a repository": the agreement and the sessions' files would then sit in it unexcluded.
+    """
+    try:
+        done = subprocess.run(['git', '-C', str(folder), 'rev-parse', '--show-toplevel'], capture_output=True,
+                              text=True, encoding='utf-8', errors='replace', timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f'git could not run: {error}'
+    first = (done.stderr.strip().splitlines() or [f'git exited {done.returncode}'])[0]
+    return None if done.returncode == 0 or 'not a git repository' in first.lower() else first
+
+
+def _not_a_project(top: Path, config: Path) -> str | None:
+    """Why `top` must not be set up as a project, or None when it may be. The home folder's .claude/ is Claude
+    Code's own configuration folder, not a project's, and a folder holding the home folder would take in every
+    loose folder under it."""
+    here = _real(top)
+    home = _home()
+    if home is not None and here == _real(home):
+        return 'it is your home folder, not a project'
+    if _real(top / '.claude') == _real(config):
+        return "its .claude folder is Claude Code's own configuration folder"
+    if home is not None and _real(home).startswith(here.rstrip(os.sep) + os.sep):
+        return 'it holds your home folder, so every folder under it would be one project'
+    return None
+
+
+def exclude_from_git(top: Path, extra: Sequence[str] = ()) -> list[str] | None:
+    """Add the project's files (and `extra`: setup --state-dir's link and folder) to its repository's own exclude
+    file, which is never committed. Returns the entries added ([] when they were there already), or None outside a
+    repository.
+
+    `--git-path` answers relative to the folder git ran in, so it is resolved against `top`. Linked worktrees
+    share the main repository's exclude file, which suits the anchored entries.
+    """
+    answer = _git(top, 'rev-parse', '--git-path', 'info/exclude')
+    if answer is None:
+        return None
+    exclude = Path(answer) if Path(answer).is_absolute() else top / answer
+    existing = exclude.read_text(encoding='utf-8') if exclude.is_file() else ''
+    missing = [line for line in (*EXCLUDES, *extra) if line not in existing.splitlines()]
+    if missing:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with open(exclude, 'a', encoding='utf-8', newline='\n') as handle:
+            if existing and not existing.endswith('\n'):
+                handle.write('\n')
+            handle.write('\n'.join(missing) + '\n')
+    return missing
+
+
+def read_settings(root: Path) -> tuple[Path, dict | None, str | None]:
+    """The user's Claude Code settings: (path, settings, None), {} for no file; (path, None, problem) when unreadable."""
+    path = root / 'settings.json'
+    if not path.exists():
+        return path, {}, None
+    try:
+        settings = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        return path, None, str(error)
+    return (path, settings, None) if isinstance(settings, dict) else (path, None, 'not a JSON object')
+
+
+def write_settings(path: Path, settings: Mapping[str, object]) -> None:
+    """The user's settings rewritten whole, atomically. A settings file kept elsewhere behind a link (dotfiles) is
+    written where the link points: replacing the link would quietly detach it."""
+    target = path.resolve() if path.is_symlink() else path
+    write_atomic(target, json.dumps(settings, indent=2, ensure_ascii=False) + '\n')
+
+
+def kept_days(settings: Mapping[str, object]) -> int:
+    """Days Claude Code keeps an unused conversation: cleanupPeriodDays, its default when absent or invalid."""
+    value = settings.get('cleanupPeriodDays')
+    valid = isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return value if valid else CLAUDE_DEFAULT_CLEANUP_DAYS  # type: ignore[return-value]
+
+
+def keep_conversations(root: Path, dry_run: bool) -> str | None:
+    """Raise cleanupPeriodDays to KEEP_CONVERSATION_DAYS in the user's settings, every other setting kept. The
+    line to print, or None when conversations are kept that long already. Never fails setup: a problem is a
+    warning naming the setting to change by hand."""
+    path, settings, problem = read_settings(root)
+    by_hand = (f'Claude Code deletes a conversation left unused {CLAUDE_DEFAULT_CLEANUP_DAYS} days: set '
+               f'cleanupPeriodDays there to {KEEP_CONVERSATION_DAYS} by hand.')
+    if settings is None:
+        return f'WARNING: could not read {path.as_posix()} ({problem}). {by_hand}'
+    days = kept_days(settings)
+    if days > CLAUDE_DEFAULT_CLEANUP_DAYS:  # chosen, shorter or longer than ours (tidy, the coordinator mod)
+        return None
+    what = (f"Claude Code's conversations {KEEP_CONVERSATION_DAYS} days, not {days}"
+            f"{' (its default)' if settings.get('cleanupPeriodDays') != days else ''} "
+            f'(cleanupPeriodDays in {path.as_posix()})')
+    if dry_run:
+        return f'It would also keep {what}.'
+    try:
+        write_settings(path, {**settings, 'cleanupPeriodDays': KEEP_CONVERSATION_DAYS})
+    except OSError as error:
+        return f'WARNING: could not write {path.as_posix()} ({error}). {by_hand}'
+    return f'kept {what}'
+
+
+def _linked(path: Path) -> bool:
+    """A symbolic link or a Windows junction: tidy never follows one out of Claude Code's folder."""
+    return path.is_symlink() or bool(getattr(path, 'is_junction', lambda: False)())
+
+
+def _listing(folder: Path) -> list[Path]:
+    """A folder's entries, sorted; none when it cannot be listed (permissions, deleted under us)."""
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _bytes(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def old_subagents(root: Path, days: int, now: datetime) -> list[tuple[Path, list[Path]]]:
+    """Each subagent last written more than `days` before `now`: (its session's subagents folder, its files). A
+    subagent is `agent-<id>.jsonl` and `agent-<id>.meta.json` anywhere under
+    <config>/projects/<project>/<session>/subagents/, judged by the newer of the two (the meta file is written at
+    its start). Nothing else is ever chosen; links are never followed."""
+    cutoff = now.timestamp() - days * 86400
+    projects = root / 'projects'
+    found: list[tuple[Path, list[Path]]] = []
+    if not projects.is_dir() or _linked(projects):
+        return found
+    for project in _listing(projects):
+        if _linked(project) or not project.is_dir():
+            continue
+        for session in _listing(project):
+            subagents = session / 'subagents'
+            if _linked(session) or _linked(subagents) or not subagents.is_dir():
+                continue
+            for folder, dirs, files in os.walk(subagents):
+                dirs[:] = sorted(d for d in dirs if not _linked(Path(folder) / d))
+                groups: dict[str, list[Path]] = {}
+                for name in sorted(files):
+                    match = SUBAGENT_FILE.fullmatch(name)
+                    if match and not _linked(Path(folder) / name):
+                        groups.setdefault(match.group(1), []).append(Path(folder) / name)
+                for paths in groups.values():
+                    try:
+                        newest = max(path.stat().st_mtime for path in paths)
+                    except OSError:  # deleted under us: not ours to judge
+                        continue
+                    if newest < cutoff:
+                        found.append((subagents, paths))
+    return found
+
+
+def _size(megabytes: float) -> str:
+    return f'{megabytes / 1000:.2f} GB' if megabytes >= 1000 else f'{megabytes:.1f} MB'
+
+
+def run_tidy(root: Path, now: datetime, subagent_days: int, conversation_days: int | None, dry_run: bool) -> int:
+    """`tidy`: delete subagent transcripts older than `subagent_days`; with `conversation_days`, set Claude Code's
+    conversation retention (cleanupPeriodDays) to exactly that. Exit 1 when something could not be done."""
+    if subagent_days < 1 or (conversation_days is not None and conversation_days < 1):
+        raise Refusal('tidy needs at least 1 day for --subagent-days and --conversation-days.')
+    failed = False
+    if conversation_days is not None:
+        path, settings, problem = read_settings(root)
+        if settings is None:
+            print(f"WARNING: could not read {path.as_posix()} ({problem}): Claude Code's conversation retention is "
+                  'not changed.')
+            failed = True
+        elif settings.get('cleanupPeriodDays') != conversation_days:
+            change = f'{conversation_days} days, not {kept_days(settings)} (cleanupPeriodDays in {path.as_posix()})'
+            if dry_run:
+                print(f"Would keep Claude Code's conversations {change}.")
+            else:
+                try:
+                    write_settings(path, {**settings, 'cleanupPeriodDays': conversation_days})
+                    print(f'Claude Code now keeps conversations {change}.')
+                except OSError as error:
+                    print(f"WARNING: could not write {path.as_posix()} ({error}): Claude Code's conversation "
+                          'retention is not changed.')
+                    failed = True
+    projects = root / 'projects'
+    if _linked(projects):  # moved to another drive behind a link: not followed, and said so
+        print(f'{projects.as_posix()} is a link: tidy does not follow it, so no subagent transcript was examined.')
+        return 1 if failed else 0
+    agents = old_subagents(root, subagent_days, now)
+    age = f'last written more than {subagent_days} days ago'
+    if not agents:
+        print(f'No subagent transcript was {age}.')
+        return 1 if failed else 0
+    if dry_run:
+        megabytes = sum(_bytes(path) for _, paths in agents for path in paths) / 1e6
+        print(f'Would delete {len(agents)} subagent transcript{"s" if len(agents) != 1 else ""} ({_size(megabytes)}) '
+              f'{age}.')
+        return 1 if failed else 0
+    deleted, freed, problems = 0, 0, []
+    emptied: set[tuple[Path, Path]] = set()
+    for subagents, paths in agents:
+        ok = True
+        for path in paths:
+            try:
+                size = _bytes(path)
+                path.unlink(missing_ok=True)
+                freed += size
+                emptied.add((subagents, path.parent))
+            except OSError as error:
+                problems.append(f'{path.as_posix()} ({error})')
+                ok = False
+        deleted += ok
+    for subagents, folder in sorted(emptied, key=lambda pair: -len(pair[1].parts)):
+        while folder == subagents or subagents in folder.parents:  # up to subagents/, never the session's folder
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+            if folder == subagents:
+                break
+            folder = folder.parent
+    print(f'Deleted {deleted} subagent transcript{"s" if deleted != 1 else ""} ({_size(freed / 1e6)}) {age}.')
+    if problems:
+        print(f'Could not delete {len(problems)} file{"s" if len(problems) != 1 else ""}, for example '
+              f'{problems[0]}; the next tidy tries again.')
+        return 1
+    return 1 if failed else 0
+
+
+def run_migrate(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool) -> int:
+    """`migrate`: move this project's JSON records into its database now (its first write does it anyway); with
+    --dry-run, say what it would write and write nothing."""
+    caller = find_caller(root, env, need_records=False)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    project = caller.root
+    with _reading(project) as conn:
+        if conn is not None:
+            print(f'{(project / DATABASE).as_posix()} is in use already: nothing to import.')
+            return 0
+    _, data, files, skipped = _json_records(project)
+    queued = sum(len(items) for _, items in _queue_items(data or {}).values())
+    entries = sum(len(file.backlog) for _, file in files)
+    parts = [_plural(len(files), 'session'), f'{entries} backlog entr{"y" if entries == 1 else "ies"}',
+             _plural(queued, 'queued item'), _plural(sum(file.status is not None for _, file in files), 'status line'),
+             _plural(sum(file.waiting is not None for _, file in files), 'wait'),
+             _plural(sum(len(file.starts) for _, file in files), 'start'),
+             _plural(sum(len(file.asks) for _, file in files), 'ask')]
+    said = ', '.join(parts) + (", the coordinator's record" if data is not None else '')
+    skip = f' Not a record (skipped): {", ".join(skipped)}.' if skipped else ''
+    if dry_run:
+        print(f'Would import: {said}.{skip}')
+        return 0
+    with _writing(project):
+        pass  # opening it for writing imports
+    print(f'Imported: {said}.{skip}')
+    return 0
+
+
+def run_backup(root: Path, env: Mapping[str, str], now: datetime) -> int:
+    """`backup`: copy this project's database to session-roles/backup/sessions-<date>.db (the mod's daily step);
+    the newest store.BACKUPS_KEPT kept."""
+    caller = find_caller(root, env, need_records=False)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    path = caller.root / DATABASE
+    if not path.is_file():
+        print('No sessions database yet: nothing to back up.')
+        return 0
+    conn = store.connect(path)
+    try:
+        if store.version(conn) == 0:  # a first write that never committed: nothing kept (final review M5)
+            print('No sessions database yet: nothing to back up.')
+            return 0
+        target = store.backup(conn, path.parent, now.astimezone().date().isoformat())
+    finally:
+        conn.close()
+    print(f'Backed up to {target.as_posix()}.')
+    return 0
+
+
+def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
+              refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None) -> int:
+    """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
+    installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
+    --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup."""
+    caller = find_caller(root, env, need_records=False)
+    toplevel = _git(caller.folder, 'rev-parse', '--show-toplevel')
+    top = Path(toplevel) if toplevel else caller.folder
+    problem = _not_a_project(top, root)
+    if problem:
+        nearest = '' if _real(top) == _real(caller.folder) else f' (the repository {caller.folder.as_posix()} is in)'
+        print(f'Will not set up {top.as_posix()}{nearest}: {problem}. Set up from a session working in the '
+              "project's own folder; if that folder is not a git repository of its own, make it one first "
+              '(git init).')
+        return 2
+    target = top / AGREEMENT
+    script = _script_path(root)
+    if state_dir is not None:
+        refuse_windows()
+        if refresh or coordinator:
+            print('setup --state-dir goes alone, or with the first setup: leave out --refresh, --coordinator and '
+                  '--no-coordinator.')
+            return 2
+        if target.exists() and not (user or project_part_file):
+            return _relocate(root, caller, top, state_dir, dry_run)
+    if refresh or coordinator:
+        if user or project_part_file:
+            print("setup --refresh, --coordinator and --no-coordinator keep the agreement's user and project part: "
+                  'leave out --user and --project-part, or change those by hand with the user\'s OK.')
+            return 2
+        if not target.is_file():
+            print(f'{top.as_posix()} is not set up for /sessions: nothing to {"refresh" if refresh else "change"}.')
+            return 2
+        with agreement_lock(top):
+            return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator)
+    if target.exists():
+        print(f'{target.as_posix()} exists already: change it by editing it, with the user\'s OK, or refresh its '
+              'standard part (setup --refresh).')
+        return 2
+    name = _one_line(user or '')
+    if not name or '-->' in name:
+        print('setup needs the user\'s name, as sessions should call them: --user NAME.')
+        return 2
+    try:
+        project_part = Path(project_part_file).read_text(encoding='utf-8') if project_part_file else ''
+    except OSError as error:
+        raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
+    text = render_agreement(_template(), name, script, project_part)
+    plan = plan_state_dir(root, caller, top, state_dir) if state_dir is not None else None
+    if dry_run:
+        print(f'Would set up {top.as_posix()}: this agreement goes in {AGREEMENT.as_posix()} there, and '
+              f"{FILES_DIR.as_posix()}/ is made for the sessions' own files.\n")
+        print(text, end='')
+        if plan is not None:
+            print('\n' + '\n'.join(describe_state_dir(plan, dry_run=True)))
+        note = keep_conversations(root, dry_run=True)
+        if note:
+            print(f'\n{note}')
+        return 0
+    try:  # the agreement last: a setup stopped part way leaves none, so running setup again finishes it
+        if plan is not None and plan.action != 'already':
+            make_state_dir(plan)  # the link before anything is written into the state (spec)
+        (top / FILES_DIR).mkdir(parents=True, exist_ok=True)
+        added = exclude_from_git(top) if plan is None else exclude_from_git(top, state_dir_excludes(plan))
+        write_atomic(target, text)
+    except OSError as error:
+        raise WriteFailed(f'Could not set up {top.as_posix()} ({error}). Run setup again once that is fixed: it '
+                          'finishes what this one started.') from error
+    print(f'Set up {top.as_posix()}:')
+    print(f'  wrote {AGREEMENT.as_posix()} ({len(text.split())} words): every session started here loads it')
+    print(f'  made {FILES_DIR.as_posix()}/ for the sessions\' own files')
+    if plan is not None:
+        print('\n'.join(f'  {line.strip()}' for line in describe_state_dir(plan, dry_run=False)))
+    problem = _repository_problem(top) if added is None else None
+    if problem:
+        print(f'  WARNING: git could not check this folder ({problem}). If it is a repository, keep '
+              f'{EXCLUDES[0]} and {EXCLUDES[1]} out of it by hand.')
+    elif added is None:
+        print('  not a git repository: nothing to keep out of git')
+    else:
+        print('  kept both out of git, in the repository\'s own exclude file (never committed)')
+    note = keep_conversations(root, dry_run=False)
+    if note:
+        print(f'  {note}')
+    print('Next: register this session (/sessions register).')
+    return 0
+
+
+def _relocate(root: Path, caller, top: Path, state_dir: str, dry_run: bool) -> int:
+    """setup --state-dir on a set-up project: the move alone."""
+    plan: StateDirPlan = plan_state_dir(root, caller, top, state_dir)
+    added = None
+    if plan.action != 'already' and not dry_run:
+        make_state_dir(plan)
+        added = exclude_from_git(top, state_dir_excludes(plan))
+    print('\n'.join(describe_state_dir(plan, dry_run, added)))
+    return 0
+
+
+def _rewrite_agreement(root: Path, target: Path, script: str, refresh: bool, dry_run: bool,
+                       coordinator: str | None) -> int:
+    """setup --refresh, --coordinator and --no-coordinator, under the agreement's lock: the standard part from the
+    installed templates, the coordinator section as asked, the spaces and project parts kept verbatim, the sections
+    in render_agreement's order."""
+    existing = target.read_text(encoding='utf-8')
+    owner = _agreement_user(existing)
+    if owner is None:
+        print(f'{target.as_posix()} has no "/sessions agreement for" line, so whose it is is unknown: '
+              'change it by hand, with the user\'s OK.')
+        return 2
+    if coordinator == 'remove' and not _coordinator_part(existing):
+        print(f'{target.as_posix()} has no coordinator section: nothing to remove.')
+        return 0
+    keep = coordinator == 'add' or (coordinator is None and bool(_coordinator_part(existing)))
+    section = render_coordinator_part(owner, script) if keep else ''
+    text = render_agreement(_template(), owner, script, _project_part(existing), section,
+                            _spaces_part(existing))
+    reordered = '' if _in_order(existing) else 'Sections put back in order.\n'
+    what, done = {None: ('rewrite the standard part of', 'Refreshed the standard part of'),
+                  'add': ('add the coordinator section to', 'Added the coordinator section to'),
+                  'replace': ('replace the coordinator section of', 'Replaced the coordinator section of'),
+                  'remove': ('remove the coordinator section from', 'Removed the coordinator section from')}[
+        'replace' if coordinator == 'add' and _coordinator_part(existing) else coordinator]
+    if dry_run:
+        print(f'Would {what} {target.as_posix()}, which would then read:\n')
+        print(text, end='')
+        print(reordered, end='')
+        note = keep_conversations(root, dry_run=True) if refresh else None
+        if note:
+            print(f'\n{note}')
+        return 0
+    try:
+        write_atomic(target, text)
+    except OSError as error:
+        raise WriteFailed(f'Could not write {target.as_posix()} ({error}). Nothing changed; try again in a '
+                          'moment.') from error
+    print(f'{done} {target.as_posix()}; "{PROJECT_PART}" kept.')
+    print(reordered, end='')
+    note = keep_conversations(root, dry_run=False) if refresh else None
+    if note:
+        print(note)
+    return 0

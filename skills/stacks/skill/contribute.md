@@ -1,0 +1,45 @@
+# Contributing to stacks
+
+A contribution is an issue on the CIDE repo (private). Work machines contribute too, and a posted
+issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
+out.
+
+When: the user asks ("contribute this project's pieces to stacks"); or a piece the catalog lacks has worked in this
+project for weeks, or a lesson about an existing entry was learned: offer once, in one line.
+
+1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
+   lines a read). Read `INDEX.md` and the entries the project overlaps.
+2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
+   correction, new stack. The user picks. A pick in step 2 is not a yes to post.
+3. Rules for every field, the title included:
+   - Strip: host names, URLs, IP addresses, file paths, repository or branch names,
+     internal product, team or system names, internal packages or libraries, table or field names, customer or
+     company data, people, ticket ids, code, config values, credentials, error text, log lines, stack traces, the
+     business domain or reason behind the project, vendors or products the employer chose for itself (its sign-in
+     provider, its monitoring tool).
+   - Write each field in your own words; never paste from the project's files or logs.
+   - Scale as a rough band (a handful of users, thousands of rows), never exact scale.
+   - The piece must be a general, public tool; an internal one: drop the pick.
+   - A work project's name becomes a generic description ("an internal reporting web app") unless the user says
+     otherwise.
+4. Per pick, write the body, already stripped, to a file: `<cide>/issues/<YYYY-MM-DD>-stacks-<short>.md`
+   (`<cide>` = the CIDE folder on this machine, the one holding `cide.py`; the folder is gitignored). Shape:
+
+       # stacks: <new piece|lesson|correction|new stack>: <name>
+       Realm:
+       Piece (version used):
+       Project: <generic description>, machine <its --machine name>, in use since <month>, scale <rough band>
+       Why chosen:
+       Considered instead:
+       Went well:
+       Went wrong, and the fix:
+       Pick it again? <yes or no, and why>
+
+5. Check the file against step 3 yourself. Print the title and body exactly as in the file, with the account it
+   would post as (step 6), and post only on their yes to that print. A change the user asks for: edit the file and
+   print it again. Post the file unchanged since the yes.
+6. Post only when all hold: `gh api user --jq .login` prints a personal account the user confirms in that yes (never
+   a work account); `gh repo view` succeeds in the CIDE folder (`cide` in `<claude>/cide/installed.json`: gh reads the repository from
+   the clone; a zip has none); Bash is not sandboxed. Then, in that folder, `gh issue create --title "<first line, without the #>" --body-file <file>`, tell the user the issue's URL (gh prints
+   it) and delete the file. Otherwise, or when the post is refused or `gh` is missing: tell the user the file's
+   path; they post it from a signed-in terminal (CIDE README "Problems") or send the folder to CIDE's owner.

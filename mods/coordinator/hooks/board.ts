@@ -1,0 +1,382 @@
+// The board as `sessions.py board --json` prints it (ClaudeSessions, design §6), and the data file the dashboard
+// page loads. Pure.
+
+// `stuckKind`: who can unstick the stuck line (sessions.py, board truth §3): the user, a session (`stuckOn` names
+// it) or the tree; '' with none. `stale`: the session worked 30+ min past the line (§4). Absent in older data: a
+// line without a kind is the user's.
+export type StuckKind = '' | 'user' | 'session' | 'blocked'
+export type BoardStatus = {
+  doing: string
+  next: string[]
+  nextJobs?: number[] // stage 4: each next task's job, aligned with next
+  currentJob?: number | null // stage 4: the current job's id
+  stuck: string
+  at: string
+  ageMinutes: number | null
+  stuckKind?: StuckKind
+  stuckOn?: string | null
+  stale?: boolean
+}
+export type BoardRequest = { from: string; job: string; received: string }
+// `id`: the waited-on session's id now; `cold`: it runs and a message to it would re-write its prompt cache (warm and
+// cold, spec 2026-10-17). Absent in data from before it.
+export type BoardWait = { name: string; job: string; since: string; id?: string; cold?: boolean }
+// Work queued for a session (`sessions.py queue`); absent in data from before the queue. `sender`: the session that
+// filed it (warm and cold, spec 2026-10-17 D3: any session may), its id now; absent on the coordinator's own items.
+export type BoardQueued = { id: number; job: string; queued: string; sender?: { id: string; name: string } }
+// A command the sandbox refused that the user must run (`sessions.py ask`): printable ASCII only. Absent in data
+// from before asks.
+// What a session asks of the user (`sessions.py ask`): a command (`run`), or with `run` empty a question or decision
+// (j441); `job` the job it was asked in; `turn` the mod made it from a turn that ended on a question; `now` that
+// question is the session's last word, waiting on the user's reply now (j444).
+export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; turn?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean }
+// A named group of sessions (the agreement's `## Spaces`; sessions.py spaces design §1): grouping only.
+export type BoardSpace = { name: string; purpose: string; sessions: string[]; folders: string[] }
+
+export type BoardSession = {
+  name: string | null
+  id: string
+  shortId: string
+  state: string
+  waitingFor: string | null
+  unverified: boolean
+  isBusy: boolean
+  cold?: boolean // idle past the prompt cache's life, with a big prompt: a message to it re-writes the whole prompt
+  // j290: last request + WARM_MINUTES (sessions_base.py), past or not; null while busy or not known. context: the
+  // last request's prompt, tokens (what a cold wake re-writes).
+  warmUntil?: string | null
+  context?: number | null
+  agents?: number // its agents running now, as its mod last saved them (`sessions.py agents`); absent in older data
+  limitedUntil?: string | null // its own newest reading has a window at 99%+: that window's reset (j279)
+  idleMinutes: number | null
+  releasedAt: string | null
+  status: BoardStatus | null
+  cleared: { left: number; count: number; tasks: string; grantedAt: string } | null
+  open: BoardRequest[]
+  waitsOn: BoardWait | null
+  queued?: BoardQueued[]
+  asks?: BoardAsk[]
+  countsAsWorking: boolean
+  // Why it holds a place at once (j289): its turn runs, clearance left, or the user prompted it lately (spokenAt).
+  place?: 'busy' | 'cleared' | 'spoken' | null
+  spokenAt?: string | null
+  space?: string | null
+}
+
+// A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
+// board while it is closed. The fields after `space` are absent in older data.
+export type BoardGone = {
+  name: string | null
+  id: string
+  open: number
+  queued?: number
+  doing: string | null
+  space?: string | null
+  next?: string[]
+  nextJobs?: number[]
+  currentJob?: number | null
+  requests?: BoardRequest[]
+  queuedJobs?: BoardQueued[]
+}
+
+export type BoardJobHistory = { stage: string; at: string; by: string; note: string }
+
+// One job (sessions stage 3): stamps UTC; `closedToday` and the owner's name are sessions.py's (the page displays).
+// `waiting`: 'you', a session's name, or null; set on an open current job only. A job closed before today: no text.
+export type BoardJob = {
+  id: number
+  handle: string
+  title: string
+  text: string
+  owner: { id: string; name: string }
+  stage: string
+  stageAt: string
+  createdAt: string
+  plan: { file: string; task: number | null; done: number; total: number | null } | null
+  origin: string
+  from: string | null
+  current: boolean
+  setAside: string | null
+  closedAt: string | null
+  closedHow: string | null
+  closedToday: boolean
+  waiting: string | null
+  // Its project (projects spec), the jobs it comes after, and held: open, after an open one (go refuses it, P1).
+  // Absent in older data.
+  project?: BoardJobProject | null
+  after?: BoardJobAfter[]
+  held?: boolean
+  history: BoardJobHistory[]
+}
+
+export type BoardJobProject = { handle: string; name: string; phase: string | null; closedHow: string | null }
+
+export type BoardJobAfter = { handle: string; open: boolean; owner: string }
+
+export type ProjectState = 'dropped' | 'done' | 'no tasks yet' | 'no date' | 'late' | 'at risk' | 'on track'
+
+// A project (projects spec): a delivery date and why, its tasks counted unweighted. State and numbers are
+// sessions.py's; the page displays. `elapsed`: whole percent of start-to-due gone; `percent` null: no tasks yet.
+export type BoardProject = {
+  id: number
+  handle: string
+  name: string
+  lead: { id: string; name: string } | null
+  start: string
+  due: string | null
+  dueWhy: string
+  state: ProjectState
+  percent: number | null
+  done: number
+  counted: number
+  elapsed: number | null
+  daysLeft: number | null
+  phases: BoardProjectPhase[]
+  closedAt: string | null
+  closedHow: string | null
+  docs?: string | null // its documents folder (schema 6); absent in boards from before it
+  history: BoardProjectChange[]
+}
+
+export type BoardProjectPhase = { phase: string | null; done: number; counted: number }
+
+export type BoardProjectChange = { at: string; by: string; change: string }
+
+// CIDE work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
+export type BoardRaised = { where: string; title: string; at: string }
+
+export type Board = {
+  generatedAt: string
+  project: string
+  projectName: string
+  caller: { name: string | null; id: string | null; isCoordinator: boolean }
+  coordinator: BoardCoordinator | null
+  day: BoardDay | null
+  sessions: BoardSession[]
+  // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
+  emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
+  notRunning: BoardGone[]
+  spaces?: BoardSpace[]
+  // The local date and when it ends (the next local midnight, UTC), as sessions.py reckons them.
+  today?: { date: string; endsAt: string }
+  // The daily usage budget's ledger (sessions.py `budget`), with defaults before any reading; null with no coordinator.
+  budget?: BoardBudget | null
+  usage?: { at: string; fiveHour: Usage | null; sevenDay: Usage | null } | null // newest any session saved (sessions.py usage)
+  // The accounts the board tracks, then those it asks about (j276 D8); [] with none, absent in older data.
+  accounts?: BoardAccount[]
+  gates?: string[] // the project's gate patterns (sessions.py gates): a command matching one moves its
+  // session's job to gates
+  jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
+  projects?: BoardProject[] // open, closed today, closed with an open task linked; by due date
+  raised?: BoardRaised[] // only on CIDE's own board; absent in older data
+  // The context size a session compacts at: the top-level `autoCompactWindow` in the user's settings; null when unset.
+  contextCap?: number | null
+  // How long after its last request a session's cache stays warm (sessions.py WARM_MINUTES): the graph's cold line (j406).
+  warmMinutes?: number
+  // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
+  // coordinator runs. Absent in older data.
+  remote?: boolean
+  // The token view (sessions.py tokens, j743): read from the store, never a scan; null before the first scan or on
+  // any read error. Absent in older data.
+  tokens?: TokensSummary | null
+  // The caller's project's test status (testing.py status.json, j752 D7): null with no record or an unreadable one.
+  // Absent in older data.
+  tests?: TestsStatus | null
+}
+
+// testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for
+// the full tier; `fellBackTop` up to 3 paths.
+export type TestsStatus = {
+  root: string; updated: string; budgetMinutes: number | null
+  lastFull: { at: string; minutes: number; passed: boolean } | null
+  checked: string | null
+  flags: { overBudget: string[]; slower: string[]; fellBack: number; fellBackTop: string[]; checkDue: boolean }
+}
+
+// The token view's summary (sessions_tokens.summary). Every list sorted largest first; shares are fractions (0-1),
+// tokens whole numbers. Weeks newest first, the first the current week (`soFar`).
+export type TokensSummary = {
+  generatedAt: string
+  lastUpdate: string | null // the last scan, UTC stamp
+  scope: string // a project's name, or 'all'
+  weeks: TokensWeek[]
+  // Input by content; sums to the week's input. Negative ones (thinking dropped, model change, unexplained) sort last.
+  categories: { thisWeek: TokensCategory[]; lastWeek: TokensCategory[] }
+  cache: TokensCacheRow[] // this week: read, uncached, new, rewrite cold / after thinking drop / other
+  who: TokensWho[] // this week, top 10 by input
+  skipped: TokensSkipped[] // entry kinds not counted, lines
+  unexplainedShare: number | null // of all stored input
+  // Transcripts whose rows an older definition version made: their files gone, never read again. Absent in older data.
+  olderDefinition?: number
+  testLongMinutes?: number // a test run longer than this counts in a week's testRunsLong. Absent in older data.
+}
+
+export type TokensWeek = {
+  label: string // ISO week: 2026-W44
+  soFar: boolean
+  ratio: number | null // input / output; null with no output
+  input: number
+  output: number
+  calls: number
+  inputPerCallMedian: number | null // from the input histogram: within 6%
+  inputPerCallP90: number | null
+  rewriteCold: number
+  rewriteOther: number
+  rewriteAfterDrop: number
+  compactions: number
+  compactionPre: number // their preTokens: an estimate, outside input and the ratio
+  // Shell test runs (j752 D8): wall hours from tool_use to result (lock waits and permission prompts included), runs
+  // timed, those over testLongMinutes, those started in the background (untimed). Absent in older data.
+  testHours?: number
+  testRuns?: number
+  testRunsLong?: number
+  testBackground?: number
+  agentStartMedian: number | null // agents' first-call input
+  agentInputMedian: number | null // agents' total input
+  instructionsShare: number | null
+  models: TokensModelShare[] // share of the week's input
+  efforts: TokensEffortShare[]
+  markers: string[] // changes that week (token-changes.json) and ids first seen
+}
+
+export type TokensModelShare = { id: string; share: number }
+export type TokensEffortShare = { level: string; share: number }
+export type TokensCategory = { name: string; tokens: number }
+export type TokensCacheRow = { key: string; tokens: number }
+export type TokensWho = { project: string; kind: string; model: string; effort: string; input: number; output: number }
+export type TokensSkipped = { kind: string; count: number }
+
+// `budget`: today's share of the week, null when off; `usedToday`: `used` when its date is today, else 0.
+export type BoardCoordinator = {
+  name: string
+  id: string
+  running: boolean
+  state: string | null
+  stuck: string
+  stuckKind?: StuckKind
+  open: BoardRequest[]
+  waitsOn: BoardWait | null
+  asks?: BoardAsk[]
+  // Its bar in the graph (j381), as a session's; absent in older data, none of it while not running.
+  isBusy?: boolean
+  cold?: boolean
+  warmUntil?: string | null
+  context?: number | null
+  idleMinutes?: number | null
+  agents?: number
+}
+
+export type BoardDay = {
+  open: boolean
+  mode: 'auto' | 'normal'
+  since: string
+  closed: string | null
+  atOnce: number
+  total: number | null
+  working: number
+  started: number
+  running?: number // working sessions on a start of today's (j92): done = started - running
+  pausedUntil?: string | null // set only while paused (`day pause`)
+  pauseReason?: string | null
+  pace?: boolean // j440, j497: the places at once follow the forward pace across accounts
+  atOnceNow?: number // the places at once now: atOnce moved by the pace, else atOnce
+  paceNote?: string | null // why the pace moved it ("2 - 1: pace 63% of even until the resets")
+}
+
+// `sessions.py here --json` (j116): the session's line and its part of the board, for the pane beside its chat.
+// `session` is its row (null for the coordinator, which `coordinator` describes); `jobs`, its open ones and those
+// closed today, each with its history.
+export type Here = {
+  at: string
+  line: string
+  name: string | null
+  isCoordinator: boolean
+  session: BoardSession | null
+  coordinator: BoardCoordinator | null
+  jobs: BoardJob[]
+  day: BoardDay | null
+  remote?: boolean // the board's `remote`
+}
+
+export type BoardBudget = {
+  weekDays: number
+  date: string | null
+  used: number
+  last: number | null
+  resetsAt: string | null
+  at: string | null
+  budget: number | null
+  usedToday: number
+  left?: string // the reset of the meter an account switch left today (j202); the mod never reads it
+}
+
+// One Claude account by its weekly reset (`anchor`: seconds into the week, `key`: that as `thu-1000` in UTC). `tracked`
+// ones carry name, plan and size; a `seen` one is offered (`prompt`, `promptSince`: when it was switched in). `sevenDay`
+// and `fiveHour` are its newest reading, taken at `at`; `inUse` is the registry's newest account (D7); `advice` is a
+// tracked account's place in the spend order (D5 of the j497 spec): `switch` to it now, or `next` after the target.
+export type AccountAdvice = { kind: 'switch' | 'next'; text: string }
+
+export type BoardAccount = {
+  key: string
+  anchor: number
+  state: 'tracked' | 'seen'
+  name: string | null
+  plan: string | null
+  size: number | null
+  sevenDay: Usage | null
+  fiveHour: Usage | null
+  at: string
+  active: boolean
+  inUse: boolean
+  advice: AccountAdvice | null
+  prompt: boolean
+  promptSince: string | null
+}
+
+// One side-bar request as `sessions.py requests` answered it, with when the mod ran it.
+export type RequestResult = { id: string; ok: boolean; said: string; at: string }
+
+export type Usage = { percentUsed: number; resetsAt: string | null }
+
+// What the page shows besides the board: the mod's own state.
+export type ModState = {
+  writtenAt: string
+  nextTickAt: string
+  lastWake: { at: string; reasons: string[] } | null
+  holdUntil: string | null
+  log: string[]
+  notices: Notice[] // the last notifications, numbered: the side bar raises new ones where system ones cannot reach
+  requests?: RequestResult[] // the last side-bar requests applied or refused
+}
+
+// One notification the mod raised; `id` counts up across reloads.
+export type Notice = { id: number; at: string; title: string; text: string }
+
+// `readAt`: the coordinator's last turn. The engine's figures come from the last API response, so they are as old as
+// that; null before a turn since the mod loaded.
+export type DashboardData = {
+  board: Board | null
+  error: string | null
+  usage: { fiveHour: Usage | null; sevenDay: Usage | null; readAt: string | null }
+  mod: ModState
+}
+
+// `board --json`'s output, or why it cannot be used: a refusal comes back as `{ error }` with a non-zero exit.
+export const readBoard = (exitCode: number, stdout: string): { board: Board } | { error: string } => {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return { error: `board --json printed no JSON (exit ${exitCode}): ${stdout.trim().slice(0, 200)}` }
+  }
+  if (typeof parsed === 'object' && parsed !== null && 'error' in parsed) return { error: String(parsed.error) }
+  if (exitCode !== 0) return { error: `board --json exited ${exitCode}` }
+  if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as Board).sessions))
+    return { error: 'board --json printed something that is not a board' }
+  return { board: parsed as Board }
+}
+
+// The data file a `file://` page can load with a script tag (a page there cannot fetch). `</` is escaped so no
+// text in the board can close the script early.
+export const dataScript = (data: DashboardData): string =>
+  `window.__BOARD__ = ${JSON.stringify(data).replace(/<\//g, '<\\/')};\n`

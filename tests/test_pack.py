@@ -1,0 +1,329 @@
+"""cide.py pack (j786 D2): a zip of HEAD for a colleague, without the owner's docs or the tests (.gitattributes
+export-ignore, the real file), with VERSION; refused while a shipped path has uncommitted changes. Real git, local
+repos only."""
+import contextlib
+import io
+import re
+import shutil
+import subprocess
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT, World
+from cidelib import config, pack
+
+pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
+
+NOW = datetime(2026, 10, 30, 9, 15, 0)
+SHIPPED = ['cide.py', 'cidelib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/skill/tool.py', 'mods/guard/hook.py',
+           'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macbook-clone.md']  # the two colleague docs
+LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
+            'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
+            'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json']
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(['git', '-c', 'user.name=Test Person', '-c', 'user.email=test@example.com',
+                           '-c', 'commit.gpgsign=false', *args], cwd=cwd, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def repo(tmp_path) -> Path:
+    folder = tmp_path / 'Team Folder' / 'CIDE'  # a space in the path
+    for rel in SHIPPED + LEFT_OUT:
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(f'{rel}\n', encoding='utf-8')
+    shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
+    git(folder, 'init', '-q')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'one')
+    return folder
+
+
+def files_in(path: Path) -> list:
+    with zipfile.ZipFile(path) as archive:
+        return sorted(name for name in archive.namelist())
+
+
+def test_the_zip_holds_head_under_cide_without_docs_or_tests(tmp_path):
+    folder = repo(tmp_path)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    out = tmp_path / 'out dir'
+    pack.pack(folder, out, NOW)
+    path = out / f'CIDE-2026-10-30-{sha[:7]}.zip'
+    names = files_in(path)
+    assert [name for name in names if not name.endswith('/')] == sorted(
+        f'CIDE/{rel}' for rel in SHIPPED + ['.gitattributes', 'VERSION'])
+    assert not [name for name in names if name.endswith('/') and name != 'CIDE/docs/' and (
+        '/docs/' in name or '/tests/' in name or '/test/' in name)]  # no empty
+    # folders left behind
+
+
+README_PATH = re.compile(r'(?<![\w/.<"{-])((?:docs|machines|rules|mods|settings|skills|hooks|agents|cidelib|'
+                         r'third-party)/[\w./-]*\w\.\w+)')
+
+
+def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
+    # j786 review M8: a zip colleague follows README's pointers; the real README and .gitattributes, real git archive
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    named = sorted({rel for rel in README_PATH.findall(readme) if (ROOT / rel).is_file()})
+    assert 'docs/linux-team-sandbox.md' in named and 'docs/macbook-clone.md' in named
+    folder = tmp_path / 'CIDE'
+    for rel in named + ['cide.py', 'docs/2026-10-01-notes.md']:
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(f'{rel}\n', encoding='utf-8')
+    shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
+    git(folder, 'init', '-q')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'one')
+    out = tmp_path / 'out'
+    pack.pack(folder, out, NOW)
+    names = set(files_in(next(out.glob('*.zip'))))
+    assert [rel for rel in named if f'CIDE/{rel}' not in names] == []
+    assert 'CIDE/docs/2026-10-01-notes.md' not in names  # the owner's docs still stay out
+
+
+def test_version_is_the_commit_and_the_date(tmp_path):
+    folder = repo(tmp_path)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    pack.pack(folder, tmp_path, NOW)
+    with zipfile.ZipFile(tmp_path / f'CIDE-2026-10-30-{sha[:7]}.zip') as archive:
+        assert archive.read('CIDE/VERSION') == f'{sha} 2026-10-30\n'.encode('ascii')
+
+
+def test_it_prints_the_zips_path_size_and_file_count(tmp_path):
+    folder = repo(tmp_path)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    [line] = pack.pack(folder, tmp_path, NOW)
+    path = tmp_path / f'CIDE-2026-10-30-{sha[:7]}.zip'
+    assert line == f'Packed {path.as_posix()}: {path.stat().st_size} bytes, {len(SHIPPED) + 2} files.'
+
+
+@pytest.mark.parametrize('change', ['modify', 'untracked', 'staged', 'delete'])
+def test_an_uncommitted_change_to_a_shipped_path_refuses(tmp_path, change):
+    folder = repo(tmp_path)
+    if change == 'modify':
+        (folder / 'skills/alpha/SKILL.md').write_text('edited\n', encoding='utf-8')
+    elif change == 'untracked':
+        (folder / 'skills/alpha/new.md').write_text('new\n', encoding='utf-8')
+    elif change == 'staged':
+        (folder / 'rules/two.md').write_text('two\n', encoding='utf-8')
+        git(folder, 'add', 'rules/two.md')
+    else:
+        (folder / 'cide.py').unlink()
+    with pytest.raises(config.Refusal) as refused:
+        pack.pack(folder, tmp_path, NOW)
+    assert 'uncommitted' in str(refused.value)
+    assert not list(tmp_path.glob('CIDE-*.zip'))
+
+
+def test_changes_outside_the_shipped_set_and_machine_local_json_do_not_refuse(tmp_path):
+    folder = repo(tmp_path)
+    (folder / 'docs/2026-10-01-notes.md').write_text('edited\n', encoding='utf-8')
+    (folder / 'skills/alpha/tests/test_new.py').write_text('\n', encoding='utf-8')
+    (folder / 'machine.local.json').write_text('{}\n', encoding='utf-8')
+    assert pack.pack(folder, tmp_path, NOW)[0].startswith('Packed ')
+
+
+def test_out_inside_the_cide_folder_refuses(tmp_path):
+    folder = repo(tmp_path)
+    for inside in (folder, folder / 'dist'):
+        with pytest.raises(config.Refusal) as refused:
+            pack.pack(folder, inside, NOW)
+        assert 'inside' in str(refused.value)
+    assert not list(folder.rglob('CIDE-*.zip*'))
+
+
+def test_a_relative_out_from_another_folder_lands_there_whole(tmp_path, monkeypatch):
+    # j786 final review I1: git -C resolved a relative -o against the repo, zipfile against the cwd
+    folder = repo(tmp_path)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    other = tmp_path / 'other'
+    other.mkdir()
+    monkeypatch.chdir(other)
+    pack.pack(folder, Path('.'), NOW)
+    path = other / f'CIDE-2026-10-30-{sha[:7]}.zip'
+    assert 'CIDE/cide.py' in files_in(path)
+    assert not list(folder.rglob('*.part'))
+
+
+def test_an_archive_without_cide_py_refuses(tmp_path):
+    folder = repo(tmp_path)
+    git(folder, 'rm', '-q', 'cide.py')
+    git(folder, 'commit', '-q', '-m', 'two')
+    out = tmp_path / 'out'
+    with pytest.raises(config.Refusal) as refused:
+        pack.pack(folder, out, NOW)
+    assert 'cide.py' in str(refused.value)
+    assert list(out.iterdir()) == []
+
+
+def test_a_failed_version_append_leaves_no_part_file(tmp_path, monkeypatch):
+    folder = repo(tmp_path)
+    out = tmp_path / 'out'
+
+    def broken(*args, **kwargs):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(pack.zipfile, 'ZipFile', broken)
+    with pytest.raises(OSError):
+        pack.pack(folder, out, NOW)
+    assert list(out.iterdir()) == []
+
+
+def test_every_git_call_goes_through_the_bounded_runner(tmp_path, monkeypatch):
+    """Review M5: one helper for pack and doctor (no window, no prompt, a timeout that kills the process tree)."""
+    from cidelib import process
+    folder = repo(tmp_path)
+    calls = []
+    real = process.run_bounded
+
+    def recording(args, **kwargs):
+        calls.append(list(args))
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(process, 'run_bounded', recording)
+    pack.pack(folder, tmp_path / 'out', NOW)
+    assert [args[3] for args in calls] == ['rev-parse', 'status', 'archive']
+    assert all(args[:3] == ['git', '-C', str(folder)] for args in calls)
+
+
+def test_a_folder_that_is_no_clone_refuses(tmp_path):
+    folder = tmp_path / 'CIDE'
+    folder.mkdir()
+    with pytest.raises(config.Refusal) as refused:
+        pack.pack(folder, tmp_path, NOW)
+    assert 'clone' in str(refused.value)
+
+
+def test_cide_py_pack_takes_out(tmp_path):
+    import cide
+    folder = repo(tmp_path)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    world = World(tmp_path / 'w')
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cide.main(['pack', '--out', str(tmp_path / 'given')], env=world.env, cide_dir=folder, now=NOW)
+    assert code == 0 and (tmp_path / 'given' / f'CIDE-2026-10-30-{sha[:7]}.zip').is_file()
+    assert out.getvalue().startswith('Packed ')
+
+
+# install --apply copies the working folder, so an uncommitted shipped file would go live under a commit that lacks it (j2).
+
+def test_install_dirty_names_shipped_changes_and_nothing_else(tmp_path):
+    folder = repo(tmp_path)
+    assert pack.install_dirty(folder) == []
+    (folder / 'tests/test_cide.py').write_text('edited\n', encoding='utf-8')
+    (folder / 'machine.local.json').write_text('{}\n', encoding='utf-8')
+    (folder / 'docs/2026-10-01-notes.md').write_text('edited\n', encoding='utf-8')
+    assert pack.install_dirty(folder) == []
+    (folder / 'rules/one.md').write_text('edited\n', encoding='utf-8')
+    (folder / 'rules/new.md').write_text('new\n', encoding='utf-8')
+    assert pack.install_dirty(folder) == ['rules/new.md', 'rules/one.md']
+
+
+def test_install_dirty_has_nothing_to_say_about_a_zip_or_a_git_that_cannot_read(tmp_path):
+    (tmp_path / 'zip').mkdir()
+    assert pack.install_dirty(tmp_path / 'zip') == []
+    (tmp_path / 'broken' / '.git').mkdir(parents=True)  # no repository in it: git status fails
+    assert pack.install_dirty(tmp_path / 'broken') == []
+
+
+def committed_world(tmp_path) -> World:
+    world = World(tmp_path)
+    git(world.cide, 'init', '-q')
+    git(world.cide, 'add', '-A')
+    git(world.cide, 'commit', '-q', '-m', 'one')
+    return world
+
+
+def test_an_uncommitted_shipped_file_stops_the_apply_and_the_plan_says_so(tmp_path):
+    world = committed_world(tmp_path)
+    world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and out.splitlines()[0].startswith('Uncommitted shipped files: rules/one.md'), out
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and 'rules/one.md' in out and 'commit' in out and '--uncommitted' in out, out
+    assert world.live_bytes('CLAUDE.md') is None and not (world.claude / 'cide').exists()
+
+
+def test_uncommitted_sends_them_anyway(tmp_path):
+    world = committed_world(tmp_path)
+    world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', '--uncommitted', now=NOW)
+    assert code == 0, out
+    assert b'Not committed.' in world.live_bytes('CLAUDE.md')
+
+
+def test_a_clean_clone_applies_as_before(tmp_path):
+    world = committed_world(tmp_path)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and 'Uncommitted' not in out, out
+    assert world.run('install', '--machine', 'home', '--uncommitted')[0] == 1  # goes with --apply, as --discard
+
+
+# Private names (j7): the list stays out of git, or it would leak them itself.
+
+def names_file(folder: Path, text: str) -> None:
+    (folder / pack.PRIVATE_NAMES).write_text(text, encoding='utf-8')
+    with (folder / '.gitignore').open('a', encoding='utf-8') as handle:
+        handle.write(f'{pack.PRIVATE_NAMES}\n')
+    git(folder, 'add', '.gitignore')
+    git(folder, 'commit', '-q', '-m', 'ignore')
+
+
+def test_a_shipped_file_holding_a_private_name_stops_the_pack_and_says_which(tmp_path):
+    folder = repo(tmp_path)
+    (folder / 'rules/one.md').write_text('Measured in Secret-Game, 2026.\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, '# my projects\nsecret-game = a game project\n')
+    assert pack.private_hits(folder) == ['rules/one.md: secret-game']
+    with pytest.raises(config.Refusal) as refused:
+        pack.pack(folder, tmp_path / 'out', NOW)
+    assert 'rules/one.md' in str(refused.value) and not list((tmp_path / 'out').glob('*.zip'))
+
+
+def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_path):
+    folder = repo(tmp_path)
+    (folder / 'rules/one.md').write_text('trustapp and rustapp5 are other words.\n', encoding='utf-8')
+    (folder / 'mods/guard/hook.py').write_bytes(b'\0binary rustapp\n')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, 'rustapp\n')
+    assert pack.private_hits(folder) == []
+    (folder / 'docs/2026-10-01-notes.md').write_text('rustapp in a doc the zip leaves out, a clone does not.\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'three')
+    assert pack.private_hits(folder) == ['docs/2026-10-01-notes.md: rustapp']
+
+
+def test_a_name_marked_exact_matches_only_in_that_case(tmp_path):
+    folder = repo(tmp_path)
+    (folder / 'rules/one.md').write_text('publisher sam, marketplace sam-mods.\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, '!Sam = the owner\n')
+    assert pack.private_hits(folder) == []
+    (folder / 'rules/one.md').write_text('Sam said so.\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'three')
+    assert pack.private_hits(folder) == ['rules/one.md: sam']
+
+
+def test_a_name_marked_with_a_tilde_counts_inside_a_longer_word(tmp_path):
+    folder = repo(tmp_path)
+    (folder / 'rules/one.md').write_text('const secretGameOnly = 1\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, 'SecretGame\n')
+    assert pack.private_hits(folder) == []
+    names_file(folder, '~SecretGame\n')
+    assert pack.private_hits(folder) == ['rules/one.md: secretgame']
+
+
+def test_no_list_means_nothing_to_check(tmp_path):
+    assert pack.private_hits(repo(tmp_path)) == []

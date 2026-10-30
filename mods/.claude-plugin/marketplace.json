@@ -1,0 +1,21 @@
+{
+  "name": "cide-mods",
+  "description": "CIDE's Claude Code mods: a guard for shared working trees and subagent context, the /sessions coordinator's heartbeat, and a screen-share mode that hides personal and secret text on screen.",
+  "owner": {
+    "name": "CIDE"
+  },
+  "plugins": [
+    {
+      "name": "guard",
+      "source": "./guard"
+    },
+    {
+      "name": "coordinator",
+      "source": "./coordinator"
+    },
+    {
+      "name": "screen-share",
+      "source": "./screen-share"
+    }
+  ]
+}

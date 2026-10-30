@@ -1,0 +1,45 @@
+{
+  "name": "coordinator",
+  "version": "0.1.0",
+  "description": "The coordinator's heartbeat for /sessions projects: reads the board every two minutes, wakes the coordinator only when something needs it, raises desktop notifications when a session needs you, feeds the dashboard page, and once a day deletes old subagent transcripts.",
+  "author": { "name": "CIDE" },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "heavyPrograms": {
+      "type": "string",
+      "title": "Heavy programs that hold notifications",
+      "description": "Process names, comma-separated, without .exe; a trailing * matches any name it starts (e.g. blender, Resolve, obs64). While one runs (a render, an edit, anything full screen), notifications wait and then come as one, and sessions.py busy says busy. Empty: never hold them.",
+      "default": ""
+    },
+    "subagentDays": {
+      "type": "number",
+      "title": "Days to keep subagent transcripts",
+      "description": "Once a day, subagent transcripts last written more than this many days ago are deleted (they are never reopened, and are mostly screenshots). At least 1.",
+      "default": 30
+    },
+    "conversationDays": {
+      "type": "number",
+      "title": "Days to keep conversations",
+      "description": "Claude Code deletes a conversation left unused this many days (its cleanupPeriodDays setting, which this sets once a day). At least 1.",
+      "default": 365
+    },
+    "nudge": {
+      "type": "boolean",
+      "title": "Send a stalled session the coordinator's Carry on",
+      "description": "A cleared session idle ten minutes gets the Carry on from the mod, with no model call; the coordinator hears of it at its next wake, and is woken as before if it was not delivered or changed nothing in five minutes. Off: the coordinator is woken to send it.",
+      "default": true
+    },
+    "holdDone": {
+      "type": "boolean",
+      "title": "Hold routine Done messages from the coordinator",
+      "description": "In the coordinator's session, a session's Done that asks nothing is held once sessions.py advance has sent the day plan's next work: no coordinator turn for it. The coordinator's next turn gets the held ones as one digest, and an hour on with none of them carried it is woken for them. Off: every Done wakes the coordinator, as before.",
+      "default": true
+    },
+    "pane": {
+      "type": "boolean",
+      "title": "Open the session pane beside the chat",
+      "description": "In VS Code, each session of a /sessions project opens a pane beside its chat: its job and history, plan, next list, requests and queued work. Closed by you, it stays closed in that session; /session-pane opens it again. Off: only /session-pane opens it.",
+      "default": true
+    }
+  }
+}

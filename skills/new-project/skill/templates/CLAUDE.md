@@ -1,0 +1,43 @@
+# <Project>
+
+<!-- From the new-project skill. Terse, for Claude: rules first. Replace every <...>. -->
+
+## What it is
+
+<One paragraph: what it does, who uses it, the smallest thing the user can try.>
+
+## How work is checked
+
+The user reviews no code: nothing is verified until these gates pass; a claim of done names the gate that proved it.
+
+| Gate | Command | Proves |
+|---|---|---|
+| build | `<command>` | <compiles or bundles> |
+| test, targeted | `python ~/.claude/skills/testing/testing.py run --since <BASE>` | <the tests a change can affect pass; while working> |
+| test, full | `<command>` (budget `<minutes>`) | <every test passes; a minimum count guarded; at key gates only> |
+| run | `<command>` | <starts, does the smallest path, exits clean> |
+
+Each gate exits non-zero on failure, prints only failures and one summary line naming its log, and writes its full
+output to `<log folder>`.
+
+Tests run in a temp folder, behind a suite-wide guard (`<the guard: e.g. conftest fixture>`) that fails any test
+deleting or overwriting the project's real data. A test of a delete or overwrite bug is confined before its first
+run: the red run executes the bug.
+
+## Done means
+
+Built, its targeted tests green, committed by pathspec; the full gates at key gates (end of a plan or stage, before
+merge, milestone close, the user asks). The first plan writes `.claude/tests.json` (`testing` skill, adopt mode). Docs
+and knowledge updated where the work changed them.
+
+## Architecture rules
+
+- <Where code lives, one rule per line.>
+- <What the project never does, and why.>
+- Tuning values live in <source: table, config or ini path>; docs name the cell, never copy the value.
+
+## Areas
+
+Area rules in `.claude/rules/areas/` load when work touches their files. One line each:
+
+- `<area>.md`: <what it covers>

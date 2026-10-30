@@ -1,0 +1,218 @@
+"""CIDE: put this machine's chosen parts of the user's Claude Code setup into its config dir, and say how it differs.
+
+    python cide.py install --machine NAME     the plan; writes nothing
+    python cide.py install --machine-file [PATH]   your own machine list (default machine.local.json), recorded local
+    python cide.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
+    python cide.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
+    python cide.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
+    python cide.py status [--brief]           how this machine differs from CIDE
+    python cide.py adopt ID                   keep this machine's edit: copy it into CIDE
+    python cide.py keep-local PATH            this machine's own: status stops listing it
+    python cide.py copy-plugins               refresh third-party/ from the installed marketplace plugins
+    python cide.py packs                      is each third-party/ copy still its source's current text?
+    python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
+    python cide.py doctor --json              read-only survey of this machine before any install
+"""
+import sys
+
+# First: cidelib fails at import on 3.9 (`str | None`), dataclasses is missing on 3.6. Old syntax only up to here.
+if sys.version_info < (3, 10):
+    print('CIDE needs Python 3.10 or later; this is Python %d.%d.%d (%s). Get 3.10+ from python.org (Windows: winget '
+          'install Python.Python.3.12; Ubuntu: sudo apt install python3).'
+          % (sys.version_info[0], sys.version_info[1], sys.version_info[2], sys.executable))
+    sys.exit(1)
+
+import argparse  # noqa: E402
+import dataclasses  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+from datetime import datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from cidelib import apply as applying  # noqa: E402
+from cidelib import config  # noqa: E402
+from cidelib import doctor  # noqa: E402
+from cidelib import extensions  # noqa: E402
+from cidelib import pack as packing  # noqa: E402
+from cidelib import packs  # noqa: E402
+from cidelib import plan as planning  # noqa: E402
+from cidelib import plugin_copies  # noqa: E402
+from cidelib import status as statusing  # noqa: E402
+
+
+def run_python(command: str) -> bool:
+    """Whether `command -c "print(1)"` prints 1: Windows' WindowsApps python.exe stub prints nothing."""
+    try:
+        done = subprocess.run(command.split() + ['-c', 'print(1)'], capture_output=True, timeout=10,
+                              creationflags=applying.NO_WINDOW)
+        return done.stdout.strip() == b'1'
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None):
+    """The machine's context through the one list seam (config.machine_source); a list other than the recorded one,
+    --machine-file included, is refused before anything is read or written (review I2)."""
+    if machine and machine_file is not None:
+        raise config.Refusal('--machine and --machine-file each name a machine list: pass one.')
+    named = config.LOCAL if machine_file is not None else machine
+    if named and record.machine and named != record.machine:
+        raise config.Refusal(f'This machine is recorded as "{record.machine}"; pass that name, or none.')
+    name = named or record.machine
+    if not name:
+        names = ', '.join(sorted(path.stem for path in (cide_dir / 'machines').glob('*.json')))
+        hint = (f' Or your own list: install --machine-file (reads {config.LOCAL_LIST_DEFAULT}).'
+                if (cide_dir / config.LOCAL_LIST_DEFAULT).is_file() else '')
+        raise config.Refusal(f'Name this machine the first time: install --machine NAME (one of: {names}).{hint}')
+    return config.load(cide_dir, env, name, record, machine_file, root)
+
+
+def _install_flags(args, context) -> str:
+    """The flags `Write it:` repeats: the list (a local one already recorded needs none) and a new --root."""
+    if args.machine_file is not None:
+        flags = [f'--machine-file "{config.posix(Path(args.machine_file).absolute())}"']
+    else:
+        flags = [] if context.machine_name == config.LOCAL else [f'--machine {context.machine_name}']
+    if args.root is not None:
+        flags.append(f'--root "{context.values["root"]}"')
+    if args.sandbox:
+        flags.append('--sandbox')
+    return ' '.join(flags)
+
+
+def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
+    env = os.environ if env is None else env
+    cide_dir = HERE if cide_dir is None else cide_dir
+    python_ok = run_python if python_ok is None else python_ok
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    parser = argparse.ArgumentParser(prog='cide.py', description=__doc__.split('\n')[0])
+    sub = parser.add_subparsers(dest='command', required=True)
+    install = sub.add_parser('install', help='show the plan; with --apply, write it')
+    install.add_argument('--machine')
+    install.add_argument('--machine-file', nargs='?', const=str(Path(cide_dir) / config.LOCAL_LIST_DEFAULT),
+                         metavar='PATH', help='your own machine list (default: machine.local.json here); with --apply, '
+                                              'copied to <claude>/cide/machine.json and recorded as machine "local"')
+    install.add_argument('--root', metavar='FOLDER', help='your projects folder ({root}); with --apply, recorded')
+    install.add_argument('--apply', action='store_true')
+    install.add_argument('--discard', action='append', default=[], metavar='ID')
+    install.add_argument('--remove-extension', action='append', default=[], metavar='ID',
+                         help='with --apply: uninstall this extra VS Code extension (only on the user\'s yes)')
+    install.add_argument('--uncommitted', action='store_true',
+                         help='with --apply: send shipped files with uncommitted changes anyway; else refused')
+    install.add_argument('--sandbox', action='store_true',
+                         help="this machine's Bash is sandboxed by a policy with no file here (a Team plan's): its "
+                              'CLAUDE.md takes rules/sandbox.md; with --apply, its machine list names it from now on')
+    status = sub.add_parser('status', help='how this machine differs from CIDE')
+    status.add_argument('--brief', action='store_true', help='one line, or nothing')
+    sub.add_parser('adopt', help="keep this machine's edit").add_argument('id')
+    sub.add_parser('keep-local', help="this machine's own").add_argument('path')
+    sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
+    sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
+    sub.add_parser('pack', help='a zip of CIDE for a colleague').add_argument(
+        '--out', help="the zip's folder (default: the CIDE folder's parent)")
+    sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
+        '--json', action='store_true', help='the only output: one JSON object')
+    args = parser.parse_args(argv)
+    now = now or datetime.now()
+
+    if args.command == 'doctor':  # before any install: never _context, never the record's refusals
+        try:
+            found = doctor.survey(cide_dir, doctor.default_probes(env))
+        except Exception as error:  # the setup skill reads one plain line, never a traceback
+            print(f'doctor could not finish: {type(error).__name__}: {error}')
+            return 1
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == 'status' and args.brief:
+        try:  # the session-start notice: never an error, never a traceback
+            record = planning.load_record(config.config_dir(env))
+            if record.machine:
+                context = config.load(cide_dir, env, record.machine, record)
+                line = statusing.brief(statusing.lists(context, record, planning.build(context, record), None))
+                if line:
+                    print(line)
+        except Exception:
+            pass
+        return 0
+
+    try:
+        record = planning.load_record(config.config_dir(env))
+        if args.command == 'install':
+            if args.discard and not args.apply:
+                raise config.Refusal('--discard goes with --apply.')
+            if args.remove_extension and not args.apply:
+                raise config.Refusal('--remove-extension goes with --apply.')
+            if args.uncommitted and not args.apply:
+                raise config.Refusal('--uncommitted goes with --apply.')
+            dirty = packing.install_dirty(cide_dir)
+            if dirty and args.apply and not args.uncommitted:
+                raise config.Refusal(f'Shipped files have uncommitted changes, and install copies the folder as it is: '
+                                     f'commit them first, or pass --uncommitted to send them anyway '
+                                     f'({packing.shown_paths(dirty)}). Nothing was written.')
+            context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root)
+            if args.sandbox:
+                machine, added = config.with_sandbox_rule(context.machine, 'install --sandbox')
+                context = dataclasses.replace(context, machine=machine, sandbox=context.sandbox or added)
+            items = planning.build(context, record)
+            vscode = extensions.plan(context)
+            if args.apply:
+                extensions.check_removals(vscode, args.remove_extension)
+                lines = applying.run(context, record, items, args.discard, now)
+                if args.sandbox:  # after the apply: a refused one writes nothing, and a local list exists by now
+                    applying.record_sandbox_rule(context, record)
+                lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
+                added, installed = extensions.apply(context, vscode, args.remove_extension)
+                lines += added
+                if not installed:
+                    print('\n'.join(lines))
+                    return 1
+            else:
+                lines = (planning.format_plan(context, items, vscode, _install_flags(args, context))
+                         + packs.reminder(config.config_dir(env), now))
+            policy = config.marketplace_policy(context)
+            if policy:
+                lines.insert(0, policy)
+            if context.sandbox:
+                lines.insert(0, f'Sandboxed Bash ({context.sandbox}): CLAUDE.md takes rules/sandbox.md.')
+            if dirty and not args.apply:
+                lines.insert(0, f'Uncommitted shipped files: {packing.shown_paths(dirty)}. --apply refuses until they are committed.')
+            worktree = config.worktree_text(cide_dir, applying=False)
+            if worktree:  # an apply refused before this point
+                lines.insert(0, worktree)
+        elif args.command == 'status':
+            if not record.machine:
+                lines = ['CIDE is not installed here: cide.py install --machine NAME.']
+            else:
+                context = config.load(cide_dir, env, record.machine, record)
+                lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
+                    context, record, planning.build(context, record), python_ok(context.values['python'])),
+                    statusing.hints(context))
+        elif args.command == 'copy-plugins':
+            lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())
+        elif args.command == 'pack':
+            lines = packing.pack(cide_dir, Path(args.out) if args.out else cide_dir.parent, now)
+        elif args.command == 'packs':
+            lines, current = packs.check_all(config.config_dir(env), cide_dir / 'third-party', now)
+            print('\n'.join(lines))
+            return 0 if current else 1
+        elif args.command == 'adopt':
+            context = _context(cide_dir, env, record, None)
+            lines = applying.adopt(context, record, args.id)
+        else:
+            context = _context(cide_dir, env, record, None)
+            lines = applying.keep_local(context, record, args.path)
+    except (config.Refusal, OSError) as error:
+        print(error)
+        return 1
+    print('\n'.join(lines))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

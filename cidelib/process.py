@@ -1,0 +1,76 @@
+"""One bounded call of a program: a timeout that holds, no window, no stdin prompt (j786 T1b review I1, M5).
+
+subprocess.run(capture_output=True, timeout=) kills only the direct child, then on Windows waits with no limit for
+the pipe: a grandchild that keeps it (git-remote-https behind a blocked proxy) held doctor 15 s past a 2 s timeout.
+Here output goes to temp files, the wait is on the process alone, and a timeout kills the whole tree. Same pattern as
+skills/testing/skill/testing.py `kill_tree` (cidelib cannot import a skill)."""
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Mapping, NamedTuple
+
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # a console child never opens a window
+# No credential prompt can open: Git Credential Manager would show a browser or dialog for a private remote.
+NO_PROMPT_ENV = {'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
+KILL_WAIT_S = 30
+
+
+class Ran(NamedTuple):
+    code: int
+    out: str
+    err: str
+
+
+def tree_popen_kwargs() -> dict[str, Any]:
+    """Popen arguments kill_tree relies on: no console window on Windows; own process group on POSIX (killpg)."""
+    return {'creationflags': NO_WINDOW} if sys.platform == 'win32' else {'start_new_session': True}
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kills a process and everything it started (Popen made with tree_popen_kwargs), then reaps it."""
+    if sys.platform == 'win32':
+        try:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=KILL_WAIT_S,
+                           creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
+        except OSError:
+            pass
+    try:
+        proc.kill()  # taskkill or killpg failed; harmless when it is gone
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=KILL_WAIT_S)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_bounded(args: list[str], *, timeout: float, env: Mapping[str, str] | None = None, cwd: Path | None = None,
+                stdin_text: str | None = None) -> Ran | None:
+    """The program's exit code and its UTF-8 output; None when it is missing or did not finish within `timeout`."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as given:
+        if stdin_text is not None:
+            given.write(stdin_text.encode('utf-8'))
+            given.seek(0)
+        try:
+            proc = subprocess.Popen(args, stdin=given if stdin_text is not None else subprocess.DEVNULL,
+                                    stdout=out, stderr=err, cwd=cwd, env=dict(env) if env is not None else None,
+                                    **tree_popen_kwargs())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            return None
+        out.seek(0)
+        err.seek(0)
+        return Ran(code, out.read().decode('utf-8', 'replace'), err.read().decode('utf-8', 'replace'))

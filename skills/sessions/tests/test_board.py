@@ -1,0 +1,303 @@
+"""Tests for `board`: one compact page on what every session in the project is doing, for the coordinator."""
+import pytest
+
+import sessions
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
+                     project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
+from sessions import Space, State
+
+
+def board(root, sid=SID_A, pid=100, states=None):
+    states = states or {}
+
+    def state_of(p, start):
+        return states.get(p, State.RUNNING)
+
+    env = me(root, sid=sid, pid=pid)
+    caller = sessions.find_caller(root, env)
+    directory = sessions.build_directory(root, env, NOW, state_of, caller=caller)
+    return sessions.format_board(root, caller, directory, sessions.load_session_files(caller.root), NOW, state_of)
+
+
+def test_the_board_shows_each_sessions_state_status_requests_and_wait_never_their_text(tmp_path):
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'attachments plan, task 5',
+                                                  'next': ['task 6 [delivers]', 'task 7'], 'stuck': '',
+                                                  'at': '2026-10-06T19:48:00Z'},
+             backlog=[request(SID_B, 'ships', job='fit the craft guns', text='SECRET whole message')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    text = board(tmp_path, sid=SID_C, pid=102)
+    assert text.splitlines()[0].startswith('Acme: no coordinator. ')
+    assert 'guns (busy; status 12 min old): attachments plan, task 5' in text
+    assert '  next: j2 task 6 [delivers]; j3 task 7' in text  # stage 4: j1 is ships' request
+    assert '  open: 1 from ships: fit the craft guns (' in text
+    assert 'ships (idle; no status)' in text and '  waits on guns: fit the craft guns' in text
+    assert 'SECRET' not in text
+
+
+def test_the_header_names_the_coordinator_and_only_it_is_pointed_to_its_instructions(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    text = board(tmp_path, sid=SID_C, pid=102)
+    first, second, rest = text.split('\n', 2)
+    assert first.startswith('Acme: coordinator terrain (running). ')
+    assert second.startswith('You are the coordinator: your instructions are ') and second.endswith('coordinator.md')
+    assert 'terrain (' not in rest  # its own row is the header
+    other = board(tmp_path)
+    assert 'You are the coordinator' not in other
+    assert other.splitlines()[0].startswith('Acme: coordinator terrain (running). ')
+
+
+def test_only_the_coordinator_is_told_when_its_notebook_is_over_its_size(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    notebook = project(tmp_path) / '.claude' / 'session-roles' / '_coordinator.md'
+    notebook.write_text('# Notebook\n' + 'word ' * 1_400, encoding='utf-8')
+    assert 'Notebook' not in board(tmp_path, sid=SID_C, pid=102)
+    notebook.write_text('# Notebook\n' + 'word ' * 1_600, encoding='utf-8')
+    third = board(tmp_path, sid=SID_C, pid=102).splitlines()[2]
+    assert third == ('Notebook: 1,602 words, over 1,500: prune it now (standing choices stay; dated entries over a '
+                     'week old, superseded and finished ones go).')
+    assert 'Notebook' not in board(tmp_path)
+
+
+def test_the_board_shows_three_next_tasks_at_most_and_cuts_every_line(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'd' * 200, 'next': ['n1', 'n2', 'n3', 'n4', 'n5'],
+                                                'stuck': 's' * 200, 'at': '2026-10-06T19:00:00Z'})
+    text = board(tmp_path)
+    assert '  next: j1 n1; j2 n2; j3 n3' in text and 'n4' not in text
+    assert max(len(line) for line in text.splitlines()) <= 120 and text.count('...') == 2
+
+
+def test_a_session_idle_or_waiting_ten_minutes_or_more_shows_for_how_long(tmp_path):
+    # The heartbeat's sign that a cleared session stopped without a Done or Stuck line (a usage limit, an error).
+    crew(tmp_path)
+    now_ms = 1791316800000  # NOW, in milliseconds
+    write_record(tmp_path, 100, SID_A, statusUpdatedAt=now_ms - 25 * 60_000)
+    write_record(tmp_path, 101, SID_B, status='waiting', waitingFor='permission',
+                 statusUpdatedAt=now_ms - 3 * 3_600_000)
+    write_record(tmp_path, 102, SID_C, status='busy', statusUpdatedAt=now_ms - 3 * 3_600_000)
+    write_record(tmp_path, 103, SID_D, statusUpdatedAt=now_ms - 5 * 60_000)
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    text = board(tmp_path)
+    assert 'guns (idle for 25 min; no status)' in text
+    assert 'ships (waiting (permission) for 3 h; no status)' in text
+    assert 'terrain (busy; no status)' in text  # a running turn is never stopped
+    assert 'UI (idle; no status)' in text  # under ten minutes: still between turns
+    unverified = board(tmp_path, sid=SID_C, pid=102, states={100: State.UNVERIFIED})
+    assert 'guns (idle for 25 min, unverified; no status)' in unverified
+
+
+def test_a_status_whose_time_cannot_be_read_says_so(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits', 'next': [], 'stuck': '', 'at': 'yesterday'})
+    assert 'ships (idle; status ? old): fits' in board(tmp_path)
+
+
+def test_sessions_not_running_appear_only_with_requests_or_a_status(tmp_path):
+    crew(tmp_path)
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z',
+             backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
+    assert 'not running: UI (1 open: draw the ammo counter)' in board(tmp_path)
+    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
+    assert 'UI' not in board(tmp_path)
+
+
+def test_the_board_writes_nothing_and_clears_nothing_out(tmp_path):
+    crew(tmp_path)
+    old = put_file(tmp_path, SID_D, 'Long closed.')  # a file the listing would clear out
+    folder = project(tmp_path) / '.claude' / 'session-roles'
+    before = sorted(path.name for path in folder.iterdir())
+    assert sessions.run_board(tmp_path, me(tmp_path), NOW, state_of=lambda p, s: State.RUNNING) == 0
+    assert sorted(path.name for path in folder.iterdir()) == before and old.exists()
+
+
+def test_the_board_refuses_in_a_project_not_set_up(tmp_path):
+    plain = project(tmp_path, 'Input', set_up=False)
+    write_record(tmp_path, 100, SID_A, cwd=str(plain))
+    with pytest.raises(sessions.Refusal, match='not set up'):
+        sessions.run_board(tmp_path, me(tmp_path), NOW)
+
+
+def test_the_coordinators_own_requests_wait_and_stuck_line_sit_under_the_header(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    put_file(tmp_path, SID_C, 'Coordinator.', status={'doing': 'the day', 'next': [], 'stuck': 'waiting for Robin',
+                                                      'at': '2026-10-06T19:50:00Z'},
+             backlog=[request(SID_A, 'guns', job='place the turret bug')],
+             waiting=wait_on(SID_B, 'ships', job='a decision'))
+    head, _, rest = board(tmp_path, sid=SID_C, pid=102).partition('\n\n')
+    assert '\n  stuck, needs Robin: waiting for Robin' in head and '\n  waits on ships: a decision' in head
+    assert '\n  open: 1 from guns: place the turret bug (' in head and 'turret bug' not in rest
+
+
+def test_a_status_written_this_minute_reads_under_a_minute_old(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits', 'next': [], 'stuck': '', 'at': '2026-10-06T19:59:31Z'})
+    assert 'ships (idle; status under a minute old): fits' in board(tmp_path)
+
+
+def test_twelve_sessions_writing_at_the_caps_fit_in_about_two_thousand_tokens(tmp_path):
+    sids = [f'{n:08x}-0000-4000-8000-000000000000' for n in range(12)]
+    long = 'x' * 200
+    for n, sid in enumerate(sids):
+        write_record(tmp_path, 200 + n, sid, status='busy')
+        write_transcript(tmp_path, sid, jsonl(title(sid, f'session {n}')))
+        put_file(tmp_path, sid, 'Part.', status={'doing': long, 'next': [long] * 5, 'stuck': long,
+                                                 'at': '2026-10-06T19:00:00Z'},
+                 backlog=[request(sids[n - 1], f'session {n - 1}', job=long)] * 3,
+                 waiting=wait_on(sids[n - 1], f'session {n - 1}', job=long))
+    text = board(tmp_path, sid=sids[0], pid=200)
+    # about 2,000 tokens; a cleared: line on each (stage 2) adds about 700 characters (8,685 measured)
+    # + the Jobs block: blank, summary, intake (stage 3)
+    assert len(text.splitlines()) <= 12 * 5 + 6 and len(text) <= 8000
+
+
+def test_the_board_shows_the_day_and_each_sessions_clearance_beside_what_it_is_doing(tmp_path):
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     day={'id': '2026-10-06T19:12:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': 20},
+                     grants={SID_A: {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7',
+                                     'granted': '2026-10-06T19:30:00Z', 'pid': 100, 'procStart': str(START + 100)}})
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'attachments task 5', 'next': ['task 6'], 'stuck': '',
+                                                  'at': '2026-10-06T19:48:00Z'},
+             starts=[{'day': '2026-10-06T19:12:00Z', 'task': 'attachments task 5', 'at': '2026-10-06T19:31:00Z',
+                      'by': 'grant', 'grant': '2026-10-06T19:30:00Z'}])
+    text = board(tmp_path, sid=SID_C, pid=102)
+    since = sessions._clock('2026-10-06T19:12:00Z')
+    assert f'Day: open since {since}, normal mode, 1 of 3 places held (guns: busy), 1 of 20 started.' in text
+    assert '  next: j1 task 6\n  cleared: 2 of 3 left (attachments tasks 5-7)' in text
+
+
+def test_the_board_says_when_no_day_is_open_or_when_it_closed(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    assert 'Day: none open.' in board(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day={'id': '2026-10-06T09:00:00Z',
+                                                             'closed': '2026-10-06T19:00:00Z'})
+    assert f'Day: closed at {sessions._clock("2026-10-06T19:00:00Z")}.' in board(tmp_path)
+
+
+# -- spaces (spec 2026-10-14-spaces-design §3) ----------------------------------------------------
+
+def mixed_crew(root):
+    """guns busy with a command for the user; ships idle, stuck, waiting on guns; terrain the coordinator; UI
+    closed, holding a request."""
+    crew(root, statuses=('busy', 'idle', 'idle'))
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    put_file(root, SID_A, 'Weapons.', status={'doing': 'attachments plan, task 5', 'next': ['task 6', 'task 7'],
+                                              'stuck': '', 'at': '2026-10-06T19:48:00Z'},
+             asks=[{'id': 1, 'run': 'Scripts/gates.ps1 -All', 'why': 'the gates need the GPU',
+                    'at': '2026-10-06T19:50:00Z'}])
+    put_file(root, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'),
+             status={'doing': 'nothing', 'next': [], 'stuck': 'which hull?', 'at': '2026-10-06T19:30:00Z'})
+    put_file(root, SID_D, 'UI.', backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
+    write_transcript(root, SID_D, jsonl(title(SID_D, 'UI')))
+
+
+def test_the_board_without_spaces_is_unchanged(tmp_path):
+    # Captured whole at 142fbca, before the board learned spaces (plan review R-M8); the first line carries the time.
+    mixed_crew(tmp_path)
+    assert board(tmp_path).split('\n', 1)[1] == (
+        'Day: none open.\n\nguns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
+        '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
+        '  waits on guns: fit the craft guns\nnot running: UI (1 open: draw the ammo counter)'
+        '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
+
+
+def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
+    mixed_crew(tmp_path)
+    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns', 'ships')), Space('World', 'maps.', ('terrain',)),
+                Space('Interface', 'screens.', ('ui',)))
+    assert board(tmp_path).split('\n', 1)[1] == (
+        'Day: none open.\n\n'
+        '[Game] 2 running: 1 busy, 2 wait on the user\n'
+        'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
+        '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
+        '  waits on guns: fit the craft guns\n'
+        '[Interface] 0 running\n'
+        'not running: UI (1 open: draw the ammo counter)'
+        '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
+
+
+def test_the_board_puts_unplaced_and_renamed_sessions_under_no_space_last(tmp_path):
+    crew(tmp_path)
+    with_spaces(tmp_path, Space('World', 'maps.', ('terrain', 'rifles')))  # guns was called rifles once
+    lines = board(tmp_path).splitlines()
+    assert lines.index('[World] 1 running') < lines.index('[No space] 2 running')
+    assert lines[lines.index('[No space] 2 running') + 1].startswith('guns (')
+    assert sum(line.startswith('[') for line in lines) == 2
+
+
+def test_a_stuck_line_says_who_can_unstick_it_and_a_wait_is_not_said_twice(tmp_path):
+    # Board truth §3: needs the user, waiting on a session (its name now, its last name when closed, else its id's
+    # start), or blocked. A line from before kinds is the user's.
+    crew(tmp_path)
+    put_file(tmp_path, SID_D, 'UI.')
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))  # closed: no record
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'd', 'next': [], 'stuck': 'the gates are red',
+                                                  'stuckOn': 'blocked', 'at': '2026-10-06T19:50:00Z'})
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'd', 'next': [], 'stuck': 'the hull plates',
+                                                'stuckOn': SID_D, 'at': '2026-10-06T19:50:00Z'})
+    put_file(tmp_path, SID_C, 'Maps.', status={'doing': 'd', 'next': [], 'stuck': 'which map?',
+                                               'at': '2026-10-06T19:50:00Z'})
+    text = board(tmp_path)
+    assert '\n  stuck, blocked: the gates are red' in text
+    assert '\n  stuck, waiting on UI: the hull plates' in text
+    assert '\n  stuck, needs Robin: which map?' in text
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'd', 'next': [], 'stuck': 'the hull plates',
+                                                'stuckOn': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+                                                'at': '2026-10-06T19:50:00Z'})
+    assert '\n  stuck, waiting on aaaaaaaa: the hull plates' in board(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'),
+             status={'doing': 'd', 'next': [], 'stuck': 'fit the craft guns', 'stuckOn': SID_A,
+                     'at': '2026-10-06T19:50:00Z'})
+    text = board(tmp_path)
+    assert '\n  waits on guns: fit the craft guns' in text and 'stuck, waiting on guns' not in text
+
+
+def test_the_board_flags_a_stale_line_and_counts_empty_tabs_on_one_line(tmp_path):
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'task 5', 'next': [], 'stuck': '',
+                                                  'at': '2026-10-06T19:20:00Z'})
+    write_record(tmp_path, 103, SID_D, statusUpdatedAt=1791313200000)
+    text = board(tmp_path)
+    assert '\nguns (busy; status 40 min old, may be out of date): task 5' in text
+    assert text.endswith('\n1 empty Claude tab (nothing typed since opened or cleared): use or close it.') and SID_D[:8] not in text
+
+
+def test_the_jobs_block_lists_work_past_intake_furthest_first_and_counts_intake(tmp_path):
+    crew(tmp_path)
+    guns = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    ships = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
+    cli(tmp_path, 'job', 'new', 'Fit the gun', **guns)
+    cli(tmp_path, 'job', '--stage', 'build', **guns)
+    cli(tmp_path, 'job', 'new', 'Craft hull', **ships)
+    cli(tmp_path, 'job', '--stage', 'review', **ships)
+    put_file(tmp_path, SID_C, 'Terrain.', backlog=[request(SID_A, 'guns', job='a ridge', text='SECRET'),
+                                                   request(SID_B, 'ships', job='a pier')])
+    cli(tmp_path, 'job', 'new', 'Finished', **guns)
+    cli(tmp_path, 'job', 'done', **guns)
+    text = board(tmp_path)
+    block = text[text.index('Jobs:'):].splitlines()
+    assert block == [
+        'Jobs: 2 past intake, 2 at intake, 1 done today.',
+        '  j2  review  Craft hull  (ships; current; under a minute in review; your request)',
+        '  j1  build  Fit the gun  (guns; current; under a minute in build; your request)',
+        '  intake: 2 (terrain 2)',
+    ]
+    assert 'SECRET' not in text
+
+
+def test_a_project_with_no_jobs_has_no_jobs_block(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.')
+    assert 'Jobs:' not in board(tmp_path)

@@ -1,0 +1,286 @@
+import { describe, expect, test } from 'claude-code/testing'
+import { parse } from '../hooks/shell.ts'
+import { gitDirs, judge } from '../hooks/rules.ts'
+
+const CWD = 'C:/Dev/Acme'
+const HOME = 'C:/Users/Robin'
+
+type Where = {
+  shell?: 'bash' | 'powershell'
+  sessions?: boolean | ((dir: string) => boolean | undefined)
+  kinds?: Record<string, 'file' | 'dir'> // what is on disk, by absolute path; anything else is unknown
+  linux?: boolean // run from /home/robin/proj, home /home/robin
+}
+
+const verdict = (text: string, where: Where = {}) => {
+  const sessions = where.sessions ?? true
+  const at = typeof sessions === 'function' ? sessions : () => sessions
+  const place = where.linux ? { cwd: '/home/robin/proj', home: '/home/robin' } : { cwd: CWD, home: HOME }
+  return judge(parse(text, where.shell ?? 'bash', place), at, path => where.kinds?.[path])
+}
+const blocked = (rule: string, texts: string[], where: Where = {}) => {
+  for (const text of texts) {
+    const got = verdict(text, where)
+    if (got === null || !got.includes(`guard ${rule}`)) throw new Error(`expected ${rule} to block: ${text}\ngot: ${got}`)
+  }
+}
+const allowed = (texts: string[], where: Where = {}) => {
+  for (const text of texts) {
+    const got = verdict(text, where)
+    if (got !== null) throw new Error(`expected allowed: ${text}\ngot: ${got}`)
+  }
+}
+
+describe('G1 python with no program', () => {
+  test('blocks every interpreter started with no program', () => {
+    blocked('G1', [
+      'python', 'python3', 'python3.13', 'pythonw', 'pypy3', 'py', 'py -3', 'py -3.13', 'python -u', 'python -X utf8',
+      'python -i', 'python -', 'python -i f.py',
+      'C:/Users/Robin/AppData/Local/Programs/Python/Python313/python.exe',
+      'timeout 10 python', 'bash -c python', 'cmd /c python', 'echo $(python)',
+    ])
+  })
+
+  test('blocks it in PowerShell too, here-string argument included', () => {
+    blocked('G1', [
+      'python', '& "C:\\Python313\\python.exe"', 'python - @"\nprint(1)\n"@', 'Start-Process python -NoNewWindow',
+      '$v = python', 'powershell -Command python',
+    ], { shell: 'powershell' })
+  })
+
+  test('blocks it in every project, set up for /sessions or not', () => {
+    blocked('G1', ['python'], { sessions: false })
+  })
+
+  test('allows a program, a module, code, or a stdin that is redirected', () => {
+    allowed([
+      'python f.py', 'python -c "print(1)"', 'python -m pytest -q', "python - <<'EOF'\nprint(1)\nEOF",
+      'cat f | python -', 'python - < f.py', 'python -i < f.py', 'python -V', 'python --version', 'python -h',
+      'py -3 f.py', 'py -0', 'py --list', 'python -u f.py', 'python -X utf8 f.py', 'python -ccode', 'python -mpytest',
+      'python3 -I -c x', 'python -- f.py', 'python -W ignore f.py', 'echo python', 'pip install x', 'pytest -q',
+    ])
+    allowed(['Start-Process python -ArgumentList "f.py"', "'print(1)' | python -", 'python -c "print(1)"'], {
+      shell: 'powershell',
+    })
+  })
+})
+
+describe('G2 sweeping add', () => {
+  test('blocks every sweeping form', () => {
+    blocked('G2', [
+      'git add -A', 'git add --all', 'git add -u', 'git add --update', 'git add .', 'git add "."', "git add '*'",
+      'git add :/', 'git add -- .', 'git add -vA', 'git -C /c/Dev/Acme add -A', 'git -c core.x=1 add -A',
+      'git --no-pager add .', 'git add ./', 'git add :(top)',
+    ])
+    blocked('G2', ['git add -A'], { shell: 'powershell' })
+  })
+
+  test('allows named files, a pathspec file, intent-to-add and dry runs', () => {
+    allowed(['git add a.txt b/c.txt', 'git add --pathspec-from-file=f', 'git add -N new.txt', 'git add -An'])
+  })
+
+  test('allows -A and -u limited to named paths, which stage only those (Fable review M9)', () => {
+    allowed(['git add -u a.txt', 'git add -A docs/x.md', 'git add -u -- a b', 'git add --all -- a'])
+    blocked('G2', ['git add -u .', 'git add -A -- .', 'git add -u :/'])
+  })
+
+  test('applies only in projects set up for /sessions', () => {
+    allowed(['git add -A'], { sessions: false })
+  })
+})
+
+describe('G3 commit without paths', () => {
+  test('blocks a commit that would take the whole index or every change', () => {
+    blocked('G3', [
+      'git commit -m x', 'git commit -am x', 'git commit -a -m x -- f', 'git commit --all -m x -- f',
+      'git commit --amend -m x -- f', 'git commit -m x -- .', 'git commit -m x :/', 'git commit -i -m x -- f',
+      "git commit -F - <<'EOF'\nmsg\nEOF", 'git -c user.name=x commit -m x',
+    ])
+  })
+
+  test('allows a commit by pathspec in every message form', () => {
+    allowed([
+      'git commit -m x -- a b', 'git commit -F msg.txt -- a', 'git commit -m "x" a.txt', 'git commit -mx -- a',
+      'git commit --message=x -- a', 'git commit --pathspec-from-file=f -m x', 'git commit --dry-run',
+      'git commit-tree T -p P -F m', 'git commit -m "git add -A was wrong" -- a',
+      'git commit -m "$(cat <<\'EOF\'\nSkills cut (fewer tokens)\n\ngit add -A\nEOF\n)" -- a b',
+      "git commit -q -F - -- a.md <<'EOF'\nFix (the thing)\nEOF",
+    ])
+    allowed(["git commit -m @'\nFix (the thing)\n'@ -- a"], { shell: 'powershell' })
+  })
+
+  test('applies only in projects set up for /sessions', () => {
+    allowed(['git commit -am x'], { sessions: false })
+  })
+
+  test('blocks a folder as a pathspec: it commits every change under it, other sessions\' edits included (I7)', () => {
+    const kinds = { 'C:/Dev/Acme/Plugins': 'dir', 'C:/Dev/Acme/Plugins/a.cpp': 'file' } as const
+    blocked('G3', ['git commit -m x -- Plugins', 'git commit -m x -- Plugins/a.cpp Plugins/'], { kinds })
+    blocked('G3', ['cd /c/Dev && git -C Acme commit -m x -- Plugins'], { kinds })
+    allowed(['git commit -m x -- Plugins/a.cpp', 'git commit -m x -- Plugins/new.cpp'], { kinds })
+  })
+})
+
+describe('G4 destroying others work', () => {
+  test('blocks restores, resets, stashes, cleans and branch moves', () => {
+    blocked('G4', [
+      'git checkout -- a', 'git checkout HEAD -- a', 'git checkout .', 'git checkout main', 'git checkout -b x',
+      'git switch main', 'git restore a', 'git restore -W --staged a', 'git reset --hard', 'git reset --keep HEAD~1',
+      'git reset --soft HEAD~1', 'git reset', 'git reset HEAD~1', 'git stash', 'git stash push', 'git stash save x',
+      'git stash drop', 'git stash clear', 'git clean -fdx', 'git clean -f', 'git rebase main', 'git merge x',
+      'git pull',
+    ])
+  })
+
+  test('allows unstaging, looking, and stashing named paths', () => {
+    allowed([
+      'git checkout', 'git restore --staged a', 'git restore -S a', 'git reset -- a', 'git reset HEAD a',
+      'git stash list', 'git stash show', 'git stash pop', 'git stash push -- a b', 'git clean -n', 'git clean -fn',
+      'git merge-base a b', 'git checkout --help', 'git status', 'git diff -- a', 'git log --oneline -3',
+    ])
+  })
+
+  test('a reset naming one word unstages it when the word is a path on disk, else moves the branch (M9)', () => {
+    const kinds = { 'C:/Dev/Acme/docs': 'dir', 'C:/Dev/Acme/README': 'file' } as const
+    allowed(['git reset docs', 'git reset README', 'git reset -q docs'], { kinds })
+    blocked('G4', ['git reset main', 'git reset docs'], {})
+  })
+
+  test('blocks a stash, reset or unstage whose pathspec sweeps the whole tree (Fable review C1, I6)', () => {
+    blocked('G4', [
+      'git stash push -- .', 'git stash push .', 'git stash -- .', 'git stash push -- :/', "git stash push -- '*'",
+      'git stash push -u -- .', 'git stash push --include-untracked .',
+      'git reset -- .', 'git reset .', 'git reset HEAD -- .', 'git reset -q HEAD .', 'git restore --staged .',
+      'git restore -S -- :/',
+    ])
+  })
+
+  test('PowerShell stop-parsing --% hides nothing from the rules (Fable review C2)', () => {
+    blocked('G2', ['git --% add .', 'git --% add -A'], { shell: 'powershell' })
+    blocked('G3', ['git --% commit -m "x"', 'git --% commit -am x'], { shell: 'powershell' })
+    blocked('G4', ['git --% checkout -- f', 'git --% stash'], { shell: 'powershell' })
+    allowed(['git --% log --format=%H', 'git --% commit -m "x" -- a.txt'], { shell: 'powershell' })
+  })
+
+  test('a pathspec that climbs to the working folder or above sweeps like . (Fable review I7)', () => {
+    blocked('G3', ['git commit -m x -- ../Acme', 'git commit -m x -- ..', 'cd Plugins && git commit -m x -- ..'])
+    blocked('G2', ['git add ../Acme'])
+    blocked('G4', ['git stash push -- ..', 'git reset -- ../Acme'])
+    allowed(['git commit -m x -- ../Acme/a.txt', 'cd Plugins && git commit -m x -- ../docs/a.md'])
+  })
+
+  test("names the project's own shared-file rule, touch, and undoing your own edit; no one project's paths", () => {
+    const text = verdict('git checkout HEAD -- a') ?? ''
+    expect(text).toContain('.claude/rules/sessions.md')
+    expect(text).not.toContain('Acme')
+    expect(text).toContain('touch')
+    expect(text).toContain('git diff -- <path>')
+  })
+})
+
+describe('where a command runs', () => {
+  const acmeOnly = (dir: string) => dir.startsWith('C:/Dev/Acme')
+
+  test('a cd or -C into another repository is judged there', () => {
+    allowed(['cd /c/Dev/ClaudeSessions && git commit -am x', 'git -C /c/Dev/ClaudeSessions add -A'], {
+      sessions: acmeOnly,
+    })
+    blocked('G2', ['cd /c/Dev/ClaudeSessions && cd ../Acme && git add -A'], { sessions: acmeOnly })
+  })
+
+  test('an unknown directory or an unknown project leaves the git rules off', () => {
+    allowed(['cd $X && git add -A'])
+    allowed(['git add -A'], { sessions: () => undefined })
+  })
+
+  test('gitDirs lists each directory a git command runs in', () => {
+    const parsed = parse('git status; git -C /c/Dev/x add a; cd $Y && git add b', 'bash', { cwd: CWD, home: HOME })
+    expect(gitDirs(parsed)).toEqual([CWD, 'C:/Dev/x'])
+  })
+})
+
+describe('text that is not a command', () => {
+  test('comments, messages and heredoc bodies naming forbidden commands', () => {
+    allowed([
+      '# git add -A\necho hi', 'echo "git add -A"', "cat <<'EOF' > notes.md\ngit add -A\npython\nEOF",
+      'grep -n "git checkout --" CLAUDE.md',
+    ])
+  })
+
+  test('an uncertain parse is allowed', () => {
+    allowed(['git add -A "'])
+  })
+})
+
+describe('the shared-file commit recipe', () => {
+  test('both of its calls pass', () => {
+    allowed([
+      [
+        'cd /c/Dev/Acme',
+        'p=docs/playtest-queue.md',
+        'd="Saved/SharedCommit/$CLAUDE_PID"',
+        'c="$d/$(printf \'%s\' "$p" | tr / _)"',
+        'mkdir -p "$d"',
+        'git rev-parse "HEAD:$p" > "$c.base"',
+        'git cat-file blob "HEAD:$p" > "$c.orig"',
+        'cp "$c.orig" "$c"',
+        'echo "$c"',
+      ].join('\n'),
+      [
+        'set -euo pipefail',
+        'cd /c/Dev/Acme',
+        'D="Saved/SharedCommit/$CLAUDE_PID"',
+        'PATHS=(docs/playtest-queue.md)',
+        'COPIES=("$D/docs_playtest-queue.md")',
+        'MSG="$D/msg.txt"',
+        'OLD=$(git rev-parse HEAD)',
+        'for i in "${!PATHS[@]}"; do',
+        '  p=${PATHS[$i]}; c=${COPIES[$i]}',
+        '  # The shared index must hold HEAD\'s version of this path, or exactly this commit\'s: the last loop rewrites it.',
+        '  staged=$(git ls-files -s -- "$p" | cut -d\' \' -f2)',
+        '  headblob=$(git rev-parse -q --verify "$OLD:$p" || true)',
+        '  [ "$staged" = "$headblob" ] || [ "$staged" = "$(git hash-object --path="$p" "$c")" ] || { echo "STOP: $p is staged by someone else"; exit 1; }',
+        '  if [ -f "$c.base" ]; then',
+        '    [ "$headblob" = "$(cat "$c.base")" ] || { echo "STOP: $p changed in HEAD since the copy was taken - take a new copy"; exit 1; }',
+        '  fi',
+        'done',
+        'IDX="$(git rev-parse --absolute-git-dir)/index-shared-commit-$$"',
+        'export GIT_INDEX_FILE="$IDX"',
+        'git read-tree "$OLD"',
+        'for i in "${!PATHS[@]}"; do',
+        '  p=${PATHS[$i]}; c=${COPIES[$i]}',
+        '  mode=$(git ls-tree "$OLD" -- "$p" | cut -d\' \' -f1)',
+        '  git update-index --add --cacheinfo "${mode:-100644},$(git hash-object -w --path="$p" "$c"),$p"',
+        'done',
+        'TREE=$(git write-tree)',
+        'unset GIT_INDEX_FILE',
+        'rm -f "$IDX"',
+        'NEW=$(git commit-tree "$TREE" -p "$OLD" -F "$MSG")',
+        'git update-ref -m "commit (shared-file): $(head -1 "$MSG")" "$(git symbolic-ref HEAD)" "$NEW" "$OLD"',
+        'for p in "${PATHS[@]}"; do',
+        '  git update-index --add --cacheinfo "$(git ls-tree "$NEW" -- "$p" | cut -d\' \' -f1),$(git rev-parse "$NEW:$p"),$p"',
+        'done',
+        'git log --oneline -1',
+      ].join('\n'),
+    ])
+  })
+})
+
+describe('on Linux', () => {
+  const project = (dir: string) => dir === '/home/robin/proj' || dir.startsWith('/home/robin/proj/')
+
+  test('the git rules apply in the project, following cd, -C and ~', () => {
+    blocked('G2', ['git add -A', 'cd sub && git add -A', 'git add ..', 'git -C /home/robin/proj add .', 'cd ~/proj && git add -A'], {
+      linux: true,
+      sessions: project,
+    })
+  })
+
+  test('and stay off outside it', () => {
+    allowed(['cd /tmp && git add -A', 'git -C /srv/other add -A', 'cd /c/Dev && git add -A'], { linux: true, sessions: project })
+  })
+
+  test('a folder as a commit pathspec is refused there too', () => {
+    blocked('G3', ['git commit -m x -- src'], { linux: true, sessions: project, kinds: { '/home/robin/proj/src': 'dir' } })
+  })
+})

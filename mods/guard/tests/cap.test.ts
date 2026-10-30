@@ -1,0 +1,192 @@
+import type { On } from 'claude-code'
+import { expect, test } from 'claude-code/testing'
+
+// The engine's side of a subagent's life, as the cap reads it: the spawn names the agent, each model step reports
+// usage (input + cache read + cache write + output = the context the next request carries), and its tool calls
+// reach a Grep that answers. `reached` lists the calls the cap let through.
+const world = (on: On) => {
+  const reached: string[] = []
+  let context = 0
+  on('agent.spawn', () => ({ model: 'opus', agentId: 'a1' }))
+  on('turn.step', async function* ($, e) {
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: '',
+      toolUses: [],
+      stopReason: 'tool_use' as const,
+      usage: { input_tokens: 10, cache_read_input_tokens: context - 1010, cache_creation_input_tokens: 500, output_tokens: 500, model: 'opus' },
+    }
+  })
+  on('tool.call', { tool: 'Grep' }, ($, e) => {
+    reached.push(e.pattern)
+    return { result: { mode: 'files_with_matches', filenames: [], numFiles: 0 } as never }
+  })
+  return { reached, setContext: (tokens: number) => (context = tokens) }
+}
+
+const SPAWN = { tool_use_id: 'u1', description: 'build', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'opus', background: true, fork: false } as const
+
+// One model step of agent `agentId` (main when undefined) at `tokens` of context, read to its end.
+const step = async ($: Parameters<Parameters<typeof test>[1]>[0], agentId: string | undefined, tokens: number, setContext: (n: number) => void) => {
+  setContext(tokens)
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'opus', messageCount: 2, ...(agentId ? { agentId } : {}) })
+  for await (const _ of stream) {
+    // Nothing streams from the fake: only the result matters.
+  }
+  return stream.result
+}
+
+const grep = ($: Parameters<Parameters<typeof test>[1]>[0], pattern: string, agentId?: string) =>
+  $.tool.call({ tool: 'Grep', pattern, ...(agentId ? { agentId } : {}) } as never) as Promise<{ deny?: string; context?: readonly string[] }>
+
+test('an agent under its warn line hears nothing', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
+  await step($, 'a1', 150_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(reached).toEqual(['x'])
+  expect(result.context ?? []).toEqual([])
+})
+
+test('an agent past 80% of the default cap is told its context once', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
+  await step($, 'a1', 205_000, setContext)
+  const first = await grep($, 'x', 'a1')
+  const second = await grep($, 'y', 'a1')
+  expect(reached).toEqual(['x', 'y'])
+  expect(first.context?.join('\n')).toContain('205k of your 250k context cap')
+  expect(second.context ?? []).toEqual([])
+})
+
+test('an agent at its cap has every tool call refused, with what to do instead', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
+  await step($, 'a1', 251_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(reached).toEqual([])
+  expect(result.deny).toContain('251k of your 250k context cap')
+  expect(result.deny).toContain('deliver your report now')
+})
+
+test("past its cap an agent's leftover commands can still be stopped (CIDE #23)", async ($, on) => {
+  const { setContext } = world(on)
+  on('tool.call', { tool: 'TaskStop' as never }, () => ({ result: 'stopped' as never }))
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
+  await step($, 'a1', 300_000, setContext)
+  const result = (await $.tool.call({ tool: 'TaskStop', task_id: 'b1', agentId: 'a1' } as never)) as { deny?: string }
+  expect(result.deny).toBeUndefined()
+})
+
+// Live check 2026-10-18 (agent a14702235e137ec71): refusing the hand-back lost the report it was told to send.
+test('an agent past its cap can still deliver its report', async ($, on) => {
+  const { setContext } = world(on)
+  const delivered: string[] = []
+  on('tool.call', { tool: 'SubagentHandback' as never }, ($, e) => {
+    delivered.push((e as unknown as { message: string }).message)
+    return { result: 'delivered' as never }
+  })
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
+  await step($, 'a1', 300_000, setContext)
+  const result = (await $.tool.call({ tool: 'SubagentHandback', message: 'my report', agentId: 'a1' } as never)) as { deny?: string }
+  expect(result.deny).toBeUndefined()
+  expect(delivered).toEqual(['my report'])
+})
+
+test('a brief sets its own cap with a "Context cap: Nk" line', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.\nContext cap: 400k\nRead only BSFoo.cpp.' })
+  await step($, 'a1', 300_000, setContext)
+  const quiet = await grep($, 'x', 'a1')
+  await step($, 'a1', 330_000, setContext)
+  const warned = await grep($, 'y', 'a1')
+  expect(reached).toEqual(['x', 'y'])
+  expect(quiet.context ?? []).toEqual([])
+  expect(warned.context?.join('\n')).toContain('330k of your 400k context cap')
+})
+
+test('a resumed agent keeps its cap unless the resume names a new one', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Context cap: 300k' })
+  await $.agent.spawn({ ...SPAWN, prompt: 'Carry on.', resume: { agentId: 'a1' } })
+  await step($, 'a1', 260_000, setContext)
+  await grep($, 'x', 'a1')
+  await $.agent.spawn({ ...SPAWN, prompt: 'Finish the commit. Context cap: 250k', resume: { agentId: 'a1' } })
+  const refused = await grep($, 'y', 'a1')
+  expect(reached).toEqual(['x'])
+  expect(refused.deny).toContain('260k of your 250k context cap')
+})
+
+test('the cap option sets the default', { options: { agentContextCap: 100 } }, async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 101_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(reached).toEqual([])
+  expect(result.deny).toContain('101k of your 100k context cap')
+})
+
+// CIDE #2: `claude plugin install` leaves the option unset; the engine fills in plugin.json's default.
+// (`plugin configure --values-stdin` stores "250" as the number; a stored string would stop the module loading.)
+test('an unset cap option is the manifest default', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 251_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(reached).toEqual([])
+  expect(result.deny).toContain('251k of your 250k context cap')
+})
+
+test('a cap of 0 refuses nothing', { options: { agentContextCap: 0 } }, async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 900_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(reached).toEqual(['x'])
+  expect(result.context ?? []).toEqual([])
+})
+
+// The engine's own forks (memory, compaction) carry agent ids no spawn named, and start at the session's whole context.
+test('a loop whose spawn the guard never saw is not capped', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await step($, 'b7', 380_000, setContext)
+  const result = await grep($, 'x', 'b7')
+  expect(reached).toEqual(['x'])
+  expect(result.context ?? []).toEqual([])
+})
+
+test("a fork is not capped: it starts with its parent's whole context", async ($, on) => {
+  const { reached, setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, subagentType: 'fork', fork: true, prompt: 'Look into X.' })
+  await step($, 'a1', 380_000, setContext)
+  await grep($, 'x', 'a1')
+  expect(reached).toEqual(['x'])
+})
+
+test('an agent with no model step yet is let through', async ($, on) => {
+  const { reached } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await grep($, 'x', 'a1')
+  expect(reached).toEqual(['x'])
+})
+
+test('the main loop is never capped', async ($, on) => {
+  const { reached, setContext } = world(on)
+  await step($, undefined, 380_000, setContext)
+  const result = await grep($, 'x')
+  expect(reached).toEqual(['x'])
+  expect(result.context ?? []).toEqual([])
+})
+
+test('an agent that compacted below its warn line is warned again on the way back up', async ($, on) => {
+  const { setContext } = world(on)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 210_000, setContext)
+  await grep($, 'x', 'a1')
+  await step($, 'a1', 60_000, setContext)
+  await grep($, 'y', 'a1')
+  await step($, 'a1', 220_000, setContext)
+  const again = await grep($, 'z', 'a1')
+  expect(again.context?.join('\n')).toContain('220k of your 250k context cap')
+})

@@ -1,0 +1,394 @@
+"""Tests for `go`: whether a session may start other work now, answered in the design's order (spec §4.7)."""
+import shutil
+
+import pytest
+
+import sessions
+import sessions_store as store
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew,
+                     drop_coordinator, me, no_record, put_file, read_file, refuse_database, request, wait_on,
+                     write_record)
+from sessions import State
+
+DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
+GRANT = {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7', 'granted': '2026-10-06T13:00:00Z', 'pid': 100,
+         'procStart': str(START + 100)}
+
+
+def paced(root, day=DAY, grants=None):
+    """guns, ships and terrain running here, terrain (process 102) the coordinator, with its day and grants."""
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {})
+
+
+def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None):
+    states = states or {}
+    return sessions.run_go(root, me(root, sid=sid, pid=pid), NOW, task, entry,
+                           state_of=lambda p, start: states.get(p, State.RUNNING))
+
+
+def test_go_without_a_coordinator_says_go_and_writes_nothing(tmp_path, capsys):
+    crew(tmp_path)
+    assert go(tmp_path, 'attachments task 5') == 0
+    coordinator_file(tmp_path, SID_C, 102, START + 102)  # a role file, but no section in the agreement
+    assert go(tmp_path, 'attachments task 5') == 0
+    drop_coordinator(tmp_path)
+    coordinated(tmp_path)  # the section, but no session has taken the role
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n' * 3 and no_record(tmp_path)
+
+
+def test_the_coordinator_itself_always_goes(tmp_path, capsys):
+    paced(tmp_path, day=None)
+    assert go(tmp_path, 'read the board', sid=SID_C, pid=102) == 0
+    assert capsys.readouterr().out == 'Go (you are the coordinator).\n' and no_record(tmp_path, SID_C)
+
+
+def test_a_handover_started_by_its_title_keeps_its_sender(tmp_path, capsys):  # stage 4 review: as --entry does
+    paced(tmp_path, day={**DAY, 'closed': '2026-10-06T18:00:00Z'})
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert go(tmp_path, task='Fit the craft guns.') == 0
+    assert capsys.readouterr().out == 'Go: ships is waiting on this. Think which of your skills fit it, then start.\n'
+
+
+def test_work_its_running_sender_waits_on_goes_with_the_day_closed_and_is_recorded_as_a_wait(tmp_path, capsys):
+    paced(tmp_path, day={**DAY, 'closed': '2026-10-06T18:00:00Z'})
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')],
+             status={'doing': '', 'next': ['fit the craft guns', 'task 9'], 'stuck': '', 'at': '2026-10-06T19:00:00Z'},
+             starts=[{'day': '2026-10-05T09:00:00Z', 'task': 'yesterday', 'at': '2026-10-05T10:00:00Z', 'by': 'wait'}])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == 'Go: ships is waiting on this. Think which of your skills fit it, then start.\n'
+    data = read_file(tmp_path)
+    assert data['starts'] == [{'day': '2026-10-06T09:00:00Z', 'task': 'fit the craft guns',
+                               'at': '2026-10-06T20:00:00Z', 'by': 'wait'}]
+    assert data['status'] == {'doing': 'fit the craft guns', 'next': ['task 9'], 'stuck': '',
+                              'at': '2026-10-06T20:00:00Z'}
+
+
+def test_a_sender_waiting_through_another_session_counts_too(tmp_path, capsys):
+    paced(tmp_path)
+    write_record(tmp_path, 103, SID_D)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_D, 'UI', job='draw the ammo counter')])
+    put_file(tmp_path, SID_D, 'UI.', waiting=wait_on(SID_B, 'ships', job='a panel'))
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='the guns'))
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == f'Go: {SID_D[:8]} is waiting on this. Think which of your skills fit it, then start.\n'
+
+
+def test_cleared_work_goes_until_its_grant_is_spent_then_the_batch_is_used_up(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert [go(tmp_path, f'attachments task {n}') for n in (5, 6, 7, 8)] == [0, 0, 0, 3]
+    assert capsys.readouterr().out == ('Go: 2 more cleared after this one. Think which of your skills fit it, then start.\nGo: 1 more cleared after this one. Think which of your skills fit it, then start.\n'
+                                       'Go: this is the last one cleared. Think which of your skills fit it, then start.\n'
+                                       'Batch used up: send terrain one line (done, next, more?) and stop.\n')
+    data = read_file(tmp_path)
+    assert [start['task'] for start in data['starts']] == [f'attachments task {n}' for n in (5, 6, 7)]
+    assert {(start['day'], start['by'], start['grant']) for start in data['starts']} == {
+        ('2026-10-06T09:00:00Z', 'grant', '2026-10-06T13:00:00Z')}
+    assert data['status']['doing'] == 'attachments task 7'
+
+
+def test_cleared_work_goes_on_after_the_coordinator_closes_then_go_says_to_tell_the_user(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1}})
+    gone = {102: State.GONE}
+    assert go(tmp_path, 'attachments task 5', states=gone) == 0
+    assert go(tmp_path, 'attachments task 6', states=gone) == 3
+    assert capsys.readouterr().out.splitlines()[-1] == ('The coordinator is not running: tell Robin in one line and '
+                                                        'stop.')
+
+
+def test_with_no_day_open_or_the_day_closed_work_waits(tmp_path, capsys):
+    paced(tmp_path, day=None, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 3
+    paced(tmp_path, day={**DAY, 'closed': '2026-10-06T18:00:00Z'}, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 3
+    assert capsys.readouterr().out == 'Not cleared: no day is open. Write your status line and stop.\n' * 2
+    assert no_record(tmp_path)
+
+
+def test_work_with_no_grant_waits_for_the_coordinator(tmp_path, capsys):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='paint the hull')])
+    assert go(tmp_path, entry='j1') == 3  # ships waits on no one
+    assert capsys.readouterr().out == ('Not cleared: this waits for the coordinator, who sees it on the board. If it told '
+                                       'you to go, no grant is on record, and this decides: send it one line. '
+                                       'Write your status line and stop.\n')
+
+
+def test_a_grant_is_found_after_clear_and_a_write_by_its_process(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    write_record(tmp_path, 100, SID_D)  # guns (process 100) ran /clear: it is now conversation D
+    sessions.run_status(tmp_path, me(tmp_path, sid=SID_D), NOW, 'reading the plan', None, None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5', sid=SID_D) == 0
+    assert capsys.readouterr().out == 'Go: 2 more cleared after this one. Think which of your skills fit it, then start.\n'
+
+
+def test_a_sender_that_has_closed_no_longer_counts_as_waiting(tmp_path, capsys):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert go(tmp_path, entry='j1', states={101: State.GONE}) == 3
+    assert capsys.readouterr().out.startswith('Not cleared: this waits for the coordinator')
+
+
+def test_go_run_again_for_the_task_already_started_spends_nothing(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert go(tmp_path, 'attachments task 5') == 0  # run again, after a compaction say
+    assert capsys.readouterr().out == ('Go: 2 more cleared after this one. Think which of your skills fit it, then start.\n'
+                                       'Go (already started: attachments task 5).\n')
+    assert len(read_file(tmp_path)['starts']) == 1
+
+
+def test_go_without_the_records_says_to_tell_the_user_and_stop(tmp_path):
+    paced(tmp_path, grants={SID_A: GRANT})
+    shutil.rmtree(tmp_path / 'sessions')  # Claude Code's records cannot be read
+    with pytest.raises(sessions.Refusal, match='go cannot say whether this task may start: tell the user'):
+        go(tmp_path, 'attachments task 5')
+
+
+def test_go_entry_must_name_an_entry_this_session_holds(tmp_path):
+    paced(tmp_path)
+    with pytest.raises(sessions.Refusal, match='You have no open j1'):
+        go(tmp_path, entry='j1')
+
+
+def test_a_start_the_busy_database_refuses_is_not_go(tmp_path, monkeypatch):
+    paced(tmp_path, grants={SID_A: GRANT})
+    refuse_database(monkeypatch)
+    with pytest.raises(store.StoreBusy):
+        go(tmp_path, 'attachments task 5')
+    assert no_record(tmp_path)
+
+
+def test_a_waiting_sender_that_ran_clear_still_lets_its_request_go(tmp_path, capsys):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', pid=101, procStart=str(START + 101),
+             waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    write_record(tmp_path, 101, SID_D)  # ships (process 101) ran /clear: it is now conversation D, its file still B's
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out.endswith(' is waiting on this. Think which of your skills fit it, then start.\n')
+
+
+def test_a_waiting_sender_that_ran_clear_and_wrote_still_lets_its_request_go(tmp_path, capsys):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', pid=101, procStart=str(START + 101),
+             waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    write_record(tmp_path, 101, SID_D)  # ships ran /clear, then wrote its status line under its new id
+    sessions.run_status(tmp_path, me(tmp_path, sid=SID_D, pid=101), NOW, 'waiting on guns', None, None,
+                        state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out.endswith(' is waiting on this. Think which of your skills fit it, then start.\n')
+
+
+def test_a_receiver_that_ran_clear_and_wrote_still_takes_the_request_its_sender_waits_on(tmp_path, capsys):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', pid=100, procStart=str(START + 100),
+             backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    write_record(tmp_path, 100, SID_D)  # guns (process 100) ran /clear: it is now conversation D
+    sessions.run_status(tmp_path, me(tmp_path, sid=SID_D), NOW, 'reading the plan', None, None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1', sid=SID_D) == 0
+    assert capsys.readouterr().out == 'Go: ships is waiting on this. Think which of your skills fit it, then start.\n'
+
+
+def test_starts_made_with_no_day_on_file_keep_only_the_newest_five(tmp_path):
+    paced(tmp_path, day=None)
+    old = [{'day': '', 'task': f'task {n}', 'at': '2026-10-06T10:00:00Z', 'by': 'wait'} for n in range(5)]
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')], starts=old)
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert go(tmp_path, entry='j1') == 0
+    assert [start['task'] for start in read_file(tmp_path)['starts']] == [
+        'task 1', 'task 2', 'task 3', 'task 4', 'fit the craft guns']
+
+
+def test_a_start_takes_its_task_off_next_wherever_it_stood_and_clears_a_stuck_line(tmp_path):
+    # Board truth §2 (character's handover 1): the board showed a finished task as current and a cleared question
+    # as stuck.
+    paced(tmp_path, grants={SID_A: GRANT})
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'attachments task 4',
+                                                  'next': ['task 9', 'attachments task 5', 'task 10'],
+                                                  'stuck': 'which map?', 'stuckOn': 'user',
+                                                  'at': '2026-10-06T19:00:00Z'})
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert read_file(tmp_path)['status'] == {'doing': 'attachments task 5', 'next': ['task 9', 'task 10'],
+                                             'stuck': '', 'at': '2026-10-06T20:00:00Z'}
+
+
+def test_go_again_for_a_task_already_started_clears_its_stuck_line_and_spends_nothing(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    go(tmp_path, 'attachments task 5')
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, None, 'which map?', 'user', state_of=alive)
+    assert go(tmp_path, 'attachments task 5') == 0
+    data = read_file(tmp_path)
+    assert (data['status']['stuck'], 'stuckOn' in data['status'], len(data['starts'])) == ('', False, 1)
+    assert capsys.readouterr().out.endswith('Go (already started: attachments task 5).\n')
+
+
+def test_go_again_after_the_status_line_was_reworded_spends_nothing(tmp_path, capsys):
+    # j150 (bots j123, 10-16): a reload, a status line in the session's own words, then go --entry again: one task.
+    paced(tmp_path, grants={SID_A: GRANT})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Sights'], None, state_of=alive)
+    assert go(tmp_path, entry='j1') == 0
+    sessions.run_status(tmp_path, me(tmp_path), NOW, 'Sights: step 3 of 5, the reticle', None, None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == 'Go (already started: Sights).\n'
+    assert len(read_file(tmp_path)['starts']) == 1
+
+
+def test_batch_used_up_names_the_open_job_started_today(tmp_path, capsys):
+    # j168 (turrets j160 -> j165, 10-16): the rest of the current job listed as a next task became a job of its own,
+    # and go for it after a pause said only "Batch used up".
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1}})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Part A final'], None, state_of=alive)
+    assert go(tmp_path, entry='j1') == 0
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['build + verify fixes'], None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j2') == sessions.STOP
+    assert capsys.readouterr().out == (
+        'Batch used up. j1 (Part A final), your current job, started today and is still open: to carry on with it, '
+        'go --entry j1 (spends nothing), and job j2 drop if j2 is part of it. Else send terrain one line (done, next, '
+        'more?) and stop.\n')
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == 'Go (already started: Part A final).\n'
+
+
+def test_go_for_a_job_the_grant_does_not_name_stops_and_spends_nothing(tmp_path, capsys):
+    # j199 (sound, 10-17): go --entry j169 answered Go under a grant for j187 and used up the batch before it.
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1, 'tasks': 'j2 (Paint it), task 1'}})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Fit the gun', 'Paint it'], None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == sessions.STOP
+    assert capsys.readouterr().out == ('Not cleared: your grant is for j2, not j1: go --entry j2, or send terrain '
+                                       'one line (j1 next?) and stop.\n')
+    assert read_file(tmp_path).get('starts', []) == []
+    assert go(tmp_path, entry='j2') == 0
+    assert capsys.readouterr().out == 'Go: this is the last one cleared. Think which of your skills fit it, then start.\n'
+
+
+def test_go_for_a_job_under_a_grant_naming_no_jobs_goes(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1, 'tasks': 'one job (jobs list empty)'}})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Fit the gun'], None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == 'Go: this is the last one cleared. Think which of your skills fit it, then start.\n'
+
+
+# -- projects: a held task (spec 2026-10-16 "After", P1) -----------------------------------------------------------------
+
+def held_setting(root, coordinator=True):
+    """ships's j1 VLAN; guns's j2 Vault VM, current, which comes after j1."""
+    if coordinator:
+        paced(root)
+    else:
+        crew(root)
+    assert sessions.run_job(root, me(root, sid=SID_B, pid=101), NOW, ['new', 'VLAN']) == 0
+    assert sessions.run_job(root, me(root), NOW, ['new', 'Vault VM']) == 0
+    assert sessions.run_job(root, me(root), NOW, ['j2'], after=['j1']) == 0
+
+
+HELD_STOP = ('STOP: j2 comes after j1 (ships, intake), still open. Start another task; to start it anyway, the user '
+             'says so and you run job j2 current.\n')
+
+
+def test_go_entry_refuses_a_held_task(tmp_path, capsys):
+    held_setting(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j2') == sessions.STOP
+    assert capsys.readouterr().out == HELD_STOP
+
+
+def test_go_task_by_title_refuses_a_held_task(tmp_path, capsys):
+    held_setting(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, 'Vault VM') == sessions.STOP
+    assert capsys.readouterr().out == HELD_STOP
+
+
+def test_a_held_task_is_refused_with_no_coordinator_too(tmp_path, capsys):
+    held_setting(tmp_path, coordinator=False)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j2') == sessions.STOP
+    assert capsys.readouterr().out == HELD_STOP
+
+
+def test_job_current_starts_a_held_task_with_a_note(tmp_path, capsys):
+    held_setting(tmp_path, coordinator=False)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Other']) == 0
+    capsys.readouterr()
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j2', 'current']) == 0
+    found = capsys.readouterr()
+    assert found.out == 'j2 is your current job: Vault VM.\n'
+    assert 'j2 comes after j1, still open' in found.err
+
+
+@pytest.mark.parametrize('how', ['done', 'drop'])
+def test_closing_the_target_releases_the_hold(tmp_path, capsys, how):
+    held_setting(tmp_path, coordinator=False)
+    assert sessions.run_job(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, ['j1', how]) == 0
+    capsys.readouterr()
+    assert go(tmp_path, entry='j2') == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n'
+
+
+# -- a task of a dropped project (analysis and design spec, review I15) -------------------------------------------------
+
+def dropped_setting(root, coordinator=True, how='drop'):
+    """guns's p1 Vault and its j1 Vault VM, current; p1 then dropped (or done --anyway)."""
+    if coordinator:
+        paced(root)
+    else:
+        crew(root)
+    running = lambda pid, start: State.RUNNING  # noqa: E731
+    assert sessions.run_project(root, me(root), NOW, ['new', 'Vault'], state_of=running) == 0
+    assert sessions.run_job(root, me(root), NOW, ['new', 'Vault VM']) == 0
+    assert sessions.run_job(root, me(root), NOW, [], project='p1') == 0
+    assert sessions.run_project(root, me(root), NOW, ['p1', how], anyway=how == 'done', state_of=running) == 0
+
+
+DROPPED_STOP = 'STOP: j1 is in p1, dropped. Ask the user: drop it (job j1 drop) or unlink it (job j1 --project none).\n'
+
+
+def test_go_entry_refuses_a_task_of_a_dropped_project(tmp_path, capsys):
+    dropped_setting(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == sessions.STOP
+    assert capsys.readouterr().out == DROPPED_STOP
+
+
+def test_go_task_by_title_refuses_a_task_of_a_dropped_project(tmp_path, capsys):
+    dropped_setting(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, 'Vault VM') == sessions.STOP
+    assert capsys.readouterr().out == DROPPED_STOP
+
+
+def test_a_dropped_projects_task_is_refused_with_no_coordinator_too(tmp_path, capsys):
+    dropped_setting(tmp_path, coordinator=False)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == sessions.STOP
+    assert capsys.readouterr().out == DROPPED_STOP
+
+
+def test_a_task_of_a_project_done_anyway_is_not_stopped(tmp_path, capsys):
+    dropped_setting(tmp_path, coordinator=False, how='done')
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert 'dropped' not in capsys.readouterr().out
+
+
+def test_job_current_starts_a_dropped_projects_task(tmp_path, capsys):
+    dropped_setting(tmp_path, coordinator=False)
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', 'Other']) == 0
+    capsys.readouterr()
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j1', 'current']) == 0
+    assert capsys.readouterr().out == 'j1 is your current job: Vault VM.\n'

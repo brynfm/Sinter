@@ -1,0 +1,203 @@
+"""Claude Code SessionStart hook, matchers "compact" and "clear", and SessionEnd hook, matcher "clear": port of
+legacy/compact-handoff.ps1 (its header says why).
+
+After a compaction, find this session's scratchpad handoff.md, print it (Claude Code adds it to the fresh
+context), rename it so no later compaction feeds it twice. Skips a subagent's compaction (it would take the
+parent's note) when the input says so; when a subagent wrote recently, feeds the note with a warning and keeps it.
+/clear starts a new conversation id in the same process: SessionEnd (reason clear, old id) records the old id under
+CLAUDE_PID, then SessionStart (source clear, new id) takes that record and feeds the old conversation's note.
+Prints nothing and exits 0 whenever there is no note; every failure is swallowed."""
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+FRESH_MINUTES = 15
+# A subagent wrote this recently: the compaction may be its. Doctrine, 2026-10-14: one compaction path (2.1.300) builds
+# the hook input from the session alone, so a subagent's carries no agent_id and the parent's transcript; a subagent's
+# last write came 23-139 s before its compaction in 11 cases.
+SUBAGENT_MINUTES = 5
+SUBAGENT_WARNING = "If you are a subagent, this is your parent session's note: ignore it."
+LOG = Path(__file__).resolve().parent / 'compact-handoff.log'
+# SessionEnd and SessionStart of one /clear run back to back; an older record is a dead process's, its pid reused.
+CLEAR_MINUTES = 10
+CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id the process's last conversation had
+SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
+
+
+def config_root(env) -> Path:
+    return Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+
+
+def roots(env) -> list:
+    names = [env.get('TEMP'), env.get('TMP'),
+             os.path.join(env['LOCALAPPDATA'], 'Temp') if env.get('LOCALAPPDATA') else None]
+    if os.name != 'nt':
+        names += [env.get('TMPDIR'), tempfile.gettempdir(), '/tmp']
+    folders = ['claude']
+    if hasattr(os, 'getuid'):  # <temp>/claude-<uid>: where a POSIX host keeps scratchpads (cidelib/settings.py)
+        folders.insert(0, f'claude-{os.getuid()}')
+    found = []
+    for name in names:
+        for folder in folders if name else []:
+            root = Path(name) / folder
+            if root.is_dir() and root not in found:
+                found.append(root)
+    return found
+
+
+def is_own_file(info: os.stat_result) -> bool:
+    """A regular file of this user: another account can plant a note under a shared /tmp/claude, never own one as us."""
+    return stat.S_ISREG(info.st_mode) and (not hasattr(os, 'geteuid') or info.st_uid == os.geteuid())
+
+
+def find_note(session: str, env):
+    """This session's handoff.md under any temp root; a folder this user cannot read is skipped, not fatal (before
+    Python 3.13 Path.is_file raises PermissionError for another user's folder under a shared /tmp/claude)."""
+    for root in roots(env):
+        try:
+            projects = sorted(root.iterdir())
+        except OSError:
+            continue
+        for project in projects:
+            candidate = project / session / 'scratchpad' / 'handoff.md'
+            try:
+                if project.is_dir() and candidate.is_file() and is_own_file(candidate.lstat()):
+                    return candidate
+            except OSError:
+                continue
+    return None
+
+
+def read_own_note(note: Path):
+    """(text, mtime) through one open, so a file swapped in after find_note is judged too; None when it is not ours."""
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    with os.fdopen(os.open(note, flags), 'rb') as file:
+        info = os.fstat(file.fileno())
+        return (file.read().decode('utf-8-sig'), info.st_mtime) if is_own_file(info) else None
+
+
+def subagent_folders(session: str, transcript: str, env) -> list:
+    """Where this session's subagents write: <transcript without .jsonl>/subagents, else that folder under every project
+    of the config root."""
+    if transcript.endswith('.jsonl'):
+        return [Path(transcript[:-len('.jsonl')]) / 'subagents']
+    try:
+        return [project / session / 'subagents' for project in sorted((config_root(env) / 'projects').iterdir())]
+    except OSError:
+        return []
+
+
+def recent_subagent(session: str, transcript: str, env, now: float) -> bool:
+    for folder in subagent_folders(session, transcript, env):
+        try:
+            if any(now - path.stat().st_mtime <= SUBAGENT_MINUTES * 60 for path in folder.glob('agent-*.jsonl')):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def clear_record(env):
+    """Where this Claude process records its conversation id across a /clear; None without CLAUDE_PID. In the user's own
+    config root: a shared temp lets another account plant a record, or a symlink the write would follow."""
+    pid = str(env.get('CLAUDE_PID') or '')
+    return config_root(env) / CLEAR_RECORDS / pid if pid.isdigit() else None
+
+
+def remember_clear(session: str, env) -> None:
+    record = clear_record(env)
+    if record is not None:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_bytes(session.encode('ascii'))
+
+
+def recall_clear(env, now: float):
+    """The id the conversation before this /clear had; the record is spent either way."""
+    record = clear_record(env)
+    if record is None or not record.is_file():
+        return None
+    previous = record.read_bytes().decode('ascii', 'replace').strip()
+    fresh = now - record.stat().st_mtime <= CLEAR_MINUTES * 60
+    record.unlink()
+    return previous if fresh and SESSION_ID.fullmatch(previous) else None
+
+
+def age_text(minutes: float) -> str:
+    if minutes < 90:
+        return f'{round(minutes)} minute(s)'
+    if minutes < 48 * 60:
+        return f'{round(minutes / 60)} hour(s)'
+    return f'{round(minutes / 1440)} day(s)'
+
+
+def main() -> int:
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
+        session = str(payload.get('session_id') or '')
+        if not SESSION_ID.fullmatch(session):
+            return 0
+        if payload.get('hook_event_name') == 'SessionEnd':
+            if payload.get('reason') == 'clear':
+                remember_clear(session, os.environ)
+            return 0
+        cleared = payload.get('source') == 'clear'
+        previous = recall_clear(os.environ, time.time()) if cleared else None
+        if cleared and previous is None:
+            return 0
+        transcript = str(payload.get('transcript_path') or '')
+        has_agent = bool(payload.get('agent_id'))
+        subagent_path = bool(re.search(r'[\\/]subagents[\\/]', transcript))
+        maybe_subagent = not cleared and recent_subagent(session, transcript, os.environ, time.time())
+        try:
+            line = (f'{datetime.now():%Y-%m-%d %H:%M:%S} session={session[:8]} source={payload.get("source") or ""} '
+                    f'{f"previous={previous[:8]} " if cleared else ""}'
+                    f'agent_id={has_agent} subagent_path={subagent_path}'
+                    f'{" recent_subagent=True" if maybe_subagent else ""}')
+            with open(LOG, 'ab') as log:
+                log.write((line + ('\r\n' if os.name == 'nt' else '\n')).encode('utf-8'))
+        except OSError:
+            pass
+        if has_agent or subagent_path:
+            return 0
+        note = find_note(previous or session, os.environ)
+        if note is None:
+            return 0
+        own = read_own_note(note)
+        if own is None:
+            return 0
+        text, written = own
+        minutes = (datetime.now().timestamp() - written) / 60
+        if cleared:  # no summary follows a clear: the note is all that carries over
+            message = (f'POST-CLEAR HANDOFF NOTE. The user cleared the conversation; the previous one wrote this '
+                       f'note {age_text(minutes)} before. It is all that carries over: carry on from it when the user '
+                       'next writes. Work done after it is not in it: check git log before redoing anything it lists.')
+        elif minutes <= FRESH_MINUTES:
+            message = (f'POST-COMPACT HANDOFF NOTE. This session wrote it {age_text(minutes)} before this '
+                       'compaction, which the user typed or which ran by itself at the auto-compact window. '
+                       'It is current: carry on from it, when the user next writes if they compacted by hand, or '
+                       'straight away if the compaction came in the middle of work.')
+        else:
+            message = (f'POST-COMPACT HANDOFF NOTE. This session wrote it {age_text(minutes)} before this '
+                       'compaction, which the user typed or which ran by itself at the auto-compact window. '
+                       'It is NOT FRESH. If the summary describes work done after the note was written, the '
+                       'summary is the newer account: carry on from the summary, and use the note only for '
+                       'details the summary lacks.')
+        if maybe_subagent:  # the parent may be the one compacting: feed it, keep it for the next compaction
+            message = SUBAGENT_WARNING + '\n\n' + message
+        sys.stdout.buffer.write((message + '\n\n' + text).encode('utf-8'))  # bytes: the code page mangles ≠ → ×
+        sys.stdout.buffer.flush()
+        if not maybe_subagent:
+            os.replace(note, note.with_name(f'handoff.used-{datetime.now():%Y%m%d-%H%M%S}.md'))
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

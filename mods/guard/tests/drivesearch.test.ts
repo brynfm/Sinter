@@ -1,0 +1,203 @@
+import type { On } from 'claude-code'
+import { describe, expect, mock, test } from 'claude-code/testing'
+import { parse, type Shell } from '../hooks/shell.ts'
+import { judge } from '../hooks/rules.ts'
+import { drivePath } from '../hooks/drivesearch.ts'
+
+// G5 acts in every project: `sessionsAt` answers false, as outside any /sessions project.
+const verdict = (text: string, shell: Shell = 'bash', linux = false) =>
+  judge(parse(text, shell, linux ? { cwd: '/home/robin/proj', home: '/home/robin' } : { cwd: 'C:/Dev/CIDE', home: 'C:/Users/Robin' }), () => false)
+
+describe('G5 a search over a whole drive or home folder', () => {
+  const refusedBash = [
+    'find / -name sdd-workspace* -not -path */node_modules/*', // the three of CIDE #23
+    'find / -name claude-code.d.ts -path *plugin-authoring*',
+    'find / -name testing.d.ts -path *claude-code*',
+    'find /c -name x',
+    'find /C/ -name x',
+    'find C:/ -name x',
+    'find "C:\\\\" -name x',
+    'find /* -name x',
+    'find /cygdrive/c -type f',
+    'find /mnt/c -type f',
+    'find ~ -name x',
+    'find "$HOME" -name x',
+    'find ${USERPROFILE} -name x',
+    'find /c/Users -name x',
+    'find -L / -name x',
+    'find . /c -name x',
+    'cd / && find . -name x',
+    'cd C:/ && find -name x',
+    'cd /c && rg foo',
+    'timeout 60 find / -name x',
+    'bash -c "find / -name x"',
+    'ls -R /',
+    'ls -laR C:/',
+    'ls --recursive /c',
+    'grep -r foo /',
+    'grep -rn foo /c/',
+    'grep --recursive foo ~',
+    'rg foo /',
+    'rg --files /',
+    'rg -e foo /c',
+    'fd x /',
+    'du -sh /c/*',
+    'tree /',
+    'cmd //c dir //s //b C:\\\\',
+    'where //r C:\\\\ x',
+  ]
+  for (const text of refusedBash) {
+    test(`bash refuses: ${text}`, () => {
+      const said = verdict(text)
+      expect(said).toContain('guard G5')
+      expect(said).toContain('Glob')
+    })
+  }
+
+  const refusedPowerShell = [
+    'Get-ChildItem -Recurse C:\\',
+    'gci -r C:\\ -Filter x.txt',
+    'gci -Path C:\\ -Recurse',
+    'gci -LiteralPath C:/ -Recurse',
+    'dir C:\\ -Recurse',
+    'ls -Recurse $env:USERPROFILE',
+    'ls -r /',
+    'where.exe /r C:\\ x',
+    'Set-Location C:\\; gci -Recurse',
+    'cmd /c dir /s /b C:\\',
+    'bash -c "find / -name x"',
+  ]
+  for (const text of refusedPowerShell) {
+    test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
+  }
+
+  for (const text of ['find / -name x', 'find /home -name x', 'find ~ -name x', 'find /mnt/c -name x', 'ls -R /', 'grep -r foo /']) {
+    test(`Linux refuses: ${text}`, () => expect(verdict(text, 'bash', true)).toContain('guard G5'))
+  }
+
+  const allowedBash = [
+    'find . -name x',
+    'find -name x',
+    'find /c/Dev/CIDE -name x',
+    'find C:/Dev -name x',
+    'find ~/.claude -name x',
+    'find "$HOME/.claude" -name x',
+    'find ../other -name x',
+    'find / -maxdepth 2 -name x', // bounded: a look at the top of the drive
+    'ls /',
+    'ls -la /c',
+    'ls -r /', // bash: -r is reverse
+    'ls -R .',
+    'grep foo /etc/hosts',
+    'grep foo /',
+    'grep -r / src', // / is the pattern
+    'rg / src',
+    'rg foo',
+    'rg -g "*.ts" foo src',
+    'fd / src',
+    'du -sh ~/.cache',
+    'where python',
+    'cat /',
+    'git log --grep / -- .',
+  ]
+  for (const text of allowedBash) {
+    test(`bash allows: ${text}`, () => expect(verdict(text)).toBeNull())
+  }
+
+  const allowedPowerShell = [
+    'Get-ChildItem C:\\',
+    'gci -Recurse',
+    'gci -Recurse C:\\Dev',
+    'gci -Recurse -Depth 2 C:\\',
+    'gci -Recurse -Filter C:\\ .',
+    'dir /b C:\\',
+    'find /c "text" notes.txt', // Windows find: a text search of one file, /c = count
+    'where python',
+    'where.exe python',
+  ]
+  for (const text of allowedPowerShell) {
+    test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
+  }
+
+  for (const text of ['find /etc -name x', 'find /home/robin/proj -name x', 'find ~/src -name x', 'ls -R .']) {
+    test(`Linux allows: ${text}`, () => expect(verdict(text, 'bash', true)).toBeNull())
+  }
+
+  test('the refusal names the command and where to look instead', () => {
+    const said = verdict('find /c -name claude-code.d.ts') ?? ''
+    expect(said).toContain('`find /c`')
+    expect(said).toContain('plugins/cache')
+    expect(said).toContain('.superpowers/sdd')
+    expect(said).toContain('claude-code.d.ts')
+    expect(said).toContain('bundled-skills')
+  })
+
+  test('an unreadable command is left to the shell', () => {
+    expect(verdict('find / -name "x')).toBeNull()
+  })
+})
+
+describe('drivePath', () => {
+  const at = (path: string, linux = false) =>
+    linux ? drivePath(path, '/home/robin/proj', '/home/robin') : drivePath(path, 'C:/Dev/CIDE', 'C:/Users/Robin')
+  for (const path of ['/', '//', 'C:', 'c:\\', 'C:/', 'D:/', '/d', '/cygdrive/d', '/mnt/d', '~', 'C:/Users/Robin', 'c:/users/robin/', 'C:/Users', '../../..', '$env:SystemDrive', '%USERPROFILE%', 'C:/*', '/*']) {
+    test(`whole: ${path}`, () => expect(at(path)).toBe(true))
+  }
+  for (const path of ['', '.', 'src', 'C:/Dev', '/c/Dev', '~/.claude', 'C:/Users/Robin/.claude', 'C:/Users/Other', '$TEMP', '$HOME/x']) {
+    test(`not whole: ${path}`, () => expect(at(path)).toBe(false))
+  }
+  for (const path of ['/', '/home', '~', '/home/robin', '/home/robin/', '$HOME', '/mnt/c']) {
+    test(`Linux whole: ${path}`, () => expect(at(path, true)).toBe(true))
+  }
+  for (const path of ['/etc', '/home/other', '/home/robin/proj', '.', '/usr/share']) {
+    test(`Linux not whole: ${path}`, () => expect(at(path, true)).toBe(false))
+  }
+})
+
+// The test's hooks sit beneath the guard: reaching the tool means the guard let the call through.
+const world = (on: On) => {
+  const seen: string[] = []
+  mock.env(on, { USERPROFILE: 'C:\\Users\\Robin' })
+  on('session.cwd', () => ({ value: 'C:/Dev/CIDE' }))
+  on('tool.call', { tool: 'Glob' }, ($, e) => {
+    seen.push(e.pattern)
+    return { result: { filenames: [], numFiles: 0, truncated: false, durationMs: 0 } as never }
+  })
+  on('tool.call', { tool: 'Grep' }, ($, e) => {
+    seen.push(e.pattern)
+    return { result: { mode: 'files_with_matches', filenames: [], numFiles: 0 } as never }
+  })
+  return seen
+}
+
+describe('Glob and Grep from a whole drive', () => {
+  test('Glob on a drive is refused and never reaches the tool', async ($, on) => {
+    const seen = world(on)
+    const result = await $.tool.call({ tool: 'Glob', pattern: '**/x.ts', path: 'C:\\' })
+    expect(result.deny).toContain('guard G5')
+    expect(seen).toEqual([])
+  })
+
+  test('a Glob pattern that starts at a drive is refused', async ($, on) => {
+    const seen = world(on)
+    expect((await $.tool.call({ tool: 'Glob', pattern: 'C:/**/x.ts' })).deny).toContain('guard G5')
+    expect((await $.tool.call({ tool: 'Glob', pattern: '/**/x.ts' })).deny).toContain('guard G5')
+    expect(seen).toEqual([])
+  })
+
+  test('Grep on the home folder is refused', async ($, on) => {
+    const seen = world(on)
+    expect((await $.tool.call({ tool: 'Grep', pattern: 'x', path: 'C:/Users/Robin' })).deny).toContain('guard G5')
+    expect(seen).toEqual([])
+  })
+
+  test('a folder, a relative pattern or no path goes through', async ($, on) => {
+    const seen = world(on)
+    expect((await $.tool.call({ tool: 'Glob', pattern: '**/x.ts' })).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Glob', pattern: '**/y.ts', path: 'C:/Dev/CIDE' })).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Glob', pattern: 'C:/Dev/**/z.ts' })).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Grep', pattern: 'g' })).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Grep', pattern: 'h', path: 'C:/Users/Robin/.claude' })).deny).toBeUndefined()
+    expect(seen).toEqual(['**/x.ts', '**/y.ts', 'C:/Dev/**/z.ts', 'g', 'h'])
+  })
+})

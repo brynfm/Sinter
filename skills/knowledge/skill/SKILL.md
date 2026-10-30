@@ -1,0 +1,35 @@
+---
+name: knowledge
+description: Use when researching a question, recording what was learned (research, an analysis, a decision, a lesson, a project word), checking a project's knowledge is still true, or setting up a project's knowledge base.
+---
+
+# knowledge: find, record, check what a project knows
+
+Core layout, every project (`.claude/rules/knowledge.md` = the always-loaded rules; its project part names the
+project's other stores):
+
+| Path | Holds |
+|---|---|
+| `CLAUDE.md` | project rules + one index line per area file (this skill never edits it) |
+| `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
+| `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
+| `docs/knowledge/glossary.md` | project words, one line each |
+| `docs/knowledge/INDEX.md` | generated; never read whole |
+| `docs/evidence/` | proof behind a rule |
+
+Script: `python "${CLAUDE_SKILL_DIR}/knowledge.py"` (`python3` where `python` is absent), from anywhere in the
+project:
+- `knowledge.py find WORDS [--limit N]`: ranked `path -- description -- checked` lines; never a body.
+- `knowledge.py show PATH [--section HEADING]`: one note or one section; a file over 150 lines or without frontmatter prints its headings instead; `STALE (...)` first when stale.
+- `knowledge.py index`: regenerate INDEX.md.
+- `knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `budget:` lines for rule files
+  that load too much context (warnings).
+- `knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.
+
+Read the mode file for the job, only that one:
+- setting up a project's knowledge: `${CLAUDE_SKILL_DIR}/setup.md`
+- answering a question by research: `${CLAUDE_SKILL_DIR}/research.md`
+- recording what was learned: `${CLAUDE_SKILL_DIR}/capture.md`
+- is it still true?: `${CLAUDE_SKILL_DIR}/check.md`
+
+Never read the library whole: `find`, then `show --section`.

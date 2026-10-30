@@ -1,0 +1,429 @@
+"""CIDE's inputs: a machine's list, the shared settings, placeholders, and the files and rules a machine gets."""
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
+IGNORED_DIRS = ('__pycache__',)
+IGNORED_SUFFIXES = ('.pyc', '.tmp')
+HOOK_SCRIPT_SUFFIXES = ('.py', '.ps1', '.sh', '.cmd', '.js', '.ts')
+HEADING_LINE = re.compile(r'#{1,2} ')
+NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
+PATH_PLACEHOLDERS = ('claude', 'home', 'root', 'cide')  # {cide}: the CIDE folder, wherever it is (j786)
+RETIRE_KEY = 'cide:retire'
+CLAUDE_MD = 'CLAUDE.md'
+SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed (CIDE #21)
+MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
+                   'win32': ('C:/Program Files/ClaudeCode',)}  # Claude Code's managed settings, by system
+MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
+LOCAL = 'local'  # the machine whose list is its own copy, <claude>/cide/machine.json, never a repo list (j786)
+LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where the setup writes one; gitignored
+ROOT_DEFAULT = '{home}/dev'
+ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
+NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit nor VERSION
+
+
+class Refusal(Exception):
+    """A plain-English reason a command will not go on: printed, exit 1."""
+
+
+@dataclass(frozen=True)
+class Want:
+    data: bytes
+    source: str  # CIDE-relative source path; 'rules' for CLAUDE.md
+
+
+@dataclass(frozen=True)
+class Context:
+    cide: Path
+    claude: Path
+    machine_name: str
+    machine: dict
+    shared: dict  # without cide:retire
+    retire: dict  # {'hooks': [commands], 'files': [paths]}, unexpanded
+    values: dict  # placeholder name -> text
+    sandbox: str | None = None  # what added rules/sandbox.md to the machine's rules, when its list did not name it
+    machine_path: Path | None = None  # the list's file (machine_source); None: machines/<machine_name>.json
+    root_source: str = ''  # what named {root}, as the plan shows it: --root, the record, the list, or the default
+    root_from_flag: bool = False  # install --root named it: --apply records it
+
+
+def posix(path) -> str:
+    return Path(path).as_posix()
+
+
+def home_dir(env) -> Path:
+    value = env.get('USERPROFILE') or env.get('HOME')
+    return Path(value) if value else Path.home()
+
+
+def config_dir(env) -> Path:
+    value = env.get('CLAUDE_CONFIG_DIR')
+    return Path(value) if value else home_dir(env) / '.claude'
+
+
+def read_json(path: Path, what: str):
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig'))  # -sig: PowerShell 5.1 writes a BOM
+    except FileNotFoundError:
+        raise Refusal(f'{what} is missing: {posix(path)}.') from None
+    except (OSError, ValueError) as error:
+        raise Refusal(f'{what} cannot be read: {posix(path)} ({error}).') from None
+
+
+def expand(value, values: dict):
+    """Each {name} placeholder in every string, through lists and objects."""
+    if isinstance(value, str):
+        for name, text in values.items():
+            value = value.replace('{' + name + '}', text)
+        return value
+    if isinstance(value, list):
+        return [expand(item, values) for item in value]
+    if isinstance(value, dict):
+        return {key: expand(item, values) for key, item in value.items()}
+    return value
+
+
+def unexpand(value, values: dict):
+    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home})."""
+    if isinstance(value, str):
+        for name in sorted(PATH_PLACEHOLDERS, key=lambda key: -len(values.get(key, ''))):
+            if values.get(name):
+                value = value.replace(values[name], '{' + name + '}')
+        return value
+    if isinstance(value, list):
+        return [unexpand(item, values) for item in value]
+    if isinstance(value, dict):
+        return {key: unexpand(item, values) for key, item in value.items()}
+    return value
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    """`over` wins; objects merge key by key, anything else replaces."""
+    out = dict(base)
+    for key, value in over.items():
+        out[key] = deep_merge(out[key], value) if isinstance(out.get(key), dict) and isinstance(value, dict) else value
+    return out
+
+
+def managed_folders() -> list[Path]:
+    return [Path(folder) for folder in MANAGED_FOLDERS.get('linux' if sys.platform.startswith('linux') else sys.platform,
+                                                           ())]
+
+
+def sandbox_source(env) -> str | None:
+    """What says this machine's Bash is sandboxed: a sandboxed shell, or a managed settings file (or drop-in) that turns
+    the sandbox on. None when nothing here does: a policy kept on the server (a Team plan's) leaves no file, so its
+    machine list names the rule (`install --sandbox`)."""
+    if env.get('SANDBOX_RUNTIME') == '1':
+        return 'SANDBOX_RUNTIME=1'
+    for path, data in _managed_settings():
+        sandbox = data.get('sandbox')
+        if isinstance(sandbox, dict) and sandbox.get('enabled') is True:
+            return posix(path)
+    return None
+
+
+def _managed_settings() -> list[tuple[Path, dict]]:
+    """Each managed settings file and drop-in that reads as a JSON object, with its data; the rest are skipped."""
+    out = []
+    for folder in managed_folders():
+        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+            try:
+                data = json.loads(path.read_text(encoding='utf-8-sig'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                out.append((path, data))
+    return out
+
+
+def _same_folder(one: str, other: str) -> bool:
+    one, other = one.replace('\\', '/').rstrip('/'), other.replace('\\', '/').rstrip('/')
+    return one.casefold() == other.casefold() if sys.platform == 'win32' else one == other
+
+
+def marketplace_policy(ctx) -> str | None:
+    """One plan line when a managed file limits marketplaces and no such list has a `directory` entry for {cide}/mods:
+    every `marketplace add` then fails (F4), so the machine takes the plugins' skills as copies. Silent when the
+    settings add no marketplace at {cide}/mods: the list already took the copies path (review M13)."""
+    mods = expand('{cide}/mods', ctx.values)
+    marketplaces = desired_settings(ctx).get('extraKnownMarketplaces')
+    if not isinstance(marketplaces, dict) or not any(
+            isinstance(entry, dict) and isinstance(entry.get('source'), dict)
+            and isinstance(entry['source'].get('path'), str) and _same_folder(entry['source']['path'], mods)
+            for entry in marketplaces.values()):
+        return None
+    limiting = []
+    for path, data in _managed_settings():
+        if MARKETPLACE_POLICY not in data:
+            continue
+        allowed = data[MARKETPLACE_POLICY]
+        if isinstance(allowed, list) and any(
+                isinstance(entry, dict) and entry.get('source') == 'directory' and isinstance(entry.get('path'), str)
+                and _same_folder(entry['path'], mods) for entry in allowed):
+            return None
+        limiting.append(path)
+    if not limiting:
+        return None
+    return (f'Marketplace policy ({posix(limiting[0])}): {MARKETPLACE_POLICY} has no directory entry for {mods}, so '
+            "CIDE's mods and the plugins cannot be installed here: take the copies path (plugins off, their skills as "
+            'third_party packs, as machines/work-ubuntu.json does).')
+
+
+def worktree_of(cide: Path) -> Path | None:
+    """The main checkout when `cide` is a linked git worktree (review M7): its `.git` is a file naming
+    <main>/.git/worktrees/<name>. None for a main checkout (.git a folder), a zip (none), or a submodule (.git/modules)."""
+    dot_git = cide / '.git'
+    if not dot_git.is_file():
+        return None
+    try:
+        text = dot_git.read_text(encoding='utf-8-sig').strip()
+    except (OSError, ValueError):
+        return None
+    if not text.startswith('gitdir:'):
+        return None
+    gitdir = Path(text[len('gitdir:'):].strip())
+    gitdir = gitdir if gitdir.is_absolute() else cide / gitdir
+    return gitdir.parent.parent.parent if gitdir.parent.name == 'worktrees' else None
+
+
+def worktree_text(cide: Path, applying: bool) -> str | None:
+    """The plan's line, or --apply's refusal, for a CIDE folder that is a git worktree: an apply there would point the
+    live mods marketplace at it, dangling once the worktree goes."""
+    main = worktree_of(cide)
+    if main is None:
+        return None
+    lead = f'CIDE {posix(cide)} is a git worktree of {posix(main)}: '
+    if applying:
+        return (lead + 'install --apply runs only from the main checkout, so the live marketplace never points at a '
+                'worktree. Nothing was written.')
+    return (lead + 'this plan is for reading; --apply runs only from the main checkout, so the live marketplace never '
+            'points at a worktree.')
+
+
+def with_sandbox_rule(machine: dict, source: str | None) -> tuple[dict, str | None]:
+    """The machine with rules/sandbox.md last when `source` found a sandbox its list does not name; the source then,
+    else None."""
+    rules = list(machine.get('rules', []))
+    if source is None or SANDBOX_RULE in rules:
+        return machine, None
+    return {**machine, 'rules': [*rules, SANDBOX_RULE]}, source
+
+
+def local_list(claude: Path) -> Path:
+    return claude / 'cide' / 'machine.json'
+
+
+def machine_source(record, cide: Path, claude: Path, machine_file=None, machine=None) -> tuple[Path, str]:
+    """The one place a machine list is found (review I1), (file, machine name): the --machine-file given now (recorded
+    `local` on --apply); `local`, named or recorded: this machine's own copy, <claude>/cide/machine.json; else the repo
+    list machines/<name>.json. `machine`: the name given now, else the record's."""
+    if machine_file is not None:
+        return Path(machine_file).absolute(), LOCAL  # in full wherever it is shown (review M6)
+    name = machine or getattr(record, 'machine', '')
+    if name == LOCAL:
+        return local_list(claude), LOCAL
+    return cide / 'machines' / f'{name}.json', name
+
+
+def list_label(path: Path, name: str, cide: Path) -> str:
+    """A machine list as the user finds it: a repo list CIDE-relative (machines/home.json), a local one in full."""
+    if name != LOCAL:
+        try:
+            return posix(path.relative_to(cide))
+        except ValueError:
+            pass
+    return posix(path)
+
+
+def list_path(ctx: Context) -> Path:
+    """The machine list's file: what load found through machine_source (a Context built elsewhere: the repo list)."""
+    return ctx.machine_path or ctx.cide / 'machines' / f'{ctx.machine_name}.json'
+
+
+def context_list_label(ctx: Context) -> str:
+    return list_label(list_path(ctx), ctx.machine_name, ctx.cide)
+
+
+def list_line(ctx: Context) -> str:
+    """A local list as the plan and status name it: its file, and its base when it names one."""
+    base = ctx.machine.get('base')
+    return context_list_label(ctx) + (f', base {base}' if base else '')
+
+
+def _root(machine: dict, values: dict, record, root, label: str) -> tuple[str, str]:
+    """{root}, the projects folder, and what named it: --root now (it must exist), else the record's (a past --root
+    wins over the list's), else the list's `root`, else {home}/dev."""
+    if root is not None:
+        if not root.strip():  # Path('') is the working folder (review M3)
+            raise Refusal('--root is empty: name your projects folder. Nothing was written.')
+        typed = Path(os.path.abspath(root))
+        folder = Path(root).resolve()  # no `..`, the folder's own case: unexpand is case-sensitive (review M2)
+        if folder.drive.casefold() != typed.drive.casefold():  # a mapped drive -> UNC, a subst drive -> its target
+            folder = Path(os.path.normpath(typed))
+        if folder.exists() and not folder.is_dir():
+            raise Refusal(f'The projects folder {posix(folder)} is not a folder: name a folder with --root. Nothing was '
+                          'written.')
+        if not folder.is_dir():
+            raise Refusal(f'The projects folder {posix(folder)} does not exist: make it first, or name another with '
+                          '--root. Nothing was written.')
+        return posix(folder), ROOT_FLAG
+    if getattr(record, 'root', ''):
+        return record.root, ROOT_RECORD
+    if 'root' in machine:
+        return expand(machine['root'], values), label
+    return expand(ROOT_DEFAULT, values), f'the default {ROOT_DEFAULT}'
+
+
+def load(cide: Path, env, machine_name: str, record=None, machine_file=None, root=None) -> Context:
+    """`record`: the install record (its `local` and `root`); `machine_file`: install --machine-file; `root`: install
+    --root."""
+    if machine_file is None and not NAME.fullmatch(machine_name or ''):
+        raise Refusal(f'"{machine_name}" is not a machine name: letters, digits, "-", "_" and ".".')
+    claude = config_dir(env)
+    path, machine_name = machine_source(record, cide, claude, machine_file, machine_name)
+    what = 'The machine file' if machine_file is not None else f'The machine list "{machine_name}"'
+    if machine_file is None and machine_name == LOCAL and not path.exists():  # review M5: the way back
+        raise Refusal(f'{what} is missing: {posix(path)}; restore it: install --machine-file PATH (your own list, '
+                      'copied there again on --apply).')
+    machine = read_json(path, what)
+    if not isinstance(machine, dict):
+        raise Refusal(f'{what} is not a JSON object: {posix(path)}.')
+    machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
+    shared = read_json(cide / 'settings' / 'shared.json', 'The shared settings')
+    retire = shared.pop(RETIRE_KEY, {})
+    values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
+              'cide': posix(cide)}
+    values['root'], root_source = _root(machine, values, record, root, list_label(path, machine_name, cide))
+    return Context(cide, claude, machine_name, machine, shared,
+                   {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', []))}, values, sandbox,
+                   path, root_source, root is not None)
+
+
+def _without(node: dict, dotted: str) -> dict:
+    """`node` less the key at a dotted path (a key with a dot in it matches whole). An object it empties goes too: CIDE
+    would own an empty object as a value."""
+    out = {}
+    for key, value in node.items():
+        if key == dotted:
+            continue
+        if dotted.startswith(key + '.') and isinstance(value, dict):
+            inner = _without(value, dotted[len(key) + 1:])
+            if not inner and inner != value:  # emptied here; one that was already empty stays (review M12)
+                continue
+            value = inner
+        out[key] = value
+    return out
+
+
+def desired_settings(ctx: Context) -> dict:
+    """Shared, the machine's over it, then its `settings_remove`: a local list's way to drop a shared setting (a key
+    naming nothing is passed over: shared.json may drop it first)."""
+    merged = deep_merge(expand(ctx.shared, ctx.values), expand(ctx.machine.get('settings', {}), ctx.values))
+    remove = ctx.machine.get('settings_remove', [])
+    if not isinstance(remove, list) or not all(isinstance(key, str) for key in remove):
+        raise Refusal(f'"settings_remove" in {context_list_label(ctx)} must be a list of dotted keys.')
+    for key in remove:
+        merged = _without(merged, key)
+    return merged
+
+
+def split_parts(text: str) -> list[tuple[str, str]]:
+    """(heading line, section text) at each `#`/`##` heading outside a code fence; text before the first heading
+    is a part with heading ''. Joining the texts gives `text` back."""
+    parts, current, heading, fenced = [], [], '', False
+    for line in text.splitlines(keepends=True):
+        if line.startswith('```'):
+            fenced = not fenced
+        elif not fenced and HEADING_LINE.match(line):
+            if current:
+                parts.append((heading, ''.join(current)))
+            heading, current = line.rstrip('\r\n'), []
+        current.append(line)
+    if current:
+        parts.append((heading, ''.join(current)))
+    return parts
+
+
+def assemble_rules(ctx: Context) -> bytes:
+    chunks = []
+    for name in ctx.machine.get('rules', []):
+        path = ctx.cide / 'rules' / f'{name}.md'
+        try:
+            chunks.append(path.read_bytes().replace(b'\r\n', b'\n'))
+        except OSError:
+            raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
+    return b''.join(chunks)
+
+
+def ignored(relative: Path) -> bool:
+    return any(part in IGNORED_DIRS for part in relative.parts) or relative.suffix in IGNORED_SUFFIXES
+
+
+def _tree(source: Path, target: str, cide: Path) -> dict:
+    files = [path for path in source.rglob('*') if path.is_file() and not ignored(path.relative_to(source))]
+    files.sort(key=lambda path: (path.name == 'SKILL.md', path.relative_to(source).as_posix()))  # live last
+    return {f'{target}/{path.relative_to(source).as_posix()}': Want(path.read_bytes(), posix(path.relative_to(cide)))
+            for path in files}
+
+
+def _includes(cide: Path, name: str) -> dict:
+    """`skills/<name>/includes.json`: files from elsewhere in CIDE installed inside the skill, {path in the skill:
+    CIDE-relative source} (j357: the board page, kept in the coordinator mod, ships with the sessions skill)."""
+    path = cide / 'skills' / name / 'includes.json'
+    if not path.is_file():
+        return {}
+    includes = read_json(path, f'Skill "{name}"\'s includes.json')
+    if not isinstance(includes, dict):
+        raise Refusal(f'skills/{name}/includes.json must map paths in the skill to files in CIDE.')
+    out = {}
+    for inner, source in includes.items():
+        parts = Path(str(inner)).parts
+        if not isinstance(source, str) or not parts or Path(inner).is_absolute() or str(inner).startswith('/') \
+                or '..' in parts:
+            raise Refusal(f'skills/{name}/includes.json: {inner} is not a path inside the skill.')
+        file = (cide / source).resolve()
+        if '..' in Path(source).parts or not file.is_file() or cide.resolve() not in file.parents:
+            raise Refusal(f'skills/{name}/includes.json: {source} is not a file in CIDE.')
+        out[f'skills/{name}/{Path(inner).as_posix()}'] = Want(file.read_bytes(), posix(file.relative_to(cide.resolve())))
+    return out
+
+
+def desired(ctx: Context) -> dict:
+    """Installed path (relative to {claude}, `/`) -> Want, in write order."""
+    out, origins = {}, {}
+
+    def add_skill(name: str, source: Path, origin: str):
+        if not NAME.fullmatch(name) or not source.is_dir():
+            raise Refusal(f'{origin} is missing: {posix(source)}.')
+        if name in origins:
+            raise Refusal(f'Skill "{name}" comes from both {origins[name]} and {origin}.')
+        origins[name] = origin
+        out.update(_tree(source, f'skills/{name}', ctx.cide))
+
+    for name in ctx.machine.get('skills', []):
+        add_skill(name, ctx.cide / 'skills' / name / 'skill', f'Skill "{name}"')
+        live = out.pop(f'skills/{name}/SKILL.md', None)  # stays last: includes land before the skill goes live
+        out.update(_includes(ctx.cide, name))
+        if live is not None:
+            out[f'skills/{name}/SKILL.md'] = live
+    for pack in ctx.machine.get('third_party', []):
+        folder = ctx.cide / 'third-party' / pack
+        if not NAME.fullmatch(pack) or not folder.is_dir():
+            raise Refusal(f'Third-party pack "{pack}" is missing: {posix(folder)}.')
+        for skill in sorted(path for path in folder.iterdir() if path.is_dir()):
+            add_skill(skill.name, skill, f'third-party pack "{pack}"')
+    hooks = ctx.cide / 'hooks'
+    for script in sorted(hooks.iterdir()) if hooks.is_dir() else []:
+        if script.is_file() and script.suffix in HOOK_SCRIPT_SUFFIXES:
+            out[f'hooks/{script.name}'] = Want(script.read_bytes(), posix(script.relative_to(ctx.cide)))
+    agents = ctx.cide / 'agents'  # j623: subagent types, every machine
+    for definition in sorted(agents.iterdir()) if agents.is_dir() else []:
+        if definition.is_file() and definition.suffix == '.md':
+            out[f'agents/{definition.name}'] = Want(definition.read_bytes(), posix(definition.relative_to(ctx.cide)))
+    out[CLAUDE_MD] = Want(assemble_rules(ctx), 'rules')
+    return out

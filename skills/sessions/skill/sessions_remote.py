@@ -1,0 +1,275 @@
+"""`remote` (j631, spec 2026-10-24 D1, D2, D7): while the user is away with Remote Control on the coordinator, no
+session freezes on a question dialog. The switch lives in the project's database (`settings` key `remote`); in
+force = on AND the coordinator running. A check or hook never blocks on its own error: anything off reads as not
+remote."""
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import _cut, NOT_SET_UP, process_state, Refusal, State, _stamp
+from sessions_files import Ask, load_session_files, SessionFile, _reading, _writing
+from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
+                                   project_coordinator)
+from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
+from sessions_day import _as_coordinator, _day_text, _started_today
+
+DENY_SESSION = (
+    'The user is away (remote mode): no question dialogs. Post it instead: sessions.py ask --why "<the question, one '
+    'line>" --detail "<the options, one per line>" (add --at-pc if it needs the PC: an image, a mockup, a playtest, '
+    'or a push, history, settings, CLAUDE.md or memory). Then carry on with other work or end your turn; the answer '
+    "comes as a message telling you to run sessions.py ask --answer <id> (an --at-pc one waits for the user's "
+    'return).')
+DENY_AGENT = ('The user is away (remote mode): no question dialogs. Put the question and its options in your report '
+              'to your caller, and finish what you can without it.')
+NOT_REMOTE = 'Not remote: ask in your window.'
+
+
+@dataclasses.dataclass(frozen=True)
+class Remote:
+    on: bool
+    since: str = ''
+    by: str = ''  # the conversation that switched it on
+    buzzed: tuple[str, ...] = ()  # "<conversation id>#<ask id>" already pushed to the phone
+    buzzed_day: str = ''  # the day its "Day done" buzz went out
+    idle_day: str = ''  # the day its "Idle" buzz went out
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ''
+
+
+def read_remote(project: Path) -> Remote:
+    """The project's switch; off when never set, or its data is damaged."""
+    with _reading(project) as conn:
+        data = store.get_setting(conn, 'remote') if conn is not None else None
+    if not isinstance(data, dict) or data.get('on') is not True:
+        return Remote(on=False)
+    buzzed = data.get('buzzed')
+    return Remote(on=True, since=_text(data.get('since')), by=_text(data.get('by')),
+                  buzzed=tuple(item for item in buzzed if isinstance(item, str)) if isinstance(buzzed, list) else (),
+                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')))
+
+
+def write_remote(project: Path, remote: Remote) -> None:
+    with _writing(project) as conn:
+        store.set_setting(conn, 'remote', {'on': remote.on, 'since': remote.since, 'by': remote.by,
+                                           'buzzed': list(remote.buzzed), 'buzzedDay': remote.buzzed_day,
+                                           'idleDay': remote.idle_day})
+
+
+def in_force(caller: Caller, state_of: Callable[[int, int | None], State] = process_state) -> bool:
+    """On, and the coordinator running: with the coordinator closed, dialogs open as before."""
+    if not read_remote(caller.root).on:
+        return False
+    coordinator = project_coordinator(caller.root)
+    return coordinator is not None and holder_running(coordinator, caller.records, state_of)
+
+
+def is_holder(caller: Caller, coordinator: Coordinator,
+              state_of: Callable[[int, int | None], State] = process_state) -> bool | None:
+    """Whether the caller is the coordinator: by process when its own record is known (CLAUDE_PID), else by
+    conversation; None when neither is known. A hook's env may lack CLAUDE_PID: the coordinator must never deny
+    its own dialog."""
+    if caller.own is not None:
+        holder = holder_record(coordinator, caller.records, state_of)
+        return holder is not None and holder.pid == caller.own.pid
+    if not caller.session_id:
+        return None
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    if mine is None:  # no record of this conversation (a /clear's new id): unknown, never deny
+        return None
+    return _holds_role(caller.session_id, mine, coordinator)
+
+
+def _denial(root: Path, env: Mapping[str, str], agent: bool,
+            state_of: Callable[[int, int | None], State]) -> str | None:
+    """The deny text when remote is in force and the caller is surely not the coordinator, else None."""
+    caller = find_caller(root, env)
+    if not caller.set_up or not in_force(caller, state_of):
+        return None
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None or is_holder(caller, coordinator, state_of) is not False:
+        return None
+    return DENY_AGENT if agent else DENY_SESSION
+
+
+def _hook(root: Path, env: Mapping[str, str], text: str, state_of: Callable[[int, int | None], State]) -> None:
+    """PreToolUse on AskUserQuestion, without the mod: deny while in force; anything else prints nothing."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(data, dict):
+        return
+    session_id = data.get('session_id')
+    if not env.get('CLAUDE_CODE_SESSION_ID') and isinstance(session_id, str):
+        env = {**env, 'CLAUDE_CODE_SESSION_ID': session_id}
+    reason = _denial(root, env, 'agent_id' in data, state_of)
+    if reason is not None:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                                 'permissionDecisionReason': reason}}))
+
+
+def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool,
+            state_of: Callable[[int, int | None], State]) -> int:
+    caller, _ = _as_coordinator(root, env, state_of, what='remote')
+    if read_remote(caller.root).on == on:
+        print(f'Remote is already {"on" if on else "off"}.')
+        return 0
+    write_remote(caller.root, Remote(on=True, since=_stamp(now), by=caller.session_id) if on else Remote(on=False))
+    print('Remote on: questions from the sessions come to you; sessions.py remote lists them (remote.md).' if on
+          else 'Remote off: sessions ask in their own windows again.')
+    return 0
+
+
+def _name(directory: Directory, file: SessionFile) -> str:
+    return directory.display.get(file.session_id) or file.name or file.session_id[:8]
+
+
+def _open_asks(directory: Directory, files: Mapping[str, SessionFile]) -> list[tuple[SessionFile, Ask]]:
+    """The asks waiting on the user: those asked in their session's current job (they block it) first, then oldest
+    first. An answered ask waits on its session, not on the user."""
+    found = [(file, ask) for file in files.values() for ask in file.asks if not ask.answer]
+    return sorted(found, key=lambda item: (item[1].job is None or item[1].job != item[0].current_job, item[1].at,
+                                           _name(directory, item[0]), item[1].id))
+
+
+def _others(directory: Directory) -> list[Row]:
+    """The running sessions but the coordinator, which relays the list."""
+    return [row for row in directory.running if not row.coordinator]
+
+
+def _row_name(directory: Directory, row: Row) -> str:
+    return directory.display.get(row.session_id) or row.name or row.short_id
+
+
+def _prompts(directory: Directory) -> list[str]:
+    """A line per running session waiting on a permission prompt (its record's waitingFor)."""
+    return [f'{_row_name(directory, row)}: waiting for {row.record.waiting_for}.'
+            for row in directory.running if row.record is not None and row.record.waiting_for]
+
+
+def _is_busy(row: Row) -> bool:
+    return row.record is not None and row.record.status == 'busy'
+
+
+def _ask_text(directory: Directory, file: SessionFile, ask: Ask) -> str:
+    who = f'{_name(directory, file)} a{ask.id}'
+    return f'{who} (run): {ask.why}: {ask.run}' if ask.run else f'{who}: {ask.why}'
+
+
+def phone_list(caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
+               coordinator: Coordinator | None, now: datetime) -> list[str]:
+    """The phone list: the day, who works, what waits on the user (blocking first), then what needs the PC.
+    Never a path, table or address; every line cut at BOARD_LINE_MAX."""
+    day = coordinator.day if coordinator is not None else None
+    if day is None or not day.open:
+        head = 'Day: none open.'
+    elif day.paused_at(now):
+        head = f'Day: {_pause_text(day)}.'
+    else:
+        head = (f'Day: {_day_text(day)}; {_started_today(day, files.values())} of '
+                f'{"no limit" if day.total is None else day.total} started.')
+    working = ', '.join(_row_name(directory, row) for row in _others(directory) if _is_busy(row))
+    asks = _open_asks(directory, files)
+    prompts = _prompts(directory)
+    at_pc = [item for item in asks if item[1].at_pc]
+    out = [head, f'Working: {working or "nobody"}.',
+           f'Waiting on you: {len(asks) + len(prompts)} ({len(at_pc) + len(prompts)} at the PC).']
+    for file, ask in asks:
+        if not ask.at_pc:
+            out.append(_ask_text(directory, file, ask))
+            out.extend(f'  {line}' for line in ask.detail.splitlines())
+    if at_pc or prompts:
+        out.append('At the PC:')
+        out.extend(_ask_text(directory, file, ask) for file, ask in at_pc)
+        out.extend(prompts)
+    return [_cut(line) for line in out]
+
+
+def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinator: Coordinator | None,
+               remote: Remote, now: datetime) -> tuple[list[str], Remote]:
+    """What is new for the phone since the last buzz, and the switch as it stands after saying it."""
+    asks = _open_asks(directory, files)
+    keys = [f'{file.session_id}#{ask.id}' for file, ask in asks]
+    new = [(file, ask) for (file, ask), key in zip(asks, keys) if key not in remote.buzzed]
+    lines = [f'{len(new)} new for you:'] if new else []
+    lines += [f'{_name(directory, file)}: {ask.why}' + (' (at the PC)' if ask.at_pc else '') for file, ask in new]
+    today = now.astimezone().date().isoformat()
+    buzzed_day, idle_day = remote.buzzed_day, remote.idle_day
+    day = coordinator.day if coordinator is not None else None
+    if (day is not None and day.open and day.total is not None and buzzed_day != today
+            and _started_today(day, files.values()) >= day.total):
+        lines.append(f'Day done: {day.total} of {day.total} started.')
+        buzzed_day = today
+    if idle_day != today and (asks or _prompts(directory)) and not any(map(_is_busy, _others(directory))):
+        lines.append('Idle: every session waits on you.')
+        idle_day = today
+    after = dataclasses.replace(remote, buzzed=tuple(keys), buzzed_day=buzzed_day, idle_day=idle_day)
+    return [_cut(line) for line in lines], after
+
+
+def buzz_lines(directory: Directory, files: Mapping[str, SessionFile], coordinator: Coordinator | None,
+               remote: Remote, now: datetime) -> list[str]:
+    return _buzz_news(directory, files, coordinator, remote, now)[0]
+
+
+def _phone(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State]) -> int:
+    caller = find_caller(root, env)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    if not read_remote(caller.root).on:
+        print('Remote is off.')
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    print('\n'.join(phone_list(caller, directory, load_session_files(caller.root), project_coordinator(caller.root),
+                               now)))
+    return 0
+
+
+def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State]) -> int:
+    """The coordinator mod's push: new questions, the day's end, every session idle; marks what it said."""
+    caller = find_caller(root, env)
+    remote = read_remote(caller.root)
+    if not caller.set_up or not remote.on:
+        return 0
+    caller, coordinator = _as_coordinator(root, env, state_of, writes=False, what='remote --buzz')
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    lines, after = _buzz_news(directory, load_session_files(caller.root), coordinator, remote, now)
+    if after != remote:
+        write_remote(caller.root, after)
+    if lines:
+        print('\n'.join(lines))
+    return 0
+
+
+def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | None, check: bool = False,
+               agent: bool = False, hook: str | None = None, buzz: bool = False,
+               state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`remote`: on|off (the coordinator); --check (a session before a dialog: exit 0 and the text to follow while
+    in force, else exit 1); --hook (PreToolUse input as `hook`; always exit 0); --buzz (the coordinator: what is new
+    for the phone); no action: the phone list."""
+    if action is not None and (check or buzz or hook is not None):
+        raise Refusal('remote on|off takes no --check, --hook or --buzz.')
+    if hook is not None:
+        try:
+            _hook(root, env, hook, state_of)
+        except Exception:  # noqa: BLE001 - a hook never blocks a dialog by its own error
+            pass
+        return 0
+    if agent and not check:
+        raise Refusal('--agent goes with --check.')
+    if check:
+        try:
+            reason = _denial(root, env, agent, state_of)
+        except Exception:  # noqa: BLE001 - a check never blocks: a store or record error reads as not remote
+            reason = None
+        print(reason or NOT_REMOTE)
+        return 0 if reason else 1
+    if action in ('on', 'off'):
+        return _switch(root, env, now, action == 'on', state_of)
+    return _buzz(root, env, now, state_of) if buzz else _phone(root, env, now, state_of)

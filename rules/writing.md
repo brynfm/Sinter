@@ -1,0 +1,31 @@
+# Writing for Claude, not the user
+
+The user rarely reads docs, specs, plans, handoffs, doctrine or memory: Claude is the reader, and every
+word written is re-read in context later (re-reading is ~90% of token use). Write those terse,
+caveman-middle style: no articles, filler, hedges or narrative; fragments, bullets, `->`, `=`;
+rule first, evidence pointer after (`docs/evidence/`); code, paths, numbers, names exact. The user's
+direction, 2026-10-11.
+
+Code (the user, 2026-10-13; they rarely read it, Claude does): comments terse, same style; say what,
+why, which constraint is guarded; history -> commit message or `docs/evidence/`; a design decision (feel, intent,
+the user's choices) not already in that system's spec -> add it to the spec before cutting it; no comment that
+restates the code. Names stay clear, full-word, engine-style (`bIsCrouched`, `FHealthPool`):
+never abbreviate to save tokens (common words are ~1 token; cryptic names cause wrong edits).
+Trim a file's long comments when already editing it, never as a sweep across others' files.
+
+# Writing for people
+
+Anything a person reads: replies to the user; documents for people (guides, policies, procedures, installation and
+architecture documents, reports, change requests, emails, PR descriptions, published pages); a product's own words
+(site and app copy, UI text, help, errors, messages it sends). The reader decides, not the type: a design document
+colleagues read is for people, a spec only Claude builds from is for Claude. Plain, specific, the point
+first, only what that reader needs (the user, 2026-10-29: a site's pages written at a length no one reads, and read
+as AI by anyone who does). Never: "not X but Y" contrasts; a closing line that restates; staged openers ("Here's
+the thing", "Let's dive in"); threes by habit; em dashes as connectors; a bold label on every list item; chat
+leftovers ("Great question", "I hope this helps").
+
+Finished text for anyone but the user in chat, product text included: cut to what its reader needs, then run the
+humanizer skill on it (embedded mode in a task, file mode on a file; code, paths and data untouched). A skill that
+writes such text ends with that pass, whether it says so or not; a new one says so in its last step. Never on text
+for Claude (above): it turns the fragments back into sentences.
+

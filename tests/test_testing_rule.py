@@ -1,0 +1,48 @@
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding='utf-8')
+
+
+def test_every_machine_composes_the_testing_rule_after_heavy_work():
+    machines = sorted((ROOT / 'machines').glob('*.json'))
+    assert machines
+    for path in machines:
+        rules = json.loads(path.read_text(encoding='utf-8'))['rules']
+        assert 'testing' in rules, path.name
+        assert rules.index('testing') == rules.index('heavy-work') + 1, path.name
+
+
+def test_rule_names_the_runner_tiers_and_precedence():
+    text = read('rules/testing.md')
+    assert text.startswith('# Testing')
+    assert text.endswith('\n\n')  # a blank line last: rules join end to end (test_capture), headings stay apart
+    assert text.count('\n# ') == 0
+    for needle in ('~/.claude/skills/testing/testing.py', 'run --since <BASE>', '--full --fresh', 'CANNOT RUN',
+                   'PAUSED', 'test-driven-development', 'verification-before-completion', 'executing-plans',
+                   'subagent-driven-development'):
+        assert needle in text, needle
+    assert 'Robin' not in text
+
+
+def test_fix_proof_is_targeted_and_the_final_pass_runs_the_full_tier():
+    text = ' '.join(read('rules/agents.md').split())
+    assert 'the suite is green' not in text
+    assert 'reads the report and runs the suite' not in text
+    for needle in ('targeted tests', 'full tier', 'never re-runs'):
+        assert needle in text, needle
+
+
+def test_carriers_point_at_the_tiers():
+    assert 'targeted' in read('agents/lean-worker.md')
+    heavy = read('rules/heavy-work.md')
+    assert 'full test tier' in heavy
+    assert 'whole test suite' not in heavy
+    handovers = ' '.join(read('skills/project-design/skill/handovers.md').split())
+    assert 'targeted tests green' in handovers
+    assert "tested by your area's rules" not in handovers
+    assert 'testing rule' in read('rules/working-with-the-user.md')

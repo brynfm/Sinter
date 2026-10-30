@@ -1,0 +1,48 @@
+// Agent worktrees (CIDE #22): the Agent tool's `isolation: "worktree"` leaves `.claude/worktrees/agent-*` behind
+// once an agent committed, each with its own build folder; nothing removed them (a Rust project 2026-10-28: 22, 114 GiB).
+// After each Agent call of the main loop, in a project that has that folder, `sessions.py worktrees --brief` judges
+// them (one copy of the rules, in Python); its line (nothing unmerged, removable, kept a day, too many) reaches the
+// controller on that call's result, once per change. Fails open: a failure adds nothing and the call's own result stands (probe
+// 2026-10-28: a throw after `next` returns the tool's result; the tool does not run again).
+
+import type { EngineInterface, On } from 'claude-code'
+
+const slashes = (path: string) => path.replace(/\\/g, '/')
+
+// The /sessions skill's own rule: `python` on Windows, `python3` elsewhere.
+const python = async ($: EngineInterface) => ((await $.env.get('OS')) === 'Windows_NT' ? 'python' : 'python3')
+
+// Where the CIDE installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
+const sessionsScript = async ($: EngineInterface) => {
+  const home = slashes((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '')
+  return `${slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)}/skills/sessions/sessions.py`
+}
+
+// The line for the project at `root`, or '' (no agent folder, nothing to say, or the script failed).
+export const worktreeLine = async ($: EngineInterface, root: string): Promise<string> => {
+  if (!(await $.fs.exists(`${root}/.claude/worktrees`))) return ''
+  const ran = await $.process.run([await python($), await sessionsScript($), 'worktrees', '--brief'], {
+    cwd: root,
+    timeoutMs: 60_000,
+  })
+  return ran.exitCode === 0 ? ran.stdout.trim() : ''
+}
+
+export const registerWorktrees = (on: On) => {
+  const told = new Map<string, string>() // project root -> the line last told there
+
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || ran.deny !== undefined) return ran // the controller's own calls only
+    try {
+      const root = slashes(await $.session.root())
+      const line = await worktreeLine($, root)
+      const before = told.get(root)
+      told.set(root, line) // '' too: a line that comes back after a quiet call is news again
+      if (!line || before === line) return ran
+      return { ...ran, context: [...(ran.context ?? []), `${line} (guard mod)`] }
+    } catch {
+      return ran
+    }
+  }).catch(($, e, next) => next(e))
+}

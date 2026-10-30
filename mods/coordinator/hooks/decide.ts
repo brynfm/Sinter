@@ -1,0 +1,552 @@
+// What the coordinator mod does on a tick (design §5.3): which desktop notifications to raise for the user and
+// whether to wake the coordinator, and for what. Pure: the board, what the mod remembers, the clock, the usage
+// reading, whether a heavy program runs, and whether the coordinator is busy come in; the decision and the new memory go
+// out. A reason wakes the coordinator once per change (`sig`); a stalled session repeats every thirty minutes. A
+// stalled session gets the coordinator's Carry on from the mod first (j100, user 2026-10-15: no model call), and the
+// coordinator hears of it at its next wake.
+
+import type { Board, BoardAccount, BoardQueued, BoardSession, StuckKind, Usage } from './board.ts'
+import { isFreeNeed, type Advance } from './advance.ts'
+
+// Every notification goes away by itself, into the system's list (user 2026-10-13: no Dismiss to click).
+export type Toast = { title: string; text: string }
+export type Reason = { key: string; text: string }
+// A message the mod sends a session itself: a stalled session's Carry on, as the coordinator would (coordinator.md §7).
+export type Nudge = { id: string; name: string; text: string }
+
+export type Memory = {
+  delivered: Record<string, { sig: string; at: number }> // reasons a wake carried, by key
+  toasted: Record<string, string> // toasts raised, by key: what they said
+  deferred: { who: string; toast: Toast }[] // toasts held while a heavy program ran
+  freeSeen: { working: number; ids: string[] } | null // the free place a wake last told of
+  dayEndSince: number | null // since when the day has stood quiet
+  holdUntil: number | null // no wakes before this: a usage limit
+  holdAccount: string | null // the board account whose limit holds (j276 D10), ERROR_HOLD; null: the coordinator's own meter
+  leadWaitingSince: number | null // since when the coordinator's own prompt has waited
+  missing: string[] // toasted/delivered keys kept one board more: their session was absent from the last board
+  nudged: Record<string, { sig: string; at: number; refused?: true }> // Carry ons the mod sent, by session: grant, when
+  resetNudged: Record<string, string> // Carry ons sent at a usage limit's reset, by session: that reset (j279)
+  news: Reason[] // what the mod did itself, told at the coordinator's next wake
+  needsSeen: string[] // advance's needs a wake told, by sig (j549 D3); the free one is `freeSeen`'s
+  remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
+}
+
+export type Inputs = {
+  board: Board
+  memory: Memory
+  now: number
+  usage: Usage | null // the five-hour window, from the coordinator's last API response
+  usageSuspect: boolean // a turn the mod woke ended in an API error
+  quiet: boolean // a heavy program runs: hold the toasts
+  coordinator: { busy: boolean; lastActiveMs: number | null }
+  nudge: boolean // the `nudge` option: the mod sends a stalled session Carry on itself
+  nudgeRefused: string[] // sessions whose Carry on the engine did not deliver since the last tick
+  // j549 D3: this tick's `sessions.py advance --json`; absent or null: it did not run or failed, `free` as before.
+  advance?: Advance | null
+  held?: { count: number; oldestAt: number } | null // routine Dones the mod held for the digest
+}
+
+export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]; memory: Memory }
+
+const MIN = 60_000
+export const STALL_MINUTES = 10
+const NUDGE_WAIT_MS = 5 * MIN // a Carry on that changed nothing by then: the coordinator is woken
+const NEWS_KEPT = 10
+const DAY_MS = 24 * 60 * MIN
+// A cold session whose only ready work is items other sessions filed for it is no free place until it holds this many,
+// or the oldest is this old (warm and cold, D4): a grant then pays one cold write for several.
+const PEER_BATCH = 3
+const PEER_MAX_AGE_MS = DAY_MS
+const WARM_LEAD_MS = 10 * MIN // a warm reminder this long before warmUntil: a tick, a wake and a grant fit in it
+const REPEAT_MS = 30 * MIN
+const DAY_END_MS = 15 * MIN
+const SETTLE_MS = 2 * MIN
+const UNKNOWN_HOLD_MS = 15 * MIN
+const ERROR_HOLD = 'error' // holdAccount for an API error's back-off: account keys are day-hhmm, never this
+const LIMIT_PERCENT = 99 // a usage window this full is at its limit (as sessions.py's registry, D7)
+const WEEK_SECONDS = 7 * 24 * 3600
+const MAX_TOASTS = 3
+// A prompt toasts only once it has waited this long: a user at the keyboard answers most at once (Fable review I5).
+const PROMPT_TOAST_MS = 5 * MIN
+// Held Dones wait this long for a turn to carry their digest before one is woken for it (j549 D3).
+export const DIGEST_WAIT_MS = 60 * MIN
+
+export const freshMemory = (): Memory => ({
+  delivered: {},
+  toasted: {},
+  deferred: [],
+  freeSeen: null,
+  dayEndSince: null,
+  holdUntil: null,
+  holdAccount: null,
+  leadWaitingSince: null,
+  missing: [],
+  nudged: {},
+  resetNudged: {},
+  news: [],
+  needsSeen: [],
+  remoteWas: false,
+})
+
+const carryOn = (lead: { name: string; id: string }) =>
+  `Carry on from ${lead.name} (${lead.id}): if your task stopped part way (a usage limit or an error), carry on from ` +
+  'your status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the ' +
+  'user, send Stuck.'
+
+export const wakePrompt = (reasons: Reason[]): string =>
+  `Heartbeat (coordinator mod): ${reasons.map(r => r.text).join('; ')}. Act per coordinator.md §7.`
+
+type Candidate = Reason & { sig?: string; repeats?: boolean }
+
+const nameOf = (s: BoardSession) => s.name ?? s.shortId
+// A notice's title names the session's space (spaces design §3); `who`, the crowd notice's list, stays the name alone.
+const tagged = (s: BoardSession) => (s.space ? `${nameOf(s)} (${s.space})` : nameOf(s))
+const isWaiting = (state: string | null | undefined) => state === 'waiting'
+// A stuck line's kind; a line from before kinds, or of a kind this mod does not know (a newer sessions.py), is the
+// user's (board truth §3): a toast too many beats a question nobody sees.
+const kindOfStuck = (stuck: string | undefined, kind: string | undefined): StuckKind =>
+  !stuck ? '' : kind === 'session' || kind === 'blocked' ? kind : 'user'
+const stuckKind = (s: BoardSession) => kindOfStuck(s.status?.stuck, s.status?.stuckKind)
+// A question for the user: a stuck line only they can answer, or a prompt waiting.
+const question = (s: BoardSession) =>
+  (stuckKind(s) === 'user' ? s.status!.stuck : '') || (isWaiting(s.state) ? `waiting${s.waitingFor ? ` (${s.waitingFor})` : ''}` : '')
+// Any stuck line, as the coordinator's wake says it.
+const stuckText = (s: BoardSession) =>
+  stuckKind(s) === 'session' ? `waiting on ${s.status!.stuckOn ?? 'another session'}: ${s.status!.stuck}`
+    : stuckKind(s) === 'blocked' ? `blocked: ${s.status!.stuck}` : question(s)
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const dayClock = (ms: number) => `${DAY_NAMES[new Date(ms).getDay()]} ${clock(ms)}`
+// The latest reset among an account's windows at their limit; null: under its limits (a reset passed counts as under).
+const limitResetOf = (account: BoardAccount, now: number): number | null => {
+  const resets = [account.fiveHour, account.sevenDay]
+    .filter((window): window is Usage => window !== null && window.percentUsed >= LIMIT_PERCENT)
+    .map(window => (window.resetsAt ? Date.parse(window.resetsAt) : NaN))
+    .filter(reset => reset > now)
+  return resets.length > 0 ? Math.max(...resets) : null
+}
+const accountName = (account: BoardAccount) => account.name ?? account.key
+// Waiting on the user either way: a question, or a command it asked the user to run (`sessions.py ask`).
+const onUser = (s: BoardSession) => Boolean(question(s)) || (s.asks?.length ?? 0) > 0
+// Waiting on someone: the user, or by its stuck line another session or the tree.
+const waitsOnSomeone = (s: BoardSession) => onUser(s) || Boolean(s.status?.stuck)
+
+export const decide = (inputs: Inputs): Decision => {
+  const { board, now, usage, coordinator } = inputs
+  // Memory an older mod stored lacks the newer fields: start those fresh rather than fail every tick.
+  const memory: Memory = { ...freshMemory(), ...structuredClone(inputs.memory) }
+  delete (memory as { woken?: unknown }).woken // an earlier mod's record of the cold sessions it woke: it wakes none now
+  const day = board.day
+  const sessions = board.sessions
+  const reasons: Candidate[] = []
+  const raised: { who: string; key: string; sig: string; toast: Toast }[] = []
+  // Paused (spec B4, S9): go starts nothing new, so nothing but a stuck session or the usage window wakes the
+  // coordinator; at the lapse the usual reasons come back, told afresh.
+  const pausedUntil = day?.open && day.pausedUntil ? Date.parse(day.pausedUntil) : NaN
+  const paused = now < pausedUntil
+  // Today's share of the week spent (sessions.py budget): told once a day to the user and to the coordinator, as a
+  // warning; the day runs on (j275, the user 2026-10-18). Pausing is the user's word or the coordinator's call.
+  const budget = board.budget
+  if (day?.open && budget?.budget != null && budget.date && budget.usedToday >= budget.budget) {
+    const worth = `${(budget.usedToday / budget.budget).toFixed(1)} days' worth` // as sessions.py's _spent_text
+    raised.push({
+      who: 'usage share',
+      key: 'budget',
+      sig: budget.date,
+      toast: { title: 'Usage share spent', text: `${worth} used today: the day runs on.` },
+    })
+    reasons.push({
+      key: 'budget',
+      text: `today's usage share is spent (${worth}): a warning, the day runs on; pause only on the user's word or your own call`,
+      sig: budget.date,
+    })
+  }
+
+  // A key no longer raised is forgotten, unless its session is absent from this board altogether: a record caught
+  // mid-write reads as no session, and forgetting would toast and wake again when it reappears. Kept one board.
+  const present = new Set([...sessions.map(s => s.id), ...(board.coordinator ? [board.coordinator.id] : [])])
+  const missing: string[] = []
+  const forget = (key: string): boolean => {
+    const colon = key.indexOf(':')
+    const id = colon < 0 ? null : key.slice(colon + 1).split('#')[0] // ask:<session id>#<ask id>
+    if (id === null || id === 'many' || present.has(id) || memory.missing.includes(key)) return true
+    missing.push(key)
+    return false
+  }
+
+  // Usage: hold wakes through a limit, then say once that the window reset or the account changed. The board's account
+  // in use (j276 D7, D10) holds while at a limit, following a switch to another at its limit; a stray at-limit reading
+  // of an account no longer in use holds nothing. The coordinator's own meter only while no account is in use (none
+  // tracked: today's path).
+  // A limit hold ends early once the account in use is under its limits, or is none the board tracks. An API error's
+  // back-off ends only at its time: the coordinator may itself be left on an exhausted account, whatever the board's.
+  const inUse = (board.accounts ?? []).find(a => a.inUse && a.state === 'tracked') ?? null
+  const limit = inUse ? limitResetOf(inUse, now) : null
+  const limitHeld = memory.holdUntil !== null && now < memory.holdUntil && memory.holdAccount !== ERROR_HOLD
+  const endHold = (text: string, sig: string) => {
+    reasons.push({ key: 'usage', text: `${text}: carry on from where you stopped`, sig })
+    memory.holdUntil = null
+    memory.holdAccount = null
+  }
+  if (inUse && limit !== null) {
+    if (memory.holdAccount !== inUse.key || memory.holdUntil === null || limit > memory.holdUntil) {
+      memory.holdUntil = limit
+      memory.holdAccount = inUse.key
+    }
+  } else if (inUse && limitHeld) {
+    endHold(memory.holdAccount === inUse.key ? `${accountName(inUse)} is under its limits again`
+      : `the account in use changed to ${accountName(inUse)}, under its limits`, inUse.key)
+  } else if (!inUse && limitHeld && memory.holdAccount !== null) {
+    endHold('the account in use is one the board does not track', `untracked:${memory.holdAccount}`)
+  }
+  if (memory.holdUntil === null) {
+    const reset = usage?.resetsAt ? Date.parse(usage.resetsAt) : NaN
+    if (inputs.usageSuspect) {
+      memory.holdUntil = reset > now ? reset : now + UNKNOWN_HOLD_MS
+      memory.holdAccount = ERROR_HOLD
+    } else if (!inUse && usage !== null && usage.percentUsed >= LIMIT_PERCENT && reset > now) {
+      memory.holdUntil = reset
+      memory.holdAccount = null
+    }
+  }
+  const held = memory.holdUntil !== null && now < memory.holdUntil
+  if (memory.holdUntil !== null && !held) {
+    reasons.push({ key: 'usage', text: `usage window reset at ${clock(memory.holdUntil)}: carry on from where you stopped`, sig: String(memory.holdUntil) })
+    memory.holdUntil = null
+    memory.holdAccount = null
+  }
+
+  // Accounts (j276): switch advice (j497 D5) toasts and tells the coordinator once per target change (the key is
+  // forgotten while unraised, so a user who leaves and returns is told again); an account the board does not
+  // track, switched to, asks the coordinator once per switch to ask the user (D3).
+  const tracking = (board.accounts ?? []).some(a => a.state === 'tracked')
+  for (const a of board.accounts ?? []) {
+    if (a.advice?.kind === 'switch') {
+      // Per target and its weekly window, not the account in use (a move between two others is no target change):
+      // the index from the anchor, so a reset wandering within the window keeps it.
+      const reset = a.sevenDay?.resetsAt ? Date.parse(a.sevenDay.resetsAt) / 1000 : NaN
+      const sig = Number.isFinite(reset) ? String(Math.round((reset - a.anchor) / WEEK_SECONDS)) : ''
+      const key = `switch:${a.key}`
+      raised.push({ who: accountName(a), key, sig, toast: { title: 'Switch advised', text: a.advice.text } })
+      reasons.push({ key, text: `switch advised: ${a.advice.text}; tell the user once: the switch is their /login`, sig })
+    }
+    if (!a.prompt) continue
+    const reset = a.sevenDay?.resetsAt ? Date.parse(a.sevenDay.resetsAt) : NaN
+    const moved = tracking
+      ? `; or, if it is a tracked account whose weekly reset moved, sessions.py account moved ${a.key} --into <that account>`
+      : ''
+    reasons.push({
+      key: `account:${a.key}`,
+      text: `the user is on an account the board does not track (key ${a.key}` +
+        `${Number.isFinite(reset) ? `, week resets ${dayClock(reset)} local` : ''}): ask whether to track it and its plan ` +
+        `(Pro, Max 5x, Max 20x, Teams Standard or Teams Premium), then sessions.py account track ${a.key} ` +
+        `--plan pro|max5x|max20x|teams-standard|teams-premium${moved}; ` +
+        `or sessions.py account not-now|never ${a.key}`,
+      sig: a.promptSince ?? '',
+    })
+  }
+
+  // Needs you: every question for the user, once each (a prompt once it has waited); a stuck session holding clearance,
+  // once, to the coordinator: on a question, or on a command it asked the user to run (once per newest ask), so its
+  // place goes to other work (coordinator.md §4).
+  for (const s of sessions) {
+    const q = question(s)
+    const toastable = stuckKind(s) === 'user' || (s.idleMinutes ?? 0) * MIN >= PROMPT_TOAST_MS
+    if (q && toastable)
+      raised.push({ who: nameOf(s), key: `needs:${s.id}`, sig: q, toast: { title: `${tagged(s)} needs you`, text: q } })
+    const newest = s.asks?.at(-1)
+    const stuck = stuckText(s)
+    const why = stuck || (newest ? (newest.run ? `waits on you to run a command (${newest.why})` : `waits on your answer (${newest.why})`) : '')
+    if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES)
+      reasons.push({ key: `stuck:${s.id}`, text: `${nameOf(s)} stuck with ${s.cleared.left} cleared: ${why}`, sig: stuck || newest!.at })
+  }
+  const lead = board.coordinator
+  const leadWaits = lead !== null && isWaiting(lead.state)
+  memory.leadWaitingSince = leadWaits ? (memory.leadWaitingSince ?? now) : null
+  const leadStuck = lead?.stuck && kindOfStuck(lead.stuck, lead.stuckKind) === 'user' ? lead.stuck : ''
+  if (lead && (leadStuck || (leadWaits && now - (memory.leadWaitingSince ?? now) >= PROMPT_TOAST_MS))) {
+    const text = leadStuck || 'waiting at a prompt'
+    raised.push({ who: lead.name, key: `needs:${lead.id}`, sig: text, toast: { title: `${lead.name} needs you`, text } })
+  }
+  // What a session asks of you (`sessions.py ask`): a command to run or a question (j441), told once each, never a wake;
+  // the session is waiting on the user. A question its stuck line says already has its toast above.
+  const askers = [...sessions.map(s => ({ id: s.id, name: nameOf(s), title: tagged(s), asks: s.asks, stuck: s.status?.stuck ?? '' })),
+    ...(lead ? [{ ...lead, title: lead.name }] : [])] // the coordinator is never in a space
+  for (const a of askers)
+    for (const ask of a.asks ?? [])
+      if (ask.run || ask.why !== a.stuck)
+        raised.push({ who: a.name, key: `ask:${a.id}#${ask.id}`, sig: ask.at,
+          toast: { title: ask.run ? `${a.title} asks you to run a command` : `${a.title} asks you`, text: ask.why } })
+  // j631 D6: while remote, a session's new ask also wakes the coordinator, to relay it to the phone; one for the PC, or
+  // answered, waits. Its end wakes it once to stop relaying; no notification: the user is at the PC. These wake with
+  // no day open too (the user is away either way); remoteWas stays set until the end is told (a busy tick loses none).
+  const remoteKeys = new Set<string>()
+  if (board.remote)
+    for (const s of sessions)
+      for (const ask of s.asks ?? [])
+        if (!ask.atPc && !ask.answered) {
+          remoteKeys.add(`ask:${s.id}#${ask.id}`)
+          reasons.push({ key: `ask:${s.id}#${ask.id}`, sig: ask.at, text: `${nameOf(s)} asks the user` +
+            `${ask.run ? ' to run a command' : ''}, a${ask.id}: ${ask.why} (remote: sessions.py remote; remote.md)` })
+        }
+  if (memory.remoteWas && !board.remote) {
+    remoteKeys.add('remote-ended')
+    reasons.push({ key: 'remote-ended', sig: String(now),
+      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); stop relaying' })
+  }
+
+  // A usage limit (j279): a session's own newest reading at 99%+ names when it resets, each account its own. Until
+  // then its stall is explained: no Carry on, no wake. At the reset, one idle since before it gets the mod's Carry on
+  // once, whatever Carry on its grant had; a mod message costs no model call, so the coordinator's own hold does not
+  // stop it.
+  const limitedUntil = (s: BoardSession) => (s.limitedUntil ? Date.parse(s.limitedUntil) : NaN)
+  const resetAt = (s: BoardSession) => {
+    const until = limitedUntil(s)
+    return until <= now && now - until < DAY_MS && (s.idleMinutes ?? 0) * MIN >= now - until ? until : NaN
+  }
+  for (const [id, until] of Object.entries(memory.resetNudged))
+    if (!(now - Date.parse(until) < DAY_MS)) delete memory.resetNudged[id]
+
+  // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason.
+  const stalled = sessions.filter(
+    s =>
+      !paused &&
+      !(limitedUntil(s) > now) &&
+      s.cleared !== null &&
+      s.cleared.left > 0 &&
+      !s.isBusy &&
+      (s.idleMinutes ?? 0) >= STALL_MINUTES &&
+      s.waitsOn === null &&
+      !waitsOnSomeone(s),
+  )
+  // The mod's own Carry on first, once per grant; one undelivered, or still stalled five minutes on, wakes the
+  // coordinator as before. None while the usage window holds: the sessions share that limit.
+  const nudges: Nudge[] = []
+  for (const id of inputs.nudgeRefused) {
+    if (memory.nudged[id]) memory.nudged[id] = { ...memory.nudged[id], refused: true }
+    memory.news = memory.news.filter(n => n.key !== `nudged:${id}`)
+  }
+  const canNudge = inputs.nudge && lead !== null && !!day?.open && !held
+  const reset = new Set<string>()
+  for (const s of stalled) {
+    const until = resetAt(s)
+    if (!inputs.nudge || lead === null || !day?.open || Number.isNaN(until) || memory.resetNudged[s.id] === s.limitedUntil)
+      continue
+    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead) })
+    memory.resetNudged[s.id] = s.limitedUntil!
+    memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now } // still stalled five minutes on: the coordinator
+    const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (its usage limit reset at ${clock(until)})` }
+    memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
+    reset.add(s.id)
+  }
+  const wakeFor = stalled.filter(s => {
+    if (reset.has(s.id)) return false
+    const told = memory.nudged[s.id]
+    if (told?.sig === s.cleared!.grantedAt) return told.refused === true || now - told.at >= NUDGE_WAIT_MS
+    if (!canNudge) return true
+    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead!) })
+    memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now }
+    const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (idle ${s.idleMinutes} min with ${s.cleared!.left} cleared)` }
+    memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
+    return false
+  })
+  const after = (s: BoardSession) => {
+    const until = resetAt(s)
+    const limit = Number.isNaN(until) ? '' : `; its usage limit reset at ${clock(until)}`
+    const told = memory.nudged[s.id]
+    if (told?.sig !== s.cleared!.grantedAt) return limit
+    return (told.refused ? "; the mod's Carry on did not reach it" : `, after the mod's Carry on at ${clock(told.at)}`) + limit
+  }
+  for (const [id, told] of Object.entries(memory.nudged)) {
+    const s = sessions.find(x => x.id === id)
+    if ((s && s.cleared === null) || now - told.at >= DAY_MS) delete memory.nudged[id]
+  }
+
+  // A session waiting on a cold one (warm and cold, spec 2026-10-17 D4; user 2026-10-17: a wait alone does not justify
+  // waking the cold session, scheduling is the coordinator's): after STALL_MINUTES the coordinator is woken, once per
+  // wait (`since` is the signature), to wake it with a grant, give the waiter other work, or let it wait. The mod sends
+  // the cold one nothing. Nothing while the day is paused; the wake's own gates (open day, usage hold) apply as to any reason.
+  for (const s of paused ? [] : sessions) {
+    const wait = s.waitsOn
+    if (!wait?.cold || !(now - Date.parse(wait.since) >= STALL_MINUTES * MIN)) continue
+    const target = sessions.find(t => t.id === wait.id)
+    if (!target) continue
+    const waiter = nameOf(s)
+    const holder = nameOf(target)
+    const filedBy = (target.queued ?? []).filter(item => item.sender?.id === s.id).map(item => `j${item.id}`)
+    const idle = typeof target.idleMinutes === 'number' ? `, idle ${target.idleMinutes} min` : ''
+    reasons.push({
+      key: `waits:${s.id}`,
+      text:
+        `${waiter} waits on ${holder} (cold${idle}), ${holder} holds ${filedBy.length > 0 ? filedBy.join(', ') : `work from ${waiter}`}: ` +
+        `wake ${holder} with a grant, give ${waiter} other work, or let ${waiter} wait`,
+      sig: wait.since,
+    })
+  }
+
+  // News waits for a wake, hours at times (j166): once its grant changed or went it says nothing true of now.
+  memory.news = memory.news.filter(n => {
+    if (!n.key.startsWith('nudged:')) return true
+    const id = n.key.slice('nudged:'.length)
+    const s = sessions.find(x => x.id === id)
+    return memory.nudged[id] !== undefined && (!s || s.cleared?.grantedAt === memory.nudged[id].sig)
+  })
+  if (wakeFor.length === 1) {
+    const s = wakeFor[0]
+    reasons.push({ key: `stalled:${s.id}`, text: `${nameOf(s)} idle ${s.idleMinutes} min with ${s.cleared!.left} cleared${after(s)}`, sig: s.cleared!.grantedAt, repeats: true })
+  } else if (wakeFor.length > 1) {
+    const names = wakeFor.map(nameOf).join(', ')
+    reasons.push({ key: 'stalled:many', text: `${wakeFor.length} cleared sessions idle ${STALL_MINUTES}+ min: ${names} (a usage limit?)`, sig: names, repeats: true })
+  }
+
+  // Spent: a grant used up, idle, and not released: once per grant.
+  for (const s of paused ? [] : sessions) {
+    if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waitsOnSomeone(s))
+      reasons.push({ key: `spent:${s.id}`, text: `${nameOf(s)} used its clearance without Done`, sig: s.cleared.grantedAt })
+  }
+
+  // Free place: told once per change: a session newly ready (next tasks of its own, or work the coordinator queued
+  // for it), or fewer working than last told. A held task is not ready work (projects D3): it waits on another.
+  const heldTasks = new Set((board.jobs ?? []).filter(job => job.held).map(job => job.id))
+  const nextReady = (s: BoardSession) =>
+    s.status?.nextJobs?.length ? s.status.nextJobs.some(id => !heldTasks.has(id)) : (s.status?.next.length ?? 0) > 0
+  // Items other sessions filed do not make a cold session ready alone: until it holds PEER_BATCH of them, the oldest is
+  // PEER_MAX_AGE_MS old, or a session waits on one (a grant serves that wait), one grant would pay a cold write
+  // for little. Work the coordinator queued, or the session's own next tasks, ready it at once.
+  const awaited = (s: BoardSession, item: BoardQueued) =>
+    item.sender !== undefined && sessions.some(t => t.id === item.sender!.id && t.waitsOn?.id === s.id)
+  const batching = (s: BoardSession): boolean => {
+    if (!s.cold || nextReady(s)) return false
+    const open = (s.queued ?? []).filter(item => !heldTasks.has(item.id))
+    if (open.length === 0 || open.length >= PEER_BATCH || open.some(item => item.sender === undefined || awaited(s, item))) return false
+    return !open.some(item => now - Date.parse(item.queued) >= PEER_MAX_AGE_MS)
+  }
+  const ready = sessions.filter(
+    s =>
+      (nextReady(s) || (s.queued ?? []).some(item => !heldTasks.has(item.id))) &&
+      !batching(s) &&
+      !s.cleared?.left &&
+      !s.isBusy &&
+      !waitsOnSomeone(s) &&
+      s.releasedAt === null &&
+      s.waitsOn === null,
+  )
+  // Room for a grant (q3): `grant` refuses past the day's total, counting what started and what is cleared but not
+  // yet started, so a free place without room wakes nobody.
+  const clearedLeft = sessions.reduce((sum, s) => sum + (s.cleared?.left ?? 0), 0)
+  const room = day?.total == null || day.started + clearedLeft < day.total
+  const places = day ? day.atOnceNow ?? day.atOnce : 0 // j440: the week's pace may move the day's number
+  // After advance ran (j549 D3) it filled what the day's plan could: a free place is the coordinator's only when advance
+  // granted nothing and said so (its free need, whose text the wake carries).
+  const advance = inputs.advance ?? null
+  const freeNeed = advance?.needs.find(isFreeNeed) ?? null
+  const advanceLeavesFree = advance === null || (advance.sends.length === 0 && freeNeed !== null)
+  let free: { working: number; ids: string[] } | null = null
+  if (!paused && day?.open && room && day.working < places && ready.length > 0) {
+    const ids = ready.map(s => s.id)
+    const seen = memory.freeSeen
+    if (advanceLeavesFree && (seen === null || day.working < seen.working || ids.some(id => !seen.ids.includes(id)))) {
+      reasons.push({ key: 'free', text: freeNeed?.text ?? `${day.working} of ${places} working${day.paceNote ? ` (${day.paceNote})` : ''}; ready: ${ready.map(nameOf).join(', ')}` })
+      free = { working: day.working, ids: [...new Set([...(seen?.ids ?? []), ...ids])] }
+    }
+  } else memory.freeSeen = null
+
+  // Advance's other needs (a grant refused, dropped work): once per sig, never while paused (j549 D3). A sig gone from
+  // its answer is forgotten, so it is told again if it comes back; one that did not run forgets nothing.
+  const needs = advance?.needs.filter(need => !isFreeNeed(need)) ?? []
+  if (advance !== null) memory.needsSeen = memory.needsSeen.filter(sig => needs.some(need => need.sig === sig))
+  if (!paused) for (const need of needs) if (!memory.needsSeen.includes(need.sig)) reasons.push({ key: `needs:${need.sig}`, text: need.text })
+
+  // Held Dones (j549 D3): the oldest DIGEST_WAIT_MS old: one wake, which carries the digest. No test of turns since: the
+  // list is cleared exactly when a digest entered, so one still held was carried by none (a /compact, a prompt whose
+  // context did not enter). Once per oldest.
+  const heldDones = inputs.held ?? null
+  if (!paused && heldDones && heldDones.count > 0 && now - heldDones.oldestAt >= DIGEST_WAIT_MS) {
+    const plural = heldDones.count === 1 ? '' : 's'
+    reasons.push({ key: 'digest', text: `${heldDones.count} routine Done${plural} held since ${clock(heldDones.oldestAt)}: their digest is attached`, sig: String(heldDones.oldestAt) })
+  }
+
+  // Warm (j290): a ready session whose cache lapses within WARM_LEAD_MS, a place free: a grant now saves re-writing its
+  // whole context. Once per warm window (sig: its warmUntil); none past it (the board says cold then).
+  if (!paused && day?.open && room && day.working < places)
+    for (const s of ready) {
+      const left = s.warmUntil ? Date.parse(s.warmUntil) - now : NaN
+      if (!(left > 0 && left <= WARM_LEAD_MS)) continue
+      const size = s.context != null ? `${Math.round(s.context / 1000)}k context` : 'context not known'
+      reasons.push({
+        key: `warm:${s.id}`,
+        text: `${nameOf(s)} stays warm ${Math.ceil(left / MIN)} more min (${size}): grant it before then, or its wake re-writes the whole context`,
+        sig: s.warmUntil!,
+      })
+    }
+
+  // Day end: a day that started something, then nothing busy and no grant held for fifteen minutes.
+  const quietDay =
+    !paused && !!day?.open && day.started > 0 && !coordinator.busy && !sessions.some(s => s.isBusy || s.cleared !== null)
+  memory.dayEndSince = quietDay ? (memory.dayEndSince ?? now) : null
+  if (quietDay && day && now - (memory.dayEndSince ?? now) >= DAY_END_MS) {
+    const questions = raised.length
+    raised.push({
+      who: 'day end',
+      key: 'dayend',
+      sig: day.since,
+      toast: { title: 'Day done', text: `${day.started} started, ${questions} question${questions === 1 ? '' : 's'} waiting` },
+    })
+    if (day.mode === 'auto') reasons.push({ key: 'dayend', text: `day end: nothing running and no grant for ${DAY_END_MS / MIN} min`, sig: day.since })
+  }
+
+  // Toasts: each once; held while a heavy program runs; at most three a tick.
+  const fresh = raised.filter(r => memory.toasted[r.key] !== r.sig)
+  for (const key of Object.keys(memory.toasted))
+    if (key !== 'dayend' && !raised.some(r => r.key === key) && forget(key)) delete memory.toasted[key]
+  for (const r of fresh) memory.toasted[r.key] = r.sig
+  let toasts: Toast[] = []
+  if (inputs.quiet) memory.deferred.push(...fresh.map(r => ({ who: r.who, toast: r.toast })))
+  else {
+    const out: { who: string; toast: Toast }[] = []
+    if (memory.deferred.length > 0) {
+      out.push({
+        who: 'while you were busy',
+        toast: {
+          title: 'While you were busy',
+          text: memory.deferred.map(d => `${d.toast.title}: ${d.toast.text}`).join('; '),
+        },
+      })
+      memory.deferred = []
+    }
+    out.push(...fresh.map(r => ({ who: r.who, toast: r.toast })))
+    if (out.length > MAX_TOASTS) {
+      const rest = out.slice(MAX_TOASTS - 1)
+      out.splice(MAX_TOASTS - 1, rest.length, {
+        who: 'more',
+        toast: { title: `${rest.length} more need you`, text: rest.map(r => r.who).join(', ') },
+      })
+    }
+    toasts = out.map(o => o.toast)
+  }
+
+  // Wake: the reasons not yet told (or due again), when a day is open (no day: the remote ones alone), the coordinator
+  // is free and nothing holds.
+  const due = reasons.filter(r => {
+    if (!day?.open && !remoteKeys.has(r.key)) return false
+    if (r.sig === undefined) return true
+    const told = memory.delivered[r.key]
+    return told === undefined || told.sig !== r.sig || (r.repeats === true && now - told.at >= REPEAT_MS)
+  })
+  for (const key of Object.keys(memory.delivered)) if (!reasons.some(r => r.key === key) && forget(key)) delete memory.delivered[key]
+  memory.missing = missing
+  const settled = coordinator.lastActiveMs === null || now - coordinator.lastActiveMs >= SETTLE_MS
+  let wake: Reason[] | null = null
+  if (due.length > 0 && !coordinator.busy && settled && !held) {
+    wake = [...due.map(r => ({ key: r.key, text: r.text })), ...memory.news]
+    memory.news = []
+    for (const r of due) if (r.sig !== undefined) memory.delivered[r.key] = { sig: r.sig, at: now }
+    for (const r of due) if (r.key.startsWith('needs:')) memory.needsSeen.push(r.key.slice('needs:'.length))
+    if (free) memory.freeSeen = free
+  } else if (free === null && memory.freeSeen && day?.open && day.working < places) {
+    memory.freeSeen = { ...memory.freeSeen, working: Math.max(memory.freeSeen.working, day.working) }
+  }
+  if (!day?.open) memory.news = []
+  memory.remoteWas = !!board.remote || (memory.remoteWas && !wake?.some(r => r.key === 'remote-ended'))
+  return { toasts, wake, nudges, memory }
+}

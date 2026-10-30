@@ -1,0 +1,219 @@
+"""Tests for `check`: does /sessions work on this machine, for this session?"""
+import json
+import os
+from pathlib import Path
+
+import sessions
+import sessions_base
+import sessions_directory
+from helpers import patch_all  # noqa: E402
+from helpers import (SID_A, SID_B, STAMP, START, coordinator_file, jsonl, live_record, project, setup, title,
+                     write_record, write_transcript)
+
+
+def checked_session(root, monkeypatch, name='Fresh'):
+    """This test process as a session in a new project set up by the real setup command."""
+    folder = project(root, name, set_up=False)
+    monkeypatch.chdir(folder)
+    live_record(root, cwd=str(folder))
+    write_transcript(root, SID_A, jsonl(title(SID_A, 'guns')))
+    assert setup(root, 'Robin') == 0
+    return folder, {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_PID': str(os.getpid()), 'CLAUDE_CODE_SESSION_ID': SID_A}
+
+
+def test_check_passes_for_this_session_in_a_project_set_up_by_setup(tmp_path, monkeypatch, capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    out = capsys.readouterr().out
+    assert 'is judged running' in out and 'FAIL' not in out
+    assert 'ok    its transcript was found, name "guns"' in out
+    assert 'ok    its standard part matches the installed agreement.md' in out
+    assert out.rstrip().endswith('All checks passed.')
+
+
+def test_check_flags_an_agreement_whose_standard_part_was_changed(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8').replace('answer it at once', 'ignore it'),
+                         encoding='utf-8')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    assert 'FAIL  its standard part differs from the installed agreement.md' in capsys.readouterr().out
+
+
+def test_check_flags_conversations_kept_too_short_for_a_set_up_project(tmp_path, monkeypatch, capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    assert "ok    Claude Code keeps conversations 365 days" in capsys.readouterr().out
+    (tmp_path / 'settings.json').write_text('{"cleanupPeriodDays": 30}', encoding='utf-8')
+    assert sessions.run_check(tmp_path, env) == 1
+    assert ("FAIL  Claude Code deletes a conversation left unused 30 days: keep them longer with the user's OK "
+            "(/sessions setup --refresh)") in capsys.readouterr().out
+    (tmp_path / 'settings.json').write_text('{"cleanupPeriodDays": 90}', encoding='utf-8')  # a choice: fine
+    assert sessions.run_check(tmp_path, env) == 0
+    assert "ok    Claude Code keeps conversations 90 days" in capsys.readouterr().out
+
+
+def test_check_fails_when_no_record_carries_this_machines_stamp(tmp_path, capsys):
+    write_record(tmp_path, 100, SID_A, pidDomain='win32:some-other-pc')
+    assert sessions.run_check(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}) == 1
+    assert (f"FAIL  1 session record(s), none carrying this machine's stamp ({STAMP})"
+            in capsys.readouterr().out)
+
+
+def test_check_reads_a_project_not_set_up_as_a_fact_not_a_failure(tmp_path, monkeypatch, capsys):
+    plain = project(tmp_path, 'Input', set_up=False)
+    monkeypatch.chdir(plain)
+    live_record(tmp_path, cwd=str(plain))
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'guns')))
+    assert sessions.run_check(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_PID': str(os.getpid())}) == 0
+    assert 'is not set up (/sessions setup)' in capsys.readouterr().out
+
+
+def test_check_compares_the_coordinator_section_too(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    assert setup(tmp_path, coordinator='add') == 0
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    assert 'ok    its coordinator section matches the installed coordinator-rules.md' in capsys.readouterr().out
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8').replace('paces their work', 'runs their work'),
+                         encoding='utf-8')
+    assert sessions.run_check(tmp_path, env) == 1
+    assert 'FAIL  its coordinator section differs' in capsys.readouterr().out
+
+
+def test_check_names_the_coordinator_and_never_fails_on_it(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    assert setup(tmp_path, coordinator='add') == 0
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    assert 'ok    no coordinator' in capsys.readouterr().out
+    coordinator_file(tmp_path, SID_B, 101, START + 101, folder=folder)
+    assert sessions.run_check(tmp_path, env) == 0
+    assert 'ok    coordinator: 73239255, not running' in capsys.readouterr().out
+
+
+def test_check_reports_a_missing_template_instead_of_failing(tmp_path, monkeypatch, capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    patch_all(monkeypatch, '__file__', str(tmp_path / 'partial' / 'sessions.py'))
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    assert 'FAIL  The skill is missing agreement.md beside sessions.py' in capsys.readouterr().out
+
+
+def test_check_says_the_coordinator_is_running_when_its_process_runs(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    assert setup(tmp_path, coordinator='add') == 0
+    coordinator_file(tmp_path, SID_A, os.getpid(), sessions.process_creation_time(os.getpid()), folder=folder)
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    assert 'ok    coordinator: guns, running' in capsys.readouterr().out
+
+
+def test_check_says_how_many_records_the_folder_holds(tmp_path, monkeypatch, capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    write_record(tmp_path, 100, SID_B)
+    write_record(tmp_path, 101, '2a9d8f32-0000-4000-8000-000000000000', pidDomain='win32:some-other-pc')
+    write_record(tmp_path, 102, 'b0b0b0b0-0000-4000-8000-000000000000', spare=True)
+    (tmp_path / 'sessions' / '103.json').write_text('{"pid": ', encoding='utf-8')  # a write caught half done
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    assert (f"ok    5 session record(s): 2 this machine's sessions, 1 spare or background, 1 another machine's, "
+            f"1 unreadable (stamp {STAMP}, computed)") in capsys.readouterr().out
+
+
+def test_check_inside_the_bash_sandbox_trusts_this_sessions_record(tmp_path, monkeypatch, capsys):  # CIDE #5
+    # From inside the sandbox every record the host wrote carries another PID namespace of this machine.
+    _, env = checked_session(tmp_path, monkeypatch)
+    for path in (tmp_path / 'sessions').glob('*.json'):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps({**data, 'pidDomain': 'linux:0f1e2d3c:pid:[4026531836]'}), encoding='utf-8')
+    sandboxed = lambda platform, hostname: 'linux:0f1e2d3c:pid:[4026532494]'  # noqa: E731
+    monkeypatch.setattr(sessions_base, 'machine_stamp', sandboxed)  # this_machine_stamp's, on Linux
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    out = capsys.readouterr().out
+    assert "1 session record(s): 0 this machine's sessions, 1 this machine's from another PID namespace" in out
+    assert "runs outside this command's PID namespace (the Bash sandbox): its record is trusted" in out
+
+
+
+# -- CIDE #9: check says when Bash is sandboxed, which commands then need the user's own terminal, and whether the
+# sessions state can be written
+
+def sandboxed_check(tmp_path, monkeypatch, capsys, read_only, writable=lambda project: (),
+                    rules=f'# Agents\n\nA part.\n\n{sessions_base.SANDBOX_RULE_HEADING}\n\nOne plain command.\n'):
+    """check in a set-up project with SANDBOX_RUNTIME=1. `read_only(root, project)` names the folders that read as
+    not writable, everything under them too, as the sandbox's read-only mounts make them; `writable(project)` the
+    paths that read as writable all the same (a link out of a read-only folder); `rules` the global CLAUDE.md (None:
+    none)."""
+    if rules is not None:
+        (tmp_path / 'CLAUDE.md').write_text(rules, encoding='utf-8')
+    folder, env = checked_session(tmp_path, monkeypatch)
+    import sessions_state_dir
+    blocked = [path.resolve() for path in read_only(tmp_path, folder)]
+    allowed = {path.resolve() for path in writable(folder)}
+    monkeypatch.setattr(sessions_state_dir, '_writable', lambda path: Path(path).resolve() in allowed or not any(
+        Path(path).resolve() == top or top in Path(path).resolve().parents for top in blocked))
+    capsys.readouterr()
+    code = sessions.run_check(tmp_path, {**env, 'SANDBOX_RUNTIME': '1'})
+    return folder, code, capsys.readouterr().out
+
+
+def test_check_outside_a_sandbox_says_nothing_of_one(tmp_path, monkeypatch, capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    out = capsys.readouterr().out
+    assert 'Bash sandboxed' not in out and 'sessions state' not in out
+
+
+def test_check_in_a_sandbox_names_what_is_read_only_and_the_commands_for_the_users_terminal(tmp_path, monkeypatch,
+                                                                                               capsys):
+    folder, _, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (root, project / '.claude'))
+    line = next(line for line in out.splitlines() if 'Bash sandboxed' in line)
+    assert line.startswith('ok    Bash sandboxed (SANDBOX_RUNTIME=1): ')
+    assert f'{tmp_path.as_posix()} read-only' in line and f'{(folder / ".claude").as_posix()} read-only' in line
+    assert (f"{len(sessions.TERMINAL_ONLY)} commands need the user's own terminal: "
+            + '; '.join(sessions.TERMINAL_ONLY)) in line
+    assert line.endswith('(CIDE docs/linux-team-sandbox.md)')
+    assert 'cide.py install --apply' in sessions.TERMINAL_ONLY
+
+
+def test_check_in_a_sandbox_fails_while_the_sessions_state_is_read_only(tmp_path, monkeypatch, capsys):
+    folder, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (project / '.claude',))
+    assert code == 1
+    assert ('FAIL  ' + sessions.READ_ONLY.format(path=(folder / '.claude' / 'session-roles').as_posix())) in out
+
+
+def test_check_in_a_sandbox_passes_once_the_sessions_state_is_linked_out(tmp_path, monkeypatch, capsys):
+    folder, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (project / '.claude',),
+                                        writable=lambda project: (project / '.claude' / 'session-roles',))
+    assert f'ok    sessions state writable: {(folder / ".claude" / "session-roles").as_posix()}' in out
+    assert code == 0
+
+
+# -- CIDE #21: the sandbox rules (CIDE rules/sandbox.md) belong in the global CLAUDE.md of a sandboxed machine
+
+def test_check_in_a_sandbox_fails_while_the_sandbox_rules_are_missing(tmp_path, monkeypatch, capsys):
+    """Found inside a session, where SANDBOX_RUNTIME shows; installed from the user's terminal, where it does not."""
+    _, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (),
+                                   writable=lambda project: (project / '.claude' / 'session-roles',), rules=None)
+    assert code == 1
+    assert ('FAIL  ' + sessions.NO_SANDBOX_RULE.format(path=(tmp_path / 'CLAUDE.md').as_posix())) in out
+    assert 'cide.py install --sandbox --apply' in sessions.NO_SANDBOX_RULE
+
+
+def test_check_in_a_sandbox_says_the_sandbox_rules_are_in_force(tmp_path, monkeypatch, capsys):
+    _, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (),
+                                   writable=lambda project: (project / '.claude' / 'session-roles',))
+    assert f'ok    sandbox rules in {(tmp_path / "CLAUDE.md").as_posix()} (CIDE rules/sandbox.md)' in out
+    assert code == 0
+
+
+def test_the_heading_check_looks_for_is_the_sandbox_rule_files_own():
+    rule = Path(__file__).resolve().parents[3] / 'rules' / 'sandbox.md'
+    assert rule.read_text(encoding='utf-8').splitlines()[0] == sessions_base.SANDBOX_RULE_HEADING

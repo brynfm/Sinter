@@ -1,0 +1,53 @@
+"""The board contract (j46 B3): `board --json` against the coordinator mod's Board types in board.ts. The parser and
+the check are tested here; conftest.py checks every board any test builds."""
+import board_contract as contract
+
+TS = """
+// a comment: { not a type }
+export type Kind = '' | 'user' | 'blocked'
+export type Item = { id: number; name: string | null }
+export type Thing = {
+  label: string
+  kind?: Kind // optional
+  items: Item[]
+  inner: { on: boolean; at: string | null } | null
+  tags?: string[]
+}
+"""
+
+
+def test_the_parser_reads_fields_optional_marks_arrays_unions_and_inline_objects():
+    types = contract.parse(TS)
+    assert sorted(types) == ['Item', 'Kind', 'Thing']
+    thing = types['Thing']
+    assert thing[0] == 'object' and sorted(thing[1]) == ['inner', 'items', 'kind', 'label', 'tags']
+    assert thing[1]['kind'] == (True, ('ref', 'Kind'))
+    assert thing[1]['items'] == (False, ('array', ('ref', 'Item')))
+    assert thing[1]['inner'][1][0] == 'union'
+    assert types['Kind'] == ('union', [('literal', ''), ('literal', 'user'), ('literal', 'blocked')])
+
+
+def test_a_value_matching_its_type_has_no_problems():
+    types = contract.parse(TS)
+    value = {'label': 'x', 'kind': 'user', 'items': [{'id': 1, 'name': None}], 'inner': {'on': True, 'at': None}}
+    assert contract.problems(value, ('ref', 'Thing'), types) == []
+    assert contract.problems({**value, 'inner': None, 'tags': ['a']}, ('ref', 'Thing'), types) == []
+
+
+def test_each_drift_is_named_by_its_path():
+    types = contract.parse(TS)
+    value = {'label': 3, 'kind': 'nobody', 'items': [{'id': 1, 'name': 'a', 'extra': 1}], 'inner': {'on': True},
+             'renamed': 'x'}
+    assert contract.problems(value, ('ref', 'Thing'), types) == [
+        'Thing.label: a int where board.ts says string',
+        "Thing.kind: 'nobody' where board.ts says '' | 'user' | 'blocked'",
+        'Thing.items[0].extra: sessions.py writes it; board.ts has no such field',
+        'Thing.inner.at: board.ts requires it; sessions.py leaves it out',
+        'Thing.renamed: sessions.py writes it; board.ts has no such field',
+    ]
+
+
+def test_the_real_board_ts_holds_the_board_and_its_parts():
+    types = contract.board_types()
+    assert {'Board', 'BoardSession', 'BoardStatus', 'BoardJob', 'BoardBudget'} <= set(types)
+    assert types['Board'][0] == 'object' and 'sessions' in types['Board'][1]

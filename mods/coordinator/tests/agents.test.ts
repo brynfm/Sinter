@@ -1,0 +1,86 @@
+import { expect, test } from 'claude-code/testing'
+
+import {
+  agentStepped, DESK_RECORDS_KEPT, deskEnded, deskListed, deskRows, deskSpawned, deskStarted, deskStepped, deskTotal,
+  type Desk, type Running,
+} from '../hooks/agents.ts'
+
+const MIN = 60_000
+// One model step's usage: input, cache read, cache write, output.
+const usage = (input: number, read: number, write: number, output: number) =>
+  ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: output })
+
+test('a spawn, two steps and a resume: context is the last step, cost every step, the first description', () => {
+  const desk: Desk = new Map()
+  deskSpawned(desk, 'a1', 'Build T2')
+  deskStarted(desk, 'a1', 1_000)
+  expect(deskStepped(desk, 'a1', usage(100, 10_000, 2_000, 400), 2_000)).toBe(100 + 1_000 + 2_500 + 2_000)
+  deskStepped(desk, 'a1', usage(10, 20_000, 1_000, 200), 3_000)
+  deskSpawned(desk, 'a1', 'resume: fix it') // a resume keeps the first
+  deskStarted(desk, 'a1', 9_000)
+  expect(desk.get('a1')).toEqual({ description: 'Build T2', runStartedMs: 9_000, context: 10 + 20_000 + 1_000 + 200,
+    cost: 5_600 + 10 + 2_000 + 1_250 + 1_000, listTried: false })
+})
+
+test('an empty spawn description takes the next one given; a step before any start starts the run there', () => {
+  const desk: Desk = new Map()
+  deskStepped(desk, 'a2', usage(1, 0, 0, 0), 7_000) // after a reload: the first step this load saw
+  deskStepped(desk, 'a2', usage(1, 0, 0, 0), 8_000)
+  deskSpawned(desk, 'a2', '')
+  deskSpawned(desk, 'a2', 'Review T1')
+  expect(desk.get('a2')).toEqual({ description: 'Review T1', runStartedMs: 7_000, context: 1, cost: 2, listTried: false })
+})
+
+test('a step from an agent this load never saw start makes it running; a tool call alone does not', () => {
+  const running: Running = new Map()
+  agentStepped(running, 'b1', 5_000)
+  agentStepped(running, 'b1', 6_000)
+  expect([...running]).toEqual([['b1', 6_000]])
+})
+
+test('the agent list is asked once per agent: a miss is kept, a later spawn description still wins', () => {
+  const desk: Desk = new Map()
+  deskListed(desk, 'c1', '')
+  expect(desk.get('c1')?.listTried).toBe(true)
+  deskSpawned(desk, 'c1', 'Resumed task')
+  deskListed(desk, 'c1', 'Listed later')
+  expect(desk.get('c1')?.description).toBe('Resumed task')
+})
+
+test('records: an ended agent moves to the back; past the cap the oldest ended go, a running one never', () => {
+  const desk: Desk = new Map()
+  const running: Running = new Map([['run0', 0]])
+  deskStarted(desk, 'run0', 0)
+  for (let n = 0; n < DESK_RECORDS_KEPT + 5; n++) {
+    deskStarted(desk, `x${n}`, n)
+    deskEnded(desk, running, `x${n}`)
+  }
+  deskEnded(desk, running, 'x50') // a resumed agent's second end: its record kept, now the newest
+  deskEnded(desk, running, 'x0') // pruned already: no record made
+  expect(desk.size).toBe(DESK_RECORDS_KEPT)
+  expect(desk.has('run0')).toBe(true)
+  expect([desk.has('x0'), desk.has('x5'), desk.has('x6')]).toEqual([false, false, true])
+  expect([...desk.keys()].at(-1)).toBe('x50')
+})
+
+test('rows: running agents only, oldest run first, elapsed from the run start', () => {
+  const desk: Desk = new Map()
+  const running: Running = new Map([['late', 50 * MIN], ['early', 40 * MIN]])
+  deskStarted(desk, 'late', 30 * MIN)
+  deskStarted(desk, 'early', 10 * MIN)
+  deskStarted(desk, 'ended', 0)
+  deskStepped(desk, 'early', usage(142_000, 0, 0, 0), 45 * MIN)
+  expect(deskRows(running, desk, 60 * MIN)).toEqual([
+    { id: 'early', description: '', elapsedMs: 50 * MIN, context: 142_000, cost: 142_000 },
+    { id: 'late', description: '', elapsedMs: 30 * MIN, context: null, cost: 0 },
+  ])
+})
+
+test('the conversation total: an id counted once, the last 500 kept, cost added', () => {
+  expect(deskTotal(undefined, ['a1'], 10)).toEqual({ ids: ['a1'], cost: 10 })
+  expect(deskTotal({ ids: ['a1', 'a2'], cost: 10 }, ['a1'], 5)).toEqual({ ids: ['a2', 'a1'], cost: 15 })
+  const many = Array.from({ length: 500 }, (_, n) => `x${n}`)
+  const kept = deskTotal({ ids: many, cost: 0 }, ['new'], 0)
+  expect(kept.ids.length).toBe(500)
+  expect([kept.ids[0], kept.ids.at(-1)]).toEqual(['x1', 'new'])
+})

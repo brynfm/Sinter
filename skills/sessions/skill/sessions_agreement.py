@@ -1,0 +1,234 @@
+"""The agreement (.claude/rules/sessions.md): its parts, rendering, and its spaces.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from collections.abc import Iterable
+from pathlib import Path
+
+from sessions_base import (
+    AGREEMENT, AGREEMENT_MARK, COORDINATOR_PART, PROJECT_PART, Refusal, SPACE_LINE, SPACE_SUBLINE, SPACES_INTRO,
+    SPACES_PART)
+
+
+def _skill_file(name: str) -> str:
+    """A text file installed beside this script. A skill folder copied in part is one line, never a traceback."""
+    try:
+        return (Path(__file__).resolve().parent / name).read_text(encoding='utf-8')
+    except OSError as error:
+        raise Refusal(f'The skill is missing {name} beside {Path(__file__).name} ({error}): install it again '
+                      '(cide.py install).') from error
+
+
+def _template() -> str:
+    return _skill_file('agreement.md')
+
+
+def _coordinator_template() -> str:
+    return _skill_file('coordinator-rules.md')
+
+
+def render_coordinator_part(user: str, script: str) -> str:
+    """The agreement's `## With a coordinator` section, from the installed template."""
+    return _coordinator_template().replace('<user>', user).replace('<script>', script).strip()
+
+
+def _script_path(root: Path) -> str:
+    """Where the installed script lives, as the agreement names it: forward slashes work in every shell."""
+    return (root / 'skills' / 'sessions' / 'sessions.py').as_posix()
+
+
+def render_agreement(template: str, user: str, script: str, project_part: str, coordinator_part: str = '',
+                     spaces_part: str = '') -> str:
+    """A project's agreement: a line naming whose it is, the standard part, then `## With a coordinator`,
+    `## Spaces` and `## This project`, when the project has them."""
+    standard = template.replace('<user>', user).replace('<script>', script).strip()
+    text = f'<!-- /sessions agreement for: {user} -->\n{standard}\n'
+    for part in (coordinator_part, spaces_part):
+        if part.strip():
+            text += f'\n{part.strip()}\n'
+    part = project_part.strip()
+    if part:
+        if not part.startswith(PROJECT_PART):
+            part = f'{PROJECT_PART}\n\n{part}'
+        text += f'\n{part}\n'
+    return text
+
+
+def _agreement_user(text: str) -> str | None:
+    match = AGREEMENT_MARK.search(text)
+    return match.group(1) if match else None
+
+
+def _project_at(text: str) -> int:
+    return text.find('\n' + PROJECT_PART)
+
+
+def _heading_at(text: str, heading: str) -> int:
+    """Where a heading starts (the line break before it), or -1. Only the heading alone on its line counts:
+    `## With a coordinator (draft)` is not `## With a coordinator`."""
+    match = re.search('\n' + re.escape(heading) + r'[ \t]*(?=\n|\Z)', text)
+    return match.start() if match else -1
+
+
+def _part_starts(text: str) -> dict[str, int]:
+    """Where each known section starts (the line break before its heading). Coordinator and spaces count only
+    before `## This project`: the same words inside the project part are the project's own text."""
+    project = _project_at(text)
+    starts = {PROJECT_PART: project} if project >= 0 else {}
+    for heading in (COORDINATOR_PART, SPACES_PART):
+        at = _heading_at(text, heading)
+        if at >= 0 and (project < 0 or at < project):
+            starts[heading] = at
+    return starts
+
+
+def _part(text: str, heading: str) -> str:
+    """A section, from its heading to the nearest known heading after it (spec review I1: a hand edit may put the
+    sections out of order, and slicing to `## This project` alone read the coordinator section as empty)."""
+    starts = _part_starts(text)
+    at = starts.get(heading, -1)
+    if at < 0:
+        return ''
+    after = [other for other in starts.values() if other > at]
+    return text[at + 1:min(after) if after else len(text)].strip()
+
+
+def _coordinator_at(text: str) -> int:
+    """Where the coordinator section starts, or -1."""
+    return _part_starts(text).get(COORDINATOR_PART, -1)
+
+
+def _project_part(text: str) -> str:
+    at = _project_at(text)
+    return text[at + 1:] if at >= 0 else ''
+
+
+def _coordinator_part(text: str) -> str:
+    """The `## With a coordinator` section, or '' when the project has none."""
+    return _part(text, COORDINATOR_PART)
+
+
+def _spaces_part(text: str) -> str:
+    """The `## Spaces` section, or '' when the project has none."""
+    return _part(text, SPACES_PART)
+
+
+def _standard_part(text: str) -> str:
+    starts = _part_starts(text).values()
+    return (text[:min(starts)] if starts else text).strip()
+
+
+def _in_order(text: str) -> bool:
+    """Whether the sections the agreement has stand in the order render_agreement writes them."""
+    order = [COORDINATOR_PART, SPACES_PART, PROJECT_PART]
+    starts = _part_starts(text)
+    present = sorted(starts, key=starts.get)
+    return present == [heading for heading in order if heading in starts]
+
+
+def _assemble(text: str, spaces_part: str) -> str:
+    """The agreement with its spaces part replaced and its other parts as they stand, in render_agreement's order.
+    The standard part is kept, not re-rendered: only setup --refresh changes it."""
+    out = _standard_part(text) + '\n'
+    for part in (_coordinator_part(text), spaces_part.strip(), _project_part(text).strip()):
+        if part:
+            out += f'\n{part}\n'
+    return out
+
+
+@dataclasses.dataclass(frozen=True)
+class Space:
+    """A named group of sessions (the agreement's `## Spaces`): grouping only, no ownership or permission."""
+    name: str
+    purpose: str
+    sessions: tuple[str, ...] = ()
+    folders: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class Spaces:
+    spaces: tuple[Space, ...] = ()
+    lost: tuple[str, ...] = ()  # lines a write would drop (spec review I2): every `space` write refuses while any
+    doubled: tuple[str, ...] = ()  # session names in more than one space: the first space wins
+
+
+def parse_spaces(part: str) -> Spaces:
+    """The spaces in a `## Spaces` section, the lines a write would drop, and the names held twice."""
+    intro = {line.strip() for line in SPACES_INTRO.splitlines()}
+    found: list[dict] = []
+    lost: list[str] = []
+    current: dict | None = None
+    for line in part.splitlines():
+        text = line.rstrip()
+        if not text.strip() or text.strip() == SPACES_PART or text.strip() in intro:
+            continue
+        head = SPACE_LINE.match(text)
+        if head:
+            name = head['name'].strip()
+            if any(space['name'].casefold() == name.casefold() for space in found):
+                lost.append(text.strip())
+                current = None  # its lines go with it
+            else:
+                current = {'name': name, 'purpose': head['purpose'].strip(), 'sessions': (), 'folders': (),
+                           'keys': set()}
+                found.append(current)
+            continue
+        sub = SPACE_SUBLINE.match(text)
+        if sub and current is not None and sub['key'].lower() not in current['keys']:
+            # A repeated key is lost text (final review M1): keeping the last dropped the first's names on a write.
+            current['keys'].add(sub['key'].lower())
+            current[sub['key'].lower()] = tuple(item.strip() for item in sub['items'].split(';') if item.strip())
+            continue
+        lost.append(text.strip())
+    spaces = tuple(Space(space['name'], space['purpose'], space['sessions'], space['folders']) for space in found)
+    seen: dict[str, int] = {}
+    doubled: list[str] = []
+    for space in spaces:
+        for name in {member.casefold() for member in space.sessions}:
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] == 2:
+                doubled.append(name)
+    return Spaces(spaces, tuple(lost), tuple(doubled))
+
+
+def render_spaces(spaces: Iterable[Space]) -> str:
+    """A `## Spaces` section, or '' when there are none (the section goes)."""
+    spaces = list(spaces)
+    if not spaces:
+        return ''
+    lines = [SPACES_PART, '', SPACES_INTRO, '']
+    for space in spaces:
+        lines.append(f'- **{space.name}**: {space.purpose}')
+        if space.sessions:
+            lines.append('  - sessions: ' + '; '.join(space.sessions))
+        if space.folders:
+            lines.append('  - folders: ' + '; '.join(space.folders))
+    return '\n'.join(lines)
+
+
+def project_spaces(project: Path) -> Spaces:
+    """A project's spaces, from its agreement; none when it has no agreement or it cannot be read."""
+    try:
+        return parse_spaces(_spaces_part((project / AGREEMENT).read_text(encoding='utf-8')))
+    except OSError:
+        return Spaces()
+
+
+def space_of(spaces: Spaces, name: str | None) -> str | None:
+    """The space whose sessions list holds this name (casefold, trimmed); the first, when two do."""
+    if not name or not name.strip():
+        return None
+    key = name.strip().casefold()
+    return next((space.name for space in spaces.spaces if key in {member.casefold() for member in space.sessions}),
+                None)
+
+
+def _agreement_owner(project: Path) -> str:
+    """The user the project's agreement is for, or 'the user'."""
+    try:
+        return _agreement_user((project / AGREEMENT).read_text(encoding='utf-8')) or 'the user'
+    except OSError:
+        return 'the user'

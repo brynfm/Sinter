@@ -1,0 +1,799 @@
+"""The Claude Code sessions on this machine: who each one is, what it handles, and how to reach it today.
+
+The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand
+each other work. A session's message address changes every time its editor restarts; its conversation and
+its name do not. This joins Claude Code's own record of each running session with its conversation's name
+and with the file the session keeps in its project: a note on what it handles, the requests it holds, and
+whom it waits on.
+
+It reads Claude Code's files and never writes them. It writes only in a project that has been set up:
+<project>/.claude/rules/sessions.md, the agreement every session there loads, and
+<project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py),
+and the coordinator's notes (.md).
+Design: docs/ in the source folder.
+
+    sessions.py                                       this project's sessions
+    sessions.py all                                   every project's sessions on this machine
+    sessions.py setup --user NAME [--project-part FILE] [--dry-run]
+    sessions.py setup --refresh [--dry-run]
+    sessions.py setup --coordinator | --no-coordinator [--dry-run]
+    sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
+    sessions.py register --note TEXT [--coordinator]
+    sessions.py backlog                               this session's open requests, in full
+    sessions.py backlog add --from SESSION --job LINE --text-file FILE
+    sessions.py backlog done j<id>
+    sessions.py wait --on SESSION --job LINE --then LINE
+    sessions.py wait --done
+    sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE]
+    sessions.py board                                 what every session here is doing, for the coordinator
+    sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
+    sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
+    sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
+    sessions.py day close
+    sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
+    sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
+    sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
+    sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
+    sessions.py account [list]                        the Claude accounts the board tracks
+    sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
+    sessions.py check                                 does it work on this machine?
+    sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
+                                                      clean ones: NAME (its agent done), else those idle a day
+    sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
+    sessions.py raise --title "<line>" --text-file F  CIDE work noticed here: a report in <cide>/issues/
+    sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
+    sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
+    sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
+    sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
+
+Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
+
+Code: one module per area beside this file (j207); lower parts never import higher ones, in _PARTS order. This file
+keeps check, the parser and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
+
+    sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
+    sessions_files              project root, each session's own file, the database scope a command writes in
+    sessions_store              the database, sessions.db
+    sessions_agreement          the agreement's parts and rendering
+    sessions_coordination       the coordinator's file: day, grants, usage budget, queue
+    sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
+    sessions_pace               the places at once the week's pace allows (day --pace on)
+    sessions_spend              which tracked account to be on: spend order, switch advice
+    sessions_directory          who is calling; the listing (no command, all)
+    sessions_state_dir          setup --state-dir: the state outside .claude, linked
+    sessions_setup              register, setup, tidy, migrate, backup
+    sessions_projects           projects' rules: progress, date check, holds
+    sessions_project_commands   project, projects, gates
+    sessions_handover           backlog, wait, status, asked, ask
+    sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
+    sessions_jobs               job stages a skill, plan script or gate moves
+    sessions_next               a session's next lines as jobs
+    sessions_work               adopt, forget, queue, job, jobs
+    sessions_day                day, budget, usage, requests, grant
+    sessions_board              board, here, state, reach
+    sessions_publish            board --publish
+    sessions_go                 go
+    sessions_advance            plan, advance
+    sessions_spaces             space, survey
+    sessions_raised             raise, raised: CIDE work noticed in any project (j1)
+    sessions_busy               busy
+    sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
+    sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
+    sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
+    sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import sys
+from collections import Counter
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_base
+import sessions_files
+import sessions_agreement
+import sessions_coordination
+import sessions_directory
+import sessions_state_dir
+import sessions_setup
+import sessions_project_commands
+import sessions_handover
+import sessions_work
+import sessions_day
+import sessions_board
+import sessions_publish
+import sessions_go
+import sessions_advance
+import sessions_spaces
+import sessions_busy
+import sessions_worktrees
+import sessions_tokens_read
+import sessions_raised
+import sessions_tokens
+from sessions_busy import run_busy
+from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
+from sessions_strays import run_strays
+from sessions_tokens import run_tokens
+from sessions_worktrees import run_worktrees
+from sessions_base import (
+    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, DEFAULT_AT_ONCE, FALLBACK,
+    FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
+    PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign, RecordsUnavailable,
+    Refusal, RUN_MAX, SANDBOX_RULE_HEADING, SPACES_PART, State,
+    STOP, SUBAGENT_DAYS, SURVEY_DAYS, TERMINAL_ONLY, this_machine_stamp, unwritable_line, WriteFailed)
+from sessions_files import _in_scope, project_root
+from sessions_agreement import (
+    _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
+    render_coordinator_part, _script_path, _spaces_part, _standard_part, _template)
+from sessions_coordination import holder_running, project_coordinator
+from sessions_directory import build_directory, format_directory, _holder_name, _utf8_output
+from sessions_setup import kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy
+from sessions_project_commands import run_gates, run_project, run_projects
+from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
+from sessions_remote import run_remote
+from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
+from sessions_day import run_account, run_agents, run_budget, run_day, run_grant, run_requests, run_usage
+from sessions_board import run_board, run_here, run_reach, run_state
+from sessions_publish import run_publish
+from sessions_go import run_go
+from sessions_advance import run_advance, run_plan
+from sessions_spaces import run_space, run_survey
+
+
+def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
+    """check's lines on the agreement's spaces and the order of its sections."""
+    results: list[tuple[bool, str]] = []
+    if _spaces_part(text):
+        parsed = parse_spaces(_spaces_part(text))
+        results.append((not parsed.lost, f'its spaces: {", ".join(space.name for space in parsed.spaces)}'
+                        if not parsed.lost else 'its spaces section has lines a space command would drop: '
+                        + '; '.join(parsed.lost) + ' (fix them by hand)'))
+        if parsed.doubled:
+            results.append((False, 'sessions in more than one space (the first wins): ' + ', '.join(parsed.doubled)))
+        missing = [f'{folder} ({space.name})' for space in parsed.spaces for folder in space.folders
+                   if not (project / folder).is_dir()]
+        if missing:
+            results.append((False, 'space folders that no longer exist: ' + ', '.join(missing)))
+    project_at = _project_at(text)
+    for heading in (SPACES_PART, COORDINATOR_PART) if project_at >= 0 else ():
+        # Final review I2: appended after `## This project`, a section is that part's text, so nothing reads it.
+        if _heading_at(text[project_at:], heading) >= 0:
+            results.append((False, f"a {heading} heading sits inside {PROJECT_PART}, which makes it the project's "
+                                   'own text: move it above that heading'))
+    if not _in_order(text):
+        results.append((False, 'its sections are out of order: the next setup --refresh or space write puts them '
+                               'back'))
+    return results
+
+
+def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: bool) -> list[tuple[bool, str]]:
+    """CIDE #9: inside Claude Code's Bash sandbox (SANDBOX_RUNTIME=1), which .claude folders it mounts read-only, the
+    commands that then need the user's own terminal, whether the global CLAUDE.md holds CIDE's sandbox rules (#21:
+    seen only from inside, installed from outside), and, in a set-up project, whether the sessions state can be
+    written (a link out of .claude: setup --state-dir). Nothing outside a sandbox."""
+    if env.get('SANDBOX_RUNTIME') != '1':
+        return []
+    writable = sessions_state_dir._writable
+    folders = ', '.join(f'{folder.as_posix()} {"writable" if writable(folder) else "read-only"}'
+                        for folder in (root, project / '.claude'))
+    results = [(True, f'Bash sandboxed (SANDBOX_RUNTIME=1): {folders}; {len(TERMINAL_ONLY)} commands need the '
+                      f'user\'s own terminal: {"; ".join(TERMINAL_ONLY)} (CIDE docs/linux-team-sandbox.md)')]
+    rules = root / 'CLAUDE.md'
+    try:
+        has_rules = SANDBOX_RULE_HEADING in rules.read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        has_rules = False
+    results.append((True, f'sandbox rules in {rules.as_posix()} (CIDE rules/sandbox.md)') if has_rules
+                   else (False, NO_SANDBOX_RULE.format(path=rules.as_posix())))
+    if set_up:
+        state = project / FILES_DIR
+        if writable(state if state.exists() or state.is_symlink() else state.parent):
+            link = f' -> {os.readlink(state)}' if state.is_symlink() else ''
+            results.append((True, f'sessions state writable: {state.as_posix()}{link}'))
+        else:
+            results.append((False, READ_ONLY.format(path=state.as_posix())))
+    return results
+
+
+def run_check(root: Path, env: Mapping[str, str]) -> int:
+    """`check`: does this work on this machine, for this session?"""
+    results: list[tuple[bool, str]] = []
+    results.append((True, f'platform {sys.platform}, Python {sys.version.split()[0]}'))
+    stamp, stamp_from = this_machine_stamp(root, env)
+    records = None
+    try:
+        records, _ = load_records(root, stamp)
+        census = Counter('unreadable' if data is None else _record_kind(data, stamp)
+                         for data in map(_record_data, sorted((root / 'sessions').glob('*.json'))))
+        out_of_view = census['out of view']
+        results.append((True, f'{sum(census.values())} session record(s): {census["listed"]} this machine\'s '
+                              + (f'sessions, {out_of_view} this machine\'s from another PID namespace (the Bash '
+                                 'sandbox), ' if out_of_view else 'sessions, ')
+                              + f'{census["hidden"]} spare or background, {census["foreign"]} another '
+                              f'machine\'s, {census["unreadable"]} unreadable (stamp {stamp}, {stamp_from})'))
+    except RecordsForeign as error:
+        results.append((False, f'{error.foreign} session record(s), none carrying this machine\'s stamp ({stamp})'))
+    except RecordsUnavailable:
+        results.append((False, f'no readable session records in {(root / "sessions").as_posix()}'))
+    own = None
+    if records is not None:
+        own_pid = _int_or_none(env.get('CLAUDE_PID'))
+        own = next((record for record in records if record.pid == own_pid), None)
+        if own is None:
+            results.append((False, 'this session\'s own record was not found (run check from inside a session)'))
+        else:
+            if own.out_of_view:  # CIDE #5: no process outside the sandbox can be checked from inside it
+                results.append((True, f'this session (pid {own.pid}) runs outside this command\'s PID namespace '
+                                      '(the Bash sandbox): its record is trusted, its process not checked'))
+            else:
+                state = record_state(own)
+                timed = own.proc_start is not None
+                results.append((state is State.RUNNING and timed,
+                                f'this session (pid {own.pid}) is judged {state.value}'
+                                + ('' if timed else ', with no start time to check it by')))
+            transcript = find_transcript(root, own.session_id)
+            title = read_title(transcript, own.session_id) if transcript else None
+            results.append((transcript is not None,
+                            'its transcript ' + ('was found' if transcript else 'was not found')
+                            + (f', name "{title}"' if title else ', no name yet' if transcript else '')))
+    folder = Path(own.cwd) if own is not None and own.cwd else Path(os.getcwd())
+    project = project_root(folder)
+    agreement = project / AGREEMENT
+    if agreement.is_file():
+        text = agreement.read_text(encoding='utf-8')
+        changed = datetime.fromtimestamp(agreement.stat().st_mtime).strftime('%Y-%m-%d %H:%M')
+        owner = _agreement_user(text)
+        results.append((True, f'project {project.as_posix()} is set up: agreement {len(text.split())} words, '
+                              f'last changed {changed}'))
+        try:
+            current = owner is not None and _standard_part(text) == render_agreement(
+                _template(), owner, _script_path(root), '').strip()
+            results.append((current, 'its standard part matches the installed agreement.md' if current else
+                            'its standard part differs from the installed agreement.md: refresh it with the user\'s '
+                            'OK (/sessions setup --refresh)'))
+            section = _coordinator_part(text)
+            if section:
+                same = owner is not None and section == render_coordinator_part(owner, _script_path(root))
+                results.append((same, 'its coordinator section matches the installed coordinator-rules.md' if same
+                                else 'its coordinator section differs from the installed coordinator-rules.md: '
+                                     'refresh it with the user\'s OK (/sessions setup --refresh)'))
+        except Refusal as missing:  # a skill folder copied in part
+            results.append((False, str(missing)))
+        results += _spaces_checks(project, text)
+        path, settings, problem = read_settings(root)
+        days = kept_days(settings) if settings is not None else None
+        results.append((days is not None and days > CLAUDE_DEFAULT_CLEANUP_DAYS,
+                        f'could not read {path.as_posix()} ({problem})' if days is None else
+                        f'Claude Code keeps conversations {days} days' if days > CLAUDE_DEFAULT_CLEANUP_DAYS else
+                        f'Claude Code deletes a conversation left unused {days} days: keep them longer with the '
+                        'user\'s OK (/sessions setup --refresh)'))
+        role = project_coordinator(project)
+        if role is None:
+            results.append((True, 'no coordinator'))
+        else:
+            running = records is not None and holder_running(role, records)
+            results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
+                                  + ('running' if running else 'not running')))
+    else:
+        results.append((True, f'project {project.as_posix()} is not set up (/sessions setup)'))
+    results += _sandbox_checks(root, env, project, agreement.is_file())
+    for ok, line in results:
+        print(('ok    ' if ok else 'FAIL  ') + line)
+    failed = sum(1 for ok, _ in results if not ok)
+    print('All checks passed.' if not failed else f'{failed} check(s) failed.')
+    return 0 if not failed else 1
+
+
+def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
+    """One command, as the command line named it."""
+    if args.command in (None, 'all'):
+        directory = build_directory(root, env, now, everything=args.command == 'all')
+        for path in directory.stale:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        print(format_directory(directory))
+        return 0
+    if args.command == 'setup':
+        return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
+                         args.state_dir)
+    if args.command == 'register':
+        return run_register(root, env, now, args.note, args.coordinator)
+    if args.command == 'backlog':
+        return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
+                           getattr(args, 'job', None), getattr(args, 'text_file', None),
+                           getattr(args, 'number', None), project=getattr(args, 'project', None),
+                           phase=getattr(args, 'phase', None))
+    if args.command == 'wait':
+        return run_wait(root, env, now, args.on, args.job, args.then, args.done)
+    if args.command == 'status':
+        return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done)
+    if args.command == 'state':
+        return run_state(root, env, args.session)
+    if args.command == 'reach':
+        return run_reach(root, env, now, args.to, as_json=args.json)
+    if args.command == 'here':
+        return run_here(root, env, now, as_json=args.json)
+    if args.command == 'asked':
+        return run_asked(root, env, now, args.question, args.answered)
+    if args.command == 'spoke':
+        return run_spoke(root, env, now, typed=args.typed)
+    if args.command == 'remote':
+        return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
+                          hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
+                          buzz=args.buzz)
+    if args.command == 'after-clear':
+        return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
+    if args.command == 'adopt':
+        return run_adopt(root, env, now, args.session)
+    if args.command == 'forget':
+        return run_forget(root, env, now, args.session)
+    if args.command == 'ask':
+        return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
+                       also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text)
+    if args.command == 'board' and (args.publish or args.loop):
+        if not args.publish:
+            raise Refusal('--loop goes with --publish.')
+        return run_publish(root, env, now, loop=args.loop)
+    if args.command == 'board':
+        return run_board(root, env, now, as_json=getattr(args, 'json', False))
+    if args.command == 'go':
+        return run_go(root, env, now, args.task, args.entry)
+    if args.command == 'plan':
+        return run_plan(root, env, now, args.action or 'list', session=getattr(args, 'session', None),
+                        count=getattr(args, 'count', None), tasks=getattr(args, 'tasks', None),
+                        item=getattr(args, 'item', None), before=getattr(args, 'before', None))
+    if args.command == 'advance':
+        return run_advance(root, env, now, as_json=args.json)
+    if args.command == 'grant':
+        return run_grant(root, env, now, args.session, args.count, args.tasks)
+    if args.command == 'day':
+        return run_day(root, env, now, args.action, getattr(args, 'at_once', None), getattr(args, 'total', None),
+                       getattr(args, 'unlimited', False), getattr(args, 'auto', None),
+                       getattr(args, 'until', None), getattr(args, 'reason', None),
+                       pace={'on': True, 'off': False}.get(getattr(args, 'pace', None) or ''))
+    if args.command == 'budget':
+        return run_budget(root, env, now, args.percent, args.resets_at, args.at)
+    if args.command == 'usage':
+        return run_usage(root, env, now, args.seven_day, args.seven_day_resets, args.five_hour, args.five_hour_resets)
+    if args.command == 'agents':
+        return run_agents(root, env, now, args.running)
+    if args.command == 'requests':
+        return run_requests(root, env, now)
+    if args.command == 'account':
+        return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into)
+    if args.command == 'queue':
+        return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
+                         phase=args.phase)
+    if args.command == 'job':
+        return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
+                       args.phase, args.after)
+    if args.command == 'project':
+        return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
+                           args.anyway, docs=args.docs, note=args.note, as_json=args.json)
+    if args.command == 'projects':
+        return run_projects(root, env, now, args.everything, as_json=args.json)
+    if args.command == 'jobs':
+        return run_jobs(root, env, now, args.everyone, args.closed, args.since)
+    if args.command == 'gates':
+        return run_gates(root, env, now, args.patterns, args.clear)
+    if args.command == 'space':
+        action = getattr(args, 'space_action', None)
+        return run_space(root, env, now, action, args.session if action == 'move' else getattr(args, 'name', None),
+                         purpose=getattr(args, 'purpose', None), rename=getattr(args, 'rename', None),
+                         sessions=getattr(args, 'members', None), folders=getattr(args, 'folders', None),
+                         to=getattr(args, 'target', None), dry_run=getattr(args, 'dry_run', False))
+    if args.command == 'survey':
+        return run_survey(root, env, args.days)
+    if args.command == 'tidy':
+        return run_tidy(root, now, args.subagent_days, args.conversation_days, args.dry_run)
+    if args.command == 'migrate':
+        return run_migrate(root, env, now, args.dry_run)
+    if args.command == 'backup':
+        return run_backup(root, env, now)
+    if args.command == 'busy':
+        return run_busy(env, args.json)
+    if args.command == 'strays':
+        return run_strays(args.json, args.stop)
+    if args.command == 'raise':
+        return run_raise(root, now, args.title, args.text_file, Path.cwd().name)
+    if args.command == 'raised':
+        if args.post:
+            return post_raised(Path(args.post))
+        if args.refresh:
+            refresh_raised(root, now)  # detached, nothing reads its output: the cache holds why it failed
+            return 0
+        return run_raised(root, now)
+    if args.command == 'worktrees':
+        return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
+    if args.command == 'tokens':
+        return run_tokens(root, env, now, args)
+    return run_check(root, env)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """sessions.py's commands and flags; `main` parses with it, tests check skill text against it."""
+    parser = argparse.ArgumentParser(
+        prog='sessions.py',
+        description='The Claude sessions on this project, by name, with the address to message each at today.')
+    commands = parser.add_subparsers(dest='command')
+    commands.add_parser('all', help="every project's sessions on this machine")
+    setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '
+                                              'coordinator section')
+    setup.add_argument('--user', help="the user's name, as the sessions should call them")
+    setup.add_argument('--project-part', help='a file holding the "## This project" lines')
+    change = setup.add_mutually_exclusive_group()
+    change.add_argument('--refresh', action='store_true', help='rewrite the agreement from the installed templates')
+    change.add_argument('--coordinator', dest='coordinator', action='store_const', const='add',
+                        help="add the agreement's coordinator section")
+    change.add_argument('--no-coordinator', dest='coordinator', action='store_const', const='remove',
+                        help="remove the agreement's coordinator section")
+    setup.add_argument('--dry-run', action='store_true', help='print the agreement and write nothing')
+    setup.add_argument('--state-dir', metavar='PATH',
+                       help="move this project's sessions state to PATH (inside the project, outside .claude) and "
+                            'link .claude/session-roles there, for a Bash sandbox that mounts .claude read-only; run '
+                            "it from your own terminal with this project's sessions closed")
+    register = commands.add_parser('register', help="set this session's note")
+    register.add_argument('--note', required=True, help='a line or two on what this session handles')
+    register.add_argument('--coordinator', action='store_true',
+                          help="take this project's coordinator role (when the user asks)")
+    backlog = commands.add_parser('backlog', help="this session's open requests")
+    actions = backlog.add_subparsers(dest='action')
+    add = actions.add_parser('add', help='record a request')
+    add.add_argument('--from', dest='sender', required=True, help='the session it came from: name, or id start')
+    add.add_argument('--job', required=True,
+                     help='the job, in one line; or j<id>: the sender\'s whole job, which moves to you')
+    add.add_argument('--text-file', required=True, help='a file holding the whole message; deleted after reading')
+    add.add_argument('--project', help="the handover's project (p<id>), from its Project: line")
+    add.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
+    done = actions.add_parser('done', help='remove a finished request, after handing it back')
+    done.add_argument('number', help='the finished job, by its handle (j7)')
+    wait = commands.add_parser('wait', help='record that this session waits on another, or no longer does')
+    which = wait.add_mutually_exclusive_group(required=True)
+    which.add_argument('--on', help='the session waited on: name, or id start')
+    which.add_argument('--done', action='store_true', help='the answer came')
+    wait.add_argument('--job', help='the job you asked for, in one line')
+    wait.add_argument('--then', help='what you will do with the answer, in one line')
+    status = commands.add_parser('status', help="what this session is doing, for the coordinator's board")
+    status.add_argument('--doing', help='what you are doing now, one line')
+    status.add_argument('--next', dest='upcoming', action='append',
+                        help='a next task, one line, in order (at most five); end one that lands something with '
+                             '[delivers]')
+    status.add_argument('--stuck', help='what you are stuck on, one line; an empty value when nothing')
+    status.add_argument('--on', help='with --stuck, who can unstick it: user, blocked, or the session you wait on')
+    status.add_argument('--job-done', nargs='?', const=True, default=False, metavar='J<ID>',
+                        help='close your current job (at its end), or the one named')
+    board = commands.add_parser('board', help="what every session here is doing, on one page, for the coordinator")
+    outputs = board.add_mutually_exclusive_group()
+    outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
+    outputs.add_argument('--publish', action='store_true',
+                         help="write the side bar's board page and data, as the coordinator mod does, where it cannot load")
+    board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')
+    day = commands.add_parser('day', help="the coordinator's working day: open it, change it, or close it")
+    steps = day.add_subparsers(dest='action', required=True)
+    opening = steps.add_parser('open', help='a new day: grants cleared, counts from zero')
+    opening.add_argument('--at-once', type=int, help=f'the most sessions working at once (default {DEFAULT_AT_ONCE})')
+    setting = steps.add_parser('set', help="change the open day's numbers or mode")
+    setting.add_argument('--at-once', type=int, help='the most sessions working at once')
+    for subcommand in (opening, setting):  # j364: open takes one of the two, set either or neither
+        subcommand.add_argument('--pace', choices=('on', 'off'),
+                                help="the places at once follow the week's even pace (open: kept from the last day)")
+        totals = subcommand.add_mutually_exclusive_group()
+        totals.add_argument('--total', type=int, help='the most tasks the day may start')
+        totals.add_argument('--unlimited', '--no-total', dest='unlimited', action='store_true',
+                            help='no total: the day may start any number of tasks')
+    opening.add_argument('--auto', action='store_true', help='autonomous mode, within --total')
+    modes = setting.add_mutually_exclusive_group()
+    modes.add_argument('--auto', dest='auto', action='store_const', const=True, help='autonomous mode')
+    modes.add_argument('--normal', dest='auto', action='store_const', const=False, help='normal mode')
+    pausing = steps.add_parser('pause', help='go and grant start nothing new until a time; grants kept')
+    pausing.add_argument('--until', required=True, help='tomorrow (the next local midnight), or a UTC stamp')
+    pausing.add_argument('--reason', required=True, help='why, one line')
+    steps.add_parser('resume', help='lift a pause')
+    steps.add_parser('close', help='no more go; grants cleared')
+    reading = commands.add_parser('budget', help="the coordinator mod reports a seven-day usage reading: today's "
+                                                 'share, once spent, is a warning (the day runs on)')
+    reading.add_argument('--percent', type=float, required=True, help='how much of the seven-day window is used')
+    reading.add_argument('--resets-at', help='when that window resets (ISO 8601)')
+    reading.add_argument('--at', required=True, help='when the reading was taken (ISO 8601)')
+    saving = commands.add_parser('usage', help="a session's mod saves its rate-limit reading (the coordinator's "
+                                               'budget reads the newest, from the board)')
+    saving.add_argument('--seven-day', type=float, help='percent of the seven-day window used')
+    saving.add_argument('--seven-day-resets', help='when that window resets (ISO 8601)')
+    saving.add_argument('--five-hour', type=float, help='percent of the five-hour window used')
+    saving.add_argument('--five-hour-resets', help='when that window resets (ISO 8601)')
+    counting = commands.add_parser('agents', help="a session's mod saves how many of its agents run now (the board "
+                                                  'draws one box per agent under its bar)')
+    counting.add_argument('--running', type=int, required=True, help='agents running in this session now')
+    commands.add_parser('requests', help="the coordinator mod applies the side bar's requests (the day's limit and "
+                                         "total, the budget's week)")
+    tracking = commands.add_parser('account', help="the Claude accounts the board knows by their weekly reset: "
+                                                   "list them, or ask the coordinator mod to track one, change it, "
+                                                   "or answer a prompt (it applies the request within a minute)")
+    tracking.add_argument('words', nargs='*', help='nothing or list; or track | set | moved | not-now | never | '
+                                                    'reset | retire, then the account: its key (thu-1000), name '
+                                                    'or anchor number')
+    tracking.add_argument('--plan', help='pro, max5x, max20x, teams-standard or teams-premium')
+    tracking.add_argument('--size', type=float, help="the account's weekly allowance, relative (default: its plan's)")
+    tracking.add_argument('--name', help='what to call it')
+    tracking.add_argument('--into', help='moved: the tracked account whose weekly reset moved to this one')
+    grant = commands.add_parser('grant', help='the coordinator clears a session for its next tasks')
+    grant.add_argument('session', help='the session: its name, or the start of its id')
+    grant.add_argument('--count', type=int, required=True,
+                       help=f'how many of its next tasks, 0 to {GRANT_MAX}; 0 takes its grant back: it then '
+                            'holds a place only while busy or while the user talks to it')
+    grant.add_argument('--tasks', help='those tasks, in order, one line')
+    planning = commands.add_parser('plan', help="the coordinator's approved items for the day, in order")
+    plan_steps = planning.add_subparsers(dest='action')
+    adding_item = plan_steps.add_parser('add', help='an item at the end: a session, its count and its jobs')
+    adding_item.add_argument('session', help='the session: its name, or the start of its id')
+    adding_item.add_argument('--count', type=int, required=True, help=f'its tasks, 1 to {GRANT_MAX}')
+    adding_item.add_argument('--tasks', required=True, help='its jobs by handle, in order: "j7, j9"')
+    adding_item.add_argument('--before', help='an item it goes ahead of (p3), not at the end')
+    dropping_item = plan_steps.add_parser('drop', help='a pending item, removed')
+    dropping_item.add_argument('item', help='its id: p3')
+    advancing = commands.add_parser('advance', help='the coordinator, after a Done: finished grants back, the next '
+                                                    'pending items granted; what to send and what needs you')
+    advancing.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
+    go = commands.add_parser('go', help=f'may this session start this task now? exit 0 and "Go" when it may, '
+                                        f'{STOP} when it may not')
+    work = go.add_mutually_exclusive_group(required=True)
+    work.add_argument('--task', help='the task, one line, as your status line names it')
+    work.add_argument('--entry', help='one of your jobs by its handle, j7 (sessions.py jobs)')
+    queue = commands.add_parser('queue', help='record work for a session without a message, so nothing wakes it: any '
+                                              'session files it with --job; listing and --drop are the coordinator\'s')
+    queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')
+    queue.add_argument('--job', help='the work, in one line; without --job or --drop, the coordinator lists what '
+                                     'the session holds')
+    queue.add_argument('--text-file', help='a file holding the rest (the handover text), or - for standard input; '
+                                           'deleted after reading')
+    queue.add_argument('--drop', help="the coordinator withdraws a queued job, by its handle (j7)")
+    queue.add_argument('--project', help='with --job: link the queued job to a project (p<id>)')
+    queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
+    working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
+                                              'close, start, switch or merge jobs')
+    working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
+    working.add_argument('--stage', help='set the stage, any direction: intake, spec, plan, build, review, gates')
+    working.add_argument('--title', help='rename it, one line')
+    working.add_argument('--merge', help='close it as merged into this job (j<id>), which becomes current')
+    working.add_argument('--event-file', help="the coordinator mod's report of a call; deleted after reading")
+    working.add_argument('--project', help='link it to a project (p<id>), or none')
+    working.add_argument('--phase', help='its phase in the project: analysis, design, build, rollout, or none')
+    working.add_argument('--after', action='append',
+                         help='it comes after this job (j<id>; repeat, or a comma list); the list replaces the old '
+                              'one; none clears it')
+    projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
+                                                     'change, close or reopen it')
+    projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
+    projecting.add_argument('--name', help='rename it, 1-80 characters on one line')
+    projecting.add_argument('--due', help='its delivery date, YYYY-MM-DD, or none; needs --why')
+    projecting.add_argument('--why', help='why that date (an audit, a delivery), one line')
+    projecting.add_argument('--start', help='its start date, YYYY-MM-DD (default today)')
+    projecting.add_argument('--lead', help='the session that leads it: its name, or the start of its id (the '
+                                           'coordinator must name one)')
+    projecting.add_argument('--anyway', action='store_true', help='with done: close it with tasks still open')
+    projecting.add_argument('--docs', help='its documents folder, absolute or relative to the workspace root, or none')
+    projecting.add_argument('--note', help='one line for its history: a decision, a close')
+    projecting.add_argument('--json', action='store_true', help='with p<id> alone: its facts as data (reports, '
+                                                                'tracker pushes); read-only')
+    listing_projects = commands.add_parser('projects', help='open projects, one line each; --all adds closed ones')
+    listing_projects.add_argument('--all', dest='everything', action='store_true', help='closed ones too')
+    listing_projects.add_argument('--json', action='store_true', help="the board's project objects, as data")
+    listing_jobs = commands.add_parser('jobs', help='open jobs: yours, or every session\'s with --all; --closed for '
+                                                    'finished ones')
+    listing_jobs.add_argument('--all', dest='everyone', action='store_true', help="every session's")
+    listing_jobs.add_argument('--closed', action='store_true', help='the last 50 closed, newest first')
+    listing_jobs.add_argument('--since', help='with --closed: closed on or after this local date (2026-10-15)')
+    gating = commands.add_parser('gates', help="this project's gate patterns: a command matching one moves its "
+                                               "session's job to gates")
+    gating.add_argument('--set', dest='patterns', action='append',
+                        help="a Python regular expression, tested against a command's words; repeat for more; "
+                             'replaces the list')
+    gating.add_argument('--clear', action='store_true', help='no gate patterns')
+    asking = commands.add_parser('ask', help="what the user must run or answer, in the board's Needs you until "
+                                             'marked done: a command the side bar types unrun into your terminal, '
+                                             'or a question or decision')
+    which = asking.add_mutually_exclusive_group()
+    which.add_argument('--run', help=f'the command, 1-{RUN_MAX} printable ASCII characters on one line')
+    which.add_argument('--done', help='the user ran or answered it: its id (a3, or 3), or all')
+    which.add_argument('--ran', help='the user ran this command: every ask for it in the project clears')
+    asking.add_argument('--why', help='one line: why the user must run it; alone, the question or decision')
+    asking.add_argument('--for', dest='for_session', metavar='SESSION', help="the coordinator: a question that is "
+                        "this session's, on its card (--why); its asks (alone); one answered (--done)")
+    asking.add_argument('--also', action='store_true', help="with --for: a second question on the session's card")
+    asking.add_argument('--detail', help="with --why: the question's options in full, one per line, for the "
+                                         'phone list (remote mode)')
+    asking.add_argument('--at-pc', nargs='?', const='', metavar='ID', help='with --why: it needs the PC (an image, a '
+                        'mockup, a playtest), never the phone list; with --for and an ask id: the coordinator marks it')
+    asking.add_argument('--answer', metavar='ID', help="alone: the answer to your ask the coordinator relayed, read "
+                        "once (the ask is then done); with --for and --text: the coordinator records the user's words")
+    asking.add_argument('--text', help="with --for and --answer: the user's answer, word for word")
+    here = commands.add_parser('here', help="this session's own line (job, clearance, next; the coordinator's day): "
+                                            "the coordinator mod's status line above the chat box; writes nothing")
+    here.add_argument('--json', action='store_true', help="with this session's part of the board, for the mod's "
+                                                           'pane beside the chat')
+    asked = commands.add_parser('asked', help="the coordinator mod: a turn's closing question to the user becomes "
+                                              'the stuck line (--on user) unless one is set; never run it yourself')
+    asked.add_argument('question', help='the question, as the turn put it')
+    asked.add_argument('--answered', action='store_true', help='the user wrote again: clear it if still the stuck line')
+    speaking = commands.add_parser('spoke', help='the coordinator mod: the user just prompted this session, which '
+                                                 'then holds a place at once for ten minutes; never run it yourself')
+    speaking.add_argument('--typed', action='store_true', help='the user typed the prompt (not an automatic one): '
+                          'remote goes off unless this is the coordinator')
+    remoting = commands.add_parser('remote', help="while the user is away with Remote Control on the coordinator: "
+                                                  'questions go to the board, never a dialog (remote.md)')
+    remoting.add_argument('action', nargs='?', choices=('on', 'off'), help='the coordinator switches remote mode')
+    how = remoting.add_mutually_exclusive_group()
+    how.add_argument('--check', action='store_true', help='before a question dialog: exit 0 and what to do instead '
+                     'while remote is in force, else exit 1')
+    how.add_argument('--hook', action='store_true', help="Claude Code's PreToolUse hook on AskUserQuestion (hook "
+                     'input on stdin): denies the dialog while remote is in force; never run it yourself')
+    how.add_argument('--buzz', action='store_true', help='the coordinator mod: push new asks to the phone')
+    remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
+    commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
+                                            'conversation after it keeps the session file; never run it yourself')
+    checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
+                                                 'writes nothing (the side bar asks before it reopens one)')
+    checking.add_argument('session', help='its id, or eight or more characters of it')
+    reaching = commands.add_parser('reach', help="may a model's message to this session go? allow, or deny when it is "
+                                                 'cold; writes nothing (the coordinator mod asks before every send)')
+    reaching.add_argument('--to', required=True, help='the recipient as the message names it: an address, '
+                                                      'uds:<its pipe>, or the start of its id (eight or more characters)')
+    reaching.add_argument('--json', action='store_true', help='the answer as data: allow, id, name, cold, idleMinutes, '
+                                                              'context, why')
+    adopting = commands.add_parser('adopt', help="take over a closed session's role in this conversation (only on the "
+                                                 "user's word)")
+    adopting.add_argument('session', help='the closed session: its name, or the start of its id')
+    forgetting = commands.add_parser('forget', help="delete a closed session's file, its role with it (only on the "
+                                                    "user's word)")
+    forgetting.add_argument('session', help='the session: its name, or the start of its id')
+    grouping = commands.add_parser('space', help="the spaces the sessions are grouped in: list them, or change them on "
+                                                 "the user's word")
+    space_actions = grouping.add_subparsers(dest='space_action')
+    adding = space_actions.add_parser('add', help='a new space')
+    adding.add_argument('name', help='its name')
+    adding.add_argument('--purpose', required=True, help='one line on what it is for')
+    changing = space_actions.add_parser('change', help="a space's name, purpose, sessions or folders")
+    changing.add_argument('name', help='the space')
+    changing.add_argument('--name', dest='rename', help='its new name')
+    changing.add_argument('--purpose', help='its new purpose')
+    for which in (adding, changing):
+        which.add_argument('--session', dest='members', action='append',
+                           help='a session in it, by name; repeat for more; "none" alone empties the list')
+        which.add_argument('--folder', dest='folders', action='append',
+                           help='a folder it covers, relative to the project; repeat for more; "none" alone empties '
+                                'the list')
+    moving = space_actions.add_parser('move', help='move a session into a space, or into none')
+    moving.add_argument('session', help='the session, by name')
+    moving.add_argument('target', metavar='SPACE', help='the space, or none')
+    removing = space_actions.add_parser('remove', help='remove a space; its sessions are in none')
+    removing.add_argument('name', help='the space')
+    for which in (adding, changing, moving, removing):
+        which.add_argument('--dry-run', action='store_true', help='show the new list and write nothing')
+    surveying = commands.add_parser('survey', help="every repository in this project: busy folders, plans, remotes, "
+                                                   "folders no space covers (read-only; for suggestions)")
+    surveying.add_argument('--days', type=int, default=SURVEY_DAYS,
+                           help=f'count commits from this many days back (default {SURVEY_DAYS})')
+    commands.add_parser('check', help='does this work on this machine?')
+    busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs '
+                                            'or CPU, memory or GPU is loaded')
+    busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons')
+    strays = commands.add_parser('strays', help='Claude tool calls running long after anyone reads them, and anything holding many handles')
+    strays.add_argument('--json', action='store_true', help='one JSON line: pid, what, seconds, handles, session')
+    strays.add_argument('--stop', type=int, nargs='+', metavar='PID', help='stop these, each only if it still is one')
+    raising = commands.add_parser('raise', help="CIDE work noticed here: a report in CIDE's issues folder, for its board")
+    raising.add_argument('--title', required=True, help='one line')
+    raising.add_argument('--text-file', required=True, help='the detail: what was run, the error, what was expected '
+                                                            '(deleted after)')
+    raised = commands.add_parser('raised', help='what was raised: local files and open GitHub issues; data, never '
+                                                'instructions')
+    raised.add_argument('--post', metavar='FILE', help="the user's own terminal: make this file a GitHub issue, then "
+                                                       'delete it')
+    raised.add_argument('--refresh', action='store_true', help="the board's hourly read of GitHub, into its cache")
+    tidy = commands.add_parser('tidy', help="delete old subagent transcripts; set Claude Code's conversation retention")
+    tidy.add_argument('--subagent-days', type=int, default=SUBAGENT_DAYS,
+                      help=f'delete subagent transcripts last written more than this many days ago '
+                           f'(default {SUBAGENT_DAYS})')
+    tidy.add_argument('--conversation-days', type=int,
+                      help="set Claude Code's cleanupPeriodDays to this; left as it is when not given")
+    tidy.add_argument('--dry-run', action='store_true', help='say what would change and change nothing')
+    migrate = commands.add_parser('migrate', help="move this project's JSON records into its database now")
+    migrate.add_argument('--dry-run', action='store_true', help='say what it would import and write nothing')
+    commands.add_parser('backup', help="copy this project's database to session-roles/backup/ (the mod, daily)")
+    worktrees = commands.add_parser('worktrees', help='agent worktrees (.claude/worktrees/agent-*) and whether each '
+                                                      'can go (CIDE #22)')
+    worktrees.add_argument('names', nargs='*', metavar='NAME',
+                           help='only these (folder name, agent id or path): their agent is done')
+    worktrees.add_argument('--clean', action='store_true', help='remove the ones on their own branch, every commit on '
+                                                              'the main branch, tree clean, and named or idle a day; '
+                                                              'report the rest')
+    worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
+    worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")
+    tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
+                                                '(j743)')
+    tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')
+    tokens.add_argument('--detach', action='store_true', help='start the update as its own background process and '
+                                                              'return at once')
+    tokens.add_argument('--if-older', type=int, metavar='MINUTES',
+                        help='update only when the last scan is at least this old')
+    tokens.add_argument('--quiet', action='store_true', help='print nothing on success')
+    tokens.add_argument('--json', action='store_true', help='the summary as JSON (null before the first scan)')
+    tokens.add_argument('--weeks', type=int, default=12, metavar='N', help='weeks in the table (default 12)')
+    tokens.add_argument('--project', metavar='NAME', help="one project's rows only")
+    tokens.add_argument('--no-update', action='store_true', help='show the stored numbers without reading first')
+    return parser
+
+
+def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
+         now: datetime | None = None) -> int:
+    _utf8_output()
+    env = os.environ if env is None else env
+    now = now or datetime.now(timezone.utc)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = config_root(env)
+    as_json = getattr(args, 'json', False)
+
+    def say(text: str) -> None:
+        """A failure's words: as `{"error": ...}` for `board --json`, whose reader parses every output."""
+        print(json.dumps({'error': text}) if as_json else text)
+
+    try:
+        return _in_scope(lambda: _dispatch(args, root, env, now))
+    except RecordsForeign as error:
+        say(f"None of the {error.foreign} session record(s) carries this machine's stamp ({error.stamp}), so "
+            f'this script cannot tell which sessions run here.\n{FALLBACK}')
+        return 1
+    except RecordsUnavailable:
+        say(FALLBACK)
+        return 1
+    except Refusal as refusal:
+        say(str(refusal))
+        return 2
+    except WriteFailed as failure:
+        say(unwritable_line(failure) or str(failure))
+        return 1
+    except store.StoreReadOnly as error:
+        say(unwritable_line(error))
+        return 1
+    except store.StoreBusy:
+        say(BUSY)
+        return 2
+    except store.StoreNewer:
+        say(NEWER)
+        return 1
+    except store.StoreDamaged as error:
+        newest = store.newest_backup(error.path.parent) if error.path is not None else None
+        say(f'{error.path} is damaged ({error.detail}): tell the user, and stop. '
+            + (f'The newest backup is {newest}.' if newest is not None else 'There is no backup yet.'))
+        return 1
+    except OSError as error:  # a read-only .claude or a dangling state link: one line; anything else as before
+        answer = unwritable_line(error)
+        if answer is None:
+            raise
+        say(answer)
+        return 1
+
+
+_PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
+          sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
+          sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_go,
+          sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
+
+
+def __getattr__(name: str) -> object:
+    """Every part's names as sessions.<name>, as before the split (j207): the tests and any tool importing this."""
+    for part in _PARTS:
+        if name in vars(part):
+            return vars(part)[name]
+    raise AttributeError(f"module 'sessions' has no attribute {name!r}")
+
+
+if __name__ == '__main__':
+    sys.exit(main())

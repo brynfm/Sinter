@@ -1,0 +1,173 @@
+import re
+
+import pytest
+
+from helpers import World
+from cidelib import config
+
+
+def ctx(world, name='home'):
+    return config.load(world.cide, world.env, name)
+
+
+def test_placeholders_expand_through_objects_and_lists(tmp_path):
+    world = World(tmp_path)
+    context = ctx(world)
+    home = config.posix(world.home)
+    assert context.values == {'claude': f'{home}/.claude', 'home': home, 'python': 'python', 'root': f'{home}/dev',
+                              'cide': config.posix(world.cide)}
+    assert config.expand({'a': ['{root}/CIDE', 7]}, context.values) == {'a': [f'{home}/dev/CIDE', 7]}
+    assert config.expand('{cide}/mods', context.values) == f'{config.posix(world.cide)}/mods'
+
+
+def test_a_linux_home_works_on_windows_too(tmp_path):
+    world = World(tmp_path)
+    world.env = {'HOME': '/home/x'}
+    world.machine({'system': 'linux', 'root': '{home}/dev', 'python': 'python3', 'rules': ['one']})
+    assert ctx(world).values == {'claude': '/home/x/.claude', 'home': '/home/x', 'python': 'python3',
+                                 'root': '/home/x/dev', 'cide': config.posix(world.cide)}
+
+
+def test_claude_config_dir_is_honoured(tmp_path):
+    world = World(tmp_path)
+    world.env['CLAUDE_CONFIG_DIR'] = str(tmp_path / 'elsewhere')
+    assert ctx(world).claude == tmp_path / 'elsewhere'
+
+
+def test_unexpand_restores_path_placeholders_longest_first_never_python(tmp_path):
+    context = ctx(World(tmp_path))
+    home = context.values['home']
+    assert config.unexpand(f'python "{home}/.claude/x.py"', context.values) == 'python "{claude}/x.py"'
+    assert config.unexpand(f'{context.values["cide"]}/mods', context.values) == '{cide}/mods'
+    assert config.unexpand(f'{home}/dev/other', context.values) == '{root}/other'
+
+
+def test_the_owners_layout_keeps_its_marketplace_path():
+    """D1 owner-unchanged: root C:/Dev with CIDE at C:/Dev/CIDE gives the path `{root}/CIDE/mods` gave. Reads the real
+    shared.json: its path is `{cide}/mods`, so a CIDE folder anywhere else points at itself (F1)."""
+    import json
+    from pathlib import Path
+    shared = json.loads((Path(__file__).resolve().parents[1] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    path = shared['extraKnownMarketplaces']['cide-mods']['source']['path']
+    assert path == '{cide}/mods'
+    values = {'claude': 'C:/Users/someone/.claude', 'home': 'C:/Users/someone', 'python': 'python', 'root': 'C:/Dev',
+              'cide': 'C:/Dev/CIDE'}
+    assert config.expand(path, values) == 'C:/Dev/CIDE/mods'
+
+
+def test_machine_settings_merge_over_shared_and_retire_is_split_off(tmp_path):
+    world = World(tmp_path)
+    world.shared({'env': {'A': '1', 'B': '2'}, 'cide:retire': {'hooks': ['old'], 'files': []}})
+    world.machine({'root': 'C:/Dev', 'rules': ['one'], 'settings': {'env': {'B': '3'}}})
+    context = ctx(world)
+    assert config.desired_settings(context) == {'env': {'A': '1', 'B': '3'}}
+    assert context.retire == {'hooks': ['old'], 'files': []}
+
+
+def test_a_bad_machine_name_is_refused(tmp_path):
+    with pytest.raises(config.Refusal, match='machine name'):
+        ctx(World(tmp_path), '../x')
+
+
+def test_split_parts_cuts_at_level_one_and_two_headings_outside_fences():
+    text = 'pre\n# A\na\n```\n# not a heading\n```\n## B\nb\n### C stays in B\n'
+    parts = config.split_parts(text)
+    assert [heading for heading, _ in parts] == ['', '# A', '## B']
+    assert ''.join(chunk for _, chunk in parts) == text
+
+
+def test_rules_assemble_in_the_machines_order_with_lf(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('rules/two.md', b'# Two\r\n\r\nB.\r\n')
+    world.machine({'root': 'C:/Dev', 'rules': ['two', 'one']})
+    assert config.assemble_rules(ctx(world)) == b'# Two\n\nB.\n# One\n\nText.\n'
+
+
+def test_desired_lists_skills_skill_md_last_then_hooks_then_claude_md(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('skills/s/skill/z.py', 'Z')
+    world.cide_file('skills/s/skill/__pycache__/z.cpython-313.pyc', 'junk')
+    world.cide_file('third-party/pack/t/SKILL.md', 'T')
+    world.cide_file('third-party/pack/LICENSE', 'MIT')
+    world.cide_file('hooks/h.py', 'H')
+    world.cide_file('hooks/legacy/old.ps1', 'old')
+    world.cide_file('agents/worker.md', 'W')
+    world.cide_file('agents/README.txt', 'not a definition')
+    world.cide_file('agents/drafts/later.md', 'not installed')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'third_party': ['pack'], 'rules': ['one']})
+    wants = config.desired(ctx(world))
+    assert list(wants) == ['skills/s/z.py', 'skills/s/SKILL.md', 'skills/t/SKILL.md', 'hooks/h.py',
+                           'agents/worker.md', 'CLAUDE.md']
+    assert wants['agents/worker.md'] == config.Want(b'W', 'agents/worker.md')
+    assert wants['skills/s/z.py'] == config.Want(b'Z', 'skills/s/skill/z.py')
+    assert wants['CLAUDE.md'].source == 'rules'
+
+
+def test_a_missing_skill_pack_or_rule_part_is_refused_by_name(tmp_path):
+    world = World(tmp_path)
+    for machine, name in (({'skills': ['ghost']}, 'Skill "ghost"'), ({'third_party': ['gone']}, 'pack "gone"'),
+                          ({'rules': ['nope']}, 'Rule part "nope"')):
+        world.machine({'root': 'C:/Dev', 'rules': ['one'], **machine})
+        with pytest.raises(config.Refusal, match=name):
+            config.desired(ctx(world))
+
+
+def test_one_skill_name_from_two_places_is_refused(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('skills/t/skill/SKILL.md', 'mine')
+    world.cide_file('third-party/pack/t/SKILL.md', 'theirs')
+    world.machine({'root': 'C:/Dev', 'skills': ['t'], 'third_party': ['pack'], 'rules': ['one']})
+    with pytest.raises(config.Refusal, match='both'):
+        config.desired(ctx(world))
+
+
+def test_every_machine_installs_the_phase_skills_and_every_listed_skill_exists():
+    """Analysis and design spec: one framework, so every machine installs both phase skills; a listed skill with no
+    skills/<name>/skill/SKILL.md would install nothing. Reads the real repo, not a World."""
+    import json
+    from pathlib import Path
+    cide = Path(__file__).resolve().parents[1]
+    machines = sorted((cide / 'machines').glob('*.json'))
+    assert machines
+    for machine in machines:
+        skills = json.loads(machine.read_text(encoding='utf-8'))['skills']
+        assert {'project-analysis', 'project-design', 'production-change', 'project-report',
+                'project-tracker'} <= set(skills), machine.name
+        for name in skills:
+            assert (cide / 'skills' / name / 'skill' / 'SKILL.md').is_file(), (machine.name, name)
+
+
+def test_a_skills_includes_install_inside_it_before_skill_md_from_their_own_place(tmp_path):
+    """j357 (CIDE #7): the board page ships with the sessions skill, so `board --publish` needs no repo path."""
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('skills/s/includes.json', '{"dashboard/app.js": "mods/m/dashboard/app.js"}')
+    world.cide_file('mods/m/dashboard/app.js', 'A')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+    wants = config.desired(ctx(world))
+    assert list(wants)[:2] == ['skills/s/dashboard/app.js', 'skills/s/SKILL.md']
+    assert wants['skills/s/dashboard/app.js'] == config.Want(b'A', 'mods/m/dashboard/app.js')
+
+
+def test_an_include_outside_the_skill_or_missing_is_refused_by_name(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('mods/m/app.js', 'A')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+    for includes, said in (('{"../x.js": "mods/m/app.js"}', '../x.js'), ('{"/x.js": "mods/m/app.js"}', '/x.js'),
+                           ('{"x.js": "mods/m/gone.js"}', 'mods/m/gone.js'), ('{"x.js": "../outside.js"}', '../outside.js'),
+                           ('["x.js"]', 'includes.json')):
+        world.cide_file('skills/s/includes.json', includes)
+        with pytest.raises(config.Refusal, match=re.escape(said)):
+            config.desired(ctx(world))
+
+
+def test_every_skills_includes_name_files_that_exist():
+    """The real repo: an include whose source moved would refuse every install."""
+    import json
+    from pathlib import Path
+    cide = Path(__file__).resolve().parents[1]
+    for includes in (cide / 'skills').glob('*/includes.json'):
+        for source in json.loads(includes.read_text(encoding='utf-8')).values():
+            assert (cide / source).is_file(), (includes.parent.name, source)

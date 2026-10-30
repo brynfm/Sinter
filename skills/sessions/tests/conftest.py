@@ -1,0 +1,46 @@
+"""Shared setup: the skill and the helpers on the import path, and every test run inside a set-up project."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
+sys.path.insert(0, os.path.dirname(__file__))
+
+import board_contract  # noqa: E402
+import sessions  # noqa: E402
+from helpers import patch_all  # noqa: E402
+from helpers import project  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def in_project(tmp_path, monkeypatch):
+    """Every test starts in a set-up project, as a session's Bash tool would."""
+    monkeypatch.chdir(project(tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def accounts_registry(tmp_path, monkeypatch):
+    """No test reads or writes the machine-wide accounts registry: every one gets its own (usage accounts, j276)."""
+    monkeypatch.setenv('CIDE_ACCOUNTS', str(tmp_path / 'accounts.json'))
+
+
+@pytest.fixture(autouse=True)
+def tests_record(tmp_path, monkeypatch):
+    """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
+    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'tests-record'))
+
+
+@pytest.fixture(autouse=True)
+def board_matches_the_mods_types(monkeypatch):
+    """Every board a test builds matches the Board types the coordinator mod reads (j46 B3): a field renamed on
+    either side fails here, not silently in the mod."""
+    real = sessions.board_data
+
+    def checked(*args, **kwargs):
+        board = real(*args, **kwargs)
+        found = board_contract.board_problems(board)
+        assert not found, 'board --json and mods/coordinator/hooks/board.ts disagree: ' + '; '.join(found)
+        return board
+
+    patch_all(monkeypatch, 'board_data', checked)

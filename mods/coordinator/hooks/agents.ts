@@ -1,0 +1,121 @@
+// The agents running in this session (the user, 2026-10-22): the board draws one box per agent under the session's
+// bar. An agent counts from its turn's start to its end; the engine gives every start its end, an aborted run's too,
+// so SILENT_MS only guards an end that never came.
+
+export const SILENT_MS = 2 * 60 * 60_000
+
+export type Running = Map<string, number> // agent id -> when last heard (ms)
+
+export const agentStarted = (running: Running, id: string, now: number): void => {
+  running.set(id, now)
+}
+
+// Its tool call: still at work.
+export const agentHeard = (running: Running, id: string, now: number): void => {
+  if (running.has(id)) running.set(id, now)
+}
+
+// Its model step: running, an id this load never saw start included (an agent in flight across a mod reload).
+export const agentStepped = (running: Running, id: string, now: number): void => {
+  running.set(id, now)
+}
+
+export const agentEnded = (running: Running, id: string): void => {
+  running.delete(id)
+}
+
+// How many run now; one silent past SILENT_MS is dropped.
+export const agentsRunning = (running: Running, now: number): number => {
+  for (const [id, heard] of running) if (now - heard > SILENT_MS) running.delete(id)
+  return running.size
+}
+
+// j775 D1, the helper desk: per agent, module memory (lost on a mod reload, as Running is): what it does, when this
+// run started (a resume restarts it), its context at the last step, its cost over every step, resumes included;
+// `listTried`: the agent list was asked for its description once (a miss is not asked again).
+export type StepUsage = {
+  input_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  output_tokens: number
+}
+export type DeskAgent = {
+  description: string; runStartedMs: number | null; context: number | null; cost: number; listTried: boolean
+}
+export type Desk = Map<string, DeskAgent>
+export type DeskRow = { id: string; description: string; elapsedMs: number; context: number | null; cost: number }
+// The conversation's total, in $.state (survives a reload): the last DESK_IDS_KEPT agent ids seen, each once.
+export type DeskTotal = { ids: string[]; cost: number }
+
+export const DESK_IDS_KEPT = 500
+// Records outlive an end (a resume adds to its cost); past this many, the oldest ended go.
+export const DESK_RECORDS_KEPT = 100
+// Input-equivalent tokens (docs/2026-10-24-capture-and-agent-cost.md): input 1, cache write 1.25, read 0.1, output 5.
+export const stepCost = (usage: StepUsage) => usage.input_tokens + 1.25 * usage.cache_creation_input_tokens
+  + 0.1 * usage.cache_read_input_tokens + 5 * usage.output_tokens
+// The context the next request carries (guard/hooks/cap.ts reads it the same way).
+export const stepContext = (usage: StepUsage) => usage.input_tokens + usage.cache_read_input_tokens
+  + usage.cache_creation_input_tokens + usage.output_tokens
+
+const recordOf = (desk: Desk, id: string): DeskAgent => {
+  let record = desk.get(id)
+  if (record === undefined) {
+    record = { description: '', runStartedMs: null, context: null, cost: 0, listTried: false }
+    desk.set(id, record)
+  }
+  return record
+}
+
+// Its spawn, or a resume: the first non-empty description stands.
+export const deskSpawned = (desk: Desk, id: string, description: string): void => {
+  const record = recordOf(desk, id)
+  if (!record.description) record.description = description.trim()
+}
+
+export const deskStarted = (desk: Desk, id: string, now: number): void => {
+  recordOf(desk, id).runStartedMs = now
+}
+
+// The agent list's description, asked once: a miss stays a miss; a later spawn's description still stands.
+export const deskListed = (desk: Desk, id: string, description: string): void => {
+  deskSpawned(desk, id, description)
+  recordOf(desk, id).listTried = true
+}
+
+// Its end: the record moves to the back; past DESK_RECORDS_KEPT the oldest not running go.
+export const deskEnded = (desk: Desk, running: Running, id: string): void => {
+  const record = desk.get(id)
+  if (record === undefined) return
+  desk.delete(id)
+  desk.set(id, record)
+  for (const old of desk.keys()) {
+    if (desk.size <= DESK_RECORDS_KEPT) break
+    if (!running.has(old)) desk.delete(old)
+  }
+}
+
+// One model step: the context it carried; the cost it added, returned for the conversation total. A run whose start
+// this load never saw (a mod reload) counts from its first step seen.
+export const deskStepped = (desk: Desk, id: string, usage: StepUsage, now: number): number => {
+  const record = recordOf(desk, id)
+  record.runStartedMs ??= now
+  const cost = stepCost(usage)
+  record.context = stepContext(usage)
+  record.cost += cost
+  return cost
+}
+
+// A row per running agent, oldest run first; one with no record (start and steps unseen) counts from when heard.
+export const deskRows = (running: Running, desk: Desk, now: number): DeskRow[] =>
+  [...running].map(([id, heard]) => {
+    const record = desk.get(id)
+    const started = record?.runStartedMs ?? heard
+    return { id, description: record?.description ?? '', elapsedMs: Math.max(0, now - started),
+      context: record?.context ?? null, cost: record?.cost ?? 0, started }
+  }).sort((a, b) => a.started - b.started).map(({ started, ...row }) => row)
+
+// The total after `ids` were seen (moved to the end, so a working agent is never the one dropped) and `cost` added.
+export const deskTotal = (prev: DeskTotal | undefined, ids: string[], cost: number): DeskTotal => {
+  const seen = (prev?.ids ?? []).filter(id => !ids.includes(id))
+  return { ids: [...seen, ...ids].slice(-DESK_IDS_KEPT), cost: (prev?.cost ?? 0) + cost }
+}

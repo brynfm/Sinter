@@ -1,0 +1,117 @@
+"""Tests for `asked` (j54, j444): the coordinator mod makes a turn's closing question to the user a turn's ask, so the
+board's Needs you shows it whatever turns follow (another session's message, a go start, a new status line), until
+the user's next prompt (`spoke`) or `--answered` (a question dialog answered)."""
+import pytest
+
+import sessions
+from helpers import NOW, SID_A, cli, crew, me, no_record, put_file, read_file
+
+STATUS = {'doing': 'bots spec', 'next': ['bots plan'], 'stuck': '', 'at': '2026-10-08T21:30:00Z'}
+STAMP = '2026-10-06T20:00:00Z'
+
+
+def asked(root, question, answered=False):
+    return sessions.run_asked(root, me(root), NOW, question, answered)
+
+
+def asks(root):
+    return read_file(root)['asks']
+
+
+def test_a_question_becomes_a_turns_ask_and_leaves_the_status_line_alone(tmp_path, capsys):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STATUS)
+    assert asked(tmp_path, '  Which of A, B or C\nshould the bots use? ') == 0
+    assert asks(tmp_path) == [{'id': 1, 'run': '', 'why': 'Which of A, B or C should the bots use?', 'at': STAMP,
+                               'turn': True}]
+    assert read_file(tmp_path)['status']['stuck'] == ''
+    assert capsys.readouterr().out == 'Asked the user, as a1: Which of A, B or C should the bots use?\n'
+
+
+def test_a_stuck_line_the_session_set_itself_is_kept_beside_the_question(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STATUS, 'stuck': 'the gates', 'stuckOn': 'blocked'})
+    assert asked(tmp_path, 'Shall I go on?') == 0
+    assert read_file(tmp_path)['status']['stuck'] == 'the gates'
+    assert [item['why'] for item in asks(tmp_path)] == ['Shall I go on?']
+
+
+def test_a_session_with_no_file_yet_gets_one_holding_the_question(tmp_path):
+    crew(tmp_path)
+    asked(tmp_path, 'Which map?')
+    assert [item['why'] for item in asks(tmp_path)] == ['Which map?']
+
+
+def test_a_later_question_keeps_the_earlier_one_open(tmp_path):
+    # j444: the user's first question was lost when the next turn ended on another; only their prompt answers both.
+    crew(tmp_path)
+    asked(tmp_path, 'Which map?')
+    asked(tmp_path, 'Which colour?')
+    asked(tmp_path, 'Which map?')  # asked again: still one
+    assert [item['why'] for item in asks(tmp_path)] == ['Which map?', 'Which colour?']
+
+
+def test_a_long_question_is_cut_to_one_board_line_and_answered_by_the_same_text(tmp_path):
+    crew(tmp_path)
+    question = 'Which? ' + 'x' * 300 + '?'
+    asked(tmp_path, question)
+    why = asks(tmp_path)[0]['why']
+    assert len(why) == sessions.LINE_MAX and why.endswith('…')
+    asked(tmp_path, question, answered=True)
+    assert asks(tmp_path) == []
+
+
+def test_answered_closes_that_question_only(tmp_path, capsys):
+    crew(tmp_path)
+    asked(tmp_path, 'Which map?')
+    asked(tmp_path, 'Which colour?')
+    capsys.readouterr()
+    assert asked(tmp_path, 'Which map?', answered=True) == 0
+    assert [item['why'] for item in asks(tmp_path)] == ['Which colour?']
+    assert capsys.readouterr().out == 'Answered.\n'
+    assert asked(tmp_path, 'Which map?', answered=True) == 0
+    assert capsys.readouterr().out == 'Nothing to clear.\n'
+
+
+def test_answered_clears_a_stuck_line_an_older_mod_made_of_that_question(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STATUS, 'stuck': 'Which map?', 'stuckOn': 'user'})
+    assert asked(tmp_path, 'Which map?', answered=True) == 0
+    assert read_file(tmp_path)['status']['stuck'] == ''
+
+
+@pytest.mark.parametrize('stuck, on', [('Which colour?', 'user'), ('Which map?', 'blocked')])
+def test_an_answer_leaves_any_other_stuck_line_alone(tmp_path, stuck, on):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STATUS, 'stuck': stuck, 'stuckOn': on})
+    asked(tmp_path, 'Which map?')
+    assert asked(tmp_path, 'Which map?', answered=True) == 0
+    assert read_file(tmp_path)['status']['stuck'] == stuck
+
+
+def test_a_full_list_drops_the_oldest_turns_question_never_an_ask_the_session_made(tmp_path):
+    crew(tmp_path)
+    assert sessions.run_ask(tmp_path, me(tmp_path), NOW, 'git push', 'push from outside the sandbox', None) == 0
+    for number in range(1, 6):
+        asked(tmp_path, f'Question {number}?')
+    assert [item['why'] for item in asks(tmp_path)] == [
+        'push from outside the sandbox', 'Question 2?', 'Question 3?', 'Question 4?', 'Question 5?']
+
+
+@pytest.mark.parametrize('question, refusal', [
+    ('  \n ', 'asked needs the question'),
+    ('Shall I ask acme-57?', 'This one mentions acme-57'),
+])
+def test_asked_refuses_an_empty_question_or_one_naming_an_address(tmp_path, question, refusal):
+    crew(tmp_path)
+    with pytest.raises(sessions.Refusal, match=refusal):
+        asked(tmp_path, question)
+    assert no_record(tmp_path)
+
+
+def test_the_command_line_takes_the_question_and_answered(tmp_path):
+    crew(tmp_path)
+    assert cli(tmp_path, 'asked', 'Which map?', **me(tmp_path)) == 0
+    assert [item['why'] for item in asks(tmp_path)] == ['Which map?']
+    assert cli(tmp_path, 'asked', '--answered', 'Which map?', **me(tmp_path)) == 0
+    assert asks(tmp_path) == []

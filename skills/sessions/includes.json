@@ -1,0 +1,5 @@
+{
+  "dashboard/index.html": "mods/coordinator/dashboard/index.html",
+  "dashboard/style.css": "mods/coordinator/dashboard/style.css",
+  "dashboard/app.js": "mods/coordinator/dashboard/app.js"
+}

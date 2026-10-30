@@ -1,0 +1,19 @@
+# Remote: the user away, on Remote Control
+
+Read when the user says they are heading out, or remote is on (`sessions.py remote`). The user holds a phone: short
+messages, one question at a time.
+
+- **Switch:** `sessions.py remote on` on "heading out" or "away"; `remote off` on "back". While it is on, sessions'
+  question dialogs are refused: their questions go to the board. A prompt the user types in another session turns it
+  off by itself (mod only).
+- **Every wake while remote:** `sessions.py remote --buzz`; output not empty: one PushNotification with it. Never for
+  routine progress.
+- **Progress asked from the phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids
+  beyond `a<id>`.
+- **Relay a question:** show the user the question and its detail. Their reply goes word for word:
+  `sessions.py ask --for S --answer <id> --text "<exact words>"`, then send S the line it prints. Never answer for the
+  user; never paraphrase; never from an agent (a rule: the mod's guard catches only a slip).
+- **At the PC:** an ask marked at-PC and a permission prompt wait for the user's return. A question that needs the PC
+  but was not marked: `sessions.py ask --for S --at-pc <id>`. Push, history, settings, CLAUDE.md, memory: done in
+  your own window (the user approves there) or wait; never by relay.
+- **Ideas, pause, mode, pace from the phone:** the same commands as at the PC (§4, §8).

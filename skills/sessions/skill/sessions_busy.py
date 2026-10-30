@@ -1,0 +1,198 @@
+"""busy (j208): is this machine free for costly work? A heavy program the user named running, or CPU, memory or GPU
+loaded, says busy, so a session holds a full build, a whole test suite, a render or a large download.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+from sessions_base import config_root
+from sessions_setup import read_settings
+from sessions_strays import Stray, machine_lines, machine_state, stray_json, stray_lines
+
+MACHINE_BUSY = 75  # EX_TEMPFAIL: try again later, as a project's own gate pause answers
+# Percent in use at which the machine counts as loaded. Memory: ~90% is usual with many sessions open (measured
+# 89-92% here, 2026-10-17, nothing heavy running), so only near exhaustion counts.
+BUSY_AT = {'cpu': 85.0, 'memory': 95.0, 'gpu': 85.0}
+LOAD_NAMES = {'cpu': 'CPU', 'memory': 'memory', 'gpu': 'GPU'}
+SAMPLE_SECONDS = 0.5  # CPU use is measured over this long
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
+
+
+def heavy_programs(env: Mapping[str, str]) -> list[tuple[str, bool]]:
+    """The coordinator mod's `heavyPrograms` option, as (lower-case name, matches by prefix); [] when unset or the
+    settings cannot be read."""
+    _, data, _ = read_settings(config_root(env))
+    configs = data.get('pluginConfigs') if isinstance(data, dict) else None
+    text = next((config.get('options', {}).get('heavyPrograms') for key, config in (configs or {}).items()
+                 if key.startswith('coordinator@') and isinstance(config, dict)
+                 and isinstance(config.get('options'), dict)), None)
+    names = [part.strip().lower() for part in text.split(',')] if isinstance(text, str) else []
+    return [(name[:-1], True) if name.endswith('*') else (name, False) for name in names if name]
+
+
+def running_programs() -> list[str] | None:
+    """Every running process's name, without `.exe`; None when the list cannot be read."""
+    windows = sys.platform == 'win32'
+    command = ['tasklist', '/FO', 'CSV', '/NH'] if windows else ['ps', '-A', '-o', 'comm=']
+    try:
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=15,
+                             creationflags=NO_WINDOW if windows else 0)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if ran.returncode != 0:
+        return None
+    if windows:
+        names = [line.split('","')[0].strip('"') for line in ran.stdout.splitlines() if line.startswith('"')]
+        return [name[:-4] if name.lower().endswith('.exe') else name for name in names]
+    return [Path(line.strip()).name for line in ran.stdout.splitlines() if line.strip()]
+
+
+def _windows_load() -> tuple[float | None, float | None]:
+    """(CPU, memory) percent in use: GetSystemTimes over SAMPLE_SECONDS, GlobalMemoryStatusEx."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD)] + [
+            (name, ctypes.c_ulonglong) for name in ('total', 'free', 'page_total', 'page_free', 'virtual_total',
+                                                    'virtual_free', 'extended_free')]
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(MemoryStatus)
+    memory = float(status.load) if kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+    def times() -> tuple[int, int] | None:
+        idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        value = lambda moment: (moment.dwHighDateTime << 32) | moment.dwLowDateTime  # noqa: E731
+        return value(idle), value(kernel) + value(user)  # kernel time includes idle time
+
+    first = times()
+    time.sleep(SAMPLE_SECONDS)
+    second = times()
+    if first is None or second is None or second[1] <= first[1]:
+        return None, memory
+    return round(100 * (1 - (second[0] - first[0]) / (second[1] - first[1])), 1), memory
+
+
+def _linux_load() -> tuple[float | None, float | None]:
+    """(CPU, memory) percent in use: /proc/stat over SAMPLE_SECONDS, /proc/meminfo's MemAvailable."""
+    def times() -> tuple[int, int] | None:
+        try:
+            fields = [int(part) for part in Path('/proc/stat').read_text().splitlines()[0].split()[1:]]
+        except (OSError, ValueError, IndexError):
+            return None
+        return fields[3] + (fields[4] if len(fields) > 4 else 0), sum(fields)  # idle + iowait, all
+
+    try:
+        info = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines() if ':' in line)
+        total, available = (int(info[key].split()[0]) for key in ('MemTotal', 'MemAvailable'))
+        memory: float | None = round(100 * (1 - available / total), 1) if total else None
+    except (OSError, ValueError, KeyError):
+        memory = None
+    first = times()
+    time.sleep(SAMPLE_SECONDS)
+    second = times()
+    if first is None or second is None or second[1] <= first[1]:
+        return None, memory
+    return round(100 * (1 - (second[0] - first[0]) / (second[1] - first[1])), 1), memory
+
+
+def darwin_cpu(text: str) -> float | None:
+    """CPU percent in use from `top -l 2` output: the last sample's idle share (the first counts from boot)."""
+    idle = re.findall(r'CPU usage:.*?([\d.]+)% idle', text)
+    return round(100 - float(idle[-1]), 1) if idle else None
+
+
+def darwin_memory(text: str) -> float | None:
+    """Memory percent in use from `memory_pressure`: what it does not call free, system-wide."""
+    free = re.search(r'free percentage:\s*(\d+(?:\.\d+)?)%', text)
+    return round(100 - float(free.group(1)), 1) if free else None
+
+
+def darwin_load(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> tuple[float | None, float | None]:
+    """(CPU, memory) percent in use on macOS, which has no /proc: `top` over one second, `memory_pressure`."""
+    def read(command: list[str], parse: Callable[[str], float | None]) -> float | None:
+        try:
+            done = run(command, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return parse(done.stdout) if done.returncode == 0 else None
+
+    return read(['top', '-l', '2', '-n', '0', '-s', '1'], darwin_cpu), read(['memory_pressure'], darwin_memory)
+
+
+def _gpu_load() -> float | None:
+    """The busiest NVIDIA GPU's use in percent, from nvidia-smi; None without one."""
+    tool = shutil.which('nvidia-smi')
+    if tool is None:
+        return None
+    try:
+        ran = subprocess.run([tool, '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        values = [float(line) for line in ran.stdout.split() if line.strip()]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return max(values) if ran.returncode == 0 and values else None
+
+
+def machine_load() -> dict[str, float | None]:
+    """CPU, memory and GPU percent in use; None for one this platform cannot read."""
+    cpu, memory = _windows_load() if sys.platform == 'win32' else darwin_load() if sys.platform == 'darwin' else (
+        _linux_load() if Path('/proc/stat').exists() else (None, None))
+    return {'cpu': cpu, 'memory': memory, 'gpu': _gpu_load()}
+
+
+def _measure(env: Mapping[str, str], processes: Callable[[], list[str] | None],
+             load: Callable[[], dict[str, float | None]]) -> tuple[list[str], dict[str, float | None], list[str]]:
+    """(heavy programs running, load measured, reasons busy). Reads no process list when no heavy program is named."""
+    wanted = heavy_programs(env)
+    names = (processes() or []) if wanted else []
+    running = list(dict.fromkeys(name for name in names if any(
+        name.lower().startswith(want) if prefix else name.lower() == want for want, prefix in wanted)))
+    measured = load()
+    reasons = [f'{name} runs' for name in running] + [
+        f'{LOAD_NAMES[key]} at {measured[key]:g}%' for key in BUSY_AT
+        if measured.get(key) is not None and (measured[key] or 0) >= BUSY_AT[key]]
+    return running, measured, reasons
+
+
+def busy_reasons(env: Mapping[str, str], processes: Callable[[], list[str] | None] = running_programs,
+                 load: Callable[[], dict[str, float | None]] = machine_load) -> list[str]:
+    """Why the machine is busy, [] when free: run_busy's test without its output (the token scan prints its own)."""
+    return _measure(env, processes, load)[2]
+
+
+def run_busy(env: Mapping[str, str], as_json: bool = False,
+             processes: Callable[[], list[str] | None] = running_programs,
+             load: Callable[[], dict[str, float | None]] = machine_load,
+             machine: Callable[[], tuple[list[Stray], int | None]] = machine_state) -> int:
+    """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
+    program runs or CPU, memory or GPU is at its limit. Names tool calls still running long (sessions_strays); those
+    never make it busy: a wrong guess there would hold every session's work until someone stopped it."""
+    running, measured, reasons = _measure(env, processes, load)
+    long_running, handles = machine()
+    if as_json:
+        print(json.dumps({'busy': bool(reasons), 'running': running, **{key: measured.get(key) for key in BUSY_AT},
+                          'reasons': reasons, 'strays': stray_json(long_running), 'handles': handles}))
+        return MACHINE_BUSY if reasons else 0
+    if reasons:
+        print(f'Busy: {", ".join(reasons)}. Hold costly work (a full build, a whole test suite, a render, a large '
+              'download): do lighter work, tell the user once.')
+    else:
+        known = [f'{LOAD_NAMES[key]} {measured[key]:g}%' for key in BUSY_AT if measured.get(key) is not None]
+        print(f'Free: {", ".join(known)}.' if known else 'Free: load unknown.')
+    for line in [*stray_lines(long_running), *machine_lines(handles)]:
+        print(line)
+    return MACHINE_BUSY if reasons else 0

@@ -1,0 +1,48 @@
+# Suggesting spaces and sessions
+
+Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (offer once), and,
+as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
+the script in this folder, as in SKILL.md.
+
+1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers),
+   the listing's notes (`sessions.py`), and `sessions.py space`.
+2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
+   systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
+3. **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
+   more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
+   reason and let the user trim. An empty or young repo (no area with steady work yet): one session, no
+   coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work.
+   **Backup, every project, outside the sizing rule:** a `backup` session in the space holding the project's
+   workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
+   edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the
+   backup skill's modes in order (machine if `backup.py where` has no record, project, plan). One session and no
+   `docs/backup.md`: that session runs the backup skill itself instead.
+   **Testing, every project, outside the sizing rule:** a `tests` session in the space holding the project's
+   workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
+   rules in the project's CLAUDE.md and the CI test rules (CIDE rule `testing`). It never changes what another
+   session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
+   order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
+   is the role (a `gates & perf` session). One session and no `.claude/tests.json`: that session runs the
+   `testing` skill itself instead.
+   **Security, every project, outside the sizing rule:** a `security` session in the space holding security (else
+   its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
+   network entry point, sign-in, input a user controls, a deployment, a secret), with its scope paths, its profile
+   (quick, standard or deep), when it was last audited, and what calls for a re-audit (a change under its paths, a
+   new entry point). Each unit is sized so one standard run of the security-audit skill finishes without compacting;
+   riskiest first. How many run, and when, the coordinator and the user decide. It fixes nothing in other sessions'
+   files: findings go to their owners. A session already holding the project's security work takes the role.
+   Starter prompt: write the audit plan, then audit its riskiest unit.
+4. **Name what no one covers:** the survey's uncovered folders, with their commit counts.
+5. **One space at a time.** For each session: a name, short (Claude's tabs are narrow: one or two words, an area
+   prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`, as
+   `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; and a starter
+   prompt:
+
+       You are the <part> session for <project>, in the <space> space. You own <...>. Not: <...> (<session> owns that).
+       Read first: <two to four files or folders>.
+       Register now with /sessions (a note in your own words) and write your status line. Tell <user> to name this session <name> with /rename; the listing picks the name up. Then wait: the coordinator (<name>) or <user> will give you your first task.
+
+6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
+   Tell the user: open a new Claude Code session in the project folder itself (one opened inside a single
+   repository's folder is that repository's project, with its own board), name it, paste the prompt. Never message
+   sessions to recruit them.

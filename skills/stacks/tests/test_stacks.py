@@ -1,0 +1,121 @@
+"""The stacks skill: its mode files, entries in the agreed shape, an index that matches them, no machine path, and a
+contribute pass that keeps a work project's details out of an issue (spec docs/2026-10-21-stacks-design.md)."""
+import re
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent / 'skill'
+FOLDERS = {'stack': 'stacks', 'piece': 'pieces'}
+REALMS = {'web', 'desktop', 'game', 'tools', 'any'}
+STATUSES = {'proven', 'tried', 'suggested', 'gap'}
+KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
+SECTIONS = {
+    'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
+    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Proven by', '## Gaps'],
+}
+MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|Users/')  # as new-project's test_templates_hold_no_machine_path
+PIECE_LINK = re.compile(r'\]\(\.\./pieces/([a-z0-9-]+)\.md\)')
+
+
+def split_front(path: Path) -> tuple[dict[str, str], str]:
+    _, head, body = path.read_text(encoding='utf-8').split('---\n', 2)
+    fields = {}
+    for line in head.strip().splitlines():
+        key, _, value = line.partition(':')
+        fields[key.strip()] = value.strip()
+    return fields, body
+
+
+def entries() -> list[Path]:
+    return sorted([*(SKILL / 'stacks').glob('*.md'), *(SKILL / 'pieces').glob('*.md')])
+
+
+def section(body: str, heading: str) -> str:
+    return body.split(heading + '\n', 1)[1].split('\n## ', 1)[0]
+
+
+def test_skill_frontmatter():
+    fields, _ = split_front(SKILL / 'SKILL.md')
+    assert fields['name'] == 'stacks' and 0 < len(fields['description']) <= 300
+
+
+def test_skill_points_at_each_mode_file():
+    text = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    for mode in ('choose.md', 'contribute.md', 'integrate.md'):
+        assert mode in text and (SKILL / mode).is_file(), mode
+
+
+def test_both_kinds_of_entry_exist():
+    for folder in FOLDERS.values():
+        assert list((SKILL / folder).glob('*.md')), folder
+
+
+def test_entry_frontmatter():
+    for path in entries():
+        fields, _ = split_front(path)
+        assert set(fields) == KEYS, path.name
+        assert fields['name'] == path.stem, path.name
+        assert FOLDERS[fields['kind']] == path.parent.name, path.name
+        assert fields['realm'] in REALMS and fields['status'] in STATUSES, path.name
+        assert fields['status'] != 'gap' or fields['kind'] == 'stack', path.name  # a gap is a need, not a piece
+        assert bool(fields['proven_by']) == (fields['status'] in ('proven', 'tried')), path.name
+        assert fields['description'], path.name
+
+
+def test_entry_sections_in_order():
+    for path in entries():
+        fields, body = split_front(path)
+        assert re.findall(r'^## .*$', body, re.MULTILINE) == SECTIONS[fields['kind']], path.name
+
+
+def test_stack_pieces_resolve():
+    for path in sorted((SKILL / 'stacks').glob('*.md')):
+        _, body = split_front(path)
+        named = PIECE_LINK.findall(section(body, '## Pieces'))
+        assert named, path.name
+        for name in named:
+            assert (SKILL / 'pieces' / f'{name}.md').is_file(), f'{path.name}: {name}'
+
+
+def test_index_matches_entries():
+    expected = set()
+    for path in entries():
+        fields, _ = split_front(path)
+        expected.add(f"- [{fields['name']}]({path.parent.name}/{path.name}) {fields['kind']}, {fields['status']}: "
+                     f"{fields['description']}")
+    listed = {line for line in (SKILL / 'INDEX.md').read_text(encoding='utf-8').splitlines() if line.startswith('- [')}
+    assert listed == expected, f'missing: {sorted(expected - listed)}; extra: {sorted(listed - expected)}'
+
+
+def test_no_machine_path():
+    for path in sorted(SKILL.rglob('*.md')):
+        assert not MACHINE_PATH.search(path.read_text(encoding='utf-8')), path.name
+
+
+def test_contribute_keeps_work_details_out_of_an_issue():
+    # Spec D7: the work PC contributes first, and a posted issue keeps its edit history.
+    text = (SKILL / 'contribute.md').read_text(encoding='utf-8')
+    for item in ('host names', 'URLs', 'IP addresses', 'internal product, team or system names', 'customer',
+                 'people', 'ticket ids', 'code', 'config values', 'credentials',
+                 # j446 review: the routes a "Went wrong" or "Why chosen" field leaks through
+                 'file paths', 'repository or branch names', 'internal packages', 'table or field names',
+                 'error text, log lines, stack traces', 'business domain', 'vendors or products the employer',
+                 'exact scale'):
+        assert item in text, item
+    assert 'in your own words' in text and 'already stripped' in text  # never pasted, never stripped afterwards
+    assert 'exactly as in the file' in text and 'post only on their yes' in text  # what is posted = what was seen
+    assert 'A pick in step 2 is not a yes to post' in text
+    assert 'gh repo view' in text and 'gh api user --jq .login' in text and '-stacks-' in text
+
+
+def test_integrate_searches_titles_without_a_qualifier():
+    # Spec D8: a `stacks:` token would read as a search qualifier and list nothing; gh lists 30 unless told more.
+    text = (SKILL / 'integrate.md').read_text(encoding='utf-8')
+    assert '--search "stacks in:title"' in text and '--limit 100' in text
+
+
+def test_ci_pipelines_runs_the_full_suite_before_merge():
+    # Test strategy C3: rules:changes only shortens the early jobs; the full suite still runs before merge.
+    text = ' '.join((SKILL / 'pieces' / 'ci-pipelines.md').read_text(encoding='utf-8').split())
+    assert 'before merge' in text and 'rules:changes' in text and 'early' in text
+    # a skipped required workflow blocks the PR: paths-ignore stays off the required full job
+    assert 'paths-ignore' in text and 'required' in text and 'no path filter' in text

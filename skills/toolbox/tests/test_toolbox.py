@@ -1,0 +1,89 @@
+"""The toolbox skill: outside tools CIDE knows but installs only per project, on the user's yes. Every entry is in
+the skill's table, carries the sections a session needs to propose and set it up, and is set up per project, never
+user-wide; every machine installs the skill (the user, 2026-10-27: not every project or PC needs each tool)."""
+import json
+import re
+from pathlib import Path
+
+CIDE = Path(__file__).resolve().parents[3]
+SKILL = CIDE / 'skills' / 'toolbox' / 'skill'
+SECTIONS = ['## Use when', '## Not for', '## Needs', '## Cost and trust', '## Setup', '## Check', '## Update',
+            '## Remove']
+ROW = re.compile(r'^\| [^|]+ \| [^|]+ \| \[tools/([a-z0-9-]+)\.md\]\(tools/\1\.md\) \|$', re.MULTILINE)
+MACHINE_PATH = re.compile(r'(?<![A-Za-z])[A-Za-z]:[\\/]|/home/|Users/')  # a drive letter, not a URL's scheme
+
+
+def split_front(path: Path) -> tuple[dict[str, str], str]:
+    _, head, body = path.read_text(encoding='utf-8').split('---\n', 2)
+    fields = {}
+    for line in head.strip().splitlines():
+        key, _, value = line.partition(':')
+        fields[key.strip()] = value.strip()
+    return fields, body
+
+
+def entries() -> list[Path]:
+    found = sorted((SKILL / 'tools').glob('*.md'))
+    assert found  # else every per-entry test passes on nothing
+    return found
+
+
+def title(path: Path) -> str:
+    """An entry's tool name: its first line, `# <name>: <what it is>`."""
+    return path.read_text(encoding='utf-8').splitlines()[0].removeprefix('# ').split(':', 1)[0]
+
+
+def test_skill_frontmatter_names_each_tool_use_case():
+    fields, _ = split_front(SKILL / 'SKILL.md')
+    assert fields['name'] == 'toolbox' and 0 < len(fields['description']) <= 600
+    names = [title(path) for path in entries()]
+    # the user, 2026-10-29: Playwright and claude-code-setup off by default; archify needs Node, not on every machine
+    assert {'REA', 'Playwright CLI', 'claude-code-setup', 'archify'} <= set(names)
+    missing = [name for name in names if name not in fields['description']]
+    assert not missing  # a tool the description never names is never proposed
+
+
+def test_every_entry_has_a_row_and_every_row_an_entry():
+    _, body = split_front(SKILL / 'SKILL.md')
+    assert sorted(ROW.findall(body)) == [path.stem for path in entries()]
+
+
+def test_every_entry_has_its_sections_in_order():
+    for path in entries():
+        text = path.read_text(encoding='utf-8')
+        places = [text.find('\n' + heading + '\n') for heading in SECTIONS]
+        assert -1 not in places, (path.name, [h for h, at in zip(SECTIONS, places) if at == -1])
+        assert places == sorted(places), path.name
+
+
+def setup(path: Path) -> str:
+    return path.read_text(encoding='utf-8').split('\n## Setup\n', 1)[1].split('\n## ', 1)[0]
+
+
+USER_WIDE_SKILL = re.compile(r'~/\.claude/skills|skills add [^`\n]*(?:\s-g\b|--global)')
+
+
+def test_setup_is_per_project_never_user_wide():
+    for path in entries():
+        text = setup(path)
+        installs = re.findall(r'claude plugin (?:install|enable|marketplace add) [^`\n]*', text)
+        assert installs or '.claude/skills/' in text, path.name  # a plugin at local scope, or a skill in the project
+        assert all('--scope local' in command for command in installs), (path.name, installs)
+        assert not USER_WIDE_SKILL.search(text), path.name
+
+
+def test_no_machine_path():
+    for path in [SKILL / 'SKILL.md', *entries()]:
+        assert not MACHINE_PATH.search(path.read_text(encoding='utf-8')), path.name
+
+
+def test_every_machine_installs_the_toolbox_and_no_tool_is_on_by_default():
+    shared = json.loads((CIDE / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    tools = {plugin for path in entries()
+             for plugin in re.findall(r'claude plugin (?:install|enable) (\S+)', setup(path))}
+    assert tools
+    for machine in sorted((CIDE / 'machines').glob('*.json')):
+        listed = json.loads(machine.read_text(encoding='utf-8'))
+        assert 'toolbox' in listed['skills'], machine.stem
+        plugins = {**shared.get('enabledPlugins', {}), **listed.get('settings', {}).get('enabledPlugins', {})}
+        assert not [plugin for plugin in tools if plugins.get(plugin)], machine.stem

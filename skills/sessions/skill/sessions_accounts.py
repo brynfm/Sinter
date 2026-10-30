@@ -1,0 +1,472 @@
+"""Claude accounts the board tracks, each known by its weekly reset moment: anchors, the machine-wide registry, the
+account in use, prompts and requests (spec docs/2026-10-20-usage-accounts-design.md D1-D4, D7; the switch advice
+the board carries: sessions_spend.py). Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import os
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sessions_base import LIMIT_PERCENT, PLAN_SIZES, _parse_moment, _stamp, WINDOW_SLACK
+from sessions_coordination import file_lock
+from sessions_files import write_atomic
+
+WEEK_SECONDS = 604800  # seven days: an anchor is a reset's seconds into the week
+ACTIVE_ACCOUNT_DAYS = 14  # no reading this long: out of the combined week and prompts until its next reading (D5)
+LIMIT = LIMIT_PERCENT  # a window this full is at its limit (D7)
+PLANS = tuple(PLAN_SIZES)  # 'pro', 'max5x', 'max20x', 'teams-standard', 'teams-premium'
+PLAN_LABELS = {'pro': 'Pro', 'max5x': 'Max 5x', 'max20x': 'Max 20x', 'teams-standard': 'Teams Standard',
+               'teams-premium': 'Teams Premium'}
+STATES = ('seen', 'tracked', 'ignored')
+ACTIONS = ('track', 'set', 'moved', 'notNow', 'never', 'reset', 'retire')
+NAME_MAX = 40
+REGISTRY_VERSION = 1
+REGISTRY_BUSY = 'The accounts registry is busy (another write holds it): try again in a moment.'
+DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime's %a follows the locale
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Account:
+    """One weekly reset anchor's entry (D2). `seven_day` and `five_hour` are the newest reading's windows
+    ({'percentUsed', 'resetsAt'}), read at `at`."""
+    anchor: int
+    state: str  # seen | tracked | ignored
+    name: str | None
+    plan: str | None
+    size: float | None  # relative weekly allowance (D4)
+    kind: str = 'subscription'  # D11: the only kind so far
+    first_seen: str
+    last_seen: str
+    history: tuple[dict, ...]  # anchors it had before a `moved`: {'anchor', 'until'}
+    seven_day: dict | None
+    five_hour: dict | None
+    at: str
+    switched_in_at: str | None  # when it last became the registry's newest account (D7)
+    snoozed_at: str | None  # "not now": not prompted again until switched in after it (D3)
+    retired: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class Registry:
+    accounts: tuple[Account, ...] = ()
+    newest_anchor: int | None = None  # the account of the newest reading that took "newest" (D7)
+    newest_at: str | None = None
+
+    @property
+    def tracked(self) -> tuple[Account, ...]:
+        return tuple(account for account in self.accounts if account.state == 'tracked' and not account.retired)
+
+    @property
+    def tracking(self) -> bool:
+        return bool(self.tracked)
+
+
+def anchor_of(resets_at: str | None) -> int | None:
+    """A seven-day reset's seconds into the week (D1): the same each week; None when not a moment."""
+    moment = _parse_moment(resets_at)
+    return None if moment is None else int(moment.timestamp()) % WEEK_SECONDS
+
+
+def _distance(first: int, second: int) -> int:
+    difference = abs(first - second) % WEEK_SECONDS
+    return min(difference, WEEK_SECONDS - difference)  # circular: resets either side of the week's origin
+
+
+def anchors_match(first: int, second: int) -> bool:
+    return _distance(first, second) < WINDOW_SLACK.total_seconds()
+
+
+def account_key(anchor: int) -> str:
+    """The anchor as weekday and time in UTC, like `thu-1000` (the epoch's week began on a Thursday)."""
+    moment = datetime.fromtimestamp(anchor % WEEK_SECONDS, timezone.utc)
+    return f'{DAY_NAMES[moment.weekday()].lower()}-{moment:%H%M}'
+
+
+def account_label(account: Account) -> str:
+    return account.name or PLAN_LABELS.get(account.plan or '') or account_key(account.anchor)
+
+
+def accounts_path(env: Mapping[str, str] | None = None) -> Path:
+    """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it.
+    `CIDE_ACCOUNTS` moves it (tests set it)."""
+    chosen = (env or {}).get('CIDE_ACCOUNTS') or os.environ.get('CIDE_ACCOUNTS')
+    return Path(chosen) if chosen else Path.home() / '.claude' / 'cide' / 'accounts.json'
+
+
+def _anchor(value: object) -> int | None:
+    """`value` when it is an anchor (whole seconds into the week), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < WEEK_SECONDS:
+        return value
+    return None
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return value
+    return None
+
+
+def _size(value: object) -> float | None:
+    """`value` when it is a size (D4: above 0, at most 100), else None."""
+    number = _number(value)
+    return number if number is not None and 0 < number <= 100 else None
+
+
+def _string(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _window(value: object) -> dict | None:
+    """A reading's window, {'percentUsed', 'resetsAt'}; None when absent or malformed."""
+    if not isinstance(value, Mapping):
+        return None
+    percent = _number(value.get('percentUsed'))
+    if percent is None or not 0 <= percent <= 100:
+        return None
+    return {'percentUsed': percent, 'resetsAt': _string(value.get('resetsAt'))}
+
+
+def _history(value: object) -> tuple[dict, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple({'anchor': entry['anchor'], 'until': entry['until']} for entry in value
+                 if isinstance(entry, Mapping) and _anchor(entry.get('anchor')) is not None
+                 and isinstance(entry.get('until'), str))
+
+
+def _account(item: object) -> Account | None:
+    """One stored entry; None when it does not parse (skipped, never fatal)."""
+    if not isinstance(item, Mapping):
+        return None
+    anchor, state = _anchor(item.get('anchor')), item.get('state')
+    first_seen, last_seen, at = (_string(item.get(key)) for key in ('firstSeen', 'lastSeen', 'at'))
+    if anchor is None or state not in STATES or first_seen is None or last_seen is None or at is None:
+        return None
+    plan, size = item.get('plan'), _size(item.get('size'))
+    return Account(anchor=anchor, state=state, name=_string(item.get('name')), plan=plan if plan in PLANS else None,
+                   size=None if size is None else float(size), kind=_string(item.get('kind')) or 'subscription',
+                   first_seen=first_seen, last_seen=last_seen, history=_history(item.get('history')),
+                   seven_day=_window(item.get('sevenDay')), five_hour=_window(item.get('fiveHour')), at=at,
+                   switched_in_at=_string(item.get('switchedInAt')), snoozed_at=_string(item.get('snoozedAt')),
+                   retired=item.get('retired') is True)
+
+
+def load(path: Path) -> Registry:
+    """The registry; missing, unreadable or corrupt -> empty, never raises."""
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return Registry()
+    if not isinstance(data, dict) or not isinstance(data.get('accounts'), list):
+        return Registry()
+    accounts = tuple(account for account in map(_account, data['accounts']) if account is not None)
+    newest = data.get('newest')
+    if not isinstance(newest, dict):
+        newest = {}
+    anchor, at = _anchor(newest.get('anchor')), _string(newest.get('at'))
+    if anchor is None or at is None:
+        anchor, at = None, None
+    return Registry(accounts, anchor, at)
+
+
+def _entry(account: Account) -> dict:
+    return {'anchor': account.anchor, 'state': account.state, 'name': account.name, 'plan': account.plan,
+            'size': account.size, 'kind': account.kind, 'firstSeen': account.first_seen,
+            'lastSeen': account.last_seen, 'history': list(account.history), 'sevenDay': account.seven_day,
+            'fiveHour': account.five_hour, 'at': account.at, 'switchedInAt': account.switched_in_at,
+            'snoozedAt': account.snoozed_at, 'retired': account.retired}
+
+
+def _save(path: Path, registry: Registry) -> None:
+    newest = None if registry.newest_anchor is None else {'anchor': registry.newest_anchor, 'at': registry.newest_at}
+    document = {'version': REGISTRY_VERSION, 'newest': newest, 'accounts': [_entry(item) for item in registry.accounts]}
+    write_atomic(path, json.dumps(document, indent=2) + '\n')
+
+
+def _find(accounts: Sequence[Account], anchor: int) -> int | None:
+    """The index of the account whose anchor matches, the nearest when several do (D1 accepts the overlap)."""
+    matches = [(_distance(item.anchor, anchor), index) for index, item in enumerate(accounts)
+               if anchors_match(item.anchor, anchor)]
+    return min(matches)[1] if matches else None
+
+
+def _after(moment: datetime, text: str | None) -> bool:
+    """`moment` is later than the stamp `text`; anything is later than no stamp."""
+    other = _parse_moment(text)
+    return other is None or moment > other
+
+
+def _later(text: str | None, other: str | None) -> bool:
+    """The stamp `text` is later than `other` (or `other` is none)."""
+    moment = _parse_moment(text)
+    return moment is not None and _after(moment, other)
+
+
+def _latest(first: str | None, second: str | None) -> str | None:
+    return second if _later(second, first) else first
+
+
+def _earliest(first: str, second: str) -> str:
+    earlier, other = _parse_moment(second), _parse_moment(first)
+    return second if earlier is not None and (other is None or earlier < other) else first
+
+
+def _with_reading(account: Account, seven_day: dict | None, five_hour: dict | None, at: str,
+                  moment: datetime) -> Account:
+    """A reading older than the account's never regresses it (sessions' clocks disagree); a window the reading lacks
+    keeps its last value."""
+    seen = dataclasses.replace(account, first_seen=_earliest(account.first_seen, at),
+                               last_seen=at if _later(at, account.last_seen) else account.last_seen)
+    if not _after(moment, account.at):
+        return seen
+    return dataclasses.replace(seen, at=at, seven_day=seven_day or account.seven_day,
+                               five_hour=five_hour or account.five_hour)
+
+
+def _window_at_limit(window: dict | None, now: datetime) -> bool:
+    if not window or window['percentUsed'] < LIMIT:
+        return False
+    resets = _parse_moment(window.get('resetsAt'))
+    return resets is not None and resets > now
+
+
+def at_limit(account: Account, now: datetime) -> bool:
+    """A window at its limit with its reset still ahead; a passed reset counts as under (D7)."""
+    return _window_at_limit(account.seven_day, now) or _window_at_limit(account.five_hour, now)
+
+
+def _frees_at(account: Account, now: datetime) -> datetime | None:
+    """When an account at its limit is free again: the latest reset among its windows at their limit."""
+    resets = [_parse_moment(window['resetsAt']) for window in (account.seven_day, account.five_hour)
+              if window is not None and _window_at_limit(window, now)]
+    return max((reset for reset in resets if reset is not None), default=None)
+
+
+def _takes_newest(accounts: Sequence[Account], registry: Registry, account: Account, moment: datetime) -> bool:
+    """D7: the newest reading names the account in use, except an at-limit reading never takes it from an account
+    whose own newest reading is under its limits (a session left on an exhausted account), nor, both at a limit,
+    from one free sooner: the hold that follows the account in use never outlasts the first account free."""
+    if not _after(moment, registry.newest_at):
+        return False
+    current = next((item for item in accounts if item.anchor == registry.newest_anchor), None)
+    if current is None or current.anchor == account.anchor or not at_limit(account, moment):
+        return True
+    if not at_limit(current, moment):
+        return False
+    frees, current_frees = _frees_at(account, moment), _frees_at(current, moment)
+    return frees is None or current_frees is None or frees <= current_frees
+
+
+def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, at: str,
+                   previous_resets: str | None) -> Account | None:
+    """Record a session's rate-limit reading against its account (D1, D2, D7) and return the account; None when
+    no weekly reset is known (the seven-day window's, else the session's previous one) or `at` is no moment.
+    Match and insert are one locked step: two sessions' first readings of one new anchor make one entry. Raises
+    Refusal when the registry stays locked, OSError when it cannot be written."""
+    seven_day, five_hour, moment = _window(seven_day), _window(five_hour), _parse_moment(at)
+    anchor = anchor_of(seven_day['resetsAt'] if seven_day else None)
+    if anchor is None:
+        anchor = anchor_of(previous_resets)
+    if anchor is None or moment is None:
+        return None
+    with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
+        registry = load(path)
+        accounts = list(registry.accounts)
+        index = _find(accounts, anchor)
+        if index is None:
+            accounts.append(Account(anchor=anchor, state='seen', name=None, plan=None, size=None, first_seen=at,
+                                    last_seen=at, history=(), seven_day=seven_day, five_hour=five_hour, at=at,
+                                    switched_in_at=None, snoozed_at=None))
+            index = len(accounts) - 1
+        else:
+            accounts[index] = _with_reading(accounts[index], seven_day, five_hour, at, moment)
+        newest_anchor, newest_at = registry.newest_anchor, registry.newest_at
+        if _takes_newest(accounts, registry, accounts[index], moment):
+            if newest_anchor != accounts[index].anchor:
+                accounts[index] = dataclasses.replace(accounts[index], switched_in_at=at)
+            newest_anchor, newest_at = accounts[index].anchor, at
+        _save(path, Registry(tuple(accounts), newest_anchor, newest_at))
+        return accounts[index]
+
+
+def active(account: Account, now: datetime) -> bool:
+    seen = _parse_moment(account.last_seen)
+    return not account.retired and seen is not None and now - seen <= timedelta(days=ACTIVE_ACCOUNT_DAYS)
+
+
+def in_use(registry: Registry, now: datetime) -> Account | None:
+    """D7: the registry's newest account when it is tracked and active; None when the newest is untracked or there
+    is none (D10: the coordinator's own meter stands in)."""
+    account = next((item for item in registry.accounts if item.anchor == registry.newest_anchor), None)
+    return account if account is not None and account.state == 'tracked' and active(account, now) else None
+
+
+def _day_time(moment: datetime) -> str:
+    local = moment.astimezone()
+    return f'{DAY_NAMES[local.weekday()]} {local:%H:%M}'
+
+
+def _resets(account: Account) -> str:
+    """When its week resets: the newest reading's reset in local time, else the anchor in UTC."""
+    reset = _parse_moment(account.seven_day['resetsAt']) if account.seven_day else None
+    if reset is not None:
+        return _day_time(reset)
+    moment = datetime.fromtimestamp(account.anchor, timezone.utc)
+    return f'{DAY_NAMES[moment.weekday()]} {moment:%H:%M} UTC'
+
+
+def _unsnoozed(account: Account) -> bool:
+    snoozed = _parse_moment(account.snoozed_at)
+    if snoozed is None:
+        return True
+    switched = _parse_moment(account.switched_in_at)
+    return switched is not None and switched > snoozed
+
+
+def prompted(registry: Registry, now: datetime) -> tuple[Account, ...]:
+    """D3: the seen accounts to offer for tracking, once tracking has begun or two accounts have reported; "not
+    now" holds until the account is switched in again."""
+    current = [item for item in registry.accounts if item.state in ('seen', 'tracked') and active(item, now)]
+    if not registry.tracking and len(current) < 2:
+        return ()
+    return tuple(item for item in current if item.state == 'seen' and _unsnoozed(item))
+
+
+def board_entries(registry: Registry, now: datetime,
+                  advice: Mapping[int, Mapping[str, str]] | None = None) -> list[dict]:
+    """D8: the board JSON's `accounts`: tracked accounts by label, then the prompted ones by when they were
+    switched in. Each carries its newest reading, so the side bar paces it (D5) without reading the registry, and a
+    tracked one its switch advice by anchor ({'kind', 'text'}: sessions_spend.spend_advice, j497 D5); plain mappings,
+    as sessions_spend imports this module."""
+    using = in_use(registry, now)
+    asked = {item.anchor for item in prompted(registry, now)}
+    advised: Mapping[int, Mapping[str, str]] = advice or {}
+
+    def entry(account: Account) -> dict:
+        tracked = account.state == 'tracked'
+        given = advised.get(account.anchor) if tracked else None
+        return {'key': account_key(account.anchor), 'anchor': account.anchor, 'state': account.state,
+                'name': account.name, 'plan': account.plan, 'size': account.size,
+                'sevenDay': account.seven_day, 'fiveHour': account.five_hour, 'at': account.at,
+                'active': active(account, now), 'inUse': using is not None and using.anchor == account.anchor,
+                'advice': None if given is None else {'kind': given['kind'], 'text': given['text']},
+                'prompt': not tracked,
+                'promptSince': None if tracked else account.switched_in_at or account.first_seen}
+
+    tracked = sorted(registry.tracked, key=lambda item: (account_label(item).casefold(), item.anchor))
+    offered = sorted((item for item in registry.accounts if item.anchor in asked),
+                     key=lambda item: (item.switched_in_at or item.first_seen, item.anchor))
+    return [entry(item) for item in (*tracked, *offered)]
+
+
+def _settings(account: Account, plan: str | None, size: float | None, name: str | None) -> Account:
+    """`set`: a size or name left at its plan's default follows a new plan; one set by hand is kept (D4)."""
+    new_size, new_name = account.size, account.name
+    if plan is not None:
+        if account.size is None or account.size == PLAN_SIZES.get(account.plan or ''):
+            new_size = float(PLAN_SIZES[plan])
+        if account.name is None or account.name == PLAN_LABELS.get(account.plan or ''):
+            new_name = PLAN_LABELS[plan]
+    return dataclasses.replace(account, plan=plan or account.plan,
+                               size=float(size) if size is not None else new_size,
+                               name=name if name is not None else new_name)
+
+
+def _merged(into: Account, seen: Account, now: datetime) -> Account:
+    """`moved`: the tracked account takes the seen anchor and keeps its name, plan and size; its old anchor goes to
+    history; the newer of the two readings is kept."""
+    newer = seen if _later(seen.at, into.at) else into
+    return dataclasses.replace(
+        into, anchor=seen.anchor, history=into.history + ({'anchor': into.anchor, 'until': _stamp(now)},),
+        seven_day=newer.seven_day, five_hour=newer.five_hour, at=newer.at,
+        first_seen=_earliest(into.first_seen, seen.first_seen),
+        last_seen=seen.last_seen if _later(seen.last_seen, into.last_seen) else into.last_seen,
+        switched_in_at=_latest(into.switched_in_at, seen.switched_in_at))
+
+
+def _checked(body: object) -> tuple[dict | None, str]:
+    """The request's fields, or None and the one-sentence refusal."""
+    if not isinstance(body, Mapping):
+        return None, 'An account request must be a JSON object.'
+    action, plan, size, name = body.get('action'), body.get('plan'), body.get('size'), body.get('name')
+    if action not in ACTIONS:
+        return None, f'Unknown account action: use {", ".join(ACTIONS[:-1])} or {ACTIONS[-1]}.'
+    if _anchor(body.get('anchor')) is None:
+        return None, 'An account request needs the weekly reset anchor of an account the registry holds.'
+    if plan is not None and plan not in PLANS:
+        return None, f'A plan is one of {", ".join(PLANS)}.'
+    if size is not None and _size(size) is None:
+        return None, 'A size is a number above 0 and at most 100.'
+    if name is not None and (not isinstance(name, str) or not 0 < len(name.strip()) <= NAME_MAX):
+        return None, f'A name is 1 to {NAME_MAX} characters.'
+    if action == 'track' and plan is None:
+        return None, f'track needs a plan: {", ".join(PLANS)}.'
+    if action == 'set' and plan is None and size is None and name is None:
+        return None, 'set needs a plan, a size or a name.'
+    return {'action': action, 'anchor': body['anchor'], 'plan': plan, 'size': size,
+            'name': name.strip() if isinstance(name, str) else None, 'into': body.get('into')}, ''
+
+
+def apply_request(path: Path, body: dict, now: datetime) -> tuple[bool, str]:
+    """Apply one account request (D3): track, set, moved, notNow, never, reset or retire. Returns whether it applied
+    and one sentence. A refusal is (False, why), never a raise: a request can be applied twice when the
+    coordinator's save after it fails. Raises Refusal when the registry stays locked."""
+    request, refusal = _checked(body)
+    if request is None:
+        return False, refusal
+    with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
+        registry = load(path)
+        accounts = list(registry.accounts)
+        index = _find(accounts, request['anchor'])
+        if index is None:
+            return False, 'No account in the registry has that weekly reset.'
+        account, action, newest_anchor = accounts[index], request['action'], registry.newest_anchor
+        if action == 'track':
+            if account.state == 'tracked':
+                return False, f'{account_label(account)} is already tracked: change it with set.'
+            plan = request['plan']
+            size = request['size'] if request['size'] is not None else PLAN_SIZES[plan]
+            account = dataclasses.replace(account, state='tracked', plan=plan, size=float(size),
+                                          name=request['name'] or PLAN_LABELS[plan], retired=False)
+            said = f'Tracking {account_label(account)}, whose week resets {_resets(account)}.'
+        elif action == 'set':
+            if account.state != 'tracked':
+                return False, 'That account is not tracked: track it first.'
+            account = _settings(account, request['plan'], request['size'], request['name'])
+            plan = PLAN_LABELS.get(account.plan or '', 'none')
+            size = 'none' if account.size is None else f'{account.size:g}'
+            said = f'{account_label(account)}: plan {plan}, size {size}.'
+        elif action == 'moved':
+            into_anchor = _anchor(request['into'])
+            into = None if into_anchor is None else _find(accounts, into_anchor)
+            if account.state != 'seen':
+                return False, 'That weekly reset is no longer a new account: it was merged or answered already.'
+            if into is None or accounts[into].state != 'tracked':
+                return False, 'moved needs the anchor of a tracked account to merge into.'
+            merged = _merged(accounts[into], account, now)
+            if newest_anchor in (account.anchor, accounts[into].anchor):
+                newest_anchor = merged.anchor
+            accounts[into] = merged
+            del accounts[index]
+            _save(path, Registry(tuple(accounts), newest_anchor, registry.newest_at))
+            return True, f'{account_label(merged)} now resets {_resets(merged)}; its old reset is in its history.'
+        elif action == 'notNow':
+            account = dataclasses.replace(account, snoozed_at=_stamp(now))
+            said = f'Not asking about the account whose week resets {_resets(account)} until it is switched to again.'
+        elif action == 'never':
+            account = dataclasses.replace(account, state='ignored')
+            said = f'Never asking about the account whose week resets {_resets(account)} (reset undoes it).'
+        elif action == 'reset':
+            account = dataclasses.replace(account, state='seen', retired=False, snoozed_at=None)
+            said = f'The account whose week resets {_resets(account)} is untracked and will be offered again.'
+        else:  # retire
+            account = dataclasses.replace(account, retired=True)
+            said = f'{account_label(account)} is retired: out of the combined week until reset.'
+        accounts[index] = account
+        _save(path, Registry(tuple(accounts), newest_anchor, registry.newest_at))
+        return True, said

@@ -1,0 +1,208 @@
+# ClaudeMods
+
+Claude Code mods for projects run with /sessions (one Claude session per part of a project, the sessions
+handing each other work).
+
+- **guard**: refuses commands that are unsafe in a working tree several sessions share: `git add -A`, a commit
+  of the whole index, a revert that can discard another session's edits, Python started with no program. It acts
+  only in projects /sessions has set up. In every project it refuses a search over a whole drive or home folder
+  (`find /`, `grep -r x ~`, `Get-ChildItem -Recurse C:\`, Glob or Grep there), which can run for hours and slow the
+  whole machine, and says where to look instead. When a subagent reports, it stops any background command that
+  agent left running. It also caps each subagent's context in every project: past 80% of the
+  cap the agent is told its context, at the cap its tool calls are refused and it reports (option
+  `agentContextCap`; a brief's `Context cap: Nk` line overrides it). After each Agent call of the main conversation
+  it tells the controller when agent worktrees (`.claude/worktrees/agent-*`) have nothing unmerged, are removable,
+  kept a day or too many, with the command that removes the merged ones (`sessions.py worktrees --clean [NAME]`,
+  CIDE #22).
+- **coordinator**: the coordinator session's heartbeat. Every two minutes, as plain code with no model call, it
+  reads the board, raises a desktop notification when a session needs you, wakes the coordinator only when
+  something needs it, and writes the session board page.
+- **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
+  personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
+  everything. See "Screen share" below.
+- **vscode-board**: a VS Code extension that shows the session board in the secondary side bar. It runs where
+  Claude Code runs (on a remote host, there).
+- **cide-look**: CIDE Dark, a colour theme in the board's palette, with JetBrains Mono. It goes where VS Code
+  runs: the machine whose window you look at.
+
+## Needs
+
+- Claude Code 2.1.296 or later.
+- Python 3 and the /sessions skill (`cide.py install` puts it in place).
+- Notifications: built in on Windows and macOS; `notify-send` on Linux.
+- The side bar: VS Code 1.94 or later.
+
+## Install on a computer
+
+1. The mods come with CIDE: follow "A new machine" in `../README.md` (a clone or a zip). Claude Code reads the mods
+   from that folder every time, so keep it.
+2. Its steps run these for the mods, with `python3` in place of `python` off Windows. `"<cide>"` is the folder
+   holding `cide.py`, wherever it is; keep the quotes:
+
+```
+claude plugin marketplace add "<cide>/mods"
+claude plugin install guard@cide-mods --scope user
+claude plugin install coordinator@cide-mods --scope user --config "heavyPrograms=<programs>"
+claude plugin install screen-share@cide-mods --scope user
+python "<cide>/mods/vscode-board/install.py"
+```
+
+3. Reload each VS Code window, and run `/reload-plugins` in sessions already running.
+
+No heavy programs: leave out `--config` (an empty value is refused; unset, the coordinator's defaults hold). No
+`claude` command, or a policy that blocks the marketplaces: `../README.md` step 5.
+
+Installing the guard says `1 userConfig option not yet set`: its context cap. Nothing to do: unset, the cap is
+`agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@cide-mods`.
+
+VS Code on one machine and Claude Code on another (Remote-SSH; Windows, Linux or macOS on either side): the
+machine running VS Code takes the look, `python "<cide>/mods/vscode-board/install.py" --part look`; the remote
+host takes everything else, the last line as `--part board`, run in a VS Code terminal connected to it (its
+`code` installs there). A machine used both ways takes both (no `--part`).
+
+Each mod installs once per computer and acts in every project /sessions has set up there; a project needs
+nothing of its own.
+
+## Options
+
+coordinator, `heavyPrograms`: process names, comma-separated, without `.exe`; a trailing `*` matches any name it
+starts (`blender, Resolve, obs64`). While one runs (a render, an edit, anything full screen), notifications
+wait and then come as one, and `sessions.py busy` says busy, so sessions hold costly work. Empty by default
+(renamed from `games` 2026-10-17: rename the key under `pluginConfigs` in `~/.claude/settings.json`). Set it at
+install (`--config`); change it later in `/config`.
+
+coordinator, `subagentDays` (default 30) and `conversationDays` (default 365): once a day, from any session in a
+/sessions project, `sessions.py tidy` deletes subagent transcripts last written more than `subagentDays` ago
+(never reopened; mostly screenshots) and sets Claude Code's `cleanupPeriodDays` to `conversationDays`. Change
+either in `/config`; a change applies at once.
+
+guard, `agentContextCap` (thousand tokens; default in `guard/.claude-plugin/plugin.json`; 0 = off): each
+subagent's cap. Its context is read from each model step's usage. Past 80% its next tool result tells it its
+context; at the cap every tool call is refused with "report now". A brief or a resume prompt sets its own with a
+line `Context cap: Nk`. Never the main conversation, a fork, or the engine's own forks (memory, compaction).
+
+## Screen share
+
+Type `/screen-share on` before you share your screen and `/screen-share off` afterwards. `/screen-share` on its
+own switches it. The command takes effect at once, even while Claude is working, and applies to every session on
+the computer: the others follow within two seconds and show `screen share on` under the prompt. It never turns
+itself off.
+
+Rows are hidden as they are drawn, so turn it on before the content appears. A plain terminal keeps what it
+already printed above the prompt, so clear it or open a new one after turning screen share on.
+
+Each hidden piece is replaced by a label:
+
+- keys and tokens: `[secret]` (for a `password=`-style setting the key stays and the value is hidden)
+- emails: `[email]`
+- the home folder's user name, in paths, in `~/.claude/projects` folder names and as a word anywhere: `[user]`
+- names: `[name]`
+- card numbers: `[card]`
+- IP addresses: `[ip]`
+- amounts of money: `[amount]`
+- phone numbers: `[phone]`
+
+Some harmless text gets hidden too: a shell `$10` reads as an amount, a four-part version such as `is 1.2.3.4` as
+an IP address, and a zero-padded id as a phone number.
+
+Names come from your git `user.name` and `user.email`, plus the words in the option `screenShareWords`: names,
+companies or hosts, comma-separated, matched as whole words in any case. Set it with
+`/plugin configure screen-share@cide-mods`.
+
+It covers your prompts, Claude's replies, command output (`/status` shows your account), question dialogs, the
+notices under the logo and the spinner's words. While it is on, tool rows are drawn short: the tool, one line of its
+input and at most 20 lines of its result. A folded group shows only counts by tool (`Read 3 · Grep 2`), and ctrl+o
+shows no more. A row it cannot draw shows `[hidden]`.
+
+It cannot hide:
+
+- the prompt box while you type
+- the permission dialog, which shows a command or a file's whole content
+- toasts
+- other mods' status lines and panes (the coordinator's pane shows job titles, which can hold names)
+- log lines
+- the header (folder, account)
+- the window or terminal title
+- the board and the VS Code side bar
+- a teammate's message of several parts
+- thinking text, the todo list and the plan-approval dialog
+- a name it was not told
+- anything a plain terminal printed before you turned it on
+
+## The board
+
+The coordinator writes the page to `<project>/.claude/session-roles/dashboard/index.html`; open that file in a
+browser for the full page. The side bar shows the same page for the first workspace folder that has one; the
+setting `claudeBoard.dashboardFolder` names another. Click a session to go to its tab in VS Code.
+
+In the side bar the header's gauges are controls: the day's limit and total ([-] [+], or [set] when there is no
+total), and the daily usage budget ([5 d] [7 d] [off]: a fifth or a seventh of the seven-day window a day, or
+none). Each click writes a request beside the page; the coordinator mod applies it within ten seconds
+(`sessions.py requests`), and the side bar says `pending` until it has. Once today's share is spent, the coordinator
+mod tells you and the coordinator once: a warning, the day runs on; only you or the coordinator pause it. Every
+session's mod saves its usage reading for this in the project's sessions database (`sessions.py usage`).
+
+More than one Claude account: a switch to an account the board does not track shows a row to track it (with its
+plan), to say it is a tracked account whose weekly reset moved, `not now` or `never`; the coordinator asks too.
+Nothing is tracked without that step. With two or more tracked, the Week line paces all of them weighted by size,
+one row each below it, and today's share counts each. `sessions.py account` lists them and changes a plan, size or
+name. Design: `docs/2026-10-20-usage-accounts-design.md`.
+
+Every session's mod also reports the workflow skills, plan scripts and gate commands its main loop runs
+(`sessions.py job --event-file`, through `.claude/session-roles/events/`): they move the session's current job
+through its stages. `sessions.py gates` holds the project's gate patterns.
+
+Every session's record, and the coordinator's, is in `.claude/session-roles/sessions.db`. The mod redraws the board
+within ten seconds of a write to it, and backs it up once a day to `session-roles/backup/` (seven kept).
+
+Each session row has `[term]`: a terminal of its own, named `<name> [<short id>]`, opened in the project folder (bold
+while open). A command a session asks you to run (`sessions.py ask`, when its sandbox refused it) shows under Needs
+you; click it and the side bar brings that session's tab forward and types the command into its terminal without
+running it. Read it, then press Enter. A command that changed since the page drew it is not typed.
+
+A closed session under Not running has `[reopen]`: the side bar opens its conversation in a Claude tab, but only
+after `sessions.py state` says it runs nowhere at that moment, since opening a running one would start a second copy.
+
+After a window reload the Claude tabs come back, but each session loads only once its tab is shown. `[open all]`,
+under Heartbeat, shows every session tab in this window in turn, a second apart, and ends on the tab you were on.
+Sessions with no tab in this window are left alone.
+
+Each session also has a pane beside its chat in VS Code: its tasks, what it is doing, and an `Open terminal` button
+(or `t`) that opens its terminal as `[term]` does. It opens by itself once per conversation; `/session-pane` opens it
+again.
+
+## The look
+
+**cide-look** brings **CIDE Dark**, a colour theme in the board's palette, and the installer puts JetBrains Mono
+(SIL Open Font License 1.1, `cide-look/fonts/OFL.txt`) in your user font folder. VS Code hands its
+theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
+code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
+`cide-look/extension.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
+from those, not `editor.fontFamily`. Once only: change either as usual after that. It is a UI extension, so in a
+remote window it runs, and writes, on the machine whose window you look at. Restart VS Code
+after a first font install. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
+text and icon colour to a contrast floor against the ground it sits on.
+
+## Updating
+
+A marketplace added from a folder is read from the folder itself: replace or edit the folder, then
+`/reload-plugins`. For the side bar, run `python vscode-board/install.py` again; for /sessions, its `install.py`.
+
+The side bar (`vscode-board/*.ts`), the look (`cide-look/extension.ts`) and the board page
+(`coordinator/dashboard/app.ts`) are TypeScript; the `.js` beside each is generated and committed, so installing needs
+no build tools. After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
+build from the CIDE folder before committing:
+`ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" mods/build/build.mts` (Linux: `/usr/share/code/code`; or
+`node mods/build/build.mts` with Node 22.18 or newer). It type-checks with a pinned TypeScript, fetched once into
+`~/.cache/cide-build/` (never into this folder), and writes nothing unless every check passes; `--check` only checks.
+
+## Tests
+
+- `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
+- The page, side bar and look: `node --test` on the files in `vscode-board/test/` and `cide-look/test/` (with no
+  Node installed, VS Code's own: `ELECTRON_RUN_AS_NODE=1 <VS Code>/Code --test <files>`).
+- The side bar's installer: `python -m pytest vscode-board/test/test_install.py`.
+- The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the CIDE root fails when a generated
+  `.js` is stale or was edited by hand.
+
+Design: [docs/2026-10-13-mods-design.md](docs/2026-10-13-mods-design.md).

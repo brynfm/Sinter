@@ -1,0 +1,11 @@
+bin/
+obj/
+out/
+dist/
+build/
+*.exe
+*.msi
+*.dmg
+*.AppImage
+.env
+*.log

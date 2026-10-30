@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.vsix
+*.log
+.superpowers/
+issues/
+/machine.local.json
+temp/
+private-names.local.txt
+# Owner-only, on this machine alone: a clone holds no private name, person or work detail.
+/docs/*
+!/docs/macbook-clone.md
+!/docs/linux-team-sandbox.md
+/skills/*/docs/
+/mods/docs/

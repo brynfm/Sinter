@@ -1,0 +1,436 @@
+"""Tests for `worktrees` (CIDE #22): agent worktrees (`.claude/worktrees/agent-<id>`) listed with a verdict;
+`--clean` removes one only when it is on its own branch, every commit that branch ever held is on the main branch, its
+tree is clean and its agent is done (named, or idle a day); it reports the rest. Real git repositories: the verdicts
+are git's answers, not a model of them."""
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_worktrees
+
+NOW = datetime.now(timezone.utc)
+LATER = NOW + timedelta(hours=sessions.STALE_HOURS + 1)
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / 'repo'
+    root.mkdir()
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.email', 'test@example.com')
+    git(root, 'config', 'user.name', 'test')
+    git(root, 'config', 'core.autocrlf', 'false')
+    (root / '.gitignore').write_text('target/\n.claude/\n', encoding='utf-8')
+    (root / 'base.txt').write_text('base\n', encoding='utf-8')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'base')
+    return root
+
+
+def agent(repo: Path, name: str, *commits: str) -> Path:
+    """An agent worktree as the Agent tool's isolation makes one: `.claude/worktrees/<name>`, branch
+    `worktree-<name>`; each of `commits` = a file's text committed there, one commit each."""
+    path = repo / '.claude' / 'worktrees' / name
+    git(repo, 'worktree', 'add', '-q', '-b', f'worktree-{name}', str(path), 'HEAD')
+    for index, text in enumerate(commits):
+        (path / f'{name}-{index}.txt').write_text(text, encoding='utf-8')
+        git(path, 'add', '.')
+        git(path, 'commit', '-q', '-m', f'{name} work {index}')
+    return path
+
+
+def branches(repo: Path) -> set[str]:
+    return set(git(repo, 'branch', '--format=%(refname:short)').split())
+
+
+def run(repo: Path, now=NOW, clean=False, brief=False, into=None, names=()) -> int:
+    return sessions.run_worktrees(repo, now, clean=clean, brief=brief, into=into, names=names)
+
+
+def test_clean_named_removes_a_cherry_picked_clean_worktree_and_its_branch_with_its_ignored_build_folder(repo, capsys):
+    path = agent(repo, 'agent-a1', 'done\n')
+    (path / 'target').mkdir()
+    (path / 'target' / 'big.bin').write_bytes(b'0' * 1024)  # a build folder: ignored, never a reason to keep
+    # -x: a new commit id on main, same change. Without it a same-second pick onto the parent is the same commit.
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-a1')
+    assert run(repo, clean=True, names=['agent-a1']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-a1' not in branches(repo)
+    assert 'agent-a1' in out and 'removed' in out
+
+
+def test_a_bare_clean_keeps_a_merged_one_active_today_and_sweeps_it_once_idle_a_day(repo, capsys):
+    # A builder resumed for review fixes works on in the same worktree after its first commits merge (review I2).
+    path = agent(repo, 'agent-a2', 'done\n')
+    git(repo, 'merge', '-q', '--ff-only', 'worktree-agent-a2')
+    assert run(repo, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'worktree-agent-a2' in branches(repo)
+    assert 'once its agent is done' in out and '--clean agent-a2' in out
+    assert run(repo, now=LATER, clean=True) == 0
+    assert not path.exists() and 'worktree-agent-a2' not in branches(repo)
+
+
+def test_a_name_may_be_the_agent_id_or_the_worktree_path(repo):
+    first = agent(repo, 'agent-a3', 'one\n')
+    second = agent(repo, 'agent-a4', 'two\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-a3', 'worktree-agent-a4')
+    assert run(repo, clean=True, names=['a3', str(second)]) == 0
+    assert not first.exists() and not second.exists()
+
+
+def test_a_name_with_no_agent_worktree_refuses_and_removes_nothing(repo):
+    path = agent(repo, 'agent-a5', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-a5')
+    with pytest.raises(sessions.Refusal, match='No agent worktree agent-zz here'):
+        run(repo, clean=True, names=['agent-a5', 'agent-zz'])
+    assert path.exists()
+
+
+def test_an_unmerged_worktree_is_kept_and_reported_even_when_named(repo, capsys):
+    path = agent(repo, 'agent-b1', 'not on main\n')
+    assert run(repo, now=LATER, clean=True) == 0
+    assert run(repo, clean=True, names=['agent-b1']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'worktree-agent-b1' in branches(repo)
+    assert 'agent-b1' in out and '1 commit not on main' in out and 'removed' not in out
+
+
+def test_uncommitted_work_is_kept_even_when_every_commit_is_merged(repo, capsys):
+    path = agent(repo, 'agent-b2', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-b2')
+    (path / 'notes.txt').write_text('never committed\n', encoding='utf-8')
+    assert run(repo, now=LATER, clean=True, names=['agent-b2']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'worktree-agent-b2' in branches(repo)
+    assert '1 uncommitted change' in out
+
+
+def test_one_with_no_commits_is_kept_while_its_agent_may_be_running_and_goes_once_named_or_idle(repo, capsys):
+    young = agent(repo, 'agent-c1')
+    named = agent(repo, 'agent-c2')
+    assert run(repo, clean=True) == 0
+    assert young.exists() and named.exists() and 'once its agent is done' in capsys.readouterr().out
+    assert run(repo, clean=True, names=['agent-c2']) == 0
+    assert young.exists() and not named.exists()
+    assert run(repo, now=LATER, clean=True) == 0
+    assert not young.exists() and 'worktree-agent-c1' not in branches(repo)
+
+
+def test_a_locked_worktree_is_kept(repo, capsys):
+    path = agent(repo, 'agent-d1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-d1')
+    git(repo, 'worktree', 'lock', str(path))
+    assert run(repo, now=LATER) == 0
+    out = capsys.readouterr().out
+    assert 'kept: locked' in out and 'removable' not in out  # the verdict, not only git's own refusal
+    assert run(repo, now=LATER, clean=True, names=['agent-d1']) == 0
+    assert path.exists()
+
+
+def test_a_detached_worktree_is_kept(repo, capsys):
+    path = repo / '.claude' / 'worktrees' / 'agent-d2'
+    git(repo, 'worktree', 'add', '-q', '--detach', str(path), 'HEAD')
+    assert run(repo, now=LATER, clean=True) == 0
+    assert path.exists() and 'no branch (detached HEAD)' in capsys.readouterr().out
+
+
+def test_one_on_a_branch_not_its_own_is_kept_and_that_branch_survives(repo, capsys):
+    git(repo, 'branch', 'release')  # merged: at main's tip
+    path = agent(repo, 'agent-r1')
+    git(path, 'switch', '-q', 'release')
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'release' in branches(repo)
+    assert 'on branch release, not its own' in out
+
+
+def test_one_on_the_branch_work_goes_to_is_kept_and_that_branch_survives(repo, capsys):
+    git(repo, 'switch', '-q', '-c', 'dev')
+    path = agent(repo, 'agent-r2')
+    git(path, 'switch', '-q', 'main')
+    assert run(repo, now=LATER, clean=True, into='main') == 0
+    assert path.exists() and 'main' in branches(repo)
+    assert 'on branch main, not its own' in capsys.readouterr().out
+
+
+def test_one_whose_own_branch_is_the_branch_work_goes_to_is_kept(repo, capsys):
+    path = agent(repo, 'agent-r3', 'done\n')
+    assert run(repo, now=LATER, clean=True, into='worktree-agent-r3') == 0
+    assert path.exists() and 'worktree-agent-r3' in branches(repo)
+    assert 'its branch worktree-agent-r3 is the one work goes to' in capsys.readouterr().out
+
+
+def test_commits_reset_away_from_its_branch_keep_it(repo, capsys):
+    path = agent(repo, 'agent-m1', 'kept nowhere else\n')
+    git(path, 'reset', '-q', '--hard', 'HEAD~1')
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'worktree-agent-m1' in branches(repo)
+    assert '1 commit no longer on its branch (reset away or made on a detached HEAD), not on main' in out
+
+
+def test_commits_made_on_a_detached_head_in_it_keep_it(repo, capsys):
+    path = agent(repo, 'agent-m5')
+    git(path, 'checkout', '-q', '--detach')
+    (path / 'loose.txt').write_text('only on a detached head\n', encoding='utf-8')
+    git(path, 'add', '.')
+    git(path, 'commit', '-q', '-m', 'detached work')
+    git(path, 'checkout', '-q', 'worktree-agent-m5')  # the commit is now only in this worktree's HEAD log
+    assert run(repo, clean=True, names=['agent-m5']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and '1 commit no longer on its branch' in out
+
+
+def test_a_commit_amended_away_does_not_keep_it(repo):
+    path = agent(repo, 'agent-m6', 'first\n')
+    (path / 'agent-m6-0.txt').write_text('amended\n', encoding='utf-8')
+    git(path, 'commit', '-q', '-a', '--amend', '-m', 'amended')  # the first version is replaced, by intent
+    git(repo, 'merge', '-q', '--ff-only', 'worktree-agent-m6')
+    assert run(repo, clean=True, names=['agent-m6']) == 0
+    assert not path.exists()
+
+
+def test_a_merge_commit_not_on_main_keeps_it(repo, capsys):
+    git(repo, 'switch', '-q', '-c', 'side')
+    (repo / 'side.txt').write_text('side\n', encoding='utf-8')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'side')
+    git(repo, 'switch', '-q', 'main')
+    path = agent(repo, 'agent-m7')
+    git(path, 'merge', '-q', '--no-ff', '--no-commit', 'side')
+    (path / 'evil.txt').write_text('only in the merge\n', encoding='utf-8')  # content no plain commit holds
+    git(path, 'add', '.')
+    git(path, 'commit', '-q', '-m', 'merge side')
+    git(repo, 'cherry-pick', '-x', 'side')
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and '1 merge commit not on main' in out
+
+
+def test_commits_reset_away_whose_change_is_on_main_do_not_keep_it(repo):
+    path = agent(repo, 'agent-m2', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-m2')
+    git(path, 'reset', '-q', '--hard', 'main')  # the agent took main's copy of its own change
+    assert run(repo, now=LATER, clean=True) == 0
+    assert not path.exists()
+
+
+def test_a_tag_named_like_the_main_branch_does_not_stand_in_for_it(repo, capsys):
+    path = agent(repo, 'agent-m3', 'only on the tag\n')
+    git(repo, 'tag', 'main', 'worktree-agent-m3')  # holds the work; the branch main does not
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and '1 commit not on main' in out
+
+
+def test_a_squash_of_several_commits_does_not_match_them_and_keeps_it(repo, capsys):
+    path = agent(repo, 'agent-m4', 'one\n', 'two\n')
+    git(repo, 'merge', '-q', '--squash', 'worktree-agent-m4')
+    git(repo, 'commit', '-q', '-m', 'squash')
+    assert run(repo, now=LATER, clean=True) == 0
+    assert path.exists() and '2 commits not on main' in capsys.readouterr().out
+
+
+def test_clean_leaves_other_worktrees_entries_alone_even_when_their_folder_is_gone(repo):
+    own = repo.parent / 'my-own-tree'
+    git(repo, 'worktree', 'add', '-q', '-b', 'my-own-tree', str(own), 'HEAD')
+    shutil.rmtree(own)  # say, on a drive not mounted now
+    gone = agent(repo, 'agent-p6', 'done\n')
+    shutil.rmtree(gone)
+    assert run(repo, now=LATER, clean=True) == 0
+    listed = git(repo, 'worktree', 'list', '--porcelain')
+    assert 'my-own-tree' in listed and 'agent-p6' not in listed
+
+
+def test_a_worktree_whose_folder_is_gone_loses_its_entry_and_keeps_its_branch(repo, capsys):
+    path = agent(repo, 'agent-p1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p1')
+    shutil.rmtree(path)
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert 'folder gone' in out and 'worktree-agent-p1' in branches(repo)
+    assert 'agent-p1' not in git(repo, 'worktree', 'list')
+
+
+def test_a_branch_with_no_history_to_check_is_kept(repo, capsys):
+    path = agent(repo, 'agent-p2', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p2')
+    (repo / '.git' / 'logs' / 'refs' / 'heads' / 'worktree-agent-p2').unlink()
+    assert run(repo, now=LATER, clean=True) == 0
+    assert path.exists() and 'no branch history (reflog): look by hand' in capsys.readouterr().out
+
+
+def test_a_git_cherry_failure_keeps_it(repo, capsys, monkeypatch):
+    path = agent(repo, 'agent-p3', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p3')
+    real = sessions_worktrees._git
+
+    def failing(cwd, *args):
+        if 'cherry' in args:
+            return subprocess.CompletedProcess(['git', *args], 128, '', 'fatal: boom')
+        return real(cwd, *args)
+
+    monkeypatch.setattr(sessions_worktrees, '_git', failing)
+    assert run(repo, now=LATER, clean=True) == 0
+    assert path.exists() and 'git cherry failed' in capsys.readouterr().out
+
+
+def test_a_git_that_cannot_start_keeps_that_one_and_the_rest_still_run(repo, capsys, monkeypatch):
+    held = agent(repo, 'agent-p4', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p4')
+    merged = agent(repo, 'agent-p5', 'merged\n')
+    git(repo, 'merge', '-q', '--no-edit', 'worktree-agent-p5')
+    real = subprocess.run
+
+    def too_long(argv, *args, **kwargs):  # Windows, a reflog of ~800 shas: WinError 206, command line too long
+        if 'merge-base' in argv:
+            raise FileNotFoundError(2, 'The filename or extension is too long')
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(sessions_worktrees.subprocess, 'run', too_long)
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert held.exists() and 'git merge-base failed' in out
+    assert not merged.exists()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows refuses to delete a file a program holds open')
+def test_a_remove_stopped_by_a_held_file_says_what_to_do_and_keeps_the_branch(repo, capsys):
+    path = agent(repo, 'agent-w1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-w1')
+    (path / 'target').mkdir()
+    held = path / 'target' / 'held.bin'
+    held.write_bytes(b'0')
+    with held.open('rb'):
+        assert run(repo, clean=True, names=['agent-w1']) == 0
+    out = capsys.readouterr().out
+    assert 'git worktree remove failed' in out and 'partly deleted' in out
+    assert 'worktree-agent-w1' in branches(repo)
+
+
+def test_the_main_tree_off_any_branch_needs_into(repo):
+    git(repo, 'checkout', '-q', '--detach')
+    with pytest.raises(sessions.Refusal, match='not on a branch'):
+        run(repo)
+    assert run(repo, into='main') == 0
+
+
+def test_an_unknown_into_refuses(repo):
+    with pytest.raises(sessions.Refusal, match='No branch nowhere here'):
+        run(repo, into='nowhere')
+
+
+def test_listing_alone_removes_nothing(repo, capsys):
+    path = agent(repo, 'agent-e1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-e1')
+    assert run(repo, now=LATER) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'removable' in out and '--clean' in out
+
+
+def test_listing_does_not_rewrite_a_worktrees_index_so_its_idle_clock_stands(repo):
+    path = agent(repo, 'agent-e2', 'done\n')
+    index = Path(git(path, 'rev-parse', '--git-path', 'index').strip())
+    index = index if index.is_absolute() else path / index
+    old = (NOW - timedelta(days=3)).timestamp()
+    os.utime(path / 'base.txt', (old + 60, old + 60))  # same text, new stat: a plain `git status` rewrites the index
+    os.utime(index, (old, old))
+    assert run(repo) == 0
+    assert abs(index.stat().st_mtime - old) < 2
+
+
+def test_worktrees_that_are_not_an_agents_are_never_touched(repo, tmp_path, capsys):
+    mine = repo / '.claude' / 'worktrees' / 'feature'
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature', str(mine), 'HEAD')
+    beside = tmp_path / 'beside'
+    git(repo, 'worktree', 'add', '-q', '-b', 'beside', str(beside), 'HEAD')
+    assert run(repo, now=LATER, clean=True) == 0
+    assert mine.exists() and beside.exists() and {'feature', 'beside'} <= branches(repo)
+    assert 'No agent worktrees' in capsys.readouterr().out
+
+
+def test_run_from_inside_an_agent_worktree_reads_the_main_tree(repo, capsys):
+    path = agent(repo, 'agent-f1', 'not on main\n')
+    assert run(path) == 0
+    assert '1 commit not on main' in capsys.readouterr().out
+
+
+def test_idle_time_never_reads_negative(repo, capsys):
+    agent(repo, 'agent-i1', 'not on main\n')
+    assert run(repo, now=NOW - timedelta(hours=2)) == 0
+    assert 'idle 0 h' in capsys.readouterr().out
+
+
+def test_agent_branches_left_with_no_worktree_are_listed_with_their_state_never_deleted(repo, capsys):
+    merged = agent(repo, 'agent-o1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-o1')
+    unmerged = agent(repo, 'agent-o2', 'not on main\n')
+    for path in (merged, unmerged):
+        git(repo, 'worktree', 'remove', str(path))
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert 'worktree-agent-o1 merged' in out and 'worktree-agent-o2 1 commit not on main' in out
+    assert {'worktree-agent-o1', 'worktree-agent-o2'} <= branches(repo)
+
+
+def test_brief_says_nothing_with_nothing_to_do(repo, capsys):
+    agent(repo, 'agent-g1', 'not on main\n')
+    assert run(repo, brief=True) == 0
+    assert capsys.readouterr().out == ''
+
+
+def test_brief_names_the_merged_ones_and_the_command(repo, capsys):
+    agent(repo, 'agent-h1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-h1')
+    agent(repo, 'agent-h2', 'not on main\n')
+    assert run(repo, brief=True) == 0
+    line = capsys.readouterr().out
+    assert line.count('\n') == 1
+    assert 'Agent worktrees here: 2 (1 with nothing unmerged, active in the last day: agent-h1)' in line
+    assert 'worktrees --clean' in line
+    assert run(repo, now=LATER, brief=True) == 0
+    assert '(1 removable now; 1 kept, idle over' in capsys.readouterr().out
+
+
+def test_brief_flags_day_old_and_too_many(repo, capsys):
+    count = sessions.MAX_AGENT_WORKTREES + 1
+    for index in range(count):
+        agent(repo, f'agent-k{index}', f'not on main {index}\n')
+    assert run(repo, brief=True) == 0
+    assert f'Agent worktrees here: {count} (more than {sessions.MAX_AGENT_WORKTREES})' in capsys.readouterr().out
+    assert run(repo, now=LATER, brief=True) == 0
+    assert f'{count} kept, idle over {sessions.STALE_HOURS} h' in capsys.readouterr().out
+
+
+def test_into_names_the_branch_the_work_goes_to(repo, capsys):
+    git(repo, 'branch', 'release')
+    agent(repo, 'agent-n0', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-n0')  # on main, not on release
+    assert run(repo, now=LATER, clean=True, into='release') == 0
+    assert '1 commit not on release' in capsys.readouterr().out
+
+
+def test_outside_a_repository_it_refuses(tmp_path):
+    outside = tmp_path / 'plain'
+    outside.mkdir()
+    with pytest.raises(sessions.Refusal, match='not in a git repository'):
+        run(outside)
+
+
+def test_the_command_line_reaches_it(repo, monkeypatch, capsys):
+    agent(repo, 'agent-n1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-n1')
+    monkeypatch.chdir(repo)
+    assert sessions.main(['worktrees', '--clean', 'agent-n1']) == 0
+    assert 'worktree-agent-n1' not in branches(repo)

@@ -1,0 +1,140 @@
+// The guard (design §4): refuses Bash and PowerShell commands that break the shared-tree rules. Parsing and
+// judging are pure (shell.ts, rules.ts); this file reads the session's directory and which repositories are set
+// up for /sessions. It fails open: any error lets the command through and leaves a line in the error log.
+
+import type { EngineInterface, Register } from 'claude-code'
+import { parse, resolvePath, type Shell } from './shell.ts'
+import { gitDirs, judge, type KindOf } from './rules.ts'
+import { registerCap } from './cap.ts'
+import { registerWorktrees } from './worktrees.ts'
+import { driveTool } from './drivesearch.ts'
+import { registerLeftovers } from './leftovers.ts'
+
+const CACHE_MS = 60_000
+const LOG_LINES = 50
+const known = new Map<string, { at: number; value: boolean }>()
+
+const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`)
+
+// Whether `dir` lies in a repository set up for /sessions: the first folder up holding `.git` also holds the
+// agreement `sessions.py setup` writes. Outside any repository: false (git refuses there anyway). A `.git` file =
+// linked worktree, one agent's own copy, not the shared tree: false (Fable review M12b).
+const sessionsProject = async ($: EngineInterface, dir: string): Promise<boolean> => {
+  const hit = known.get(dir)
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value
+  let value = false
+  for (let d = dir; ; ) {
+    if (await $.fs.exists(join(d, '.git'))) {
+      const git = await $.fs.stat(join(d, '.git'))
+      value = git.kind === 'dir' && (await $.fs.exists(join(d, '.claude/rules/sessions.md')))
+      break
+    }
+    const up = d.replace(/\/[^/]*$/, '')
+    if (up === d || up === '') break
+    d = up
+  }
+  known.set(dir, { at: Date.now(), value })
+  return value
+}
+
+// A folder the engine reports: Windows gives a drive path, Linux and macOS a `/` rooted one.
+const absolute = (raw: string) => resolvePath(null, raw, undefined, raw.startsWith('/'))
+
+const home = async ($: EngineInterface): Promise<string | undefined> => {
+  const raw = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
+  return raw ? (absolute(raw) ?? undefined) : undefined
+}
+
+const log = async ($: EngineInterface, command: string, error: unknown) => {
+  try {
+    const dir = await home($)
+    if (!dir) return
+    const path = `${dir}/.claude/mods/guard-errors.log`
+    let old: string[] = []
+    try {
+      old = (await $.fs.read(path)).split('\n').filter(Boolean)
+    } catch {
+      // No log yet.
+    }
+    const line = `${new Date().toISOString()} ${String(error).slice(0, 200)} | ${command.slice(0, 200).replace(/\s+/g, ' ')}`
+    await $.fs.write(path, [...old, line].slice(-LOG_LINES).join('\n') + '\n')
+  } catch {
+    // The log is a courtesy: a failure to write it must not turn into a refusal.
+  }
+}
+
+// Each piece fails open on its own: no directory or no disk turns the git rules off, never the python rule.
+const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null> => {
+  try {
+    let cwd: string | null = null
+    try {
+      cwd = absolute(await $.session.cwd())
+    } catch (error) {
+      await log($, command, error)
+    }
+    const parsed = parse(command, shell, { cwd, home: await home($).catch(() => undefined) })
+    const projects = new Map<string, boolean>()
+    for (const dir of gitDirs(parsed)) {
+      try {
+        projects.set(dir, await sessionsProject($, dir))
+      } catch (error) {
+        await log($, command, error)
+      }
+    }
+    const sessionsAt = (dir: string) => projects.get(dir)
+    // The rules ask what paths are (folder or file); each pass answers the paths the last one asked, until a
+    // pass asks nothing new. A path that cannot be read stays unknown.
+    const kinds = new Map<string, ReturnType<KindOf>>()
+    for (let pass = 0; pass < 4; pass++) {
+      const asked: string[] = []
+      const deny = judge(parsed, sessionsAt, path => {
+        if (!kinds.has(path)) asked.push(path)
+        return kinds.get(path)
+      })
+      if (asked.length === 0) return deny
+      for (const path of asked) kinds.set(path, (await $.fs.stat(path).catch(() => undefined))?.kind)
+    }
+    return judge(parsed, sessionsAt, path => kinds.get(path))
+  } catch (error) {
+    await log($, command, error)
+    return null
+  }
+}
+
+// G5 for the search tools. Fails open as `verdict` does.
+const walkVerdict = async ($: EngineInterface, tool: string, path?: string, pattern?: string): Promise<string | null> => {
+  try {
+    const cwd = absolute(await $.session.cwd())
+    return driveTool(tool, path, pattern, cwd, await home($).catch(() => undefined))
+  } catch {
+    return null
+  }
+}
+
+export const register: Register = (on, options) => {
+  // `agentContextCap`'s default lives in plugin.json: the engine fills it in when unset and refuses to load
+  // a non-number, so the fallback only guards a host that passes no options (CIDE #2).
+  registerCap(on, typeof options.agentContextCap === 'number' ? options.agentContextCap : 0)
+  registerWorktrees(on)
+  registerLeftovers(on)
+
+  on('tool.call', { tool: 'Glob' }, async ($, e, next) => {
+    const deny = await walkVerdict($, 'Glob', e.path, e.pattern)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: 'Grep' }, async ($, e, next) => {
+    const deny = await walkVerdict($, 'Grep', e.path, undefined)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const deny = await verdict($, e.command, 'bash')
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
+    const deny = await verdict($, e.command, 'powershell')
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+}

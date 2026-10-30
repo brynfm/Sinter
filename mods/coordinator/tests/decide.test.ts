@@ -1,0 +1,1361 @@
+import { describe, expect, test } from 'claude-code/testing'
+import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
+import { DIGEST_WAIT_MS, decide, freshMemory, wakePrompt, type Inputs, type Memory } from '../hooks/decide.ts'
+
+const MIN = 60_000
+const NOW = Date.parse('2026-10-13T20:00:00Z')
+
+const session = (name: string, over: Partial<BoardSession> = {}): BoardSession => ({
+  name,
+  id: `${name}-0000`,
+  shortId: name.slice(0, 8),
+  state: 'idle',
+  waitingFor: null,
+  unverified: false,
+  isBusy: false,
+  idleMinutes: 1,
+  releasedAt: null,
+  status: null,
+  cleared: null,
+  open: [],
+  waitsOn: null,
+  countsAsWorking: false,
+  ...over,
+})
+
+const status = (over: Partial<NonNullable<BoardSession['status']>> = {}) => ({
+  doing: 'a task',
+  next: [] as string[],
+  stuck: '',
+  at: '2026-10-13T19:00:00Z',
+  ageMinutes: 60,
+  ...over,
+})
+
+const cleared = (left: number, grantedAt = '2026-10-13T19:00:00Z') => ({ left, count: 3, tasks: 'plan tasks', grantedAt })
+
+const board = (sessions: BoardSession[], day: Partial<NonNullable<Board['day']>> | null = {}): Board => ({
+  generatedAt: '2026-10-13T20:00:00Z',
+  project: 'C:\\Dev\\Acme',
+  projectName: 'Acme',
+  caller: { name: 'coordinator', id: 'co', isCoordinator: true },
+  coordinator: { name: 'coordinator', id: 'co', running: true, state: 'idle', stuck: '', open: [], waitsOn: null },
+  day:
+    day === null
+      ? null
+      : { open: true, mode: 'auto', since: '2026-10-13T18:00:00Z', closed: null, atOnce: 2, total: 50, working: 2, started: 3, ...day },
+  sessions,
+  notRunning: [],
+})
+
+const inputs = (b: Board, over: Partial<Inputs> = {}): Inputs => ({
+  board: b,
+  memory: freshMemory(),
+  now: NOW,
+  usage: null,
+  usageSuspect: false,
+  quiet: false,
+  coordinator: { busy: false, lastActiveMs: NOW - 10 * MIN },
+  nudge: false, // the mod's own Carry on off: the coordinator is woken to send it (its tests below turn it on)
+  nudgeRefused: [],
+  ...over,
+})
+
+const keys = (wake: { key: string }[] | null) => (wake ?? []).map(r => r.key)
+
+// Runs ticks one after another, carrying the memory, each `minutes` after the last.
+const ticks = (b: Board, count: number, minutes = 2, over: Partial<Inputs> = {}) => {
+  let memory: Memory = over.memory ?? freshMemory()
+  const out = []
+  for (let n = 0; n < count; n++) {
+    const d = decide(inputs(b, { ...over, memory, now: NOW + n * minutes * MIN }))
+    memory = d.memory
+    out.push(d)
+  }
+  return out
+}
+
+describe('stalled: a cleared session that stopped', () => {
+  test('idle ten minutes with clearance left wakes the coordinator, naming it', () => {
+    const d = decide(inputs(board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])))
+    expect(keys(d.wake)).toEqual(['stalled:guns-0000'])
+    expect(d.wake?.[0].text).toBe('guns idle 12 min with 2 cleared')
+  })
+
+  test('not before ten minutes, nor while busy, waiting on a session, stuck, or at a prompt', () => {
+    for (const s of [
+      session('a', { idleMinutes: 9, cleared: cleared(2) }),
+      session('b', { idleMinutes: null, isBusy: true, state: 'busy', cleared: cleared(2) }),
+      session('c', { idleMinutes: 30, cleared: cleared(2), waitsOn: { name: 'x', job: 'j', since: 's' } }),
+      session('d', { idleMinutes: 30, cleared: cleared(2), state: 'waiting', waitingFor: 'permission' }),
+    ]) {
+      expect(keys(decide(inputs(board([s]))).wake).filter(k => k.startsWith('stalled'))).toEqual([])
+    }
+  })
+
+  test('wakes again only after thirty minutes', () => {
+    const b = board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])
+    const woke = ticks(b, 17).map(d => keys(d.wake).length > 0)
+    expect(woke.indexOf(true)).toBe(0)
+    expect(woke.slice(1, 15).includes(true)).toBe(false)
+    expect(woke[15]).toBe(true)
+  })
+
+  test('two or more at once are one reason: a usage limit, likely', () => {
+    const d = decide(
+      inputs(board([session('guns', { idleMinutes: 12, cleared: cleared(2) }), session('ships', { idleMinutes: 15, cleared: cleared(1) })])),
+    )
+    expect(keys(d.wake)).toEqual(['stalled:many'])
+    expect(d.wake?.[0].text).toContain('guns, ships')
+  })
+})
+
+describe('spent: clearance used up with no Done', () => {
+  test('wakes once per grant', () => {
+    const b = board([session('guns', { idleMinutes: 12, cleared: cleared(0) })])
+    const out = ticks(b, 20)
+    expect(keys(out[0].wake)).toEqual(['spent:guns-0000'])
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+    const regranted = decide(inputs(board([session('guns', { idleMinutes: 12, cleared: cleared(0, '2026-10-13T19:40:00Z') })]), { memory: out[19].memory }))
+    expect(keys(regranted.wake)).toEqual(['spent:guns-0000'])
+  })
+
+  test('a released session (no grant) or a busy one is not spent', () => {
+    expect(decide(inputs(board([session('guns', { idleMinutes: 30 })]))).wake).toBeNull()
+    expect(decide(inputs(board([session('guns', { isBusy: true, idleMinutes: null, cleared: cleared(0) })]))).wake).toBeNull()
+  })
+})
+
+describe('free place', () => {
+  const ready = (name: string, over: Partial<BoardSession> = {}) => session(name, { status: status({ next: ['next task'] }), ...over })
+
+  test('a place free and a session with next tasks wakes once, naming who is ready', () => {
+    const b = board([ready('ships')], { working: 1 })
+    const out = ticks(b, 5)
+    expect(keys(out[0].wake)).toEqual(['free'])
+    expect(out[0].wake?.[0].text).toBe('1 of 2 working; ready: ships')
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+  })
+
+  test('wakes again when another session becomes ready or the count drops, not when one leaves', () => {
+    const first = decide(inputs(board([ready('ships'), ready('sound')], { working: 1 })))
+    const left = decide(inputs(board([ready('ships')], { working: 1 }), { memory: first.memory, now: NOW + 2 * MIN }))
+    expect(left.wake).toBeNull()
+    const joined = decide(inputs(board([ready('ships'), ready('terrain')], { working: 1 }), { memory: left.memory, now: NOW + 4 * MIN }))
+    expect(keys(joined.wake)).toEqual(['free'])
+    const dropped = decide(inputs(board([ready('ships'), ready('terrain')], { working: 0 }), { memory: joined.memory, now: NOW + 6 * MIN }))
+    expect(keys(dropped.wake)).toEqual(['free'])
+  })
+
+  // j440: the week's pace moves the places; the day's own number is the base.
+  test("the places the week's pace allows decide a free place, and the wake says why", () => {
+    const paced = { pace: true, atOnceNow: 3, paceNote: '2 + 1: 12 points under even pace' }
+    const out = decide(inputs(board([ready('ships')], { working: 2, ...paced })))
+    expect(keys(out.wake)).toEqual(['free'])
+    expect(out.wake?.[0].text).toBe('2 of 3 working (2 + 1: 12 points under even pace); ready: ships')
+    const slowed = { pace: true, atOnceNow: 1, paceNote: '2 - 1: 15 points over even pace' }
+    expect(decide(inputs(board([ready('ships')], { working: 1, ...slowed }))).wake).toBeNull()
+  })
+
+  // Stage A final review F2: a session whose only work is the coordinator's queue never woke it for a free place.
+  test('a session holding only work the coordinator queued is ready too', () => {
+    const queuedOnly = session('sound', { queued: [{ id: 7, job: 'Turret sounds', queued: '2026-10-13T19:00:00Z' }] })
+    const out = decide(inputs(board([queuedOnly], { working: 1 })))
+    expect(keys(out.wake)).toEqual(['free'])
+    expect(out.wake?.[0].text).toBe('1 of 2 working; ready: sound')
+  })
+
+  // Projects D3: a held task is not ready work; the board's jobs say which are held.
+  test('a session whose only next work is held is not a free place; one with an unheld next job is', () => {
+    const task = (id: number, held: boolean): BoardJob => ({
+      id, handle: `j${id}`, title: `Job ${id}`, text: '', owner: { id: 'ships-0000', name: 'ships' }, stage: 'intake',
+      stageAt: '2026-10-13T19:00:00Z', createdAt: '2026-10-13T19:00:00Z', plan: null, origin: 'next', from: null,
+      current: false, setAside: null, closedAt: null, closedHow: null, closedToday: false, waiting: null, held,
+      history: [],
+    })
+    const withJobs = (b: Board, jobs: BoardJob[]): Board => ({ ...b, jobs })
+    const heldOnly = ready('ships', { status: status({ next: ['Vault VM'], nextJobs: [5] }) })
+    expect(decide(inputs(withJobs(board([heldOnly], { working: 1 }), [task(5, true)]))).wake).toBeNull()
+    const queuedHeld = session('sound', { queued: [{ id: 7, job: 'Sub-CA', queued: '2026-10-13T19:00:00Z' }] })
+    expect(decide(inputs(withJobs(board([queuedHeld], { working: 1 }), [task(7, true)]))).wake).toBeNull()
+    const mixed = ready('ships', { status: status({ next: ['Vault VM', 'Other'], nextJobs: [5, 6] }) })
+    const out = decide(inputs(withJobs(board([mixed], { working: 1 }), [task(5, true), task(6, false)])))
+    expect(keys(out.wake)).toEqual(['free'])
+  })
+
+  test('no place free, or no one ready: nothing', () => {
+    expect(decide(inputs(board([ready('ships')], { working: 2 }))).wake).toBeNull()
+    expect(decide(inputs(board([session('ships')], { working: 1 }))).wake).toBeNull()
+  })
+
+  test('a released, stuck, waiting, busy or cleared session is not ready', () => {
+    const b = board(
+      [
+        ready('a', { releasedAt: '2026-10-13T19:58:00Z' }),
+        ready('b', { status: status({ next: ['t'], stuck: 'which map?' }) }),
+        ready('c', { state: 'waiting', waitingFor: 'permission' }),
+        ready('d', { isBusy: true, state: 'busy', idleMinutes: null }),
+        ready('e', { cleared: cleared(2) }),
+      ],
+      { working: 1 },
+    )
+    expect(keys(decide(inputs(b)).wake).includes('free')).toBe(false)
+  })
+
+  test('no room under the day total wakes nobody: grant would refuse (q3)', () => {
+    const busy = (left: number) => session('sound', { cleared: cleared(left), isBusy: true, state: 'busy', idleMinutes: null })
+    expect(decide(inputs(board([ready('ships')], { working: 1, total: 5, started: 5 }))).wake).toBeNull()
+    expect(decide(inputs(board([ready('ships'), busy(2)], { working: 1, total: 5, started: 3 }))).wake).toBeNull()
+    expect(keys(decide(inputs(board([ready('ships'), busy(1)], { working: 1, total: 5, started: 3 }))).wake)).toEqual(['free'])
+    expect(keys(decide(inputs(board([ready('ships')], { working: 1, total: null }))).wake)).toEqual(['free'])
+  })
+
+  test('a wake the coordinator was too busy for comes on the next tick it can take', () => {
+    const b = board([ready('ships')], { working: 1 })
+    const busy = decide(inputs(b, { coordinator: { busy: true, lastActiveMs: NOW } }))
+    expect(busy.wake).toBeNull()
+    const later = decide(inputs(b, { memory: busy.memory, now: NOW + 4 * MIN, coordinator: { busy: false, lastActiveMs: NOW } }))
+    expect(keys(later.wake)).toEqual(['free'])
+  })
+})
+
+// j290: a ready session whose cache lapses soon, a place free: grant before the wake costs its whole context.
+describe('warm: a ready session before its cache lapses', () => {
+  const at = (minutes: number) => new Date(NOW + minutes * MIN).toISOString()
+  const ready = (name: string, over: Partial<BoardSession> = {}) =>
+    session(name, { status: status({ next: ['next task'] }), warmUntil: at(30), context: 240_000, ...over })
+  const warmKeys = (wake: { key: string }[] | null) => keys(wake).filter(key => key.startsWith('warm:'))
+
+  test('within ten minutes of its warm time, wakes once, saying how long and how big', () => {
+    const out = ticks(board([ready('ships')], { working: 1 }), 16) // two-minute ticks, minutes 0 to 30
+    const told = out.flatMap((d, n) => (warmKeys(d.wake).length > 0 ? [n * 2] : []))
+    expect(told).toEqual([20])
+    const reason = out[10].wake?.find(r => r.key === 'warm:ships-0000')
+    expect(reason?.text).toBe('ships stays warm 10 more min (240k context): grant it before then, or its wake re-writes the whole context')
+  })
+
+  test('not without a free place, a ready session, a warm time ahead, or a warm time at all', () => {
+    const soon = (s: BoardSession, working = 1) => warmKeys(decide(inputs(board([s], { working }), { now: NOW + 25 * MIN })).wake)
+    expect(soon(ready('ships'))).toEqual(['warm:ships-0000'])
+    expect(soon(ready('ships'), 2)).toEqual([])
+    expect(soon(ready('ships', { status: status() }))).toEqual([])
+    expect(soon(ready('ships', { warmUntil: at(20) }))).toEqual([]) // lapsed: the board says cold now
+    expect(soon(ready('ships', { warmUntil: null }))).toEqual([]) // busy, not known, or cheap to wake whenever
+  })
+
+  test('a new warm window (it ran again since) tells again', () => {
+    const first = decide(inputs(board([ready('ships')], { working: 1 }), { now: NOW + 25 * MIN }))
+    const same = decide(inputs(board([ready('ships')], { working: 1 }), { memory: first.memory, now: NOW + 27 * MIN }))
+    expect(warmKeys(same.wake)).toEqual([])
+    const again = decide(inputs(board([ready('ships', { warmUntil: at(70) })], { working: 1 }), { memory: same.memory, now: NOW + 65 * MIN }))
+    expect(warmKeys(again.wake)).toEqual(['warm:ships-0000'])
+  })
+
+  test('a context not known says so', () => {
+    const d = decide(inputs(board([ready('ships', { context: null })], { working: 1 }), { now: NOW + 25 * MIN }))
+    expect(d.wake?.find(r => r.key === 'warm:ships-0000')?.text).toContain('(context not known)')
+  })
+})
+
+describe('needs you: a stuck line or a prompt waiting', () => {
+  test('toasts once, with the question', () => {
+    const b = board([session('ships', { status: status({ stuck: 'which map? Robin to say' }) })])
+    const out = ticks(b, 3)
+    expect(out[0].toasts).toEqual([{ title: 'ships needs you', text: 'which map? Robin to say' }])
+    expect(out[1].toasts).toEqual([])
+    expect(out[2].toasts).toEqual([])
+  })
+
+  test('a new question after the old one cleared toasts again', () => {
+    const first = decide(inputs(board([session('ships', { status: status({ stuck: 'which map?' }) })])))
+    const clear = decide(inputs(board([session('ships', { status: status() })]), { memory: first.memory }))
+    const again = decide(inputs(board([session('ships', { status: status({ stuck: 'which map?' }) })]), { memory: clear.memory }))
+    expect(again.toasts.length).toBe(1)
+  })
+
+  test('a prompt toasts only after five minutes waiting, the coordinator own included (Fable review I5)', () => {
+    const fresh = board([session('ships', { state: 'waiting', waitingFor: 'permission', idleMinutes: 1 })])
+    fresh.coordinator!.state = 'waiting'
+    const first = decide(inputs(fresh))
+    expect(first.toasts).toEqual([])
+    const waited = board([session('ships', { state: 'waiting', waitingFor: 'permission', idleMinutes: 5 })])
+    waited.coordinator!.state = 'waiting'
+    const later = decide(inputs(waited, { memory: first.memory, now: NOW + 5 * MIN }))
+    expect(later.toasts.map(t => t.title)).toEqual(['ships needs you', 'coordinator needs you'])
+    expect(later.toasts[0].text).toBe('waiting (permission)')
+  })
+
+  test('a coordinator that answered its prompt starts the five minutes again', () => {
+    const asks = board([])
+    asks.coordinator!.state = 'waiting'
+    const first = decide(inputs(asks))
+    const answered = decide(inputs(board([]), { memory: first.memory, now: NOW + 3 * MIN }))
+    const again = decide(inputs(asks, { memory: answered.memory, now: NOW + 6 * MIN }))
+    expect(again.toasts).toEqual([])
+  })
+
+  test('memory an older mod wrote, without the newer fields, still decides (Fable review M14)', () => {
+    const old = { delivered: {}, toasted: {}, freeSeen: null, dayEndSince: null, holdUntil: null } as unknown as Memory
+    const asks = board([session('ships', { status: status({ stuck: 'which map?' }) })])
+    expect(decide(inputs(asks, { memory: old, quiet: true })).memory.deferred.length).toBe(1)
+  })
+
+  test('a stuck session holding clearance wakes the coordinator once, to release it', () => {
+    const b = board([session('ships', { idleMinutes: 12, cleared: cleared(2), status: status({ stuck: 'which map?' }) })])
+    const out = ticks(b, 20)
+    expect(keys(out[0].wake)).toEqual(['stuck:ships-0000'])
+    expect(out[0].wake?.[0].text).toBe('ships stuck with 2 cleared: which map?')
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+  })
+
+  test('toasts come with no day open; wakes do not', () => {
+    const d = decide(inputs(board([session('ships', { idleMinutes: 30, cleared: cleared(2), status: status({ stuck: 'q?' }) })], null)))
+    expect(d.toasts.length).toBe(1)
+    expect(d.wake).toBeNull()
+  })
+})
+
+describe('when the coordinator is woken', () => {
+  const stalled = board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])
+
+  test('never while busy, or within two minutes of its last turn', () => {
+    expect(decide(inputs(stalled, { coordinator: { busy: true, lastActiveMs: NOW - 30 * MIN } })).wake).toBeNull()
+    expect(decide(inputs(stalled, { coordinator: { busy: false, lastActiveMs: NOW - 1 * MIN } })).wake).toBeNull()
+  })
+
+  test('never outside an open day', () => {
+    expect(decide(inputs(board(stalled.sessions, null))).wake).toBeNull()
+    expect(decide(inputs(board(stalled.sessions, { open: false, closed: '2026-10-13T19:00:00Z' }))).wake).toBeNull()
+  })
+
+  test('the prompt names the reasons and where the coordinator acts on them', () => {
+    expect(wakePrompt([{ key: 'a', text: 'guns idle 12 min with 2 cleared' }, { key: 'b', text: '1 of 2 working; ready: ships' }])).toBe(
+      'Heartbeat (coordinator mod): guns idle 12 min with 2 cleared; 1 of 2 working; ready: ships. Act per coordinator.md §7.',
+    )
+  })
+})
+
+describe('usage', () => {
+  const stalled = board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])
+  const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
+
+  test('at 99% no wake until the window resets, then one wake that says so', () => {
+    const held = decide(inputs(stalled, { usage: full }))
+    expect(held.wake).toBeNull()
+    const still = decide(inputs(stalled, { usage: full, memory: held.memory, now: NOW + 30 * MIN }))
+    expect(still.wake).toBeNull()
+    const after = decide(inputs(stalled, { usage: full, memory: still.memory, now: NOW + 61 * MIN }))
+    expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(after.wake?.[0].text).toContain('usage window reset')
+  })
+
+  test('an API error after a wake holds until the reset, or fifteen minutes when none is known', () => {
+    const toReset = decide(inputs(stalled, { usageSuspect: true, usage: { percentUsed: 40, resetsAt: '2026-10-13T20:30:00Z' } }))
+    expect(toReset.memory.holdUntil).toBe(Date.parse('2026-10-13T20:30:00Z'))
+    const unknown = decide(inputs(stalled, { usageSuspect: true }))
+    expect(unknown.memory.holdUntil).toBe(NOW + 15 * MIN)
+  })
+
+  test('a stale reading whose reset has passed does not hold', () => {
+    const d = decide(inputs(stalled, { usage: { percentUsed: 100, resetsAt: '2026-10-13T19:00:00Z' } }))
+    expect(keys(d.wake)).toEqual(['stalled:guns-0000'])
+  })
+})
+
+describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
+  const stalled = board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])
+  const A = 'thu-1000'
+  const B = 'mon-0900'
+  const under: Usage = { percentUsed: 30, resetsAt: '2026-10-13T23:00:00Z' }
+  const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
+  const week = (percentUsed: number, resetsAt = '2026-10-16T10:00:00Z'): Usage => ({ percentUsed, resetsAt })
+  const account = (key: string, over: Partial<BoardAccount> = {}): BoardAccount => ({
+    key, anchor: 0, state: 'tracked', name: key, plan: 'max5x', size: 5, sevenDay: week(40), fiveHour: under,
+    at: '2026-10-13T19:58:00Z', active: true, inUse: false, advice: null, prompt: false, promptSince: null, ...over,
+  })
+  const seen = (key: string, over: Partial<BoardAccount> = {}) => account(key, { state: 'seen', name: null, plan: null, size: null, ...over })
+  const on = (accounts: BoardAccount[], b: Board = stalled): Board => ({ ...b, accounts })
+  // Boards in turn, two minutes apart, carrying the memory.
+  const run = (boards: Board[], over: Partial<Inputs> = {}) => {
+    let memory = over.memory ?? freshMemory()
+    return boards.map((b, n) => {
+      const d = decide(inputs(b, { ...over, memory, now: NOW + n * 2 * MIN }))
+      memory = d.memory
+      return d
+    })
+  }
+  const changed = (name: string) => `the account in use changed to ${name}, under its limits: carry on from where you stopped`
+
+  test('tracked: hold follows the in-use account', () => {
+    const held = decide(inputs(on([account(A, { inUse: true, fiveHour: full })])))
+    expect(held.wake).toBeNull()
+    expect(held.memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+    expect(held.memory.holdAccount).toBe(A)
+    // Its week at the limit holds to the week's reset; both at the limit, to the later.
+    const weekly = decide(inputs(on([account(A, { inUse: true, sevenDay: week(100, '2026-10-15T10:00:00Z') })])))
+    expect(weekly.memory.holdUntil).toBe(Date.parse('2026-10-15T10:00:00Z'))
+    const both = decide(inputs(on([account(A, { inUse: true, fiveHour: full, sevenDay: week(99, '2026-10-15T10:00:00Z') })])))
+    expect(both.memory.holdUntil).toBe(Date.parse('2026-10-15T10:00:00Z'))
+    // Under its limits: the coordinator's own meter at 99% (a reading from before a switch) holds nothing.
+    const free = decide(inputs(on([account(A, { inUse: true })]), { usage: full }))
+    expect(keys(free.wake)).toEqual(['stalled:guns-0000'])
+    expect(free.memory.holdUntil).toBeNull()
+    // A switch to another account at its limit: the hold follows it, to its reset, then the usual reset reason.
+    const other: Usage = { percentUsed: 100, resetsAt: '2026-10-13T22:30:00Z' }
+    const followed = on([account(A, { fiveHour: full }), account(B, { inUse: true, fiveHour: other })])
+    const next = decide(inputs(followed, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(next.wake).toBeNull()
+    expect(next.memory.holdUntil).toBe(Date.parse(other.resetsAt!))
+    expect(next.memory.holdAccount).toBe(B)
+    const after = decide(inputs(followed, { memory: next.memory, now: Date.parse('2026-10-13T22:31:00Z') }))
+    expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(after.wake?.[0].text).toBe(`usage window reset at ${clock(Date.parse(other.resetsAt!))}: carry on from where you stopped`)
+    expect(after.memory.holdAccount).toBeNull()
+  })
+
+  test('tracked: a stray at-limit reading from the old account does not re-arm the hold (Review Focus 1)', () => {
+    // A session left on the exhausted account writes newer at-limit readings; the board keeps the new one in use.
+    const stray = on([account(A, { fiveHour: full, at: '2026-10-13T20:05:00Z' }), account(B, { inUse: true })])
+    const out = run([on([account(A, { inUse: true, fiveHour: full })]), on([account(A, { fiveHour: full }), account(B, { inUse: true })]),
+      stray, stray, stray], { usage: full })
+    expect(out[0].memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+    expect(keys(out[1].wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(out.slice(1).every(d => d.memory.holdUntil === null && d.memory.holdAccount === null)).toBe(true)
+    expect(out.slice(2).some(d => d.wake !== null)).toBe(false)
+  })
+
+  test('tracked: the hold ends when the user switches to an account under its limits, saying the account changed', () => {
+    const held = decide(inputs(on([account(A, { name: 'Max 5x', inUse: true, sevenDay: week(100) })])))
+    expect(held.memory.holdUntil).toBe(Date.parse('2026-10-16T10:00:00Z'))
+    const switched = on([account(A, { name: 'Max 5x', sevenDay: week(100) }), account(B, { name: 'Max 20x', inUse: true })])
+    const d = decide(inputs(switched, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(keys(d.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(d.wake?.[0].text).toBe(changed('Max 20x'))
+    expect(d.memory.holdUntil).toBeNull()
+    expect(d.memory.holdAccount).toBeNull()
+    // A hold an older mod stored, with no account, ends the same way.
+    const old = { ...freshMemory(), holdUntil: NOW + 30 * MIN } as Partial<Memory>
+    delete old.holdAccount
+    const fromOld = decide(inputs(switched, { memory: old as Memory }))
+    expect(fromOld.wake?.[0].text).toBe(changed('Max 20x'))
+    expect(fromOld.memory.holdAccount).toBeNull()
+  })
+
+  test('tracked: the held account under its limits again before its reset ends the hold', () => {
+    const held = decide(inputs(on([account(A, { name: 'Max 5x', inUse: true, fiveHour: full })])))
+    expect(held.memory.holdAccount).toBe(A)
+    const lifted = on([account(A, { name: 'Max 5x', inUse: true, fiveHour: { percentUsed: 20, resetsAt: '2026-10-14T01:00:00Z' } })])
+    const d = decide(inputs(lifted, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(keys(d.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(d.wake?.[0].text).toBe('Max 5x is under its limits again: carry on from where you stopped')
+    expect(d.memory.holdUntil).toBeNull()
+    expect(d.memory.holdAccount).toBeNull()
+  })
+
+  test('tracked: a hold ends when no tracked account is in use, and the own meter stands in', () => {
+    const held = decide(inputs(on([account(A, { inUse: true, sevenDay: week(100) })])))
+    expect(held.memory.holdUntil).toBe(Date.parse('2026-10-16T10:00:00Z'))
+    // The user moved to an account the board does not track (not now, never, or not yet answered).
+    const away = on([account(A, { sevenDay: week(100) }), seen(B)])
+    const d = decide(inputs(away, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(keys(d.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(d.wake?.[0].text).toBe('the account in use is one the board does not track: carry on from where you stopped')
+    expect(d.memory.holdUntil).toBeNull()
+    expect(d.memory.holdAccount).toBeNull()
+    // The coordinator's own meter at its limit then holds, to its own reset.
+    const own: Usage = { percentUsed: 99, resetsAt: '2026-10-13T20:40:00Z' }
+    const ownHeld = decide(inputs(away, { memory: held.memory, usage: own, now: NOW + 2 * MIN }))
+    expect(ownHeld.wake).toBeNull()
+    expect(ownHeld.memory.holdUntil).toBe(Date.parse(own.resetsAt!))
+    expect(ownHeld.memory.holdAccount).toBeNull()
+    // A board with no accounts at all (Anthropic moved every reset, or an older sessions.py) ends it the same way.
+    const bare = decide(inputs(stalled, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(bare.wake?.[0].text).toBe('the account in use is one the board does not track: carry on from where you stopped')
+    expect(bare.memory.holdUntil).toBeNull()
+  })
+
+  test('tracked: an API error after a wake holds as without accounts, and no account change ends it', () => {
+    // The coordinator may itself be left on an exhausted account while the board's account in use is under its limits.
+    const inUse = on([account(A, { inUse: true })])
+    const err = decide(inputs(inUse, { usageSuspect: true }))
+    expect(err.wake).toBeNull()
+    expect(err.memory.holdUntil).toBe(NOW + 15 * MIN)
+    expect(decide(inputs(inUse, { usageSuspect: true, usage: full })).memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+    const switched = on([account(A), account(B, { inUse: true })])
+    const later = run([inUse, switched, on([account(A), seen(B)])], { memory: err.memory })
+    expect(later.every(d => d.wake === null && d.memory.holdUntil === NOW + 15 * MIN)).toBe(true)
+    const after = decide(inputs(switched, { memory: err.memory, now: NOW + 16 * MIN }))
+    expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
+    expect(after.memory.holdUntil).toBeNull()
+    // An account at its limit replaces the back-off with its own hold.
+    const limited = decide(inputs(on([account(A, { inUse: true, fiveHour: full })]), { memory: err.memory, now: NOW + 2 * MIN }))
+    expect(limited.memory.holdAccount).toBe(A)
+    expect(limited.memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+  })
+
+  test('untracked: hold reads the own meter as before', () => {
+    // An account the board does not track never holds, even marked in use.
+    for (const accounts of [[], [seen(B)], [seen(B, { inUse: true, fiveHour: full })]]) {
+      const held = decide(inputs(on(accounts), { usage: full }))
+      expect(held.wake).toBeNull()
+      expect(held.memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+      expect(held.memory.holdAccount).toBeNull()
+      const after = decide(inputs(on(accounts), { usage: full, memory: held.memory, now: NOW + 61 * MIN }))
+      expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
+      expect(after.wake?.[0].text).toContain('usage window reset')
+      expect(decide(inputs(on(accounts), { usageSuspect: true })).memory.holdUntil).toBe(NOW + 15 * MIN)
+    }
+  })
+
+  test('tracked but none in use: hold reads the own meter', () => {
+    // The user is on an account the board does not track: the tracked one at its limit holds nothing.
+    const accounts = [account(A, { fiveHour: full }), seen(B)]
+    const free = decide(inputs(on(accounts)))
+    expect(keys(free.wake)).toEqual(['stalled:guns-0000'])
+    expect(free.memory.holdUntil).toBeNull()
+    const own: Usage = { percentUsed: 99, resetsAt: '2026-10-13T20:40:00Z' }
+    const held = decide(inputs(on(accounts), { usage: own }))
+    expect(held.memory.holdUntil).toBe(Date.parse(own.resetsAt!))
+    expect(held.memory.holdAccount).toBeNull()
+    // Then a tracked account under its limits comes into use: the hold ends, saying so.
+    const back = decide(inputs(on([account(A, { fiveHour: full }), account(B, { name: 'Max 20x', inUse: true })]), {
+      usage: own, memory: held.memory, now: NOW + 2 * MIN,
+    }))
+    expect(back.wake?.[0].text).toBe(changed('Max 20x'))
+  })
+
+  test('switch advice toasts once per target change', () => {
+    const text = 'switch to Max 5x: Max 20x is used up until Thu 10:00'
+    const advised = account(A, { name: 'Max 5x', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
+    const home = account(B, { name: 'Max 20x', inUse: true })
+    const away = on([{ ...advised, inUse: true, advice: null }, { ...home, inUse: false }], board([]))
+    const there = on([advised, home], board([]))
+    const out = run([there, there, away, away, there])
+    const told = `switch advised: ${text}; tell the user once: the switch is their /login`
+    expect(out[0].toasts).toEqual([{ title: 'Switch advised', text }])
+    expect(out[0].wake).toEqual([{ key: `switch:${A}`, text: told }])
+    expect(out[1].toasts).toEqual([])
+    expect(out[1].wake).toBeNull()
+    expect(out.slice(2, 4).every(d => d.toasts.length === 0)).toBe(true) // the user on the target: no advice raised
+    expect(out[4].toasts).toEqual([{ title: 'Switch advised', text }]) // back, the same advice: told again
+    expect(out[4].wake).toEqual([{ key: `switch:${A}`, text: told }])
+  })
+
+  test('switch advice is told once while the user moves between other accounts', () => {
+    // Final review j497: the signature held the in-use account, so a move from one non-target account to another
+    // told the same target again.
+    const text = 'switch to Max 5x: it resets first (Thu 10:00) with 60% left'
+    const advised = account(A, { name: 'Max 5x', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
+    const one = account(B, { name: 'Max 20x', inUse: true })
+    const two = account('tue-1800', { name: 'Pro' })
+    const out = run([on([advised, one, two], board([])), on([advised, { ...one, inUse: false }, { ...two, inUse: true }], board([]))])
+    expect(out[0].toasts).toEqual([{ title: 'Switch advised', text }])
+    expect(out[1].toasts).toEqual([])
+    expect(out[1].wake).toBeNull()
+  })
+
+  test('a next advice toasts nothing', () => {
+    const next = account(A, { advice: { kind: 'next', text: 'next, once Max 20x is used up' } })
+    const d = decide(inputs(on([next, account(B, { inUse: true })], board([]))))
+    expect(d.toasts).toEqual([])
+    expect(d.wake).toBeNull()
+  })
+
+  test('prompted account raises one reason per switch', () => {
+    const reset = '2026-10-17T09:00:00Z'
+    const asked = (since: string) => seen('sat-0900', { sevenDay: week(10, reset), prompt: true, promptSince: since })
+    const tracked = account(A, { name: 'Max 5x', inUse: false })
+    const first = on([tracked, asked('2026-10-13T19:58:00Z')], board([]))
+    const out = run([first, first, first, on([tracked], board([])), on([tracked, asked('2026-10-13T20:07:00Z')], board([]))])
+    expect(out[0].wake).toEqual([{
+      key: 'account:sat-0900',
+      text: `the user is on an account the board does not track (key sat-0900, week resets ${dayClock(Date.parse(reset))} local): ` +
+        'ask whether to track it and its plan (Pro, Max 5x, Max 20x, Teams Standard or Teams Premium), then sessions.py ' +
+        'account track sat-0900 --plan pro|max5x|max20x|teams-standard|teams-premium; or, if it is a tracked account ' +
+        'whose weekly reset moved, sessions.py account moved sat-0900 ' +
+        '--into <that account>; or sessions.py account not-now|never sat-0900',
+    }])
+    expect(out.slice(1, 4).every(d => d.wake === null)).toBe(true)
+    expect(keys(out[4].wake)).toEqual(['account:sat-0900'])
+    expect(out.every(d => d.toasts.length === 0)).toBe(true)
+    // With no account tracked yet, nothing can have moved: no moved choice.
+    const untracked = decide(inputs(on([asked('2026-10-13T19:58:00Z')], board([]))))
+    expect(untracked.wake?.[0].text).not.toContain('moved')
+    expect(untracked.wake?.[0].text).toContain('sessions.py account track sat-0900 --plan pro|max5x|max20x')
+  })
+})
+
+describe('day end', () => {
+  const quiet = (day: Partial<NonNullable<Board['day']>> = {}) => board([session('guns', { idleMinutes: 40 })], { working: 0, started: 7, ...day })
+
+  test('nothing busy or cleared for fifteen minutes: one toast, and in autonomous mode a wake', () => {
+    const out = ticks(quiet(), 12)
+    const toasted = out.map(d => d.toasts.length)
+    expect(toasted.slice(0, 7).every(n => n === 0)).toBe(true)
+    expect(out[8].toasts).toEqual([{ title: 'Day done', text: '7 started, 0 questions waiting' }])
+    expect(keys(out[8].wake)).toEqual(['dayend'])
+    expect(out.slice(9).some(d => d.toasts.length > 0 || d.wake !== null)).toBe(false)
+  })
+
+  test('normal mode toasts without a wake', () => {
+    const out = ticks(quiet({ mode: 'normal' }), 10)
+    expect(out[8].toasts.length).toBe(1)
+    expect(out.some(d => d.wake !== null)).toBe(false)
+  })
+
+  test('a busy or cleared session, a busy coordinator, or a day that started nothing: no day end', () => {
+    for (const b of [
+      board([session('guns', { isBusy: true, state: 'busy', idleMinutes: null })], { working: 1, started: 7 }),
+      board([session('guns', { idleMinutes: 3, cleared: cleared(1) })], { working: 1, started: 7 }),
+      quiet({ started: 0 }),
+    ]) {
+      expect(ticks(b, 12).some(d => d.toasts.some(t => t.title === 'Day done'))).toBe(false)
+    }
+    const busyCoordinator = ticks(quiet(), 12, 2, { coordinator: { busy: true, lastActiveMs: NOW } })
+    expect(busyCoordinator.some(d => d.toasts.some(t => t.title === 'Day done'))).toBe(false)
+  })
+
+  test('counts the questions waiting', () => {
+    const b = board([session('guns', { idleMinutes: 40, status: status({ stuck: 'q?' }) })], { working: 0, started: 2 })
+    const out = ticks(b, 10)
+    expect(out[8].toasts.map(t => t.text)).toEqual(['2 started, 1 question waiting'])
+  })
+})
+
+describe('toasts', () => {
+  test('held while a heavy program runs, then one summary', () => {
+    const b = board([session('ships', { status: status({ stuck: 'which map?' }) }), session('sound', { status: status({ stuck: 'which gun?' }) })])
+    const held = decide(inputs(b, { quiet: true }))
+    expect(held.toasts).toEqual([])
+    const done = decide(inputs(b, { memory: held.memory, now: NOW + 2 * MIN }))
+    expect(done.toasts).toEqual([{ title: 'While you were busy', text: 'ships needs you: which map?; sound needs you: which gun?' }])
+  })
+
+  test('at most three a tick, the rest summed', () => {
+    const names = ['a', 'b', 'c', 'd', 'e']
+    const d = decide(inputs(board(names.map(n => session(n, { status: status({ stuck: `${n}?` }) })))))
+    expect(d.toasts.length).toBe(3)
+    expect(d.toasts[2]).toEqual({ title: '3 more need you', text: 'c, d, e' })
+  })
+})
+
+describe('a session missing from one board', () => {
+  // A session record caught mid-write reads as no session for one board (Fable review 2026-10-13).
+  const guns = session('guns', { status: status({ stuck: 'which gun?' }), cleared: cleared(2), idleMinutes: 12 })
+
+  test('keeps its memory: no second toast or wake when it comes back', () => {
+    const first = decide(inputs(board([guns])))
+    expect(first.toasts.length).toBe(1)
+    expect(first.wake?.map(r => r.key)).toEqual(['stuck:guns-0000'])
+    const gone = decide(inputs(board([]), { memory: first.memory, now: NOW + MIN }))
+    const back = decide(inputs(board([guns]), { memory: gone.memory, now: NOW + 2 * MIN }))
+    expect(back.toasts).toEqual([])
+    expect(back.wake).toBeNull()
+  })
+
+  test('missing from two boards in a row, it is forgotten: the same question toasts again', () => {
+    const first = decide(inputs(board([guns])))
+    const gone = decide(inputs(board([]), { memory: first.memory, now: NOW + MIN }))
+    const still = decide(inputs(board([]), { memory: gone.memory, now: NOW + 2 * MIN }))
+    const back = decide(inputs(board([guns]), { memory: still.memory, now: NOW + 3 * MIN }))
+    expect(back.toasts.length).toBe(1)
+  })
+})
+
+describe("a paused day (the user's or the coordinator's pause)", () => {
+  const UNTIL = '2026-10-13T23:00:00Z'
+  const REASON = 'Robin is rendering'
+  const paused = (sessions: BoardSession[], reason = REASON) => board(sessions, { pausedUntil: UNTIL, pauseReason: reason, working: 0 })
+  const idle = session('guns', { idleMinutes: 12, cleared: cleared(2) })
+  const ready = session('ships', { status: status({ next: ['task 2'] }) })
+
+  test('wakes nobody for a stalled session, a spent grant, a free place or a quiet day', () => {
+    const spent = session('terrain', { idleMinutes: 12, cleared: cleared(0) })
+    const d = ticks(paused([idle, ready, spent]), 10, 2)
+    expect(d.every(t => t.wake === null)).toBe(true)
+  })
+
+  test('still wakes for a stuck session holding clearance', () => {
+    const stuck = session('guns', { idleMinutes: 12, cleared: cleared(2), status: status({ stuck: 'which map?' }) })
+    expect(keys(decide(inputs(paused([stuck]))).wake)).toEqual(['stuck:guns-0000'])
+  })
+
+  test('a pause raises no notification', () => {
+    expect(decide(inputs(paused([]))).toasts).toEqual([])
+  })
+
+  test('at the lapse the usual reasons wake again: the stalled session first', () => {
+    const before = decide(inputs(paused([idle, ready])))
+    const after = decide(inputs(paused([idle, ready]), { memory: before.memory, now: Date.parse(UNTIL) }))
+    expect(keys(after.wake)).toEqual(['stalled:guns-0000', 'free'])
+  })
+
+  test('a pause already lapsed by the board is no pause', () => {
+    const lapsed = board([idle], { pausedUntil: '2026-10-13T19:00:00Z', pauseReason: REASON })
+    expect(keys(decide(inputs(lapsed)).wake)).toEqual(['stalled:guns-0000'])
+  })
+})
+
+// j275 (the user, 2026-10-18): today's share spent is a warning; only the user or the coordinator pauses.
+describe("today's usage share spent: a warning, the day runs on", () => {
+  const spent = (sessions: BoardSession[], usedToday = 21, share: number | null = 20): Board => ({
+    ...board(sessions, { working: 0 }),
+    budget: { weekDays: 5, date: '2026-10-13', used: usedToday, last: 40, resetsAt: null, at: null, budget: share, usedToday },
+  })
+
+  test('tells the user once and the coordinator once, with the numbers', () => {
+    const [first, second] = ticks(spent([]), 2)
+    expect(first.toasts).toEqual([{ title: 'Usage share spent', text: "1.1 days' worth used today: the day runs on." }])
+    expect(first.wake?.map(r => r.text)).toEqual([
+      "today's usage share is spent (1.1 days' worth): a warning, the day runs on; pause only on the user's word or your own call",
+    ])
+    expect(second.toasts).toEqual([])
+    expect(second.wake).toBeNull()
+  })
+
+  test('under the share, or with the budget off, says nothing', () => {
+    expect(decide(inputs(spent([], 19))).toasts).toEqual([])
+    expect(decide(inputs(spent([], 50, null))).wake).toBeNull()
+  })
+
+  test('a free place still wakes the coordinator: the share stops no work', () => {
+    const ready = session('ships', { status: status({ next: ['task 2'] }) })
+    expect(keys(decide(inputs(spent([ready]))).wake)).toEqual(['budget', 'free'])
+  })
+})
+
+describe('a command a session asks the user to run (sessions.py ask)', () => {
+  const ask = (id: number, why = 'the gates need the GPU', at = '2026-10-13T19:50:00Z') => ({ id, run: 'Scripts\gates.ps1 -All', why, at })
+  const guns = (asks: ReturnType<typeof ask>[]) => session('guns', { asks })
+
+  test('each ask is told once, as a notification, and wakes nobody', () => {
+    const [first, second] = ticks(board([guns([ask(1)])]), 2)
+    expect(first.toasts).toEqual([{ title: 'guns asks you to run a command', text: 'the gates need the GPU' }])
+    expect(first.wake).toBeNull()
+    expect(second.toasts).toEqual([])
+  })
+
+  test('a second ask is told too, and the first not again', () => {
+    const first = decide(inputs(board([guns([ask(1)])])))
+    const next = decide(inputs(board([guns([ask(1), ask(2, 'a push')])]), { memory: first.memory, now: NOW + 2 * MIN }))
+    expect(next.toasts).toEqual([{ title: 'guns asks you to run a command', text: 'a push' }])
+  })
+
+  test('the coordinator can ask too', () => {
+    const b = board([])
+    b.coordinator = { ...b.coordinator!, asks: [ask(1, 'a push')] }
+    expect(decide(inputs(b)).toasts).toEqual([{ title: 'coordinator asks you to run a command', text: 'a push' }])
+  })
+
+  test('an ask kept while its session is missing from one board is not told again', () => {
+    const first = decide(inputs(board([guns([ask(1)])])))
+    const gone = decide(inputs(board([]), { memory: first.memory, now: NOW + MIN }))
+    const back = decide(inputs(board([guns([ask(1)])]), { memory: gone.memory, now: NOW + 2 * MIN }))
+    expect(back.toasts).toEqual([])
+  })
+
+  test('an ask done is forgotten while its session stays', () => {
+    const first = decide(inputs(board([guns([ask(1)])])))
+    const done = decide(inputs(board([guns([])]), { memory: first.memory, now: NOW + MIN }))
+    expect(Object.keys(done.memory.toasted)).toEqual([])
+  })
+
+  test('a cleared session idle on an ask is stuck, not stalled, nor spent: it waits on the user, as on a question', () => {
+    const idle = session('guns', { idleMinutes: 40, cleared: cleared(2), asks: [ask(1)] })
+    const spent = session('ships', { idleMinutes: 40, cleared: cleared(0), asks: [ask(1)] })
+    const d = decide(inputs(board([idle, spent])))
+    expect(keys(d.wake)).toEqual(['stuck:guns-0000'])
+    expect(d.wake?.[0].text).toBe('guns stuck with 2 cleared: waits on you to run a command (the gates need the GPU)')
+  })
+
+  // j441: a question or decision is an ask with no command; it waits on the user's answer, not on a command run.
+  test('a question ask is told as one, and its stuck wake says it waits on an answer', () => {
+    const question = { id: 1, run: '', why: 'keep the Mocap clip?', at: '2026-10-13T19:50:00Z' }
+    expect(decide(inputs(board([guns([question])]))).toasts).toEqual([{ title: 'guns asks you', text: 'keep the Mocap clip?' }])
+    const idle = session('guns', { idleMinutes: 40, cleared: cleared(2), asks: [question] })
+    expect(decide(inputs(board([idle]))).wake?.[0].text).toBe('guns stuck with 2 cleared: waits on your answer (keep the Mocap clip?)')
+  })
+
+  test('a question its stuck line already asks is told once, as the stuck line', () => {
+    const question = { id: 1, run: '', why: 'keep the Mocap clip?', at: '2026-10-13T19:50:00Z' }
+    const b = board([session('guns', { status: status({ stuck: 'keep the Mocap clip?', stuckOn: 'user' }), asks: [question] })])
+    expect(decide(inputs(b)).toasts.map(t => t.title)).toEqual(['guns needs you'])
+  })
+
+  // Review C1: without this wake its clearance held a place all day, and the coordinator never released it.
+  test('the stuck wake for an ask comes once per ask, and again for a newer one', () => {
+    const first = session('guns', { idleMinutes: 40, cleared: cleared(2), asks: [ask(1)] })
+    const [one, two] = ticks(board([first]), 2, 20)
+    expect(keys(one.wake)).toEqual(['stuck:guns-0000'])
+    expect(two.wake).toBeNull()
+    const newer = session('guns', { idleMinutes: 40, cleared: cleared(2), asks: [ask(1), ask(2, 'a push', '2026-10-13T19:58:00Z')] })
+    const three = decide(inputs(board([newer]), { memory: two.memory, now: NOW + 60 * MIN }))
+    expect(keys(three.wake)).toEqual(['stuck:guns-0000'])
+  })
+
+  test('a session with next tasks but an ask out is not ready for a free place', () => {
+    const waiting = session('guns', { status: status({ next: ['task 2'] }), asks: [ask(1)] })
+    expect(keys(decide(inputs(board([waiting], { working: 0 }))).wake)).toEqual([])
+  })
+
+  test('a board from before asks raises nothing', () => {
+    expect(decide(inputs(board([session('guns')]))).toasts).toEqual([])
+  })
+})
+
+// j631 D6: while remote, each new ask wakes the coordinator to relay it; remote ending wakes it once to stop.
+describe('remote: new asks wake the coordinator', () => {
+  const ask = (id: number, over: object = {}) =>
+    ({ id, run: '', why: 'which map?', at: '2026-10-13T19:50:00Z', ...over })
+  const remote = (sessions: BoardSession[], on = true): Board => ({ ...board(sessions), remote: on })
+  const guns = (asks: ReturnType<typeof ask>[]) => session('guns', { asks })
+  const RELAY = '(remote: sessions.py remote; remote.md)'
+
+  test('each ask wakes it once, naming the ask; a newer ask, or the same ask asked again, once more', () => {
+    const [one, two] = ticks(remote([guns([ask(1)])]), 2)
+    expect(one.wake).toEqual([{ key: 'ask:guns-0000#1', text: `guns asks the user, a1: which map? ${RELAY}` }])
+    expect(one.toasts).toEqual([{ title: 'guns asks you', text: 'which map?' }])
+    expect(two.wake).toBeNull()
+    const newer = remote([guns([ask(1), ask(2, { why: 'which mode?', at: '2026-10-13T19:58:00Z' })])])
+    const three = decide(inputs(newer, { memory: two.memory, now: NOW + 4 * MIN }))
+    expect(keys(three.wake)).toEqual(['ask:guns-0000#2'])
+    const askedAgain = remote([guns([ask(1, { at: '2026-10-13T20:05:00Z' })])])
+    const again = decide(inputs(askedAgain, { memory: three.memory, now: NOW + 6 * MIN }))
+    expect(keys(again.wake)).toEqual(['ask:guns-0000#1'])
+  })
+
+  test('a command to run says so', () => {
+    const d = decide(inputs(remote([guns([ask(1, { run: 'git push', why: 'pushing needs you' })])])))
+    expect(d.wake).toEqual([
+      { key: 'ask:guns-0000#1', text: `guns asks the user to run a command, a1: pushing needs you ${RELAY}` },
+    ])
+  })
+
+  test("an ask for the PC, one already answered, or the coordinator's own wakes nothing", () => {
+    expect(decide(inputs(remote([guns([ask(1, { atPc: true }), ask(2, { answered: true })])]))).wake).toBeNull()
+    const b = remote([])
+    b.coordinator = { ...b.coordinator!, asks: [ask(1)] }
+    expect(decide(inputs(b)).wake).toBeNull()
+  })
+
+  test('not remote, or a board from before remote: an ask wakes nothing', () => {
+    expect(decide(inputs(remote([guns([ask(1)])], false))).wake).toBeNull()
+    expect(decide(inputs(board([guns([ask(1)])]))).wake).toBeNull()
+  })
+
+  test('remote ending wakes it once to stop relaying; not again, and never while remote never was', () => {
+    const on = decide(inputs(remote([])))
+    expect(on.wake).toBeNull()
+    expect(on.memory.remoteWas).toBe(true)
+    const [off, later] = ticks(remote([], false), 2, 2, { memory: on.memory })
+    expect(off.wake).toEqual([{ key: 'remote-ended',
+      text: 'remote ended: the user is at the PC again (a typed prompt in a session, or remote off); stop relaying' }])
+    expect(off.toasts).toEqual([])
+    expect(later.wake).toBeNull()
+    expect(freshMemory().remoteWas).toBe(false)
+    expect(decide(inputs(remote([], false))).wake).toBeNull()
+  })
+
+  test('remote ending while the coordinator is busy is told once it is free, not lost', () => {
+    const on = decide(inputs(remote([])))
+    const busy = decide(inputs(remote([], false), { memory: on.memory, now: NOW + 2 * MIN,
+      coordinator: { busy: true, lastActiveMs: NOW + 2 * MIN } }))
+    expect(busy.wake).toBeNull()
+    const [free, later] = ticks(remote([], false), 2, 4, { memory: busy.memory, now: NOW + 6 * MIN })
+    expect(keys(free.wake)).toEqual(['remote-ended'])
+    expect(later.wake).toBeNull()
+  })
+
+  test('with no day open, a remote ask and remote ending still wake it; nothing else does', () => {
+    const noDay = (on: boolean) => ({ ...board([guns([ask(1)])], null), remote: on })
+    const asked = decide(inputs(noDay(true)))
+    expect(keys(asked.wake)).toEqual(['ask:guns-0000#1'])
+    const ended = decide(inputs(noDay(false), { memory: asked.memory, now: NOW + 4 * MIN }))
+    expect(keys(ended.wake)).toEqual(['remote-ended'])
+  })
+})
+
+describe("a session's space in its notices (spaces design §3)", () => {
+  const ask = { id: 1, run: 'git push', why: 'pushing needs you', at: '2026-10-13T19:50:00Z' }
+
+  test('a question and a command name the space', () => {
+    const b = board([session('ships', { space: 'Game', status: status({ stuck: 'which map?' }), asks: [ask] })])
+    expect(decide(inputs(b)).toasts).toEqual([
+      { title: 'ships (Game) needs you', text: 'which map?' },
+      { title: 'ships (Game) asks you to run a command', text: 'pushing needs you' },
+    ])
+  })
+
+  test("the coordinator's notices carry no space, nor do a session's without one", () => {
+    const b = board([session('ships', { space: null, status: status({ stuck: 'which map?' }) })])
+    b.coordinator = { ...b.coordinator!, asks: [ask] }
+    expect(decide(inputs(b)).toasts.map(t => t.title)).toEqual(['ships needs you', 'coordinator asks you to run a command'])
+  })
+
+  test('the crowd notice names sessions without their spaces', () => {
+    const names = ['a', 'b', 'c', 'd', 'e']
+    const d = decide(inputs(board(names.map(n => session(n, { space: 'Game', status: status({ stuck: `${n}?` }) })))))
+    expect(d.toasts[0].title).toBe('a (Game) needs you')
+    expect(d.toasts[2]).toEqual({ title: '3 more need you', text: 'c, d, e' })
+  })
+})
+
+describe('stuck kinds (board truth §3)', () => {
+  test("only a line the user must answer toasts; a line from before kinds is the user's", () => {
+    const b = board([
+      session('ships', { status: status({ stuck: 'which hull?', stuckKind: 'user' }) }),
+      session('sound', { status: status({ stuck: 'the gun mounts', stuckKind: 'session', stuckOn: 'guns' }) }),
+      session('flight', { status: status({ stuck: 'the gates are red', stuckKind: 'blocked' }) }),
+      session('terrain', { status: status({ stuck: 'which map?' }) }),
+    ])
+    expect(decide(inputs(b)).toasts.map(t => t.title)).toEqual(['ships needs you', 'terrain needs you'])
+  })
+
+  test('a stuck session of any kind holding clearance wakes the coordinator once, naming the kind, never as stalled', () => {
+    const b = board([
+      session('sound', { idleMinutes: 12, cleared: cleared(2), status: status({ stuck: 'the gun mounts', stuckKind: 'session', stuckOn: 'guns' }) }),
+      session('flight', { idleMinutes: 12, cleared: cleared(1), status: status({ stuck: 'the gates are red', stuckKind: 'blocked' }) }),
+    ])
+    const d = decide(inputs(b))
+    expect(keys(d.wake)).toEqual(['stuck:sound-0000', 'stuck:flight-0000'])
+    expect(d.wake?.map(r => r.text)).toEqual([
+      'sound stuck with 2 cleared: waiting on guns: the gun mounts',
+      'flight stuck with 1 cleared: blocked: the gates are red',
+    ])
+  })
+
+  test("the coordinator's own stuck line toasts only when it is the user's", () => {
+    const b = board([])
+    b.coordinator!.stuck = 'waiting on ships'
+    b.coordinator!.stuckKind = 'session'
+    expect(decide(inputs(b)).toasts).toEqual([])
+    b.coordinator!.stuckKind = 'user'
+    expect(decide(inputs(b)).toasts.map(t => t.title)).toEqual(['coordinator needs you'])
+  })
+
+  test("a kind this mod does not know (a newer sessions.py) is the user's: a toast too many beats a lost question", () => {
+    const b = board([session('ships', { status: status({ stuck: 'which hull?', stuckKind: 'later' as never }) })])
+    b.coordinator!.stuck = 'which day?'
+    b.coordinator!.stuckKind = 'later' as never
+    expect(decide(inputs(b)).toasts.map(t => t.title)).toEqual(['ships needs you', 'coordinator needs you'])
+  })
+
+  test('a session stuck on another session or the tree is not ready, nor spent', () => {
+    const b = board([
+      session('sound', { status: status({ next: ['t'], stuck: 'the gun mounts', stuckKind: 'session', stuckOn: 'guns' }) }),
+      session('flight', { idleMinutes: 12, cleared: cleared(0), status: status({ stuck: 'red gates', stuckKind: 'blocked' }) }),
+    ], { working: 1 })
+    expect(decide(inputs(b)).wake).toBeNull()
+  })
+})
+
+
+describe("the mod's own Carry on to a stalled session (j100)", () => {
+  const CARRY_ON =
+    'Carry on from coordinator (co): if your task stopped part way (a usage limit or an error), carry on from your status ' +
+    'line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the user, send Stuck.'
+  const guns = (over: Partial<BoardSession> = {}) => session('guns', { idleMinutes: 12, cleared: cleared(2), ...over })
+  const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
+
+  test('the mod sends it, and the coordinator is not woken', () => {
+    const d = decide(inputs(board([guns()]), on()))
+    expect(d.nudges).toEqual([{ id: 'guns-0000', name: 'guns', text: CARRY_ON }])
+    expect(d.wake).toBeNull()
+  })
+
+  test('the coordinator hears of it at its next wake, once', () => {
+    const first = decide(inputs(board([guns()]), on()))
+    const resumed = board([guns({ isBusy: true, idleMinutes: null }), session('ships', { idleMinutes: 12, cleared: cleared(0) })])
+    const next = decide(inputs(resumed, on({ memory: first.memory, now: NOW + 4 * MIN })))
+    expect(keys(next.wake)).toEqual(['spent:ships-0000', 'nudged:guns-0000'])
+    expect(next.wake?.[1].text).toBe(`the mod sent guns Carry on at ${clock(NOW)} (idle 12 min with 2 cleared)`)
+    const later = decide(inputs(board([session('ships', { idleMinutes: 12, cleared: cleared(0, '2026-10-13T19:50:00Z') })]),
+      on({ memory: next.memory, now: NOW + 8 * MIN })))
+    expect(keys(later.wake)).toEqual(['spent:ships-0000'])
+  })
+
+  test('once per grant: still stalled five minutes on, the coordinator is woken as before, and told of the Carry on', () => {
+    const out = ticks(board([guns()]), 4, 2, on())
+    expect(out.map(d => d.nudges.length)).toEqual([1, 0, 0, 0])
+    expect(out.map(d => keys(d.wake))).toEqual([[], [], [], ['stalled:guns-0000', 'nudged:guns-0000']])
+    expect(out[3].wake?.[0].text).toBe(`guns idle 12 min with 2 cleared, after the mod's Carry on at ${clock(NOW)}`)
+  })
+
+  test('a new grant gets a new Carry on', () => {
+    const first = decide(inputs(board([guns()]), on()))
+    const regranted = decide(inputs(board([guns({ cleared: cleared(2, '2026-10-13T19:58:00Z') })]), on({ memory: first.memory, now: NOW + 2 * MIN })))
+    expect(regranted.nudges.map(n => n.id)).toEqual(['guns-0000'])
+  })
+
+  test('two or more stalled: each gets its own; still stalled later, one reason as before', () => {
+    const b = board([guns(), session('ships', { idleMinutes: 15, cleared: cleared(1) })])
+    const out = ticks(b, 4, 2, on())
+    expect(out[0].nudges.map(n => n.name)).toEqual(['guns', 'ships'])
+    expect(out[0].wake).toBeNull()
+    expect(keys(out[3].wake)).toEqual(['stalled:many', 'nudged:guns-0000', 'nudged:ships-0000'])
+  })
+
+  test('one the engine did not deliver wakes the coordinator at once, saying so', () => {
+    const first = decide(inputs(board([guns()]), on()))
+    const next = decide(inputs(board([guns()]), on({ memory: first.memory, now: NOW + 2 * MIN, nudgeRefused: ['guns-0000'] })))
+    expect(keys(next.wake)).toEqual(['stalled:guns-0000'])
+    expect(next.wake?.[0].text).toBe("guns idle 12 min with 2 cleared; the mod's Carry on did not reach it")
+    expect(next.nudges).toEqual([])
+  })
+
+  test('none while the usage window holds wakes, outside an open day, or with the option off', () => {
+    const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
+    expect(decide(inputs(board([guns()]), on({ usage: full }))).nudges).toEqual([])
+    expect(decide(inputs(board([guns()], { open: false, closed: '2026-10-13T19:00:00Z' }), on())).nudges).toEqual([])
+    const off = decide(inputs(board([guns()])))
+    expect(off.nudges).toEqual([])
+    expect(keys(off.wake)).toEqual(['stalled:guns-0000'])
+  })
+
+  test('a session whose grant has gone is forgotten', () => {
+    const first = decide(inputs(board([guns()]), on()))
+    const released = decide(inputs(board([guns({ cleared: null })]), on({ memory: first.memory, now: NOW + 2 * MIN })))
+    expect(released.memory.nudged).toEqual({})
+  })
+
+  test("news of a Carry on is dropped once its session's grant changed or went (j166: hours old, told as now)", () => {
+    const first = decide(inputs(board([guns(), session('ships', { idleMinutes: 15, cleared: cleared(1) })]), on()))
+    const later = board([
+      guns({ idleMinutes: 300, cleared: cleared(5, '2026-10-14T01:00:00Z'),
+        status: status({ stuck: 'build paused: a render runs', stuckKind: 'blocked' }) }),
+      session('ships', { idleMinutes: 400, cleared: null }),
+    ])
+    const next = decide(inputs(later, on({ memory: first.memory, now: NOW + 6 * 60 * MIN })))
+    expect(keys(next.wake)).toEqual(['stuck:guns-0000'])
+  })
+})
+
+// j279: a session stopped by its usage limit gets Carry on when that limit resets, each at its own account's reset.
+describe('Carry on at a usage limit reset (j279)', () => {
+  const RESET = '2026-10-13T19:40:00Z' // 20 minutes before NOW
+  const LATER = '2026-10-13T21:40:00Z'
+  const limited = (name: string, until: string, over: Partial<BoardSession> = {}) =>
+    session(name, { idleMinutes: 90, cleared: cleared(2), limitedUntil: until, ...over })
+  const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
+
+  test('before its reset nothing: no Carry on, no wake', () => {
+    const d = decide(inputs(board([limited('guns', LATER)]), on()))
+    expect(d.nudges).toEqual([])
+    expect(d.wake).toBeNull()
+  })
+
+  test('at its reset the mod sends it Carry on once, even after a Carry on for the same grant', () => {
+    const memory = { ...freshMemory(), nudged: { 'guns-0000': { sig: '2026-10-13T19:00:00Z', at: NOW - 80 * MIN } } }
+    const [first, second] = ticks(board([limited('guns', RESET)]), 2, 2, on({ memory }))
+    expect(first.nudges.map(n => n.id)).toEqual(['guns-0000'])
+    expect(first.wake).toBeNull()
+    expect(first.memory.news.at(-1)?.text).toBe(
+      `the mod sent guns Carry on at ${clock(NOW)} (its usage limit reset at ${clock(Date.parse(RESET))})`)
+    expect(second.nudges).toEqual([])
+    expect(second.wake).toBeNull()
+  })
+
+  test('two accounts: each session at its own reset', () => {
+    const d = decide(inputs(board([limited('guns', RESET), limited('ships', LATER)]), on()))
+    expect(d.nudges.map(n => n.id)).toEqual(['guns-0000'])
+  })
+
+  test("the coordinator's own limit does not hold it: the mod's Carry on needs no model call", () => {
+    const full: Usage = { percentUsed: 100, resetsAt: '2026-10-13T22:00:00Z' }
+    expect(decide(inputs(board([limited('guns', RESET)]), on({ usage: full }))).nudges.map(n => n.id)).toEqual(['guns-0000'])
+  })
+
+  test('one that started again after its reset, or waits on someone, gets nothing', () => {
+    expect(decide(inputs(board([limited('guns', RESET, { idleMinutes: 5 })]), on())).nudges).toEqual([])
+    const stuck = limited('guns', RESET, { status: status({ stuck: 'which map?' }) })
+    expect(decide(inputs(board([stuck]), on())).nudges).toEqual([])
+  })
+
+  test('with the option off, the coordinator is woken as for any stall, told of the reset', () => {
+    const [first, second] = ticks(board([limited('guns', RESET)]), 2)
+    expect(keys(first.wake)).toEqual(['stalled:guns-0000'])
+    expect(first.wake?.[0].text).toBe(`guns idle 90 min with 2 cleared; its usage limit reset at ${clock(Date.parse(RESET))}`)
+    expect(second.wake).toBeNull()
+  })
+})
+
+// -- warm and cold (spec 2026-10-17 D4): a session waiting on a cold one wakes the coordinator, not the cold session ---
+
+const filed = (id: number, from: string, queued = '2026-10-13T19:00:00Z') => ({ id, job: `Job ${id}`, queued, sender: { id: `${from}-0000`, name: from } })
+const WAIT_SINCE = '2026-10-13T19:45:00Z' // 15 minutes before NOW
+
+describe('a session waiting on a cold one (D4)', () => {
+  const ships = (over: Partial<BoardSession> = {}) =>
+    session('ships', { cold: true, idleMinutes: 120, queued: [filed(7, 'guns'), filed(9, 'terrain')], ...over })
+  const guns = (since = WAIT_SINCE, over: Partial<NonNullable<BoardSession['waitsOn']>> = {}) =>
+    session('guns', { waitsOn: { name: 'ships', job: 'the sights', since, id: 'ships-0000', cold: true, ...over } })
+  const WAITS = 'guns waits on ships (cold, idle 120 min), ships holds j7: wake ships with a grant, give guns other work, or let guns wait'
+
+  test('after ten minutes of waiting the coordinator is woken, naming the wait; the mod sends the cold session nothing', () => {
+    for (const nudge of [false, true]) {
+      const d = decide(inputs(board([guns(), ships()]), { nudge }))
+      expect(keys(d.wake)).toEqual(['waits:guns-0000'])
+      expect(d.wake?.[0].text).toBe(WAITS)
+      expect(d.nudges).toEqual([])
+    }
+  })
+
+  test('not before ten minutes of the wait', () => {
+    const out = ticks(board([guns('2026-10-13T19:55:00Z'), ships()]), 5)
+    expect(out.map(d => keys(d.wake))).toEqual([[], [], [], ['waits:guns-0000'], []])
+  })
+
+  test('once per wait: the same wait is not told again, a new wait is', () => {
+    const out = ticks(board([guns(), ships()]), 7) // under the quiet day's fifteen minutes
+    expect(out.map(d => keys(d.wake).length)).toEqual([1, 0, 0, 0, 0, 0, 0])
+    const again = decide(inputs(board([guns('2026-10-13T19:50:00Z'), ships()]), { memory: out[6].memory, now: NOW + 10 * MIN }))
+    expect(keys(again.wake)).toEqual(['waits:guns-0000'])
+    expect(again.nudges).toEqual([])
+  })
+
+  test('only a cold session is waited on: a warm one, or a board from before warm and cold, is not told of', () => {
+    for (const cold of [false, undefined]) {
+      const waiting = session('guns', { waitsOn: { name: 'ships', job: 'j', since: WAIT_SINCE, id: 'ships-0000', ...(cold === undefined ? {} : { cold }) } })
+      const d = decide(inputs(board([waiting, ships({ cold: false })])))
+      expect(d.wake).toBeNull()
+      expect(d.nudges).toEqual([])
+    }
+    const noId = session('guns', { waitsOn: { name: 'ships', job: 'j', since: WAIT_SINCE, cold: true } })
+    expect(decide(inputs(board([noId, ships()]))).wake).toBeNull()
+  })
+
+  test('a session the board does not list (the coordinator, or one that closed) is not told of', () => {
+    expect(decide(inputs(board([guns()]))).wake).toBeNull()
+  })
+
+  test('the text names the items the waiter filed, or says work from the waiter; an unknown idle time is left out', () => {
+    const many = decide(inputs(board([guns(), ships({ queued: [filed(7, 'guns'), filed(8, 'sound'), filed(9, 'guns')] })])))
+    expect(many.wake?.[0].text).toContain('ships holds j7, j9: wake ships')
+    const none = decide(inputs(board([guns(), ships({ queued: [filed(9, 'terrain')] })])))
+    expect(none.wake?.[0].text).toBe(
+      'guns waits on ships (cold, idle 120 min), ships holds work from guns: wake ships with a grant, give guns other work, or let guns wait',
+    )
+    expect(decide(inputs(board([guns(), ships({ queued: undefined })]))).wake?.[0].text).toContain('ships holds work from guns:')
+    expect(decide(inputs(board([guns(), ships({ idleMinutes: null })]))).wake?.[0].text).toContain('waits on ships (cold), ships holds')
+  })
+
+  test('nothing while the day is paused; the wake comes when the pause lapses', () => {
+    const paused = board([guns(), ships()], { pausedUntil: '2026-10-13T23:00:00Z', pauseReason: 'Robin is rendering', working: 0 })
+    const d = decide(inputs(paused))
+    expect(d.wake).toBeNull()
+    expect(d.nudges).toEqual([])
+    const lapsed = decide(inputs(paused, { memory: d.memory, now: Date.parse('2026-10-13T23:01:00Z') }))
+    expect(keys(lapsed.wake)).toContain('waits:guns-0000')
+  })
+
+  test('a closed day, or none: the coordinator is not woken, as for every reason, and the mod sends nothing', () => {
+    for (const day of [{ open: false, closed: '2026-10-13T19:00:00Z' }, null]) {
+      const d = decide(inputs(board([guns(), ships()], day)))
+      expect(d.wake).toBeNull()
+      expect(d.nudges).toEqual([])
+    }
+  })
+
+  test('nothing while the usage window holds; the wake comes when it lifts', () => {
+    const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
+    const held = decide(inputs(board([guns(), ships()]), { usage: full }))
+    expect(held.wake).toBeNull()
+    expect(held.nudges).toEqual([])
+    const after = decide(inputs(board([guns(), ships()]), { usage: full, memory: held.memory, now: NOW + 61 * MIN }))
+    expect(keys(after.wake)).toContain('waits:guns-0000')
+  })
+
+  test('each waiter on a cold session is its own reason', () => {
+    const sound = session('sound', { waitsOn: { name: 'ships', job: 'j', since: WAIT_SINCE, id: 'ships-0000', cold: true } })
+    const d = decide(inputs(board([guns(), sound, ships()])))
+    expect(d.wake?.map(r => [r.key, r.text])).toEqual([
+      ['waits:guns-0000', WAITS],
+      ['waits:sound-0000', 'sound waits on ships (cold, idle 120 min), ships holds work from sound: wake ships with a grant, give sound other work, or let sound wait'],
+    ])
+    expect(d.nudges).toEqual([])
+  })
+
+  test('a wait that ended is forgotten, and a session gone from one board is not', () => {
+    const first = decide(inputs(board([guns(), ships()])))
+    expect(Object.keys(first.memory.delivered)).toEqual(['waits:guns-0000'])
+    const gone = decide(inputs(board([ships()]), { memory: first.memory, now: NOW + 2 * MIN }))
+    expect(Object.keys(gone.memory.delivered)).toEqual(['waits:guns-0000'])
+    const back = decide(inputs(board([guns(), ships()]), { memory: gone.memory, now: NOW + 4 * MIN }))
+    expect(back.wake).toBeNull()
+    const over = decide(inputs(board([session('guns'), ships()]), { memory: back.memory, now: NOW + 6 * MIN }))
+    expect(over.memory.delivered).toEqual({})
+  })
+
+  test('memory the earlier mod stored, with its record of the cold sessions it woke, still decides; the record is dropped', () => {
+    const old = { ...freshMemory(), woken: { 'guns-0000': { sig: WAIT_SINCE, at: NOW - MIN } } } as unknown as Memory
+    const d = decide(inputs(board([guns(), ships()]), { memory: old }))
+    expect(keys(d.wake)).toEqual(['waits:guns-0000'])
+    expect('woken' in d.memory).toBe(false)
+  })
+})
+
+describe('peer-filed work and a free place (D4)', () => {
+  const ready = (items: BoardQueued[], over: Partial<BoardSession> = {}) => session('ships', { cold: true, queued: items, ...over })
+  const FREE = ['free']
+
+  test('a cold session whose only work is items other sessions filed is not a free place until it holds three', () => {
+    const two = decide(inputs(board([ready([filed(1, 'guns'), filed(2, 'sound')])], { working: 1 })))
+    expect(two.wake).toBeNull()
+    const three = decide(inputs(board([ready([filed(1, 'guns'), filed(2, 'sound'), filed(3, 'guns')])], { working: 1 })))
+    expect(keys(three.wake)).toEqual(FREE)
+    expect(three.wake?.[0].text).toBe('1 of 2 working; ready: ships')
+  })
+
+  test('or the oldest is a day old', () => {
+    const day = 24 * 60 * MIN
+    const old = decide(inputs(board([ready([filed(1, 'guns', new Date(NOW - day).toISOString())])], { working: 1 })))
+    expect(keys(old.wake)).toEqual(FREE)
+    const nearly = decide(inputs(board([ready([filed(1, 'guns', new Date(NOW - day + MIN).toISOString())])], { working: 1 })))
+    expect(nearly.wake).toBeNull()
+    const second = decide(inputs(board([ready([filed(1, 'guns'), filed(2, 'sound', new Date(NOW - day).toISOString())])], { working: 1 })))
+    expect(keys(second.wake)).toEqual(FREE)
+  })
+
+  test('the free place comes when the batch fills, once', () => {
+    const waiting = decide(inputs(board([ready([filed(1, 'guns')])], { working: 1 })))
+    const filled = decide(inputs(board([ready([filed(1, 'guns'), filed(2, 'guns'), filed(3, 'guns')])], { working: 1 }), { memory: waiting.memory, now: NOW + 2 * MIN }))
+    expect(keys(filled.wake)).toEqual(FREE)
+    const after = decide(inputs(board([ready([filed(1, 'guns'), filed(2, 'guns'), filed(3, 'guns')])], { working: 1 }), { memory: filled.memory, now: NOW + 4 * MIN }))
+    expect(after.wake).toBeNull()
+  })
+
+  test('a warm session is ready on a single filed item, as before', () => {
+    const warm = decide(inputs(board([ready([filed(1, 'guns')], { cold: false })], { working: 1 })))
+    expect(keys(warm.wake)).toEqual(FREE)
+    expect(keys(decide(inputs(board([ready([filed(1, 'guns')], { cold: undefined })], { working: 1 }))).wake)).toEqual(FREE)
+  })
+
+  test("work the coordinator queued, or the session's own next tasks, make a cold session ready at once", () => {
+    const own = { id: 5, job: 'Hull', queued: '2026-10-13T19:00:00Z' }
+    expect(keys(decide(inputs(board([ready([filed(1, 'guns'), own])], { working: 1 }))).wake)).toEqual(FREE)
+    expect(keys(decide(inputs(board([ready([filed(1, 'guns')], { status: status({ next: ['task'] }) })], { working: 1 }))).wake)).toEqual(FREE)
+  })
+
+  test('an item whose sender waits on this session makes it ready: the work is awaited', () => {
+    const sender = session('guns', { waitsOn: { name: 'ships', job: 'j', since: '2026-10-13T19:59:00Z', id: 'ships-0000', cold: true } })
+    const out = decide(inputs(board([sender, ready([filed(1, 'guns')])], { working: 1 })))
+    expect(keys(out.wake)).toEqual(FREE)
+    const elsewhere = session('guns', { waitsOn: { name: 'sound', job: 'j', since: '2026-10-13T19:59:00Z', id: 'sound-0000' } })
+    expect(decide(inputs(board([elsewhere, ready([filed(1, 'guns')])], { working: 1 }))).wake).toBeNull()
+  })
+
+  test('held items count for nothing', () => {
+    const task = (id: number, held: boolean): BoardJob => ({
+      id, handle: `j${id}`, title: `Job ${id}`, text: '', owner: { id: 'ships-0000', name: 'ships' }, stage: 'intake',
+      stageAt: '2026-10-13T19:00:00Z', createdAt: '2026-10-13T19:00:00Z', plan: null, origin: 'queued', from: 'guns',
+      current: false, setAside: null, closedAt: null, closedHow: null, closedToday: false, waiting: null, held, history: [],
+    })
+    const three = board([ready([filed(1, 'guns'), filed(2, 'guns'), filed(3, 'guns')])], { working: 1 })
+    const withHeld = { ...three, jobs: [task(1, false), task(2, false), task(3, true)] }
+    expect(decide(inputs(withHeld)).wake).toBeNull()
+  })
+
+  test('a board from before warm and cold has no cold sessions', () => {
+    expect(keys(decide(inputs(board([session('ships', { queued: [filed(1, 'guns')] })], { working: 1 }))).wake)).toEqual(FREE)
+  })
+})
+
+// j549 D3: the mod runs `sessions.py advance` each beat; its answer, the Dones it held and the coordinator's last turn
+// start come in.
+describe('advance and held Dones (j549 D3)', () => {
+  const ready = (name: string) => session(name, { status: status({ next: ['next task'] }) })
+  const FREE_NEED = { sig: 'free:ships-0000', text: 'Needs you: a place is free; ready: ships; p3 animations waits on its ask' }
+  const REFUSED = { sig: 'refused:ships-0000:j7', text: 'Needs you: grant refused for ships: the day is full' }
+  const advance = (over: Partial<NonNullable<Inputs['advance']>> = {}): NonNullable<Inputs['advance']> =>
+    ({ released: [], sends: [], needs: [], cleared: [], ...over })
+  const send = { sessionId: 'guns-0000', name: 'guns', address: 'acme-dd', text: 'Cleared from coordinator (co): j7.' }
+  const PAUSE = { pausedUntil: '2026-10-13T23:00:00Z', pauseReason: 'rendering', working: 0 }
+
+  test('advance absent or failed (null): the free place wakes as before', () => {
+    const b = board([ready('ships')], { working: 1 })
+    const out = decide(inputs(b, { advance: null }))
+    expect(keys(out.wake)).toEqual(['free'])
+    expect(out.wake?.[0].text).toBe('1 of 2 working; ready: ships')
+  })
+
+  test('free: only when advance granted nothing and returned a free need, with its text; once', () => {
+    const b = board([ready('ships')], { working: 1 })
+    expect(decide(inputs(b, { advance: advance() })).wake).toBeNull()
+    expect(decide(inputs(b, { advance: advance({ sends: [send], needs: [FREE_NEED] }) })).wake).toBeNull()
+    expect(decide(inputs(b, { advance: advance({ needs: [REFUSED] }) })).wake?.some(r => r.key === 'free')).toBe(false)
+    const out = ticks(b, 3, 2, { advance: advance({ needs: [FREE_NEED] }) })
+    expect(keys(out[0].wake)).toEqual(['free'])
+    expect(out[0].wake?.[0].text).toBe(FREE_NEED.text)
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+  })
+
+  test('free: a free need without a free place on the board wakes nobody', () => {
+    expect(decide(inputs(board([ready('ships')], { working: 2 }), { advance: advance({ needs: [FREE_NEED] }) })).wake).toBeNull()
+  })
+
+  test('needs:<sig>: a refused grant or dropped work wakes once per sig, again for a new sig', () => {
+    const out = ticks(board([]), 3, 2, { advance: advance({ needs: [REFUSED] }) })
+    expect(keys(out[0].wake)).toEqual(['needs:refused:ships-0000:j7'])
+    expect(out[0].wake?.[0].text).toBe(REFUSED.text)
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+    const dropped = { sig: 'dropped:guns-0000:j9', text: "Needs you: guns's j9 was dropped, nothing done." }
+    const next = decide(inputs(board([]), { memory: out[2].memory, now: NOW + 6 * MIN, advance: advance({ needs: [REFUSED, dropped] }) }))
+    expect(keys(next.wake)).toEqual(['needs:dropped:guns-0000:j9'])
+  })
+
+  test('needs:<sig>: kept while advance did not run; told again once gone and back', () => {
+    const told = decide(inputs(board([]), { advance: advance({ needs: [REFUSED] }) }))
+    const failed = decide(inputs(board([]), { memory: told.memory, now: NOW + 2 * MIN, advance: null }))
+    const again = decide(inputs(board([]), { memory: failed.memory, now: NOW + 4 * MIN, advance: advance({ needs: [REFUSED] }) }))
+    expect(again.wake).toBeNull()
+    const gone = decide(inputs(board([]), { memory: again.memory, now: NOW + 6 * MIN, advance: advance() }))
+    const back = decide(inputs(board([]), { memory: gone.memory, now: NOW + 8 * MIN, advance: advance({ needs: [REFUSED] }) }))
+    expect(keys(back.wake)).toEqual(['needs:refused:ships-0000:j7'])
+  })
+
+  test('needs:<sig>: never while the day is paused, and told once the pause lapses', () => {
+    const paused = decide(inputs(board([], PAUSE), { advance: advance({ needs: [REFUSED] }) }))
+    expect(paused.wake).toBeNull()
+    const lapsed = decide(inputs(board([]), { memory: paused.memory, now: NOW + 2 * MIN, advance: advance({ needs: [REFUSED] }) }))
+    expect(keys(lapsed.wake)).toEqual(['needs:refused:ships-0000:j7'])
+  })
+
+  test('needs:<sig>: not lost while the coordinator is busy', () => {
+    const busy = decide(inputs(board([]), { advance: advance({ needs: [REFUSED] }), coordinator: { busy: true, lastActiveMs: NOW } }))
+    expect(busy.wake).toBeNull()
+    const free = decide(inputs(board([]), { memory: busy.memory, now: NOW + 4 * MIN, advance: advance({ needs: [REFUSED] }) }))
+    expect(keys(free.wake)).toEqual(['needs:refused:ships-0000:j7'])
+  })
+
+  // A turn since the hold does not stop it: the list is cleared exactly when a digest entered (register.ts), so one
+  // still held an hour on was carried by none (a /compact, a prompt whose context did not enter).
+  test('digest: held Dones, the oldest an hour old, wake once, whatever turns came since', () => {
+    const oldestAt = NOW - DIGEST_WAIT_MS
+    const turnSince = { busy: false, lastActiveMs: oldestAt + MIN }
+    const working = board([session('guns', { isBusy: true, idleMinutes: null })]) // no day end in the hour after
+    const out = ticks(working, 3, 2, { held: { count: 2, oldestAt }, coordinator: turnSince })
+    expect(keys(out[0].wake)).toEqual(['digest'])
+    expect(out[0].wake?.[0].text).toBe(`2 routine Dones held since ${clock(oldestAt)}: their digest is attached`)
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+    // A newer oldest (the last digest entered, a Done held since): once more.
+    const newer = decide(inputs(working, {
+      memory: out[2].memory, now: NOW + 70 * MIN, held: { count: 1, oldestAt: NOW + 5 * MIN }, coordinator: turnSince,
+    }))
+    expect(keys(newer.wake)).toEqual(['digest'])
+  })
+
+  test('digest: not before the hour, while paused, closed or on a usage hold, or with none held', () => {
+    const oldestAt = NOW - DIGEST_WAIT_MS
+    const none = { busy: false, lastActiveMs: NOW - 10 * MIN }
+    expect(keys(decide(inputs(board([]), { held: { count: 1, oldestAt }, coordinator: none })).wake)).toEqual(['digest'])
+    expect(decide(inputs(board([]), { held: { count: 1, oldestAt: oldestAt + MIN }, coordinator: none })).wake).toBeNull()
+    expect(decide(inputs(board([], PAUSE), { held: { count: 1, oldestAt }, coordinator: none })).wake).toBeNull()
+    expect(decide(inputs(board([], { open: false }), { held: { count: 1, oldestAt }, coordinator: none })).wake).toBeNull()
+    const hold = { ...freshMemory(), holdUntil: NOW + 30 * MIN }
+    expect(decide(inputs(board([]), { memory: hold, held: { count: 1, oldestAt }, coordinator: none })).wake).toBeNull()
+    expect(decide(inputs(board([]), { held: { count: 0, oldestAt }, coordinator: none })).wake).toBeNull()
+  })
+})
+
+const clock =(ms: number) => new Date(ms).toTimeString().slice(0, 5)
+const dayClock = (ms: number) => `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(ms).getDay()]} ${clock(ms)}`
