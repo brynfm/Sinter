@@ -2065,13 +2065,11 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
     })
   }
 
-  // ---- Roadmap link: <a> in a browser tab; the side bar's webview cannot leave its page, the extension opens it ----
+  // ---- Roadmap link: a browser tab's; the side bar has the view's toolbar button (extension) ----
 
+  byId('roadmap').hidden = Boolean(vscode)
   byId('roadmap').addEventListener('click', e => {
-    if (vscode) {
-      e.preventDefault()
-      vscode.postMessage({ type: 'roadmap' })
-    } else if (roadmapLink(data ? data.board : null).missing) {
+    if (roadmapLink(data ? data.board : null).missing) {
       e.preventDefault()
       byId('roadmap').textContent = '[run sessions.py roadmap]'
     }

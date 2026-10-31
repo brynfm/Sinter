@@ -22,7 +22,6 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
   const HUES = ['#ff7a3d', '#ff4f5e', '#ffc24b', '#3fb6ff', '#37d6c4', '#b48cff']
   const NONE = '#7d8799'
   const NS = 'http://www.w3.org/2000/svg'
-  const OVERVIEW_FILE = 'docs/project-overview.md'
   const DATE_WARNINGS = ['late', 'at risk'] // sessions_projects.date_check's states worth a reader's eye
 
   const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
@@ -263,22 +262,6 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
   const overviewLines = (overview: string | null): string[] =>
     (overview ?? '').replace(/^﻿/, '').split(/\r?\n/).map(line => line.trimEnd())
 
-  const drawOverview = (overview: string | null): void => {
-    const box = byId('overview')
-    box.textContent = ''
-    const lines = overviewLines(overview)
-    if (!lines.some(Boolean)) {
-      box.append(element('p', 'empty', `No overview yet: ${OVERVIEW_FILE}`))
-      return
-    }
-    const first = lines.findIndex(Boolean), last = lines.length - [...lines].reverse().findIndex(Boolean)
-    for (const line of lines.slice(first, last)) {
-      if (!line) box.append(element('p', 'gap'))
-      else if (HEADING.test(line)) box.append(element('p', 'heading', line.replace(HEADING, '')))
-      else box.append(element('p', '', line))
-    }
-  }
-
   // Local time: `generatedAt` is a UTC stamp; text no Date reads shows as it is.
   const localTime = (stamp: string): string => {
     const moment = new Date(stamp)
@@ -299,7 +282,6 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     drawAhead(data)
     drawTimeline(data)
     drawDays(data)
-    drawOverview(data.overview)
   }
 
   if (window.__ROADMAP__) draw(window.__ROADMAP__)

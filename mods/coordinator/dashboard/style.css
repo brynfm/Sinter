@@ -869,3 +869,5 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .view-switch .ctl[aria-pressed="true"] { color: var(--text); font-weight: 700; }
 .meta > .space-tag { margin-left: 0; }
 .ctl.fold { padding: 0; }
+
+.roadmap-link[hidden] { display: none; }

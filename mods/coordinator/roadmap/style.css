@@ -12,13 +12,13 @@ body { margin: 0; color: var(--text); font: 13px/1.45 "JetBrains Mono", "Cascadi
 h1, h2, p, ul { margin: 0; padding: 0; } ul { list-style: none; }
 .page { display: grid; gap: var(--gap); padding: var(--gap); max-width: 1500px; margin: 0 auto;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  grid-template-areas: "head head" "map now" "map ahead" "line line" "days what"; }
+  grid-template-areas: "head head" "map now" "map ahead" "line line" "days days"; }
 .win { position: relative; min-width: 0; background: var(--window); border: 1px solid var(--outline); border-radius: 10px; padding: var(--pad); overflow-wrap: anywhere; }
 .w-head { grid-area: head; display: flex; gap: 8px 24px; align-items: center; flex-wrap: wrap; }
 .w-head::before, .w-head::after { content: ""; position: absolute; width: var(--bracket); height: var(--bracket); border: 0 solid var(--accent); pointer-events: none; }
 .w-head::before { top: var(--bracket-inset); left: var(--bracket-inset); border-top-width: 2px; border-left-width: 2px; }
 .w-head::after { bottom: var(--bracket-inset); right: var(--bracket-inset); border-bottom-width: 2px; border-right-width: 2px; }
-.w-map { grid-area: map; } .w-now { grid-area: now; } .w-ahead { grid-area: ahead; } .w-line { grid-area: line; } .w-days { grid-area: days; } .w-what { grid-area: what; }
+.w-map { grid-area: map; } .w-now { grid-area: now; } .w-ahead { grid-area: ahead; } .w-line { grid-area: line; } .w-days { grid-area: days; }
 .display { font-size: 24px; font-weight: 700; letter-spacing: 5px; text-transform: uppercase; min-width: 0; }
 .summary { color: var(--text-dim); flex: 1 1 280px; min-width: 0; max-width: 70ch; }
 .generated { color: var(--text-muted); font-size: 12px; margin-left: auto; }
@@ -63,9 +63,5 @@ svg text { font-family: inherit; fill: var(--text-dim); }
 .weeks:empty { display: none; }
 .weeks b { width: 11px; height: 11px; border-radius: 2px; background: var(--track); }
 .scale { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
-.what p { color: var(--text-dim); max-width: 70ch; white-space: pre-wrap; }
-.what p.heading { color: var(--text); font-weight: 700; margin-top: 10px; }
-.what p.heading:first-child { margin-top: 0; }
-.what p.gap { height: 8px; }
 .empty { color: var(--text-muted); }
-@media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "now" "ahead" "line" "days" "what"; } }
+@media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "now" "ahead" "line" "days"; } }

@@ -23,7 +23,7 @@ order (coordinator.md §4 Pacing).
    `project new "<name>"` (no `--due` until the user gives one), then link.
 3. Rank the open projects: `project p<id> --rank N`, lowest first, most important first; `--rank none` for unranked.
    Rank by what delivers, unblocks others, or has a date near; the user's stated priorities override.
-4. Refresh `docs/project-overview.md`: purpose, ethos, parts, optional links. Edit only what changed; missing: write
+4. Refresh `docs/project-overview.md`: its first plain line is the page's header; keep it one line of purpose. Edit only what changed; missing: write
    it from the notes, README and project docs.
 5. `sessions.py roadmap` writes the page (`.claude/session-roles/roadmap/index.html`), prints its path. The board's
    `[roadmap]` opens it.
