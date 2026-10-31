@@ -58,7 +58,7 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
   add --before p<n>`.
 - A Stuck line, a hand-back or a question: `board`, then act. Off the plan: ask the user. A free place goes to
   approved work in progress before new design or spec.
-- Pacing: priority first. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
+- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it (usage limit, busy machine, blocked session): then tell the project manager. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
   (the mod's `stays warm` wake). A wake costs its context (`Nk context`): give a big one several tasks per grant.
   Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
 - Usage share spent: the day runs on. `day pause` only on the user's word or yours;
@@ -102,8 +102,7 @@ heartbeat if one runs (§7).
 
 ## 7. Autonomous mode (only on the user's word)
 
-When the user hands you the choosing, within numbers they give ("the next five tasks", "twenty today, five at a
-time"): `sessions.py day open --auto --total N` (with `--at-once M` if they gave one), or on an open day
+When the user hands you the choosing, within numbers they give: `sessions.py day open --auto --total N` (with `--at-once M` if they gave one), or on an open day
 `sessions.py day set --auto --total N`. Then pick on your own judgment, each session through its next delivery
 point, approved work in progress first, until the total is spent or all left waits on the user. Keep picks queued
 (`plan add`): the mod hands them out; `1 place free` means it ran dry. For a day the user leaves
@@ -130,9 +129,6 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board`, t
 - `waits:` S waits on cold X: grant and wake X, other work for S, or wait. Peer-queued items for a cold session
   wait for the mod's batch.
 - A free place and approved work: grant it and hand it out (§4).
-- Otherwise reply in one line.
-
-End a `/loop` at the day's end (CronDelete).
 
 ## 8. Suggesting sessions
 

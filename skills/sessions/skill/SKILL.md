@@ -28,7 +28,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 - `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has address X too;
   the second column is this one's own.
 - Two rows with one name: pick by note and id; if you cannot tell, ask the user.
-- No running session owns the work: tell the user in one line which part it needs, and carry on. Do it yourself only if it is small.
+- No running session owns the work: tell the user in one line which part it needs, and carry on.
 - "Registered, not running": closed, or running under a changed conversation not registered again (then also a `(no name)` row). Tell the user which session the work needs; its open requests wait.
 - Warnings after the rows name who should act: act on one naming you. Message another session about one only when it concerns your own request (you wait on it, or it holds it), once; the rest is the user's.
 - "not set up": §6.
@@ -41,7 +41,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
   2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
-  3. Tell the user in one line, and end your turn. Waiting costs nothing; the hand-back wakes you. Meanwhile do only small work on the same job, and never start an unrelated job with a request out.
+  3. Tell the user in one line, and end your turn. The hand-back wakes you. Meanwhile do only small work on the same job, and never start an unrelated job with a request out.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
 - **When the idle notice comes:** nothing to do if the hand-back came. If the receiver holds your request (`(N open)`), keep waiting while it waits on another session; else send it one line, once, asking it to take its requests up. If it holds nothing from you, the request was lost: send it once more; if the next notice finds nothing, tell the user and stop.
 - **If you do not need the result,** send without waiting.
@@ -134,4 +134,4 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board, nothing more (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator,** when the user asks: `sessions.py setup --coordinator --dry-run`, show the user, and on their yes run it without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`.
