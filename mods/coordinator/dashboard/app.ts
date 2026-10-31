@@ -287,6 +287,11 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
 
   // ---- Header ------------------------------------------------------------------------------------------------------
 
+  // j23: the theme the board wears in the side bar. Another light theme gets the light work theme, else CIDE's.
+  const THEMES = [['cide', 'CIDE'], ['work-light', 'Light'], ['work-dark', 'Dark']]
+  const themeForVsCode = (name: string | undefined, light: boolean): string =>
+    name === 'CIDE Work Light' ? 'work-light' : name === 'CIDE Work Dark' ? 'work-dark' : light ? 'work-light' : 'cide'
+
   // The header's [roadmap]. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
   const roadmapLink = (board: Pick<Board, 'roadmapAt'> | null): { missing: boolean; title: string } => {
     if (board && board.roadmapAt === null) return { missing: true, title: ROADMAP_MISSING }
@@ -2037,7 +2042,7 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, merge,
+    module.exports = { themeForVsCode, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
@@ -2074,6 +2079,36 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
       byId('roadmap').textContent = '[run sessions.py roadmap]'
     }
   })
+
+  // ---- Theme (j23): the side bar follows VS Code's; a browser tab has its own switch ----------------------------------
+
+  const showTheme = (name: string): void => { document.documentElement.dataset.theme = name }
+  if (vscode) {
+    const follow = (): void => showTheme(themeForVsCode(document.body.dataset.vscodeThemeName, document.body.classList.contains('vscode-light')))
+    follow()
+    new MutationObserver(follow).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-vscode-theme-name'] })
+  } else {
+    const kept = keptChoice('theme', 'cide-theme')
+    const chosen = kept.read() || 'cide'
+    showTheme(chosen)
+    const box = document.createElement('span')
+    box.className = 'theme-switch'
+    box.setAttribute('role', 'group')
+    box.setAttribute('aria-label', 'Theme')
+    for (const [name, label] of THEMES) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.setAttribute('aria-pressed', String(name === chosen))
+      button.addEventListener('click', () => {
+        showTheme(name)
+        kept.write(name)
+        for (const other of Array.from(box.children)) other.setAttribute('aria-pressed', String(other === button))
+      })
+      box.append(button)
+    }
+    byId('roadmap').after(box)
+  }
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------
 

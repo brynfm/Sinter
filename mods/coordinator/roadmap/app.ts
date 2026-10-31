@@ -19,7 +19,12 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
   'use strict'
 
   const PROJECT_WORD = 'project' // every "project" the page says: a later rename changes this line only
-  const HUES = ['#ff7a3d', '#ff4f5e', '#ffc24b', '#3fb6ff', '#37d6c4', '#b48cff']
+  const HUES: Record<string, string[]> = {
+    cide: ['#ff7a3d', '#ff4f5e', '#ffc24b', '#3fb6ff', '#37d6c4', '#b48cff'],
+    'work-light': ['#c2410c', '#be123c', '#a16207', '#0369a1', '#0f766e', '#6d28d9'],
+    'work-dark': ['#f0883e', '#f778ba', '#d29922', '#58a6ff', '#39c5bb', '#a371f7'],
+  }
+  const huesNow = (): string[] => HUES[document.documentElement.dataset.theme ?? 'cide'] ?? HUES.cide
   const NONE = '#7d8799'
   const NS = 'http://www.w3.org/2000/svg'
   const DATE_WARNINGS = ['late', 'at risk'] // sessions_projects.date_check's states worth a reader's eye
@@ -34,7 +39,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     return found
   }
   const groupName = (group: RoadmapGroup): string => group.name ?? `No ${PROJECT_WORD}`
-  const hue = (group: RoadmapGroup, index: number): string => group.id === null ? NONE : HUES[index % HUES.length]
+  const hue = (group: RoadmapGroup, index: number): string => group.id === null ? NONE : huesNow()[index % huesNow().length]
   const make = (name: string, attributes: Attributes, parent?: Element): SVGElement => {
     const made = document.createElementNS(NS, name) as SVGElement
     for (const key of Object.keys(attributes)) made.setAttribute(key, String(attributes[key]))
@@ -84,7 +89,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     const halfX = outer + 240, halfY = outer + 44
     const svg = make('svg', { viewBox: `${-halfX} ${-halfY} ${halfX * 2} ${halfY * 2}`, role: 'group',
       'aria-label': `Tasks by ${PROJECT_WORD}` }, box)
-    for (const radius of [inner - 14, outer + 14]) make('circle', { cx: 0, cy: 0, r: radius, fill: 'none', stroke: '#1d2230' }, svg)
+    for (const radius of [inner - 14, outer + 14]) make('circle', { cx: 0, cy: 0, r: radius, style: 'fill:none;stroke:var(--outline)' }, svg)
     let angle = -Math.PI / 2
     groups.forEach((group, groupIndex) => {
       const span = raw[groupIndex] * fit, color = hue(group, groupIndex)
@@ -98,7 +103,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
           const x = radius * Math.cos(at), y = radius * Math.sin(at), moving = isMoving(job)
           const dot = make('circle', job.closed
             ? { cx: x, cy: y, r: spacing * .17, fill: color, opacity: .38 }
-            : { cx: x, cy: y, r: spacing * (moving ? .3 : .24), fill: moving ? color : '#000', stroke: color, 'stroke-width': Math.max(1.2, spacing * .05) }, svg)
+            : { cx: x, cy: y, r: spacing * (moving ? .3 : .24), ...(moving ? { fill: color } : { style: 'fill:var(--window)' }), stroke: color, 'stroke-width': Math.max(1.2, spacing * .05) }, svg)
           dot.setAttribute('class', 'dot' + (moving ? ' pulse' : ''))
           // A keyboard stops at moving tasks only; the rest read from their Ahead row.
           if (moving) dot.setAttribute('tabindex', '0')
@@ -120,7 +125,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
       angle += span + between
     })
     const open = groups.reduce((sum, group) => sum + group.jobs.filter(job => !job.closed).length, 0)
-    svgText(svg, { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 30, 'font-weight': 700, style: 'fill:#fff' }, open)
+    svgText(svg, { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 30, 'font-weight': 700, style: 'fill:var(--text)' }, open)
     svgText(svg, { x: 0, y: 24, 'text-anchor': 'middle', 'font-size': 12 }, 'open')
     const older = data.olderProjects > 0 ? `, ${data.olderProjects} older ${PROJECT_WORD}${data.olderProjects === 1 ? '' : 's'} not shown` : ''
     byId('mapcount').textContent = counted(total, 'task') + older
@@ -214,13 +219,13 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     const width = nowX + STEP * (OPEN + 1) + 40, height = TOP + data.groups.length * ROW + 10
     const svg = make('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img',
       'aria-label': `Done and open tasks by ${PROJECT_WORD}` }, box)
-    make('line', { x1: nowX, x2: nowX, y1: 22, y2: height, stroke: '#9fb3c8', 'stroke-width': 1.5 }, svg)
-    svgText(svg, { x: nowX, y: 14, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: 'fill:#fff' }, 'TODAY')
+    make('line', { x1: nowX, x2: nowX, y1: 22, y2: height, style: 'stroke:var(--accent);stroke-width:1.5' }, svg)
+    svgText(svg, { x: nowX, y: 14, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: 'fill:var(--text)' }, 'TODAY')
     const stop = (x: number, y: number, job: RoadmapJob, color: string, past: boolean): void => {
-      make('circle', past ? { cx: x, cy: y, r: 6, fill: color } : { cx: x, cy: y, r: 6, fill: '#050505', stroke: color, 'stroke-width': 2.5 }, svg)
+      make('circle', past ? { cx: x, cy: y, r: 6, fill: color } : { cx: x, cy: y, r: 6, style: 'fill:var(--window)', stroke: color, 'stroke-width': 2.5 }, svg)
       wrapTitle(job.title).forEach((line, index, all) =>
-        svgText(svg, { x, y: y - 14 - (all.length - 1 - index) * 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill:#c2c2c2' }, line))
-      svgText(svg, { x, y: y + 20, 'text-anchor': 'middle', 'font-size': 10, style: 'fill:#8b93a7' }, past ? job.closed ?? '' : job.stage)
+        svgText(svg, { x, y: y - 14 - (all.length - 1 - index) * 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill:var(--text-dim)' }, line))
+      svgText(svg, { x, y: y + 20, 'text-anchor': 'middle', 'font-size': 10, style: 'fill:var(--text-muted)' }, past ? job.closed ?? '' : job.stage)
     }
     data.groups.forEach((group, groupIndex) => {
       const y = TOP + ROW * groupIndex + 52, color = hue(group, groupIndex)
@@ -250,7 +255,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
       const key = day.toISOString().slice(0, 10), finished = data.days[key] || 0, cell = element('b', '')
       if (finished) {
-        cell.style.background = '#ff7a3d'
+        cell.style.background = huesNow()[0]
         cell.style.opacity = String(.25 + .75 * finished / most)
       }
       cell.title = `${key}: ${finished} finished`
@@ -271,6 +276,33 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     return `${moment.getFullYear()}-${two(moment.getMonth() + 1)}-${two(moment.getDate())} ${two(moment.getHours())}:${two(moment.getMinutes())}`
   }
 
+  // j23: the page's theme, this browser's choice; redraws, since the data hues are chosen per theme.
+  const THEME_KEY = 'cide-theme'
+  const THEMES = [['cide', 'CIDE'], ['work-light', 'Light'], ['work-dark', 'Dark']]
+  const savedTheme = (): string => {
+    try {
+      return localStorage.getItem(THEME_KEY) || 'cide'
+    } catch {
+      return 'cide' // storage refused (a private window): this page's life only
+    }
+  }
+  const themeSwitch = (chosen: string, picked: (name: string) => void): HTMLElement => {
+    const box = element('span', 'theme-switch')
+    box.setAttribute('role', 'group')
+    box.setAttribute('aria-label', 'Theme')
+    for (const [name, label] of THEMES) {
+      const button = element('button', '', label)
+      button.type = 'button'
+      button.setAttribute('aria-pressed', String(name === chosen))
+      button.addEventListener('click', () => {
+        for (const other of Array.from(box.children)) other.setAttribute('aria-pressed', String(other === button))
+        picked(name)
+      })
+      box.append(button)
+    }
+    return box
+  }
+
   const draw = (data: RoadmapData): void => {
     document.title = `${data.name} roadmap`
     byId('title').textContent = data.name
@@ -285,6 +317,20 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     drawDays(data)
   }
 
+  const showTheme = (name: string): void => {
+    document.documentElement.dataset.theme = name
+    if (window.__ROADMAP__) draw(window.__ROADMAP__)
+  }
+  const startTheme = savedTheme()
+  document.documentElement.dataset.theme = startTheme
+  byId('generated').after(themeSwitch(startTheme, name => {
+    try {
+      localStorage.setItem(THEME_KEY, name)
+    } catch {
+      // Storage refused: this page's life only.
+    }
+    showTheme(name)
+  }))
   if (window.__ROADMAP__) draw(window.__ROADMAP__)
   else byId('summary').textContent = 'No data beside this page: run sessions.py roadmap.'
 })()

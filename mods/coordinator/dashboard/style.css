@@ -18,6 +18,11 @@
   --accent: #9fb3c8;
   --amber: #ffdd7c;
   --red: #f96c59;
+  --tint-ghost: rgba(74, 74, 74, 0.35);
+  --tint-shine: rgba(255, 255, 255, 0.38);
+  --tint-accent: rgba(159, 179, 200, 0.16);
+  --tint-amber: rgba(255, 221, 124, 0.2);
+  --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
   --ease: cubic-bezier(0.215, 0.61, 0.355, 1); /* ease-out cubic */
   --fast: 120ms;
@@ -41,7 +46,7 @@ body {
   padding: 0;
   background: var(--scrim);
   color: var(--text);
-  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-family: var(--font);
   font-size: 13px;
   line-height: 1.45;
   font-variant-ligatures: none;
@@ -214,9 +219,9 @@ button { font: inherit; color: inherit; }
   border: 1px solid var(--outline);
   border-radius: 4px 4px 0 0; /* the agents strip closes the box below */
   background:
-    linear-gradient(to bottom, transparent calc(25% - 1px), rgba(74, 74, 74, 0.35) calc(25% - 1px), rgba(74, 74, 74, 0.35) 25%, transparent 25%),
-    linear-gradient(to bottom, transparent calc(50% - 1px), rgba(74, 74, 74, 0.35) calc(50% - 1px), rgba(74, 74, 74, 0.35) 50%, transparent 50%),
-    linear-gradient(to bottom, transparent calc(75% - 1px), rgba(74, 74, 74, 0.35) calc(75% - 1px), rgba(74, 74, 74, 0.35) 75%, transparent 75%);
+    linear-gradient(to bottom, transparent calc(25% - 1px), var(--tint-ghost) calc(25% - 1px), var(--tint-ghost) 25%, transparent 25%),
+    linear-gradient(to bottom, transparent calc(50% - 1px), var(--tint-ghost) calc(50% - 1px), var(--tint-ghost) 50%, transparent 50%),
+    linear-gradient(to bottom, transparent calc(75% - 1px), var(--tint-ghost) calc(75% - 1px), var(--tint-ghost) 75%, transparent 75%);
   overflow: hidden;
 }
 .graph-box::before, .graph-box::after {
@@ -274,7 +279,7 @@ button { font: inherit; color: inherit; }
   right: 0;
   bottom: -40%;
   height: 40%;
-  background: linear-gradient(to top, transparent, rgba(255, 255, 255, 0.38), transparent);
+  background: linear-gradient(to top, transparent, var(--tint-shine), transparent);
   animation: rise 2.4s linear infinite;
   animation-delay: var(--phase, 0s);
 }
@@ -515,12 +520,12 @@ button { font: inherit; color: inherit; }
 /* New data: a changed row lights and fades; a new question for the user flashes amber twice. */
 .row.changed { animation: changed 6s linear both; }
 @keyframes changed {
-  0%, 30% { background: rgba(159, 179, 200, 0.16); }
+  0%, 30% { background: var(--tint-accent); }
   100% { background: transparent; }
 }
 .row.arrived { animation: arrived 3s linear 2 both; }
 @keyframes arrived {
-  0%, 25% { background: rgba(255, 221, 124, 0.2); }
+  0%, 25% { background: var(--tint-amber); }
   100% { background: transparent; }
 }
 .row.flash { background: var(--hover); transition: background-color var(--mid) var(--ease); }
@@ -871,3 +876,34 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .ctl.fold { padding: 0; }
 
 .roadmap-link[hidden] { display: none; }
+
+/* j23: the work themes. CIDE keeps the tokens above and its look. Light: blue accent. Dark: green accent. Standard fonts,
+   no brackets, sentence case. Side bar: follows VS Code's theme; a browser tab: its own switch (app.ts). */
+:root[data-theme="work-light"] {
+  --scrim: #f3f4f6; --window: #ffffff; --raised: #f8f9fb; --track: #e8eaee; --hover: #dfe3e8; --line: #eceef1;
+  --outline: #d5d9df; --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2;
+  --accent: #0b5cc2; --amber: #8a5a00; --red: #c62828;
+  --tint-ghost: rgba(92, 100, 112, 0.25); --tint-shine: rgba(0, 0, 0, 0.18); --tint-accent: rgba(11, 92, 194, 0.14);
+  --tint-amber: rgba(138, 90, 0, 0.16);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="work-dark"] {
+  --scrim: #15191e; --window: #1b2027; --raised: #20262d; --track: #2c333c; --hover: #38414c; --line: #262c34;
+  --outline: #38404a; --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d;
+  --accent: #3fb950; --amber: #e3b341; --red: #ff7b72;
+  --tint-ghost: rgba(162, 171, 182, 0.2); --tint-shine: rgba(255, 255, 255, 0.28); --tint-accent: rgba(63, 185, 80, 0.16);
+  --tint-amber: rgba(227, 179, 65, 0.18);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+}
+:root[data-theme^="work-"] .w-head::before, :root[data-theme^="work-"] .w-head::after,
+:root[data-theme^="work-"] .w-needs.has-items::before, :root[data-theme^="work-"] .w-needs.has-items::after { display: none; }
+:root[data-theme^="work-"] .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
+:root[data-theme^="work-"] .label { letter-spacing: 0; text-transform: none; }
+.theme-switch { display: inline-flex; gap: 2px; margin-left: 8px; }
+.theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
+  cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }
+.theme-switch button:hover { color: var(--text-dim); }
+.theme-switch button[aria-pressed="true"] { border-color: var(--outline); color: var(--text); }
+.theme-switch button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }

@@ -1,34 +1,34 @@
 {
   "outputs": {
     "cide-look/extension.js": {
-      "sha256": "1b72f8b0d764cb63a88dfbea83412b13754777017c1bf76bd38c7ad095fe5e5a",
+      "sha256": "b280a437fa8a962741525fff2c634766f97e2ce56e5e3f04d4792c3c697bc92f",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "cide-look/extension.ts": "6e6aaafc1d313247bb650b6cbd7d6cb33aaf899023e34c74d4e99602a8183443",
+        "cide-look/extension.ts": "6cad6fb17ee3aed040a1424fe0983c88cadd89c581242ac8ad957fc4c1eb7335",
         "cide-look/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
       }
     },
     "coordinator/dashboard/app.js": {
-      "sha256": "2749ebed28436d56e260244e9cdefeea072aa1df4acdc815344468d61e9f6d66",
+      "sha256": "13782d1ed4281d87d633e95dce114a892db272c0e82ea827d0bae4ab58144be5",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/dashboard/app.ts": "49b2fe21d7922286b6a479ba1d56db2821a67dae5ddc17702bed6d0f56d81a02",
+        "coordinator/dashboard/app.ts": "06cb9cd65169444f1ebf843c583da16d4b801b225ed7ed881cef0f059e66c648",
         "coordinator/dashboard/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7",
         "coordinator/hooks/board.ts": "2adea8e0c30548649b55908bc1fd6fc36de14770b7804346dc5f5dfc458640b0",
         "vscode-board/messages.ts": "bf122a133e7f6b269fb6e853e8122fd2503169c8daaf5a4298ff0e6a1f7e49b2"
       }
     },
     "coordinator/roadmap/app.js": {
-      "sha256": "540b78f7e87fb2012474bfd5b326855014c66966a7a817aa1fad216db20dbf7e",
+      "sha256": "805e38b0a2414d021ed801485ecac0ff89f09c39521cb9fe0c1f0759ecd656c8",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/roadmap/app.ts": "50fc334dd400093066350931cc201f906f802b1481cc0d5ec831e8c18f8696a5",
+        "coordinator/roadmap/app.ts": "dc5ce9aeb7fb92660e4475a9749bb42ed6480e401a55f1bb300495450deab4d0",
         "coordinator/roadmap/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7"
       }
     },

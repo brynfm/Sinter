@@ -5,10 +5,11 @@
   --scrim: #000; --window: #050505; --track: #161616; --line: #151515; --outline: #2a2a2a;
   --text: #fff; --text-dim: #c2c2c2; --text-muted: #8b93a7; --ghost: #4a4a4a; --accent: #9fb3c8; --amber: #ffdd7c;
   --pad: 16px; --gap: 10px; --bracket: 18px; --bracket-inset: 6px; color-scheme: dark;
+  --font: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { background: var(--scrim); }
-body { margin: 0; color: var(--text); font: 13px/1.45 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-variant-ligatures: none; -webkit-font-smoothing: antialiased; }
+body { margin: 0; color: var(--text); font: 13px/1.45 var(--font); font-variant-ligatures: none; -webkit-font-smoothing: antialiased; }
 h1, h2, p, ul { margin: 0; padding: 0; } ul { list-style: none; }
 .page { display: grid; gap: var(--gap); padding: var(--gap); max-width: 1500px; margin: 0 auto;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
@@ -65,3 +66,26 @@ svg text { font-family: inherit; fill: var(--text-dim); }
 .scale { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
 .empty { color: var(--text-muted); }
 @media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "now" "ahead" "line" "days"; } }
+
+/* j23: the work themes, the board's values (coordinator/dashboard/style.css). The switch is in the header (app.ts). */
+:root[data-theme="work-light"] {
+  --scrim: #f3f4f6; --window: #ffffff; --track: #e8eaee; --line: #eceef1; --outline: #d5d9df;
+  --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2; --accent: #0b5cc2; --amber: #8a5a00;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="work-dark"] {
+  --scrim: #15191e; --window: #1b2027; --track: #2c333c; --line: #262c34; --outline: #38404a;
+  --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d; --accent: #3fb950; --amber: #e3b341;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+}
+:root[data-theme^="work-"] .w-head::before, :root[data-theme^="work-"] .w-head::after { display: none; }
+:root[data-theme^="work-"] .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
+:root[data-theme^="work-"] .label { letter-spacing: 0; text-transform: none; }
+.theme-switch { display: inline-flex; gap: 2px; }
+.theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
+  cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }
+.theme-switch button:hover { color: var(--text-dim); }
+.theme-switch button[aria-pressed="true"] { border-color: var(--outline); color: var(--text); }
+.theme-switch button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
