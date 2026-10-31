@@ -44,10 +44,24 @@ const URL_PASSWORD = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:/@]*:
 // T2-F1: `curl -u user:pass`, `--user user:pass`: the user kept.
 const CURL_USER = /((?<!\S)(?:-u\s+|--user(?:=|\s+))[^\s:]+:)\S+/g
 // Unit 9 F1: `Authorization: <scheme> <rest>`: scheme kept, rest to the line's end (Digest, AWS4 hold quotes and commas);
-// a credential an earlier rule hid leaves its text after it alone. A Cookie header: the whole value, to a quote or the
-// line's end (M3's 8+). `mysql -pSecret`: the client's own flag only (`psql -p` is a port).
+// after a credential an earlier rule hid, only a closing quote's text stays. A Cookie header: to the line's end, or to
+// the closing quote when the value itself opens with one (M3's 8+). `mysql -pSecret`: the client's own flag only
+// (`psql -p` is a port).
 const AUTH_HEADER = /(\bAuthorization\\*["']?[ \t]*[:=][ \t]*\\*["']?[A-Za-z0-9._-]+[ \t]+)([^\n]+)/gi
-const COOKIE_HEADER = /(\bCookie\\*["']?[ \t]*[:=][ \t]*\\*["']?)([^\n"']{8,})/gi
+const COOKIE_HEADER = /(\bCookie\\*["']?[ \t]*[:=][ \t]*)([^\n]{8,})/gi
+const AFTER_COOKIE = /\s*(?:[,}\])]|$)/y
+const hideCookie = (hit: string, lead: string, value: string) => {
+  const open = /^\\*["']/.exec(value)?.[0]
+  if (!open) return `${lead}[secret]`
+  for (let close = value.indexOf(open, open.length); close >= 0; close = value.indexOf(open, close + 1)) {
+    AFTER_COOKIE.lastIndex = close + open.length
+    if (AFTER_COOKIE.test(value)) {
+      return close - open.length < MINIMUM_VALUE ? hit : `${lead}${open}[secret]${value.slice(close)}`
+    }
+  }
+  return `${lead}${open}[secret]`
+}
+const AFTER_HIDDEN_AUTH = /^\[secret\](?:\\*["'].*)?$/
 const DATABASE_FLAG =
   /(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mariadb|mariadb-dump)\b[^\n|;&]{0,200}?\s-p)(?:'[^'\n]*'|"[^"\n]*"|[^\s"']+)/g
 
@@ -60,9 +74,10 @@ const KEY_WORDS = new Set(['password', 'passwd', 'pwd', 'pass', 'passphrase', 's
   'privatekey', 'accesskey', 'clientsecret', 'authorization', 'auth', 'session', 'sessionid', 'cookie',
   'credential', 'credentials', 'cred', 'creds'])
 const KEY_ENDING = /(?:password|passwd|secret|token)$/
-const HARMLESS_KEY = new Set(['primary', 'foreign', 'sort', 'partition', 'public', 'cache', 'unique', 'composite'])
+const HARMLESS_KEY = new Set(['foreign', 'sort', 'partition', 'public', 'cache', 'unique', 'composite'])
 const isKeyName = (name: string) => {
   const parts = name.split(/[_.-]+|(?<=[a-z0-9])(?=[A-Z])/).map(part => part.toLowerCase().replace(/\d+$/, ''))
+    .filter(part => part)
   const beforeLast = parts.at(-2)
   if (parts.at(-1) === 'key' && beforeLast && !HARMLESS_KEY.has(beforeLast)) return true
   return parts.some((part, i) => KEY_WORDS.has(part) || KEY_ENDING.test(part)
@@ -103,7 +118,7 @@ const findValue = (text: string, at: number) => {
       scan += 1
     }
   }
-  if (start !== at) return null
+  start = at
   let scan = start
   while (scan < text.length && !/\s/.test(text[scan])) {
     if ((text[scan] === '"' || text[scan] === "'") && endsValue(text[scan + 1])) break
@@ -270,7 +285,7 @@ const money = (hit: string, at: number, text: string) => (/^\$\d+$/.test(hit) &&
 const PHONE = /(?<![0-9A-Za-z_.+])(?:\+\d{1,4}(?:[ -]?\(\d{1,5}\))?|\(\d{1,5}\)|0)(?:[ .-]?\d)+(?![0-9A-Za-z_])/g
 // M9: 555-123-4567. Unit 9 F6: one separator throughout, a leading 1; dotted or spaced, the area code starts 2-9 and no
 // digit comes just before, so a row of counts stays.
-const US_PHONE = /(?<![\w.+-])(?<!\d[ .])(?:1[-. ])?(?:\d{3}-\d{3}-\d{4}|[2-9]\d{2}([. ])\d{3}\1\d{4})(?![\w-]|\.\d)/g
+const US_PHONE = /(?<![\w.+-])(?:(?:1[-. ])?\d{3}-\d{3}-\d{4}|(?<!\d[ .])(?:1[-. ])?[2-9]\d{2}([. ])\d{3}\1\d{4})(?![\w-]|\.\d)/g
 const FRENCH_PHONE = /^(?:\+33 ?|0)\d(?:\.\d{2}){4}$/ // M9: 01.23.45.67.89
 // A date: year first (`2026-10-30`), or day or month first (final M1: `01-10-2026 08:34`).
 const DATE = /\d{4}-\d{1,2}-\d{1,2}|(?<!\d)(?:0[1-9]|[12]\d|3[01])([-.])(?:0[1-9]|[12]\d|3[01])\1(?:19|20)\d{2}(?!\d)/
@@ -293,8 +308,8 @@ export const redact = (text: string, words: readonly string[], user?: string): s
     .replace(TOKEN_AUTH, (hit, lead: string, value: string) => (CREDENTIAL.test(value) ? `${lead}[secret]` : hit))
     .replace(BASIC, (hit, lead: string, value: string) => (decodesToPair(value) ? `${lead}[secret]` : hit))
     .replace(URL_PASSWORD, '$1[secret]@').replace(CURL_USER, '$1[secret]')
-  out = out.replace(AUTH_HEADER, (hit, lead: string, value: string) => (value.startsWith('[secret]') ? hit : `${lead}[secret]`))
-    .replace(COOKIE_HEADER, (_hit, lead: string, value: string) => `${lead}[secret]${/\\*$/.exec(value)?.[0] ?? ''}`)
+  out = out.replace(AUTH_HEADER, (hit, lead: string, value: string) => (AFTER_HIDDEN_AUTH.test(value) ? hit : `${lead}[secret]`))
+    .replace(COOKIE_HEADER, hideCookie)
     .replace(DATABASE_FLAG, '$1[secret]')
   out = hideLineKeys(hideKeyValues(out)).replace(EMAIL, email)
   out = hideLiterals(out, user, words)
