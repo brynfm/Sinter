@@ -639,3 +639,15 @@ def test_board_tests_status_matches_a_non_canonical_root(tmp_path):
     odd = str(project(tmp_path).resolve() / 'sub' / '..')
     _tests_record(tmp_path, root=odd.upper() if os.name == 'nt' else odd)
     assert board_json(tmp_path)['tests'] is not None
+
+
+def test_board_roadmap_at_null_then_stamp(tmp_path):
+    crew(tmp_path)
+    before = board_json(tmp_path)
+    assert before['roadmapAt'] is None
+    data_file = Path(before['project']) / '.claude' / 'session-roles' / 'roadmap' / 'roadmap-data.js'
+    data_file.parent.mkdir(parents=True)
+    data_file.write_text('window.__ROADMAP__ = {}', encoding='utf-8')
+    moment = (NOW - timedelta(minutes=5)).timestamp()
+    os.utime(data_file, (moment, moment))
+    assert board_json(tmp_path)['roadmapAt'] == sessions._stamp(NOW - timedelta(minutes=5))

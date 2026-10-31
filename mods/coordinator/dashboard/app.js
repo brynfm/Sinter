@@ -86,6 +86,7 @@
   // Motion follows the page's own switch, not the system's reduce-motion: the user asked for a moving board, and their
   // Windows animation effects are off (2026-10-13), which browsers report as reduce-motion.
   const STILL_KEY = 'claudeBoard.still'
+  const ROADMAP_MISSING = 'No roadmap page yet: run sessions.py roadmap'
   let still = false
 
   let data                   = null // the last good DashboardData
@@ -287,8 +288,20 @@
 
   // ---- Header ------------------------------------------------------------------------------------------------------
 
+  // The header's [roadmap]. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
+  const roadmapLink = (board                                 )                                      => {
+    if (board && board.roadmapAt === null) return { missing: true, title: ROADMAP_MISSING }
+    if (!board || !board.roadmapAt) return { missing: false, title: 'Open the roadmap page' }
+    return { missing: false, title: `Open the roadmap page, written ${new Date(board.roadmapAt).toLocaleString()}` }
+  }
+
   const renderHeader = (board              , needs        )       => {
     byId('project').textContent = board ? board.projectName : 'Session board'
+
+    const roadmap = byId('roadmap')
+    const roadmapState = roadmapLink(board)
+    roadmap.title = roadmapState.title
+    if (!roadmapState.missing) roadmap.textContent = '[roadmap]' // a page has come since a click said to run it
 
     const coLine = byId('coordinator')
     const co = board ? coordinatorLine(board) : null
@@ -2031,7 +2044,7 @@
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
       accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, accountsTotalText, accountChoices, accountsNote, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
-      jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark,
+      jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens }
   if (typeof document === 'undefined') return
@@ -2052,6 +2065,18 @@
       refilter()
     })
   }
+
+  // ---- Roadmap link: <a> in a browser tab; the side bar's webview cannot leave its page, the extension opens it ----
+
+  byId('roadmap').addEventListener('click', e => {
+    if (vscode) {
+      e.preventDefault()
+      vscode.postMessage({ type: 'roadmap' })
+    } else if (roadmapLink(data ? data.board : null).missing) {
+      e.preventDefault()
+      byId('roadmap').textContent = '[run sessions.py roadmap]'
+    }
+  })
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------
 

@@ -182,6 +182,9 @@ export type Board = {
   // The caller's project's test status (testing.py status.json, j752 D7): null with no record or an unreadable one.
   // Absent in older data.
   tests?: TestsStatus | null
+  // When `sessions.py roadmap` last wrote its page (its data file's mtime, UTC stamp); null with no page yet. Absent in
+  // older data.
+  roadmapAt?: string | null
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for

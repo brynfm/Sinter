@@ -31,6 +31,8 @@ if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
 
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'
 FILES_DIR = Path('.claude') / 'session-roles'
+ROADMAP_FOLDER = FILES_DIR / 'roadmap'  # here, not sessions_roadmap: that imports sessions_board, which reads these
+ROADMAP_DATA_FILE = 'roadmap-data.js'
 EXCLUDES = ('/.claude/rules/sessions.md', '/.claude/session-roles/')
 COORDINATOR_FILE = '_coordinator.json'  # before the database: imported by its first write
 DATABASE = FILES_DIR / store.DB_NAME

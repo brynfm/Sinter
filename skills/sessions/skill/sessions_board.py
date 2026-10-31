@@ -18,7 +18,8 @@ from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, _clock, _cut, HERE_PART_MAX,
     NOT_SET_UP, notebook_line,
     _parse_moment, _parse_stamp,
-    process_state, Queued, Record, RecordsUnavailable, Refusal, SESSION_ID, SID_SHAPE, STALE_GAP_MINUTES,
+    process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
+    SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
 from sessions_files import (load_session_files, _own_key, project_agents, project_gates, project_limits, project_usage,
                             _reading, SessionFile, Status)
@@ -569,6 +570,15 @@ def _tests_status(claude: Path, project: Path) -> dict | None:
     return None
 
 
+def _roadmap_at(project: Path) -> str | None:
+    """When `sessions.py roadmap` last wrote the page's data: the data file's mtime; None with no readable file."""
+    try:
+        written = (project / ROADMAP_FOLDER / ROADMAP_DATA_FILE).stat().st_mtime
+        return _stamp(datetime.fromtimestamp(written, timezone.utc))
+    except OSError:
+        return None
+
+
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state) -> dict:
     """The board as data, for the coordinator mod (`board --json`): format_board's facts, raw (stamps, minutes,
@@ -592,6 +602,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
     data['tests'] = _tests_status(root, caller.root)
+    data['roadmapAt'] = _roadmap_at(caller.root)
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar
     registry = load_accounts(accounts_path())
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7

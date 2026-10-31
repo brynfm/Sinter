@@ -15,7 +15,7 @@ from pathlib import Path
 
 import sessions_projects
 import sessions_store as store
-from sessions_base import FILES_DIR, NOT_SET_UP, _parse_stamp, Refusal, _stamp
+from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
 from sessions_board import _agents_running, _stuck_on_name
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import _reading, _replace_with_retries, write_atomic
@@ -23,7 +23,6 @@ from sessions_project_commands import _project_view
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')
 FONTS_DIR = 'fonts'
-DATA_FILE = 'roadmap-data.js'
 OVERVIEW = Path('docs') / 'project-overview.md'
 SESSIONS_MAX = 8
 CLOSED_SHOWN = timedelta(days=30)  # a closed project with no open job stays this long, then only counts as older
@@ -209,7 +208,7 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     overview = _read_overview(caller.root)
     with _reading(caller.root) as conn:
         data = roadmap_data(conn, overview, caller.root.name or str(caller.root), directory, now)
-    target = caller.root / FILES_DIR / 'roadmap'
+    target = caller.root / ROADMAP_FOLDER
     _copy_page(folder, names, target)
     write_atomic(target / DATA_FILE, data_script(data))
     print(target / 'index.html')
