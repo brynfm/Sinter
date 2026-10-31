@@ -18,6 +18,8 @@ const live = {
   started: false,
   timer: null as { cancel: () => void } | null,
   beat: null as number | null, // clock time of the last tick, or of the first main turn after an arm
+  commandsStarted: 0, // switch commands: unequal counts = one is running
+  commandsFinished: 0, // changed since a read began = that read may predate the command's write
 
   words: [] as string[],
   gitWords: null as Promise<string[]> | null,
@@ -85,16 +87,21 @@ const switchNow = async ($: EngineInterface): Promise<boolean> => {
   return (typeof text === 'string' ? parse(text) : undefined) ?? isOn($)
 }
 
-// Applies another session's change: a new, valid text only. Missing or broken never turns it off.
+// Applies another session's change: a new, valid text only. Missing or broken never turns it off. A read that began
+// before a command finished writing is dropped, unrecorded: it may hold the old text, and rows would draw unhidden
+// until the next tick. The next tick reads again, so an outside edit still applies.
 const tick = async ($: EngineInterface) => {
   try {
     live.beat = await $.clock.now()
+    const finishedBefore = live.commandsFinished
     const text = await readText($)
     if (text === null || text === undefined || text === live.lastText) return
     const on = parse(text)
     if (on === undefined) return
+    const flag = await isOn($)
+    if (live.commandsStarted !== live.commandsFinished || live.commandsFinished !== finishedBefore) return
     live.lastText = text
-    if (on !== (await isOn($))) apply($, on)
+    if (on !== flag) apply($, on)
   } catch {
     arm($)
   }
@@ -199,21 +206,26 @@ export const register: Register = (on, options) => {
     start($)
     const arg = e.args.trim().toLowerCase()
     if (!['', 'on', 'off'].includes(arg)) return { text: 'Usage: /screen-share [on|off]' }
-    const value = arg === '' ? !(await switchNow($)) : arg === 'on'
-    apply($, value)
-    const text = `${JSON.stringify({ on: value })}\n`
-    const path = await flagPath($)
+    live.commandsStarted += 1
     try {
-      if (!path) throw new Error('no home folder')
-      await $.fs.write(path, text)
-      live.lastText = text
-    } catch (error) {
-      return { text: `Screen share ${value ? 'on' : 'off'} in this session only; other sessions not told (${
-        String(error).slice(0, 120)}).` }
+      const value = arg === '' ? !(await switchNow($)) : arg === 'on'
+      apply($, value)
+      const text = `${JSON.stringify({ on: value })}\n`
+      const path = await flagPath($)
+      try {
+        if (!path) throw new Error('no home folder')
+        await $.fs.write(path, text)
+        live.lastText = text
+      } catch (error) {
+        return { text: `Screen share ${value ? 'on' : 'off'} in this session only; other sessions not told (${
+          String(error).slice(0, 120)}).` }
+      }
+      return { text: value ? 'Screen share on: personal and secret text is hidden in what every session here draws. '
+        + '`!` commands and their output, and slash-command arguments, still show. '
+        + '/screen-share off ends it.' : 'Screen share off.' }
+    } finally {
+      live.commandsFinished += 1
     }
-    return { text: value ? 'Screen share on: personal and secret text is hidden in what every session here draws. '
-      + '`!` commands and their output, and slash-command arguments, still show. '
-      + '/screen-share off ends it.' : 'Screen share off.' }
   })
 
   for (const component of ['UserMessage', 'AssistantMessage', 'CommandOutput', 'InfoNotice'] as const) {

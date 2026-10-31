@@ -10,6 +10,16 @@ const slashes = (path: string) => path.replace(/\\/g, '/')
 const flagOf = (profile: string) => `${slashes(profile)}/.claude/cide/screen-share.json`
 const FLAG = flagOf(PROFILE)
 
+// Holds the next disk call open: `reached` once it is under way, `release` lets it finish.
+type Hold = { entered: () => void; until: Promise<unknown> }
+const newHold = () => {
+  let entered = () => {}
+  let release = () => {}
+  const reached = new Promise(resolve => { entered = () => resolve(undefined) })
+  const until = new Promise(resolve => { release = () => resolve(undefined) })
+  return { hold: { entered: () => entered(), until } as Hold, gate: { reached, release: () => release() } }
+}
+
 // The engine beneath the mod: disk (`files`, shared as another process's writes would be), git, clock, status.
 const world = (on: On, flag?: string, profile = PROFILE) => {
   const files = new Map<string, string>(flag === undefined ? [] : [[flagOf(profile), flag]])
@@ -19,9 +29,26 @@ const world = (on: On, flag?: string, profile = PROFILE) => {
   let invalidations = 0
   const clock = mock.clock(on, { now: 1_000 })
   mock.env(on, { USERPROFILE: profile })
-  on('fs.read', ($, e) => (files.has(slashes(e.path)) ? { value: files.get(slashes(e.path))! } : { deny: 'ENOENT' }))
+  let heldRead: Hold | null = null
+  let heldWrite: Hold | null = null
+  on('fs.read', async ($, e) => {
+    const text = files.get(slashes(e.path)) // the disk answered: a hold delays only the reader's seeing it
+    const hold = heldRead
+    heldRead = null
+    if (hold) {
+      hold.entered()
+      await hold.until
+    }
+    return text === undefined ? { deny: 'ENOENT' } : { value: text }
+  })
   on('fs.exists', ($, e) => ({ value: files.has(slashes(e.path)) }))
-  on('fs.write', ($, e) => {
+  on('fs.write', async ($, e) => {
+    const hold = heldWrite
+    heldWrite = null
+    if (hold) {
+      hold.entered()
+      await hold.until
+    }
     files.set(slashes(e.path), e.text)
     return { value: undefined }
   })
@@ -51,7 +78,17 @@ const world = (on: On, flag?: string, profile = PROFILE) => {
     const { Text } = $.ui.resolve(e)
     return <Text>{`engine ${JSON.stringify(e.props)}`}</Text>
   })
-  return { files, statuses, specs, seen, clock, invalidations: () => invalidations }
+  const holdRead = () => {
+    const { hold, gate } = newHold()
+    heldRead = hold
+    return gate
+  }
+  const holdWrite = () => {
+    const { hold, gate } = newHold()
+    heldWrite = hold
+    return gate
+  }
+  return { files, statuses, specs, seen, clock, invalidations: () => invalidations, holdRead, holdWrite }
 }
 
 // The first Text the surface drew for one instance of the component.
@@ -270,6 +307,78 @@ test("the poll: another session's flip shows within 2 s; a missing or broken fil
     await w.clock.advance(2_000)
     expect(w.statuses.at(-1)).toBeUndefined()
     expect(w.invalidations()).toBeGreaterThan(before)
+  })
+
+const OFF_TEXT = '{"on":false}\n'
+const startedOff = async ($: Engine, on: On) => {
+  const w = world(on, OFF_TEXT)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
+  await w.clock.settle()
+  return w
+}
+const commandOn = ($: Engine) => $.command.run({ command: 'screen-share', args: 'on' } as never)
+const expectStaysOn = async ($: Engine, w: ReturnType<typeof world>, ticking: Promise<unknown>) => {
+  await ticking
+  await w.clock.settle()
+  expect(JSON.parse(w.files.get(FLAG)!)).toEqual({ on: true })
+  expect(w.statuses.at(-1)).toBe('screen share on')
+  expect(await drawnText($, 'terminal', 'UserMessage', MESSAGES[0].props)).not.toMatch(/samq/)
+}
+
+test("a poll read begun before a command's write never changes the state", async ($, on) => {
+  const w = await startedOff($, on)
+  const read = w.holdRead()
+  const ticking = w.clock.advance(2_000)
+  await read.reached // holds the old text
+  await commandOn($)
+  read.release()
+  await expectStaysOn($, w, ticking)
+})
+
+test('a poll read begun and landed while a command writes never changes the state', async ($, on) => {
+  const w = await startedOff($, on)
+  w.files.set(FLAG, '{"on":false}') // new text this load has not polled, so only the guard stops the read
+  const write = w.holdWrite()
+  const running = commandOn($)
+  await write.reached
+  await w.clock.advance(2_000)
+  await w.clock.settle()
+  expect(w.statuses.at(-1)).toBe('screen share on')
+  write.release()
+  await running
+  await expectStaysOn($, w, Promise.resolve())
+})
+
+test('a poll read begun while a command writes and landed after it never changes the state', async ($, on) => {
+  const w = await startedOff($, on)
+  const write = w.holdWrite()
+  const running = commandOn($)
+  await write.reached
+  const read = w.holdRead()
+  const ticking = w.clock.advance(2_000)
+  await read.reached // the old text: the write has not landed
+  write.release()
+  await running
+  read.release()
+  await expectStaysOn($, w, ticking)
+})
+
+test('an outside edit still applies on the next tick after a read was discarded, even to the discarded text',
+  async ($, on) => {
+    const w = await startedOff($, on)
+    const read = w.holdRead()
+    const ticking = w.clock.advance(2_000)
+    await read.reached
+    await commandOn($)
+    read.release()
+    await ticking
+    await w.clock.settle()
+    w.files.set(FLAG, OFF_TEXT) // another process: the same text the discarded read held
+    await w.clock.advance(2_000)
+    expect(w.statuses.at(-1)).toBeUndefined()
+    w.files.set(FLAG, '{"on":true}')
+    await w.clock.advance(2_000)
+    expect(w.statuses.at(-1)).toBe('screen share on')
   })
 
 test('a broken flag file at load fails closed: on', async ($, on) => {
