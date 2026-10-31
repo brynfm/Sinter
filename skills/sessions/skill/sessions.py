@@ -385,7 +385,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                          phase=args.phase)
     if args.command == 'job':
         return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
-                       args.phase, args.after)
+                       args.phase, args.after, agent_seen=args.agent_seen)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -581,6 +581,8 @@ def build_parser() -> argparse.ArgumentParser:
     working.add_argument('--title', help='rename it, one line')
     working.add_argument('--merge', help='close it as merged into this job (j<id>), which becomes current')
     working.add_argument('--event-file', help="the coordinator mod's report of a call; deleted after reading")
+    working.add_argument('--agent-seen', help="the coordinator mod's report of an agent: <model> [effort]; the "
+                                              'current job keeps the strongest')
     working.add_argument('--project', help='link it to a project (p<id>), or none')
     working.add_argument('--phase', help='its phase in the project: analysis, design, build, rollout, or none')
     working.add_argument('--after', action='append',

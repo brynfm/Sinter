@@ -254,6 +254,8 @@ def test_schema_9_upgrade_keeps_asks_and_adds_remote_fields(tmp_path):
         conn.execute("INSERT INTO asks (session, id, run, why, at) SELECT id, 3, '', 'Which way?', "
                      "'2026-10-06T20:00:00Z' FROM sessions WHERE conversation_id = ?", (SID_A,))
         conn.execute('ALTER TABLE projects DROP COLUMN rank')
+        conn.execute('ALTER TABLE jobs DROP COLUMN model')
+        conn.execute('ALTER TABLE jobs DROP COLUMN effort')
         conn.execute('PRAGMA user_version = 8')
     [item] = sessions.load_session_files(project(tmp_path))[SID_A].asks  # the read upgrades first
     assert (item.id, item.why, item.detail, item.at_pc) == (3, 'Which way?', '', False)

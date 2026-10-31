@@ -217,9 +217,11 @@ def test_rank_upgrade_from_nine(tmp_path):
     store.create(conn)
     store.new_project(conn, 'Secrets', None, '2026-10-01', None, '', '2026-10-01T09:00:00Z', 'session')
     conn.execute('ALTER TABLE projects DROP COLUMN rank')
+    conn.execute('ALTER TABLE jobs DROP COLUMN model')
+    conn.execute('ALTER TABLE jobs DROP COLUMN effort')
     conn.execute('PRAGMA user_version = 9')
     store.upgrade(conn, 9)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 10
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert store.project(conn, 1)['rank'] is None
 
 

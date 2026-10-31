@@ -23,12 +23,12 @@
       }
     },
     "coordinator/roadmap/app.js": {
-      "sha256": "74b17022396ad18314896a13bc20602cc277a82138617e3e8577830e448a5bab",
+      "sha256": "540b78f7e87fb2012474bfd5b326855014c66966a7a817aa1fad216db20dbf7e",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/roadmap/app.ts": "fea6ce69491d7d4e9176e3625ecd1ef6e894702e0bc6dc38991bbd5e859b035e",
+        "coordinator/roadmap/app.ts": "50fc334dd400093066350931cc201f906f802b1481cc0d5ec831e8c18f8696a5",
         "coordinator/roadmap/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7"
       }
     },

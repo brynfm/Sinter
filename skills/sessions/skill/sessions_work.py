@@ -397,14 +397,30 @@ def _own_open(conn: store.Connection, key: int, number: int):
     return found
 
 
+def _agent_seen(root: Path, env: Mapping[str, str], now: datetime, seen: str) -> int:
+    """The mod's report of an agent, on the session's current job. None current: nothing, no error."""
+    caller = _session_caller(root, env, writes=True)
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    with _writing(caller.root) as conn:
+        key = _own_key(conn, caller, mine)
+        found = store.current_job(conn, key) if key is not None else None
+        if found is not None:
+            store.keep_agent_level(conn, found['id'], seen)
+    return 0
+
+
 def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str] = (), stage: str | None = None,
             title: str | None = None, merge: str | None = None, event_file: str | None = None,
             project: str | None = None, phase: str | None = None, after: list[str] | None = None,
-            state_of: Callable[[int, int | None], State] = process_state) -> int:
+            state_of: Callable[[int, int | None], State] = process_state, agent_seen: str | None = None) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
     2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and phase, and what it
-    comes after (projects spec). --event-file: the mod's report."""
+    comes after (projects spec). --event-file, --agent-seen: the mod's reports."""
     words = list(words)
+    if agent_seen is not None:
+        if words or any(value is not None for value in (stage, title, merge, event_file, project, phase, after)):
+            raise Refusal('--agent-seen takes nothing else.')
+        return _agent_seen(root, env, now, agent_seen)
     if event_file is not None:
         if words or any(value is not None for value in (stage, title, merge, project, phase, after)):
             raise Refusal('--event-file takes nothing else.')

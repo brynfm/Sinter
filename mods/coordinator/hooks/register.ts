@@ -128,6 +128,7 @@ const live = {
   here: null as Here | null, // `here --json`'s last answer, which the pane draws
   paneError: null as string | null, // why the last `here --json` gave no data; null once one did
   paneRows: new Set<number>(), // the job rows the person opened
+  levelSent: new Set<string>(), // j25: agents whose model and effort went to the current job
   terminalNote: null as string | null, // why the pane's last Open terminal opened none; cleared by the next press
   agents: new Map() as Running, // this session's agents running now (agents.ts)
   agentsSaved: null as number | null, // the count `sessions.py agents` last saved; null: none yet by this load
@@ -241,17 +242,33 @@ const deskProjectFolder = async ($: EngineInterface, session: string) => {
 
 // j22: model and effort from the agent's meta file (the agent.spawn event has `model`, no `effort`). Read only, by this
 // one path; a miss or failure leaves the row as it is.
-const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
-  if (!deskMetaDue(live.desk, id, now)) return
-  let meta = null
+const agentMetaFile = async ($: EngineInterface, id: string) => {
   try {
     const session = await $.session.id()
     const folder = await deskProjectFolder($, session)
-    if (folder !== null) meta = agentMeta(await $.fs.read(`${folder}/${session}/subagents/agent-${id}.meta.json`))
+    return folder === null ? null : agentMeta(await $.fs.read(`${folder}/${session}/subagents/agent-${id}.meta.json`))
   } catch {
-    // Not there, or not readable: asked again until the wait is over.
+    return null // Not there, or not readable: the caller asks again.
   }
-  deskMetaRead(live.desk, id, meta, now)
+}
+
+const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
+  if (!deskMetaDue(live.desk, id, now)) return
+  deskMetaRead(live.desk, id, await agentMetaFile($, id), now)
+}
+
+// j25: the roadmap's difficulty. An agent's first step with a readable meta file reports to the session's current
+// job, once per agent per mod load; no session step, nothing awaited by the step (a resume repeating it is harmless:
+// the job keeps the strongest).
+const jobLevelSeen = async ($: EngineInterface, id: string) => {
+  if (live.levelSent.has(id)) return
+  live.levelSent.add(id)
+  const meta = await agentMetaFile($, id)
+  if (!meta?.model) {
+    live.levelSent.delete(id)
+    return
+  }
+  await runSessions($, ['job', '--agent-seen', [meta.model, meta.effort].filter(Boolean).join(' ')], EVENT_TIMEOUT_MS)
 }
 
 // The pane's Agents section: rows from module memory, the total from $.state (read here: its writes redraw). A
@@ -1347,6 +1364,7 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     const response = yield* next(e)
     if (e.agentId === undefined) return response
+    void jobLevelSeen($, e.agentId).catch(error => note($, `agent level not recorded: ${String(error).slice(0, 120)}`).catch(() => {}))
     try {
       const usage = response?.usage
       if (!usage) return response

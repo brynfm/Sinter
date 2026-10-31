@@ -57,7 +57,8 @@
     const state = job.closed ? 'done ' + job.closed : job.stage
     const plan = job.planTotal !== null ? `, plan ${job.planDone ?? 0} of ${job.planTotal}` : ''
     const waits = job.waitsOn.length ? `, waits on ${job.waitsOn.map(id => `j${id}`).join(', ')}` : ''
-    return state + plan + waits
+    const level = job.model ? `, hardest agent ${[job.model, job.effort].filter(Boolean).join(' ')}` : ''
+    return state + plan + level + waits
   }
 
   const drawRadial = (data             )       => {

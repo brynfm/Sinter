@@ -3,7 +3,7 @@
 // SVG text only. Future = counts and order, never a predicted date.
 
 type RoadmapJob = { id: number; title: string; stage: string; closed: string | null
-  planDone: number | null; planTotal: number | null; model: string | null; waitsOn: number[] }
+  planDone: number | null; planTotal: number | null; model: string | null; effort: string | null; waitsOn: number[] }
 // `id` null: the jobs linked to no project, last; the page names that group.
 type RoadmapGroup = { id: number | null; name: string | null; rank: number | null; due: string | null
   dateState: string | null; closedHow: string | null; open: number; done: number; jobs: RoadmapJob[] }
@@ -56,7 +56,8 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
     const state = job.closed ? 'done ' + job.closed : job.stage
     const plan = job.planTotal !== null ? `, plan ${job.planDone ?? 0} of ${job.planTotal}` : ''
     const waits = job.waitsOn.length ? `, waits on ${job.waitsOn.map(id => `j${id}`).join(', ')}` : ''
-    return state + plan + waits
+    const level = job.model ? `, hardest agent ${[job.model, job.effort].filter(Boolean).join(' ')}` : ''
+    return state + plan + level + waits
   }
 
   const drawRadial = (data: RoadmapData): void => {

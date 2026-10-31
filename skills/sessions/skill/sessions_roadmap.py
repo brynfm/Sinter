@@ -97,7 +97,7 @@ def _job_data(row: sqlite3.Row, held: Mapping[int, list]) -> dict:
     return {'id': row['id'], 'title': row['title'], 'stage': row['stage'],
             'closed': _local_date(row['closed_at']) if row['closed_at'] else None,
             'planDone': row['plan_done'], 'planTotal': row['plan_total'],
-            'model': row['model'] if 'model' in row.keys() else None,  # the column comes with its own schema step
+            'model': row['model'], 'effort': row['effort'],
             'waitsOn': [edge['after'] for edge in held.get(row['id'], [])]}
 
 

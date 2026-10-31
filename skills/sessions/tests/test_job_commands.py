@@ -16,6 +16,29 @@ def run(root, *argv):
     return cli(root, *argv, **ME)
 
 
+def test_agent_seen_keeps_the_strongest_pair_on_the_current_job(tmp_path, capsys):
+    crew(tmp_path)
+    assert run(tmp_path, 'job', 'new', 'Build') == 0
+    for seen, expected in (('sonnet medium', ('sonnet', 'medium')), ('opus high', ('opus', 'high')),
+                           ('sonnet max', ('opus', 'high')), ('claude-opus-5-5 xhigh', ('opus', 'xhigh')),
+                           ('opus', ('opus', 'xhigh')), ('other-model high', ('opus', 'xhigh')),
+                           ('fable', ('fable', None)), ('opus max', ('fable', None))):
+        assert run(tmp_path, 'job', '--agent-seen', seen) == 0
+        [only] = jobs_of(tmp_path)
+        assert (only['model'], only['effort']) == expected, seen
+
+
+def test_agent_seen_with_no_current_job_does_nothing(tmp_path, capsys):
+    crew(tmp_path)
+    assert run(tmp_path, 'job', '--agent-seen', 'opus high') == 0
+    assert jobs_of(tmp_path) == []
+
+
+def test_agent_seen_takes_nothing_else(tmp_path, capsys):
+    crew(tmp_path)
+    assert run(tmp_path, 'job', '--agent-seen', 'opus', '--stage', 'build') == 2
+
+
 def test_an_event_file_moves_the_job_and_is_deleted(tmp_path, capsys):
     crew(tmp_path)
     path = event_file(tmp_path, {'kind': 'skill', 'skill': 'superpowers:brainstorming', 'args': 'Jobs on the board'})

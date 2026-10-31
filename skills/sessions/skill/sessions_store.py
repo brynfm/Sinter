@@ -19,7 +19,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -219,10 +219,13 @@ _ASK_REMOTE = (
 # Schema 10 (roadmap page): a project's place on the roadmap; None: unranked.
 _PROJECT_RANK = ('ALTER TABLE projects ADD COLUMN rank INTEGER',)
 
+# Schema 11 (roadmap difficulty): the strongest agent seen under a job; None: no agent seen.
+_JOB_AGENT_LEVEL = ('ALTER TABLE jobs ADD COLUMN model TEXT', 'ALTER TABLE jobs ADD COLUMN effort TEXT')
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
-    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK}
+    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL}
 
 
 class StoreError(Exception):
@@ -335,7 +338,8 @@ def create(conn: Connection) -> None:
         for statement in SCHEMA:
             conn.execute(statement)
         _rebuild_jobs(conn)  # SCHEMA is the version-3 shape: one source for create and upgrade
-        for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE, *_PROJECT_RANK):
+        for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE, *_PROJECT_RANK,
+                          *_JOB_AGENT_LEVEL):
             conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -902,6 +906,36 @@ def set_stage(conn: Connection, number: int, stage: str, stamp: str, by: str, no
         conn.execute('UPDATE jobs SET stage = ?, stage_at = ? WHERE id = ?', (stage, stamp, number))
         _history(conn, number, stage, stamp, by, note)
     return True
+
+
+MODEL_FAMILIES = ('haiku', 'sonnet', 'opus', 'fable')  # weakest first
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')  # weakest first
+
+
+def _agent_level(seen: str) -> tuple[str, str | None] | None:
+    """`<model> [effort]`: an alias or a full id, by family word. No known family: None; unknown effort: not known."""
+    words = seen.lower().split()
+    family = next((name for name in MODEL_FAMILIES if words and name in words[0]), None)
+    if family is None:
+        return None
+    return family, words[1] if len(words) > 1 and words[1] in EFFORTS else None
+
+
+def _level_order(model: str, effort: str | None) -> tuple[int, int]:
+    return MODEL_FAMILIES.index(model), EFFORTS.index(effort) if effort in EFFORTS else -1
+
+
+def keep_agent_level(conn: Connection, number: int, seen: str) -> None:
+    """The job keeps the strongest agent seen: model first, then effort, as one pair. No history row."""
+    level = _agent_level(seen)
+    if level is None:
+        return
+    with classified(conn.path):
+        found = conn.execute('SELECT model, effort FROM jobs WHERE id = ?', (number,)).fetchone()
+        kept = found['model'] if found is not None else None
+        if found is None or (kept in MODEL_FAMILIES and _level_order(kept, found['effort']) >= _level_order(*level)):
+            return
+        conn.execute('UPDATE jobs SET model = ?, effort = ? WHERE id = ?', (*level, number))
 
 
 def set_fields(conn: Connection, number: int, **fields: object) -> None:

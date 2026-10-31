@@ -341,6 +341,8 @@ def test_a_version_6_database_keeps_its_asks_through_the_upgrade(tmp_path):
     conn.execute("INSERT INTO asks (session, id, run, why, at) SELECT id, 1, ?, ?, '2026-10-06T20:00:00Z' FROM "
                  'sessions WHERE conversation_id = ?', (RUN, WHY, SID_A))
     conn.execute('ALTER TABLE projects DROP COLUMN rank')
+    conn.execute('ALTER TABLE jobs DROP COLUMN model')
+    conn.execute('ALTER TABLE jobs DROP COLUMN effort')
     conn.execute('PRAGMA user_version = 6')
     store.commit(conn)
     conn.close()

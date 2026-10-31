@@ -84,7 +84,8 @@ def test_a_version_seven_database_gains_the_agents_table(tmp_path):
         conn.execute('DROP TABLE agents')
         for step in ('DROP TABLE ask_answers', 'ALTER TABLE asks DROP COLUMN detail',
                      'ALTER TABLE asks DROP COLUMN at_pc',  # schema 9 not yet made
-                     'ALTER TABLE projects DROP COLUMN rank'):  # nor 10
+                     'ALTER TABLE projects DROP COLUMN rank',  # nor 10
+                     'ALTER TABLE jobs DROP COLUMN model', 'ALTER TABLE jobs DROP COLUMN effort'):  # nor 11
             conn.execute(step)
         conn.execute('PRAGMA user_version = 7')
     agents(tmp_path, 3)

@@ -119,7 +119,7 @@ def test_job_fields(tmp_path):
         conn.execute('UPDATE jobs SET plan_done = 2, plan_total = 7 WHERE id = ?', (number,))
     [only] = data(tmp_path)['groups'][0]['jobs']
     assert only == {'id': number, 'title': 'with plan', 'stage': 'intake', 'closed': None, 'planDone': 2,
-                    'planTotal': 7, 'model': None, 'waitsOn': []}
+                    'planTotal': 7, 'model': None, 'effort': None, 'waitsOn': []}
 
 
 def test_waits_on_lists_open_targets_only(tmp_path):
@@ -304,6 +304,8 @@ def test_roadmap_upgrades_v9(tmp_path):
     with sessions._writing(seeded(tmp_path)) as conn:
         job(conn, 'from before')
         conn.execute('ALTER TABLE projects DROP COLUMN rank')
+        conn.execute('ALTER TABLE jobs DROP COLUMN model')
+        conn.execute('ALTER TABLE jobs DROP COLUMN effort')
         conn.execute('PRAGMA user_version = 9')
     assert run(tmp_path, page_files(tmp_path)) == 0
     assert [item['title'] for item in written(tmp_path)['groups'][0]['jobs']] == ['from before']
