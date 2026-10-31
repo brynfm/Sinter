@@ -4,13 +4,14 @@ A contribution is an issue on the CIDE repo (private). Work machines contribute 
 issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
 out.
 
-When: the user asks ("contribute this project's pieces to stacks"); or a piece the catalog lacks has worked in this
+When: the user asks ("contribute this project's pieces to stacks", its sessions too); or a piece the catalog lacks has worked in this
 project for weeks, or a lesson about an existing entry was learned: offer once, in one line.
 
 1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
    lines a read). Read `INDEX.md` and the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
-   correction, new stack. The user picks. A pick in step 2 is not a yes to post.
+   correction, new stack, sessions for a stack (from `sessions.py` notes: roles that kept their context and earned
+   it; one a job could have held, leave out). The user picks. A pick in step 2 is not a yes to post.
 3. Rules for every field, the title included:
    - Strip: host names, URLs, IP addresses, file paths, repository or branch names,
      internal product, team or system names, internal packages or libraries, table or field names, customer or
@@ -25,7 +26,7 @@ project for weeks, or a lesson about an existing entry was learned: offer once, 
 4. Per pick, write the body, already stripped, to a file: `<cide>/issues/<YYYY-MM-DD>-stacks-<short>.md`
    (`<cide>` = the CIDE folder on this machine, the one holding `cide.py`; the folder is gitignored). Shape:
 
-       # stacks: <new piece|lesson|correction|new stack>: <name>
+       # stacks: <new piece|lesson|correction|new stack|sessions for <stack>>: <name>
        Realm:
        Piece (version used):
        Project: <generic description>, machine <its --machine name>, in use since <month>, scale <rough band>
@@ -34,6 +35,9 @@ project for weeks, or a lesson about an existing entry was learned: offer once, 
        Went well:
        Went wrong, and the fix:
        Pick it again? <yes or no, and why>
+
+   Sessions: Piece = each role, generic name, what it owned and did not; Went well = what it held that a job could
+   not; Went wrong = a role too narrow, or never used.
 
 5. Check the file against step 3 yourself. Print the title and body exactly as in the file, with the account it
    would post as (step 6), and post only on their yes to that print. A change the user asks for: edit the file and

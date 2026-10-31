@@ -43,7 +43,8 @@ Steps for an empty folder, in order:
    Languages rule (CIDE `rules/languages.md`): where the code runs decides.
 4. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
 5. **Sessions:** `/sessions setup --user <name>` (needs the git repo from step 1), its project part drafted from
-   CLAUDE.md and README; one session. A coordinator only once ~3+ sessions have steady work. Then `sessions.py
+   CLAUDE.md and README; one session. The stack's `## Sessions` map: show it once; roles open as their work arrives
+   (`/sessions suggest`). A coordinator only once ~3+ sessions have steady work. Then `sessions.py
    check`: in a sandboxed Bash it says whether CIDE's sandbox rules are installed, and gives the user's command when
    not. Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 6. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes

@@ -24,6 +24,13 @@ description: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins w
 - [electron-node-tests](../pieces/electron-node-tests.md): JS/TS tests without a Node install
 - [decision-records](../pieces/decision-records.md): dated design docs
 
+## Sessions
+
+A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+
+- dev (tried): skills, mods, rules, settings, install; pushes and installs. Not test budgets or audits. Opens: at the start.
+- project manager (tried): open tasks grouped into projects, their order, the roadmap. Not code, not the day's pacing. Opens: tasks pass what one list holds.
+
 ## Proven by
 
 - CIDE: Claude tooling repo, skills + plugins installed on several machines; since 2026-10.

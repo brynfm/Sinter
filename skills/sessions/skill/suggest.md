@@ -8,7 +8,12 @@ the script in this folder, as in SKILL.md.
    the listing's notes (`sessions.py`), and `sessions.py space`.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
-3. **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
+3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; stacks skill, `stacks/<name>.md`,
+   `## Sessions`): show the whole map with each role's status, and which have work now. Propose opening those only;
+   the rest open when their first real work arrives (their line says when). A role = a session only when its context
+   builds up over many tasks; a job done now and then stays a skill or agent. Fit the map to the project: rename, merge,
+   drop. Then the commits below decide the rest.
+   **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
    reason and let the user trim. An empty or young repo (no area with steady work yet): one session, no
    coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work.

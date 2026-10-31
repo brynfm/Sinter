@@ -39,6 +39,15 @@ description: Python + Dash app served on localhost: data, charts, tables, one us
 - [mcp-thin-adapter](../pieces/mcp-thin-adapter.md): typed access for sessions, a third adapter over the core (optional)
 - [encrypted-archive-backup](../pieces/encrypted-archive-backup.md): data and secrets git does not hold (optional)
 
+## Sessions
+
+A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+
+- core (suggested): calculations and domain logic, golden numbers. Not callbacks or layouts. Opens: first calculation people rely on.
+- GUI (suggested): pages, callbacks, charts, tokens. Not calculations. Opens: pages pass a handful.
+- data (suggested): intake, schema, migrations, storage upkeep. Opens: first outside data feed.
+- services (suggested): Windows service, tasks, watchdog, deploys. Opens: first worker that outlives the GUI.
+
 ## Proven by
 
 - A data web app: data web app with background jobs; in use before 2026-07; ~448 test files, 158 decision

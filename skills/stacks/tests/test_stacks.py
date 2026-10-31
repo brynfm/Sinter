@@ -10,9 +10,10 @@ STATUSES = {'proven', 'tried', 'suggested', 'gap'}
 KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
 SECTIONS = {
     'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
-    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Proven by', '## Gaps'],
+    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Proven by', '## Gaps'],
 }
 MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|Users/')  # as new-project's test_templates_hold_no_machine_path
+ROLE = re.compile(r'^- [^(\n]+ \((proven|tried|suggested)\): ', re.MULTILINE)
 PIECE_LINK = re.compile(r'\]\(\.\./pieces/([a-z0-9-]+)\.md\)')
 
 
@@ -74,6 +75,20 @@ def test_stack_pieces_resolve():
         assert named, path.name
         for name in named:
             assert (SKILL / 'pieces' / f'{name}.md').is_file(), f'{path.name}: {name}'
+
+
+def test_each_stack_proposes_sessions_each_marked_by_its_proof():
+    # j21: a role says how far it is proven, as an entry does; every line under the map is a role.
+    for path in sorted((SKILL / 'stacks').glob('*.md')):
+        _, body = split_front(path)
+        lines = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
+        assert lines and all(ROLE.match(line) for line in lines), path.name
+
+
+def test_contribute_and_integrate_take_sessions():
+    contribute = (SKILL / 'contribute.md').read_text(encoding='utf-8')
+    integrate = (SKILL / 'integrate.md').read_text(encoding='utf-8')
+    assert 'sessions for <stack>' in contribute and '## Sessions' in integrate
 
 
 def test_index_matches_entries():

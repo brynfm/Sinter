@@ -32,6 +32,15 @@ description: Desktop app for the user: proven only as a local web app in the bro
 - [decision-records](../pieces/decision-records.md): why each choice was made
 - [egui-eframe-tray](../pieces/egui-eframe-tray.md): native route, tried
 
+## Sessions
+
+A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+
+- core (tried): pipeline, profiles, tuning window, gates, specs and plans. Not hardware or models. Opens: at the start.
+- hardware (tried): one device or sensor: protocol, firmware side, bring-up. Not the pipeline. Opens: first device work beyond a stub.
+- model (tried): datasets, training, evaluation, inference crate. Not plugging it in. Opens: the app trains its own model.
+- site (tried): website and store pages. Not the app. Opens: the app ships to others.
+
 ## Proven by
 
 Status gap: native route days old, not proven: a native desktop app with hardware input, egui-eframe-tray + rust

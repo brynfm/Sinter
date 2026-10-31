@@ -11,6 +11,8 @@ By hand, with the user; how this works is revisited after the first batch.
 3. Status from the proof: weeks of real use in a project -> `proven`; early or small -> `tried`; not used yet ->
    `suggested`. `proven_by` takes the contribution's generic description of a work project, never its real name.
    Lessons keep their project and month.
+   Sessions for a stack: into that stack's `## Sessions`, same status words; another project's same role adds proof,
+   a new line only for a new role.
 4. Check the entry again for confidential detail before it lands (`contribute.md` step 3).
 5. Update `INDEX.md`; run CIDE's `skills/stacks/tests` (pytest); commit by pathspec; close the issue with the commit
    (`gh issue close <number> --comment "<hash>"`); push.

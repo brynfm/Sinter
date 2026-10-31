@@ -22,6 +22,15 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 - [gate-scripts](../pieces/gate-scripts.md): gates exit non-zero, quiet output
 - [vercel](../pieces/vercel.md): hosting, previews per branch, AI agent runtime (optional)
 
+## Sessions
+
+A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+
+- frontend (suggested): pages, components, design tokens, browser tests. Not APIs. Opens: first real page.
+- backend (suggested): APIs, business logic, jobs. Not schema changes, not sign-in. Opens: first API past a stub.
+- auth (suggested): sign-in, sessions, permissions. Builds them; the security session audits them. Opens: first login.
+- database (suggested): schema, migrations, query cost, data fixes. Not business logic. Opens: first migration on data that matters.
+
 ## Proven by
 
 Not yet used by a project of the user's. Default from new-project's former web type (TypeScript, `tsc --noEmit`, unit
