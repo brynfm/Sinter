@@ -6,7 +6,8 @@ model may be. Efficient, never at accuracy's cost (the user, 2026-10-17).
 
 | Agent | Model | Effort to pass |
 |---|---|---|
-| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
+| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
+| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, network prediction) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | by task, no fixed model: small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |

@@ -13,5 +13,7 @@
   {"date": "2026-10-30", "title": "session effort xhigh -> high; output style Concise",
    "metrics": ["output", "ratio"]},
   {"date": "2026-10-31", "title": "mechanical agents at medium",
+   "metrics": ["agentInputMedian"]},
+  {"date": "2026-10-31", "title": "spec and final reviews at Opus; Fable for the most demanding only",
    "metrics": ["agentInputMedian"]}
 ]
