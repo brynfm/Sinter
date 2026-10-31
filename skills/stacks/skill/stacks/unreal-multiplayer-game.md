@@ -25,9 +25,12 @@ description: Unreal 5 C++ multiplayer game: plugins, CSV tuning, scripted editor
 - [blender-recipes](../pieces/blender-recipes.md): every 3D asset by script
 - [elevenlabs-audio](../pieces/elevenlabs-audio.md): sound effects
 - [git-lfs](../pieces/git-lfs.md): binary assets in git
-- [gate-scripts](../pieces/gate-scripts.md): build, test, dedicated-server run check
+- [gate-scripts](../pieces/gate-scripts.md): build, test, dedicated-server run check, graded bot match
 - [decision-records](../pieces/decision-records.md): doctrine + evidence
 - [python](../pieces/python.md): editor and Blender scripts (hosts run only Python)
+- [shared-tree-sessions](../pieces/shared-tree-sessions.md): several sessions, one tree
+- [server-authority-register](../pieces/server-authority-register.md): every network entry point checked and counted
+- [modelling-loop](../pieces/modelling-loop.md): complex assets in capped rounds with a critic
 
 ## Proven by
 

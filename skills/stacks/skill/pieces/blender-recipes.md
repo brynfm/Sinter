@@ -18,7 +18,7 @@ description: Every 3D asset built by Blender script recipes; 2D by SVG. Never AI
 
 ## Cons
 
-- Complex assets take several review rounds.
+- Complex assets take several review rounds -> [modelling-loop](modelling-loop.md).
 - Organic shapes hard by script.
 
 ## Lessons

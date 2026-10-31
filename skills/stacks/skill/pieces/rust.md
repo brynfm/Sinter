@@ -36,9 +36,12 @@ Not when:
 ## Lessons
 
 - 22 agent worktrees, each with its own `target/`, held 114 GiB -> one shared `CARGO_TARGET_DIR`; remove a worktree once merged (native desktop app, 2026-10).
-- Debug tests waited on slow numeric crates -> `opt-level` per package, only where measured to help (native desktop app, 2026-10).
+- Debug tests waited on slow numeric crates -> `opt-level` per package, only where measured to help. One slow test: 47 s at start; 28 s hot pipeline crates at 3; 29 s every dependency at 3 too (no gain); 13.7 s main crate also at 1; 9.1 s at 2 or 3. Main crate full rebuild: 29 s at 0, 40 s at 1, 50 s at 2, 54 s at 3 -> main crate 1, level 3 only on small hot crates; assertions and overflow checks stay on (native desktop app, 2026-10-29).
 - No person reviews the code -> build gate runs clippy with warnings as errors (native desktop app, 2026-10).
 - Testing each crate alone added a guarded start per target, run one after another -> crates sharing one main binary = one test target (native desktop app, 2026-10).
+- `cargo test` runs test binaries serially -> list them from a no-run build's JSON output, run in parallel, each with own data folder and log; timing tests alone. ~2,400 tests, 16 logical cores: 105.7 s serial, ~36 s eight at once (2.9x), twelve no faster. Own small runner over cargo-nextest so the gate's data guard stays in charge of each binary; worth it past a minute with many binaries (native desktop app, 2026-10-30).
+- MSVC: test binary run in place for profiling held its file; another session's rebuild failed twice at link -> copy the binary out of the build folder before running by hand (native desktop app, 2026-10).
+- Windows: virus scanner briefly holds a just-written file; tests failed now and then, passed alone. 305 waits, holds 10-35 ms; polling every 10 ms took waits from ~30 s to ~6 s total -> short poll, never one long sleep or a retry; failed save names its step (native desktop app, 2026-10-29).
 - `strip` left the MSVC linker's `/DEBUG` on -> ship build adds `/DEBUG:NONE`; a gate proves exe free of personal data and runnable from an empty folder (native desktop app, 2026-10).
 - Library function panicked on a value it could not use -> returns a refusal the caller handles (native desktop app, 2026-10).
 - Code assuming "cannot fail" still stops the program: a public outage traced to one such line (reported, 2025-11) -> treat `unwrap` in long-running code as a defect unless a comment says why it holds.

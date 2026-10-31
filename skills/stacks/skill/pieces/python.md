@@ -31,11 +31,13 @@ description: Python: proven language for local apps, data work, tools that run a
 ## Lessons
 
 - Windows pip installs CPU-only torch -> install torch separately from the CUDA index (a data web app, by 2026-10).
+- One `pd.NA` in arithmetic on a float64 frame turned every column to object dtype, later numeric calls failed; one bad row, looked sporadic -> `np.nan` as undefined value in float arithmetic (a data web app, pandas 2.3, 2026-08).
+- `faulthandler.dump_traceback_later` with repeat caused access violations in long pandas and NumPy work on Windows: 3 of 3 crashed, 5 of 5 clean with `faulthandler.enable()` only; crash site moved, looked like memory corruption -> `enable()` only; trust a native crash only after it reproduces with no faulthandler (a data web app, 2026-06).
 
 ## Proven by
 
-- A data web app: 3.13 on Windows, global interpreter, no venv, `pip install -r requirements.txt`; CI matrix
-  3.10-3.12 Linux + Windows; ~448 test files (2026-10-21).
+- A data web app: 3.13 on Windows, global interpreter, no venv, `pip install -r requirements.txt`; ~448 test files
+  (2026-10-21). CI matrix 3.10-3.12 configured, never run (no git remote), and 3.13 in daily use sits outside it.
 - A trainer web app: pyproject with a dev extra, a venv (unconfirmed: inferred from its .gitignore); 2026-08.
 - CIDE: standard-library tools; since 2026-10.
 

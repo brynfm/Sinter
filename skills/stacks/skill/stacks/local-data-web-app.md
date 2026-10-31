@@ -36,6 +36,8 @@ description: Python + Dash app served on localhost: data, charts, tables, one us
 - [clientside-js-module](../pieces/clientside-js-module.md): timing-critical interaction in the browser (optional)
 - [daemon-thread-jobs](../pieces/daemon-thread-jobs.md): background page jobs in-process (optional)
 - [windows-service-and-tasks](../pieces/windows-service-and-tasks.md): long-running workers, unattended jobs (optional)
+- [mcp-thin-adapter](../pieces/mcp-thin-adapter.md): typed access for sessions, a third adapter over the core (optional)
+- [encrypted-archive-backup](../pieces/encrypted-archive-backup.md): data and secrets git does not hold (optional)
 
 ## Proven by
 

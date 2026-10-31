@@ -16,7 +16,8 @@
 
 ## desktop
 
-- [local-desktop-app](stacks/local-desktop-app.md) stack, gap: Desktop app for the user: proven only as a local web app in the browser; native toolkits unproven.
+- [local-desktop-app](stacks/local-desktop-app.md) stack, gap: Desktop app for the user: proven only as a local web app in the browser; one native route tried, not proven.
+- [egui-eframe-tray](pieces/egui-eframe-tray.md) piece, tried: Native Windows tray tool in Rust: eframe + tray-icon, one exe, no web view or runtime, light when idle.
 
 ## game
 
@@ -26,6 +27,8 @@
 - [editor-python-recipes](pieces/editor-python-recipes.md) piece, proven: Unreal content (maps, materials, Niagara, imports) authored by committed Python recipes, run headless.
 - [elevenlabs-audio](pieces/elevenlabs-audio.md) piece, proven: Game sound effects generated with ElevenLabs; recordings only where generation fails.
 - [git-lfs](pieces/git-lfs.md) piece, proven: Binary game assets through Git LFS, without lockable when there is no lock server.
+- [modelling-loop](pieces/modelling-loop.md) piece, tried: Complex 3D assets by Blender recipes in capped rounds: independent critic, automatic checks, one profile per asset kind.
+- [server-authority-register](pieces/server-authority-register.md) piece, proven: Unreal server RPCs: written register of network entry points, recorded server checks, census test that notices a new one.
 - [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md) piece, proven: Unreal 5 game code in C++, one plugin per system; Blueprint only for materials, Niagara, data subclasses.
 
 ## tools
@@ -40,9 +43,12 @@
 - [ci-pipelines](pieces/ci-pipelines.md) piece, suggested: CI test jobs that save runs without skipping the gate: the full suite before merge, early jobs path-filtered, no duplicate pipelines.
 - [daemon-thread-jobs](pieces/daemon-thread-jobs.md) piece, proven: Small in-process registry of named daemon threads for a local GUI's background jobs.
 - [decision-records](pieces/decision-records.md) piece, proven: Numbered decision records with considered options, including "not building X"; or doctrine + evidence.
+- [encrypted-archive-backup](pieces/encrypted-archive-backup.md) piece, proven: Scripted 7-Zip encrypted archive copied to a synced folder, for data and secrets git does not hold; proven by a restore.
 - [gate-scripts](pieces/gate-scripts.md) piece, proven: Test, lint/build and run-check scripts: exit non-zero, print only failures, enforce a minimum test count.
+- [mcp-thin-adapter](pieces/mcp-thin-adapter.md) piece, proven: Local MCP server as a thin adapter over the project's core: typed access for sessions; what it exposes is the safety boundary.
 - [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
 - [rust](pieces/rust.md) piece, tried: Rust: new tools or apps doing heavy work in their own loops, always-running or instant-start programs, a single binary.
+- [shared-tree-sessions](pieces/shared-tree-sessions.md) piece, proven: Several Claude sessions in one git working tree and index: commit by pathspec, never stash, where isolated builds are costly.
 - [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md) piece, proven: SQLite WAL + SQLAlchemy 2 ORM + Alembic behind a repository layer; schema kept Postgres-portable.
-- [test-selection](pieces/test-selection.md) piece, suggested: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
+- [test-selection](pieces/test-selection.md) piece, tried: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
 - [windows-service-and-tasks](pieces/windows-service-and-tasks.md) piece, proven: Long-running workers as a Windows service with a single-runner lease; unattended jobs as Scheduled Tasks.

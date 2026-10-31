@@ -29,6 +29,7 @@ description: Dash + dash-bootstrap-components: Python-only GUI for local data ap
 - Callback exceptions swallowed into the page -> tests assert on browser console AND server log (a data web app, by 2026-10).
 - Callback files grew past 90 KB -> thin-callbacks-pure-core; callback module past ~400 lines = smell (a data web app, by 2026-10).
 - Callback per keystroke disqualifies timing -> clientside-js-module, Dash only at boundaries (a trainer web app, 2026-08).
+- HTML number input accepts only min + n * step; off-lattice value reaches the callback as None, no warning; callbacks defaulting None ran a different setting from the one on screen and reported the typed one; audit of dozens of fields found some rejecting their own default -> one shared step helper; required field refuses None; test types an off-step value, asserts used or refused (a data web app, 2026-08).
 
 ## Proven by
 

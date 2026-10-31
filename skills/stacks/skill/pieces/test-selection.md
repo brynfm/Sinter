@@ -2,8 +2,8 @@
 name: test-selection
 kind: piece
 realm: any
-status: suggested
-proven_by:
+status: tried
+proven_by: native desktop app
 description: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
 ---
 
@@ -39,11 +39,13 @@ description: Run only the tests a change can affect: the testing skill's map, pl
   checkpoint (2026-09).
 - 133 h of test waits in 14 days, mostly whole-suite re-runs by agents (CIDE, 2026-10): the cost is in the re-runs,
   not in any one test.
+- Rust `-p` measured: shared system-bindings crate lost features other crates add, it and dependents recompiled, test binary hash differed from the workspace build's. Cargo's feature-unification setting gave the same hash as without it: not honoured on stable -> compile `--workspace`, run selected binaries; one build for all targets (a native desktop app, cargo 1.99 stable, 2026-10-30).
 
 ## Proven by
 
-Not yet proven by a CIDE project. The runner is built for CIDE's own suite first; the per-stack selectors are the
-tools' documented options, not tried here. Nearest: a game project's gate router (Unreal).
+- A native desktop app: map + runner, targeted runs per task, full run at plan ends, reviewers read the record; full
+  tier 116 s across six targets (2026-10-30); days of use, not weeks.
+- Other per-stack selectors: the tools' documented options, not tried here. Nearest: a game project's gate router (Unreal).
 
 ## Instead
 

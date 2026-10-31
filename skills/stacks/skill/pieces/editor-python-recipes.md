@@ -24,6 +24,10 @@ description: Unreal content (maps, materials, Niagara, imports) authored by comm
 ## Lessons
 
 - Blueprint graph wiring cannot be scripted -> logic in C++, Blueprint data-only (a game project, by 2026-10).
+- Commandlet working directory = engine's; relative path writes into the engine install -> absolute paths only (a game project, by 2026-10).
+- Some mesh library calls fail silently in a commandlet; build settings read back as defaults -> read every result back, assert it (a game project, by 2026-10).
+- Reconcile checking only that a placed thing exists never applies a change: items hundreds of metres off the recipe -> reconcile on position too (a game project, 2026-10).
+- Value saved equal to class default reloads as the default; write to the default object reaches every instance -> never rely on a saved value matching the default (a game project, by 2026-10).
 
 ## Proven by
 

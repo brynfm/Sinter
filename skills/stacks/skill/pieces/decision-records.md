@@ -25,6 +25,10 @@ description: Numbered decision records with considered options, including "not b
 ## Lessons
 
 - Reviews kept re-suggesting rejected ideas -> record "not building X" as a decision (a data web app, by 2026-10).
+- Whole-topic rule files loaded on any matching file: ~72k tokens per agent context -> one section per file, loaded when a file it names opens; one-line index always loaded; layout check guards it (a game project, 2026-10).
+- Rules wrong three times, confident conclusions from correct observations -> grade evidence on capture: one measurement stays a measurement; a rule needs a mechanism (a game project, by 2026-10).
+- Each addition to an always-loaded file taxes every session -> add only what prevents a mistake no session could otherwise detect; rest to its area's section (a game project, by 2026-10).
+- Doctrine drifts -> periodic audit quotes contradictions and broken citations; script checks cited paths and names (a game project, by 2026-10).
 
 ## Proven by
 
