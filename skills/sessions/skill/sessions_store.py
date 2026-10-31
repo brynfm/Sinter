@@ -19,7 +19,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -216,10 +216,13 @@ _ASK_REMOTE = (
         PRIMARY KEY (session, id))""",
 )
 
+# Schema 10 (roadmap page): a project's place on the roadmap; None: unranked.
+_PROJECT_RANK = ('ALTER TABLE projects ADD COLUMN rank INTEGER',)
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
-    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE}
+    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK}
 
 
 class StoreError(Exception):
@@ -332,7 +335,7 @@ def create(conn: Connection) -> None:
         for statement in SCHEMA:
             conn.execute(statement)
         _rebuild_jobs(conn)  # SCHEMA is the version-3 shape: one source for create and upgrade
-        for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE):
+        for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE, *_PROJECT_RANK):
             conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -1030,7 +1033,8 @@ def history(conn: Connection, number: int) -> list[sqlite3.Row]:
 
 _PROJECT_SELECT = ('SELECT projects.*, sessions.conversation_id AS lead_id FROM projects '
                    'LEFT JOIN sessions ON sessions.id = projects.lead')
-_PROJECT_FIELDS = frozenset({'name', 'lead', 'start', 'due', 'due_why', 'closed_at', 'closed_how', 'docs'})
+_PROJECT_FIELDS = frozenset({'name', 'lead', 'start', 'due', 'due_why', 'closed_at', 'closed_how', 'docs',
+                             'rank'})
 
 
 def _project_history(conn: Connection, number: int, stamp: str, by: str, change: str) -> None:
@@ -1083,10 +1087,15 @@ def project_history(conn: Connection, number: int, limit: int | None = None) -> 
     return rows[-limit:] if limit else rows
 
 
-def link_job(conn: Connection, number: int, project: int | None, phase: str | None) -> None:
-    """The job's project and phase (None: unlinked); sessions.py checks both exist first (foreign keys are off)."""
+def link_job(conn: Connection, number: int, project: int | None, phase: str | None, stamp: str | None = None,
+             note: str = '') -> None:
+    """The job's project and phase (None: unlinked); sessions.py checks both exist first (foreign keys are off).
+    `stamp`: one history row at the job's stage, `note` naming who (`by` is CHECK-limited)."""
     with classified(conn.path):
         conn.execute('UPDATE jobs SET project = ?, phase = ? WHERE id = ?', (project, phase, number))
+        if stamp is not None:
+            stage = conn.execute('SELECT stage FROM jobs WHERE id = ?', (number,)).fetchone()['stage']
+            _history(conn, number, stage, stamp, 'session', note)
 
 
 def set_after(conn: Connection, number: int, afters: Iterable[int]) -> None:

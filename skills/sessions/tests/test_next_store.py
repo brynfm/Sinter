@@ -37,7 +37,7 @@ def listed(conn, owner):
 
 def test_a_new_database_is_at_schema_4_and_takes_origin_next(tmp_path):
     conn = made(tmp_path)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 9
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert 'next_rank' in {c['name'] for c in conn.execute('PRAGMA table_info(jobs)')}
     owner = store.party(conn, SID_A, 'guns')
     assert store.set_next_list(conn, owner, [(None, 'Fit the gun')], STAMP, 'session') == ([1], [1], [], [])
@@ -143,7 +143,7 @@ def test_the_upgrade_from_3_keeps_ids_sequence_history_and_lists_the_status_line
     conn.execute('DELETE FROM job_history WHERE job = 5')  # no orphan: foreign_key_check stays quiet (P12)
     conn.execute("UPDATE sqlite_sequence SET seq = 40 WHERE name = 'jobs'")
     store.upgrade(conn, 3)
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 9
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert store.last_job_id(conn) >= 40
     assert [(r['id'], r['title'], r['origin'], r['created_at'], r['stage_at']) for r in conn.execute(
         'SELECT * FROM jobs WHERE next_rank IS NOT NULL ORDER BY next_rank')] == [

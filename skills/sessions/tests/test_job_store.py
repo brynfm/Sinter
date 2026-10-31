@@ -38,7 +38,7 @@ def test_a_new_database_is_at_schema_4_with_job_stages_and_history(tmp_path):
     columns = {c['name'] for c in conn.execute('PRAGMA table_info(jobs)')}
     assert {'stage', 'stage_at', 'current', 'set_aside', 'plan_file', 'plan_task', 'plan_done',
             'plan_total'} <= columns
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 9
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'job_history'").fetchone() is not None
 
 

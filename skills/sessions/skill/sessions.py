@@ -382,7 +382,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                        args.phase, args.after)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
-                           args.anyway, docs=args.docs, note=args.note, as_json=args.json)
+                           args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
     if args.command == 'projects':
         return run_projects(root, env, now, args.everything, as_json=args.json)
     if args.command == 'jobs':
@@ -591,6 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
     projecting.add_argument('--anyway', action='store_true', help='with done: close it with tasks still open')
     projecting.add_argument('--docs', help='its documents folder, absolute or relative to the workspace root, or none')
     projecting.add_argument('--note', help='one line for its history: a decision, a close')
+    projecting.add_argument('--rank', help='its place on the roadmap, a whole number, or none; alone, any session')
     projecting.add_argument('--json', action='store_true', help='with p<id> alone: its facts as data (reports, '
                                                                 'tracker pushes); read-only')
     listing_projects = commands.add_parser('projects', help='open projects, one line each; --all adds closed ones')

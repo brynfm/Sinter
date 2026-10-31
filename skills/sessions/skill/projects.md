@@ -10,11 +10,14 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 - `project p1`: its numbers, phases, tasks by session (held ones marked), history.
 - `project p1 --due YYYY-MM-DD --why "<reason>"` (a new date always says why; `--due none` too), `--name`, `--start`,
   `--lead <session>`: its lead or the coordinator.
+- `project p1 --rank N` · `--rank none`: its place on the roadmap. Alone, any session; history names who. With another
+  flag: as that flag.
 - `project p1 done` (refused while tasks are open; `--anyway` leaves them open and linked) · `drop` · `reopen` (an
   open project took its name: `reopen --name "<name>"`).
 - `projects [--all]`: one line each, by due date.
-- `job j14 --project p1 [--phase design]` · `--project none` · `--phase build`: by the job's owner, the project's lead
-  or the coordinator. Phases: `analysis`, `design`, `build` (spec, plan, implementation, testing), `rollout`. A closed
+- `job j14 --project p1 [--phase design]` · `--project none`: an open job, any session (link, move, unlink); its
+  history names who. Phases: `analysis`, `design`, `build` (spec, plan, implementation, testing), `rollout`.
+- `job j14 --phase build`, and a closed job's link: by the job's owner, the project's lead or the coordinator. A closed
   job links too: work done before the project counts.
 - `job j14 --after j12` (repeat, or `j12,j13`; replaces its list) · `--after none`: j14 waits until j12 closes.
 

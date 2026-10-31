@@ -452,7 +452,7 @@ def test_a_version_one_database_is_upgraded_with_the_usage_table(tmp_path):
     store.begin_write(conn)
     store.upgrade(conn, store.version(conn))
     store.commit(conn)
-    assert store.version(conn) == store.SCHEMA_VERSION == 9  # through every step to the ask answers
+    assert store.version(conn) == store.SCHEMA_VERSION  # through every step to the ask answers
     assert store.newest_usage(conn) is None
 
 

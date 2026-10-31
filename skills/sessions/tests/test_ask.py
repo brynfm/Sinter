@@ -340,6 +340,7 @@ def test_a_version_6_database_keeps_its_asks_through_the_upgrade(tmp_path):
     conn.execute(next(statement for statement in store.SCHEMA if statement.startswith('CREATE TABLE asks (')))
     conn.execute("INSERT INTO asks (session, id, run, why, at) SELECT id, 1, ?, ?, '2026-10-06T20:00:00Z' FROM "
                  'sessions WHERE conversation_id = ?', (RUN, WHY, SID_A))
+    conn.execute('ALTER TABLE projects DROP COLUMN rank')
     conn.execute('PRAGMA user_version = 6')
     store.commit(conn)
     conn.close()
@@ -347,5 +348,5 @@ def test_a_version_6_database_keeps_its_asks_through_the_upgrade(tmp_path):
     assert read_file(tmp_path)['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z'},
                                            {'id': 2, 'run': '', 'why': QUESTION, 'at': '2026-10-06T20:00:00Z'}]
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     conn.close()

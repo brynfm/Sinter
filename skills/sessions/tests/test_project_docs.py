@@ -14,7 +14,7 @@ from test_delivery_projects import (LATER, STAMP, a_job, dump, made, new_project
 
 def test_a_new_database_is_version_6_with_project_docs(tmp_path):
     conn = made(tmp_path)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert 'docs' in {column['name'] for column in conn.execute('PRAGMA table_info(projects)')}
 
 
@@ -23,7 +23,7 @@ def test_a_version_4_database_upgrades_to_6(tmp_path):
     a_job(conn, store.party(conn, SID_A, 'guns'), 'open')
     before = [tuple(row) for row in conn.execute(f'SELECT {store._JOB_COLUMNS} FROM jobs')]
     store.upgrade(conn, 4)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert [tuple(row) for row in conn.execute(f'SELECT {store._JOB_COLUMNS} FROM jobs')] == before
     assert [row['docs'] for row in conn.execute('SELECT docs FROM projects')] == []
 
@@ -116,7 +116,7 @@ def test_a_version_5_database_with_a_project_upgrades_to_6(tmp_path):
     before = tuple(conn.execute('SELECT id, name, lead, start, due, due_why, created_at, closed_at, closed_how '
                                 'FROM projects').fetchone())
     store.upgrade(conn, 5)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert tuple(conn.execute('SELECT id, name, lead, start, due, due_why, created_at, closed_at, closed_how '
                               'FROM projects').fetchone()) == before
     assert store.project(conn, 1)['docs'] is None

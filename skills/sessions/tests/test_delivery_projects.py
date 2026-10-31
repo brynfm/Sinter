@@ -50,7 +50,7 @@ def tables(conn):
 
 def test_a_new_database_is_version_6_with_project_tables(tmp_path):
     conn = made(tmp_path)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert {'projects', 'project_history', 'job_after'} <= tables(conn)
     assert {'project', 'phase'} <= {c['name'] for c in conn.execute('PRAGMA table_info(jobs)')}
 
@@ -63,7 +63,7 @@ def test_a_version_4_database_upgrades_with_rows_unchanged(tmp_path):
     columns = store._JOB_COLUMNS
     before = [tuple(row) for row in conn.execute(f'SELECT {columns} FROM jobs ORDER BY id')]
     store.upgrade(conn, 4)
-    assert store.version(conn) == 9
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert [tuple(row) for row in conn.execute(f'SELECT {columns} FROM jobs ORDER BY id')] == before
     assert [(row['project'], row['phase']) for row in conn.execute('SELECT project, phase FROM jobs')] == [(None, None)] * 2
 
@@ -369,14 +369,14 @@ def test_job_links_to_a_project_with_a_phase_in_one_change(tmp_path, capsys):
     conn.close()
 
 
-def test_the_lead_links_another_sessions_job_but_a_third_session_cannot(tmp_path, capsys):
+def test_any_session_links_an_open_job_but_only_its_owner_or_lead_sets_its_phase(tmp_path, capsys):
     crew(tmp_path)
     new_project(tmp_path, capsys)
     new_task(tmp_path, capsys, 'Firewall rule', env=ships(tmp_path))
     assert run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'build').startswith('j1 is in p1')
-    out = run(tmp_path, capsys, 'job', 'j1', '--project', 'none', env=terrain(tmp_path), code=2)
+    out = run(tmp_path, capsys, 'job', 'j1', '--phase', 'design', env=terrain(tmp_path), code=2)
     assert 'ships' in out and 'guns' in out
-    assert run(tmp_path, capsys, 'job', 'j1', '--project', 'none', env=ships(tmp_path)) == 'j1 is in no project.'
+    assert run(tmp_path, capsys, 'job', 'j1', '--project', 'none', env=terrain(tmp_path)) == 'j1 is in no project.'
 
 
 def test_a_closed_job_can_be_linked_and_counts_when_done(tmp_path, capsys):

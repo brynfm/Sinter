@@ -55,13 +55,14 @@ PROJECT_HANDLE = re.compile(r'p([1-9][0-9]{0,8})')
 PROJECT_ACTIONS = ('done', 'drop', 'reopen')
 DATE_TEXT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 PROJECT_USAGE = ('project takes new "<name>", or p<id> [done | drop | reopen], with --name, --due and --why, '
-                 '--start, --lead, --docs, --note or --anyway.')
+                 '--start, --lead, --docs, --rank, --note or --anyway.')
 PROJECT_JSON_USAGE = '--json takes nothing else: project p<id> --json, or projects --json [--all].'
 PROJECT_DOCS_MAX = 260
+PROJECT_RANK = re.compile(r'-?[0-9]{1,18}')  # SQLite's 64 bits hold it
 PROJECT_NOTE_MAX = 200
 # History rows the script writes itself: a --note never reads as one (analysis and design spec).
 PROJECT_NOTE_RESERVED = ('new', 'done', 'dropped', 'reopened')
-PROJECT_NOTE_RESERVED_STARTS = ('due ', 'lead ', 'name ', 'start ', 'docs ')
+PROJECT_NOTE_RESERVED_STARTS = ('due ', 'lead ', 'name ', 'start ', 'docs ', 'rank ')
 PROJECT_HISTORY_SHOWN = 5
 PROJECT_HISTORY_BOARD = 10
 
@@ -186,7 +187,8 @@ def _project_lines(conn: store.Connection, row, now: datetime, root: Path, direc
                                          _today_start(now).date())
     lead = _owner_name(root, directory, row['lead_id']) if row['lead_id'] else None
     lines = [f"p{number} {row['name']}: {f'lead {lead}' if lead else 'no lead'}, started {row['start']}, "
-             f'{check.state}.'] + ([f"Docs: {row['docs']}"] if row['docs'] else [])
+             + (f"rank {row['rank']}, " if row['rank'] is not None else '') + f'{check.state}.']
+    lines += [f"Docs: {row['docs']}"] if row['docs'] else []
     share = sessions_projects.percent(whole)
     numbers = [f'{share}% done ({whole.done} of {whole.counted})' if share is not None else 'no tasks yet']
     if check.elapsed is not None:
@@ -247,19 +249,19 @@ def _lead_of(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, 
 def run_project(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str], name: str | None = None,
                 due: str | None = None, why: str | None = None, start: str | None = None, lead: str | None = None,
                 anyway: bool = False, docs: str | None = None, note: str | None = None, as_json: bool = False,
-                state_of: Callable[[int, int | None], State] = process_state) -> int:
+                state_of: Callable[[int, int | None], State] = process_state, rank: str | None = None) -> int:
     """`project`: new "<name>" (the caller leads; the coordinator names --lead); p<id> shows one; p<id> with flags
-    changes it (--note: one history line, written last); p<id> done | drop | reopen; p<id> --json, the facts as data
-    (reports, tracker pushes). Every Refusal comes before any write."""
+    changes it (--note: one history line, written last; --rank alone: any session); p<id> done | drop | reopen;
+    p<id> --json, the facts as data (reports, tracker pushes). Every Refusal comes before any write."""
     words = list(words)
     if as_json:  # read-only: refused before anything is read when an action or a change rides along
-        changes = (name, due, why, start, lead, docs, note)
+        changes = (name, due, why, start, lead, docs, note, rank)
         match = PROJECT_HANDLE.fullmatch(words[0]) if len(words) == 1 else None
         if match is None or anyway or any(value is not None for value in changes):
             raise Refusal(PROJECT_JSON_USAGE)
         return _project_json(root, env, now, int(match.group(1)), state_of)
     if words[:1] == ['new']:
-        if len(words) != 2 or name is not None or anyway or note is not None:
+        if len(words) != 2 or name is not None or anyway or note is not None or rank is not None:
             raise Refusal(PROJECT_USAGE)
         return _new_project(root, env, now, words[1], due, why, start, lead, state_of, docs)
     match = PROJECT_HANDLE.fullmatch(words[0]) if words else None
@@ -269,7 +271,8 @@ def run_project(root: Path, env: Mapping[str, str], now: datetime, words: Iterab
     if anyway and action != 'done':
         raise Refusal(f'--anyway goes with done: project p{number} done --anyway.')
     flags = [label for label, value in (('--name', name), ('--due', due), ('--why', why), ('--start', start),
-                                        ('--lead', lead), ('--docs', docs), ('--note', note)) if value is not None]
+                                        ('--lead', lead), ('--docs', docs), ('--note', note), ('--rank', rank))
+             if value is not None]
     if action is not None and flags and not (action == 'reopen' and flags == ['--name']):
         raise Refusal(f'project p{number} {action} takes no other change'
                       + (' but --name' if action == 'reopen' else '') + f': {", ".join(flags)} given.')
@@ -283,7 +286,7 @@ def run_project(root: Path, env: Mapping[str, str], now: datetime, words: Iterab
         return 0
     if action is not None:
         return _close_project(root, env, now, number, action, anyway, state_of, name)
-    return _change_project(root, env, now, number, name, due, why, start, lead, state_of, docs, note)
+    return _change_project(root, env, now, number, name, due, why, start, lead, state_of, docs, note, rank)
 
 
 def _project_json(root: Path, env: Mapping[str, str], now: datetime, number: int,
@@ -319,6 +322,15 @@ def _project_json(root: Path, env: Mapping[str, str], now: datetime, number: int
 def _docs_value(docs: str) -> str | None:
     """--docs: a folder as given (one line), or None for `none`."""
     return None if docs.strip() == 'none' else _text_line('--docs', docs, PROJECT_DOCS_MAX)
+
+
+def _rank_value(rank: str) -> int | None:
+    """--rank: a whole number, or None for `none`."""
+    if rank.strip() == 'none':
+        return None
+    if PROJECT_RANK.fullmatch(rank) is None:
+        raise Refusal(f'--rank is a whole number or none: {rank!r} given.')
+    return int(rank)
 
 
 def _note_text(note: str) -> str:
@@ -374,9 +386,11 @@ def _new_project(root: Path, env: Mapping[str, str], now: datetime, text: str, d
 def _change_project(root: Path, env: Mapping[str, str], now: datetime, number: int, name: str | None,
                     due: str | None, why: str | None, start: str | None, lead: str | None,
                     state_of: Callable[[int, int | None], State], docs: str | None = None,
-                    note: str | None = None) -> int:
+                    note: str | None = None, rank: str | None = None) -> int:
     new_name = _project_name(name) if name is not None else None
     folder = _docs_value(docs) if docs is not None else None
+    new_rank = _rank_value(rank) if rank is not None else None
+    rank_alone = rank is not None and all(value is None for value in (name, due, why, start, lead, docs, note))
     note_line = _note_text(note) if note is not None else None
     due_given, due_date, reason = _due_flags(due, why)
     start_date = _date('--start', start) if start is not None else None
@@ -385,8 +399,9 @@ def _change_project(root: Path, env: Mapping[str, str], now: datetime, number: i
     with _writing(caller.root) as conn:
         row = _open_project(conn, number)
         directory = build_directory(root, env, now, state_of, caller=caller)
-        _may_change_project(row, _own_key(conn, caller, mine, make=False), _is_coordinator(caller, state_of), root,
-                            directory)
+        if not rank_alone:  # rank alone: any session; its history row names who
+            _may_change_project(row, _own_key(conn, caller, mine, make=False), _is_coordinator(caller, state_of), root,
+                                directory)
         changes: list[tuple[str, dict]] = []
         if new_name is not None and new_name != row['name']:
             _refuse_project_name(conn, new_name, but=number)
@@ -407,6 +422,9 @@ def _change_project(root: Path, env: Mapping[str, str], now: datetime, number: i
             changes.append((f'lead {before} -> {who.name}', {'lead': key}))
         if docs is not None and folder != row['docs']:
             changes.append((f"docs {row['docs'] or 'none'} -> {folder or 'none'}", {'docs': folder}))
+        if rank is not None and new_rank != row['rank']:
+            changes.append((f"rank {'none' if new_rank is None else new_rank} by "
+                            f'{_owner_name(root, directory, caller.session_id)}', {'rank': new_rank}))
         if note_line is not None:
             changes.append((note_line, {}))  # last: the note says what the changes above were for
         for change, fields in changes:
@@ -543,8 +561,9 @@ def _after_targets(values: list[str]) -> list[int]:
 def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,
                handle: int | None, project: str | None, phase: str | None, after: list[int] | None,
                state_of: Callable[[int, int | None], State]) -> int:
-    """`job --project / --phase` or `job --after`: by the job's owner, the lead of its project (or of the project
-    it joins), or the coordinator (spec "Who may write"). Closed jobs link too (P2)."""
+    """`job --project` on an open job: any session; history names who. `--phase`, `--after`, a closed job's link (P2):
+    by the job's owner, the lead of its project (or of the project it joins), or the coordinator (spec "Who may
+    write")."""
     with _writing(caller.root) as conn:
         key = _own_key(conn, caller, mine, make=False)
         if handle is None:
@@ -586,7 +605,9 @@ def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             joins = _open_project(conn, found['project'])
             leads.append(joins)
             what = 'sets its phase'
-        if found['owner'] != key and not any(row['lead'] is not None and row['lead'] == key for row in leads) \
+        open_link = after is None and project is not None and found['closed_at'] is None
+        if not open_link and found['owner'] != key \
+                and not any(row['lead'] is not None and row['lead'] == key for row in leads) \
                 and not _is_coordinator(caller, state_of):
             directory = build_directory(root, env, now, state_of, caller=caller)
             owner = _owner_name(root, directory, found['owner_id'])
@@ -599,7 +620,14 @@ def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             return 0
         if project is not None:
             new_phase = None if phase in (None, 'none') else phase
-            store.link_job(conn, number, joins['id'] if joins is not None else None, new_phase)
+            new_project = joins['id'] if joins is not None else None
+            if (new_project, new_phase) == (found['project'], found['phase']):
+                store.link_job(conn, number, new_project, new_phase)
+            else:
+                who = _owner_name(root, build_directory(root, env, now, state_of, caller=caller), caller.session_id)
+                moved = ' -> '.join(f'p{item}' if item else 'none' for item in (found['project'], new_project))
+                store.link_job(conn, number, new_project, new_phase, _stamp(now), f'project {moved}'
+                               + (f', phase {new_phase}' if new_phase else '') + f' by {who}')
         else:
             new_phase = None if phase == 'none' else phase
             store.link_job(conn, number, found['project'], new_phase)

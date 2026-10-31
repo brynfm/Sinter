@@ -106,5 +106,5 @@ def test_a_version_one_database_is_upgraded_by_a_read_and_opens_the_old_handles_
     conn.close()
     assert board_usage(tmp_path, capsys) is None
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
-    assert store.version(conn) == 9 and store.get_setting(conn, 'handles_since') is not None
+    assert store.version(conn) == store.SCHEMA_VERSION and store.get_setting(conn, 'handles_since') is not None
     conn.close()
