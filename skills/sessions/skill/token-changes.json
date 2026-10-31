@@ -11,5 +11,7 @@
   {"date": "2026-10-27", "title": "review rounds (j698)",
    "metrics": ["agentInputMedian"]},
   {"date": "2026-10-30", "title": "session effort xhigh -> high; output style Concise",
-   "metrics": ["output", "ratio"]}
+   "metrics": ["output", "ratio"]},
+  {"date": "2026-10-31", "title": "mechanical agents at medium",
+   "metrics": ["agentInputMedian"]}
 ]

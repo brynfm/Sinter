@@ -17,8 +17,10 @@ Effort by task, as the model is (the user, 2026-10-18); pass it on every agent, 
   security, data, history, deployments); debugging; review of a large or risky task. Never Sonnet at `max`: week
   to 2026-10-24 its median build cost 2996k input-equivalent tokens vs Opus `xhigh` 1395k (the user's choice,
   2026-10-24; CIDE `docs/2026-10-24-capture-and-agent-cost.md`).
-- Bounded -> `high`: fully specified (the brief names files, signatures, tests); mechanical (renames, doc or data
-  edits, searches); a long job where context, not reasoning, is the limit.
+- Bounded -> `high`: fully specified (the brief names files, signatures, tests); a long job where context, not
+  reasoning, is the limit.
+- Mechanical -> `medium`, `sonnet` by default: little thinking, low stakes (renames, doc or data edits,
+  searches) (the user, 2026-10-31). A well-specified build stays `high`.
 - Unsure -> the higher: quality first. Why it matters: an agent keeps its thinking in its context all run (j296,
   2026-10-18: ~125k of a builder's ~200k before its first edit, at `xhigh`), so `high` does more before its cap
   and re-reads less each step.
@@ -73,6 +75,6 @@ in an agent call, a setting, a skill or a script: an alias runs the newest of it
 every model go top-level (`autoCompactWindow`), never under `modelSettings.<model>`. Exception: session effort =
 `modelSettings.opus.effortLevel`, alias key; top-level `effortLevel` alone ran medium (probed 2026-10-31, `CLAUDE_EFFORT`).
 
-Never pass a level below `high`. `haiku` (Haiku 4.5 on 2026-10-11) takes no effort setting, so
+Never pass a level below `medium`. `haiku` (Haiku 4.5 on 2026-10-11) takes no effort setting, so
 prefer Sonnet for cheap work.
 
