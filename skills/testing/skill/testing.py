@@ -33,6 +33,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from xml.etree import ElementTree
 
+# Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
+
 MAP_PATH = '.claude/tests.json'
 WINDOWS = os.name == 'nt'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # a console child never opens a window (full-screen programs)

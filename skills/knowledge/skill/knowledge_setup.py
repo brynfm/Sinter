@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from knowledge_notes import GLOSSARY, INDEX, RULES, load_notes
+from knowledge_notes import GLOSSARY, INDEX, RULES, UnsafePath, load_notes, write_inside
 from knowledge_search import render_index
 
 STANDARD_VERSION = 1
@@ -44,7 +44,7 @@ def _refresh(root: Path, dry_run: bool) -> list[str]:
     if data[standard.start():project.start()] == fresh:
         return []
     if not dry_run:
-        path.write_bytes(data[:standard.start()] + fresh + data[project.start():])
+        write_inside(root, path, data[:standard.start()] + fresh + data[project.start():])
     return [f'{"would refresh" if dry_run else "refreshed"} {KNOWLEDGE_RULE}']
 
 
@@ -60,9 +60,15 @@ def setup(root: Path, refresh: bool = False, dry_run: bool = False) -> list[str]
         if path.exists():
             continue
         if not dry_run:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(text().encode('utf-8'))
+            try:
+                write_inside(root, path, text().encode('utf-8'))
+            except UnsafePath as refused:
+                done.append(f'{REFUSED}{relative} not created: {refused}')
+                continue
         done.append(f'{"would create" if dry_run else "created"} {relative}')
     if refresh and (root / KNOWLEDGE_RULE).is_file():
-        done += _refresh(root, dry_run)
+        try:
+            done += _refresh(root, dry_run)
+        except UnsafePath as refused:
+            done.append(f'{REFUSED}{KNOWLEDGE_RULE} not refreshed: {refused}')
     return done or ['nothing to do']

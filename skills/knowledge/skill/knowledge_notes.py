@@ -3,6 +3,7 @@ may use, shared by `find`, `index` and `check`: a note outside the subset is an 
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -35,6 +36,29 @@ def project_root(start: Path) -> Path:
     none does."""
     start = start.resolve()
     return next((folder for folder in (start, *start.parents) if (folder / '.git').exists()), start)
+
+
+class UnsafePath(Exception):
+    """A generated file's path holds a link or leads out of the project: a repository can commit either."""
+
+
+def write_inside(root: Path, path: Path, data: bytes) -> None:
+    """`path`'s bytes, written by a replace; UnsafePath when it or a folder under `root` is a link, or it resolves
+    outside `root`. A junction is not a symlink to Python: the resolve catches one that leaves."""
+    relative = path.relative_to(root)
+    for part in (root / Path(*relative.parts[:depth]) for depth in range(1, len(relative.parts) + 1)):
+        if part.is_symlink():
+            raise UnsafePath(f'{part} is a link')
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise UnsafePath(f'{path} leads outside {root}')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        with open(temporary, 'xb') as handle:  # x: never follows a link already there
+            handle.write(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def read_text(path: Path) -> tuple[str, list[str]]:

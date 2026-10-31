@@ -22,16 +22,20 @@ keeps the parser and dispatch.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date
 from pathlib import Path
 
 import knowledge_budget
 from knowledge_check import MAX_LINES, check
-from knowledge_notes import (INDEX, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
+from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
                              read_text)
 from knowledge_search import FIND_LIMIT, STALE_DAYS, render_index, search, stale
 from knowledge_setup import REFUSED, setup
+
+# Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 
 def emit(text: str) -> None:
@@ -127,11 +131,14 @@ def run_index(root: Path) -> int:
     count = f'{len(notes)} note' + ('' if len(notes) == 1 else 's')
     text = render_index(notes)
     path = root / INDEX
-    if path.is_file() and read_text(path)[0] == text:
-        emit(f'{INDEX} unchanged ({count})')
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode('utf-8'))
+    try:
+        if path.is_file() and not path.is_symlink() and read_text(path)[0] == text:
+            emit(f'{INDEX} unchanged ({count})')
+            return 0
+        write_inside(root, path, text.encode('utf-8'))
+    except UnsafePath as refused:
+        emit(f'{INDEX} not written: {refused}')
+        return 1
     emit(f'wrote {INDEX} ({count})')
     return 0
 
