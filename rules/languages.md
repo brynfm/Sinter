@@ -9,7 +9,7 @@ the code runs:
   output committed so installing needs no build tools; new tools only where Node is certain.
 - C++: Unreal.
 - Rust: where execution speed or a single standalone binary matters (a hook on every tool call, heavy data work);
-  not small scripts.
+  not small scripts. A new tool picks it by what it does; measure before porting (stacks: `rust` piece).
 - No rewrite to change a language on Claude's initiative (it burns tokens on work already done). The user may decide
   to move a project to another language; then it moves.
 
