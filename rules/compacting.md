@@ -6,7 +6,7 @@ CIDE `settings/shared.json`: every model, so a new one needs no new key; a `mode
 entry, which `/autocompact <n>` writes, overrides it for that model only: change CIDE instead). Every
 turn re-reads the whole context, and a session idle past the cache's hour re-writes all of it.
 Stepping down: 1M -> 500k 2026-10-11 -> 400k 2026-10-17 (week to 10-17: sessions peaked ~465k; 193
-cold wakes rewrote 57M tokens). Re-measure 2026-10-24; 300k next if 400k held (the user: slowly). A
+cold wakes rewrote 57M tokens). 400k held (2026-10-31); 350k from 2026-11-07, after effort is judged, no lower planned (the user: wary below 400k). A
 session reads the window when it starts, so a change needs a restart; `/autocompact` with no value
 shows the window in force. An agent inherits its session's window (it can only lower it), so an
 agent past 400,000 compacts too.

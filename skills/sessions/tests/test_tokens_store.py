@@ -257,7 +257,7 @@ def test_detach_returns_at_once(tmp_path, monkeypatch):
     ((command, options),) = launched
     command = command[command.index(sys.executable):]
     assert command[1].endswith('sessions.py')
-    assert command[2:] == ['tokens', '--update', '--quiet', '--if-older', '60']
+    assert command[2:] == ['tokens', '--update', '--quiet', '--weekly-checks', '--if-older', '60']
     assert options['env']['CLAUDE_CONFIG_DIR'] == str(tmp_path)
     assert options['stdin'] == options['stdout'] == options['stderr'] == subprocess.DEVNULL
     assert not store.db_path(tmp_path).exists()

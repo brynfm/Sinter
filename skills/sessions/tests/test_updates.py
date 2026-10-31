@@ -1,0 +1,108 @@
+"""Tests for `updates` (j18): what is new and touches CIDE, once; a failure loses nothing."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import sessions_updates as updates
+
+NOW = datetime(2026, 11, 7, 12, tzinfo=timezone.utc)
+CHANGELOG = """# Changelog
+
+## 2.1.10
+
+- Added idle compaction in the terminal
+- Fixed hooks firing twice
+- Added a colour theme
+
+## 2.1.9
+
+- Changed a subagent's autoCompactWindow
+
+## 2.1.8
+
+- Added old plugin thing
+"""
+PAGE = """| API model name | Current state | Deprecated | Tentative retirement date |
+| :--- | :--- | :--- | :--- |
+| claude-opus-5-5 | Active | N/A | Not sooner than 2027 |
+| claude-sonnet-4-5 | Deprecated | 2026 | November 30, 2026 |
+"""
+
+
+def get(url):
+    return CHANGELOG if url == updates.CHANGELOG_URL else PAGE
+
+
+def cide_here(tmp_path):
+    (tmp_path / 'cide').mkdir(exist_ok=True)
+    return tmp_path
+
+
+def test_only_announced_changes_that_touch_cide():
+    lines = dict(updates.versions(CHANGELOG))['2.1.10']
+    assert updates.relevant(lines) == ['- Added idle compaction in the terminal']
+
+
+def test_new_versions_only_and_model_changes():
+    seen = {'claude-opus-5-5': 'Active, Not sooner than 2027', 'claude-sonnet-4-5': 'Active, later'}
+    report, newest, table = updates.build_report(CHANGELOG, PAGE, '2.1.8', seen, '2.1.8')
+    text = '\n'.join(report)
+    assert newest == '2.1.10' and len(table) == 2
+    assert '2.1.9' in text and 'old plugin' not in text
+    assert 'claude-sonnet-4-5: Active, later -> Deprecated, November 30, 2026' in text
+    assert 'claude-opus-5-5' not in text
+    assert '`claude` on PATH is 2.1.8; newest is 2.1.10.' in text
+
+
+def test_nothing_new_is_an_empty_report():
+    report, _, table = updates.build_report(CHANGELOG, PAGE, '2.1.10', updates.models(PAGE), '2.1.8')
+    assert report == [] and table
+
+
+def test_control_characters_and_length_are_cut():
+    assert updates.relevant(['- Added hook \x1b[31m' + 'x' * 500])[0].startswith('- Added hook [31m')
+    assert len(updates.relevant(['- Added hook ' + 'x' * 500])[0]) == updates.LINE_CHARS
+
+
+def test_by_hand_prints_and_records(tmp_path, capsys):
+    assert updates.run_updates(tmp_path, NOW, get=get, installed=lambda: None) == 0
+    assert 'idle compaction' in capsys.readouterr().out
+    assert updates.run_updates(tmp_path, NOW, get=get, installed=lambda: None) == 0
+    assert 'Nothing new' in capsys.readouterr().out
+
+
+def test_weekly_raises_once_then_waits(tmp_path, monkeypatch):
+    raised = []
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
+    claude = cide_here(tmp_path)
+    assert updates.run_updates(claude, NOW, weekly=True, get=get, installed=lambda: None) == 0
+    assert len(raised) == 1 and '2.1.10' in raised[0][2]
+    assert updates.run_updates(claude, NOW + timedelta(days=6), weekly=True, get=get, installed=lambda: None) == 0
+    assert len(raised) == 1
+    assert updates.run_updates(claude, NOW + timedelta(days=7), weekly=True, get=get, installed=lambda: None) == 0
+    assert len(raised) == 1  # due, nothing new
+
+
+def test_a_failed_read_records_no_version_and_retries_next_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    def down(url):
+        raise OSError('no network')
+    claude = cide_here(tmp_path)
+    assert updates.run_updates(claude, NOW, weekly=True, get=down, installed=lambda: None) == 1
+    state = json.loads((claude / 'cide' / 'updates.json').read_text(encoding='utf-8'))
+    assert 'version' not in state
+    assert not updates.is_due(state, NOW + timedelta(hours=23))
+    assert updates.is_due(state, NOW + timedelta(days=1))
+
+
+def test_a_page_with_no_table_is_a_failure_not_silence(tmp_path, capsys):
+    assert updates.run_updates(tmp_path, NOW, get=lambda url: CHANGELOG if url == updates.CHANGELOG_URL else 'moved',
+                               installed=lambda: None) == 1
+    assert 'no status table' in capsys.readouterr().out
+
+
+def test_no_cide_folder_never_reads_the_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: None)
+    def forbidden(url):
+        raise AssertionError('read the network')
+    assert updates.run_updates(tmp_path, NOW, weekly=True, get=forbidden, installed=lambda: None) == 0

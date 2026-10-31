@@ -39,6 +39,7 @@ Design: docs/ in the source folder.
     sessions.py check                                 does it work on this machine?
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
+    sessions.py updates                               Anthropic's changes that touch CIDE, new since the last look (j18)
     sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
     sessions.py raise --title "<line>" --text-file F  CIDE work noticed here: a report in <cide>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
@@ -77,6 +78,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spaces             space, survey
     sessions_raised             raise, raised: CIDE work noticed in any project (j1)
     sessions_busy               busy
+    sessions_updates            updates: Anthropic's changelog and model table against what CIDE relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
@@ -123,6 +125,7 @@ import sessions_tokens
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
+from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_worktrees import run_worktrees
 from sessions_base import (
@@ -415,8 +418,13 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_raised(root, now)
     if args.command == 'worktrees':
         return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
+    if args.command == 'updates':
+        return run_updates(root, now)
     if args.command == 'tokens':
-        return run_tokens(root, env, now, args)
+        code = run_tokens(root, env, now, args)
+        if args.weekly_checks:  # the detached scan only: a failure there is the next day's retry
+            run_updates(root, now, weekly=True)
+        return code
     return run_check(root, env)
 
 
@@ -687,6 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
     busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs '
                                             'or CPU, memory or GPU is loaded')
     busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons')
+    commands.add_parser('updates', help="Anthropic's changes that touch CIDE, new since the last look")
     strays = commands.add_parser('strays', help='Claude tool calls running long after anyone reads them, and anything holding many handles')
     strays.add_argument('--json', action='store_true', help='one JSON line: pid, what, seconds, handles, session')
     strays.add_argument('--stop', type=int, nargs='+', metavar='PID', help='stop these, each only if it still is one')
@@ -726,6 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     tokens.add_argument('--if-older', type=int, metavar='MINUTES',
                         help='update only when the last scan is at least this old')
     tokens.add_argument('--quiet', action='store_true', help='print nothing on success')
+    tokens.add_argument('--weekly-checks', action='store_true', help=argparse.SUPPRESS)
     tokens.add_argument('--json', action='store_true', help='the summary as JSON (null before the first scan)')
     tokens.add_argument('--weeks', type=int, default=12, metavar='N', help='weeks in the table (default 12)')
     tokens.add_argument('--project', metavar='NAME', help="one project's rows only")

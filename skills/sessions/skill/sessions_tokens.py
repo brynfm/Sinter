@@ -332,7 +332,8 @@ def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
 def start_detached_update(claude: Path, if_older_minutes: int | None, platform: str = sys.platform) -> bool:
     """`tokens --update --detach`: start the scan as its own console-less, below-normal-priority process and return.
     True when started. POSIX: `nice -n 10` in front when the machine has it (no preexec_fn: unsafe with threads)."""
-    command = [sys.executable, str(Path(__file__).with_name('sessions.py')), 'tokens', '--update', '--quiet']
+    command = [sys.executable, str(Path(__file__).with_name('sessions.py')), 'tokens', '--update', '--quiet',
+               '--weekly-checks']
     if if_older_minutes is not None:
         command += ['--if-older', str(if_older_minutes)]
     options: dict = {'env': {**os.environ, 'CLAUDE_CONFIG_DIR': str(claude)}, 'stdin': subprocess.DEVNULL,
