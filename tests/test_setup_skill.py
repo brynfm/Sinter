@@ -98,7 +98,7 @@ def named_flags_and_commands(text: str) -> tuple[set, set]:
 
 
 def test_every_cide_flag_the_readme_names_exists():
-    flags, commands = named_flags_and_commands((ROOT / 'README.md').read_text(encoding='utf-8'))
+    flags, commands = named_flags_and_commands(''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md')))
     assert {'--machine-file', '--root', '--apply', '--discard'} <= flags
     assert flags - OTHER_FLAGS - cide_flags() == set()
     assert commands and commands <= cide_commands(), commands - cide_commands()
@@ -157,7 +157,7 @@ def test_every_path_after_keep_local_is_quoted():
     assert 'keep-local "<path>"' in skill_text() and 'keep-local <path>' not in skill_text()
 
 
-SHIPPED_TEXT = ['README.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md',
+SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md',
                 'docs/macbook-clone.md']
 
 

@@ -72,7 +72,7 @@ b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].wh
    inside. New folder: made on yes, before the plan (`--root` must exist). Not sandboxed: `mkdir` it now.
    Sandboxed: hand them `mkdir -p "<root>"` as its own command for their terminal; wait until they say it ran.
 c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = `"remote": true` (look installs
-   where the window is: README step 6). Extensions: the template's `vscode_extensions` (CIDE's board and look,
+   where the window is: INSTALL.md step 6). Extensions: the template's `vscode_extensions` (CIDE's board and look,
    `anthropic.claude-code`); any other id in the template: ask.
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
    `coordinator` when they will run several sessions on one project; `screen-share` when they present. With
@@ -137,15 +137,15 @@ Run, once the plan shows no unanswered `edited` line:
 
 ## 6. After
 
-- Plugins path: README "A new machine" step 5 with the real `"<cide>"` and `"<claude>"`: `marketplace add` (done in
+- Plugins path: INSTALL.md step 5 with the real `"<cide>"` and `"<claude>"`: `marketplace add` (done in
   step 3), `"<claude>" plugin install guard@cide-mods`, the coordinator (`--config "heavyPrograms=<programs>"` only
   with d's list) and screen-share when chosen, and each official plugin `settings/shared.json` `enabledPlugins` turns
-  on. Copies path: skip all of it; with no coordinator mod the board needs `sessions.py board --publish --loop` (README
+  on. Copies path: skip all of it; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
   step 5).
 - VS Code: "Developer: Reload Window" in each window.
 - `<py> "<cide>/cide.py" status` until it reads "This machine matches CIDE.". Each `here but unknown to CIDE` path
   (their own skills, hooks, agents) they keep: `<py> "<cide>/cide.py" keep-local "<path>"` (sandboxed: their terminal).
-  `recorded but missing here: settings:...`: README step 7.
+  `recorded but missing here: settings:...`: INSTALL.md step 7.
 
 ## Stop
 

@@ -35,7 +35,7 @@ On Linux use `python3`. Then, from inside a Claude session, check it:
 
 ## Take it to another machine
 
-Copy the whole CIDE folder across and follow "A new machine" in CIDE's README.
+Copy the whole CIDE folder across and follow "Install" in CIDE's README.
 
 ## Change it
 

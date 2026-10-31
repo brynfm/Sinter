@@ -15,7 +15,7 @@
       "name": "root",
       "budget_seconds": 36,
       "paths": ["tests/**", "cide.py", "project_backup.py", "cidelib/**", "rules/**", "machines/**", "settings/**", "hooks/**",
-                "agents/**", "third-party/**", "README.md", ".gitignore", ".claude/skills/**"],
+                "agents/**", "third-party/**", "README.md", "INSTALL.md", "INSTALL.md", ".gitignore", ".claude/skills/**"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
                  "mods/build/**",
                  "mods/cide-look/**", "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/vscode-board/**"],
