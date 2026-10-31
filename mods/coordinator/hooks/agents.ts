@@ -32,7 +32,8 @@ export const agentsRunning = (running: Running, now: number): number => {
 
 // j775 D1, the helper desk: per agent, module memory (lost on a mod reload, as Running is): what it does, when this
 // run started (a resume restarts it), its context at the last step, its cost over every step, resumes included;
-// `listTried`: the agent list was asked for its description once (a miss is not asked again).
+// `listTried`: the agent list was asked for its description once (a miss is not asked again); j22: `model`, `effort`
+// from its meta file, `metaAskedMs` when first asked, `metaDone` once read.
 export type StepUsage = {
   input_tokens: number
   cache_read_input_tokens: number
@@ -41,13 +42,20 @@ export type StepUsage = {
 }
 export type DeskAgent = {
   description: string; runStartedMs: number | null; context: number | null; cost: number; listTried: boolean
+  model?: string; effort?: string; metaAskedMs?: number; metaDone?: boolean
 }
 export type Desk = Map<string, DeskAgent>
-export type DeskRow = { id: string; description: string; elapsedMs: number; context: number | null; cost: number }
+export type DeskRow = {
+  id: string; description: string; elapsedMs: number; context: number | null; cost: number; model?: string; effort?: string
+}
+// Model and effort as Claude Code wrote them at spawn; either may be missing.
+export type AgentMeta = { model?: string; effort?: string }
 // The conversation's total, in $.state (survives a reload): the last DESK_IDS_KEPT agent ids seen, each once.
 export type DeskTotal = { ids: string[]; cost: number }
 
 export const DESK_IDS_KEPT = 500
+// A meta file not there yet is asked for this long (the spawn writes it; order against the turn's start not promised).
+export const DESK_META_WAIT_MS = 60_000
 // Records outlive an end (a resume adds to its cost); past this many, the oldest ended go.
 export const DESK_RECORDS_KEPT = 100
 // Input-equivalent tokens (docs/2026-10-24-capture-and-agent-cost.md): input 1, cache write 1.25, read 0.1, output 5.
@@ -82,6 +90,33 @@ export const deskListed = (desk: Desk, id: string, description: string): void =>
   recordOf(desk, id).listTried = true
 }
 
+const metaField = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined
+
+// `<session>/subagents/agent-<id>.meta.json`, Claude Code's own: anything unexpected gives nothing, never an error.
+export const agentMeta = (text: string): AgentMeta => {
+  try {
+    const value = JSON.parse(text) as Record<string, unknown> | null
+    const model = metaField(value?.model)
+    const effort = metaField(value?.effort)
+    return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+  } catch {
+    return {}
+  }
+}
+
+export const deskMetaDue = (desk: Desk, id: string, now: number): boolean => {
+  const record = recordOf(desk, id)
+  return !record.metaDone && now - (record.metaAskedMs ?? now) <= DESK_META_WAIT_MS
+}
+
+// An answer: the file's fields (done), or null for no file (asked again until the wait is over).
+export const deskMetaRead = (desk: Desk, id: string, meta: AgentMeta | null, now: number): void => {
+  const record = recordOf(desk, id)
+  record.metaAskedMs ??= now
+  if (meta === null) return
+  Object.assign(record, meta, { metaDone: true })
+}
+
 // Its end: the record moves to the back; past DESK_RECORDS_KEPT the oldest not running go.
 export const deskEnded = (desk: Desk, running: Running, id: string): void => {
   const record = desk.get(id)
@@ -111,7 +146,8 @@ export const deskRows = (running: Running, desk: Desk, now: number): DeskRow[] =
     const record = desk.get(id)
     const started = record?.runStartedMs ?? heard
     return { id, description: record?.description ?? '', elapsedMs: Math.max(0, now - started),
-      context: record?.context ?? null, cost: record?.cost ?? 0, started }
+      context: record?.context ?? null, cost: record?.cost ?? 0, started,
+      ...(record?.model ? { model: record.model } : {}), ...(record?.effort ? { effort: record.effort } : {}) }
   }).sort((a, b) => a.started - b.started).map(({ started, ...row }) => row)
 
 // The total after `ids` were seen (moved to the end, so a working agent is never the one dropped) and `cost` added.

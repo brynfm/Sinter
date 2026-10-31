@@ -114,11 +114,12 @@ export const deskLines = (desk: PaneDesk | null): PaneLine[] => {
   }
   for (const row of desk.rows) {
     const context = row.context === null ? '' : ` · ${tokens(row.context)} context`
-    lines.push({ text: `${row.description || 'agent'} · ${elapsed(row.elapsedMs)}${context} · cost ${tokens(row.cost)}`,
-      tone: 'plain' })
+    const runsOn = [row.model, row.effort].filter(Boolean).join(' ') // j22: what is known of them
+    lines.push({ text: `${row.description || 'agent'}${runsOn && ` · ${runsOn}`} · ${elapsed(row.elapsedMs)}${context} · cost ${tokens(row.cost)}`,
+      tone: 'plain', wrap: true })
   }
   const count = desk.agents === 1 ? '1 agent' : `${desk.agents} agents`
-  lines.push({ text: `${count} this conversation · cost ${tokens(desk.cost)}`, tone: 'dim' })
+  lines.push({ text: `${count} this conversation · cost ${tokens(desk.cost)}`, tone: 'dim', wrap: true })
   return lines
 }
 

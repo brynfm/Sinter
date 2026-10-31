@@ -170,8 +170,17 @@ test('the helper desk: a row per running agent, then the total, after the headin
   expect(texts(lines).slice(at - 2, at + 5)).toEqual(['Waiting on you: Which optic?', '', 'Agents',
     'Build T2 · 12 min · 142k context · cost 1.3M', '3 agents this conversation · cost 2.0M', '', 'Current task'])
   expect(lines[at]).toEqual({ text: 'Agents', tone: 'heading' })
-  expect(lines[at + 1]).toEqual({ text: 'Build T2 · 12 min · 142k context · cost 1.3M', tone: 'plain' })
+  expect(lines[at + 1]).toEqual({ text: 'Build T2 · 12 min · 142k context · cost 1.3M', tone: 'plain', wrap: true })
   expect(lines[at + 2].tone).toBe('dim')
+  expect(lines[at + 2].wrap).toBe(true) // j22: a narrow pane cuts neither
+})
+
+test('a desk row shows what is known of model and effort, nothing for the rest', () => {
+  const shown = (over: object) => texts(deskLines({ rows: [row(over)], agents: 1, cost: 0 }))[2]
+  expect(shown({ model: 'opus', effort: 'xhigh' })).toBe('Build T2 · opus xhigh · 12 min · 142k context · cost 1.3M')
+  expect(shown({ model: 'sonnet' })).toBe('Build T2 · sonnet · 12 min · 142k context · cost 1.3M')
+  expect(shown({ effort: 'high' })).toBe('Build T2 · high · 12 min · 142k context · cost 1.3M')
+  expect(shown({})).toBe('Build T2 · 12 min · 142k context · cost 1.3M')
 })
 
 test('desk rows: h and min past an hour, k under 1M, one agent, a row before its first step or description', () => {

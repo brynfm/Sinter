@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  agentStepped, DESK_RECORDS_KEPT, deskEnded, deskListed, deskRows, deskSpawned, deskStarted, deskStepped, deskTotal,
-  type Desk, type Running,
+  agentMeta, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
+  deskSpawned, deskStarted, deskStepped, deskTotal, type Desk, type Running,
 } from '../hooks/agents.ts'
 
 const MIN = 60_000
@@ -61,6 +61,28 @@ test('records: an ended agent moves to the back; past the cap the oldest ended g
   expect(desk.has('run0')).toBe(true)
   expect([desk.has('x0'), desk.has('x5'), desk.has('x6')]).toEqual([false, false, true])
   expect([...desk.keys()].at(-1)).toBe('x50')
+})
+
+test('agent meta: model and effort when strings; any other field, shape or text gives nothing', () => {
+  expect(agentMeta('{"agentType":"lean-worker","model":"opus","effort":"xhigh"}')).toEqual({ model: 'opus', effort: 'xhigh' })
+  expect(agentMeta('{"model":"opus"}')).toEqual({ model: 'opus' })
+  expect(agentMeta('{"effort":"high","model":7}')).toEqual({ effort: 'high' })
+  expect(agentMeta('{"model":" ","effort":null}')).toEqual({})
+  for (const text of ['', 'not json', '[]', 'null', '3']) expect(agentMeta(text)).toEqual({})
+})
+
+test('the meta file: on a row once read; asked until found or the wait is over', () => {
+  const desk: Desk = new Map()
+  const running: Running = new Map([['a1', 0]])
+  deskStarted(desk, 'a1', 0)
+  expect(deskMetaDue(desk, 'a1', 0)).toBe(true)
+  deskMetaRead(desk, 'a1', null, 0) // not there yet
+  expect(deskMetaDue(desk, 'a1', DESK_META_WAIT_MS)).toBe(true)
+  expect(deskMetaDue(desk, 'a1', DESK_META_WAIT_MS + 1)).toBe(false)
+  deskMetaRead(desk, 'a1', { model: 'opus', effort: 'xhigh' }, 5)
+  expect(deskMetaDue(desk, 'a1', 6)).toBe(false)
+  expect(deskRows(running, desk, 0)[0]).toMatchObject({ model: 'opus', effort: 'xhigh' })
+  expect(deskRows(new Map([['none', 0]]), desk, 0)[0].model).toBeUndefined()
 })
 
 test('rows: running agents only, oldest run first, elapsed from the run start', () => {

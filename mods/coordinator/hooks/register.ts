@@ -23,7 +23,8 @@ import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
 import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
-  agentEnded, agentHeard, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskRows, deskSpawned,
+  agentEnded, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
+  deskRows, deskSpawned,
   deskStarted, deskStepped, deskTotal, type Desk, type Running,
 } from './agents.ts'
 import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Platform, type Program } from './toast.ts'
@@ -138,6 +139,7 @@ const live = {
   deskQueued: false, // a throttled step's write waits
   deskChain: Promise.resolve(), // one total write at a time, in order
   deskTicking: false, // the 30 s redraw waits
+  deskProjectFolder: null as string | null, // Claude Code's folder for this project, once found (j22)
   holdDone: true, // the `holdDone` option: routine Dones held once advance sent the next work (j549 D3)
   advanceChain: Promise.resolve() as Promise<unknown>, // one `sessions.py advance` at a time
   advanceSaid: '', // the last advance failure noted: told once per change
@@ -224,13 +226,43 @@ const deskTick = ($: EngineInterface) => {
   })
 }
 
+// The folder under `projects` holding this session's agents; found by looking, the naming is Claude Code's own (as
+// sessions.py find_transcript). Kept across /clear: the project stays.
+const deskProjectFolder = async ($: EngineInterface, session: string) => {
+  if (live.deskProjectFolder !== null) return live.deskProjectFolder
+  const projects = `${await configFolder($)}/projects`
+  for (const entry of await $.fs.list(projects)) {
+    if (entry.kind === 'file') continue
+    const folder = `${projects}/${entry.name}`
+    if (await $.fs.exists(`${folder}/${session}/subagents`)) return (live.deskProjectFolder = folder)
+  }
+  return null
+}
+
+// j22: model and effort from the agent's meta file (the agent.spawn event has `model`, no `effort`). Read only, by this
+// one path; a miss or failure leaves the row as it is.
+const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
+  if (!deskMetaDue(live.desk, id, now)) return
+  let meta = null
+  try {
+    const session = await $.session.id()
+    const folder = await deskProjectFolder($, session)
+    if (folder !== null) meta = agentMeta(await $.fs.read(`${folder}/${session}/subagents/agent-${id}.meta.json`))
+  } catch {
+    // Not there, or not readable: asked again until the wait is over.
+  }
+  deskMetaRead(live.desk, id, meta, now)
+}
+
 // The pane's Agents section: rows from module memory, the total from $.state (read here: its writes redraw). A
 // description no spawn gave comes from the agent list, asked once per agent, else the pane reads `agent`. The total
 // counts at least the rows (a write not landed yet). Any failure: no section.
 const paneDesk = async ($: EngineInterface): Promise<PaneDesk | null> => {
   try {
     const { value } = await $.state.get(DESK_STATE)
-    const rows = deskRows(live.agents, live.desk, await $.clock.now())
+    const now = await $.clock.now()
+    for (const id of live.agents.keys()) await deskMetaFill($, id, now)
+    const rows = deskRows(live.agents, live.desk, now)
     const unlisted = rows.filter(row => !row.description && !live.desk.get(row.id)?.listTried)
     if (unlisted.length > 0) {
       const listed = await $.agent.list().catch(() => [])
@@ -328,11 +360,13 @@ const enginePid: Step = async $ => {
   return undefined
 }
 
-// Where the /sessions installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
-const sessionsScript = async ($: EngineInterface) => {
+const configFolder = async ($: EngineInterface) => {
   const home = slashes((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '')
-  return `${slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)}/skills/sessions/sessions.py`
+  return slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)
 }
+
+// Where the /sessions installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
+const sessionsScript = async ($: EngineInterface) => `${await configFolder($)}/skills/sessions/sessions.py`
 
 // Once a day per project, by any of its sessions: `sessions.py backup` copies the database to
 // session-roles/backup/ (seven kept). Marked before it runs, so a failing backup waits a day. Never stops the tick.
