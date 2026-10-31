@@ -11,7 +11,7 @@ import pytest
 from helpers import ROOT
 
 MANIFEST = 'build/built.json'
-SOURCE_FOLDERS = ('vscode-board', 'coordinator/dashboard')
+SOURCE_FOLDERS = ('vscode-board', 'coordinator/dashboard', 'coordinator/roadmap')
 COMMAND = ('ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" mods/build/build.mts from the CIDE root (Linux: '
            '/usr/share/code/code; or node mods/build/build.mts, Node >= 22.18)')
 # The word any as a type: not a property access (Promise.any), part of a name, or a key/parameter name (any: 1).

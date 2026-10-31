@@ -1,5 +1,11 @@
 {
   "dashboard/index.html": "mods/coordinator/dashboard/index.html",
   "dashboard/style.css": "mods/coordinator/dashboard/style.css",
-  "dashboard/app.js": "mods/coordinator/dashboard/app.js"
+  "dashboard/app.js": "mods/coordinator/dashboard/app.js",
+  "roadmap/index.html": "mods/coordinator/roadmap/index.html",
+  "roadmap/style.css": "mods/coordinator/roadmap/style.css",
+  "roadmap/app.js": "mods/coordinator/roadmap/app.js",
+  "roadmap/fonts/JetBrainsMono-Regular.ttf": "mods/cide-look/fonts/JetBrainsMono-Regular.ttf",
+  "roadmap/fonts/JetBrainsMono-Bold.ttf": "mods/cide-look/fonts/JetBrainsMono-Bold.ttf",
+  "roadmap/fonts/OFL.txt": "mods/cide-look/fonts/OFL.txt"
 }

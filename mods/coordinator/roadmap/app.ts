@@ -1,0 +1,288 @@
+// The roadmap page: static, opened as a file. Data: `window.__ROADMAP__`, set by roadmap-data.js, which `sessions.py
+// roadmap` writes (skills/sessions/skill/sessions_roadmap.py, roadmap_data). Database text is untrusted: textContent and
+// SVG text only. Future = counts and order, never a predicted date.
+
+type RoadmapJob = { id: number; title: string; stage: string; closed: string | null
+  planDone: number | null; planTotal: number | null; model: string | null }
+// `id` null: the jobs linked to no project, last; the page names that group.
+type RoadmapGroup = { id: number | null; name: string | null; rank: number | null; due: string | null
+  dateState: string | null; open: number; done: number; jobs: RoadmapJob[] }
+type RoadmapSession = { name: string; doing: string; next: string; stuck: string; stuckOn: string | null; agents: number }
+type RoadmapData = { name: string; generatedAt: string; overview: string | null; sessionCount: number
+  sessions: RoadmapSession[]; needsYou: number; waits: number; days: Record<string, number>
+  groups: RoadmapGroup[]; olderProjects: number }
+type Attributes = Record<string, string | number>
+
+interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
+
+(() => {
+  'use strict'
+
+  const PROJECT_WORD = 'project' // every "project" the page says: a later rename changes this line only
+  const HUES = ['#ff7a3d', '#ff4f5e', '#ffc24b', '#3fb6ff', '#37d6c4', '#b48cff']
+  const NONE = '#7d8799'
+  const NS = 'http://www.w3.org/2000/svg'
+  const OVERVIEW_FILE = 'docs/project-overview.md'
+
+  const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+  const counted = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+  const shortened = (text: string, most: number): string => text.length > most ? text.slice(0, most - 1) + '…' : text
+
+  const byId = (id: string): HTMLElement => {
+    const found = document.getElementById(id)
+    if (!found) throw new Error(`index.html has no #${id}`)
+    return found
+  }
+  const groupName = (group: RoadmapGroup): string => group.name ?? `No ${PROJECT_WORD}`
+  const hue = (group: RoadmapGroup, index: number): string => group.id === null ? NONE : HUES[index % HUES.length]
+  const make = (name: string, attributes: Attributes, parent?: Element): SVGElement => {
+    const made = document.createElementNS(NS, name) as SVGElement
+    for (const key of Object.keys(attributes)) made.setAttribute(key, String(attributes[key]))
+    if (parent) parent.appendChild(made)
+    return made
+  }
+  const svgText = (parent: Element, attributes: Attributes, text: string | number): void => {
+    make('text', attributes, parent).textContent = String(text)
+  }
+  const element = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, text?: string): HTMLElementTagNameMap[Tag] => {
+    const made = document.createElement(tag)
+    if (className) made.className = className
+    if (text !== undefined) made.textContent = text
+    return made
+  }
+  const isMoving = (job: RoadmapJob): boolean => !job.closed && job.stage !== 'intake'
+
+  const pickedStatus = (job: RoadmapJob): string => {
+    const state = job.closed ? 'done ' + job.closed : job.stage
+    return job.planTotal !== null ? `${state}, plan ${job.planDone ?? 0} of ${job.planTotal}` : state
+  }
+
+  const drawRadial = (data: RoadmapData): void => {
+    const box = byId('radial')
+    box.textContent = ''
+    const inner = 60, limit = 300, minAngle = .34, between = .05
+    const groups = data.groups
+    const total = groups.reduce((sum, group) => sum + group.jobs.length, 0)
+    const room = Math.PI * 2 - groups.length * between
+    const raw = groups.map(group => Math.max(minAngle, total ? group.jobs.length * room / total : 0))
+    const fit = raw.length ? room / raw.reduce((sum, angle) => sum + angle, 0) : 1
+    // Largest dot spacing at which every slice fits: few tasks draw large, many draw fine. The view then crops to the dots.
+    const ringsFor = (count: number, span: number, gap: number): number => {
+      let held = 0, rings = 0
+      while (held < count) held += Math.max(1, Math.floor(span * (inner + rings++ * gap) / gap))
+      return rings
+    }
+    const reach = (index: number, gap: number): number =>
+      inner + (ringsFor(groups[index].jobs.length, raw[index] * fit, gap) - 1) * gap
+    let spacing = 44
+    while (spacing > 6 && groups.some((_, index) => reach(index, spacing) > limit)) spacing--
+    const outer = Math.max(inner, ...groups.map((_, index) => reach(index, spacing))) // inner: no groups, no Infinity
+    // Widest label: 26 characters of 13-unit mono from the outer ring + 26.
+    const halfX = outer + 240, halfY = outer + 44
+    const svg = make('svg', { viewBox: `${-halfX} ${-halfY} ${halfX * 2} ${halfY * 2}`, role: 'img',
+      'aria-label': `Tasks by ${PROJECT_WORD}` }, box)
+    for (const radius of [inner - 14, outer + 14]) make('circle', { cx: 0, cy: 0, r: radius, fill: 'none', stroke: '#1d2230' }, svg)
+    let angle = -Math.PI / 2
+    groups.forEach((group, groupIndex) => {
+      const span = raw[groupIndex] * fit, color = hue(group, groupIndex)
+      // Dots fill arcs from the centre out: done first, so open work sits on the outer edge.
+      const perRing = (radius: number): number => Math.max(1, Math.floor(span * radius / spacing))
+      let index = 0
+      for (let ring = 0; index < group.jobs.length; ring++) {
+        const radius = inner + ring * spacing, inRing = perRing(radius), count = Math.min(inRing, group.jobs.length - index)
+        for (let place = 0; place < count; place++, index++) {
+          const job = group.jobs[index], at = angle + span * (place + .5) / inRing
+          const x = radius * Math.cos(at), y = radius * Math.sin(at), moving = isMoving(job)
+          const dot = make('circle', job.closed
+            ? { cx: x, cy: y, r: spacing * .17, fill: color, opacity: .38 }
+            : { cx: x, cy: y, r: spacing * (moving ? .3 : .24), fill: moving ? color : '#000', stroke: color, 'stroke-width': Math.max(1.2, spacing * .05) }, svg)
+          dot.setAttribute('class', 'dot' + (moving ? ' pulse' : ''))
+          dot.setAttribute('tabindex', '0')
+          const pick = (): void => {
+            const picked = byId('picked')
+            picked.textContent = ''
+            picked.append(element('b', '', `j${job.id} `), job.title, ` (${pickedStatus(job)})`)
+          }
+          dot.addEventListener('click', pick)
+          dot.addEventListener('focus', pick)
+        }
+      }
+      const middle = angle + span / 2, labelRadius = outer + 26, cosine = Math.cos(middle)
+      svgText(svg, { x: labelRadius * cosine, y: labelRadius * Math.sin(middle),
+        'text-anchor': cosine > .25 ? 'start' : cosine < -.25 ? 'end' : 'middle', 'font-size': 13, style: `fill:${color}` },
+      shortened(groupName(group), 26))
+      angle += span + between
+    })
+    const open = groups.reduce((sum, group) => sum + group.jobs.filter(job => !job.closed).length, 0)
+    svgText(svg, { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 30, 'font-weight': 700, style: 'fill:#fff' }, open)
+    svgText(svg, { x: 0, y: 24, 'text-anchor': 'middle', 'font-size': 12 }, 'open')
+    const older = data.olderProjects > 0 ? `, ${data.olderProjects} older ${PROJECT_WORD}${data.olderProjects === 1 ? '' : 's'} not shown` : ''
+    byId('mapcount').textContent = counted(total, 'task') + older
+  }
+
+  const drawNow = (data: RoadmapData): void => {
+    const box = byId('now')
+    box.textContent = ''
+    byId('nowcount').textContent = counted(data.sessionCount, 'session')
+    const tally = byId('tally')
+    tally.textContent = ''
+    const agents = data.sessions.reduce((sum, session) => sum + session.agents, 0)
+    const stuck = data.sessions.filter(session => session.stuck).length
+    const count = (word: string, value: number, warn: boolean): void => {
+      const held = element('span', '', word + ' ')
+      held.append(element('b', warn ? 'warn' : '', String(value)))
+      tally.append(held)
+    }
+    count('Agents', agents, false)
+    count('Stuck', stuck, stuck > 0)
+    count('Needs you', data.needsYou, data.needsYou > 0)
+    count('Waits', data.waits, false)
+    for (const session of data.sessions) {
+      const row = element('div', 'who')
+      const name = element('b', '', session.name)
+      name.title = session.name
+      row.append(name, element('span', '', session.doing || 'Idle'))
+      if (session.agents > 0) row.append(element('span', 'agents', counted(session.agents, 'agent')))
+      if (session.stuck) row.append(element('span', 'stuck', 'Stuck: ' + session.stuck))
+      else if (session.next) row.append(element('span', 'next', 'Next: ' + session.next))
+      box.append(row)
+    }
+    if (!data.sessions.length) box.append(element('p', 'empty', 'No session has written a status line yet.'))
+  }
+
+  const drawAhead = (data: RoadmapData): void => {
+    const box = byId('ahead')
+    box.textContent = ''
+    data.groups.forEach((group, groupIndex) => {
+      const open = group.jobs.filter(job => !job.closed), color = hue(group, groupIndex)
+      const item = element('li', 'row')
+      item.style.setProperty('--c', color)
+      const swatch = element('i', '')
+      swatch.style.background = color
+      const head = element('span', 'head')
+      const name = element('span', 'name', groupName(group))
+      name.title = groupName(group)
+      head.append(name)
+      if (group.due) head.append(element('span', 'due', `due ${group.due}`))
+      const cells = element('div', 'cells')
+      for (const job of open.slice(0, 120)) cells.append(element('b', isMoving(job) ? 'moving' : 'open'))
+      item.append(swatch, head, element('span', 'num', `${group.open} open, ${group.done} done`), cells)
+      box.append(item)
+    })
+    if (!data.groups.length) box.append(element('li', 'empty', 'Nothing ahead yet.'))
+  }
+
+  // At most two lines of 20 characters; whitespace of any kind breaks words, so a newline in a title draws as a space.
+  const wrapTitle = (title: string): string[] => {
+    const lines = ['']
+    for (const word of title.split(/\s+/).filter(Boolean)) {
+      const last = lines.length - 1, joined = (lines[last] + ' ' + word).trim()
+      if (joined.length > 20 && lines[last] && last === 0) lines.push(word)
+      else lines[last] = joined
+    }
+    return lines.map(line => shortened(line, 20))
+  }
+
+  const drawTimeline = (data: RoadmapData): void => {
+    const box = byId('transit')
+    box.textContent = ''
+    if (!data.groups.length) {
+      box.append(element('p', 'empty', 'No tasks yet.'))
+      return
+    }
+    const STEP = 150, ROW = 92, TOP = 40, LEFT = 200, DONE = 4, OPEN = 3
+    const nowX = LEFT + 40 + STEP * DONE
+    const width = nowX + STEP * (OPEN + 1) + 40, height = TOP + data.groups.length * ROW + 10
+    const svg = make('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img',
+      'aria-label': `Done and open tasks by ${PROJECT_WORD}` }, box)
+    make('line', { x1: nowX, x2: nowX, y1: 22, y2: height, stroke: '#9fb3c8', 'stroke-width': 1.5 }, svg)
+    svgText(svg, { x: nowX, y: 14, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: 'fill:#fff' }, 'TODAY')
+    const stop = (x: number, y: number, job: RoadmapJob, color: string, past: boolean): void => {
+      make('circle', past ? { cx: x, cy: y, r: 6, fill: color } : { cx: x, cy: y, r: 6, fill: '#050505', stroke: color, 'stroke-width': 2.5 }, svg)
+      wrapTitle(job.title).forEach((line, index, all) =>
+        svgText(svg, { x, y: y - 14 - (all.length - 1 - index) * 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill:#c2c2c2' }, line))
+      svgText(svg, { x, y: y + 20, 'text-anchor': 'middle', 'font-size': 10, style: 'fill:#8b93a7' }, past ? job.closed ?? '' : job.stage)
+    }
+    data.groups.forEach((group, groupIndex) => {
+      const y = TOP + ROW * groupIndex + 52, color = hue(group, groupIndex)
+      const done = group.jobs.filter(job => job.closed).slice(-DONE), open = group.jobs.filter(job => !job.closed)
+      const shown = open.slice(0, OPEN)
+      svgText(svg, { x: 4, y: y + 4, 'font-size': 12, 'font-weight': 700, style: `fill:${color}` }, shortened(groupName(group), 24))
+      if (done.length) make('line', { x1: nowX - STEP * done.length, x2: nowX, y1: y, y2: y, stroke: color, 'stroke-width': 4 }, svg)
+      if (open.length) make('line', { x1: nowX, x2: nowX + STEP * shown.length, y1: y, y2: y, stroke: color, 'stroke-width': 4, 'stroke-dasharray': '1 8', 'stroke-linecap': 'round' }, svg)
+      done.forEach((job, index) => stop(nowX - STEP * (done.length - index), y, job, color, true))
+      shown.forEach((job, index) => stop(nowX + STEP * (index + 1) - 40, y, job, color, false))
+      if (open.length > OPEN) svgText(svg, { x: nowX + STEP * OPEN + 10, y: y + 4, 'font-size': 12, style: `fill:${color}` }, `+${open.length - OPEN} more`)
+    })
+  }
+
+  const drawDays = (data: RoadmapData): void => {
+    byId('dayslabel').textContent = `Tasks finished each day, all ${PROJECT_WORD}s`
+    const box = byId('weeks')
+    box.textContent = ''
+    const dates = Object.keys(data.days).filter(key => /^\d{4}-\d{2}-\d{2}$/.test(key)).sort()
+    if (!dates.length) {
+      byId('scale').textContent = 'Nothing finished yet.'
+      return
+    }
+    const start = new Date(dates[0] + 'T00:00:00Z')
+    start.setUTCDate(start.getUTCDate() - start.getUTCDay())
+    const end = new Date(dates[dates.length - 1] + 'T00:00:00Z'), most = Math.max(...dates.map(key => data.days[key]))
+    for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+      const key = day.toISOString().slice(0, 10), finished = data.days[key] || 0, cell = element('b', '')
+      if (finished) {
+        cell.style.background = '#ff7a3d'
+        cell.style.opacity = String(.25 + .75 * finished / most)
+      }
+      cell.title = `${key}: ${finished} finished`
+      box.append(cell)
+    }
+    byId('scale').textContent = `${dates[0]} to ${dates[dates.length - 1]}. Busiest day: ${counted(most, 'task')}.`
+  }
+
+  const HEADING = /^#{1,6}\s+/
+  const overviewLines = (overview: string | null): string[] =>
+    (overview ?? '').replace(/^﻿/, '').split(/\r?\n/).map(line => line.trimEnd())
+
+  const drawOverview = (overview: string | null): void => {
+    const box = byId('overview')
+    box.textContent = ''
+    const lines = overviewLines(overview)
+    if (!lines.some(Boolean)) {
+      box.append(element('p', 'empty', `No overview yet: ${OVERVIEW_FILE}`))
+      return
+    }
+    const first = lines.findIndex(Boolean), last = lines.length - [...lines].reverse().findIndex(Boolean)
+    for (const line of lines.slice(first, last)) {
+      if (!line) box.append(element('p', 'gap'))
+      else if (HEADING.test(line)) box.append(element('p', 'heading', line.replace(HEADING, '')))
+      else box.append(element('p', '', line))
+    }
+  }
+
+  // Local time: `generatedAt` is a UTC stamp; text no Date reads shows as it is.
+  const localTime = (stamp: string): string => {
+    const moment = new Date(stamp)
+    if (Number.isNaN(moment.getTime())) return stamp
+    const two = (value: number): string => String(value).padStart(2, '0')
+    return `${moment.getFullYear()}-${two(moment.getMonth() + 1)}-${two(moment.getDate())} ${two(moment.getHours())}:${two(moment.getMinutes())}`
+  }
+
+  const draw = (data: RoadmapData): void => {
+    document.title = `${data.name} roadmap`
+    byId('title').textContent = data.name
+    byId('summary').textContent = overviewLines(data.overview).find(line => line && !HEADING.test(line)) ?? ''
+    byId('generated').textContent = `Generated ${localTime(data.generatedAt)}`
+    byId('maplabel').textContent = `${capitalised(PROJECT_WORD)} map`
+    byId('picked').textContent = `Each dot is a task, each slice a ${PROJECT_WORD}. Bright rings are open, dim dots are done. Select a dot to read it.`
+    drawRadial(data)
+    drawNow(data)
+    drawAhead(data)
+    drawTimeline(data)
+    drawDays(data)
+    drawOverview(data.overview)
+  }
+
+  if (window.__ROADMAP__) draw(window.__ROADMAP__)
+  else byId('summary').textContent = 'No data beside this page: run sessions.py roadmap.'
+})()
