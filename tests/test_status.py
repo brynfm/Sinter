@@ -76,10 +76,9 @@ def test_not_installed_says_how_to_start(tmp_path):
 
 def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     world = World(tmp_path)
-    installed(world)
-    # The hook runs <recorded CIDE>/cide.py: the fake CIDE folder needs the real program.
-    shutil.copy(ROOT / 'cide.py', world.cide / 'cide.py')
+    # The hook runs the installed copy of cidelib: the fake CIDE folder needs the real one at install.
     shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     hook = ROOT / 'hooks' / 'cide-notice.py'
     done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, timeout=30)
@@ -87,3 +86,30 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     world.live_file('skills/other/SKILL.md', 'O')
     done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, timeout=30)
     assert done.stdout.decode().startswith('CIDE: 1 here but unknown to CIDE')
+
+
+def test_the_notice_hook_runs_nothing_from_the_cide_folder(tmp_path):
+    """Security unit 6 F3: sandboxed Bash may write <cide>; the hook runs outside the sandbox."""
+    world = World(tmp_path)
+    shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    installed(world)
+    assert (world.claude / 'cide/notice/cidelib/notice.py').is_file()
+    marker = tmp_path / 'ran.txt'
+    payload = f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n"
+    for planted in ('cide.py', 'cidelib/__init__.py', 'cidelib/notice.py', 'cidelib/status.py', 'cidelib/config.py',
+                    'json.py', 're.py', 'hashlib.py'):
+        (world.cide / planted).write_text(payload, encoding='utf-8')
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+                          env=env, cwd=world.cide, timeout=30)
+    assert not marker.exists()
+    assert done.stdout.decode().startswith('CIDE: ')  # planted files count as newer in CIDE: the check still ran
+
+
+def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+                          env=env, timeout=30)
+    assert done.returncode == 0 and done.stdout == b''

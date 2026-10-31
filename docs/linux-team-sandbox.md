@@ -61,6 +61,13 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 - Board: with no coordinator mod, run `sessions.py board --publish --loop` as a background command in the
   coordinator's session (#7). Display only: no wakes, notices or side-bar controls.
 
+## Where the CIDE folder goes
+
+Keep `<cide>` out of any sandboxed session's writable folder once setup is done: no session opened in it or in a parent
+of it, such as a workspace at the projects root. The session-start notice runs CIDE's own installed copy
+(`<claude>/cide/notice/`) and reads `<cide>` only as data, but your next install or `cide.py` command from your own
+terminal runs what is in that folder, outside the sandbox.
+
 ## What runs from your own terminal
 
 `check`'s `Bash sandboxed` line lists them (`TERMINAL_ONLY` in `skills/sessions/skill/sessions_base.py`). Each writes

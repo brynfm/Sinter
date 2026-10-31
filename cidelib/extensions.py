@@ -4,13 +4,13 @@ list of installed ones. `install` shows the step; `--apply` installs what is mis
 installed but not needed is listed and removed only when the user names it (`--remove-extension ID`): another project
 of theirs may use it. A machine with no list has no step."""
 import importlib.util
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from cidelib.config import Refusal, posix, read_json
+from cidelib.process import which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/vscode-board/install.py'
@@ -138,7 +138,7 @@ def code_command(ctx) -> str | None:
     """VS Code's command line: the board installer's search (PATH, then where VS Code installs it)."""
     installer = ctx.cide / INSTALLER
     if not installer.is_file():
-        return shutil.which('code')
+        return which_outside_start('code')
     spec = importlib.util.spec_from_file_location('cide_vscode_installer', installer)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

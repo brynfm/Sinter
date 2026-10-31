@@ -417,6 +417,10 @@ def desired(ctx: Context) -> dict:
             raise Refusal(f'Third-party pack "{pack}" is missing: {posix(folder)}.')
         for skill in sorted(path for path in folder.iterdir() if path.is_dir()):
             add_skill(skill.name, skill, f'third-party pack "{pack}"')
+    # Before the hooks: cide-notice.py runs this copy, never <cide>'s (sandboxed Bash may write <cide>; hooks run
+    # outside the sandbox).
+    for module in sorted((ctx.cide / 'cidelib').glob('*.py')):
+        out[f'cide/notice/cidelib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.cide)))
     hooks = ctx.cide / 'hooks'
     for script in sorted(hooks.iterdir()) if hooks.is_dir() else []:
         if script.is_file() and script.suffix in HOOK_SCRIPT_SUFFIXES:

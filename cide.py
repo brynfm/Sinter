@@ -30,6 +30,9 @@ import subprocess  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
+# Windows: an exe in the starting folder must not run in place of git, py, tasklist; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -37,6 +40,7 @@ from cidelib import apply as applying  # noqa: E402
 from cidelib import config  # noqa: E402
 from cidelib import doctor  # noqa: E402
 from cidelib import extensions  # noqa: E402
+from cidelib import notice  # noqa: E402
 from cidelib import pack as packing  # noqa: E402
 from cidelib import packs  # noqa: E402
 from cidelib import plan as planning  # noqa: E402
@@ -130,15 +134,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         return 0
 
     if args.command == 'status' and args.brief:
-        try:  # the session-start notice: never an error, never a traceback
-            record = planning.load_record(config.config_dir(env))
-            if record.machine:
-                context = config.load(cide_dir, env, record.machine, record)
-                line = statusing.brief(statusing.lists(context, record, planning.build(context, record), None))
-                if line:
-                    print(line)
-        except Exception:
-            pass
+        line = notice.brief_line(cide_dir, env)
+        if line:
+            print(line)
         return 0
 
     try:

@@ -5,6 +5,7 @@ the pipe: a grandchild that keeps it (git-remote-https behind a blocked proxy) h
 Here output goes to temp files, the wait is on the process alone, and a timeout kills the whole tree. Same pattern as
 skills/testing/skill/testing.py `kill_tree` (cidelib cannot import a skill)."""
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -51,6 +52,16 @@ def kill_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=KILL_WAIT_S)
     except subprocess.TimeoutExpired:
         pass
+
+
+def which_outside_start(name: str, which=shutil.which) -> str | None:
+    """`which`, refusing a hit in the starting folder unless PATH lists it: Python 3.10, 3.11 on Windows search that
+    folder first, whatever the environment says."""
+    found = which(name)
+    if found is None or Path(found).resolve().parent != Path.cwd().resolve():
+        return found
+    listed = [Path(entry) for entry in os.environ.get('PATH', '').split(os.pathsep) if entry]
+    return found if any(entry.is_absolute() and entry.resolve() == Path.cwd().resolve() for entry in listed) else None
 
 
 def run_bounded(args: list[str], *, timeout: float, env: Mapping[str, str] | None = None, cwd: Path | None = None,

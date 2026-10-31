@@ -95,6 +95,9 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Windows: an exe in the starting folder must not run in place of git, py, tasklist; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
+
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_base
 import sessions_files

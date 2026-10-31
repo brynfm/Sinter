@@ -8,7 +8,6 @@ import json
 import os
 import platform as platform_module
 import re
-import shutil
 import sys
 import threading
 import time
@@ -18,7 +17,7 @@ from typing import Any, Callable, Mapping
 from cidelib import config
 from cidelib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from cidelib.plan import record_path
-from cidelib.process import NO_PROMPT_ENV, Ran, run_bounded
+from cidelib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
 
 TOOL_TIMEOUT_S = 10
 LS_REMOTE_TIMEOUT_S = 10
@@ -56,7 +55,7 @@ class Probes:
     home: Path
     platform: str = sys.platform
     run: Callable[[list[str], Mapping[str, str] | None, float], Ran | None] = run_tool
-    which: Callable[[str], str | None] = shutil.which
+    which: Callable[[str], str | None] = which_outside_start
     drives: Callable[[], list[Path]] = fixed_drives
     clock: Callable[[], float] = time.monotonic
     python: tuple[str, str] = (platform_module.python_version(), posix(sys.executable))
