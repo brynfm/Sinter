@@ -354,7 +354,7 @@ test('secrets: `Authorization: token` credentials, GitHub classic and DRF (final
 
 test('secrets: session, cookie and auth names (final M4)', () => {
   table([
-    ['Set-Cookie: session=abcdef0123456789abcdef; Path=/', 'Set-Cookie: [secret] Path=/'],
+    ['Set-Cookie: session=abcdef0123456789abcdef; Path=/', 'Set-Cookie: [secret]'],
     ['run sessionid=abcdef0123456789 x', 'run sessionid=[secret] x'],
     ['"auth": "abcdef0123456789"', '"auth": "[secret]"'],
     ['author: Sam Ode', 'author: Sam Ode'],
@@ -429,4 +429,122 @@ test('secrets: a line-start KEY=value with a key word hides to the end of the li
     ['max_tokens=4096', 'max_tokens=4096'],
     ['PASSWORD=', 'PASSWORD='],
   ], [])
+})
+
+test('secrets: JSON-escaped pairs, a quote early in a value (unit 9 F1)', () => {
+  table([
+    ['curl -d "{\\"password\\":\\"hunter2hunter2\\"}"', 'curl -d "{\\"password\\":\\"[secret]\\"}"'],
+    ['{"body":"{\\"token\\":\\"abcdefgh12\\",\\"n\\":1}"}', '{"body":"{\\"token\\":\\"[secret]\\",\\"n\\":1}"}'],
+    ['{\\\\\\"secret\\\\\\":\\\\\\"abcdefgh12\\\\\\"}', '{\\\\\\"secret\\\\\\":\\\\\\"[secret]\\\\\\"}'],
+    ['run password="ab"cdefghij" x', 'run password="[secret]" x'],
+    ['run password=abc"defghijk x', 'run password=[secret] x'],
+    ['run password="pa\\"ss word1" x', 'run password="[secret]" x'],
+    ["run secret='a'bcdefghij' x", "run secret='[secret]' x"],
+    ['{"token":"abc","model":"claude"}', '{"token":"abc","model":"claude"}'],
+    ['{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}', '{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}'],
+    ['run token="abc" other="abcdefghij"', 'run token="abc" other="abcdefghij"'],
+  ], [])
+})
+
+test('secrets: Authorization to the line end, the whole Cookie value, a database -p flag (unit 9 F1)', () => {
+  table([
+    ['Authorization: Digest username="a", nonce="b"\nnext', 'Authorization: Digest [secret]\nnext'],
+    ['Proxy-Authorization: ApiKey abc', 'Proxy-Authorization: ApiKey [secret]'],
+    ['Authorization: Bearer abc123', 'Authorization: Bearer [secret]'],
+    ['Authorization: AWS4-HMAC-SHA256 Credential=AKID/x, Signature=ab', 'Authorization: [secret] [secret]'],
+    ['the authorization header is missing', 'the authorization header is missing'],
+    ['Cookie: theme=dark; sid=abcdefgh12345', 'Cookie: [secret]'],
+    ['curl -H "Cookie: a=1; sid=abcdefgh12345" x', 'curl -H "Cookie: [secret]" x'],
+    ['{\\"Cookie\\":\\"a=1; sid=abcdefgh\\"}', '{\\"Cookie\\":\\"[secret]\\"}'],
+    ['cookie: none', 'cookie: none'],
+    ['mysql -u root -pSecret db', 'mysql -u root -p[secret] db'],
+    ['mysqldump -h x "-p" -p\'a b\' db', 'mysqldump -h x "-p" -p[secret] db'],
+    ['mysql -P3306 -p db', 'mysql -P3306 -p db'],
+    ['psql -p 5432 db', 'psql -p 5432 db'],
+    ['mysql -u x; ls -pfoo', 'mysql -u x; ls -pfoo'],
+  ], [])
+})
+
+test('secrets: a final key part, credentials (unit 9 F2)', () => {
+  table([
+    ['APP_KEY=base64abcdefgh', 'APP_KEY=[secret]'],
+    ['run ENCRYPTION_KEY=abcdefghijkl x', 'run ENCRYPTION_KEY=[secret] x'],
+    ['Protocol=https;AccountName=x;AccountKey=abc123def456==;EndpointSuffix=core', 'Protocol=https;AccountName=x;AccountKey=[secret]'],
+    ['tool --signing-key abcdefghijkl', 'tool --signing-key [secret]'],
+    ['credential: abcdefghij', 'credential: [secret]'],
+    ['DB_CREDS=abcdefghij', 'DB_CREDS=[secret]'],
+    ['run creds=abcdefghij', 'run creds=[secret]'],
+    ['primary_key: user_id_column', 'primary_key: user_id_column'],
+    ['foreign_key=account_id_ref', 'foreign_key=account_id_ref'],
+    ['sortKey: created_at_time', 'sortKey: created_at_time'],
+    ['public_key: abcdefghijkl', 'public_key: abcdefghijkl'],
+    ['key: abcdefghij', 'key: abcdefghij'],
+    ['monkey: abcdefghij', 'monkey: abcdefghij'],
+    ['keyboard_layout: qwertyuiop', 'keyboard_layout: qwertyuiop'],
+  ], [])
+})
+
+test('secrets: more bare token shapes (unit 9 F3)', () => {
+  table([
+    ['ghu_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['ghr_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['ya29.a0AfH6SMB0123456789abcdef', '[secret]'],
+    ['SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyz0123', '[secret]'],
+    ['pypi-AgEIcHlwaS5vcmcCJGFiY2Rl', '[secret]'],
+    ['dop_v1_0123456789abcdef0123456789abcdef', '[secret]'],
+    ['pypi-simple-index-server-01', 'pypi-simple-index-server-01'],
+    ['ya29.x SG.small', 'ya29.x SG.small'],
+  ], [])
+})
+
+test('emails: non-ASCII letters (unit 9 F4)', () => {
+  table([
+    ['mail josé@example.com now', 'mail [email] now'],
+    ['sam@münchen.de', '[email]'],
+    ['名前@example.jp', '[email]'],
+    ['logo@2x.png', 'logo@2x.png'],
+  ], [])
+})
+
+test('card numbers: Amex and Diners grouping, Luhn (unit 9 F5)', () => {
+  table([
+    ['amex 3782 822463 10005 ok', 'amex [card] ok'],
+    ['3782-822463-10005', '[card]'],
+    ['diners 3056 930902 5904', 'diners [card]'],
+    ['3782 822463 10006', '3782 822463 10006'],
+    ['1782 822463 10005', '1782 822463 10005'],
+    ['3782 822463-10005', '3782 822463-10005'],
+  ], [])
+})
+
+test('phone numbers: US with dots, spaces, a leading 1 (unit 9 F6)', () => {
+  table([
+    ['call 555.123.4567 now', 'call [phone] now'],
+    ['call 555 123 4567 now', 'call [phone] now'],
+    ['1-555-123-4567', '[phone]'],
+    ['1.555.123.4567', '[phone]'],
+    ['1 555 123 4567', '[phone]'],
+    ['123-456-7890', '[phone]'],
+    ['100 200 3000', '100 200 3000'],
+    ['555 123-4567x', '555 123-4567x'],
+    ['555.123 4567', '555.123 4567'],
+    ['7 555 123 4567', '7 555 123 4567'],
+    ['2026.10.31', '2026.10.31'],
+    ['x-555-123-4567', 'x-555-123-4567'],
+  ], [])
+})
+
+test('the unit 9 shapes: redacting twice changes nothing more; long runs stay linear', () => {
+  for (const text of ['curl -d "{\\"password\\":\\"hunter2hunter2\\"}"', 'Authorization: Digest a="b", c="d"',
+    'Authorization: AWS4-HMAC-SHA256 Credential=AKID/x', 'Cookie: a=1; sid=abcdefgh12345', 'mysql -pSecret db',
+    'APP_KEY=base64abcdefgh', 'run password="ab"cdefghij" x', 'josé@example.com 3782 822463 10005 555.123.4567']) {
+    const once = redact(text, [])
+    expect(redact(once, [])).toBe(once)
+  }
+  const started = Date.now()
+  for (const run of ['password="' + 'a"'.repeat(50_000), 'password=' + '\\'.repeat(100_000), 'mysql '.repeat(20_000),
+    'Authorization: x '.repeat(10_000), 'é'.repeat(100_000), '5 '.repeat(50_000), `token:"${'\\"'.repeat(50_000)}`]) {
+    redact(run, [])
+  }
+  expect(Date.now() - started).toBeLessThan(1_000)
 })

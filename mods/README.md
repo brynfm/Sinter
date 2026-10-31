@@ -117,6 +117,7 @@ shows no more. A row it cannot draw shows `[hidden]`.
 It cannot hide:
 
 - the prompt box while you type
+- a `!` command and its output, a slash command's arguments and output no command owns: these rows give a mod no way in
 - the permission dialog, which shows a command or a file's whole content
 - toasts
 - other mods' status lines and panes (the coordinator's pane shows job titles, which can hold names)

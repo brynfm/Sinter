@@ -212,6 +212,7 @@ export const register: Register = (on, options) => {
         String(error).slice(0, 120)}).` }
     }
     return { text: value ? 'Screen share on: personal and secret text is hidden in what every session here draws. '
+      + '`!` commands and their output, and slash-command arguments, still show. '
       + '/screen-share off ends it.' : 'Screen share off.' }
   })
 

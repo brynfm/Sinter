@@ -12,7 +12,8 @@ const printable = (text: string) => text.replace(ESCAPES, '').replace(/\r\n?/g, 
 const KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g
 const TOKEN = new RegExp(`(?<![A-Za-z0-9])(?:${[
-  '(?:sk-ant-|sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abeprs]-)[A-Za-z0-9_-]{16,}',
+  '(?:sk-ant-|sk-|gh[a-z]_|github_pat_|glpat-|xox[abeprs]-|ya29\\.|pypi-Ag|dop_v1_)[A-Za-z0-9_-]{16,}',
+  'SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}',
   '[rs]k_(?:live|test)_[A-Za-z0-9]{16,}', 'npm_[A-Za-z0-9]{36}', 'hf_[A-Za-z0-9]{34}',
   '(?:AKIA|ASIA)[0-9A-Z]{16}', 'AIza[0-9A-Za-z_-]{35}',
 ].join('|')})(?![A-Za-z0-9])`, 'g')
@@ -42,38 +43,85 @@ const decodesToPair = (value: string) => {
 const URL_PASSWORD = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s@/]+@/g
 // T2-F1: `curl -u user:pass`, `--user user:pass`: the user kept.
 const CURL_USER = /((?<!\S)(?:-u\s+|--user(?:=|\s+))[^\s:]+:)\S+/g
+// Unit 9 F1: `Authorization: <scheme> <rest>`: scheme kept, rest to the line's end (Digest, AWS4 hold quotes and commas);
+// a credential an earlier rule hid leaves its text after it alone. A Cookie header: the whole value, to a quote or the
+// line's end (M3's 8+). `mysql -pSecret`: the client's own flag only (`psql -p` is a port).
+const AUTH_HEADER = /(\bAuthorization\\*["']?[ \t]*[:=][ \t]*\\*["']?[A-Za-z0-9._-]+[ \t]+)([^\n]+)/gi
+const COOKIE_HEADER = /(\bCookie\\*["']?[ \t]*[:=][ \t]*\\*["']?)([^\n"']{8,})/gi
+const DATABASE_FLAG =
+  /(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mariadb|mariadb-dump)\b[^\n|;&]{0,200}?\s-p)(?:'[^'\n]*'|"[^"\n]*"|[^\s"']+)/g
 
 // Key kept, value hidden (M3: 8+ characters, so prose such as `secret: none` stays). The name is any identifier
 // holding a key word as one of its parts (`aws_secret_access_key`, `apiKey`; not `tokenizer`), or a `--flag`.
 // Final I-2: a part's trailing digits dropped (`TOKEN2`); a part ending in a strong key word counts (`PGPASSWORD`,
-// `authtoken`; not `tokens`). Final M4: cookies and sessions.
+// `authtoken`; not `tokens`). Final M4: cookies and sessions. Unit 9 F2: a final `key` part of a longer name
+// (`APP_KEY`, `AccountKey`), unless the part before it names a database or public key.
 const KEY_WORDS = new Set(['password', 'passwd', 'pwd', 'pass', 'passphrase', 'secret', 'token', 'apikey', 'secretkey',
-  'privatekey', 'accesskey', 'clientsecret', 'authorization', 'auth', 'session', 'sessionid', 'cookie'])
+  'privatekey', 'accesskey', 'clientsecret', 'authorization', 'auth', 'session', 'sessionid', 'cookie',
+  'credential', 'credentials', 'cred', 'creds'])
 const KEY_ENDING = /(?:password|passwd|secret|token)$/
+const HARMLESS_KEY = new Set(['primary', 'foreign', 'sort', 'partition', 'public', 'cache', 'unique', 'composite'])
 const isKeyName = (name: string) => {
   const parts = name.split(/[_.-]+|(?<=[a-z0-9])(?=[A-Z])/).map(part => part.toLowerCase().replace(/\d+$/, ''))
+  const beforeLast = parts.at(-2)
+  if (parts.at(-1) === 'key' && beforeLast && !HARMLESS_KEY.has(beforeLast)) return true
   return parts.some((part, i) => KEY_WORDS.has(part) || KEY_ENDING.test(part)
     || KEY_WORDS.has(part + (parts[i + 1] ?? '')))
 }
 // Name and separator only; the value is read after, so a name that is no key costs nothing past it.
 const KEY_NAME = new RegExp('(?<![A-Za-z0-9_.-])(?:--([A-Za-z][A-Za-z0-9-]*)(?:\\s+|=)(?![-\\s])' +
-  `|([A-Za-z][A-Za-z0-9_.-]*)["']?\\s*[:=]\\s*)(?=["']?[^\\s"']{8}|"[^"\\n]{8}|'[^'\\n]{8})`, 'g')
-const VALUE = /"([^"\n]{8,})"|'([^'\n]{8,})'|(["']?)([^\s"']{8,})/y
+  '|([A-Za-z][A-Za-z0-9_.-]*)\\\\*["\']?\\s*[:=]\\s*)', 'g')
+const MINIMUM_VALUE = 8
 // Final M5: code reading a secret (`os.environ["SECRET"]`, `getenv('TOKEN')`): a bracket opened just before a quote.
-const CODE_VALUE = /[([{]$/
+const CODE_VALUE = /^[^\s"']*[([{]["']/
+// Unit 9 F1: a quote ends a value only before a delimiter, so a quote early in a password does not; quoted, also only
+// with as many backslashes as the opening quote had (`\"pw\"` in JSON inside JSON; `"pa\"ss"`).
+const endsValue = (char: string | undefined) => char === undefined || /[\s,;:.)}\]>/"'\\]/.test(char)
+const backslashesBefore = (text: string, at: number, floor: number) => {
+  let count = 0
+  while (at - count - 1 >= floor && text[at - count - 1] === '\\') count += 1
+  return count
+}
+// Where the value at `at` lies: [start, end] past any opening quote and before any closing one; null when under 8.
+const findValue = (text: string, at: number) => {
+  let start = at
+  while (text[start] === '\\') start += 1
+  const quote = text[start]
+  if (quote === '"' || quote === "'") {
+    const opening = start - at
+    start += 1
+    let scan = start
+    for (;;) {
+      if (scan >= text.length || text[scan] === '\n') {
+        return scan - start < MINIMUM_VALUE ? null : { start, end: scan, resume: scan }
+      }
+      if (text[scan] === quote && endsValue(text[scan + 1])
+        && backslashesBefore(text, scan, start) === opening) {
+        const end = scan - opening
+        return end - start < MINIMUM_VALUE ? null : { start, end, resume: scan + 1 }
+      }
+      scan += 1
+    }
+  }
+  if (start !== at) return null
+  let scan = start
+  while (scan < text.length && !/\s/.test(text[scan])) {
+    if ((text[scan] === '"' || text[scan] === "'") && endsValue(text[scan + 1])) break
+    scan += 1
+  }
+  const end = scan - backslashesBefore(text, scan, start)
+  return end - start < MINIMUM_VALUE ? null : { start, end, resume: end }
+}
 const hideKeyValues = (text: string): string => {
   let out = ''
   let last = 0
   KEY_NAME.lastIndex = 0
   for (let name = KEY_NAME.exec(text); name; name = KEY_NAME.exec(text)) {
     if (!isKeyName(name[1] ?? name[2])) continue
-    VALUE.lastIndex = KEY_NAME.lastIndex
-    const value = VALUE.exec(text)
-    if (!value) continue
-    if (value[4] !== undefined && CODE_VALUE.test(value[4]) && /["']/.test(text[VALUE.lastIndex] ?? '')) continue
-    const quote = value[1] !== undefined ? '"' : value[2] !== undefined ? "'" : ''
-    out += `${text.slice(last, KEY_NAME.lastIndex)}${value[3] ?? ''}${quote}[secret]${quote}`
-    last = VALUE.lastIndex
+    const value = findValue(text, KEY_NAME.lastIndex)
+    if (!value || CODE_VALUE.test(text.slice(value.start, value.end + 1))) continue
+    out += `${text.slice(last, value.start)}[secret]${text.slice(value.end, value.resume)}`
+    last = value.resume
     KEY_NAME.lastIndex = last
   }
   return out + text.slice(last)
@@ -90,8 +138,9 @@ const hideLineKeys = (text: string) => text.replace(LINE_KEY, (hit, lead: string
 
 // `%40`: a URL-encoded email (M7). Not `git@host:path` nor `ssh://git@host/` (remotes), nor `logo@2x.png` (M8).
 // Final M6: never inside a longer run, so a local part over 64 (no address, RFC 5321) stays whole.
+// Unit 9 F4: any language's letters.
 const EMAIL =
-  /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}(?:@|%40)(?!\d+x\.)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+  /(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{M}\p{N}._%+-]{1,64}(?:@|%40)(?!\d+x\.)[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*\.[\p{L}\p{M}]{2,}/gu
 const email = (hit: string, at: number, text: string) =>
   (/^git@/i.test(hit) && (text[at + hit.length] === ':' || text.slice(Math.max(0, at - 3), at) === '://')
     ? hit : '[email]')
@@ -155,6 +204,8 @@ const hideLiterals = (text: string, user: string | undefined, words: readonly st
 // M9: 13-19 digits in groups of 4, a card network's first digits, Luhn-valid (years and counts are not). A number
 // after the card is not its group: the shorter run is tried too.
 const CARD = /(?<![\d.:-])\d{4}([ -])\d{4}\1\d{4}(?:\1\d{1,4}){1,2}(?![\w.:]|-\d)/g
+// Unit 9 F5: Amex 4-6-5, Diners 4-6-4.
+const CARD_SHORT = /(?<![\d.:-])(3\d{3})([ -])(\d{6})\2(\d{4,5})(?![\w.:]|-\d)/g
 // T2-F2: unbroken, 15-16 digits from 3-6 (Amex, Visa, Mastercard, Discover); epoch milliseconds start with 1.
 const CARD_RUN = /(?<![\w.])[3-6]\d{14,15}(?!\w|\.\d)/g
 const luhn = (digits: string) => {
@@ -217,7 +268,9 @@ const money = (hit: string, at: number, text: string) => (/^\$\d+$/.test(hit) &&
 // A run starting `0` with no separator stays a phone even when it is an id (`0012345678`): UK mobiles
 // (`07700900123`) carry none, and privacy wins (final M2).
 const PHONE = /(?<![0-9A-Za-z_.+])(?:\+\d{1,4}(?:[ -]?\(\d{1,5}\))?|\(\d{1,5}\)|0)(?:[ .-]?\d)+(?![0-9A-Za-z_])/g
-const US_PHONE = /(?<![\w.+-])\d{3}-\d{3}-\d{4}(?![\w-]|\.\d)/g // M9: 555-123-4567
+// M9: 555-123-4567. Unit 9 F6: one separator throughout, a leading 1; dotted or spaced, the area code starts 2-9 and no
+// digit comes just before, so a row of counts stays.
+const US_PHONE = /(?<![\w.+-])(?<!\d[ .])(?:1[-. ])?(?:\d{3}-\d{3}-\d{4}|[2-9]\d{2}([. ])\d{3}\1\d{4})(?![\w-]|\.\d)/g
 const FRENCH_PHONE = /^(?:\+33 ?|0)\d(?:\.\d{2}){4}$/ // M9: 01.23.45.67.89
 // A date: year first (`2026-10-30`), or day or month first (final M1: `01-10-2026 08:34`).
 const DATE = /\d{4}-\d{1,2}-\d{1,2}|(?<!\d)(?:0[1-9]|[12]\d|3[01])([-.])(?:0[1-9]|[12]\d|3[01])\1(?:19|20)\d{2}(?!\d)/
@@ -240,10 +293,16 @@ export const redact = (text: string, words: readonly string[], user?: string): s
     .replace(TOKEN_AUTH, (hit, lead: string, value: string) => (CREDENTIAL.test(value) ? `${lead}[secret]` : hit))
     .replace(BASIC, (hit, lead: string, value: string) => (decodesToPair(value) ? `${lead}[secret]` : hit))
     .replace(URL_PASSWORD, '$1[secret]@').replace(CURL_USER, '$1[secret]')
+  out = out.replace(AUTH_HEADER, (hit, lead: string, value: string) => (value.startsWith('[secret]') ? hit : `${lead}[secret]`))
+    .replace(COOKIE_HEADER, (_hit, lead: string, value: string) => `${lead}[secret]${/\\*$/.exec(value)?.[0] ?? ''}`)
+    .replace(DATABASE_FLAG, '$1[secret]')
   out = hideLineKeys(hideKeyValues(out)).replace(EMAIL, email)
   out = hideLiterals(out, user, words)
   out = out.replace(HOME, '$1[user]').replace(SLUG, '$1[user]')
-  out = out.replace(CARD, card).replace(CARD_RUN, run => (luhn(run) ? '[card]' : run))
+  out = out.replace(CARD, card)
+    .replace(CARD_SHORT, (hit, first: string, _separator: string, middle: string, last: string) =>
+      (luhn(first + middle + last) ? '[card]' : hit))
+    .replace(CARD_RUN, run => (luhn(run) ? '[card]' : run))
     .replace(IPV6, ipv6).replace(IPV4, '[ip]').replace(MONEY, money)
   return out.replace(PHONE, run => (isPhone(run) ? '[phone]' : run)).replace(US_PHONE, '[phone]')
 }

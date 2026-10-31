@@ -218,7 +218,8 @@ test('the command: registered immediate; on, off and a flip write the flag and t
   await w.clock.settle()
   expect(w.specs).toContainEqual(expect.objectContaining({ name: 'screen-share', argumentHint: '[on|off]',
     immediate: true }))
-  await $.command.run({ command: 'screen-share', args: 'on' } as never)
+  const answer = await $.command.run({ command: 'screen-share', args: 'on' } as never)
+  expect(String((answer as { text: string }).text)).toContain('`!` commands and their output') // unit 9 F7
   expect(JSON.parse(w.files.get(FLAG)!)).toEqual({ on: true })
   expect(w.statuses.at(-1)).toBe('screen share on')
   await $.command.run({ command: 'screen-share', args: '' } as never)
