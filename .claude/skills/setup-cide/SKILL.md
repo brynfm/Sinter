@@ -95,6 +95,8 @@ f. Fields the template fixes; name each and its answer in one message:
    - `python`: `<py>` (step 0).
    - `remote`: c (omit when false).
    - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never the template's own paths (`/data/.cache`).
+   - `settings.permissions.deny`: `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]`: that folder
+     is readable, the login file and command history stay out.
    - `vscode_extensions`: c.
    - `settings.enabledPlugins`: plugins path: d's three mods, `true` or `false`. Copies path: every plugin `false`,
      the three mods and the official ones (`work-ubuntu`'s list, mods turned off too).

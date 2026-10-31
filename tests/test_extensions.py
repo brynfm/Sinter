@@ -174,6 +174,8 @@ def test_the_ubuntu_work_host_is_remote_with_its_own_root_and_reads_the_claude_f
     assert machine['remote'] is True and machine['root'] == '/data'
     assert machine['settings']['enabledPlugins']['playwright@claude-plugins-official'] is False
     assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}', '/data/.cache']
+    # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
+    assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
 
 
 # -- CIDE j397: on a remote host (VS Code Remote) the look goes on the computer whose window you look at, and an
