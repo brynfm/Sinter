@@ -20,6 +20,7 @@ description: Python: proven language for local apps, data work, tools that run a
 - Rich data/ML libraries.
 - Ruff for lint (both apps); a data web app: line 120, lint gate E9 + F only; mypy gradual, strict on listed
   modules only.
+- `uv` for environments and installs: suggested, no project yet; maker claims 10-100x pip.
 
 ## Cons
 
@@ -41,4 +42,4 @@ description: Python: proven language for local apps, data work, tools that run a
 ## Instead
 
 - Browser-only host -> typescript-web, typescript-committed-js. Unreal game code -> unreal-cpp-plugins (C++).
-- Speed or single binary -> Rust (Languages rule); no piece yet.
+- Speed or single binary -> [rust](rust.md).

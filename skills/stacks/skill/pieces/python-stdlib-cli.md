@@ -33,4 +33,4 @@ description: CLI tools in Python standard library only, SQLite via sqlite3, pyte
 ## Instead
 
 - Node tools: Node not on every machine.
-- Rust: only where speed or a single binary matters (Languages rule).
+- Rust: only where speed or a single binary matters: [rust](rust.md).

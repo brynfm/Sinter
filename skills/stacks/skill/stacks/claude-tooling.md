@@ -15,7 +15,7 @@ description: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins w
 ## Not for
 
 - User-facing app -> local-data-web-app or public-web-site.
-- Hot path where speed or single binary matters (hook on every tool call): Rust per the Languages rule; no stack yet.
+- Hot path where speed or single binary matters (hook on every tool call): [rust](../pieces/rust.md); no stack yet.
 
 ## Pieces
 
@@ -30,4 +30,4 @@ description: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins w
 
 ## Gaps
 
-- Rust tools: rule exists (Languages), no piece proven.
+- Rust tools: [rust](../pieces/rust.md) is `tried` in an app; no tool yet.

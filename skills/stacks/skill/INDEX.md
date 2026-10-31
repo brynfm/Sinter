@@ -42,6 +42,7 @@
 - [decision-records](pieces/decision-records.md) piece, proven: Numbered decision records with considered options, including "not building X"; or doctrine + evidence.
 - [gate-scripts](pieces/gate-scripts.md) piece, proven: Test, lint/build and run-check scripts: exit non-zero, print only failures, enforce a minimum test count.
 - [python](pieces/python.md) piece, proven: Python: proven language for local apps, data work, tools that run anywhere, editor scripts.
+- [rust](pieces/rust.md) piece, tried: Rust: new tools or apps doing heavy work in their own loops, always-running or instant-start programs, a single binary.
 - [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md) piece, proven: SQLite WAL + SQLAlchemy 2 ORM + Alembic behind a repository layer; schema kept Postgres-portable.
 - [test-selection](pieces/test-selection.md) piece, suggested: Run only the tests a change can affect: the testing skill's map, plus per-stack selectors (pytest, nextest, vitest, jest).
 - [windows-service-and-tasks](pieces/windows-service-and-tasks.md) piece, proven: Long-running workers as a Windows service with a single-runner lease; unattended jobs as Scheduled Tasks.
