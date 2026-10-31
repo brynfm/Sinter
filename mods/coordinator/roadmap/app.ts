@@ -13,7 +13,7 @@ type RoadmapData = { name: string; generatedAt: string; overview: string | null;
   groups: RoadmapGroup[]; olderProjects: number }
 type Attributes = Record<string, string | number>
 
-interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
+interface Window { __ROADMAP__?: RoadmapData; __THEME__?: string } // set by roadmap-data.js; theme.js, VS Code's choice
 
 (() => {
   'use strict'
@@ -21,8 +21,8 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
   const PROJECT_WORD = 'project' // every "project" the page says: a later rename changes this line only
   const HUES: Record<string, string[]> = {
     cide: ['#ff7a3d', '#ff4f5e', '#ffc24b', '#3fb6ff', '#37d6c4', '#b48cff'],
-    'work-light': ['#c2410c', '#be123c', '#a16207', '#0369a1', '#0f766e', '#6d28d9'],
-    'work-dark': ['#f0883e', '#f778ba', '#d29922', '#58a6ff', '#39c5bb', '#a371f7'],
+    'light': ['#c2410c', '#be123c', '#a16207', '#0369a1', '#0f766e', '#6d28d9'],
+    'dark': ['#f0883e', '#f778ba', '#d29922', '#58a6ff', '#39c5bb', '#a371f7'],
   }
   const huesNow = (): string[] => HUES[document.documentElement.dataset.theme ?? 'cide'] ?? HUES.cide
   const NONE = '#7d8799'
@@ -278,13 +278,19 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
 
   // j23: the page's theme, this browser's choice; redraws, since the data hues are chosen per theme.
   const THEME_KEY = 'cide-theme'
-  const THEMES = [['cide', 'CIDE'], ['work-light', 'Light'], ['work-dark', 'Dark']]
+  const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
+  // j33: VS Code's choice, unless this browser picked another while that choice stood (`<picked> <VS Code's then>`).
   const savedTheme = (): string => {
+    const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
+    let saved = ''
     try {
-      return localStorage.getItem(THEME_KEY) || 'cide'
+      saved = localStorage.getItem(THEME_KEY) ?? ''
     } catch {
-      return 'cide' // storage refused (a private window): this page's life only
+      // Storage refused (a private window): this page's life only.
     }
+    const [picked, when = ''] = saved.split(' ')
+    if (known(picked) && when === (window.__THEME__ ?? '')) return picked
+    return known(window.__THEME__) ? window.__THEME__ as string : 'cide'
   }
   const themeSwitch = (chosen: string, picked: (name: string) => void): HTMLElement => {
     const box = element('span', 'theme-switch')
@@ -325,7 +331,7 @@ interface Window { __ROADMAP__?: RoadmapData } // set by roadmap-data.js
   document.documentElement.dataset.theme = startTheme
   byId('generated').after(themeSwitch(startTheme, name => {
     try {
-      localStorage.setItem(THEME_KEY, name)
+      localStorage.setItem(THEME_KEY, `${name} ${window.__THEME__ ?? ''}`)
     } catch {
       // Storage refused: this page's life only.
     }

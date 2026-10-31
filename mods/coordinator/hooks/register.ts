@@ -646,18 +646,25 @@ const moveStateHeld = async ($: EngineInterface, key: string) => {
 }
 
 // The page itself, from the plugin into the project, once a load and only where it changed.
-const copyPage: Step = async $ => {
-  if (live.pageCopied || !live.dashboard) return undefined
+const copyPageFiles = async ($: EngineInterface, from: string, to: string) => {
   for (const file of PAGE_FILES) {
-    const text = await $.fs.read(`${$.plugin.root}/dashboard/${file}`)
+    const text = await $.fs.read(`${$.plugin.root}/${from}/${file}`)
     let old: string | null = null
     try {
-      old = await $.fs.read(`${live.dashboard}/${file}`)
+      old = await $.fs.read(`${to}/${file}`)
     } catch {
       // Not copied yet.
     }
-    if (old !== text) await $.fs.write(`${live.dashboard}/${file}`, text)
+    if (old !== text) await $.fs.write(`${to}/${file}`, text)
   }
+}
+
+const copyPage: Step = async $ => {
+  if (live.pageCopied || !live.dashboard) return undefined
+  await copyPageFiles($, 'dashboard', live.dashboard)
+  // j33: a roadmap page already written keeps up too; else it stayed old until the next `sessions.py roadmap`.
+  const roadmap = live.dashboard.replace(/dashboard$/, 'roadmap')
+  if (await $.fs.exists(`${roadmap}/index.html`)) await copyPageFiles($, 'roadmap', roadmap)
   live.pageCopied = true
   return undefined
 }

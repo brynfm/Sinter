@@ -35,7 +35,7 @@ def test_url_pattern_leaves_a_typescript_annotation():
 
 def test_page_loads_only_its_own_files():
     html = (PAGE / 'index.html').read_text(encoding='utf-8')
-    assert set(re.findall(r'(?:src|href)="([^"]+)"', html)) == {'style.css', roadmap.DATA_FILE, 'app.js'}
+    assert set(re.findall(r'(?:src|href)="([^"]+)"', html)) == {'style.css', roadmap.DATA_FILE, 'theme.js', 'app.js'}
     css = (PAGE / 'style.css').read_text(encoding='utf-8')
     fonts = re.findall(r'''url\(["']?([^"')]+)''', css)
     assert fonts and all(font.startswith(roadmap.FONTS_DIR + '/') for font in fonts)
@@ -46,7 +46,7 @@ def test_the_page_draws_in_theme_tokens_except_its_data_hues():
     # j23: a colour written into the drawing code stays the same in every theme: black dots on the light one.
     source = (PAGE / 'app.ts').read_text(encoding='utf-8')
     written = [line for line in source.splitlines() if re.search(r'#[0-9a-fA-F]{3,8}', line)]
-    assert all(re.match(r"\s*(cide:|'work-light':|'work-dark':|const NONE = )", line) for line in written), written
+    assert all(re.match(r"\s*(cide:|'light':|'dark':|const NONE = )", line) for line in written), written
 
 
 def test_date_warning_draws_amber():

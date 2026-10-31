@@ -62,7 +62,7 @@ type TokensView = { headline: string; detail: string; compactions: string | null
 
 declare const module: { exports: unknown } | undefined // Node's, when a test loads this file
 declare const acquireVsCodeApi: undefined | (() => VsCodeApi) // the webview's, in the VS Code side bar only
-interface Window { __BOARD__?: unknown } // set by board-data.js
+interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-data.js; theme.js, VS Code's choice (the side bar's extension)
 
 (() => {
   'use strict'
@@ -287,10 +287,19 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
 
   // ---- Header ------------------------------------------------------------------------------------------------------
 
-  // j23: the theme the board wears in the side bar. Another light theme gets the light work theme, else CIDE's.
-  const THEMES = [['cide', 'CIDE'], ['work-light', 'Light'], ['work-dark', 'Dark']]
+  // j23: the theme the board wears in the side bar. Another light theme gets the light plain theme, else CIDE's.
+  const THEMES = [['cide', 'CIDE'], ['light', 'Light'], ['dark', 'Dark']]
   const themeForVsCode = (name: string | undefined, light: boolean): string =>
-    name === 'CIDE Work Light' ? 'work-light' : name === 'CIDE Work Dark' ? 'work-dark' : light ? 'work-light' : 'cide'
+    name === 'CIDE Light' ? 'light' : name === 'CIDE Dark' ? 'dark' : light ? 'light' : 'cide'
+
+  // j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
+  // `<picked> <VS Code's theme then>`). No VS Code here: the pick stands.
+  const browserTheme = (follow: string | undefined, saved: string | undefined): string => {
+    const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
+    const [picked, when = ''] = (saved ?? '').split(' ')
+    if (known(picked) && when === (follow ?? '')) return picked
+    return known(follow) ? follow as string : 'cide'
+  }
 
   // The header's [roadmap]. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
   const roadmapLink = (board: Pick<Board, 'roadmapAt'> | null): { missing: boolean; title: string } => {
@@ -2042,7 +2051,7 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
@@ -2083,14 +2092,13 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
   // ---- Theme (j23): the side bar follows VS Code's; a browser tab has its own switch ----------------------------------
 
   const showTheme = (name: string): void => { document.documentElement.dataset.theme = name }
+  let paintTheme = (): void => {} // a browser tab's, again after each theme.js read
   if (vscode) {
     const follow = (): void => showTheme(themeForVsCode(document.body.dataset.vscodeThemeName, document.body.classList.contains('vscode-light')))
     follow()
     new MutationObserver(follow).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-vscode-theme-name'] })
   } else {
     const kept = keptChoice('theme', 'cide-theme')
-    const chosen = kept.read() || 'cide'
-    showTheme(chosen)
     const box = document.createElement('span')
     box.className = 'theme-switch'
     box.setAttribute('role', 'group')
@@ -2099,14 +2107,19 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = label
-      button.setAttribute('aria-pressed', String(name === chosen))
+      button.dataset.theme = name
       button.addEventListener('click', () => {
-        showTheme(name)
-        kept.write(name)
-        for (const other of Array.from(box.children)) other.setAttribute('aria-pressed', String(other === button))
+        kept.write(`${name} ${window.__THEME__ ?? ''}`)
+        paintTheme()
       })
       box.append(button)
     }
+    paintTheme = () => {
+      const now = browserTheme(window.__THEME__, kept.read())
+      showTheme(now)
+      for (const button of Array.from(box.children) as HTMLElement[]) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
+    }
+    paintTheme()
     byId('roadmap').after(box)
   }
 
@@ -2176,6 +2189,11 @@ interface Window { __BOARD__?: unknown } // set by board-data.js
       script.addEventListener('load', done)
       script.addEventListener('error', done)
       document.body.append(script)
+      // VS Code's theme may have changed since this tab opened. No file: left as it is.
+      const theme = h('script', { src: `theme.js?t=${Date.now()}` })
+      theme.addEventListener('load', () => { theme.remove(); paintTheme() })
+      theme.addEventListener('error', () => theme.remove())
+      document.body.append(theme)
     }
     if (window.__BOARD__) accept(window.__BOARD__)
     setInterval(reload, POLL_MS)

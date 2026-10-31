@@ -55,7 +55,7 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    Mods already registered from another folder: install does not move them (the settings path alone changes
    nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove cide-mods` deletes the
    mods' options. Then add and install as above, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
-6. VS Code: step 4 installs CIDE's two parts with the other extensions, the look (CIDE Dark + JetBrains Mono)
+6. VS Code: step 4 installs CIDE's two parts with the other extensions, the look (CIDE + JetBrains Mono)
    and the side bar; reload each VS Code window. The look sets itself once, the theme and the Claude chat's font
    (`mods/README.md`, "The look"). VS Code on one machine, Claude Code on another (Remote-SSH, any OS either side):
    on the VS Code machine `python "<cide>/mods/vscode-board/install.py" --part look`; on the remote host, steps

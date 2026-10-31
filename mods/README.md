@@ -22,7 +22,7 @@ handing each other work).
   everything. See "Screen share" below.
 - **vscode-board**: a VS Code extension that shows the session board in the secondary side bar. It runs where
   Claude Code runs (on a remote host, there).
-- **cide-look**: CIDE Dark, a colour theme in the board's palette, with JetBrains Mono. It goes where VS Code
+- **cide-look**: CIDE, a colour theme in the board's palette, with JetBrains Mono. It goes where VS Code
   runs: the machine whose window you look at.
 
 ## Needs
@@ -174,16 +174,16 @@ again.
 
 ## The look
 
-**cide-look** brings **CIDE Dark**, a colour theme in the board's palette, and the installer puts JetBrains Mono
+**cide-look** brings **CIDE**, a colour theme in the board's palette, and the installer puts JetBrains Mono
 (SIL Open Font License 1.1, `cide-look/fonts/OFL.txt`) in your user font folder. VS Code hands its
 theme colours to the Claude chat too, so the sessions take the board's look; Claude's own orange accents, spacing and
 code colours stay. The first time it runs on a machine it sets itself in VS Code's user settings there (`LOOK` in
 `cide-look/extension.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
 from those, not `editor.fontFamily`. Once only: change either as usual after that. It is a UI extension, so in a
 remote window it runs, and writes, on the machine whose window you look at. Restart VS Code
-after a first font install. For work, Preferences: Color Theme also offers **CIDE Work Light** (blue accents) and
-**CIDE Work Dark** (green accents), in standard fonts: the chat goes to VS Code's font and the side bar's board follows.
-A board or roadmap page in a browser has its own switch. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
+after a first font install. Preferences: Color Theme also offers **CIDE Light** (blue accents) and
+**CIDE Dark** (green accents), in standard fonts: the chat goes to VS Code's font and the side bar's board follows.
+A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
 text and icon colour to a contrast floor against the ground it sits on.
 
 ## Updating

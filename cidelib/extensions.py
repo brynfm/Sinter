@@ -19,7 +19,7 @@ LIST_FOLDERS = ('.vscode', '.vscode-server')  # VS Code's own, then a remote hos
 INSTALL_TIMEOUT_SECONDS = 600
 # A remote host's install: the look is a ui extension and its fonts are the system's, so both go on the computer that
 # draws the window (CIDE j397: installed only on the host, the theme never showed). Said by install and --apply.
-LOOK_ELSEWHERE = ('This is a remote host (VS Code Remote): the look (CIDE Dark, JetBrains Mono) goes on the computer '
+LOOK_ELSEWHERE = ('This is a remote host (VS Code Remote): the look (CIDE, JetBrains Mono) goes on the computer '
                   'whose VS Code window you look at. There, in its CIDE clone: python mods/vscode-board/install.py '
                   '--part look, then Developer: Reload Window; the look sets itself once.')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

@@ -1,5 +1,5 @@
-"""CIDE Work Light (blue accent) and CIDE Work Dark (green accent), made from CIDE Dark's own keys so all three carry the
-same settings. Run after changing CIDE Dark; cide-look/test/contrast.test.js judges all three."""
+"""CIDE Light (blue accent) and CIDE Dark (green accent), made from CIDE's own keys so all three carry the
+same settings. Run after changing CIDE; cide-look/test/contrast.test.js judges all three."""
 import json
 import re
 from pathlib import Path
@@ -39,14 +39,14 @@ def made(source: dict, name: str, kind: str, palette: dict[str, str], keys: dict
 
 
 def main() -> None:
-    text = (THEMES / 'cide-dark-color-theme.json').read_text(encoding='utf-8')
+    text = (THEMES / 'cide-color-theme.json').read_text(encoding='utf-8')
     source = json.loads(text)
-    light = made(source, 'CIDE Work Light', 'light', LIGHT, LIGHT_KEYS)
-    dark = made(source, 'CIDE Work Dark', 'dark', DARK, DARK_KEYS)
+    light = made(source, 'CIDE Light', 'light', LIGHT, LIGHT_KEYS)
+    dark = made(source, 'CIDE Dark', 'dark', DARK, DARK_KEYS)
     for rule in dark['tokenColors']:
         if 'string' in rule['scope'] and rule['settings'].get('foreground'):
             rule['settings']['foreground'] = DARK_STRING
-    outputs = {'cide-work-light-color-theme.json': light, 'cide-work-dark-color-theme.json': dark}
+    outputs = {'cide-light-color-theme.json': light, 'cide-dark-color-theme.json': dark}
     for filename, theme in outputs.items():
         (THEMES / filename).write_text(json.dumps(theme, indent=2) + '\n', encoding='utf-8', newline='\n')
 

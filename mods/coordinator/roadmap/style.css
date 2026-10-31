@@ -67,22 +67,22 @@ svg text { font-family: inherit; fill: var(--text-dim); }
 .empty { color: var(--text-muted); }
 @media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "now" "ahead" "line" "days"; } }
 
-/* j23: the work themes, the board's values (coordinator/dashboard/style.css). The switch is in the header (app.ts). */
-:root[data-theme="work-light"] {
+/* j23: the plain themes, the board's values (coordinator/dashboard/style.css). The switch is in the header (app.ts). */
+:root[data-theme="light"] {
   --scrim: #f3f4f6; --window: #ffffff; --track: #e8eaee; --line: #eceef1; --outline: #d5d9df;
   --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2; --accent: #0b5cc2; --amber: #8a5a00;
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
-:root[data-theme="work-dark"] {
+:root[data-theme="dark"] {
   --scrim: #15191e; --window: #1b2027; --track: #2c333c; --line: #262c34; --outline: #38404a;
   --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d; --accent: #3fb950; --amber: #e3b341;
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: dark;
 }
-:root[data-theme^="work-"] .w-head::before, :root[data-theme^="work-"] .w-head::after { display: none; }
-:root[data-theme^="work-"] .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
-:root[data-theme^="work-"] .label { letter-spacing: 0; text-transform: none; }
+:root:is([data-theme="light"], [data-theme="dark"]) .w-head::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-head::after { display: none; }
+:root:is([data-theme="light"], [data-theme="dark"]) .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
+:root:is([data-theme="light"], [data-theme="dark"]) .label { letter-spacing: 0; text-transform: none; }
 .theme-switch { display: inline-flex; gap: 2px; }
 .theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
   cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }

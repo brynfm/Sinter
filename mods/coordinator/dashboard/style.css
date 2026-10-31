@@ -877,9 +877,9 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 
 .roadmap-link[hidden] { display: none; }
 
-/* j23: the work themes. CIDE keeps the tokens above and its look. Light: blue accent. Dark: green accent. Standard fonts,
+/* j23: the plain themes. CIDE keeps the tokens above and its look. Light: blue accent. Dark: green accent. Standard fonts,
    no brackets, sentence case. Side bar: follows VS Code's theme; a browser tab: its own switch (app.ts). */
-:root[data-theme="work-light"] {
+:root[data-theme="light"] {
   --scrim: #f3f4f6; --window: #ffffff; --raised: #f8f9fb; --track: #e8eaee; --hover: #dfe3e8; --line: #eceef1;
   --outline: #d5d9df; --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2;
   --accent: #0b5cc2; --amber: #8a5a00; --red: #c62828;
@@ -888,7 +888,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
-:root[data-theme="work-dark"] {
+:root[data-theme="dark"] {
   --scrim: #15191e; --window: #1b2027; --raised: #20262d; --track: #2c333c; --hover: #38414c; --line: #262c34;
   --outline: #38404a; --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d;
   --accent: #3fb950; --amber: #e3b341; --red: #ff7b72;
@@ -897,10 +897,10 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: dark;
 }
-:root[data-theme^="work-"] .w-head::before, :root[data-theme^="work-"] .w-head::after,
-:root[data-theme^="work-"] .w-needs.has-items::before, :root[data-theme^="work-"] .w-needs.has-items::after { display: none; }
-:root[data-theme^="work-"] .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
-:root[data-theme^="work-"] .label { letter-spacing: 0; text-transform: none; }
+:root:is([data-theme="light"], [data-theme="dark"]) .w-head::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-head::after,
+:root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::after { display: none; }
+:root:is([data-theme="light"], [data-theme="dark"]) .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
+:root:is([data-theme="light"], [data-theme="dark"]) .label { letter-spacing: 0; text-transform: none; }
 .theme-switch { display: inline-flex; gap: 2px; margin-left: 8px; }
 .theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
   cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }
