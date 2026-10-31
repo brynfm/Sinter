@@ -1,0 +1,374 @@
+"""Tests for `roadmap`: the project's roadmap page data from the sessions database, written beside the page files. Page
+files here are a small fake folder; the real ones have their own tests."""
+import hashlib
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import sessions
+import sessions_projects
+import sessions_roadmap as roadmap
+import sessions_store as store
+from helpers import NOW, SID_A, SID_B, SID_C, cli, crew, directory, me, project, put_file, wait_on
+
+STAMP = sessions._stamp(NOW)
+FONT = b'\x00\xff\r\n\x80\n\r font bytes'
+HOSTILE = '</script><img src=x onerror=alert(1)>\nsecond line ' + 'x' * 5000
+
+
+def db(root):
+    return project(root) / '.claude' / 'session-roles' / store.DB_NAME
+
+
+def page_files(tmp_path, app='A'):
+    """A fake page folder, as the install puts it beside the script."""
+    folder = tmp_path / 'page'
+    (folder / 'fonts').mkdir(parents=True, exist_ok=True)
+    for name, text in (('index.html', '<html>'), ('style.css', 'body {}'), ('app.js', app)):
+        (folder / name).write_text(text, encoding='utf-8')
+    (folder / 'fonts' / 'Mono.ttf').write_bytes(FONT)
+    return folder
+
+
+def output(root):
+    return project(root) / '.claude' / 'session-roles' / 'roadmap'
+
+
+def written(root):
+    text = (output(root) / 'roadmap-data.js').read_text(encoding='utf-8')
+    assert text.startswith('window.__ROADMAP__ = ') and text.endswith(';\n')
+    return json.loads(text[len('window.__ROADMAP__ = '):-2])
+
+
+def run(root, source):
+    return roadmap.run_roadmap(root, me(root), NOW, source=source)
+
+
+def seeded(root):
+    """guns, ships and terrain running here, guns with a record, so the database exists."""
+    crew(root)
+    put_file(root, SID_A, 'Weapons.')
+    return project(root)
+
+
+def job(conn, title='task', closed=None, at=STAMP, project_id=None, next_rank=None, backlog_order=None, sid=SID_A):
+    number = store.new_job(conn, store.key_of(conn, sid), title, 'intake', STAMP, 'command', current=False)
+    if closed:
+        store.close_job(conn, number, closed, at, 'command')
+    if project_id is not None:
+        store.link_job(conn, number, project_id, 'build')
+    conn.execute('UPDATE jobs SET next_rank = ?, backlog_order = ? WHERE id = ?', (next_rank, backlog_order, number))
+    return number
+
+
+def new_project(conn, name, rank=None, closed_at=None, due=None):
+    number = store.new_project(conn, name, None, '2026-10-01', due, '', STAMP, 'session')
+    conn.execute('UPDATE projects SET rank = ?, closed_at = ?, closed_how = ? WHERE id = ?',
+                 (rank, closed_at, 'done' if closed_at else None, number))
+    return number
+
+
+def data(root, overview=None):
+    with sessions._reading(project(root)) as conn:
+        return roadmap.roadmap_data(conn, overview, 'Acme', directory(root), NOW)
+
+
+def group(found, name):
+    return next(item for item in found['groups'] if item['name'] == name)
+
+
+def test_groups_ranked_no_project_last(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        unranked = new_project(conn, 'unranked')
+        second = new_project(conn, 'second', rank=2)
+        first = new_project(conn, 'first', rank=1)
+        job(conn, 'loose')
+    found = data(tmp_path)
+    assert [item['id'] for item in found['groups']] == [first, second, unranked, None]
+    assert (found['groups'][-1]['name'], found['groups'][-1]['rank'], found['groups'][-1]['due'],
+            found['groups'][-1]['dateState']) == (None, None, None, None)
+    assert found['groups'][0]['rank'] == 1
+
+
+def test_no_project_group_only_with_jobs(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        new_project(conn, 'empty')
+    assert [item['name'] for item in data(tmp_path)['groups']] == ['empty']
+
+
+def test_job_order(tmp_path):
+    late, early = '2026-10-05T10:00:00Z', '2026-10-01T10:00:00Z'
+    with sessions._writing(seeded(tmp_path)) as conn:
+        plain = job(conn, 'plain')
+        backlog = job(conn, 'backlog', backlog_order=1)
+        ranked_two = job(conn, 'ranked two', next_rank=2)
+        ranked_one = job(conn, 'ranked one', next_rank=1, backlog_order=5)
+        done_late = job(conn, 'done late', closed='done', at=late)
+        done_early = job(conn, 'done early', closed='done', at=early)
+    [only] = data(tmp_path)['groups']
+    assert [item['id'] for item in only['jobs']] == [done_early, done_late, ranked_one, ranked_two, backlog, plain]
+
+
+def test_job_fields(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        number = job(conn, 'with plan')
+        conn.execute('UPDATE jobs SET plan_done = 2, plan_total = 7 WHERE id = ?', (number,))
+    [only] = data(tmp_path)['groups'][0]['jobs']
+    assert only == {'id': number, 'title': 'with plan', 'stage': 'intake', 'closed': None, 'planDone': 2,
+                    'planTotal': 7, 'model': None}
+
+
+def test_dropped_left_out(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        kept = job(conn, 'kept')
+        job(conn, 'dropped', closed='dropped')
+        job(conn, 'merged', closed='merged')
+    found = data(tmp_path)
+    assert [item['id'] for item in found['groups'][0]['jobs']] == [kept]
+    assert found['days'] == {}
+
+
+def test_counts_match_progress(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        number = new_project(conn, 'counted')
+        job(conn, project_id=number)
+        job(conn, project_id=number, closed='done')
+        job(conn, project_id=number, closed='done')
+        job(conn, project_id=number, closed='dropped')
+        job(conn, project_id=number, closed='merged')
+        job(conn, 'loose')
+        job(conn, 'loose done', closed='done')
+        job(conn, 'loose dropped', closed='dropped')
+        whole = sessions_projects.progress(store.project_counts(conn))[number][0]
+    found = data(tmp_path)
+    counted = group(found, 'counted')
+    assert (counted['done'], counted['open']) == (whole.done, whole.counted - whole.done) == (2, 1)
+    assert len(counted['jobs']) == 3
+    assert (found['groups'][-1]['done'], found['groups'][-1]['open']) == (1, 1)
+
+
+def test_date_state_and_due(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        late = new_project(conn, 'late', due='2026-10-02')
+        job(conn, project_id=late)
+        new_project(conn, 'nothing')
+    found = data(tmp_path)
+    assert (group(found, 'late')['dateState'], group(found, 'late')['due']) == ('late', '2026-10-02')
+    assert (group(found, 'nothing')['dateState'], group(found, 'nothing')['due']) == ('no tasks yet', None)
+
+
+def test_closed_projects_shown_recent_or_with_open_jobs(tmp_path):
+    recent = sessions._stamp(NOW - timedelta(days=29))
+    old = sessions._stamp(NOW - timedelta(days=31))
+    with sessions._writing(seeded(tmp_path)) as conn:
+        new_project(conn, 'recent', closed_at=recent)
+        held = new_project(conn, 'old with open job', closed_at=old)
+        job(conn, 'still open', project_id=held)
+        gone = new_project(conn, 'old', closed_at=old)
+        job(conn, 'old job', project_id=gone, closed='done', at='2026-08-01T10:00:00Z')
+        new_project(conn, 'older', closed_at=old)
+        missing = job(conn, 'links to no project')
+        conn.execute('UPDATE jobs SET project = 999 WHERE id = ?', (missing,))
+    found = data(tmp_path)
+    assert [item['name'] for item in found['groups']] == ['recent', 'old with open job', None]
+    assert found['olderProjects'] == 2
+    assert [item['id'] for item in found['groups'][-1]['jobs']] == [missing]
+    assert found['days'] == {'2026-08-01': 1}  # the days chart counts every done job, shown or not
+
+
+def test_missing_overview_null(tmp_path):
+    seeded(tmp_path)
+    source = page_files(tmp_path)
+    assert run(tmp_path, source) == 0
+    assert written(tmp_path)['overview'] is None
+    (project(tmp_path) / 'docs').mkdir()
+    (project(tmp_path) / 'docs' / 'project-overview.md').write_text('# Acme\n\nWhat it is.\n', encoding='utf-8')
+    assert run(tmp_path, source) == 0
+    assert written(tmp_path)['overview'] == '# Acme\n\nWhat it is.\n'
+
+
+def test_name_is_the_project_folder(tmp_path):
+    seeded(tmp_path)
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    assert written(tmp_path)['name'] == 'Acme'
+
+
+def test_hostile_title_escaped_in_script(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        job(conn, HOSTILE)
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    text = (output(tmp_path) / 'roadmap-data.js').read_text(encoding='utf-8')
+    assert '</script>' not in text and '</' not in text
+    assert written(tmp_path)['groups'][0]['jobs'][0]['title'] == HOSTILE
+
+
+def test_database_unchanged_at_current_schema(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        job(conn)
+    before = hashlib.sha256(db(tmp_path).read_bytes()).hexdigest()
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    assert hashlib.sha256(db(tmp_path).read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize('database', ['missing', 'version 0'])
+def test_empty_database_writes_page(tmp_path, database):
+    crew(tmp_path)
+    if database == 'version 0':
+        db(tmp_path).parent.mkdir(parents=True)
+        store.connect(db(tmp_path)).close()
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    found = written(tmp_path)
+    assert (found['sessions'], found['groups'], found['days'], found['needsYou'], found['waits']) == ([], [], {}, 0, 0)
+    assert (found['sessionCount'], found['olderProjects'], found['overview']) == (0, 0, None)
+    assert (output(tmp_path) / 'index.html').read_text(encoding='utf-8') == '<html>'
+    assert db(tmp_path).exists() == (database == 'version 0')  # a read never makes the database
+
+
+def test_no_jobs_writes_page(tmp_path):
+    seeded(tmp_path)
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    assert written(tmp_path)['groups'] == []
+
+
+def test_800_jobs_draws_data(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        number = new_project(conn, 'large')
+        for index in range(400):
+            job(conn, f'linked {index}', project_id=number)
+            job(conn, f'loose {index}')
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    found = written(tmp_path)
+    assert [len(item['jobs']) for item in found['groups']] == [400, 400]
+
+
+def test_busy_keeps_old_page(tmp_path, monkeypatch, capsys):
+    seeded(tmp_path)
+    source = page_files(tmp_path)
+    monkeypatch.setattr(roadmap, 'page_folder', lambda: source)
+    env = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    assert cli(tmp_path, 'roadmap', **env) == 0
+    capsys.readouterr()
+    before = {path: path.read_bytes() for path in output(tmp_path).rglob('*') if path.is_file()}
+    assert len(before) == 5
+    page_files(tmp_path, app='changed since')
+    monkeypatch.setattr(store, 'BUSY_SECONDS', 0.1)
+    holder = store.connect(db(tmp_path))
+    holder.execute('BEGIN EXCLUSIVE')
+    try:
+        assert cli(tmp_path, 'roadmap', **env) == 2
+    finally:
+        store.rollback(holder)
+        holder.close()
+    assert capsys.readouterr().out.strip() == sessions.BUSY
+    assert {path: path.read_bytes() for path in output(tmp_path).rglob('*') if path.is_file()} == before
+
+
+def test_roadmap_upgrades_v9(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        job(conn, 'from before')
+        conn.execute('ALTER TABLE projects DROP COLUMN rank')
+        conn.execute('PRAGMA user_version = 9')
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    assert [item['title'] for item in written(tmp_path)['groups'][0]['jobs']] == ['from before']
+    assert list((db(tmp_path).parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
+    conn = store.connect(db(tmp_path), read_only=True)
+    assert store.version(conn) == store.SCHEMA_VERSION
+    conn.close()
+
+
+def test_fonts_copied_as_bytes(tmp_path):
+    seeded(tmp_path)
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    assert (output(tmp_path) / 'fonts' / 'Mono.ttf').read_bytes() == FONT
+
+
+def test_page_files_copied_only_when_differing(tmp_path):
+    seeded(tmp_path)
+    source = page_files(tmp_path)
+    assert run(tmp_path, source) == 0
+    old = 1_000_000_000
+    for name in ('app.js', 'style.css'):
+        os.utime(output(tmp_path) / name, (old, old))
+    page_files(tmp_path, app='new')
+    assert run(tmp_path, source) == 0
+    assert (output(tmp_path) / 'app.js').read_text(encoding='utf-8') == 'new'
+    assert (output(tmp_path) / 'app.js').stat().st_mtime != old
+    assert (output(tmp_path) / 'style.css').stat().st_mtime == old
+
+
+def test_missing_page_files_refused_before_writing(tmp_path, capsys):
+    seeded(tmp_path)
+    source = page_files(tmp_path)
+    (source / 'style.css').unlink()
+    with pytest.raises(sessions.Refusal):
+        run(tmp_path, source)
+    assert not output(tmp_path).exists()
+
+
+def test_next_from_lowest_next_rank(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        job(conn, 'after', next_rank=2)
+        job(conn, 'first', next_rank=1)
+        job(conn, 'finished', closed='done')
+        job(conn, 'unranked')
+    found = data(tmp_path)
+    guns = next(item for item in found['sessions'] if item['name'] == 'guns')
+    ships = next(item for item in found['sessions'] if item['name'] == 'ships')
+    assert (guns['next'], ships['next']) == ('first', '')
+
+
+STATUS = {'doing': 'Guns', 'next': [], 'stuck': 'Which map?', 'stuckOn': 'user', 'at': '2026-10-06T19:00:00Z'}
+
+
+def test_sessions_running_and_with_status_newest_first(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STATUS)
+    put_file(tmp_path, SID_B, 'Ships.', status={**STATUS, 'doing': 'Ships', 'stuck': '', 'stuckOn': None,
+                                                'at': '2026-10-06T19:30:00Z'})
+    with sessions._writing(project(tmp_path)) as conn:
+        store.write_agents(conn, SID_A, 3, STAMP)
+    found = data(tmp_path)
+    assert found['sessionCount'] == 3
+    assert [item['name'] for item in found['sessions']] == ['ships', 'guns', 'terrain']
+    assert found['sessions'][1] == {'name': 'guns', 'doing': 'Guns', 'next': '', 'stuck': 'Which map?',
+                                    'stuckOn': 'user', 'agents': 3}
+    assert found['sessions'][2] == {'name': 'terrain', 'doing': '', 'next': '', 'stuck': '', 'stuckOn': None,
+                                    'agents': 0}
+
+
+def test_at_most_eight_sessions_count_is_running(tmp_path):
+    crew(tmp_path)
+    with sessions._writing(project(tmp_path)) as conn:
+        for index in range(10):
+            sid = f'00000000-0000-4000-8000-{index:012d}'
+            store.party(conn, sid, None)
+            conn.execute("INSERT INTO statuses (session, doing, next, stuck, stuck_on, at) "
+                         "VALUES (?, 'Old', '[]', '', NULL, ?)",
+                         (store.key_of(conn, sid), f'2026-10-0{1 + index % 5}T10:00:00Z'))
+    found = data(tmp_path)
+    assert len(found['sessions']) == 8 and found['sessionCount'] == 3
+
+
+def test_needs_you_and_waits_counted(tmp_path):
+    crew(tmp_path)
+    ask = {'id': 3, 'run': '', 'why': 'Which way?', 'at': STAMP}
+    put_file(tmp_path, SID_A, 'Weapons.', asks=[ask, {**ask, 'id': 4}], askLast=4, waiting=wait_on(SID_B, 'ships'))
+    put_file(tmp_path, SID_C, 'Terrain.', waiting=wait_on(SID_B, 'ships'))
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 4, 'That way.', STAMP, 'coordinator')
+    found = data(tmp_path)
+    assert (found['needsYou'], found['waits']) == (1, 2)  # an answered ask no longer needs the user
+
+
+def test_local_dates(tmp_path):
+    stamp = '2026-10-06T23:30:00Z'
+    assert roadmap._local_date(stamp, timezone(timedelta(hours=2))) == '2026-10-07'
+    assert roadmap._local_date(stamp, timezone(timedelta(hours=-2))) == '2026-10-06'
+    with sessions._writing(seeded(tmp_path)) as conn:
+        job(conn, 'late at night', closed='done', at=stamp)
+    found = data(tmp_path)
+    here = datetime(2026, 10, 6, 23, 30, tzinfo=timezone.utc).astimezone().date().isoformat()
+    assert found['groups'][0]['jobs'][0]['closed'] == here
+    assert found['days'] == {here: 1}

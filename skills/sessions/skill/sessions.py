@@ -27,6 +27,7 @@ Design: docs/ in the source folder.
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE]
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
+    sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
     sessions.py day close
@@ -73,6 +74,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_day                day, budget, usage, requests, grant
     sessions_board              board, here, state, reach
     sessions_publish            board --publish
+    sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
     sessions_advance            plan, advance
     sessions_spaces             space, survey
@@ -114,6 +116,7 @@ import sessions_work
 import sessions_day
 import sessions_board
 import sessions_publish
+import sessions_roadmap
 import sessions_go
 import sessions_advance
 import sessions_spaces
@@ -148,6 +151,7 @@ from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import run_account, run_agents, run_budget, run_day, run_grant, run_requests, run_usage
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
+from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
 from sessions_spaces import run_space, run_survey
@@ -349,6 +353,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_publish(root, env, now, loop=args.loop)
     if args.command == 'board':
         return run_board(root, env, now, as_json=getattr(args, 'json', False))
+    if args.command == 'roadmap':
+        return run_roadmap(root, env, now)
     if args.command == 'go':
         return run_go(root, env, now, args.task, args.entry)
     if args.command == 'plan':
@@ -486,6 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     outputs.add_argument('--publish', action='store_true',
                          help="write the side bar's board page and data, as the coordinator mod does, where it cannot load")
     board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')
+    commands.add_parser('roadmap', help="write the project's roadmap page, a static file; prints its path")
     day = commands.add_parser('day', help="the coordinator's working day: open it, change it, or close it")
     steps = day.add_subparsers(dest='action', required=True)
     opening = steps.add_parser('open', help='a new day: grants cleared, counts from zero')
@@ -797,8 +804,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
           sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
-          sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_go,
-          sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
+          sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
+          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
 
 
 def __getattr__(name: str) -> object:
