@@ -9,7 +9,7 @@ from helpers import crew
 from test_delivery_projects import dump, linked_setting, new_project, new_task, run
 
 BOARD_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'dueWhy', 'state', 'percent', 'done', 'counted',
-              'elapsed', 'daysLeft', 'phases', 'closedAt', 'closedHow', 'docs', 'history']
+              'elapsed', 'daysLeft', 'phases', 'closedAt', 'closedHow', 'docs', 'rank', 'history']
 TASK_KEYS = {'id', 'handle', 'title', 'owner', 'phase', 'stage', 'createdAt', 'closedAt', 'closedHow', 'counted',
              'held', 'after'}
 

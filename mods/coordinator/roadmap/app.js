@@ -24,6 +24,7 @@
   const NONE = '#7d8799'
   const NS = 'http://www.w3.org/2000/svg'
   const OVERVIEW_FILE = 'docs/project-overview.md'
+  const DATE_WARNINGS = ['late', 'at risk'] // sessions_projects.date_check's states worth a reader's eye
 
   const capitalised = (text        )         => text.charAt(0).toUpperCase() + text.slice(1)
   const counted = (count        , word        )         => `${count} ${word}${count === 1 ? '' : 's'}`
@@ -55,7 +56,9 @@
 
   const pickedStatus = (job            )         => {
     const state = job.closed ? 'done ' + job.closed : job.stage
-    return job.planTotal !== null ? `${state}, plan ${job.planDone ?? 0} of ${job.planTotal}` : state
+    const plan = job.planTotal !== null ? `, plan ${job.planDone ?? 0} of ${job.planTotal}` : ''
+    const waits = job.waitsOn.length ? `, waits on ${job.waitsOn.map(id => `j${id}`).join(', ')}` : ''
+    return state + plan + waits
   }
 
   const drawRadial = (data             )       => {
@@ -80,7 +83,7 @@
     const outer = Math.max(inner, ...groups.map((_, index) => reach(index, spacing))) // inner: no groups, no Infinity
     // Widest label: 26 characters of 13-unit mono from the outer ring + 26.
     const halfX = outer + 240, halfY = outer + 44
-    const svg = make('svg', { viewBox: `${-halfX} ${-halfY} ${halfX * 2} ${halfY * 2}`, role: 'img',
+    const svg = make('svg', { viewBox: `${-halfX} ${-halfY} ${halfX * 2} ${halfY * 2}`, role: 'group',
       'aria-label': `Tasks by ${PROJECT_WORD}` }, box)
     for (const radius of [inner - 14, outer + 14]) make('circle', { cx: 0, cy: 0, r: radius, fill: 'none', stroke: '#1d2230' }, svg)
     let angle = -Math.PI / 2
@@ -98,7 +101,10 @@
             ? { cx: x, cy: y, r: spacing * .17, fill: color, opacity: .38 }
             : { cx: x, cy: y, r: spacing * (moving ? .3 : .24), fill: moving ? color : '#000', stroke: color, 'stroke-width': Math.max(1.2, spacing * .05) }, svg)
           dot.setAttribute('class', 'dot' + (moving ? ' pulse' : ''))
-          dot.setAttribute('tabindex', '0')
+          // A keyboard stops at moving tasks only; the rest read from their Ahead row.
+          if (moving) dot.setAttribute('tabindex', '0')
+          dot.setAttribute('role', 'img')
+          dot.setAttribute('aria-label', `j${job.id} ${job.title}, ${pickedStatus(job)}`)
           const pick = ()       => {
             const picked = byId('picked')
             picked.textContent = ''
@@ -124,18 +130,18 @@
   const drawNow = (data             )       => {
     const box = byId('now')
     box.textContent = ''
-    byId('nowcount').textContent = counted(data.sessionCount, 'session')
+    byId('nowcount').textContent = `${data.sessionCount} running`
     const tally = byId('tally')
     tally.textContent = ''
-    const agents = data.sessions.reduce((sum, session) => sum + session.agents, 0)
-    const stuck = data.sessions.filter(session => session.stuck).length
+    const moving = data.groups.reduce((sum, group) => sum + group.jobs.filter(isMoving).length, 0)
     const count = (word        , value        , warn         )       => {
       const held = element('span', '', word + ' ')
       held.append(element('b', warn ? 'warn' : '', String(value)))
       tally.append(held)
     }
-    count('Agents', agents, false)
-    count('Stuck', stuck, stuck > 0)
+    count('In progress', moving, false)
+    count('Agents', data.agentsTotal, false)
+    count('Stuck', data.stuckTotal, data.stuckTotal > 0)
     count('Needs you', data.needsYou, data.needsYou > 0)
     count('Waits', data.waits, false)
     for (const session of data.sessions) {
@@ -155,8 +161,20 @@
     const box = byId('ahead')
     box.textContent = ''
     data.groups.forEach((group, groupIndex) => {
+      if (group.closedHow) return // on the map and timeline still; groupIndex keeps its hue the same there
       const open = group.jobs.filter(job => !job.closed), color = hue(group, groupIndex)
+      const warning = group.dateState !== null && DATE_WARNINGS.includes(group.dateState) ? group.dateState : null
+      const numbers = `${group.open} open, ${group.done} done`
       const item = element('li', 'row')
+      // Focus: the whole name, and the open tasks in the picked line, which no longer take a stop each on the map.
+      item.setAttribute('tabindex', '0')
+      item.setAttribute('aria-label', [groupName(group), warning, group.due && `due ${group.due}`, numbers].filter(Boolean).join(', '))
+      item.addEventListener('focus', () => {
+        const picked = byId('picked')
+        picked.textContent = ''
+        picked.append(element('b', '', `${groupName(group)}: `),
+          open.map(job => `j${job.id} ${job.title}`).join(', ') || 'nothing open')
+      })
       item.style.setProperty('--c', color)
       const swatch = element('i', '')
       swatch.style.background = color
@@ -165,12 +183,13 @@
       name.title = groupName(group)
       head.append(name)
       if (group.due) head.append(element('span', 'due', `due ${group.due}`))
+      if (warning) head.append(element('span', 'state', warning))
       const cells = element('div', 'cells')
       for (const job of open.slice(0, 120)) cells.append(element('b', isMoving(job) ? 'moving' : 'open'))
-      item.append(swatch, head, element('span', 'num', `${group.open} open, ${group.done} done`), cells)
+      item.append(swatch, head, element('span', 'num', numbers), cells)
       box.append(item)
     })
-    if (!data.groups.length) box.append(element('li', 'empty', 'Nothing ahead yet.'))
+    if (!data.groups.some(group => !group.closedHow)) box.append(element('li', 'empty', 'Nothing ahead yet.'))
   }
 
   // At most two lines of 20 characters; whitespace of any kind breaks words, so a newline in a title draws as a space.

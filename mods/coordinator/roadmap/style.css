@@ -49,6 +49,9 @@ svg text { font-family: inherit; fill: var(--text-dim); }
 .row .head { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; }
 .row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .due { flex: none; color: var(--text-muted); font-size: 12px; }
+.row .state { flex: none; color: var(--amber); font-size: 12px; }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row:focus .name { white-space: normal; }
 .row .num { color: var(--text-muted); font-size: 12px; overflow-wrap: normal; }
 .cells { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 3px; }
 .cells b { width: 7px; height: 7px; border-radius: 50%; background: var(--track); }

@@ -14,11 +14,12 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
   flag: as that flag.
 - `project p1 done` (refused while tasks are open; `--anyway` leaves them open and linked) · `drop` · `reopen` (an
   open project took its name: `reopen --name "<name>"`).
-- `projects [--all]`: one line each, by due date.
-- `job j14 --project p1 [--phase design]` · `--project none`: an open job, any session (link, move, unlink); its
-  history names who. Phases: `analysis`, `design`, `build` (spec, plan, implementation, testing), `rollout`.
-- `job j14 --phase build`, and a closed job's link: by the job's owner, the project's lead or the coordinator. A closed
-  job links too: work done before the project counts.
+- `projects [--all]`: one line each, by rank (none last), then due date.
+- `job j14 --project p1` · `--project none`: an open job, any session (link, move, unlink); its history names who. Its
+  own project again keeps its phase; a move clears it.
+- `job j14 --phase build`, `--project p1 --phase build`, and a closed job's link: by the job's owner, the project's lead
+  or the coordinator. A closed job links too: work done before the project counts. Phases: `analysis`, `design`, `build`
+  (spec, plan, implementation, testing), `rollout`.
 - `job j14 --after j12` (repeat, or `j12,j13`; replaces its list) · `--after none`: j14 waits until j12 closes.
 
 ## Phase skills
@@ -57,7 +58,7 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 - A task is held while a task it comes after is open. `go` refuses it (STOP), coordinator or none: start another.
 - The user says start it anyway: `job j14 current` (it notes the hold).
 - A task of a dropped project: `go` refuses it (STOP); the user decides: `job j<id> drop`, or
-  `job j<id> --project none` to keep it.
+  `job j<id> --project none` to keep it. Any session can clear that STOP so.
 - Closing the earlier task, done or dropped, frees it. A routine drop (next list, queue tidy) never closes a task
   another comes after: the output says `j12 kept: j14 comes after it`. Once nothing waits on it, the next such write
   drops it.

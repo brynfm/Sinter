@@ -135,6 +135,7 @@ export type BoardProject = {
   closedAt: string | null
   closedHow: string | null
   docs?: string | null // its documents folder (schema 6); absent in boards from before it
+  rank: number | null // its place on the roadmap, lowest first; null: unranked
   history: BoardProjectChange[]
 }
 

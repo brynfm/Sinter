@@ -20,7 +20,7 @@ order (coordinator.md §4 Pacing).
 
 1. `sessions.py jobs --all` (every session's open jobs) and `sessions.py projects`: find open jobs in no project.
 2. Group each by title and text: `job j<id> --project p<id>`. No project fits and several jobs share a purpose:
-   `project new "<name>" --why "<reason>"` (no `--due` until the user gives one), then link.
+   `project new "<name>"` (no `--due` until the user gives one), then link.
 3. Rank the open projects: `project p<id> --rank N`, lowest first, most important first; `--rank none` for unranked.
    Rank by what delivers, unblocks others, or has a date near; the user's stated priorities override.
 4. Refresh `docs/project-overview.md`: purpose, ethos, parts, optional links. Edit only what changed; missing: write

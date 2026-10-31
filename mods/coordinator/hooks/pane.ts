@@ -62,9 +62,11 @@ const jobLine = (job: BoardJob, at: string, open: boolean): PaneLine => {
     head }
 }
 
-// The history in one line: each stage and when it was reached.
+// The history in one line: each stage and when first reached; rows repeating a stage (a link, a note) collapse.
 const historyLine = (job: BoardJob): PaneLine => ({
-  text: `  ${job.history.map(step => `${step.stage} ${clock(step.at)}`).join(' > ')}`, tone: 'dim', wrap: true,
+  text: `  ${job.history.filter((step, index, all) => index === 0 || all[index - 1].stage !== step.stage)
+    .map(step => `${step.stage} ${clock(step.at)}`).join(' > ')}`,
+  tone: 'dim', wrap: true,
 })
 
 // An open row: the whole title, where it came from, its plan, each stage with who moved it, and its text.

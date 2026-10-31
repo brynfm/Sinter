@@ -38,9 +38,10 @@ def _local_date(stamp: str, zone: tzinfo | None = None) -> str:
     return moment.astimezone(zone).date().isoformat() if moment is not None else stamp[:10]
 
 
-def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict], int]:
+def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict], int, int, int]:
     """Running sessions first, then any other with a status, each part newest status first, at most SESSIONS_MAX; and
-    the running count. An empty tab is no session, status or not (the board lists those apart)."""
+    the running count, then agents and stuck over all of them, before that cap. An empty tab is no session, status or
+    not (the board lists those apart)."""
     current = directory.aliases
     running = {row.session_id: row.record for row in directory.running if not row.empty}
     tabs = {row.session_id for row in directory.running if row.empty}
@@ -70,7 +71,18 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
     found.sort(key=lambda item: item[2])
     found.sort(key=lambda item: item[1], reverse=True)
     found.sort(key=lambda item: item[0])
-    return [item[3] for item in found[:SESSIONS_MAX]], len(running)
+    return ([item[3] for item in found[:SESSIONS_MAX]], len(running), sum(item[3]['agents'] for item in found),
+            sum(bool(item[3]['stuck']) for item in found))
+
+
+def _needs_you(conn: store.Connection, directory: Directory) -> int:
+    """Open asks (no answer yet) of running sessions: a closed session's old ask is nobody's to answer now."""
+    running = {row.session_id for row in directory.running if not row.empty}
+    with store.classified(conn.path):
+        rows = conn.execute('SELECT sessions.conversation_id FROM asks JOIN sessions ON sessions.id = asks.session '
+                            'LEFT JOIN ask_answers ON ask_answers.session = asks.session AND ask_answers.id = asks.id '
+                            'WHERE ask_answers.id IS NULL').fetchall()
+    return sum(directory.aliases.get(row['conversation_id'], row['conversation_id']) in running for row in rows)
 
 
 def _job_order(row: sqlite3.Row) -> tuple:
@@ -81,15 +93,16 @@ def _job_order(row: sqlite3.Row) -> tuple:
             row['backlog_order'] or 0, row['id'])
 
 
-def _job_data(row: sqlite3.Row) -> dict:
+def _job_data(row: sqlite3.Row, held: Mapping[int, list]) -> dict:
     return {'id': row['id'], 'title': row['title'], 'stage': row['stage'],
             'closed': _local_date(row['closed_at']) if row['closed_at'] else None,
             'planDone': row['plan_done'], 'planTotal': row['plan_total'],
-            'model': row['model'] if 'model' in row.keys() else None}  # the column comes with its own schema step
+            'model': row['model'] if 'model' in row.keys() else None,  # the column comes with its own schema step
+            'waitsOn': [edge['after'] for edge in held.get(row['id'], [])]}
 
 
-def _jobs_data(rows: list) -> list[dict]:
-    return [_job_data(row) for row in sorted(rows, key=_job_order)]
+def _jobs_data(rows: list, held: Mapping[int, list]) -> list[dict]:
+    return [_job_data(row, held) for row in sorted(rows, key=_job_order)]
 
 
 def _is_shown(project: sqlite3.Row, holding_open: set[int], now: datetime) -> bool:
@@ -104,6 +117,7 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
     are too old to show, whose jobs are left out too."""
     projects = store.projects(conn, closed=True, today=_stamp(now))
     counts = sessions_projects.progress(store.project_counts(conn))
+    held = sessions_projects.held(store.after_edges(conn))
     holding_open = {row['project'] for row in jobs if row['closed_at'] is None and row['project'] is not None}
     shown = [row for row in projects if _is_shown(row, holding_open, now)]
     older = {row['id'] for row in projects} - {row['id'] for row in shown}
@@ -117,28 +131,26 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
     for row in sorted(shown, key=lambda item: (item['rank'] is None, item['rank'] or 0, item['id'])):
         whole, _, check = _project_view(row, counts, today)
         groups.append({'id': row['id'], 'name': row['name'], 'rank': row['rank'], 'due': row['due'],
-                       'dateState': check.state, 'open': whole.counted - whole.done, 'done': whole.done,
-                       'jobs': _jobs_data(linked.get(row['id'], []))})
+                       'dateState': check.state, 'closedHow': row['closed_how'], 'open': whole.counted - whole.done,
+                       'done': whole.done, 'jobs': _jobs_data(linked.get(row['id'], []), held)})
     loose = linked.get(None, [])
     if loose:
         done = sum(row['closed_how'] == 'done' for row in loose)  # `jobs` holds no dropped or merged one
-        groups.append({'id': None, 'name': None, 'rank': None, 'due': None, 'dateState': None,
-                       'open': len(loose) - done, 'done': done, 'jobs': _jobs_data(loose)})
+        groups.append({'id': None, 'name': None, 'rank': None, 'due': None, 'dateState': None, 'closedHow': None,
+                       'open': len(loose) - done, 'done': done, 'jobs': _jobs_data(loose, held)})
     return groups, len(older)
 
 
 def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
                  now: datetime) -> dict:
     """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview."""
-    data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'sessions': [],
-                  'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
+    data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'agentsTotal': 0,
+                  'stuckTotal': 0, 'sessions': [], 'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
     if conn is None:
         return data
-    data['sessions'], data['sessionCount'] = _sessions(conn, directory)
+    data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
+    data['needsYou'] = _needs_you(conn, directory)
     with store.classified(conn.path):
-        data['needsYou'] = conn.execute('SELECT COUNT(*) FROM asks LEFT JOIN ask_answers ON ask_answers.session = '
-                                        'asks.session AND ask_answers.id = asks.id '
-                                        'WHERE ask_answers.id IS NULL').fetchone()[0]  # answered: no longer open
         data['waits'] = conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0]
         rows = conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
                             "'merged')").fetchall()

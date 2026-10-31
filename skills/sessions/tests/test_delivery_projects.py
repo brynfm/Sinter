@@ -711,7 +711,7 @@ def test_board_json_carries_projects_and_job_links(tmp_path, capsys):
         'start': '2026-01-01', 'due': '2026-12-01', 'dueWhy': 'ISO audit', 'state': 'at risk', 'percent': 33,
         'done': 1, 'counted': 3, 'elapsed': check.elapsed, 'daysLeft': check.days_left,
         'phases': [{'phase': 'design', 'done': 1, 'counted': 2}, {'phase': 'build', 'done': 0, 'counted': 1}],
-        'closedAt': None, 'closedHow': None, 'docs': None}
+        'closedAt': None, 'closedHow': None, 'docs': None, 'rank': None}
     assert history == [{'at': '2026-10-06T20:00:00Z', 'by': 'session', 'change': 'new'}]
     jobs = {job['handle']: job for job in board['jobs']}
     assert jobs['j3']['project'] == {'handle': 'p1', 'name': 'Secrets management', 'phase': 'build', 'closedHow': None}

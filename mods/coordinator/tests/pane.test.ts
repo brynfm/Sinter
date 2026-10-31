@@ -87,6 +87,15 @@ test('the closed group opens to its tasks, each collapsed, and a task in it open
   expect(texts(paneLines(data, new Set([8])))).not.toContain('  Sights') // the group closed hides its tasks, opened or not
 })
 
+test('the history line collapses rows repeating a stage, the first kept; a stage returned to shows again', () => {
+  const step = (stage: string, hour: string) => ({ stage, at: `2026-10-16T${hour}:00:00Z`, by: 'command', note: '' })
+  const lines = paneLines(here({ jobs: [job(2, { current: true, stage: 'build', history: [
+    step('intake', '01'), step('build', '02'), step('build', '03'), step('build', '04'), step('review', '05'), step('build', '06'),
+  ] })] }), new Set())
+  const at = (hour: string) => clock(`2026-10-16T${hour}:00:00Z`)
+  expect(texts(lines)).toContain(`  intake ${at('01')} > build ${at('02')} > review ${at('05')} > build ${at('06')}`)
+})
+
 test('an opened job row shows its whole title, origin, plan, each stage with who moved it, and its text, cut long', () => {
   const text = Array.from({ length: 17 }, (_, index) => `line ${index + 1}`).join('\n')
   const data = here({ jobs: [job(4, { title: 'Hull fit', origin: 'handover', from: 'ships', text,

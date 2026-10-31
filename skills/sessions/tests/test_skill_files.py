@@ -211,6 +211,22 @@ def test_stage_2_added_no_net_text_to_skill_md():
     assert len(text('SKILL.md')) <= 13377 + 421
 
 
+def test_skill_md_says_small_work_only_when_no_session_owns_it():
+    assert 'Do it yourself only if it is small.' in text('SKILL.md')
+
+
+def test_project_manager_new_project_takes_no_why_without_a_date():
+    assert 'project new "<name>" --why' not in text('project-manager.md')
+    assert '`project new "<name>"`' in text('project-manager.md')
+
+
+def test_projects_md_names_who_sets_a_phase_and_who_clears_a_dropped_stop():
+    projects = text('projects.md')
+    assert '--project p1 --phase' in projects and 'keeps its phase' in projects
+    assert 'Any session can clear that STOP' in projects
+    assert 'by rank' in projects
+
+
 def test_skill_md_says_how_jobs_move_and_how_to_correct_them():
     skill = text('SKILL.md')
     assert '(not in an Agent). `sessions.py job` shows it' in skill and '`job --stage <stage>`' in skill

@@ -59,7 +59,7 @@
       "budget_seconds": 96,
       "paths": ["skills/sessions/**"],
       "inputs": ["mods/coordinator/hooks/board.ts", "mods/coordinator/hooks/jobs.ts", "mods/coordinator/roadmap/**",
-                 "rules/sandbox.md",
+                 "mods/cide-look/fonts/**", "rules/sandbox.md",
                  "skills/project-analysis/skill/**", "skills/project-design/skill/**",
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**"],
@@ -110,7 +110,7 @@
                  "skills/sessions/tests/pace_cases.json"],
       "command": ["{node}", "--test", "mods/vscode-board/test/board.test.js",
                   "mods/vscode-board/test/extension.test.js",
-                  "mods/vscode-board/test/page.test.js"]
+                  "mods/vscode-board/test/page.test.js", "mods/vscode-board/test/roadmap-page.test.js"]
     },
     {
       "name": "cide-look",

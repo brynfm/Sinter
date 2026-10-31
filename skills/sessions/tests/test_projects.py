@@ -5,9 +5,10 @@ import os
 import pytest
 
 import sessions
+import board_contract
 import sessions_store as store
-from helpers import (SID_A, SID_B, SID_C, SID_D, START, cli, crew, me, project, put_file, put_json_file, request,
-                     use_home, write_record)
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me,
+                     project, put_file, put_json_file, request, use_home, write_record)
 
 
 def test_a_folders_project_is_the_first_folder_up_with_an_agreement_or_a_repository(tmp_path):
@@ -266,6 +267,46 @@ def test_rank_is_refused_beside_a_new_a_close_or_json(tmp_path, capsys, argv):
     _run(tmp_path, capsys, 'project', *argv, code=2)
 
 
+@pytest.mark.parametrize('given, stored', [(' 2', 2), ('2 ', 2), (' none', None), ('none ', None), ('-3', -3)])
+def test_rank_spaces_stripped_and_negative_taken(tmp_path, capsys, given, stored):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'project', 'p1', '--rank', '7')
+    _run(tmp_path, capsys, 'project', 'p1', f'--rank={given}')
+    conn = _stored(tmp_path)
+    assert store.project(conn, 1)['rank'] == stored
+    conn.close()
+
+
+def test_rank_negative_as_its_own_word(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'project', 'p1', '--rank', '-3')
+    conn = _stored(tmp_path)
+    assert store.project(conn, 1)['rank'] == -3
+    conn.close()
+
+
+def test_projects_shows_and_sorts_by_rank(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)  # p1 Secrets, no rank
+    for name in ('Alpha', 'Beta', 'Gamma'):
+        _run(tmp_path, capsys, 'project', 'new', name)
+    _run(tmp_path, capsys, 'project', 'p3', '--rank', '2')
+    _run(tmp_path, capsys, 'project', 'p4', '--rank', '-1')
+    lines = _run(tmp_path, capsys, 'projects').splitlines()
+    assert [line.split('  ')[0] for line in lines] == ['p4', 'p3', 'p2', 'p1']  # nulls last, then by name
+    assert lines[0].startswith('p4  Gamma  rank -1  ') and 'rank' not in lines[2]
+    found = json.loads(_run(tmp_path, capsys, 'projects', '--json'))
+    assert [(item['handle'], item['rank']) for item in found] == [('p4', -1), ('p3', 2), ('p2', None), ('p1', None)]
+
+
+def test_board_json_project_carries_rank(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'project', 'p1', '--rank', '2')
+    board = json.loads(_run(tmp_path, capsys, 'board', '--json'))
+    assert board['projects'][0]['rank'] == 2 and not board_contract.board_problems(board)
+    del board['projects'][0]['rank']  # required in board.ts: the contract notices it missing
+    assert any('.rank' in problem for problem in board_contract.board_problems(board))
+
+
 def test_a_note_never_reads_as_a_rank_change(tmp_path, capsys):
     _crew_with_project(tmp_path, capsys)
     assert 'reads as a change' in _run(tmp_path, capsys, 'project', 'p1', '--note', 'rank 2 by ships', code=2)
@@ -276,7 +317,7 @@ def test_any_session_links_open_job(tmp_path, capsys):
     _run(tmp_path, capsys, 'project', 'new', 'Other')
     third = _terrain(tmp_path)
     assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', env=third).startswith('j1 is in p1')
-    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p2', '--phase', 'build', env=third).startswith('j1 is in p2')
+    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p2', env=third).startswith('j1 is in p2')
     assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'none', env=third) == 'j1 is in no project.'
     conn = _stored(tmp_path)
     rows = store.history(conn, 1)
@@ -284,8 +325,7 @@ def test_any_session_links_open_job(tmp_path, capsys):
     conn.close()
     assert (found['project'], found['phase']) == (None, None)
     notes = [row['note'] for row in rows if 'project' in row['note']]
-    assert notes == ['project none -> p1 by terrain', 'project p1 -> p2, phase build by terrain',
-                     'project p2 -> none by terrain']
+    assert notes == ['project none -> p1 by terrain', 'project p1 -> p2 by terrain', 'project p2 -> none by terrain']
     assert {row['stage'] for row in rows} == {found['stage']} and rows[-1]['by'] == 'session'
 
 
@@ -299,6 +339,64 @@ def test_linking_a_job_again_as_it_stands_writes_no_history(tmp_path, capsys):
     conn = _stored(tmp_path)
     assert len(store.history(conn, 1)) == before
     conn.close()
+
+
+def _phase_of(root):
+    conn = _stored(root)
+    found = store.job(conn, 1)['phase'], store.history(conn, 1)[-1]['note']
+    conn.close()
+    return found
+
+
+def test_same_project_without_phase_keeps_it_and_writes_no_history(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'design', env=_ships(tmp_path))
+    before = _phase_of(tmp_path)
+    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1',
+                env=_terrain(tmp_path)).endswith('phase design.')
+    assert _phase_of(tmp_path) == before == ('design', 'project none -> p1, phase design by ships')
+
+
+def test_history_names_the_old_phase(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'project', 'new', 'Other')
+    owner = _ships(tmp_path)
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'design', env=owner)
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'build', env=owner)
+    assert _phase_of(tmp_path) == ('build', 'phase design -> build by ships')
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'none', env=owner)
+    assert _phase_of(tmp_path) == (None, 'phase build -> none by ships')
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'build', env=owner)
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p2', env=_terrain(tmp_path))
+    assert _phase_of(tmp_path) == (None, 'project p1 -> p2, phase build -> none by terrain')
+
+
+@pytest.mark.parametrize('phase', ['build', 'none'])
+def test_non_owner_phase_with_project_refused(tmp_path, capsys, phase):
+    _crew_with_project(tmp_path, capsys)
+    out = _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', phase, env=_terrain(tmp_path), code=2)
+    assert out == "j1 is ships's: only ships, p1's lead (guns) or the coordinator sets its phase."  # named once
+    conn = _stored(tmp_path)
+    assert store.job(conn, 1)['project'] is None
+    conn.close()
+
+
+def test_owner_lead_and_coordinator_keep_phase_with_project(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'design',
+                env=_ships(tmp_path)).endswith('phase design.')
+    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', '--phase', 'build').endswith('phase build.')  # lead
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    assert sessions.run_job(tmp_path, _terrain(tmp_path), NOW, ['j1'], project='p1', phase='rollout', state_of=alive) == 0
+    assert capsys.readouterr().out.strip().endswith('phase rollout.')
+
+
+def test_any_session_clears_a_dropped_project_stop(tmp_path, capsys):
+    _crew_with_project(tmp_path, capsys)
+    _run(tmp_path, capsys, 'job', 'j1', '--project', 'p1', env=_ships(tmp_path))
+    _run(tmp_path, capsys, 'project', 'p1', 'drop')
+    assert _run(tmp_path, capsys, 'job', 'j1', '--project', 'none', env=_terrain(tmp_path)) == 'j1 is in no project.'
 
 
 def test_closed_job_link_rule_unchanged(tmp_path, capsys):

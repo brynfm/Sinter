@@ -45,7 +45,7 @@ def _project_data(row, counts: Mapping, day: date, named: Callable[[str], tuple[
         'elapsed': check.elapsed, 'daysLeft': check.days_left,
         'phases': [{'phase': phase, 'done': phases[phase].done, 'counted': phases[phase].counted}
                    for phase in (*sessions_projects.PHASES, None) if phase in phases],
-        'closedAt': row['closed_at'], 'closedHow': row['closed_how'], 'docs': row['docs'],
+        'closedAt': row['closed_at'], 'closedHow': row['closed_how'], 'docs': row['docs'], 'rank': row['rank'],
         'history': [{'at': item['at'], 'by': item['by'], 'change': item['change']} for item in history]}
 
 
@@ -131,6 +131,11 @@ def _project_order(row) -> tuple:
     return row['due'] is None, row['due'] or '', sessions_projects.fold_name(row['name']), row['id']
 
 
+def _ranked_order(row) -> tuple:
+    """`projects`: by rank, none last, then _project_order."""
+    return (row['rank'] is None, row['rank'] or 0, *_project_order(row))
+
+
 def _project_text_line(row, whole: sessions_projects.Count, check: sessions_projects.DateCheck,
                        lead: str | None) -> str:
     """A project on the coordinator's text board: `p1 Secrets management 33% (1/3) at risk, due 2026-12-01 (ISO
@@ -161,8 +166,10 @@ def _link_tags(row, projects: Mapping[int, sqlite3.Row], held: Mapping[int, list
 
 
 def _project_line(row, whole: sessions_projects.Count, check: sessions_projects.DateCheck, lead: str | None) -> str:
-    """One project as `projects` lists it: handle, name, percent with counts, state, due with reason, lead."""
+    """One project as `projects` lists it: handle, name, rank, percent with counts, state, due with reason, lead."""
     parts = [f"p{row['id']}", row['name']]
+    if row['rank'] is not None:
+        parts.append(f"rank {row['rank']}")
     share = sessions_projects.percent(whole)
     if share is not None:
         parts.append(f'{share}% ({whole.done}/{whole.counted})')
@@ -326,11 +333,12 @@ def _docs_value(docs: str) -> str | None:
 
 def _rank_value(rank: str) -> int | None:
     """--rank: a whole number, or None for `none`."""
-    if rank.strip() == 'none':
+    word = rank.strip()
+    if word == 'none':
         return None
-    if PROJECT_RANK.fullmatch(rank) is None:
+    if PROJECT_RANK.fullmatch(word) is None:
         raise Refusal(f'--rank is a whole number or none: {rank!r} given.')
-    return int(rank)
+    return int(word)
 
 
 def _note_text(note: str) -> str:
@@ -469,8 +477,9 @@ def _close_project(root: Path, env: Mapping[str, str], now: datetime, number: in
 
 def run_projects(root: Path, env: Mapping[str, str], now: datetime, everything: bool = False,
                  as_json: bool = False) -> int:
-    """`projects`: open ones (and any closed today, or still linked by an open task), one line each, by due date
-    (none last) then name (D6); --all: every one; --json: the board's project objects, in that order."""
+    """`projects`: open ones (and any closed today, or still linked by an open task), one line each, by rank (none
+    last), then due date (none last), then name (D6); --all: every one; --json: the board's project objects, in that
+    order."""
     caller = _session_caller(root, env, writes=False)
     today = _today_start(now)
     with _reading(caller.root) as conn:
@@ -484,14 +493,14 @@ def run_projects(root: Path, env: Mapping[str, str], now: datetime, everything: 
     if as_json:
         named = _namer(root, build_directory(root, env, now, caller=caller))
         print(json.dumps([_project_data(row, counts, today.date(), named, histories[row['id']])
-                          for row in sorted(rows, key=_project_order)]))
+                          for row in sorted(rows, key=_ranked_order)]))
         return 0
     if not rows:
         print('No projects.')
         return 0
     directory = build_directory(root, env, now, caller=caller)
     lines = []
-    for row in sorted(rows, key=_project_order):
+    for row in sorted(rows, key=_ranked_order):
         whole, _, check = _project_view(row, counts, today.date())
         lines.append(_project_line(row, whole, check,
                                    _owner_name(root, directory, row['lead_id']) if row['lead_id'] else None))
@@ -558,12 +567,25 @@ def _after_targets(values: list[str]) -> list[int]:
     return found
 
 
+def _link_change(found, new_project: int | None, new_phase: str | None) -> str:
+    """A link's history words: the project when it moved; the phase with its old value when it had one."""
+    words = []
+    if new_project != found['project']:
+        moved = (found['project'], new_project)
+        words.append('project ' + ' -> '.join(f'p{item}' if item else 'none' for item in moved))
+    if found['phase'] != new_phase and (found['phase'] or new_project == found['project']):
+        words.append(f"phase {found['phase'] or 'none'} -> {new_phase or 'none'}")
+    elif new_phase:
+        words.append(f'phase {new_phase}')
+    return ', '.join(words)
+
+
 def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,
                handle: int | None, project: str | None, phase: str | None, after: list[int] | None,
                state_of: Callable[[int, int | None], State]) -> int:
-    """`job --project` on an open job: any session; history names who. `--phase`, `--after`, a closed job's link (P2):
-    by the job's owner, the lead of its project (or of the project it joins), or the coordinator (spec "Who may
-    write")."""
+    """`job --project` on an open job: any session; history names who; the same project keeps its phase. `--phase`,
+    also with --project, `--after`, a closed job's link (P2): by the job's owner, the lead of its project (or of the
+    project it joins), or the coordinator (spec "Who may write")."""
     with _writing(caller.root) as conn:
         key = _own_key(conn, caller, mine, make=False)
         if handle is None:
@@ -598,14 +620,15 @@ def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             joins = None if project == 'none' else _open_project(conn, int(project[1:]))
             leads += [row for row in (joins, store.project(conn, found['project']) if found['project'] else None)
                       if row is not None]
-            what = 'links it'
+            leads = list({row['id']: row for row in leads}.values())  # the same project again: its lead named once
+            what = 'links it' if phase is None else 'sets its phase'
         else:
             if found['project'] is None:
                 raise Refusal(f'j{number} is in no project: --project p<id> --phase {phase}.')
             joins = _open_project(conn, found['project'])
             leads.append(joins)
             what = 'sets its phase'
-        open_link = after is None and project is not None and found['closed_at'] is None
+        open_link = after is None and project is not None and phase is None and found['closed_at'] is None
         if not open_link and found['owner'] != key \
                 and not any(row['lead'] is not None and row['lead'] == key for row in leads) \
                 and not _is_coordinator(caller, state_of):
@@ -619,15 +642,17 @@ def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             print(f"j{number} comes after {', '.join(f'j{target}' for target in after) or 'nothing'}.")
             return 0
         if project is not None:
-            new_phase = None if phase in (None, 'none') else phase
             new_project = joins['id'] if joins is not None else None
+            if phase is None:  # a bare link: the same project keeps its phase, another one starts with none
+                new_phase = found['phase'] if new_project == found['project'] else None
+            else:
+                new_phase = None if phase == 'none' else phase
             if (new_project, new_phase) == (found['project'], found['phase']):
                 store.link_job(conn, number, new_project, new_phase)
             else:
                 who = _owner_name(root, build_directory(root, env, now, state_of, caller=caller), caller.session_id)
-                moved = ' -> '.join(f'p{item}' if item else 'none' for item in (found['project'], new_project))
-                store.link_job(conn, number, new_project, new_phase, _stamp(now), f'project {moved}'
-                               + (f', phase {new_phase}' if new_phase else '') + f' by {who}')
+                store.link_job(conn, number, new_project, new_phase, _stamp(now),
+                               f'{_link_change(found, new_project, new_phase)} by {who}')
         else:
             new_phase = None if phase == 'none' else phase
             store.link_job(conn, number, found['project'], new_phase)

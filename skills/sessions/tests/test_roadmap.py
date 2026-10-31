@@ -119,7 +119,31 @@ def test_job_fields(tmp_path):
         conn.execute('UPDATE jobs SET plan_done = 2, plan_total = 7 WHERE id = ?', (number,))
     [only] = data(tmp_path)['groups'][0]['jobs']
     assert only == {'id': number, 'title': 'with plan', 'stage': 'intake', 'closed': None, 'planDone': 2,
-                    'planTotal': 7, 'model': None}
+                    'planTotal': 7, 'model': None, 'waitsOn': []}
+
+
+def test_waits_on_lists_open_targets_only(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        first = job(conn, 'open target')
+        second = job(conn, 'closed target')
+        held = job(conn, 'held')
+        finished = job(conn, 'closed and held')
+        store.set_after(conn, held, [first, second])
+        store.set_after(conn, finished, [first])
+        store.close_job(conn, second, 'done', STAMP, 'command')
+        store.close_job(conn, finished, 'done', STAMP, 'command')
+    jobs = {item['id']: item for item in data(tmp_path)['groups'][0]['jobs']}
+    assert (jobs[held]['waitsOn'], jobs[first]['waitsOn'], jobs[finished]['waitsOn']) == ([first], [], [])
+
+
+def test_closed_how_sent_for_projects_none_for_loose(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        new_project(conn, 'open one')
+        new_project(conn, 'closed one', closed_at=STAMP)
+        job(conn, 'loose')
+    found = data(tmp_path)
+    assert (group(found, 'open one')['closedHow'], group(found, 'closed one')['closedHow'],
+            group(found, None)['closedHow']) == (None, 'done', None)
 
 
 def test_dropped_left_out(tmp_path):
@@ -149,6 +173,14 @@ def test_counts_match_progress(tmp_path):
     assert (counted['done'], counted['open']) == (whole.done, whole.counted - whole.done) == (2, 1)
     assert len(counted['jobs']) == 3
     assert (found['groups'][-1]['done'], found['groups'][-1]['open']) == (1, 1)
+
+
+def test_negative_rank_sorts_first(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        new_project(conn, 'zero', rank=0)
+        new_project(conn, 'negative', rank=-1)
+        new_project(conn, 'none')
+    assert [item['name'] for item in data(tmp_path)['groups']] == ['negative', 'zero', 'none']
 
 
 def test_date_state_and_due(tmp_path):
@@ -224,6 +256,7 @@ def test_empty_database_writes_page(tmp_path, database):
     found = written(tmp_path)
     assert (found['sessions'], found['groups'], found['days'], found['needsYou'], found['waits']) == ([], [], {}, 0, 0)
     assert (found['sessionCount'], found['olderProjects'], found['overview']) == (0, 0, None)
+    assert (found['agentsTotal'], found['stuckTotal']) == (0, 0)
     assert (output(tmp_path) / 'index.html').read_text(encoding='utf-8') == '<html>'
     assert db(tmp_path).exists() == (database == 'version 0')  # a read never makes the database
 
@@ -351,6 +384,37 @@ def test_at_most_eight_sessions_count_is_running(tmp_path):
                          (store.key_of(conn, sid), f'2026-10-0{1 + index % 5}T10:00:00Z'))
     found = data(tmp_path)
     assert len(found['sessions']) == 8 and found['sessionCount'] == 3
+
+
+def test_totals_counted_before_the_row_cap(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.')
+    with sessions._writing(project(tmp_path)) as conn:
+        store.write_agents(conn, SID_A, 3, STAMP)
+        store.write_agents(conn, SID_B, 2, STAMP)
+        for index in range(10):
+            sid = f'00000000-0000-4000-8000-{index:012d}'
+            store.party(conn, sid, None)
+            conn.execute("INSERT INTO statuses (session, doing, next, stuck, stuck_on, at) "
+                         "VALUES (?, 'Old', '[]', 'Which?', 'user', ?)",
+                         (store.key_of(conn, sid), f'2026-10-0{1 + index % 5}T10:00:00Z'))
+    found = data(tmp_path)
+    assert len(found['sessions']) == 8
+    assert sum(bool(item['stuck']) for item in found['sessions']) == 5  # three rows go to the running sessions
+    assert (found['stuckTotal'], found['agentsTotal']) == (10, 5)
+
+
+def test_needs_you_counts_running_sessions_only(tmp_path):
+    crew(tmp_path)
+    ask = {'id': 1, 'run': '', 'why': 'Which way?', 'at': STAMP}
+    put_file(tmp_path, SID_A, 'Weapons.', asks=[ask])
+    put_file(tmp_path, SID_D, 'Closed long ago.', asks=[ask, {**ask, 'id': 2}], askLast=2)
+    assert data(tmp_path)['needsYou'] == 1
+    listed = directory(tmp_path)
+    tabs = [dataclasses.replace(row, empty=row.session_id == SID_A) for row in listed.running]
+    with sessions._reading(project(tmp_path)) as conn:
+        found = roadmap.roadmap_data(conn, None, 'Acme', dataclasses.replace(listed, running=tabs), NOW)
+    assert found['needsYou'] == 0  # an empty tab is no session
 
 
 def test_needs_you_and_waits_counted(tmp_path):

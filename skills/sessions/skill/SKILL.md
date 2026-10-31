@@ -25,12 +25,12 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 - `(N open)`: requests it holds. `(waiting on X)`: it waits for X's answer. `(coordinator)`: the project's coordinator (§8).
 - Status `waiting (…)`: it waits on a question for the user; say so to the user.
 - `unverified`: its process exists but could not be checked. Send as usual.
-- `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has address X too;
-  the second column is this one's own.
-- Two rows with one name: pick by note and id; if you cannot tell, ask the user.
-- No running session owns the work: tell the user in one line which part it needs, and carry on.
+- `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has X too;
+  the second column is this one's.
+- Two rows with one name: pick by note and id, else ask the user.
+- No running session owns the work: tell the user in one line which part it needs; carry on. Do it yourself only if it is small.
 - "Registered, not running": closed, or running under a changed conversation not registered again (then also a `(no name)` row). Tell the user which session the work needs; its open requests wait.
-- Warnings after the rows name who should act: act on one naming you. Message another session about one only when it concerns your own request (you wait on it, or it holds it), once; the rest is the user's.
+- Warnings after the rows name who should act: act on yours. Message another session about one only when it concerns your own request (you wait on it, or it holds it), once; the rest is the user's.
 - "not set up": §6.
 
 ## 2. Sending
