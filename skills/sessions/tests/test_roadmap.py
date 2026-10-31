@@ -1,9 +1,11 @@
 """Tests for `roadmap`: the project's roadmap page data from the sessions database, written beside the page files. Page
 files here are a small fake folder; the real ones have their own tests."""
+import dataclasses
 import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +13,7 @@ import sessions
 import sessions_projects
 import sessions_roadmap as roadmap
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, cli, crew, directory, me, project, put_file, wait_on
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, cli, crew, directory, me, project, put_file, wait_on
 
 STAMP = sessions._stamp(NOW)
 FONT = b'\x00\xff\r\n\x80\n\r font bytes'
@@ -372,3 +374,80 @@ def test_local_dates(tmp_path):
     here = datetime(2026, 10, 6, 23, 30, tzinfo=timezone.utc).astimezone().date().isoformat()
     assert found['groups'][0]['jobs'][0]['closed'] == here
     assert found['days'] == {here: 1}
+
+
+def test_running_sessions_first_then_others_by_newest_status(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STATUS)
+    with sessions._writing(project(tmp_path)) as conn:
+        for index in range(10):
+            sid = f'00000000-0000-4000-8000-{index:012d}'
+            store.party(conn, sid, None)
+            conn.execute("INSERT INTO statuses (session, doing, next, stuck, stuck_on, at) "
+                         "VALUES (?, ?, '[]', '', NULL, ?)",
+                         (store.key_of(conn, sid), f'Newer {index}', f'2026-10-06T19:5{index}:00Z'))
+    shown = data(tmp_path)['sessions']
+    assert [item['name'] for item in shown[:3]] == ['guns', 'ships', 'terrain']  # newest status, then none by name
+    assert [item['doing'] for item in shown[3:]] == ['Newer 9', 'Newer 8', 'Newer 7', 'Newer 6', 'Newer 5']
+
+
+def test_agents_stale_or_not_running_count_zero(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_D, 'Closed.', status=STATUS)
+    with sessions._writing(project(tmp_path)) as conn:
+        store.write_agents(conn, SID_A, 3, '2026-01-01T00:00:00Z')  # before this process started
+        store.write_agents(conn, SID_B, 2, STAMP)
+        store.write_agents(conn, SID_D, 4, STAMP)  # no process
+    found = {item['name']: item['agents'] for item in data(tmp_path)['sessions']}
+    assert (found['guns'], found['ships'], found[SID_D[:8]]) == (0, 2, 0)
+
+
+def test_missing_page_files_leave_an_older_database_alone(tmp_path):
+    with sessions._writing(seeded(tmp_path)) as conn:
+        conn.execute('ALTER TABLE projects DROP COLUMN rank')
+        conn.execute('PRAGMA user_version = 9')
+    source = page_files(tmp_path)
+    (source / 'app.js').unlink()
+    with pytest.raises(sessions.Refusal):
+        run(tmp_path, source)
+    conn = store.connect(db(tmp_path), read_only=True)
+    assert store.version(conn) == 9
+    conn.close()
+    assert not (db(tmp_path).parent / 'backup').exists()
+
+
+def test_unreadable_overview_null(tmp_path, monkeypatch):
+    seeded(tmp_path)
+    (project(tmp_path) / 'docs').mkdir()
+    (project(tmp_path) / 'docs' / 'project-overview.md').write_text('# Acme\n', encoding='utf-8')
+    real = Path.read_text
+
+    def refusing(path, *args, **kwargs):
+        if path.name == 'project-overview.md':
+            raise PermissionError(path)
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', refusing)
+    assert run(tmp_path, page_files(tmp_path)) == 0
+    monkeypatch.undo()
+    assert written(tmp_path)['overview'] is None
+
+
+def test_fonts_no_longer_in_source_removed(tmp_path):
+    seeded(tmp_path)
+    source = page_files(tmp_path)
+    assert run(tmp_path, source) == 0
+    (output(tmp_path) / 'fonts' / 'Old.ttf').write_bytes(b'old')
+    (output(tmp_path) / 'kept.txt').write_text('not a font', encoding='utf-8')
+    assert run(tmp_path, source) == 0
+    assert [path.name for path in (output(tmp_path) / 'fonts').iterdir()] == ['Mono.ttf']
+    assert (output(tmp_path) / 'kept.txt').is_file()
+
+
+def test_empty_tab_with_status_not_listed(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STATUS)
+    listed = directory(tmp_path)
+    tabs = [dataclasses.replace(row, empty=row.session_id == SID_A) for row in listed.running]
+    with sessions._reading(project(tmp_path)) as conn:
+        found = roadmap.roadmap_data(conn, None, 'Acme', dataclasses.replace(listed, running=tabs), NOW)
+    assert [item['name'] for item in found['sessions']] == ['ships', 'terrain'] and found['sessionCount'] == 2

@@ -16,7 +16,7 @@ from pathlib import Path
 import sessions_projects
 import sessions_store as store
 from sessions_base import FILES_DIR, NOT_SET_UP, _parse_stamp, Refusal, _stamp
-from sessions_board import _stuck_on_name
+from sessions_board import _agents_running, _stuck_on_name
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import _reading, _replace_with_retries, write_atomic
 from sessions_project_commands import _project_view
@@ -40,10 +40,11 @@ def _local_date(stamp: str, zone: tzinfo | None = None) -> str:
 
 
 def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict], int]:
-    """Running sessions plus any with a status, newest status first, at most SESSIONS_MAX; and the running count. An
-    empty tab is no session (the board lists those apart)."""
+    """Running sessions first, then any other with a status, each part newest status first, at most SESSIONS_MAX; and
+    the running count. An empty tab is no session, status or not (the board lists those apart)."""
     current = directory.aliases
-    running = [row.session_id for row in directory.running if not row.empty]
+    running = {row.session_id: row.record for row in directory.running if not row.empty}
+    tabs = {row.session_id for row in directory.running if row.empty}
     with store.classified(conn.path):
         statuses = conn.execute('SELECT statuses.*, sessions.conversation_id FROM statuses '
                                 'JOIN sessions ON sessions.id = statuses.session ORDER BY statuses.at').fetchall()
@@ -55,21 +56,22 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
     next_of: dict[str, str] = {}
     for row in next_jobs:  # `statuses.next` is always '[]': next lines live in jobs.next_rank
         next_of.setdefault(current.get(row['conversation_id'], row['conversation_id']), row['title'])
-    agents = {current.get(session, session): count for session, (count, _) in store.agents_counts(conn).items()}
-    found: list[tuple[str, str, dict]] = []  # when, name, the session's data
-    for session in {*running, *status_of}:
+    saved = {current.get(session, session): count for session, count in store.agents_counts(conn).items()}
+    found: list[tuple[bool, str, str, dict]] = []  # not running, when, name, the session's data
+    for session in {*running, *status_of} - tabs:
         status = status_of.get(session)
         name = _stuck_on_name(directory, session)
-        found.append((status['at'] if status is not None else '', name,
+        found.append((session not in running, status['at'] if status is not None else '', name,
                       {'name': name,
                        'doing': status['doing'] if status is not None else '',
                        'next': next_of.get(session, ''),
                        'stuck': status['stuck'] if status is not None else '',
                        'stuckOn': status['stuck_on'] if status is not None else None,
-                       'agents': agents.get(session, 0)}))
-    found.sort(key=lambda item: item[1])
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [item[2] for item in found[:SESSIONS_MAX]], len(running)
+                       'agents': _agents_running(running.get(session), saved.get(session))}))
+    found.sort(key=lambda item: item[2])
+    found.sort(key=lambda item: item[1], reverse=True)
+    found.sort(key=lambda item: item[0])
+    return [item[3] for item in found[:SESSIONS_MAX]], len(running)
 
 
 def _job_order(row: sqlite3.Row) -> tuple:
@@ -120,10 +122,9 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
                        'jobs': _jobs_data(linked.get(row['id'], []))})
     loose = linked.get(None, [])
     if loose:
-        whole = sessions_projects.progress({'project': 0, 'phase': None, 'closed_how': row['closed_how'], 'n': 1}
-                                           for row in loose)[0][0]
+        done = sum(row['closed_how'] == 'done' for row in loose)  # `jobs` holds no dropped or merged one
         groups.append({'id': None, 'name': None, 'rank': None, 'due': None, 'dateState': None,
-                       'open': whole.counted - whole.done, 'done': whole.done, 'jobs': _jobs_data(loose)})
+                       'open': len(loose) - done, 'done': done, 'jobs': _jobs_data(loose)})
     return groups, len(older)
 
 
@@ -155,8 +156,10 @@ def data_script(data: dict) -> str:
 
 
 def _read_overview(project: Path) -> str | None:
-    path = project / OVERVIEW
-    return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else None
+    try:
+        return (project / OVERVIEW).read_text(encoding='utf-8', errors='replace')
+    except OSError:  # missing or unreadable alike: the page draws without it
+        return None
 
 
 def _write_bytes_atomic(target: Path, content: bytes) -> None:
@@ -182,13 +185,17 @@ def _page_names(source: Path) -> list[Path]:
                                                         if path.is_file())
 
 
-def _copy_page(source: Path, target: Path) -> None:
-    """The page's files as bytes, each only when it differs."""
-    for name in _page_names(source):
+def _copy_page(source: Path, names: list[Path], target: Path) -> None:
+    """The page's files as bytes, each only when it differs; fonts gone from `source` removed."""
+    for name in names:
         content = (source / name).read_bytes()
         old = target / name
         if not old.is_file() or old.read_bytes() != content:
             _write_bytes_atomic(old, content)
+    for path in (target / FONTS_DIR).glob('*'):
+        if path.is_file() and path.relative_to(target) not in names:
+            with contextlib.suppress(OSError):  # a browser may hold it: harmless, the next run tries again
+                path.unlink()
 
 
 def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path | None = None) -> int:
@@ -196,12 +203,14 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
+    folder = source if source is not None else page_folder()
+    names = _page_names(folder)  # before the database: a refusal upgrades nothing
     directory = build_directory(root, env, now, caller=caller)
     overview = _read_overview(caller.root)
     with _reading(caller.root) as conn:
         data = roadmap_data(conn, overview, caller.root.name or str(caller.root), directory, now)
     target = caller.root / FILES_DIR / 'roadmap'
-    _copy_page(source if source is not None else page_folder(), target)
+    _copy_page(folder, names, target)
     write_atomic(target / DATA_FILE, data_script(data))
     print(target / 'index.html')
     return 0
