@@ -39,6 +39,14 @@
       "junit": true
     },
     {
+      "name": "token-audit",
+      "budget_seconds": 10,
+      "paths": ["skills/token-audit/**"],
+      "command": ["{python}", "-m", "pytest", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
       "name": "knowledge",
       "budget_seconds": 10,
       "paths": ["skills/knowledge/**"],

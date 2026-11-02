@@ -1,0 +1,175 @@
+"""token-audit: read-only measures over a planted setup and planted transcripts; no real machine, no model calls."""
+import contextlib
+import io
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / 'skill'))
+import audit  # noqa: E402
+
+NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
+
+
+def call(when, read=0, write=0, output=10, short=0, id_=None):
+    return {'type': 'assistant', 'timestamp': when.isoformat().replace('+00:00', 'Z'), 'uuid': id_ or when.isoformat(),
+            'message': {'id': id_ or when.isoformat(), 'model': 'opus', 'usage': {
+                'cache_read_input_tokens': read, 'cache_creation_input_tokens': write, 'input_tokens': 1, 'output_tokens': output,
+                'cache_creation': {'ephemeral_5m_input_tokens': short}}}}
+
+
+def lines(path: Path, entries: list):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(json.dumps(entry) + '\n' for entry in entries), encoding='utf-8')
+
+
+def world(tmp_path):
+    claude, project = tmp_path / 'home' / '.claude', tmp_path / 'proj'
+    claude.mkdir(parents=True)
+    (project / '.claude' / 'rules').mkdir(parents=True)
+    return claude, project
+
+
+def test_memory_counts_scope_imports_and_always_loaded_rules_only(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'CLAUDE.md').write_text('x' * 24000 + '\n@extra.md\n', encoding='utf-8')
+    (claude / 'extra.md').write_text('y' * 400, encoding='utf-8')
+    (project / 'CLAUDE.md').write_text('z' * 400, encoding='utf-8')
+    (project / '.claude' / 'rules' / 'always.md').write_text('a' * 400, encoding='utf-8')
+    (project / '.claude' / 'rules' / 'scoped.md').write_text('---\npaths: src/**\n---\n' + 'b' * 4000, encoding='utf-8')
+    section = audit.memory_section(project, claude)
+    names = {Path(name).name for name in section['files']}
+    assert {'CLAUDE.md', 'extra.md', 'always.md'} <= names and 'scoped.md' not in names
+    assert section['total'] > audit.ONE_FILE_TOKENS and str(claude / 'CLAUDE.md') in section['over']
+
+
+def test_a_proxy_is_named_and_its_value_never_shown(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'settings.json').write_text(json.dumps({
+        'mcpServers': {'one': {}}, 'enabledPlugins': {'p@m': True, 'off@m': False}}), encoding='utf-8')
+    manifest = claude / 'plugins' / 'cache' / 'm' / 'p' / '1.0' / '.mcp.json'
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({'mcpServers': {'two': {}}}), encoding='utf-8')
+    section = audit.tool_section(project, claude, {'ANTHROPIC_BASE_URL': 'https://secret.example'})
+    assert section['proxyVariables'] == ['ANTHROPIC_BASE_URL'] and 'secret.example' not in json.dumps(section)
+    assert section['servers'] == ['one', 'p:two'] and section['plugins'] == ['p@m']
+
+
+def test_model_and_agents(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'settings.json').write_text(json.dumps({'model': 'opusplan', 'effortLevel': 'high'}), encoding='utf-8')
+    (claude / 'agents').mkdir()
+    (claude / 'agents' / 'set.md').write_text('---\nname: a\nmodel: sonnet\n---\nmodel: not this\n', encoding='utf-8')
+    (claude / 'agents' / 'none.md').write_text('---\nname: b\n---\nmodel: not this\n', encoding='utf-8')
+    assert audit.model_section(claude, {})['switchesByItself'] is True
+    agents = {Path(k).name: v for k, v in audit.agent_section(project, claude).items()}
+    assert agents == {'set.md': 'sonnet', 'none.md': 'inherits'}
+
+
+def test_a_schedule_past_the_cache_lifetime_is_flagged(monkeypatch):
+    monkeypatch.setattr(audit.sys, 'platform', 'linux')
+    crontab = '*/45 * * * * claude -p a\n*/90 * * * * cide b\n*/5 * * * * other\n# claude off\n0 3 * * * claude -p c\n'
+    rows = audit.scheduled_section(lambda args: crontab)
+    assert [row['missesCache'] for row in rows] == [False, True, None]
+
+
+def test_cache_shares_cold_wakes_agents_and_shell_lengths(tmp_path):
+    claude, _ = world(tmp_path)
+    t = NOW - timedelta(days=1)
+    entries = [call(t, write=10000), call(t + timedelta(minutes=1), read=10000),
+               call(t + timedelta(hours=2), write=10000),  # cold
+               call(t + timedelta(hours=4), write=100, read=10),  # the context fell: a compaction, not a wake
+               {'type': 'assistant', 'timestamp': (t - timedelta(days=9)).isoformat(), 'message': {'content': [
+                   {'type': 'tool_use', 'id': 'old', 'name': 'Bash'}]}},
+               {'type': 'user', 'timestamp': (t - timedelta(days=9)).isoformat(), 'message': {'content': [
+                   {'type': 'tool_result', 'tool_use_id': 'old', 'content': 'O' * audit.SHELL_CHARS}]}},
+               {'type': 'assistant', 'timestamp': t.isoformat(), 'message': {'content': [
+                   {'type': 'tool_use', 'id': 'a', 'name': 'Bash'}, {'type': 'tool_use', 'id': 'b', 'name': 'Read'}]}},
+               {'type': 'user', 'timestamp': t.isoformat(), 'message': {'content': [
+                   {'type': 'tool_result', 'tool_use_id': 'a', 'content': 'S' * audit.SHELL_CHARS},
+                   {'type': 'tool_result', 'tool_use_id': 'b', 'content': 'R' * audit.SHELL_CHARS}]}}]
+    lines(claude / 'projects' / 'p' / 's.jsonl', entries)
+    repeated = call(t, read=1000, output=0, id_='same')
+    lines(claude / 'projects' / 'p' / 's' / 'subagents' / 'agent-1.jsonl', [repeated, repeated])
+    section = audit.cache_section(claude, NOW, 7)
+    assert section['coldWakes'] == 1 and section['wakeContextMedian'] == 10001
+    assert section['coldCostM'] == round(20000 / 1e6, 1)
+    assert section['shellResults'] == 1 and section['shellLarge'] == 1
+    assert 0 < section['agentsShare'] < 5  # the repeated request counted once: 1000 * 0.1 + 1 uncached
+    assert section['newestSession']['calls'] == 4
+
+
+def test_old_calls_are_outside_the_window(tmp_path):
+    claude, _ = world(tmp_path)
+    lines(claude / 'projects' / 'p' / 's.jsonl', [call(NOW - timedelta(days=20), write=999999), call(NOW - timedelta(days=1), write=100)])
+    assert audit.cache_section(claude, NOW, 7)['inputEquivalentM'] == 0.0
+
+
+def test_a_broken_line_is_skipped(tmp_path):
+    claude, _ = world(tmp_path)
+    path = claude / 'projects' / 'p' / 's.jsonl'
+    lines(path, [call(NOW - timedelta(hours=1), write=100)])
+    with open(path, 'a', encoding='utf-8') as out:
+        out.write('{"usage" broken\n')
+    assert audit.cache_section(claude, NOW, 7)['newestSession']['calls'] == 1
+
+
+def test_no_transcripts_is_a_report_not_a_crash(tmp_path):
+    claude, project = world(tmp_path)
+    report = audit.build(project, claude, {}, NOW, 7, run=lambda args: '')
+    assert report['cache']['newestSession'] is None and report['findings']
+
+
+def test_findings_are_sorted_by_cost_with_severity_from_the_numbers(tmp_path):
+    claude, project = world(tmp_path)
+    t = NOW - timedelta(days=1)
+    lines(claude / 'projects' / 'p' / 's.jsonl', [call(t, write=1000000), call(t + timedelta(hours=2), write=1000000, read=0)])
+    rows = audit.findings(audit.build(project, claude, {}, NOW, 7, run=lambda args: ''))
+    assert rows[0][1] == 'Cold wakes rewrite the cache' and rows[0][2] == 'RED'
+    assert [row[0] for row in rows] == sorted((row[0] for row in rows), reverse=True)
+
+
+def test_due_first_then_after_a_new_plugin_a_major_file_or_the_interval_not_a_small_edit(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'CLAUDE.md').write_text('x' * 4000, encoding='utf-8')
+    settings = {'enabledPlugins': {'a@m': True}}
+    (claude / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+    assert audit.due(project, claude, NOW)[0] is True
+    assert 'Recorded' in audit.mark(project, claude, NOW)
+    assert audit.due(project, claude, NOW + timedelta(days=1))[0] is False
+    (claude / 'CLAUDE.md').write_text('x' * 4100, encoding='utf-8')
+    assert audit.due(project, claude, NOW + timedelta(days=1))[0] is False
+    (claude / 'CLAUDE.md').write_text('x' * 6000, encoding='utf-8')
+    assert 'instruction file' in audit.due(project, claude, NOW)[1]
+    (claude / 'CLAUDE.md').write_text('x' * 4000, encoding='utf-8')
+    settings['enabledPlugins']['b@m'] = True
+    (claude / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+    assert 'b@m' in audit.due(project, claude, NOW)[1]
+    settings['enabledPlugins'].pop('b@m')
+    (claude / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+    assert '30 days' in audit.due(project, claude, NOW + timedelta(days=30))[1]
+
+
+def test_report_and_due_write_nothing_and_mark_only_its_own_state(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'settings.json').write_text('{}', encoding='utf-8')
+    env = {'CLAUDE_CONFIG_DIR': str(claude)}
+
+    def files():
+        return sorted(str(path) for path in tmp_path.rglob('*') if path.is_file())
+
+    before = files()
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert audit.main(['report', '--project', str(project)], env=env, now=NOW) == 0
+        assert audit.main(['due', '--project', str(project)], env=env, now=NOW) == 0
+    assert files() == before
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert audit.main(['mark', '--project', str(project)], env=env, now=NOW) == 0
+    assert set(files()) - set(before) == {str(audit.state_path(claude))}
+
+
+def test_a_read_only_state_folder_says_so(tmp_path):
+    claude, project = world(tmp_path)
+    (claude / 'cide').write_text('a file where the folder goes', encoding='utf-8')
+    assert audit.mark(project, claude, NOW).startswith('Not recorded')
