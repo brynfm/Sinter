@@ -38,6 +38,7 @@ sys.path.insert(0, str(HERE))
 
 from cidelib import admin_kit  # noqa: E402
 from cidelib import apply as applying  # noqa: E402
+from cidelib import clear_allow  # noqa: E402
 from cidelib import config  # noqa: E402
 from cidelib import doctor  # noqa: E402
 from cidelib import extensions  # noqa: E402
@@ -115,6 +116,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     status = sub.add_parser('status', help='how this machine differs from CIDE')
     status.add_argument('--brief', action='store_true', help='one line, or nothing')
     sub.add_parser('adopt', help="keep this machine's edit").add_argument('id')
+    sub.add_parser('clear-allow', help='remove allow rules the machine list does not name; plan first').add_argument(
+        '--apply', action='store_true', help='remove them, after a backup')
     sub.add_parser('keep-local', help="this machine's own").add_argument('path')
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
@@ -205,6 +208,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             lines, current = packs.check_all(config.config_dir(env), cide_dir / 'third-party', now)
             print('\n'.join(lines))
             return 0 if current else 1
+        elif args.command == 'clear-allow':
+            lines = clear_allow.clear(_context(cide_dir, env, record, None), args.apply, now)
         elif args.command == 'adopt':
             context = _context(cide_dir, env, record, None)
             lines = applying.adopt(context, record, args.id)

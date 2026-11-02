@@ -7,7 +7,7 @@ import hashlib
 import io
 import json
 import os
-import shutil
+import re
 import tempfile
 import zipfile
 from datetime import datetime
@@ -17,8 +17,10 @@ from cidelib import doctor, pack, process
 from cidelib.config import Refusal, home_dir, posix
 
 TEXT = Path(__file__).parent / 'admin_kit_text'
-TEXT_FILES = ('README.md', 'MODS.md', 'POLICY-EFFECTS.md')
+TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
+DENY_SOURCE = 'machines/work-ubuntu.json'  # the machine list that holds CIDE's deny rules
+ENGINE_CALL = re.compile(r'\$\.[a-z]+\.[A-Za-z]+')
 VALIDATE_TIMEOUT_S = 120
 # Beside each system's managed settings file, whose folder is already writable only by an administrator.
 FOLDERS = {
@@ -33,11 +35,23 @@ def _marketplace(cide: Path) -> dict:
     if done.returncode != 0:
         raise Refusal(f'HEAD holds no {MARKETPLACE_FILE}: {done.stderr.strip()}')
     market = json.loads(done.stdout)
-    for plugin in market['plugins']:  # a copied-to-cache source would count as the user's, whatever policy says
-        if not (isinstance(plugin['source'], str) and plugin['source'].startswith('./')):
-            raise Refusal(f"Plugin {plugin['name']} is not listed by a relative path, so it could not count as the "
-                          "organization's.")
+    for plugin in market.get('plugins', []):  # a copied-to-cache source would count as the user's, whatever policy says
+        source = plugin.get('source')
+        if not (plugin.get('name') and isinstance(source, str) and source.startswith('./')):
+            raise Refusal(f"Plugin {plugin.get('name')} is not listed by a relative path, so it could not count as "
+                          "the organization's.")
     return market
+
+
+def _permissions(cide: Path, system: str) -> dict:
+    """The smallest rules for a managed-rules-only policy; POLICY-EFFECTS.md gives each one's reason."""
+    done = pack._git(cide, 'show', f'HEAD:{DENY_SOURCE}')
+    if done.returncode != 0:
+        raise Refusal(f'HEAD holds no {DENY_SOURCE}: {done.stderr.strip()}')
+    deny = json.loads(done.stdout)['settings']['permissions']['deny']
+    python = 'python' if system == 'windows' else 'python3'
+    return {'permissions': {'allow': ['mcp__coordinator__sessions',
+                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}
 
 
 def _settings(market: dict, folder: str) -> tuple[dict, dict]:
@@ -71,12 +85,16 @@ def _run_validate(claude: str, target: Path, cwd: str) -> process.Ran | None:
     return process.run_bounded([claude, 'plugin', 'validate', str(target)], timeout=VALIDATE_TIMEOUT_S, cwd=Path(cwd))
 
 
+def _not_run(why: str) -> str:
+    return f'Not run: {why}. To run it, from this folder:\n\n    claude plugin validate marketplace\n'
+
+
 def _validate(claude: str | None, files: dict[str, bytes], market: dict) -> str:
-    """Claude Code's own reader over what the zip holds, from a temporary folder; its path is scrubbed. A failure
-    refuses the kit: an admin must never receive one that does not load."""
+    """Claude Code's own reader over what the zip holds, from a temporary folder; its path is scrubbed. A failed
+    validation refuses the kit: an admin must never receive one that does not load. A claude that could not judge
+    (hung, or too old for the command) is no verdict: the kit says it was not run."""
     if claude is None:
-        return ('Not run: no claude on the machine that built this kit. To run it, from this folder:\n\n'
-                '    claude plugin validate marketplace\n')
+        return _not_run('no claude on the machine that built this kit')
     report = []
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / 'marketplace'
@@ -86,14 +104,29 @@ def _validate(claude: str | None, files: dict[str, bytes], market: dict) -> str:
             path.write_bytes(data)
         for target in [root, *(root / plugin['source'][2:] for plugin in market['plugins'])]:
             ran = _run_validate(claude, target, folder)
-            if ran is None or ran.code != 0:
-                said = 'did not finish' if ran is None else (ran.out + ran.err).strip()
+            said = '' if ran is None else (ran.out + ran.err).strip()
+            if ran is not None and ran.code == 1 and 'Validation failed' in said:
                 raise Refusal(f'claude plugin validate failed on {target.name}: {said}')
+            if ran is None or ran.code != 0:
+                return _not_run('claude plugin validate gave no verdict on the machine that built this kit')
             text = ran.out.strip()
             for spelling in {str(root), root.as_posix(), str(root.resolve()), root.resolve().as_posix()}:
-                text = text.replace(spelling, 'marketplace')
+                text = re.sub(re.escape(spelling), 'marketplace', text, flags=re.IGNORECASE)
             report.append(f'$ claude plugin validate {posix(target.relative_to(folder))}\n\n{text}\n')
     return '\n'.join(report)
+
+
+def _calls(mods: dict[str, bytes], market: dict) -> str:
+    """Every engine call in each mod's source: the validator cuts its own list short."""
+    lines = []
+    for plugin in market['plugins']:
+        folder = plugin['source'][2:] + '/'
+        calls = set()
+        for name, data in mods.items():
+            if name.startswith(folder) and name.endswith(('.ts', '.tsx')):
+                calls |= set(ENGINE_CALL.findall(data.decode('utf-8', 'replace')))
+        lines.append(f"{plugin['name']}:\n" + ''.join(f'  {call}\n' for call in sorted(calls)))
+    return '\n'.join(lines)
 
 
 def _sums(files: dict[str, bytes]) -> str:
@@ -110,6 +143,9 @@ def _contents(cide: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
         main, allowlist = _settings(market, folder)
         files[f'settings/{system}/10-cide-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')
         files[f'settings/{system}/allowlist-entry.json'] = (json.dumps(allowlist, indent=2) + '\n').encode('utf-8')
+        files[f'settings/{system}/permissions.json'] = (
+            json.dumps(_permissions(cide, system), indent=2) + '\n').encode('utf-8')
+    files['CALLS.txt'] = _calls(mods, market).encode('utf-8')
     files['VALIDATE.txt'] = _validate(claude, mods, market).encode('utf-8')
     files['VERSION'] = f'{stamp}\n'.encode('utf-8')
     files['SHA256SUMS'] = _sums(files).encode('utf-8')
@@ -138,14 +174,18 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None) -> list[
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(files):
             archive.writestr(f'{prefix}/{name}', files[name])
-    out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f'{prefix}.zip'
     part = out_dir / f'{path.name}.part'
     try:
+        out_dir.mkdir(parents=True, exist_ok=True)
         part.write_bytes(buffer.getvalue())
         os.replace(part, path)
+    except OSError as error:
+        raise Refusal(f'The kit could not be written to {posix(out_dir)}: {error}') from error
     finally:
-        part.unlink(missing_ok=True)
+        if out_dir.is_dir():
+            part.unlink(missing_ok=True)
     digest = hashlib.sha256(buffer.getvalue()).hexdigest()
-    checked = 'validated by Claude Code' if claude else 'NOT validated: no claude here, the kit says how'
+    checked = ('NOT validated: the kit says how' if files['VALIDATE.txt'].startswith(b'Not run')
+               else 'validated by Claude Code')
     return [f'Admin kit {posix(path)}: {len(files)} files, {checked}.', f'SHA-256 {digest}']

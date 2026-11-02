@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,8 @@ def repo(tmp_path) -> Path:
     (folder / 'mods' / 'other').mkdir()
     (folder / 'mods' / 'other' / 'not-listed.ts').write_text('x\n', encoding='utf-8')
     shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
+    (folder / 'machines').mkdir()
+    shutil.copyfile(ROOT / admin_kit.DENY_SOURCE, folder / admin_kit.DENY_SOURCE)
     git(folder, 'init', '-q')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'one')
@@ -62,7 +65,7 @@ def built(tmp_path, claude=None) -> tuple[dict, str]:
 
 def test_the_kit_holds_the_text_settings_and_listed_plugins_only(tmp_path):
     files, sha = built(tmp_path)
-    for name in ('README.md', 'MODS.md', 'POLICY-EFFECTS.md', 'VALIDATE.txt', 'SHA256SUMS', 'VERSION',
+    for name in ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md', 'CALLS.txt', 'VALIDATE.txt', 'SHA256SUMS', 'VERSION',
                  'marketplace/.claude-plugin/marketplace.json', 'marketplace/guard/hooks/register.ts',
                  'marketplace/coordinator/dashboard/index.html', 'marketplace/screen-share/hooks/register.tsx'):
         assert name in files, name
@@ -83,6 +86,10 @@ def test_settings_give_the_organization_route_for_every_system(tmp_path):
         assert set(main) == {'extraKnownMarketplaces', 'enabledPlugins'}
         entry = json.loads(files[f'settings/{system}/allowlist-entry.json'])
         assert entry == {'strictKnownMarketplaces': [{'source': 'directory', 'path': folder}]}
+        rules = json.loads(files[f'settings/{system}/permissions.json'])['permissions']
+        assert 'Read(~/.claude/.credentials.json)' in rules['deny'] and 'mcp__coordinator__sessions' in rules['allow']
+        python = 'python' if system == 'windows' else 'python3'
+        assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules['allow']
 
 
 def test_each_plugin_is_listed_by_a_relative_path(tmp_path):
@@ -133,13 +140,13 @@ def test_a_failed_validation_refuses_the_kit_and_a_passed_one_is_scrubbed(tmp_pa
 
     def passes(claude, target, cwd):
         seen.append(target)
-        return process.Ran(0, f'Validating {target}\nValidation passed\n', '')
+        return process.Ran(0, f'Validating {str(target).upper()}\n{target.as_posix()}\nValidation passed\n', '')
 
     monkeypatch.setattr(admin_kit, '_run_validate', passes)
     files, _ = built(tmp_path, claude='claude')
     text = files['VALIDATE.txt'].decode()
     assert len(seen) == 1 + len(PLUGINS) and 'Validation passed' in text
-    assert str(tmp_path) not in text and 'Validating marketplace' in text
+    assert tempfile.gettempdir().lower() not in text.lower() and 'Validating marketplace' in text
 
     monkeypatch.setattr(admin_kit, '_run_validate', lambda claude, target, cwd: process.Ran(1, 'Validation failed', ''))
     second = tmp_path / 'second'
@@ -147,6 +154,56 @@ def test_a_failed_validation_refuses_the_kit_and_a_passed_one_is_scrubbed(tmp_pa
     with pytest.raises(Refusal, match='validate failed'):
         built(second, claude='claude')
     assert not (second / 'out').exists()
+
+
+def test_a_claude_that_gives_no_verdict_leaves_the_kit_marked_not_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(admin_kit, '_run_validate', lambda claude, target, cwd: process.Ran(1, 'unknown command', ''))
+    files, _ = built(tmp_path, claude='claude')
+    assert files['VALIDATE.txt'].startswith(b'Not run')
+
+
+def test_calls_list_what_the_validator_cuts_short(tmp_path):
+    files, _ = built(tmp_path)
+    calls = files['CALLS.txt'].decode()
+    assert '$.prompt.submit' in calls and '$.session.send' in calls and '$.tool.register' in calls
+    assert '$.http' not in calls
+
+
+def test_an_out_folder_that_is_a_file_refuses(tmp_path):
+    folder = repo(tmp_path)
+    (tmp_path / 'taken').write_text('x', encoding='utf-8')
+    with pytest.raises(Refusal, match='could not be written'):
+        admin_kit.build(folder, tmp_path / 'taken', NOW, None)
+
+
+def test_clear_allow_plans_then_backs_up_and_keeps_the_machine_list_and_all_else(tmp_path, capsys):
+    world = World(tmp_path)
+    world.machine({'system': 'windows', 'root': '{home}/dev', 'python': 'python', 'skills': [], 'third_party': [],
+                   'rules': ['one'], 'settings': {'permissions': {'allow': ['Keep(this)']}}})
+
+    def run(*args):
+        return cide.main(list(args), env=world.env, cide_dir=world.cide, now=NOW)
+
+    assert run('install', '--machine', 'home', '--apply') == 0
+    path = world.claude / 'settings.json'
+    live = json.loads(path.read_text(encoding='utf-8'))
+    live['permissions']['allow'] = ['Keep(this)', 'Bash(rm *)', 'Bash(curl *)']
+    live['permissions']['deny'] = ['Read(x)']
+    live['model'] = 'opus'
+    before = json.dumps(live, indent=2)
+    path.write_text(before, encoding='utf-8')
+    capsys.readouterr()
+    assert run('clear-allow') == 0
+    assert 'Would remove 2 of 3' in capsys.readouterr().out and path.read_text(encoding='utf-8') == before
+    assert run('clear-allow', '--apply') == 0
+    after = json.loads(path.read_text(encoding='utf-8'))
+    assert after['permissions'] == {'allow': ['Keep(this)'], 'deny': ['Read(x)']} and after['model'] == 'opus'
+    backup = world.claude / 'settings.json.allow-backup-20261102-090000'
+    assert backup.read_text(encoding='utf-8') == before
+    live['permissions']['allow'] = ['Keep(this)', 'Other(x)']
+    path.write_text(json.dumps(live), encoding='utf-8')
+    assert run('clear-allow', '--apply') != 0  # never over an earlier backup
+    assert backup.read_text(encoding='utf-8') == before and 'Other(x)' in path.read_text(encoding='utf-8')
 
 
 def mod_source(name: str) -> str:
@@ -167,6 +224,16 @@ def test_the_text_lists_each_process_call_and_no_mod_uses_the_network():
         source = mod_source(name)
         assert len(re.findall(r'\$\.process\.run\(', source)) == count, name
         assert '$.http' not in source and not re.search(r'\bfetch\(', source), name
+
+
+def test_only_the_named_hosts_are_addressed_in_the_mods():
+    allowed = {'fonts.googleapis.com', 'fonts.gstatic.com', 'www.w3.org'}
+    for name in PLUGINS:
+        for path in (ROOT / 'mods' / name).rglob('*'):
+            if path.is_file() and not {'tests', 'test', 'node_modules'} & set(path.parts) and path.suffix in (
+                    '.ts', '.tsx', '.js', '.html', '.css', '.ps1', '.json'):
+                hosts = re.findall(r'https?://([\w.-]+)', path.read_text(encoding='utf-8', errors='replace'))
+                assert not set(hosts) - allowed, path
 
 
 def test_the_text_names_what_an_admin_must_weigh():

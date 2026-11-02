@@ -1,63 +1,60 @@
 # CIDE mods: request for approval
 
-Release {{release}}. Checked against Claude Code 2.1.314 and its documentation on 2026-11-02.
+Release {{release}}. Written against Claude Code 2.1.314 and its documentation on 2026-11-02. The steps follow that documentation; the requester has not yet run them under managed settings, so "Check it worked" below is the proof.
 
-A user in your organization runs CIDE, a set of skills and settings for Claude Code, and asks you to approve its three mods. A mod is a plugin whose code runs inside the Claude Code process, outside any sandbox. Your managed settings may already refuse mods the user installs. This kit lets you approve them as your organization's own, or decide against it. Nothing here bypasses a policy: it only takes effect if an administrator installs it.
+CIDE is a set of skills and settings for Claude Code, written and used by the requester. It adds three mods. A mod is a plugin whose code runs inside the Claude Code process, outside any sandbox. Your managed settings may refuse mods a user installs, so this kit asks you to approve them as your organization's own. It only takes effect if you add the settings below.
 
-## What you decide
+## What you are asked to set
+
+The requester or your IT places the mods in an admin-only folder on the machine. You set the policy, wherever you already manage it. Claude Code uses only the highest-ranked source that delivers a policy key (admin console, then MDM or registry, then files) and ignores the rest without a warning, so a settings file is ignored on a machine that gets console settings.
+
+| Setting | File in this kit | Why | If you refuse |
+|---|---|---|---|
+| `extraKnownMarketplaces`, `enabledPlugins` | `settings/<system>/10-cide-mods.json` | Makes the mods your organization's | Mods may be refused, see below |
+| An entry in `strictKnownMarketplaces`, only if you already set that key | `settings/<system>/allowlist-entry.json` | Your allowlist must admit the folder | Mods do not load |
+| Permission rules, only if you set `allowManagedPermissionRulesOnly` | `settings/<system>/permissions.json` | See [POLICY-EFFECTS.md](POLICY-EFFECTS.md) | More prompts; two login files lose a CIDE protection |
+
+Do not create `strictKnownMarketplaces` for this: a new allowlist blocks every other marketplace, including the official one. Leave `prependPlugins` unset. That key replaces the built-in guard `cc-plugin-sec-default`, which should stay on.
+
+CIDE asks for no sandbox exception: no excluded command, no domain, no write path. Please keep `~/.claude` out of `filesystem.allowWrite`.
+
+Console settings reach every member of the organization, and they hold one `path`, so they suit one system only. The documentation does not say what a member sees on a machine without the folder. To limit this to some machines, or to serve several systems, set `managedSourcesBehavior` to `merge` in the console and let each machine's managed settings file add the two keys. Merging lets lower sources add policy, so use it only where those files are admin-only.
+
+## What you are approving
 
 | Mod | What it does | If you refuse it |
 |---|---|---|
-| `guard` | Refuses a few dangerous shell commands; caps how much context a subagent uses | Those limits are no longer enforced |
-| `coordinator` | Keeps several Claude sessions in step; notifications; status page | Sessions are coordinated by hand; no notifications |
+| `guard` | Refuses a few dangerous shell commands; limits how much a helper agent (subagent) can read before it must report | CIDE's own limits stop; your controls are unaffected |
+| `coordinator` | Keeps several of the user's Claude sessions in step; desktop notifications; a local status page | The user coordinates sessions by hand; no notifications |
 | `screen-share` | Hides personal text on screen while the user shares it. Off until switched on | Nothing else changes |
 
-You can approve any of them on its own. Remove the others from `enabledPlugins` in the settings file. [MODS.md](MODS.md) lists what each one runs, reads and writes. [POLICY-EFFECTS.md](POLICY-EFFECTS.md) lists what each policy key does to CIDE.
+Each can be approved alone: leave the others out of `enabledPlugins`. [MODS.md](MODS.md) says what each one runs, reads and writes, and `CALLS.txt` lists every engine call in the source.
 
-Three points to weigh:
+Please weigh these:
 
-- `guard` and `coordinator` start `sessions.py` from `~/.claude/skills/sessions/`, which is not in this kit and which the user can edit. Approving these two means Python code the user controls runs when the mods call it. It runs as the user, with the user's rights, outside the sandbox.
-- `coordinator` can submit a prompt to the user's own coordinator session without the user typing it. It deletes that user's old subagent transcripts and can change their conversation retention setting.
+- `guard` and `coordinator` start `sessions.py` from `~/.claude/skills/sessions/`. It is not in this kit, and the user can edit it. Approving these two means Python code the user controls runs when they call it, as the user, outside the sandbox.
+- `coordinator` can submit a prompt to the user's own coordinator session without the user typing it, and sends messages between that user's sessions. It deletes that user's old subagent transcripts and can change their conversation retention setting.
 - Mods are not sandboxed, and on native Windows Claude Code has no sandbox at all.
 
-The mods' own code makes no network calls. Two things around it can. The coordinator's dashboard page loads fonts from Google when opened in a browser. And `sessions.py` reads CIDE's issue list with `gh` when `gh` is installed and signed in, and fetches Anthropic's changelog and model table when someone runs its `updates` command. In a sandbox or behind a proxy these fail without stopping anything else.
+The mods' own code makes no network calls. Two things around it can. The coordinator's status page loads fonts from Google when opened in a browser. And `sessions.py` reads CIDE's issue list with `gh` when `gh` is installed and signed in, and fetches Anthropic's changelog and model table when someone runs its `updates` command.
 
-## Install
-
-1. Check the files. In this folder, on Linux or macOS: `sha256sum -c SHA256SUMS` (macOS: `shasum -a 256 -c SHA256SUMS`). On Windows, compare `Get-FileHash <file>` with the line in `SHA256SUMS`. Ask the requester for the SHA-256 of the zip, which the build printed.
-2. Copy the contents of `marketplace/` to the folder for the system. Only an administrator should be able to write to it or to any folder above it, because anyone who can write there can rewrite the mods.
-
-   | System | Folder |
-   |---|---|
-   | Windows | `C:\Program Files\ClaudeCode\cide-mods` |
-   | macOS | `/Library/Application Support/ClaudeCode/cide-mods` |
-   | Linux, WSL | `/etc/claude-code/cide-mods` |
-
-   Another folder works if you change `path` in the settings to match. It must be a local absolute path.
-3. Add the settings from `settings/<system>/10-cide-mods.json` to the policy source you already use. Claude Code reads only the highest-ranked source that delivers a policy key (admin console, then MDM or registry, then files) and silently ignores the rest, so a file is ignored on a machine that receives console settings.
-   - Files: copy it to `managed-settings.d/` beside `managed-settings.json`.
-   - Admin console (Organization settings > Claude Code > Managed settings) or MDM: add the same keys. The console cannot place the folder, so step 2 still applies, and it holds one `path` for all machines.
-4. If your policy sets `strictKnownMarketplaces`, add the entry from `settings/<system>/allowlist-entry.json` to it. If it does not, skip this: creating an allowlist would block every other marketplace, including the official one.
-
-Do not set `prependPlugins` for this. The built-in guard `cc-plugin-sec-default` should stay on.
+The mods are the requester's own code, shipped as TypeScript source with no licence file. `claude plugin validate` may report `LICENSE_MISSING` or `ICON_MISSING`: those concern the public plugin directory and do not stop the mods loading.
 
 ## Check it worked
 
-Start a new session on the machine.
+The requester starts a new session on the machine, in a trusted folder (no mod loads before the trust prompt is answered).
 
 - `/status`: "Setting sources" names the source you used.
-- `/plugin`: the three mods are listed and enabled.
-- `claude --debug-file cide-debug.log`, then search the log for `refused by`. There should be no line about `guard`, `coordinator` or `screen-share`.
+- `/plugin`: the three mods are listed and enabled, and the `cide-mods` marketplace points at the admin-only folder.
+- `claude --debug-file cide-debug.log`, then search that log for `refused by`: no line names `guard`, `coordinator` or `screen-share`.
 
-A directory trust prompt comes first in a folder the user has not trusted yet, and no mod loads until it is answered.
-
-`VALIDATE.txt` holds the output of `claude plugin validate` on these files, including every hook and call it found. To repeat it: `claude plugin validate marketplace`. Its `LICENSE_MISSING` and `ICON_MISSING` lines concern submission to the public plugin directory and do not stop the mods loading. Those checks only apply to a public listing, and this kit is not one.
+`VALIDATE.txt` holds the output of `claude plugin validate` on these files. The validator cuts long lists short, which is why `CALLS.txt` exists. To repeat it: `claude plugin validate marketplace`.
 
 ## Update and remove
 
-To update, replace the folder's contents from a newer kit, after the same checks. Sessions pick it up when they restart. The mods and the user's CIDE should come from the same release, so install a new kit when the requester asks.
+To update, replace the folder from a newer kit; sessions pick it up when they restart. The mods and the user's CIDE should come from the same release, so a new kit follows when the requester updates.
 
-To remove, take the keys out of your policy and delete the folder. Users then fall back to whatever your policy allows.
+To remove, take the keys out of your policy and delete the folder. The mods then fall back to whatever your policy allows a user.
 
 ## Documentation
 

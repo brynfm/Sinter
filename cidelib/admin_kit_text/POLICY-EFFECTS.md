@@ -1,15 +1,15 @@
 # What each policy does to CIDE
 
-Release {{release}}. Keys are as Claude Code documents them. "This kit" means the mods installed as your organization's, as the README describes.
+Release {{release}}. Keys are as Claude Code documents them. "This kit" means the mods installed as your organization's.
 
 ## Mods
 
-| Policy | Effect on the mods without this kit | With this kit |
+| Policy | Without this kit | With this kit |
 |---|---|---|
 | Built-in guard only (machine has managed settings, or Team or Enterprise login) | They run. None of them hooks an event the guard passes over | Same |
 | `allowManagedModsOnly` (guard option under `pluginConfigs`) | Refused | Run |
 | `allowManagedHooksOnly` | Do not load | Run |
-| `strictKnownMarketplaces` | User-added marketplace refused unless listed | Run, once the kit's entry is in the list |
+| `strictKnownMarketplaces` | A marketplace the user adds is refused unless listed | Run, once the kit's entry is listed |
 | `disableSideloadFlags` | No effect: CIDE does not use `--plugin-dir` | Same |
 | `disableAllHooks` in managed settings | Stopped | Also stopped: it stops your organization's mods too |
 
@@ -21,24 +21,34 @@ These apply whether or not you install the kit.
 
 | Policy | What CIDE loses |
 |---|---|
-| `allowManagedHooksOnly` | The hooks in the user's own settings stop: the note restored after a compaction or clear, the update notice at session start, the prompt to record what was learned, session clean-up after a clear, and the hook that redirects a question dialog while the user is away. CIDE still runs; the user does these by hand. |
-| `strictPluginOnlyCustomization` | Set to `true`, or a list naming `skills`, CIDE's skills stop loading, because they are not from a plugin. That is most of CIDE. A list that leaves out `skills` avoids this. |
-| `allowManagedPermissionRulesOnly` | The user's allow rules stop, so more prompts. The deny rules CIDE adds to protect login files stop too, so your policy should hold its own. |
-| `allowManagedMcpServersOnly` | Not tested with CIDE. The coordinator registers a `sessions` tool; if it is refused, sessions use the same script through the shell. |
-| `strictKnownMarketplaces: []` | The user's other plugins are blocked. Add the kit's entry so that the mods can load. |
+| `allowManagedHooksOnly` | The hooks in the user's own settings stop: the note restored after a compaction or clear (compaction shortens a long conversation), the update notice at session start, the prompt to record what was learned, session clean-up after a clear, and the hook that redirects a question dialog while the user is away. The user does these by hand. |
+| `allowManagedPermissionRulesOnly` | CIDE ships no allow rules, so there is nothing to copy across. Prompts increase and CIDE's deny rules stop; the section below has the detail. |
+| `strictPluginOnlyCustomization` | Set to `true`, or a list naming `skills`, CIDE's skills stop loading, because they are not from a plugin. That is most of CIDE. Whether to narrow that list is your call. |
+| `allowManagedMcpServersOnly` | Not tested with CIDE. The coordinator registers a `sessions` tool; if it is refused, sessions call the same script through the shell. |
+| `strictKnownMarketplaces: []` | The user's other plugins are blocked, and the mods too until the kit's entry is listed. Skill copies shipped with CIDE stand in for most plugin skills. |
 
-If you refuse `coordinator`, the session board stops updating by itself. The user can run `sessions.py board --publish --loop` in a terminal instead. CIDE's VS Code extensions (`cide.claude-board`, `cide.cide-look`) are separate from these policies and follow your VS Code extension rules. Without them the board side bar and the CIDE themes are gone.
+If you refuse `coordinator`, the session board stops updating by itself, and the user can publish it from a background command. CIDE's VS Code extensions (`cide.claude-board`, `cide.cide-look`) are separate from these policies and follow your VS Code extension rules. Without them the board side bar and the CIDE themes are gone.
+
+## Permission rules under `allowManagedPermissionRulesOnly`
+
+`settings/<system>/permissions.json` holds the smallest list. Nothing in it has been tried under this policy yet.
+
+| Rule | Why | If refused |
+|---|---|---|
+| Allow `mcp__coordinator__sessions` | Sessions record their status and message each other through this tool many times a day. It runs only CIDE's sessions script | A prompt each time |
+| Allow `Bash(python3 ~/.claude/skills/testing/testing.py *)` (`python` on Windows) | CIDE's test runner, run after each change | A prompt each time |
+| Deny the two `Read(...)` rules | CIDE's machine list denies reading the login file and shell history; that rule is ignored under this policy | Claude can read those files unless your policy covers them |
+
+Both allow rules run code the user can edit, as the README says. If your managed rules do not cover `git add` and `git commit`, each commit prompts as well.
 
 ## Sandbox
 
 The sandbox runs on macOS, Linux and WSL2. It covers Bash, PowerShell and Monitor commands and the processes they start. On native Windows, commands run unsandboxed. Mods, hooks and MCP servers run outside it wherever it is on.
 
-CIDE asks for no sandbox exception, and needs no `excludedCommands`, `network.allowedDomains` or `filesystem.allowWrite` entry to run.
+CIDE asks for no exception: no `excludedCommands`, `network.allowedDomains` or `filesystem.allowWrite` entry. The user handles the three places it matters, and `REQUESTER.md` has the steps:
 
-Three things work differently inside the sandbox, and the user can handle each without a change from you:
-
-- `.claude` folders are read-only to shell commands. The user moves CIDE's session state with `sessions.py setup --state-dir .cide/session-roles`, once, from a normal terminal.
+- Where `.claude` folders are read-only to shell commands, the user moves CIDE's session state into the project, once. It holds the sessions database, board and page files, and nothing Claude Code loads as settings, hooks or code.
 - `cide.py install` writes under `~/.claude`, so the user runs it from a normal terminal.
-- `git pull` of the CIDE clone needs its host. The user runs it from a normal terminal as well.
+- `sessions.py updates` reads two public pages. The user runs it from a normal terminal too.
 
-Please leave `~/.claude` out of `filesystem.allowWrite`. A shell command that can write there could change the skills and settings that later sessions load.
+Please keep `~/.claude` out of `filesystem.allowWrite`. A shell command that can write there could change the skills and settings later sessions load.

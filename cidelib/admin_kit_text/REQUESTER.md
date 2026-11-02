@@ -1,0 +1,109 @@
+# For the requester
+
+Release {{release}}. Your part: find out what the policy sets, place the folder, then hand `README.md` to whoever manages Claude Code. They need nothing else from you except the `settings/` file for your system.
+
+## 1. What the policy sets
+
+`/status` does not show every key, so also start a session with a debug log:
+
+    claude --debug-file ~/cide-debug.log
+    /status
+    /plugin
+    /sandbox
+    /permissions
+
+Quit, then:
+
+    grep -iE "refused by|allowManaged" ~/cide-debug.log
+
+Then pick the route. Your admin can also simply tell you which keys are set.
+
+| What you find | What it takes |
+|---|---|
+| Only the built-in guard: mods load, no `refused by` | Nothing. None of CIDE's mods hooks an event that guard passes over |
+| `strictKnownMarketplaces`, nothing below | The folder route works. A single allowlist entry for a source you add yourself also works, and gives the mods no standing as the organization's |
+| `refused by ... allowManagedModsOnly`, or `allowManagedHooksOnly` | The folder route only. A mod from Git, GitHub, a URL or npm counts as yours and is refused, whatever the allowlist says |
+
+There is no way to approve by hash. The allowlist matches a source. The nearest thing is a GitHub or Git source pinned to a commit with `ref`, and that counts as yours too.
+
+## 2. The folder
+
+For the mods to count as the organization's, all three must hold:
+
+1. Managed `enabledPlugins` sets each mod to `true`.
+2. Managed settings name the marketplace as a directory on the machine, by absolute path. `path` is the folder that directly holds `.claude-plugin/`.
+3. The marketplace lists each mod by a relative path. This kit's does.
+
+The documentation also says to make the folder and every folder above it writable only by an administrator, because anyone who can write there can rewrite the mods. It does not say Claude Code checks this. Follow it anyway: under your home directory you could rewrite what the admin approved. The settings use these paths, and another path works if you change `path` to match:
+
+| System | Folder |
+|---|---|
+| Windows | `C:\Program Files\ClaudeCode\cide-mods` |
+| macOS | `/Library/Application Support/ClaudeCode/cide-mods` |
+| Linux, WSL | `/etc/claude-code/cide-mods` |
+
+From the unpacked kit, on Linux (a plain `cp marketplace/*` would miss the `.claude-plugin` folder):
+
+    sha256sum -c SHA256SUMS
+    sudo mkdir -p /etc/claude-code/cide-mods
+    sudo cp -R marketplace/. /etc/claude-code/cide-mods/
+    sudo chown -R root:root /etc/claude-code/cide-mods
+    sudo chmod -R go-w /etc/claude-code/cide-mods
+    ls -a /etc/claude-code/cide-mods
+
+The last line must show `.claude-plugin`. On macOS use `shasum -a 256 -c SHA256SUMS` and the macOS folder. On Windows, as administrator:
+
+    Get-Content SHA256SUMS | % { $h,$f = $_ -split '  ',2; if ((Get-FileHash $f).Hash -ne $h.ToUpper()) { "FAIL $f" } }
+    Copy-Item -Recurse marketplace\* 'C:\Program Files\ClaudeCode\cide-mods\'
+
+## 3. Your own copy of the marketplace
+
+CIDE's install registers `cide-mods` at your clone, the same name the kit uses. The documentation says a managed entry replaces a same-named one, but a marketplace you added by hand may differ. Once the managed settings are in place:
+
+    claude plugin marketplace remove cide-mods
+
+Start a new session. `/plugin` must show `cide-mods` at the admin-only folder, because a list of three enabled mods alone proves nothing. Option values you set before (`agentContextCap`, `heavyPrograms`) should keep working from your own settings; that is not yet tried either. If `/plugin` still shows your clone, tell whoever runs CIDE; that case is not yet tried.
+
+## 4. What runs in a plain terminal
+
+The sandbox makes `~/.claude` read-only to shell commands where it is on. Run these outside Claude:
+
+- `python3 cide.py install --machine <name> --apply`, after a plan without `--apply`
+- `python3 mods/vscode-board/install.py --part board`
+- `python3 ~/.claude/skills/sessions/sessions.py setup --state-dir .cide/session-roles`, once per project. It moves the sessions database, board and page files out of `.claude`; no settings, hooks or code that Claude Code loads move.
+- `python3 ~/.claude/skills/sessions/sessions.py updates`, since it needs hosts the sandbox may not allow
+- `git pull` of CIDE, if your policy does not exclude it from the sandbox
+
+Inside the sandbox, test runs need `CIDE_TESTS_DIR` set to a folder in the project such as `.cide/tests`, because their records otherwise go under `~/.claude`.
+
+If `coordinator` is refused, run `sessions.py board --publish --loop` as a background command in the coordinator's session.
+
+## 5. Clearing old allow rules
+
+If your policy uses managed permission rules only, your own allow rules do nothing today, but they take effect if the admin ever lifts that. To clear the ones left from accepting prompts, in a plain terminal:
+
+    python3 cide.py clear-allow
+    python3 cide.py clear-allow --apply
+
+The first shows what would go and writes nothing. The second saves `settings.json` beside itself as `settings.json.allow-backup-<time>`, then removes every `permissions.allow` entry your machine list does not name. Nothing else in the file changes. To undo it, copy the backup back.
+
+## 6. Hosting CIDE on your own Git server
+
+A Git source helps only on the `strictKnownMarketplaces` row above, through a `hostPattern` or `git` allowlist entry. Under the keys in the last row it still counts as yours, so the folder stays. There it can only be where you fetch the folder from.
+
+If you host a copy, never push your clone: that sends its whole history. Publish a snapshot instead:
+
+    python3 cide.py pack --out <folder>
+
+Unpack the zip into a separate folder with its own `git init` and a neutral `user.name`, commit, and push. For each update, replace the contents with a newer zip and commit again. `pack` leaves out the owner's docs and the tests and refuses a tracked file holding a private name, so that repository's history holds only releases.
+
+## 7. Working without plugins
+
+A machine that cannot use other marketplaces takes skill copies from `third-party/` through `third_party` in its machine list. You keep the skills of `superpowers`, `frontend-design`, `claude-code-setup` and the others copied there. You lose what a plugin brings beyond skills:
+
+- `claude-security`: no copy. The `security-audit` skill remains, with less reach.
+- `code-simplifier`: no copy of its agent. The built-in `/simplify` remains.
+- `superpowers`: its start-of-session hook, so its skills are no longer announced to each session.
+- `playwright`: off by default anyway; the `toolbox` skill sets it up per project, and that needs the plugin.
+
+The admin's ask then shrinks to the mods' settings.
