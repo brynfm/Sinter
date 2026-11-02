@@ -16,7 +16,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 ## What the policy sets
 
 - Every Bash command runs in bubblewrap; `dangerouslyDisableSandbox` is turned off, so no command can opt out.
-- `strictKnownMarketplaces: []`: no plugin marketplace can be added, CIDE's own or the official one. So neither mod
+- `strictKnownMarketplaces: []` (an admin can still approve the mods: `cide.py admin-kit`, INSTALL.md): no plugin marketplace can be added, CIDE's own or the official one. So neither mod
   runs: no guard (no subagent context cap) and no coordinator mod (no board writer, wakes or notices).
 - `blockReadsOutsideWorkingDirectories`, and the managed env `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`.
 - Network goes through a filtering proxy. `allowed_domains` is refused, and so is a GitHub API POST: issues are

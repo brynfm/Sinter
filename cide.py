@@ -36,6 +36,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from cidelib import admin_kit  # noqa: E402
 from cidelib import apply as applying  # noqa: E402
 from cidelib import config  # noqa: E402
 from cidelib import doctor  # noqa: E402
@@ -117,6 +118,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     sub.add_parser('keep-local', help="this machine's own").add_argument('path')
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
+    sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve CIDE's mods").add_argument(
+        '--out', help='the folder for the zip; default: the folder holding this clone')
     sub.add_parser('pack', help='a zip of CIDE for a colleague').add_argument(
         '--out', help="the zip's folder (default: the CIDE folder's parent)")
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
@@ -195,6 +198,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())
         elif args.command == 'pack':
             lines = packing.pack(cide_dir, Path(args.out) if args.out else cide_dir.parent, now)
+        elif args.command == 'admin-kit':
+            lines = admin_kit.build(cide_dir, Path(args.out) if args.out else cide_dir.parent, now,
+                                    admin_kit.find_claude())
         elif args.command == 'packs':
             lines, current = packs.check_all(config.config_dir(env), cide_dir / 'third-party', now)
             print('\n'.join(lines))

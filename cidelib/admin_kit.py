@@ -1,0 +1,151 @@
+"""cide.py admin-kit (j38): a zip an organization's admin reads to approve CIDE's mods. Design:
+docs/2026-11-02-admin-kit-design.md. Never works around policy: the mods count as the organization's only through
+the admin's own managed settings and an admin-only folder.
+
+Same guards as pack: the zip is HEAD. Text lives in admin_kit_text/."""
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from cidelib import doctor, pack, process
+from cidelib.config import Refusal, home_dir, posix
+
+TEXT = Path(__file__).parent / 'admin_kit_text'
+TEXT_FILES = ('README.md', 'MODS.md', 'POLICY-EFFECTS.md')
+MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
+VALIDATE_TIMEOUT_S = 120
+# Beside each system's managed settings file, whose folder is already writable only by an administrator.
+FOLDERS = {
+    'windows': 'C:\\Program Files\\ClaudeCode\\cide-mods',
+    'macos': '/Library/Application Support/ClaudeCode/cide-mods',
+    'linux': '/etc/claude-code/cide-mods',
+}
+
+
+def _marketplace(cide: Path) -> dict:
+    done = pack._git(cide, 'show', f'HEAD:{MARKETPLACE_FILE}')
+    if done.returncode != 0:
+        raise Refusal(f'HEAD holds no {MARKETPLACE_FILE}: {done.stderr.strip()}')
+    market = json.loads(done.stdout)
+    for plugin in market['plugins']:  # a copied-to-cache source would count as the user's, whatever policy says
+        if not (isinstance(plugin['source'], str) and plugin['source'].startswith('./')):
+            raise Refusal(f"Plugin {plugin['name']} is not listed by a relative path, so it could not count as the "
+                          "organization's.")
+    return market
+
+
+def _settings(market: dict, folder: str) -> tuple[dict, dict]:
+    """The managed keys, and apart from them the allowlist entry: an allowlist where none exists locks out every
+    other marketplace, so it is never in the main file."""
+    source = {'source': 'directory', 'path': folder}
+    return ({'extraKnownMarketplaces': {market['name']: {'source': source}},
+             'enabledPlugins': {f"{plugin['name']}@{market['name']}": True for plugin in market['plugins']}},
+            {'strictKnownMarketplaces': [source]})
+
+
+def _archive(cide: Path, market: dict) -> dict[str, bytes]:
+    """HEAD's marketplace as {path inside marketplace/: bytes}; export-ignore leaves the tests out."""
+    with tempfile.TemporaryDirectory() as folder:
+        part = Path(folder) / 'mods.zip'
+        sources = [f"mods/{plugin['source'][2:]}" for plugin in market['plugins']]
+        done = pack._git(cide, 'archive', '--format=zip', '-o', str(part), 'HEAD', 'mods/.claude-plugin', *sources)
+        if done.returncode != 0:
+            raise Refusal(f'git archive failed: {done.stderr.strip()}')
+        with zipfile.ZipFile(part) as archive:
+            return {name.removeprefix('mods/'): archive.read(name) for name in archive.namelist()
+                    if not name.endswith('/')}
+
+
+def find_claude() -> str | None:
+    found = doctor._claude(doctor.Probes(env=os.environ, home=home_dir(os.environ)))
+    return found['path'] if found.get('present') else None
+
+
+def _run_validate(claude: str, target: Path, cwd: str) -> process.Ran | None:
+    return process.run_bounded([claude, 'plugin', 'validate', str(target)], timeout=VALIDATE_TIMEOUT_S, cwd=Path(cwd))
+
+
+def _validate(claude: str | None, files: dict[str, bytes], market: dict) -> str:
+    """Claude Code's own reader over what the zip holds, from a temporary folder; its path is scrubbed. A failure
+    refuses the kit: an admin must never receive one that does not load."""
+    if claude is None:
+        return ('Not run: no claude on the machine that built this kit. To run it, from this folder:\n\n'
+                '    claude plugin validate marketplace\n')
+    report = []
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder) / 'marketplace'
+        for name, data in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        for target in [root, *(root / plugin['source'][2:] for plugin in market['plugins'])]:
+            ran = _run_validate(claude, target, folder)
+            if ran is None or ran.code != 0:
+                said = 'did not finish' if ran is None else (ran.out + ran.err).strip()
+                raise Refusal(f'claude plugin validate failed on {target.name}: {said}')
+            text = ran.out.strip()
+            for spelling in {str(root), root.as_posix(), str(root.resolve()), root.resolve().as_posix()}:
+                text = text.replace(spelling, 'marketplace')
+            report.append(f'$ claude plugin validate {posix(target.relative_to(folder))}\n\n{text}\n')
+    return '\n'.join(report)
+
+
+def _sums(files: dict[str, bytes]) -> str:
+    return ''.join(f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in sorted(files))
+
+
+def _contents(cide: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
+    market = _marketplace(cide)
+    mods = _archive(cide, market)
+    files = {f'marketplace/{name}': data for name, data in mods.items()}
+    for name in TEXT_FILES:
+        files[name] = (TEXT / name).read_text(encoding='utf-8').replace('{{release}}', stamp).encode('utf-8')
+    for system, folder in FOLDERS.items():
+        main, allowlist = _settings(market, folder)
+        files[f'settings/{system}/10-cide-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')
+        files[f'settings/{system}/allowlist-entry.json'] = (json.dumps(allowlist, indent=2) + '\n').encode('utf-8')
+    files['VALIDATE.txt'] = _validate(claude, mods, market).encode('utf-8')
+    files['VERSION'] = f'{stamp}\n'.encode('utf-8')
+    files['SHA256SUMS'] = _sums(files).encode('utf-8')
+    return files
+
+
+def build(cide: Path, out_dir: Path, now: datetime, claude: str | None) -> list[str]:
+    out_dir = Path(os.path.abspath(out_dir))
+    head = pack._git(cide, 'rev-parse', '--verify', 'HEAD')
+    if head.returncode != 0 or not (cide / '.git').exists():
+        raise Refusal(f'admin-kit runs on a clone of CIDE with a commit; {posix(cide)} is none.')
+    dirty = pack._dirty(cide)
+    if dirty:
+        raise Refusal(f'Shipped paths have uncommitted changes, and the kit is HEAD: commit them first '
+                      f'({pack.shown_paths(dirty)}).')
+    private = pack.private_hits(cide)
+    if private:
+        raise Refusal(f'Tracked files hold a private name ({pack.PRIVATE_NAMES}): reword them first '
+                      f'({pack.shown_paths(private)}).')
+    if pack._inside(out_dir, cide):
+        raise Refusal(f'The kit cannot go inside the CIDE folder ({posix(out_dir)}): pass --out a folder outside it.')
+    stamp = f'{now.date().isoformat()}-{head.stdout.strip()[:7]}'
+    files = _contents(cide, stamp, claude)
+    buffer = io.BytesIO()
+    prefix = f'cide-admin-kit-{stamp}'
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(files):
+            archive.writestr(f'{prefix}/{name}', files[name])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f'{prefix}.zip'
+    part = out_dir / f'{path.name}.part'
+    try:
+        part.write_bytes(buffer.getvalue())
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+    digest = hashlib.sha256(buffer.getvalue()).hexdigest()
+    checked = 'validated by Claude Code' if claude else 'NOT validated: no claude here, the kit says how'
+    return [f'Admin kit {posix(path)}: {len(files)} files, {checked}.', f'SHA-256 {digest}']
