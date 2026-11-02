@@ -56,7 +56,7 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    Where an organization's policy refuses mods a user installs, an administrator can approve them instead:
    `python cide.py admin-kit [--out <folder>]` builds a zip to hand over. It holds the mods, the managed settings, and
    what each mod does and what each policy changes. Check first what the policy sets: `/status`, `/plugin`, and
-   `claude --debug-file <file>` then `refused by` in that file. With only the built-in guard the mods run as they are.
+   `refused by` lines in a debug log. With only the built-in guard the mods run as they are.
    Mods already registered from another folder: install does not move them (the settings path alone changes
    nothing). Note `pluginConfigs` in settings.json first: `claude plugin marketplace remove cide-mods` deletes the
    mods' options. Then add and install as above, put `pluginConfigs` back, and `/reload-plugins` in open sessions.
