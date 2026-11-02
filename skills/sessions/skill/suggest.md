@@ -40,8 +40,9 @@ the script in this folder, as in SKILL.md.
 4. **Name what no one covers:** the survey's uncovered folders, with their commit counts.
 5. **One space at a time.** For each session: a name, short (Claude's tabs are narrow: one or two words, an area
    prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`, as
-   `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; and a starter
-   prompt:
+   `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; its model (Opus: shared code, security,
+   data, deployments, network, anything hard to check; Sonnet: steady, low-stakes work; the user sets it once with the panel's
+   Switch model, then it stays; effort follows the model, not the session); and a starter prompt:
 
        You are the <part> session for <project>, in the <space> space. You own <...>. Not: <...> (<session> owns that).
        Read first: <two to four files or folders>.

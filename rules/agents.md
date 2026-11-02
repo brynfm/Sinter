@@ -1,6 +1,6 @@
 # Agents: the model and effort for each one
 
-Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort. An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost.
+Sessions default to the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort; steady, low-stakes persistent session -> Sonnet (`/sessions suggest` proposes; panel's Switch model). Model = per session, kept across reloads by its transcript (its last reply's model); hook `keep-default-model.py` removes what the switch saves as default. Effort = per model, shared by that model's sessions. An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost.
 
 | Agent | Model | Effort to pass |
 |---|---|---|
@@ -55,5 +55,5 @@ Watch a long-running agent's usage and stop it early. On a usage-limit stop, res
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
-Exception: session effort = `modelSettings.opus.effortLevel`, alias key; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
+Exception: session effort = `modelSettings.<alias>.effortLevel`, per machine, never in shared settings; panel's choice saves a dated key: a new version drops to medium; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
 
