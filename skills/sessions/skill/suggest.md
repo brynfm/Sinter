@@ -42,7 +42,7 @@ the script in this folder, as in SKILL.md.
    prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`, as
    `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; its model (Opus: shared code, security,
    data, deployments, network, anything hard to check; Sonnet: steady, low-stakes work; the user sets it once with the panel's
-   Switch model, then it stays; effort follows the model, not the session); and a starter prompt:
+   Switch model, then it stays, and that also becomes the default: finish by switching an Opus session to Opus; effort follows the model, not the session); and a starter prompt:
 
        You are the <part> session for <project>, in the <space> space. You own <...>. Not: <...> (<session> owns that).
        Read first: <two to four files or folders>.

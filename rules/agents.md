@@ -1,6 +1,6 @@
 # Agents: the model and effort for each one
 
-Sessions default to the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort; steady, low-stakes persistent session -> Sonnet (`/sessions suggest` proposes; panel's Switch model). Model = per session, kept across reloads by its transcript (its last reply's model); hook `keep-default-model.py` removes what the switch saves as default. Effort = per model, shared by that model's sessions. An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost.
+Sessions default to the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort; steady, low-stakes persistent session -> Sonnet (`/sessions suggest` proposes; panel's Switch model). Model = per session, kept across reloads by its transcript (its last reply's model); the switch also saves it as default for new sessions: finish by switching an Opus session to Opus. Effort = per model, shared by that model's sessions. An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost.
 
 | Agent | Model | Effort to pass |
 |---|---|---|
