@@ -1,15 +1,10 @@
 # Python from a tool call
 
-Never start Python without a script file, `-c` or `-m`. That covers a bare `python`, and
-`python -` followed by a PowerShell here-string (`python - @"..."@`): PowerShell passes the text as
-an argument, not on stdin, so Python has no program and opens its interactive prompt. A tool call
-has no console, and Python 3.13's prompt then prints the same error without end, about 5 MB a
-second, for as long as the process lives. On 2026-09-30 one such call, moved to the background
-after its timeout, wrote a 266 GB output file in 16 hours and filled the disk.
+Never start Python without a script file, `-c` or `-m`: not a bare `python`, not `python -` + a PowerShell here-string
+(`python - @"..."@`: the text goes as an argument, not stdin). With no console, Python 3.13's prompt prints an error
+without end, about 5 MB a second (2026-09-30: 266 GB, disk full).
 
-For a line or two use `python -c "..."`; for anything longer, write a script file and run it. In
-the Bash tool a heredoc (`python - <<'EOF'`) does reach stdin and is safe.
+A line or two: `python -c "..."`; longer: a script file. A Bash heredoc (`python - <<'EOF'`) reaches stdin: safe.
 
-`"PYTHON_BASIC_REPL": "1"` in the `env` block of `~/.claude/settings.json` makes that prompt exit
-at once instead of looping. Keep it.
+Keep `"PYTHON_BASIC_REPL": "1"` in the `env` of `~/.claude/settings.json`: the prompt then exits at once.
 

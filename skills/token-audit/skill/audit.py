@@ -30,6 +30,8 @@ FRONT_MODEL = re.compile(r'^model:\s*(\S+)', re.MULTILINE)
 EVERY_MINUTES = re.compile(r'^\*/(\d+)\s')
 SCHEDULED_WORDS = re.compile(r'claude|cide', re.IGNORECASE)
 TIMEOUT_S = 30
+# Cache read against the model's own input price: pricing page, 2026-11-02. Others 0.1.
+READ_WEIGHTS = (('opus-5-5', .05), ('sonnet-5-5', .05), ('fable-5-1', .025))
 
 
 def config_dir(env) -> Path:
@@ -168,8 +170,12 @@ class Spend:
         return self.read + self.write + self.uncached + self.output
 
 
+def read_weight(model: object) -> float:
+    return next((weight for name, weight in READ_WEIGHTS if name in str(model)), .1)
+
+
 def _rows(path: Path, spend: Spend | None = None, since: datetime | None = None) -> list[tuple]:
-    """One row per request, oldest first: (time, read, write, write cost, uncached, output). A request's lines repeat
+    """One row per request, oldest first: (time, read, write, write cost, uncached, output, read weight). A request's lines repeat
     with one id: the last wins. With `spend`, also tallies shell result sizes from `since` on (a length, never the text)."""
     seen: dict = {}
     names: dict = {}
@@ -199,7 +205,7 @@ def _rows(path: Path, spend: Spend | None = None, since: datetime | None = None)
                 continue
             seen[message.get('id') or entry.get('uuid')] = (
                 when, usage.get('cache_read_input_tokens') or 0, write, short * 1.25 + (write - short) * 2,
-                usage.get('input_tokens') or 0, usage.get('output_tokens') or 0)
+                usage.get('input_tokens') or 0, usage.get('output_tokens') or 0, read_weight(message.get('model')))
     return sorted(seen.values(), key=lambda row: row[0])
 
 
@@ -242,11 +248,11 @@ def cache_section(claude: Path, now: datetime, days: int) -> dict:
         for before, row in zip([None, *rows], rows):
             if row[0] < since:
                 continue
-            spend.read += row[1] * .1
+            spend.read += row[1] * row[6]
             spend.write += row[3]
             spend.uncached += row[4]
             spend.output += row[5] * 5
-            worth = row[1] * .1 + row[3] + row[4] + row[5] * 5
+            worth = row[1] * row[6] + row[3] + row[4] + row[5] * 5
             if is_agent:
                 spend.agents += worth
                 continue

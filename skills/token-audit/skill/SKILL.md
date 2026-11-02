@@ -25,5 +25,5 @@ Script: `python "${CLAUDE_SKILL_DIR}/audit.py"` (`python3` where `python` is abs
 
 Findings needing work go to the session that owns them, as a job (`/sessions`), never fixed here.
 
-Weights: input-equivalent at API price ratios: uncached 1, cache write 5 min 1.25, 1 h 2, cache read 0.1, output 5. A plan's limit may weigh differently: shares, not money.
+Weights: input-equivalent at API price ratios: uncached 1, cache write 5 min 1.25, 1 h 2, cache read by model (`READ_WEIGHTS`: pricing page), output 5; each model in its own input price, so a Sonnet token counts like an Opus one. A plan's limit may weigh differently: shares, not money.
 Thresholds (memory 5k one file, 10k total; shell 8k chars): `audit.py` constants, one video's rules of thumb, kept as flags.
