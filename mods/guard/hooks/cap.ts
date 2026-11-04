@@ -2,14 +2,20 @@
 // 250k cap written in their briefs. Each model step reports usage; context = input + cache read + cache write +
 // output, what the next request carries. Past WARN_FRACTION of the cap the agent's next tool result tells it its
 // context, once per climb; at the cap every tool call is refused with what to do instead. The main loop is never
-// capped (autoCompactWindow governs it), nor any loop whose spawn the guard did not see: the engine's own forks
-// (memory, compaction) and a fork start at the session's whole context; agents running across a reload of this mod
-// go uncapped. Default cap = the `agentContextCap` option (thousand tokens, 0 = off); a brief or a resume prompt
+// capped or refused (autoCompactWindow governs it), but at MAIN_WARN_FRACTION of that window its next tool result
+// says compaction is near (rewrite handoff.md), once per climb; the window = `autoCompactWindow` from
+// `$.settings.read` (tokens), the one source; unset -> off. Nor is any loop capped whose spawn the guard did not see:
+// the engine's own forks (memory, compaction) and a fork start at the session's whole context; agents running across
+// a reload of this mod go uncapped. Default cap = the `agentContextCap` option (thousand tokens, 0 = off); a brief or a resume prompt
 // overrides it with a `Context cap: Nk` line. Fails open: an error lets the call through.
 
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 
 const WARN_FRACTION = 0.8
+const MAIN_WARN_FRACTION = 0.9
+// Smallest autoCompactWindow the engine accepts (plugin API: 100000 to 1000000): below this share of it the main loop
+// cannot be near compaction, so the settings are not read.
+const MIN_COMPACT_WINDOW = 100_000
 const KEPT_AGENTS = 200
 const CAP_LINE = /context cap:?\s*(\d+)\s*k\b/i
 // How an agent delivers its report: never refused, or the report the refusal asks for is lost (live check
@@ -25,6 +31,17 @@ export const briefCap = (prompt: string): number | undefined => {
 
 const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`
 
+// The main loop's compact window in tokens; undefined when unset or unreadable (feature off). The whole object is
+// read and the key taken: the same answer whether or not the engine projects a one-key read.
+const compactWindow = async ($: EngineInterface): Promise<number | undefined> => {
+  try {
+    const value = (await $.settings.read())['autoCompactWindow']
+    return typeof value === 'number' && value >= MIN_COMPACT_WINDOW ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export const registerCap = (on: On, defaultCapThousands: number) => {
   const agents = new Map<string, Agent>()
   const agentOf = (id: string) => {
@@ -36,6 +53,8 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
     }
     return agent
   }
+  const main: { context?: number; warned: boolean; warnLine: number } = { warned: false, warnLine: Infinity }
+  // warnLine = MAIN_WARN_FRACTION of the window read at the warning: while context stays at or above it, no re-read
   const capOf = (agent: Agent) => agent.capTokens ?? defaultCapThousands * 1000
 
   on('agent.spawn', async ($, e, next) => {
@@ -51,15 +70,37 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
     const response = yield* next(e)
     const usage = response.usage
     const agent = e.agentId === undefined ? undefined : agents.get(e.agentId)
-    if (agent && usage) {
-      agent.context = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens
+    const context = usage ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens : undefined
+    if (e.agentId === undefined && context !== undefined) main.context = context
+    if (agent && context !== undefined) {
+      agent.context = context
       if (agent.context < capOf(agent) * WARN_FRACTION) agent.warned = false // compacted: warn again on the climb
     }
     return response
   })
 
   on('tool.call', async ($, e, next) => {
-    const agent = e.agentId === undefined ? undefined : agents.get(e.agentId)
+    if (e.agentId === undefined) {
+      const context = main.context
+      if (context === undefined || NEVER_REFUSED.has(e.tool)) return next(e)
+      if (main.warned && context >= main.warnLine) return next(e) // told, still climbing: no settings read
+      // Not near any window the engine allows: re-arm without reading the settings.
+      const window = context < MIN_COMPACT_WINDOW * MAIN_WARN_FRACTION ? undefined : await compactWindow($)
+      if (window === undefined || context < window * MAIN_WARN_FRACTION) {
+        main.warned = false // compacted: warn again on the climb
+        return next(e)
+      }
+      if (main.warned) return next(e)
+      const ran = await next(e)
+      if (ran.deny !== undefined) return ran
+      main.warned = true
+      main.warnLine = window * MAIN_WARN_FRACTION
+      const note =
+        `Context ${thousands(context)} of the ${thousands(window)} compact window: auto compaction is near. ` +
+        'Rewrite handoff.md now (Compacting rule), so the post-compact note is current.'
+      return { ...ran, context: [...(ran.context ?? []), note] }
+    }
+    const agent = agents.get(e.agentId)
     if (!agent || agent.context === undefined || capOf(agent) <= 0 || NEVER_REFUSED.has(e.tool)) return next(e)
     const cap = capOf(agent)
     const where = `${thousands(agent.context)} of your ${thousands(cap)} context cap`

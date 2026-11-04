@@ -190,3 +190,62 @@ test('an agent that compacted below its warn line is warned again on the way bac
   const again = await grep($, 'z', 'a1')
   expect(again.context?.join('\n')).toContain('220k of your 250k context cap')
 })
+
+// The main loop's compaction warning: autoCompactWindow (tokens) is read from the settings, the one source.
+const withWindow = (on: On, window: number | undefined) => on('settings.read', () => ({ value: (window === undefined ? {} : { autoCompactWindow: window }) as never }))
+
+test('the main loop is told once, at 90% of the compact window, to rewrite handoff.md', async ($, on) => {
+  const { reached, setContext } = world(on)
+  withWindow(on, 400_000)
+  await step($, undefined, 359_000, setContext)
+  const quiet = await grep($, 'x')
+  await step($, undefined, 361_000, setContext)
+  const warned = await grep($, 'y')
+  const again = await grep($, 'z')
+  expect(reached).toEqual(['x', 'y', 'z'])
+  expect(quiet.context ?? []).toEqual([])
+  expect(warned.context?.join('\n')).toBe(
+    'Context 361k of the 400k compact window: auto compaction is near. Rewrite handoff.md now (Compacting rule), so the post-compact note is current.',
+  )
+  expect(again.context ?? []).toEqual([])
+})
+
+test('the main loop is told again on the climb after a compaction', async ($, on) => {
+  const { setContext } = world(on)
+  withWindow(on, 400_000)
+  await step($, undefined, 370_000, setContext)
+  await grep($, 'x')
+  await step($, undefined, 40_000, setContext)
+  const low = await grep($, 'y')
+  await step($, undefined, 365_000, setContext)
+  const again = await grep($, 'z')
+  expect(low.context ?? []).toEqual([])
+  expect(again.context?.join('\n')).toContain('Context 365k of the 400k compact window')
+})
+
+test('the main loop is never refused, whatever its context', async ($, on) => {
+  const { reached, setContext } = world(on)
+  withWindow(on, 400_000)
+  await step($, undefined, 900_000, setContext)
+  const result = await grep($, 'x')
+  expect(reached).toEqual(['x'])
+  expect(result.deny).toBeUndefined()
+})
+
+test('with no autoCompactWindow set the main loop is not warned', async ($, on) => {
+  const { reached, setContext } = world(on)
+  withWindow(on, undefined)
+  await step($, undefined, 900_000, setContext)
+  const result = await grep($, 'x')
+  expect(reached).toEqual(['x'])
+  expect(result.context ?? []).toEqual([])
+})
+
+test('a subagent is not warned by the main loop rule', async ($, on) => {
+  const { setContext } = world(on)
+  withWindow(on, 400_000)
+  await $.agent.spawn({ ...SPAWN, prompt: 'Context cap: 900k' })
+  await step($, 'a1', 380_000, setContext)
+  const result = await grep($, 'x', 'a1')
+  expect(result.context ?? []).toEqual([])
+})
