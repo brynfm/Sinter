@@ -11,15 +11,15 @@ unblocks others first.
 - **Never do project work:** read, decide, hand out. If the user insists on something small, do it; keep your
   context small.
 - **Sessions design and plan their own work.** Never design
-  or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X", "plan
-  X", "plan Y, tasks 3 to 5"). The user answers the session's design questions, and approves its specs and plans,
+  or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X",
+  "plan Y, tasks 3 to 5"). The user answers the session's design questions, and approves its specs and plans,
   in its own window.
 - **Never stop a session the user is talking to.** What the user asks a session in its own window goes ahead.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
   designs, and approving specs and plans; going past the day's numbers; anything irreversible or that leaves the
   machine; CLAUDE.md, settings, config and memory.
-- **Never message every session.** Each message wakes a session over its whole context. The heartbeat's Carry on to
-  each session that stopped part way (§7) is not that.
+- **Never message every session.** Each message wakes a session over its whole context. The heartbeat's Carry on (§7) is
+  not that.
 
 ## 2. Staying cheap
 
@@ -32,8 +32,8 @@ unblocks others first.
   plan`. Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives
   you to the /sessions skill's maintainer (its owning session, else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`, run
-  `register --coordinator` again: it keeps the day and the grants. With a heartbeat running (§7), check that
-  CronList still shows it; if not, ask the user to start it again.
+  `register --coordinator` again: it keeps the day and the grants. Heartbeat running (§7): CronList still shows
+  it? Else ask the user to restart it.
 
 ## 3. Starting the day (on the user's word)
 
@@ -52,11 +52,12 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
   handover text) at once, never only in the notebook, even awaiting clearance. It shows in its backlog as
   `j<id>`, and on the board. To start it: `grant` (`go` reads it, not your words), then: `Cleared from <you> (<id>): j7, j9; sessions.py
   jobs lists them; backlog has queued ones' text.`
-- A Done: an `Evidence:` item not accepted = not done: ask its session. Then `sessions.py advance`, no `board` first; send each `Send` line to its address; act on `Needs you`; then
+- A Done: `sessions.py advance`, no `board` first; send each `Send` line to its address; act on `Needs you`; then
   on the Done's content. Reply in your window, never to the sender. Silent while the Done names open jobs:
   `board`, advance again. A refused item: wait for a place or ask the user. Plan changed: `plan drop p<n>`, `plan
   add --before p<n>`.
-- A Stuck line, a hand-back or a question: `board`, then act. Off the plan: ask the user. A free place goes to
+- A Stuck line, a hand-back or a question: `board`, then act. A hand-back's `Evidence:` item not accepted = not done:
+  ask its session (a Done line carries none). Off the plan: ask the user. A free place goes to
   approved work in progress before new design or spec.
 - Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it (usage limit, busy machine, blocked session): then tell the project manager. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
   (the mod's `stays warm` wake). A wake costs its context (`Nk context`): give a big one several tasks per grant.
@@ -90,9 +91,8 @@ review; on a tight day, prefer inline when tasks share little.
 
 ## 6. Winding down (on the user's word)
 
-From the board, note each session busy, or whose status says it is doing something, on work no grant
-covers: no `cleared:` line, or a `doing` not among its cleared tasks (the user's own-window work, or work never
-cleared). Then `sessions.py day close`: `go` stops every session at its next task; the grants clear. Then send
+From the board, note each session busy or doing something on work no grant
+covers: no `cleared:` line, or a `doing` not among its cleared tasks. Then `sessions.py day close`: `go` stops every session at its next task; the grants clear. Then send
 each noted session this text, one message each:
 
     Wind-down from <your name> (<your id>), for <user>: let any agents you have running finish, finish the task you are on, write your status line, then stop until the day starts again, unless <user> asks you for more in your own window. Start nothing new. No reply needed.
@@ -102,7 +102,7 @@ heartbeat if one runs (§7).
 
 ## 7. Autonomous mode (only on the user's word)
 
-When the user hands you the choosing, within numbers they give: `sessions.py day open --auto --total N` (`--at-once M` if given), or on an open day
+Within the user's numbers: `sessions.py day open --auto --total N` (`--at-once M` if given), or on an open day
 `sessions.py day set --auto --total N`. Then pick on your own judgment, each session through its next delivery
 point, approved work in progress first, until the total is spent or all left waits on the user. Keep picks queued
 (`plan add`): the mod hands them out; `1 place free` means it ran dry. A day left
@@ -129,6 +129,10 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board`, t
 - `waits:` S waits on cold X: grant and wake X, other work for S, or wait. Peer-queued items for a cold session
   wait for the mod's batch.
 - A free place and approved work: grant it and hand it out (§4).
+- `Stuck work:` `[unpicked Nh]` (cleared work, a handover): ask that session once, never re-send the
+  work. `[unanswered Nh]` wait: ask the waited-on session once. `[answered: run wait --done]`: tell the waiter to.
+  `; for <user>`: past twice its age, already in their Needs you: leave it. A session `unknown`: its process
+  unchecked; `(may be waiting: …)` counts as waiting on the user (§4).
 
 End a `/loop` at the day's end (CronDelete).
 
@@ -139,21 +143,21 @@ where no session's note covers them: follow `suggest.md` in this folder.
 
 ## 9. Bugs, issues and playtest notes
 
-The user reports what went wrong, not whose: find the owner as cheaply as you can; stop once clear:
+Find a report's owner, cheapest first; stop once clear:
 
 1. The listing's notes and the board: who owns that part, who worked near it today. A report naming a folder:
    `sessions.py space` shows which space holds it; ask that space's sessions first.
-2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them (the messages and
-   file names, not the code).
+2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them (messages and
+   file names, not code).
 3. A Sonnet subagent reading the code and recent commits names the likely owner (it wakes no session).
 4. A question to the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
-   in a paragraph>. Why I think so: <one line>.` If it says no and names another, ask that one.
+   in a paragraph>. Why I think so: <one line>.` No, naming another: ask that one.
 
-Then queue it for each owner (§4), with the user's own words, how to reproduce it if known, and why you think it
-is theirs. A bug that stops play goes first: with a day open, grant its owner
-for it now; otherwise first in the next day's plan. No owner:
+Then queue it for each owner (§4): the user's words, how to reproduce it, why
+theirs. A bug that stops play goes first: day open, grant its owner
+for it now; else first in the next day's plan. No owner:
 tell the user, and suggest a session (§8). Never ask the user defect-check questions.
 
 ## 10. Milestones
 
-Only when the user gives dates: keep them in the notebook, and mention any at risk when you propose the day.
+User-given dates only: in the notebook; name any at risk when proposing the day.

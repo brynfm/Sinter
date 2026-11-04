@@ -2,6 +2,7 @@
 import pytest
 
 import sessions
+import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
 from sessions import Space, State
@@ -95,6 +96,15 @@ def test_a_session_whose_process_could_not_be_checked_shows_unknown_never_a_gues
     text = board(tmp_path, sid=SID_C, pid=102, states={100: State.UNVERIFIED, 101: State.UNVERIFIED})
     assert 'guns (unknown; no status)' in text  # its record said busy
     assert 'ships (unknown; no status)' in text  # idle for 25 min: the time goes with the state
+
+
+def test_an_unchecked_session_whose_record_waits_says_it_may_and_counts_as_waiting(tmp_path):
+    crew(tmp_path)
+    write_record(tmp_path, 101, SID_B, status='waiting', waitingFor='permission')
+    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns', 'ships')))
+    text = board(tmp_path, sid=SID_C, pid=102, states={101: State.UNVERIFIED})
+    assert 'ships (unknown (may be waiting: permission); no status)' in text
+    assert '[Game] 2 running: 1 unknown, 1 waits on the user\n' in text  # coordinator.md §7's waiting rules still fire
 
 
 def test_a_status_whose_time_cannot_be_read_says_so(tmp_path):
@@ -308,6 +318,20 @@ def test_the_jobs_block_lists_work_past_intake_furthest_first_and_counts_intake(
         '  intake: 2 (terrain 2)',
     ]
     assert 'SECRET' not in text
+
+
+def test_a_jobs_facts_lead_its_line_so_a_long_title_never_cuts_them(tmp_path):
+    crew(tmp_path)
+    guns = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    cli(tmp_path, 'job', 'new', 'Fit the gun ' + 'x' * 128, **guns)  # 140 characters: the median title here
+    cli(tmp_path, 'job', '--stage', 'build', **guns)
+    conn = store.connect(project(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME)
+    try:
+        store.add_job_fact(conn, 1, 'committed', '1a2b3c4', '2026-10-06T19:00:00Z')
+    finally:
+        conn.close()
+    line = next(line for line in board(tmp_path).splitlines() if line.startswith('  j1 '))
+    assert line.startswith('  j1  build  [committed 1a2b3c4]  Fit the gun x') and len(line) <= 120
 
 
 def test_a_project_with_no_jobs_has_no_jobs_block(tmp_path):

@@ -16,7 +16,7 @@ from pathlib import Path
 import sessions_projects
 import sessions_store as store
 from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
-from sessions_board import _agents_running, _job_facts, _stuck_on_name, _stuck_work
+from sessions_board import _agents_running, _stuck_job_view, _stuck_on_name, _stuck_work
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import _reading, _replace_with_retries, write_atomic
@@ -155,7 +155,7 @@ def roadmap_data(conn: store.Connection | None, overview: str | None, name: str,
         data['waits'] = conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0]
         rows = conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
                             "'merged')").fetchall()
-    stuck = _stuck_work(coordinator, directory, {}, {row['id']: _job_facts(row) for row in rows}, now)
+    stuck = _stuck_work(coordinator, directory, {}, {row['id']: _stuck_job_view(row) for row in rows}, now)
     data['needsYou'] = _needs_you(conn, directory) + sum(item.needs_you for item in stuck)
     # Every done job, its project shown or not: the days are the project's whole history.
     days = Counter(_local_date(row['closed_at']) for row in rows if row['closed_how'] == 'done' and row['closed_at'])

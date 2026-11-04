@@ -77,8 +77,11 @@ def _unchecked(row: Row) -> bool:
 
 
 def _board_standing(row: Row, now: datetime) -> str:
-    if _unchecked(row):
-        return 'unknown'  # T2: its process could not be checked; its record's busy or idle is a guess, its time too
+    if _unchecked(row):  # T2: its process could not be checked; its record's state is a guess, its time too
+        if row.record is not None and row.record.status == 'waiting':  # a prompt it may hold: still the user's
+            return f'unknown (may be waiting: {row.record.waiting_for})' if row.record.waiting_for \
+                else 'unknown (may be waiting)'
+        return 'unknown'
     changed = row.record.status_updated_at if row.record is not None else None
     if row.record is None or row.record.status == 'busy' or changed is None:
         return row.status
@@ -87,23 +90,16 @@ def _board_standing(row: Row, now: datetime) -> str:
     return f'{row.status} for {_age(_stamp(changed), now)}'
 
 
-def _board_details(file: SessionFile | None, queued: list[Queued] | None = None,
-                   stuck: Sequence[StuckWork] = (), session_id: str = '') -> list[str]:
+def _board_details(file: SessionFile | None, queued: list[Queued] | None = None) -> list[str]:
     """A session's commands waiting for the user, its open requests (their job lines, never their text), the work
-    queued for it, and its wait, as the board shows them; an open request or wait in `stuck` with its age."""
+    queued for it, and its wait, as the board shows them. Stuck work: its own section, never marked here too."""
     lines = [f'  run: {item.run}' if item.run else f'  asks you: {item.why}'
              for item in (file.asks if file is not None else ())]
-
-    def aged(kind: str, job: int | None = None) -> str:
-        mark = _unpicked(stuck, kind, session_id, job) if job is not None or kind == 'wait' else ''
-        return f', {mark}' if mark else ''
-
     if file is not None and file.backlog:
         lines.append(f'  open: {len(file.backlog)} ' + '; '.join(
-            f'from {entry.from_name}: {entry.job} ({_clock(entry.received)}{aged("handover", entry.id)})'
-            for entry in file.backlog))
+            f'from {entry.from_name}: {entry.job} ({_clock(entry.received)})' for entry in file.backlog))
     if file is not None and file.waiting is not None:
-        lines.append(f'  waits on {file.waiting.on_name}: {file.waiting.job}{aged("wait")}')
+        lines.append(f'  waits on {file.waiting.on_name}: {file.waiting.job}')
     if queued:
         lines.append(f'  queued: {len(queued)} (first: {_queued_text(queued[0])})')
     return lines
@@ -203,8 +199,8 @@ class StuckWork:
                 'answered': self.answered}
 
 
-def _job_facts(row) -> dict:
-    """A job row's facts the stuck sweep reads, keyed as board --json's jobs are."""
+def _stuck_job_view(row) -> dict:
+    """A job row's fields the stuck sweep reads, keyed as board --json's jobs are."""
     return {'stageAt': row['stage_at'] or row['created_at'], 'current': bool(row['current']),
             'closedAt': row['closed_at'], 'origin': row['origin']}
 
@@ -294,28 +290,25 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
     return out
 
 
-def _unpicked(stuck: Sequence[StuckWork], kind: str, session_id: str, job: int | None = None) -> str:
-    """A board line's age mark for its stuck item, '' when none."""
-    item = next((item for item in stuck if item.kind == kind and item.session_id == session_id
-                 and (job is None or job in item.jobs)), None)
-    if item is None:
-        return ''
+def _stuck_mark(item: StuckWork) -> str:
+    """A stuck item's age mark."""
     if item.answered:
         return 'answered: run wait --done'
-    return f'{"unanswered" if kind == "wait" else "unpicked"} {item.hours}h'
+    return f'{"unanswered" if item.kind == "wait" else "unpicked"} {item.hours}h'
 
 
 def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
-    """The coordinator's Stuck work section: each item, those past twice their age marked for the user."""
+    """The coordinator's Stuck work section: each item, those past twice their age marked for the user; the mark
+    before the free text, which the line's cut may take (titles run past BOARD_LINE_MAX)."""
     if not stuck:
         return []
     mine = sum(item.needs_you for item in stuck)
     lines = ['', f'Stuck work: {len(stuck)}' + (f', {mine} for {owner}' if mine else '') + ':']
     for item in stuck:
-        mark = _unpicked([item], item.kind, item.session_id)
         what = {'cleared': f'cleared {item.what}', 'wait': f'waits on {item.what}'}.get(item.kind) or \
             f'handover j{item.jobs[0]} ({item.what})'
-        lines.append(f'  {item.name}: {what}, {mark}' + (f'; for {owner}' if item.needs_you else ''))
+        lines.append(f'  {item.name} [{_stuck_mark(item)}' + (f'; for {owner}' if item.needs_you else '')
+                     + f'] {what}')
     return lines
 
 
@@ -346,12 +339,12 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(plan)
     owner = _agreement_owner(caller.root)
     job_rows = _board_job_rows(caller.root, now)
-    stuck = _stuck_work(coordinator, directory, files, {row['id']: _job_facts(row) for row in job_rows}, now)
+    stuck = _stuck_work(coordinator, directory, files, {row['id']: _stuck_job_view(row) for row in job_rows}, now)
     if holder is not None:
         own = directory.files.get(holder.session_id)
         if own is not None and own.status is not None and own.status.stuck and not _repeats_wait(own.status, own):
             lines.append(_stuck_line(own.status, owner, directory))
-        lines += _board_details(own, stuck=stuck, session_id=holder.session_id)
+        lines += _board_details(own)
     lines.append('')
     rows = [row for row in directory.running
             if (holder is None or row.session_id != holder.session_id) and not row.empty]
@@ -361,8 +354,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     spaces = project_spaces(caller.root)
     if not spaces.spaces:
         for row in rows:
-            lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
-                                      stuck)
+            lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory)
         lines += [line for _, line in gone]
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
@@ -374,7 +366,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             busy = sum(1 for row in members if row.record is not None and row.record.status == 'busy'
                        and not _unchecked(row))
             waiting = sum(1 for row in members if _asks_of(directory.files.get(row.session_id))
-                          or _board_state(row, now).startswith('waiting')
+                          or row.status.startswith('waiting')  # unknown too: its record may hold a prompt
                           or _stuck_kind(_file_status(directory.files.get(row.session_id))) == 'user')
             counts = ([f'{busy} busy'] if busy else []) + ([f'{unknown} unknown'] if unknown else []) + (
                 [f'{waiting} wait{"s" if waiting == 1 else ""} on the user'] if waiting else [])
@@ -382,7 +374,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                          + (': ' + ', '.join(counts) if counts else ''))
             for row in members:
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
-                                          directory, stuck)
+                                          directory)
             lines += closed
     if empty:  # nothing typed since opened or /clear: no row, one line (board truth §6)
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
@@ -407,7 +399,7 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
-                     owner: str, directory: Directory, stuck: Sequence[StuckWork] = ()) -> list[str]:
+                     owner: str, directory: Directory) -> list[str]:
     """A running session on the board: its state and status line, next tasks, clearance, stuck line and details."""
     lines = []
     status = file.status if file is not None else None
@@ -425,11 +417,10 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
             lines.append('  next: ' + '; '.join(_with_handles(status, file)[:BOARD_NEXT_MAX]))
     grant, left = _clearance_of(coordinator, row, file) if coordinator is not None else (None, 0)
     if grant is not None:
-        mark = _unpicked(stuck, 'cleared', row.session_id)
-        lines.append(f'  cleared: {left} of {grant.count} left ({grant.tasks})' + (f', {mark}' if mark else ''))
+        lines.append(f'  cleared: {left} of {grant.count} left ({grant.tasks})')
     if status is not None and status.stuck and not _repeats_wait(status, file):
         lines.append(_stuck_line(status, owner, directory))
-    return lines + _board_details(file, _queued_of(coordinator, row.session_id, file), stuck, row.session_id)
+    return lines + _board_details(file, _queued_of(coordinator, row.session_id, file))
 
 
 def _board_gone_line(entry: Dormant, coordinator: Coordinator | None,
@@ -486,8 +477,8 @@ def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Ma
                                    row['stage_at'] or '', row['id']))
     intake = Counter(name(row) for row in open_rows if row['stage'] == 'intake')
     lines += ['', f'Jobs: {len(past)} past intake, {sum(intake.values())} at intake, {done} done today.']
-    lines += ['  ' + _job_line(row, now, files, name(row),
-                               links=[*_link_tags(row, *facts), *fact_tags(seen.get(row['id'], {}))]) for row in past]
+    lines += ['  ' + _job_line(row, now, files, name(row), links=_link_tags(row, *facts),
+                               lead=fact_tags(seen.get(row['id'], {}))) for row in past]
     if intake:
         lines.append(f'  intake: {sum(intake.values())} ('
                      + ', '.join(f'{who} {count}' for who, count in sorted(intake.items(), key=lambda item:

@@ -101,12 +101,15 @@ def test_twice_the_age_makes_one_needs_you_item_the_same_on_every_refresh(tmp_pa
     assert [(i['kind'], i['session'], i['jobs']) for i in first] == [(i['kind'], i['session'], i['jobs']) for i in later]
 
 
-def test_the_text_board_marks_the_line_and_lists_stuck_work_for_the_coordinator(tmp_path):
-    _cleared(tmp_path)
+def test_the_text_board_lists_stuck_work_once_its_mark_before_the_long_free_text(tmp_path):
+    tasks = 'j1 ' + 'x' * 137  # 140 characters: the median job title here
+    _cleared(tmp_path, tasks=tasks)
     text = _read(tmp_path, GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES), text=True)
-    assert f'  cleared: 1 of 1 left (j1), unpicked {CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES}h' in text
+    hours = CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES
     assert 'Stuck work: 1, 1 for Robin:' in text
-    assert f'  guns: cleared j1, unpicked {CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES}h; for Robin' in text
+    [line] = [line for line in text.splitlines() if line.startswith('  guns [')]
+    assert line.startswith(f'  guns [unpicked {hours}h; for Robin] cleared j1 x') and len(line) <= 120
+    assert text.count('unpicked') == 1  # the section only: the page marks the lines
 
 
 def test_the_roadmap_counts_stuck_work_past_twice_its_age_as_needing_you(tmp_path):
@@ -168,7 +171,9 @@ def test_a_wait_whose_hand_back_came_says_run_wait_done_and_never_needs_you(tmp_
     [item] = _stuck(tmp_path, now)
     assert (item['kind'], item['answered'], item['needsYou'], item['since']) == ('wait', True, False,
                                                                                  sessions._stamp(back))
-    assert '  waits on guns: fit the craft guns, answered: run wait --done' in _read(tmp_path, now, text=True)
+    text = _read(tmp_path, now, text=True)
+    assert '  ships [answered: run wait --done] waits on guns: fit the craft guns' in text
+    assert '  waits on guns: fit the craft guns\n' in text
 
 
 def test_a_wait_on_an_unmoved_handover_of_the_same_job_is_one_item_named_for_both(tmp_path):

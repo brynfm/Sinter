@@ -330,7 +330,8 @@ def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
 
 
 def _job_line(row, now: datetime, files: Mapping[str, SessionFile], owner: str | None = None,
-              place: int | None = None, links: Sequence[str] = ()) -> str:
+              place: int | None = None, links: Sequence[str] = (), lead: Sequence[str] = ()) -> str:
+    """`lead`: tags shown before the title, in brackets (the board's facts: a long title's cut never takes them)."""
     tags = [owner] if owner else []
     if row['closed_at']:
         tags.append(f"{row['closed_how']} {_age(row['closed_at'], now)} ago")
@@ -345,7 +346,8 @@ def _job_line(row, now: datetime, files: Mapping[str, SessionFile], owner: str |
     if waiting:
         tags.append(f'waiting on {waiting}')
     tags += links
-    return f"j{row['id']}  {_job_progress(row)}  {row['title'] or '(no title)'}  ({'; '.join(tags)})"
+    front = f"  [{'; '.join(lead)}]" if lead else ''
+    return f"j{row['id']}  {_job_progress(row)}{front}  {row['title'] or '(no title)'}  ({'; '.join(tags)})"
 
 
 def _job_block(row, now: datetime, files: Mapping[str, SessionFile], history=None, owner: str | None = None,
