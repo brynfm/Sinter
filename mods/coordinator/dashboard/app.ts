@@ -13,6 +13,7 @@ type BoardStatus = import('../hooks/board').BoardStatus
 type BoardWait = import('../hooks/board').BoardWait
 type BoardAsk = import('../hooks/board').BoardAsk
 type BoardJob = import('../hooks/board').BoardJob
+type BoardStuck = import('../hooks/board').BoardStuck
 type BoardProject = import('../hooks/board').BoardProject
 type BoardDay = import('../hooks/board').BoardDay
 type BoardBudget = import('../hooks/board').BoardBudget
@@ -39,7 +40,8 @@ type Item = { text: string; handle: string }
 type JobRef = { handle: string; stage: string }
 // A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
-  ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string }
+  ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
+  stuck?: string }
 type CommandNeed = Need & { session: string; run: string; ask: AskRef }
 // One holder's needs under one header (T2): `age` the newest, `now` any waits now; `job` the job every item names
 // ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
@@ -1197,6 +1199,15 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
         age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
       out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
     }
+    // Work nobody picked up past twice its age (j42 T3): yours to chase, under the session that holds it.
+    for (const w of board.stuck ?? []) {
+      if (!w.needsYou) continue
+      const s = board.sessions.find(x => x.id === w.session)
+      const age = (Date.now() - ms(w.since)) / MIN
+      out.push({ id: s ? s.id : null, term: s || (co && co.id === w.session) ? w.session : null, name: w.name,
+        space: s?.space || null, question: stuckQuestion(w), age: Number.isFinite(age) ? Math.max(0, age) : null, job: null,
+        stuck: `${w.kind}:${w.session}:${w.jobs.join(',')}` })
+    }
     // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
     for (const r of board.raised ?? []) {
       const age = (Date.now() - ms(r.at)) / MIN
@@ -1206,6 +1217,17 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return [...out.filter(n => n.now), ...out.filter(n => !n.now)] // what waits on your reply now, first
   }
 
+  // Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
+  const unpickedText = (w: BoardStuck): string => `${w.kind === 'wait' ? 'unanswered' : 'unpicked'} ${w.hours}h`
+  const stuckQuestion = (w: BoardStuck): string => w.kind === 'cleared' ? `Cleared ${w.what}, nothing started: ${unpickedText(w)}.`
+    : w.kind === 'wait' ? `Waits on ${w.what}: ${unpickedText(w)}.` : `Handover j${w.jobs[0]} (${w.what}): ${unpickedText(w)}.`
+  const stuckOf = (board: Board, session: string, kind: BoardStuck['kind']): BoardStuck[] =>
+    (board.stuck ?? []).filter(w => w.session === session && w.kind === kind)
+  const stuckMark = (items: BoardStuck[]): HTMLElement | null => {
+    const oldest = items.reduce<BoardStuck | null>((top, w) => (!top || w.hours > top.hours ? w : top), null)
+    return oldest ? h('span.warn', {}, `, ${unpickedText(oldest)}`) : null
+  }
+
   // The job an ask was asked in (a decision can outlive it), else the holder's current one.
   const askJobOf = (board: Board, a: BoardAsk, holder: string): JobRef | null => {
     if (a.job === null || a.job === undefined) return currentJobOf(board, holder)
@@ -1213,7 +1235,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return { handle: `j${a.job}`, stage: job ? job.stage : 'done' }
   }
 
-  const needKey = (n: Need): string => n.raised ? `raised#${n.raised}`
+  const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.stuck ? `stuck#${n.stuck}`
     : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
   // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
@@ -1418,6 +1440,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const s = j.current ? board.sessions.find(x => x.id === j.owner.id) : null
     if (s && holdsClearance(s)) tags.push({ text: `cleared ${s.cleared.left} of ${s.cleared.count}` })
     if (!j.current && j.setAside) tags.push({ text: 'set aside' })
+    const stuck = (board.stuck ?? []).find(w => w.session === j.owner.id && w.jobs.includes(j.id))
+    if (stuck) tags.push({ text: unpickedText(stuck), warn: stuck.needsYou })
     if (j.waiting) tags.push({ text: `waiting on ${j.waiting}`, warn: j.waiting === 'you' })
     return tags
   }
@@ -1762,15 +1786,16 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       const pips: HTMLElement[] = []
       for (let i = 0; i < Math.min(s.cleared.count, 12); i++) pips.push(h(`i.pip${i < s.cleared.left ? '.left' : ''}`))
       meta.push(h('span', { title: s.cleared.tasks || null }, h('span.pips', { 'aria-hidden': 'true' }, pips),
-        `${s.cleared.left} of ${s.cleared.count} cleared`))
+        `${s.cleared.left} of ${s.cleared.count} cleared`, stuckMark(stuckOf(board, s.id, 'cleared'))))
     }
     if (s.open && s.open.length)
-      meta.push(h('span', { title: s.open.map(r => `${r.from}: ${r.job}`).join('\n') }, `${s.open.length} open`))
+      meta.push(h('span', { title: s.open.map(r => `${r.from}: ${r.job}`).join('\n') }, `${s.open.length} open`,
+        stuckMark(stuckOf(board, s.id, 'handover'))))
     if (s.queued && s.queued.length)
       meta.push(h('span', { title: s.queued.map(q => `j${q.id}: ${q.job}`).join('\n') }, `${s.queued.length} queued`))
     if (asksOf(s).length) meta.push(h('span.warn', { title: asksOf(s).map(a => a.run).join('\n') }, `${asksOf(s).length} to run`))
     if (s.waitsOn && !waitSaidByStuck(status, s.waitsOn))
-      meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`)) // else the stuck line says it
+      meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`, stuckMark(stuckOf(board, s.id, 'wait')))) // else the stuck line says it
     if (s.releasedAt) meta.push(`released ${clockOf(ms(s.releasedAt))}`)
     const age = statusAge(status, board)
     if (age) meta.push(age.warn ? h('span.warn', {}, age.text) : age.text)

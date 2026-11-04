@@ -146,6 +146,19 @@ export type BoardProjectChange = { at: string; by: string; change: string }
 // CIDE work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
 export type BoardRaised = { where: string; title: string; at: string }
 
+// Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
+// `since` its last move; `needsYou` past twice its age: a Needs you item. The same item each refresh until it moves.
+export type BoardStuck = {
+  kind: 'cleared' | 'handover' | 'wait'
+  session: string
+  name: string
+  jobs: number[]
+  what: string
+  since: string
+  hours: number
+  needsYou: boolean
+}
+
 export type Board = {
   generatedAt: string
   project: string
@@ -170,6 +183,7 @@ export type Board = {
   jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
   projects?: BoardProject[] // open, closed today, closed with an open task linked; by due date
   raised?: BoardRaised[] // only on CIDE's own board; absent in older data
+  stuck?: BoardStuck[] // absent in older data
   // The context size a session compacts at: the top-level `autoCompactWindow` in the user's settings; null when unset.
   contextCap?: number | null
   // How long after its last request a session's cache stays warm (sessions.py WARM_MINUTES): the graph's cold line (j406).

@@ -16,7 +16,8 @@ from pathlib import Path
 import sessions_projects
 import sessions_store as store
 from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
-from sessions_board import _agents_running, _stuck_on_name
+from sessions_board import _agents_running, _job_facts, _stuck_on_name, _stuck_work
+from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import _reading, _replace_with_retries, write_atomic
 from sessions_project_commands import _project_view
@@ -142,18 +143,20 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
 
 
 def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-                 now: datetime) -> dict:
-    """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview."""
+                 now: datetime, coordinator: Coordinator | None = None) -> dict:
+    """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview.
+    `needsYou` counts the board's Needs you items of running sessions: open asks, and stuck work past twice its age."""
     data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'agentsTotal': 0,
                   'stuckTotal': 0, 'sessions': [], 'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
     if conn is None:
         return data
     data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
-    data['needsYou'] = _needs_you(conn, directory)
     with store.classified(conn.path):
         data['waits'] = conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0]
         rows = conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
                             "'merged')").fetchall()
+    stuck = _stuck_work(coordinator, directory, {}, {row['id']: _job_facts(row) for row in rows}, now)
+    data['needsYou'] = _needs_you(conn, directory) + sum(item.needs_you for item in stuck)
     # Every done job, its project shown or not: the days are the project's whole history.
     days = Counter(_local_date(row['closed_at']) for row in rows if row['closed_how'] == 'done' and row['closed_at'])
     data['days'] = dict(sorted(days.items()))
@@ -219,7 +222,8 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     directory = build_directory(root, env, now, caller=caller)
     overview = _read_overview(caller.root)
     with _reading(caller.root) as conn:
-        data = roadmap_data(conn, overview, caller.root.name or str(caller.root), directory, now)
+        data = roadmap_data(conn, overview, caller.root.name or str(caller.root), directory, now,
+                            project_coordinator(caller.root))
     target = caller.root / ROADMAP_FOLDER
     _copy_page(folder, names, target)
     write_atomic(target / DATA_FILE, data_script(data))
