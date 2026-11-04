@@ -1199,12 +1199,13 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
         age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
       out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
     }
-    // Work nobody picked up past twice its age (j42 T3): yours to chase, under the session that holds it.
+    // Work nobody picked up past twice its age (j42 T3): yours to chase, under the running session that holds it (a
+    // closed one's, as its asks, only on the text board).
     for (const w of board.stuck ?? []) {
-      if (!w.needsYou) continue
       const s = board.sessions.find(x => x.id === w.session)
+      if (!w.needsYou || !(s || (co && co.id === w.session))) continue
       const age = (Date.now() - ms(w.since)) / MIN
-      out.push({ id: s ? s.id : null, term: s || (co && co.id === w.session) ? w.session : null, name: w.name,
+      out.push({ id: s ? s.id : null, term: w.session, name: w.name,
         space: s?.space || null, question: stuckQuestion(w), age: Number.isFinite(age) ? Math.max(0, age) : null, job: null,
         stuck: `${w.kind}:${w.session}:${w.jobs.join(',')}` })
     }
@@ -1218,7 +1219,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   }
 
   // Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
-  const unpickedText = (w: BoardStuck): string => `${w.kind === 'wait' ? 'unanswered' : 'unpicked'} ${w.hours}h`
+  const unpickedText = (w: BoardStuck): string => w.answered ? 'answered: run wait --done'
+    : `${w.kind === 'wait' ? 'unanswered' : 'unpicked'} ${w.hours}h`
   const stuckQuestion = (w: BoardStuck): string => w.kind === 'cleared' ? `Cleared ${w.what}, nothing started: ${unpickedText(w)}.`
     : w.kind === 'wait' ? `Waits on ${w.what}: ${unpickedText(w)}.` : `Handover j${w.jobs[0]} (${w.what}): ${unpickedText(w)}.`
   const stuckOf = (board: Board, session: string, kind: BoardStuck['kind']): BoardStuck[] =>

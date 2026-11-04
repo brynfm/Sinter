@@ -195,10 +195,12 @@ class StuckWork:
     since: datetime  # its last move: the age runs from here
     hours: int
     needs_you: bool  # STUCK_NEEDS_YOU_TIMES its age: a Needs you item for the user
+    answered: bool = False  # a wait whose hand-back is in the waiter's backlog: it owes `wait --done`, never a Needs you
 
     def data(self) -> dict:
         return {'kind': self.kind, 'session': self.session_id, 'name': self.name, 'jobs': list(self.jobs),
-                'what': self.what, 'since': _stamp(self.since), 'hours': self.hours, 'needsYou': self.needs_you}
+                'what': self.what, 'since': _stamp(self.since), 'hours': self.hours, 'needsYou': self.needs_you,
+                'answered': self.answered}
 
 
 def _job_facts(row) -> dict:
@@ -207,20 +209,23 @@ def _job_facts(row) -> dict:
             'closedAt': row['closed_at'], 'origin': row['origin']}
 
 
-def _board_job_facts(project: Path, now: datetime) -> dict[int, dict]:
+def _board_job_rows(project: Path, now: datetime) -> list:
+    """The text board's jobs, read once: the stuck sweep and the Jobs block share them."""
     with _reading(project) as conn:
         if conn is None:
-            return {}
+            return []
         rows, _ = store.board_jobs(conn, _stamp(_today_start(now)), BOARD_CLOSED_MAX)
-    return {row['id']: _job_facts(row) for row in rows}
+    return rows
 
 
 def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
                 jobs: Mapping[int, Mapping], now: datetime) -> list[StuckWork]:
     """Each session's stuck work, running sessions then closed ones. A queued job never cleared waits by design: only a
-    grant flags. A grant: clearance left, its session not busy, no job it names current; its age from the latest of
-    the grant, a start under it, a named job's stage move, the session's last turn (its record's state change). A
-    stamp after now (another clock) is passed over; an item with no readable first stamp is skipped, never guessed."""
+    grant flags. A grant: clearance left, its session neither busy nor waiting (a prompt, an ask, a stuck line, a
+    wait), no job it names current; its age from the latest of the grant, a start under it, a named job's stage move,
+    the session's last turn (its record's state change). A wait on a flagged handover of the same job: that one item,
+    naming the waiter. A wait whose hand-back came: `answered`, aged from it. A stamp after now (another clock) is
+    passed over; an item with no readable first stamp is skipped, never guessed."""
     out: list[StuckWork] = []
 
     def flag(kind: str, session_id: str, name: str, numbers: Sequence[int], what: str, first: datetime | None,
@@ -239,11 +244,16 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
         for row in directory.running if not row.empty]
     shown += [(entry.session_id, entry.name or entry.short_id, files.get(entry.session_id), None)
               for entry in directory.dormant]
+    current_id = directory.aliases.get
+    handovers: dict[tuple[str, str, str], int] = {}  # (owner, sender, title) -> its item's place in `out`
     for session_id, name, file, row in shown:
         record = row.record if row is not None else None
         grant, left = _clearance_of(coordinator, row, file) if coordinator is not None and row is not None \
             else (None, 0)
-        if grant is not None and left and (record is None or record.status != 'busy'):
+        # Busy, or waiting on the user or another session: its Needs you item or wait already says so.
+        held = (record is not None and record.status in ('busy', 'waiting')) or (file is not None and (
+            bool(file.asks) or file.waiting is not None or (file.status is not None and bool(file.status.stuck))))
+        if grant is not None and left and not held:
             numbers = [int(number) for number in GRANT_HANDLE.findall(grant.tasks)]
             current = file.current_job if file is not None else None
             if not any(jobs.get(number, {}).get('current') or number == current for number in numbers):
@@ -261,9 +271,26 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
                     and not job['closedAt']:
                 flag('handover', session_id, name, [entry.id], entry.job, _parse_stamp(job['stageAt']), [],
                      HANDOVER_STUCK_HOURS)
-        if file.waiting is not None:
-            flag('wait', session_id, name, [], f'{file.waiting.on_name}: {file.waiting.job}',
-                 _parse_stamp(file.waiting.since), [], WAIT_STUCK_HOURS)
+                if out and out[-1].kind == 'handover' and out[-1].jobs == (entry.id,):
+                    handovers[(session_id, current_id(entry.from_id, entry.from_id), entry.job)] = len(out) - 1
+    for session_id, name, file, row in shown:  # after every handover: a wait may name one further down
+        wait = file.waiting if file is not None else None
+        if file is None or wait is None:
+            continue
+        on = current_id(wait.on_id, wait.on_id)
+        place = handovers.get((on, session_id, wait.job))
+        if place is not None:  # one piece of work: the handover's item, naming the waiter
+            out[place] = dataclasses.replace(out[place], what=f'{out[place].what}; {name} waits on it')
+            continue
+        since = _parse_stamp(wait.since)
+        back = [moment for entry in file.backlog if current_id(entry.from_id, entry.from_id) == on
+                and (moment := _parse_stamp(entry.received)) is not None and since is not None and moment > since]
+        if back:  # its hand-back came and `wait --done` was not run: never the user's to chase
+            flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', max(back), [], WAIT_STUCK_HOURS)
+            if out and out[-1].kind == 'wait' and out[-1].session_id == session_id:
+                out[-1] = dataclasses.replace(out[-1], needs_you=False, answered=True)
+            continue
+        flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', since, [], WAIT_STUCK_HOURS)
     return out
 
 
@@ -273,6 +300,8 @@ def _unpicked(stuck: Sequence[StuckWork], kind: str, session_id: str, job: int |
                  and (job is None or job in item.jobs)), None)
     if item is None:
         return ''
+    if item.answered:
+        return 'answered: run wait --done'
     return f'{"unanswered" if kind == "wait" else "unpicked"} {item.hours}h'
 
 
@@ -316,7 +345,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     if plan:  # the day's plan (j549 D5), cut to fit as the lines below
         lines.append(plan)
     owner = _agreement_owner(caller.root)
-    stuck = _stuck_work(coordinator, directory, files, _board_job_facts(caller.root, now), now)
+    job_rows = _board_job_rows(caller.root, now)
+    stuck = _stuck_work(coordinator, directory, files, {row['id']: _job_facts(row) for row in job_rows}, now)
     if holder is not None:
         own = directory.files.get(holder.session_id)
         if own is not None and own.status is not None and own.status.stuck and not _repeats_wait(own.status, own):
@@ -358,7 +388,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
     lines += _stuck_lines(stuck, owner)
-    lines += _board_jobs_lines(root, caller.root, directory, files, now)
+    lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
     return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
 
 
@@ -420,14 +450,13 @@ BOARD_STAGES = tuple(reversed(store.STAGES[1:-1]))  # the Jobs block's order: fu
 
 
 def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Mapping[str, SessionFile],
-                      now: datetime) -> list[str]:
+                      now: datetime, rows: Sequence) -> list[str]:
     """The text board's Jobs block (stage 3): open jobs past intake, furthest stage first, one line each; intake and
     done today as counts. The coordinator reads this board each wake: 40 intake lines would cost every read."""
     today = _stamp(_today_start(now))
     with _reading(project) as conn:
         if conn is None:
             return []
-        rows, _ = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
         facts = _link_facts(conn)
         projects = [row for row in store.projects(conn, False, today) if row['closed_at'] is None]
         counts = sessions_projects.progress(store.project_counts(conn)) if projects else {}

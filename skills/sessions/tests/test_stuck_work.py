@@ -3,8 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import sessions
 import sessions_roadmap
-from helpers import (SID_A, SID_B, SID_C, START, coordinated, coordinator_file, crew, directory, me, project, put_file,
-                     request, wait_on, write_record)
+import pytest
+
+import sessions_store as store
+from helpers import (SID_A, SID_B, SID_C, START, cli, coordinated, coordinator_file, crew, directory, me, project,
+                     put_file, request, wait_on, write_record)
 from sessions import State
 from sessions_base import CLEARED_STUCK_HOURS, HANDOVER_STUCK_HOURS, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS
 
@@ -44,9 +47,14 @@ def _queue(*numbers):
                                               for n in numbers]}}
 
 
-def _cleared(root):
-    _crew(root, queue=_queue(1), grants={SID_A: {'name': 'guns', 'count': 1, 'tasks': 'j1', 'granted': sessions._stamp(GRANTED),
-                                                 'pid': 100, 'procStart': str(START + 100)}})
+def _cleared(root, count=1, tasks='j1'):
+    _crew(root, queue=_queue(1), grants={SID_A: {'name': 'guns', 'count': count, 'tasks': tasks,
+                                                 'granted': sessions._stamp(GRANTED), 'pid': 100,
+                                                 'procStart': str(START + 100)}})
+
+
+def _ms(moment):
+    return int(moment.timestamp() * 1000)
 
 
 def test_a_cleared_job_nobody_started_is_flagged_at_its_age_not_before(tmp_path):
@@ -55,7 +63,7 @@ def test_a_cleared_job_nobody_started_is_flagged_at_its_age_not_before(tmp_path)
     assert _stuck(tmp_path, due - MINUTE) == []
     assert _stuck(tmp_path, due) == [{'kind': 'cleared', 'session': SID_A, 'name': 'guns', 'jobs': [1], 'what': 'j1',
                                       'since': sessions._stamp(GRANTED), 'hours': CLEARED_STUCK_HOURS,
-                                      'needsYou': False}]
+                                      'needsYou': False, 'answered': False}]
 
 
 def test_queued_work_never_cleared_is_waiting_by_design_never_flagged(tmp_path):
@@ -109,3 +117,73 @@ def test_the_roadmap_counts_stuck_work_past_twice_its_age_as_needing_you(tmp_pat
         counts = [sessions_roadmap.roadmap_data(conn, None, 'Acme', directory(tmp_path), now)['needsYou']
                   for now in (due - MINUTE, due)]
     assert counts == [0, 1]
+
+
+LATE = GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
+
+
+def test_a_session_in_a_long_turn_is_never_flagged_cleared(tmp_path):
+    _cleared(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy', statusUpdatedAt=_ms(RECEIVED))
+    assert _stuck(tmp_path, LATE) == []
+
+
+@pytest.mark.parametrize('waits', ['prompt', 'ask', 'stuck'])
+def test_a_session_waiting_on_the_user_is_never_flagged_cleared(tmp_path, waits):
+    _cleared(tmp_path)
+    if waits == 'prompt':
+        write_record(tmp_path, 100, SID_A, status='waiting', waitingFor='permission', statusUpdatedAt=_ms(RECEIVED))
+    elif waits == 'ask':
+        cli(tmp_path, 'ask', '--why', 'which barrel?', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
+    else:
+        put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'guns', 'next': [], 'stuck': 'which map?',
+                                                      'at': '2026-10-06T19:00:00Z'})
+    assert _stuck(tmp_path, LATE + timedelta(hours=1)) == []
+
+
+def test_a_named_current_job_is_never_flagged_cleared(tmp_path):
+    _cleared(tmp_path, tasks='j2')
+    cli(tmp_path, 'job', 'new', 'Fit the gun', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
+    with sessions._reading(project(tmp_path)) as conn:
+        assert [(row['id'], row['current']) for row in store.board_jobs(conn, '', 0)[0]] == [(1, 0), (2, 1)]
+    assert _stuck(tmp_path, LATE + timedelta(hours=1)) == []
+
+
+def test_a_start_under_the_grant_resets_the_age(tmp_path):
+    _cleared(tmp_path, count=2)
+    started = GRANTED + timedelta(hours=2)
+    put_file(tmp_path, SID_A, 'Weapons.', starts=[{'day': DAY['id'], 'task': 'j1', 'at': sessions._stamp(started),
+                                                   'by': 'grant', 'grant': sessions._stamp(GRANTED)}])
+    due = started + timedelta(hours=CLEARED_STUCK_HOURS)
+    assert _stuck(tmp_path, due - MINUTE) == []
+    assert [item['since'] for item in _stuck(tmp_path, due)] == [sessions._stamp(started)]
+
+
+def test_a_wait_whose_hand_back_came_says_run_wait_done_and_never_needs_you(tmp_path):
+    crew(tmp_path)
+    back = RECEIVED + timedelta(hours=1)
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'),
+             backlog=[request(SID_A, 'guns', job='guns fitted', received=sessions._stamp(back))])
+    now = back + timedelta(hours=WAIT_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
+    [item] = _stuck(tmp_path, now)
+    assert (item['kind'], item['answered'], item['needsYou'], item['since']) == ('wait', True, False,
+                                                                                 sessions._stamp(back))
+    assert '  waits on guns: fit the craft guns, answered: run wait --done' in _read(tmp_path, now, text=True)
+
+
+def test_a_wait_on_an_unmoved_handover_of_the_same_job_is_one_item_named_for_both(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert [item['kind'] for item in _stuck(tmp_path, RECEIVED + timedelta(hours=WAIT_STUCK_HOURS))] == ['wait']
+    [item] = _stuck(tmp_path, RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS))
+    assert (item['kind'], item['session'], item['what']) == ('handover', SID_A, 'fit the craft guns; ships waits on it')
+
+
+def test_the_text_board_reads_the_jobs_once(tmp_path, monkeypatch):
+    _cleared(tmp_path)
+    reads = []
+    real = store.board_jobs
+    monkeypatch.setattr(store, 'board_jobs', lambda *args: reads.append(1) or real(*args))
+    _read(tmp_path, LATE, text=True)
+    assert len(reads) == 1

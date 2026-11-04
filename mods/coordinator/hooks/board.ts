@@ -148,6 +148,8 @@ export type BoardRaised = { where: string; title: string; at: string }
 
 // Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
 // `since` its last move; `needsYou` past twice its age: a Needs you item. The same item each refresh until it moves.
+// `answered`: a wait whose hand-back came, owing `wait --done`; never a Needs you item. A handover a session waits on
+// is one item, its `what` naming the waiter.
 export type BoardStuck = {
   kind: 'cleared' | 'handover' | 'wait'
   session: string
@@ -157,6 +159,7 @@ export type BoardStuck = {
   since: string
   hours: number
   needsYou: boolean
+  answered: boolean
 }
 
 export type Board = {
