@@ -1300,9 +1300,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   }
   const needGroupToggled = (chosen: Record<string, NeedChoice>, group: NeedGroup): Record<string, NeedChoice> =>
     ({ ...chosen, [group.key]: { open: !needGroupOpen(group, chosen), now: nowKeys(group) } })
-  // The choices still standing: of groups on show, not overtaken by an item waiting now.
-  const needChoicesKept = (chosen: Record<string, NeedChoice>, groups: NeedGroup[]): Record<string, NeedChoice> =>
-    Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
+  // The choices still standing: of groups on show, not overtaken by an item waiting now. No board yet (startup, a
+  // missed read): all kept, so a reload never wipes them.
+  const needChoicesKept = (chosen: Record<string, NeedChoice>, groups: NeedGroup[], board: Board | null | undefined): Record<string, NeedChoice> =>
+    !board ? chosen : Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
 
   // When it was asked, or that it waits on you now.
   const needWhen = (now: boolean | undefined, age: number | null): HTMLElement | null =>
@@ -1351,7 +1352,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     fill(byId('needs-title'), 'Needs you', needs.length ? h('span.count', {}, ` ${needs.length}`) : null)
     const groups = needGroups(needs)
     const read = readNeedsOpen()
-    const chosen = needChoicesKept(read, groups)
+    const chosen = needChoicesKept(read, groups, board)
     if (Object.keys(chosen).length !== Object.keys(read).length) writeNeedsOpen(chosen)
     const rows = groups.map(group =>
       group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
