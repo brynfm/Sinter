@@ -162,7 +162,7 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   const session = here.session
   const status = session?.status ?? null
   const state = session === null ? here.coordinator?.state ?? ''
-    : session.isBusy ? 'busy' : session.idleMinutes !== null ? `${session.state} ${session.idleMinutes} min` : session.state
+    : session.unverified ? 'unknown' : session.isBusy ? 'busy' : session.idleMinutes !== null ? `${session.state} ${session.idleMinutes} min` : session.state
   const role = here.isCoordinator && here.name !== 'coordinator' ? ' (coordinator)' : ''
   lines.push({ text: `${here.name ?? 'This session'}${role}${state ? ` · ${state}` : ''}`, tone: 'heading' })
   const day = dayLine(here)

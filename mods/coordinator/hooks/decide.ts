@@ -321,7 +321,7 @@ export const decide = (inputs: Inputs): Decision => {
       !(limitedUntil(s) > now) &&
       s.cleared !== null &&
       s.cleared.left > 0 &&
-      !s.isBusy &&
+      !s.isBusy && // the record's busy, trusted even unverified: an unchecked session is never nudged as stalled
       (s.idleMinutes ?? 0) >= STALL_MINUTES &&
       s.waitsOn === null &&
       !waitsOnSomeone(s),

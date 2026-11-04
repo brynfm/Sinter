@@ -38,6 +38,11 @@ const here = (over: Partial<Here> = {}): Here => ({
 
 const texts = (lines: { text: string }[]) => lines.map(line => line.text)
 
+test('a session whose process could not be checked reads unknown, never its record\'s busy', () => {
+  const unchecked = here({ session: { ...here().session!, isBusy: true, state: 'busy', idleMinutes: null, unverified: true } })
+  expect(texts(paneLines(unchecked, new Set()))[0]).toBe('guns · unknown')
+})
+
 test('before the first answer the pane says it fills in', () => {
   expect(texts(paneLines(null, new Set()))).toEqual(["No session data yet: this fills in after the session's next turn."])
 })

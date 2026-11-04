@@ -1308,9 +1308,13 @@
   const needChoicesKept = (chosen                            , groups             , board                          )                             =>
     !board ? chosen : Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
 
-  // When it was asked, or that it waits on you now.
-  const needWhen = (now                     , age               )                     =>
-    now ? h('span.state.now', {}, 'waiting on you now') : age !== null ? h('span.state', {}, `asked ${span(age)} ago`) : null
+  // When it was asked (stuck work: how long it is stuck), or that it waits on you now.
+  const needWhenText = (now                     , age               , stuck         )                =>
+    now ? 'waiting on you now' : age === null ? null : stuck ? `stuck ${span(age)}` : `asked ${span(age)} ago`
+  const needWhen = (now                     , age               , stuck = false)                     => {
+    const text = needWhenText(now, age, stuck)
+    return text === null ? null : h(now ? 'span.state.now' : 'span.state', {}, text)
+  }
 
   // One need as a row of its own: a group of one, as before T2.
   const needRow = (board              , n      , arrived             )              => {
@@ -1319,7 +1323,7 @@
       'data-focus': `need:${needKey(n)}`, onclick: opens ? () => openSession(opens.id, opens.name) : null,
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('div.row-name', {}, h('span.name', {}, n.name)),
-      h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
+      h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
       h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
       isCommand(n) ? runLine(n) : null)
   }
@@ -1344,7 +1348,7 @@
         h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
           title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, open ? '[-]' : '[+]'),
           termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
-          h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age),
+          h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),
           group.job ? h('span.muted', {}, group.job) : null)),
       items)
   }
@@ -1430,7 +1434,8 @@
   const jobProgress = (j          )         => (j.plan ? `${j.stage} ${j.plan.done || 0}/${j.plan.total ?? '?'}` : j.stage)
 
   // A job's facts as one tag (sessions_jobs.fact_tags words them the same): only what its session's calls showed;
-  // {} says so on an open job (a closed one may predate facts); older data with no field: no tag.
+  // {} says so on an open job past intake (a closed one may predate facts; intake has none to show); older data with no
+  // field: no tag.
   const jobFacts = (j          )             => {
     const f = j.facts
     if (!f) return null
@@ -1438,7 +1443,7 @@
     if (f.committed) words.push(f.committed.count === 1 ? `committed ${f.committed.last}` : `committed ${f.committed.count}, last ${f.committed.last}`)
     if (f.pushed) words.push(`pushed ${f.pushed.ref}`)
     if (f.tested) words.push(`tests ${f.tested.result}`)
-    return words.length ? { text: words.join(' · ') } : j.closedAt ? null : { text: 'no facts yet' }
+    return words.length ? { text: words.join(' · ') } : j.closedAt || j.stage === 'intake' ? null : { text: 'no facts yet' }
   }
 
   // After the dots: time in stage (closed: how and when), its facts, origin, its project (`p1 design`, `p1 (dropped)`: projects
@@ -2210,7 +2215,7 @@
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
