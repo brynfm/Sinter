@@ -19,7 +19,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -222,10 +222,22 @@ _PROJECT_RANK = ('ALTER TABLE projects ADD COLUMN rank INTEGER',)
 # Schema 11 (roadmap difficulty): the strongest agent seen under a job; None: no agent seen.
 _JOB_AGENT_LEVEL = ('ALTER TABLE jobs ADD COLUMN model TEXT', 'ALTER TABLE jobs ADD COLUMN effort TEXT')
 
+# Schema 12 (OpenRig pick 3): what a session's calls showed for its current job, a row per sighting: `committed` (the
+# hash), `pushed` (the ref updated), `tested` (`<result>: <counts>`, the runner's total line). Rows only, never a claim.
+FACT_KINDS = ('committed', 'pushed', 'tested')
+_JOB_FACTS = (
+    """CREATE TABLE IF NOT EXISTS job_facts (
+        job INTEGER NOT NULL REFERENCES jobs(id),
+        kind TEXT NOT NULL CHECK (kind IN ('committed', 'pushed', 'tested')),
+        value TEXT NOT NULL, at TEXT NOT NULL)""",
+    'CREATE INDEX IF NOT EXISTS job_facts_job ON job_facts (job)',
+)
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
-    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL}
+    5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
+    11: _JOB_FACTS}
 
 
 class StoreError(Exception):
@@ -339,7 +351,7 @@ def create(conn: Connection) -> None:
             conn.execute(statement)
         _rebuild_jobs(conn)  # SCHEMA is the version-3 shape: one source for create and upgrade
         for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE, *_PROJECT_RANK,
-                          *_JOB_AGENT_LEVEL):
+                          *_JOB_AGENT_LEVEL, *_JOB_FACTS):
             conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -885,6 +897,34 @@ def new_job(conn: Connection, owner: int, title: str, stage: str, stamp: str, by
                               (owner, title, text, origin, stamp, stage, stamp, int(current))).lastrowid
         _history(conn, number, stage, stamp, by, 'new')
     return number
+
+
+def add_job_fact(conn: Connection, job: int, kind: str, value: str, stamp: str) -> None:
+    """One sighting of a fact (FACT_KINDS) for the job, in the open write transaction."""
+    with classified(conn.path):
+        conn.execute('INSERT INTO job_facts (job, kind, value, at) VALUES (?, ?, ?, ?)', (job, kind, value, stamp))
+
+
+def job_facts(conn: Connection, jobs: Iterable[int] | None = None) -> dict[int, dict]:
+    """Each job's facts (`jobs`: those only) as the board shows them: `committed` {count, last}, `pushed` {ref} (the
+    last), `tested` {result, counts} (the last run's); a kind never seen is absent. A job with none is absent."""
+    found: dict[int, dict] = {}
+    wanted = None if jobs is None else sorted(set(jobs))
+    if wanted == []:
+        return found
+    where = '' if wanted is None else f" WHERE job IN ({', '.join('?' * len(wanted))})"
+    with classified(conn.path):
+        rows = conn.execute(f'SELECT job, kind, value FROM job_facts{where} ORDER BY rowid', wanted or ()).fetchall()
+    for row in rows:
+        facts = found.setdefault(row['job'], {})
+        if row['kind'] == 'committed':
+            facts['committed'] = {'count': facts.get('committed', {}).get('count', 0) + 1, 'last': row['value']}
+        elif row['kind'] == 'pushed':
+            facts['pushed'] = {'ref': row['value']}
+        elif row['kind'] == 'tested':
+            result, _, counts = row['value'].partition(': ')
+            facts['tested'] = {'result': result, 'counts': counts}
+    return found
 
 
 def make_current(conn: Connection, number: int, stamp: str) -> None:

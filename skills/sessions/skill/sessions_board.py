@@ -34,7 +34,7 @@ from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
 from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting
-from sessions_jobs import _same_plan
+from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
 from sessions_pace import places_now
@@ -458,6 +458,7 @@ def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Ma
         if conn is None:
             return []
         facts = _link_facts(conn)
+        seen = store.job_facts(conn, [row['id'] for row in rows if not row['closed_at']])
         projects = [row for row in store.projects(conn, False, today) if row['closed_at'] is None]
         counts = sessions_projects.progress(store.project_counts(conn)) if projects else {}
     lines = []
@@ -485,7 +486,8 @@ def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Ma
                                    row['stage_at'] or '', row['id']))
     intake = Counter(name(row) for row in open_rows if row['stage'] == 'intake')
     lines += ['', f'Jobs: {len(past)} past intake, {sum(intake.values())} at intake, {done} done today.']
-    lines += ['  ' + _job_line(row, now, files, name(row), links=_link_tags(row, *facts)) for row in past]
+    lines += ['  ' + _job_line(row, now, files, name(row),
+                               links=[*_link_tags(row, *facts), *fact_tags(seen.get(row['id'], {}))]) for row in past]
     if intake:
         lines.append(f'  intake: {sum(intake.values())} ('
                      + ', '.join(f'{who} {count}' for who, count in sorted(intake.items(), key=lambda item:
@@ -590,6 +592,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
         if conn is None:
             return [], []
         rows, histories = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
+        seen = store.job_facts(conn, [row['id'] for row in rows])
         projects_by_id, edges = {row['id']: row for row in store.projects(conn, True, '')}, store.after_edges(conn)
         shown = store.projects(conn, False, today)
         counts = sessions_projects.progress(store.project_counts(conn)) if shown else {}
@@ -624,6 +627,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
                 'handle': f"p{row['project']}", 'name': joined['name'] if joined is not None else '',
                 'phase': row['phase'], 'closedHow': joined['closed_how'] if joined is not None else None},
             'after': after.get(row['id'], []), 'held': row['id'] in held,
+            'facts': seen.get(row['id'], {}),  # job facts (OpenRig pick 3): only what calls showed; {}: none yet
             'history': [{'stage': item['stage'], 'at': item['at'], 'by': item['by'], 'note': item['note'] or ''}
                         for item in histories.get(row['id'], [])]})
     day = _today_start(now).date()

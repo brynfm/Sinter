@@ -106,7 +106,16 @@ export type BoardJob = {
   project?: BoardJobProject | null
   after?: BoardJobAfter[]
   held?: boolean
+  // What its session's calls showed while it was current (OpenRig pick 3); a kind never seen is absent, {}: none yet.
+  // Absent in older data.
+  facts?: BoardJobFacts
   history: BoardJobHistory[]
+}
+
+export type BoardJobFacts = {
+  committed?: { count: number; last: string }
+  pushed?: { ref: string }
+  tested?: { result: string; counts: string }
 }
 
 export type BoardJobProject = { handle: string; name: string; phase: string | null; closedHow: string | null }

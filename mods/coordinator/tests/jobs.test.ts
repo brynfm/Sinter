@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { answered, commandEvent, compileGates, skillName, toolEvent, withResult } from '../hooks/jobs.ts'
+import { answered, commandEvent, compileGates, factEvent, skillName, toolEvent, withResult } from '../hooks/jobs.ts'
 
 test('a skill or command is named without its plugin', () => {
   expect(skillName('superpowers:writing-plans')).toBe('writing-plans')
@@ -57,4 +57,24 @@ test("task-done's event carries the last 2 KB of its answer; another shell event
   expect(done.kind === 'shell' && done.resultText?.length).toBe(2048)
   expect(done.kind === 'shell' && done.resultText?.endsWith('ledger: Task 3: complete')).toBe(true)
   expect(withResult({ kind: 'shell', command: 'task-start p.md 3' }, long)).toEqual({ kind: 'shell', command: 'task-start p.md 3' })
+})
+
+test("a fact command is a facts-only event, a subagent's or a failed one too; one denied or another command none", () => {
+  expect(factEvent({ tool: 'Bash', command: 'git commit -m x', agentId: 'a1' }, {})).toEqual({
+    kind: 'shell', command: 'git commit -m x', factsOnly: true,
+  })
+  expect(factEvent({ tool: 'PowerShell', command: 'python testing.py run --since b' }, { isError: true })).toEqual({
+    kind: 'shell', command: 'python testing.py run --since b', factsOnly: true,
+  })
+  expect(factEvent({ tool: 'Bash', command: 'git push origin main' }, { deny: 'no' })).toBe(null)
+  expect(factEvent({ tool: 'Bash', command: 'git status' }, {})).toBe(null)
+  expect(factEvent({ tool: 'Read', command: 'git commit' } as never, {})).toBe(null)
+})
+
+test("a fact command's event carries its answer's head and tail: a commit line comes first, a total line last", () => {
+  const long = `[main 1a2b3c4] x\n${'y'.repeat(20_000)}\ntotal 1.0 s: 1 pass, 0 reused; flags: none`
+  const event = withResult({ kind: 'shell', command: 'git commit -m x && python testing.py run', factsOnly: true }, long)
+  expect(event.kind === 'shell' && event.resultText?.startsWith('[main 1a2b3c4] x')).toBe(true)
+  expect(event.kind === 'shell' && event.resultText?.endsWith('flags: none')).toBe(true)
+  expect(event.kind === 'shell' && (event.resultText?.length ?? 0) <= 8193).toBe(true)
 })

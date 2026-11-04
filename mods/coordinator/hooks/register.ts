@@ -11,7 +11,7 @@ import {
 } from './advance.ts'
 import type { CoordinatorHeldDone } from '../types'
 import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
-import { answered, commandEvent, compileGates, toolEvent, withResult, type JobEvent } from './jobs.ts'
+import { answered, commandEvent, compileGates, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, wakePrompt, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
@@ -1392,7 +1392,8 @@ export const register: Register = (on, options) => {
   })
 
   // Stage moves (spec stage 2): a workflow skill, plan script or gate command the main loop ran, once it answered.
-  // A subagent's call, a refused or failed one: nothing. A hook that throws never fails the call (J28).
+  // A subagent's call, a refused or failed one: nothing. Else a fact command's (factEvent): its facts only, for any
+  // loop's call that ran. A hook that throws never fails the call (J28).
   // j631: refusals first, before a question is recorded and before the call runs: a subagent recording the user's
   // answer (D4); a question dialog while remote is in force (D2).
   on('tool.call', async ($, e, next) => {
@@ -1406,7 +1407,7 @@ export const register: Register = (on, options) => {
     if (question !== null) questionAsked($, question)
     const result = await next(e)
     if (question !== null) questionAnswered($, question)
-    const event = answered(result) ? toolEvent(e, live.gates) : null
+    const event = (answered(result) ? toolEvent(e, live.gates) : null) ?? factEvent(e, result)
     if (event !== null) await sendEvent($, withResult(event, result.text), next.signal)
     if (refreshesStatusLine(e)) refreshStatusLine($)
     return result

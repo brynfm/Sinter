@@ -35,6 +35,15 @@ REDIRECT = re.compile(r'[0-9]*[<>]')  # `2>`, `>`, `>>out`: never a script's arg
 # Commands that only show or search text: a gate named in their arguments is not a gate run (R20, plan review P6).
 TEXT_TOOLS = frozenset({'grep', 'rg', 'git', 'echo', 'printf', 'cat', 'sed', 'awk', 'findstr', 'Select-String',
                         'Write-Output', 'Write-Host'})
+# Job facts (OpenRig pick 3): only what a call's answer shows. git's `[branch hash] subject` after a commit; a push's
+# ref line, `a..b`, forced `+ a...b` or `* [new branch]` (a rejected `!` line or `Everything up-to-date`: no update);
+# testing.py's last `total <time>: <counts>; flags:` line.
+COMMIT_LINE = re.compile(r'^\[[^\]\n]*? ([0-9a-f]{7,40})\] ', re.M)
+PUSH_LINE = re.compile(r'^[ \t]*(?:\+[ \t]*)?(?:[0-9a-f]{7,40}\.\.\.?[0-9a-f]{7,40}|\*[ \t]+\[new branch\])'
+                       r'[ \t]+\S+[ \t]+->[ \t]+(\S+)', re.M)
+TOTAL_LINE = re.compile(r'^total [^:\n]*: ([^;\n]*); flags: ', re.M)
+GIT_VALUE_OPTIONS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace'})  # their value is the next word
+TEST_RUNNER = 'testing.py'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,6 +55,7 @@ class Event:
     args: str = ''
     command: str = ''
     result_text: str = ''
+    facts_only: bool = False  # a subagent's call or one that failed: its facts, never a stage move
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,6 +69,7 @@ class Invocation:
 class Shell:
     invocations: tuple[Invocation, ...]
     commands: tuple[tuple[str, ...], ...]  # each command's words from its command word; what never runs dropped (R20)
+    ran: tuple[tuple[str, ...], ...] = ()  # the same with the text tools' commands (git among them) kept: job facts
 
     def meets(self, patterns: Iterable[str]) -> bool:
         """A gate pattern meets a command when its match starts in the command word, each command tested alone
@@ -84,7 +95,7 @@ def read_event(data: object) -> Event | None:
         return value if isinstance(value, str) else ''
 
     event = Event(kind=data['kind'], skill=text('skill'), args=text('args'), command=text('command'),
-                  result_text=text('resultText'))
+                  result_text=text('resultText'), facts_only=data.get('factsOnly') is True and data['kind'] == 'shell')
     return event if (event.skill if event.kind == 'skill' else event.command) else None
 
 
@@ -208,6 +219,7 @@ def parse_shell(command: str, folder: Path) -> Shell:
     R36)."""
     invocations: list[Invocation] = []
     commands: list[tuple[str, ...]] = []
+    ran: list[tuple[str, ...]] = []
     here = folder
     for line in _lines(command):
         segment: list[str] = []
@@ -222,6 +234,7 @@ def parse_shell(command: str, folder: Path) -> Shell:
                 inner = parse_shell(runs, here)
                 invocations += inner.invocations
                 commands += inner.commands
+                ran += inner.ran
             if not words:
                 continue
             if words[0] == 'cd' and len(words) > 1:
@@ -235,7 +248,8 @@ def parse_shell(command: str, folder: Path) -> Shell:
                 invocations.append(Invocation(name, tuple(args), here))
             if name not in TEXT_TOOLS:
                 commands.append(tuple(words))
-    return Shell(tuple(invocations), tuple(commands))
+            ran.append(tuple(words))
+    return Shell(tuple(invocations), tuple(commands), tuple(ran))
 
 
 def plan_file(word: str, folder: Path, root: Path) -> tuple[str, Path]:
@@ -288,6 +302,8 @@ def apply_event(conn: store.Connection, owner: int, event: Event, stamp: str, ro
     if event.kind == 'skill':
         return _skill(conn, owner, event, stamp)
     shell = parse_shell(event.command, folder)
+    if event.facts_only:
+        return _facts(conn, owner, shell, event.result_text, stamp)
     said: list[str] = []
     for invocation in shell.invocations:
         if invocation.script == 'review-package':
@@ -299,7 +315,82 @@ def apply_event(conn: store.Connection, owner: int, event: Event, stamp: str, ro
         if current is not None and store.rank(current['stage']) < store.rank('gates'):
             store.set_stage(conn, current['id'], 'gates', stamp, 'mod', 'gate')
             said.append(f"j{current['id']}: {current['stage']} -> gates")
-    return said
+    return said + _facts(conn, owner, shell, event.result_text, stamp)
+
+
+def _program(word: str) -> str:
+    return re.split(r'[\\/]', word)[-1].lower()
+
+
+def _git_verb(words: tuple[str, ...]) -> str | None:
+    """`git [options] <verb> ...`'s verb; None for another command."""
+    if not words or _program(words[0]) not in ('git', 'git.exe'):
+        return None
+    rest = iter(words[1:])
+    for word in rest:
+        if word in GIT_VALUE_OPTIONS:
+            next(rest, None)
+        elif not word.startswith('-'):
+            return word
+    return None
+
+
+def _runs_tests(words: tuple[str, ...]) -> bool:
+    """The test runner's `run` in this command, as its program or a Python's script; never a text tool's argument."""
+    if not words or _script_name(words[0]) in TEXT_TOOLS:
+        return False
+    return any(_program(word) == TEST_RUNNER and words[place + 1:place + 2] == ('run',)
+               for place, word in enumerate(words))
+
+
+def _test_result(counts: str) -> str | None:
+    """`1 pass, 1 fail, 2 reused`'s verdict; nothing run or reused: None (no claim)."""
+    named = {word: int(number) for number, word in re.findall(r'([0-9]+) ([a-z ]+?)(?:,|$)', counts)}
+    if named.get('fail'):
+        return 'fail'
+    if named.get('cannot run'):
+        return 'cannot run'
+    return 'pass' if named.get('pass') or named.get('reused') else None
+
+
+def seen_facts(shell: Shell, text: str) -> list[tuple[str, str]]:
+    """The facts a command's answer shows, (kind, value) in order: a fact needs both its command and its line."""
+    verbs = {_git_verb(words) for words in shell.ran}
+    found = [('committed', hash_) for hash_ in COMMIT_LINE.findall(text)] if 'commit' in verbs else []
+    refs = PUSH_LINE.findall(text) if 'push' in verbs else []
+    found += [('pushed', refs[-1])] if refs else []
+    totals = TOTAL_LINE.findall(text) if any(_runs_tests(words) for words in shell.ran) else []
+    result = _test_result(totals[-1].strip()) if totals else None
+    found += [('tested', f'{result}: {totals[-1].strip()}')] if result else []
+    return found
+
+
+def _facts(conn: store.Connection, owner: int, shell: Shell, text: str, stamp: str) -> list[str]:
+    """The answer's facts onto the session's current job; none without one. A parse that fails records nothing."""
+    try:
+        found = seen_facts(shell, text) if text else []
+    except (re.error, ValueError, IndexError, TypeError):
+        return []
+    current = store.current_job(conn, owner) if found else None
+    if current is None:
+        return []
+    for kind, value in found:
+        store.add_job_fact(conn, current['id'], kind, value, stamp)
+    return [f"j{current['id']}: {kind} {value}" for kind, value in found]
+
+
+def fact_tags(facts: dict) -> list[str]:
+    """A job's facts as one tag (the text board; the page's jobFacts words them the same); none seen: none."""
+    words = []
+    committed = facts.get('committed')
+    if committed:
+        words.append(f"committed {committed['last']}" if committed['count'] == 1
+                     else f"committed {committed['count']}, last {committed['last']}")
+    if facts.get('pushed'):
+        words.append(f"pushed {facts['pushed']['ref']}")
+    if facts.get('tested'):
+        words.append(f"tests {facts['tested']['result']}")
+    return [' · '.join(words)] if words else []
 
 
 def _skill(conn: store.Connection, owner: int, event: Event, stamp: str) -> list[str]:

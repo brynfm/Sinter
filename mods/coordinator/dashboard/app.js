@@ -1429,13 +1429,26 @@
 
   const jobProgress = (j          )         => (j.plan ? `${j.stage} ${j.plan.done || 0}/${j.plan.total ?? '?'}` : j.stage)
 
-  // After the dots: time in stage (closed: how and when), origin, its project (`p1 design`, `p1 (dropped)`: projects
+  // A job's facts as one tag (sessions_jobs.fact_tags words them the same): only what its session's calls showed;
+  // {} says so; older data with no field: no tag.
+  const jobFacts = (j          )             => {
+    const f = j.facts
+    if (!f) return null
+    const words           = []
+    if (f.committed) words.push(f.committed.count === 1 ? `committed ${f.committed.last}` : `committed ${f.committed.count}, last ${f.committed.last}`)
+    if (f.pushed) words.push(`pushed ${f.pushed.ref}`)
+    if (f.tested) words.push(`tests ${f.tested.result}`)
+    return { text: words.length ? words.join(' · ') : 'no facts yet' }
+  }
+
+  // After the dots: time in stage (closed: how and when), its facts, origin, its project (`p1 design`, `p1 (dropped)`: projects
   // spec P5), held and on what, the owner's grant (current job only), set aside, a wait. `warn`: drawn amber, it needs
   // you.
   const jobTags = (j          , board       , now = Date.now())        => {
     const ago = (iso               )         => { const t = ms(iso); return Number.isFinite(t) ? span((now - t) / MIN) : '?' }
+    const facts = jobFacts(j)
     const tags        = [{ text: j.closedAt ? `${j.closedHow} ${ago(j.closedAt)} ago` : `${ago(j.stageAt)} in ${j.stage}` },
-      { text: ORIGIN_WORDS[j.origin] || `from ${j.from || 'another session'}` }]
+      ...(facts ? [facts] : []), { text: ORIGIN_WORDS[j.origin] || `from ${j.from || 'another session'}` }]
     if (j.project)
       tags.push({ text: `${j.project.handle}${j.project.closedHow ? ` (${j.project.closedHow})` : ''}${j.project.phase ? ` ${j.project.phase}` : ''}` })
     if (j.closedAt) return tags
