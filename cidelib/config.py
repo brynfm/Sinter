@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
-IGNORED_DIRS = ('__pycache__',)
+IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
 IGNORED_SUFFIXES = ('.pyc', '.tmp')
 HOOK_SCRIPT_SUFFIXES = ('.py', '.ps1', '.sh', '.cmd', '.js', '.ts')
 HEADING_LINE = re.compile(r'#{1,2} ')

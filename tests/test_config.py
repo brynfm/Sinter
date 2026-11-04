@@ -88,6 +88,8 @@ def test_desired_lists_skills_skill_md_last_then_hooks_then_claude_md(tmp_path):
     world.cide_file('skills/s/skill/SKILL.md', 'S')
     world.cide_file('skills/s/skill/z.py', 'Z')
     world.cide_file('skills/s/skill/__pycache__/z.cpython-313.pyc', 'junk')
+    world.cide_file('skills/s/skill/.mypy_cache/CACHEDIR.TAG', 'junk')
+    world.cide_file('skills/s/skill/.pytest_cache/v/x', 'junk')
     world.cide_file('third-party/pack/t/SKILL.md', 'T')
     world.cide_file('third-party/pack/LICENSE', 'MIT')
     world.cide_file('hooks/h.py', 'H')
