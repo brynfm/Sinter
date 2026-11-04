@@ -41,6 +41,10 @@ type JobRef = { handle: string; stage: string }
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
   ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; raised?: string }
 type CommandNeed = Need & { session: string; run: string; ask: AskRef }
+// One holder's needs under one header (T2): `age` the newest, `now` any waits now; `job` the job every item names
+// ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
+type NeedGroup = { key: string; name: string; term: string | null; space: string | null; needs: Need[]; now: boolean
+  age: number | null; job: string; jobsDiffer: boolean }
 // Whoever may ask you something: a session or the coordinator, as Needs you reads them.
 type Asker = { id: string; state: string | null; stuck: string; stuckKind?: string; age: number | null; asks?: BoardAsk[]; waitingFor?: string | null }
 type Pace = { used: number; gone: number | null; by: number | null; over: boolean; days: number }
@@ -269,7 +273,9 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   const agentsTotal = (board: Board): number =>
     board.sessions.reduce((sum, s) => sum + (s.agents || 0), 0) + (board.coordinator && board.coordinator.running ? board.coordinator.agents || 0 : 0)
 
+  // T2: a process that could not be checked (`unverified`) is unknown: its record's busy, idle or waiting is a guess.
   const stateText = (s: BoardSession, board: Board): { text: string; tone: string } => {
+    if (s.unverified) return { text: 'unknown' + cacheText(s, board), tone: '' }
     if (s.state === 'waiting') return { text: 'waiting for you', tone: 'warn' }
     if (s.isBusy) return { text: 'busy', tone: 'on' }
     const idle = since(s.idleMinutes, board)
@@ -1221,22 +1227,90 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return { id: target.id, name: s ? s.name : target.name }
   }
 
+  // T2 (the user, 2026-11-04: one session's name, [term], age and job typed once, not on each item): needs grouped by
+  // holder in needsOf's order, so coordinator first and `now` first still hold; raised work under its own header.
+  const needGroups = (needs: Need[]): NeedGroup[] => {
+    const groups = new Map<string, NeedGroup>()
+    for (const n of needs) {
+      const key = n.raised ? 'raised' : n.term || n.session || n.id || n.name
+      let group = groups.get(key)
+      if (!group) groups.set(key, group = { key, name: n.name, term: n.term, space: n.space, needs: [], now: false, age: null, job: '', jobsDiffer: false })
+      group.needs.push(n)
+      group.now = group.now || Boolean(n.now)
+      if (n.age !== null && (group.age === null || n.age < group.age)) group.age = n.age
+    }
+    const jobOf = (n: Need): string => (n.job ? `${n.job.handle} at ${n.job.stage}` : '')
+    for (const group of groups.values()) {
+      group.jobsDiffer = group.needs.some(n => jobOf(n) !== jobOf(group.needs[0]))
+      group.job = group.jobsDiffer ? '' : jobOf(group.needs[0])
+    }
+    return [...groups.values()]
+  }
+
+  // A header's count with its reasons, "3: 2 questions, 1 command": a prompt open now, an ask, a command to run, a
+  // stuck line on you, raised work.
+  const NEED_KINDS: [string, string, string][] = [['waiting', 'waiting', 'waiting'], ['question', 'question', 'questions'],
+    ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised']]
+  const needKind = (n: Need): string => n.raised ? 'raised' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
+    : n.now ? 'waiting' : 'stuck'
+  const needCount = (needs: Need[]): string => `${needs.length}: ${NEED_KINDS.map(([kind, one, more]) => {
+    const count = needs.filter(n => needKind(n) === kind).length
+    return count ? `${count} ${count === 1 ? one : more}` : ''
+  }).filter(Boolean).join(', ')}`
+
+  // Open unless the viewer shut it; shut by default unless an item waits now or it holds one (drawn as a plain row).
+  const needGroupOpen = (group: NeedGroup, chosen: Record<string, boolean>): boolean =>
+    chosen[group.key] ?? (group.now || group.needs.length === 1)
+  const needGroupToggled = (chosen: Record<string, boolean>, group: NeedGroup): Record<string, boolean> =>
+    ({ ...chosen, [group.key]: !needGroupOpen(group, chosen) })
+
+  // When it was asked, or that it waits on you now.
+  const needWhen = (now: boolean | undefined, age: number | null): HTMLElement | null =>
+    now ? h('span.state.now', {}, 'waiting on you now') : age !== null ? h('span.state', {}, `asked ${span(age)} ago`) : null
+
+  // One need as a row of its own: a group of one, as before T2.
+  const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElement => {
+    const opens = needOpens(board, n)
+    return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`, { tabindex: opens ? '0' : null,
+      onclick: opens ? () => openSession(opens.id, opens.name) : null,
+      onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
+      h('div.row-name', {}, h('span.name', {}, n.name)),
+      h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
+      h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
+      isCommand(n) ? runLine(n) : null)
+  }
+
+  // A group's header (name, [term], space, newest age, count and reasons, a shared job) and, open, its items with only
+  // what differs: the question, its job when the items' jobs differ, a `now` mark, the run button. A header click or
+  // its [+]/[-] toggles; an item's click opens its session, as a row's does.
+  const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string>, open: boolean): HTMLElement => {
+    const opens = needOpens(board, group.needs[0])
+    const toggle = (): void => toggleNeedGroup(group)
+    const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`,
+      { tabindex: opens ? '0' : null,
+        onclick: opens ? () => openSession(opens.id, opens.name) : null,
+        onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
+      h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
+        group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
+      isCommand(n) ? runLine(n) : null))) : null
+    return h(`li.row.needs.need-group${group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
+      h('div.need-head', { onclick: toggle },
+        h('div.row-name', {}, h('span.name', {}, group.name)),
+        h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `need:${group.key}`,
+          title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, open ? '[-]' : '[+]'),
+          termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
+          h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age),
+          group.job ? h('span.muted', {}, group.job) : null)),
+      items)
+  }
+
   const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): void => {
     const box = byId('needs')
     box.classList.toggle('has-items', needs.length > 0)
     fill(byId('needs-title'), 'Needs you', needs.length ? h('span.count', {}, ` ${needs.length}`) : null)
-    const rows = needs.map(n => {
-      const opens = needOpens(board, n)
-      return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`, { tabindex: opens ? '0' : null,
-        onclick: opens ? () => openSession(opens.id, opens.name) : null,
-        onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
-        h('div.row-name', {}, h('span.name', {}, n.name)),
-        h('div.row-top', {}, termControl(board, n.term),
-          n.space ? h('span.space-tag', {}, n.space) : null,
-          n.now ? h('span.state.now', {}, 'waiting on you now') : n.age !== null ? h('span.state', {}, `asked ${span(n.age)} ago`) : null),
-        h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
-        isCommand(n) ? runLine(n) : null)
-    })
+    const chosen = readNeedsOpen()
+    const rows = needGroups(needs).map(group =>
+      group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
     fill(byId('needs-rows'), rows.length ? rows : h('li.nothing', {}, board ? 'Nothing needs you.' : ''))
   }
 
@@ -1645,7 +1719,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const sleeping = asleep(s, board) && !needsYou(s)
     const folded = !sleeping && !openRows.has(s.id)
     const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}`
-    const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, {}, st.text, s.unverified ? ' (unverified)' : '')
+    const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
     // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
     // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
     if (sleeping)
@@ -1760,6 +1834,25 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     else open.add(id)
     openRowsKept.write(JSON.stringify([...open]))
     renderSessions(board, new Set())
+  }
+
+  // Needs-you groups a viewer opened or shut (T2), kept like the rows; keys of groups gone drop at the next toggle.
+  const needsOpenKept = keptChoice('needsOpen', 'claude-board-needs-open')
+  const readNeedsOpen = (): Record<string, boolean> => {
+    try {
+      const chosen: unknown = JSON.parse(needsOpenKept.read() || '{}')
+      return chosen && typeof chosen === 'object' ? chosen as Record<string, boolean> : {}
+    } catch {
+      return {}
+    }
+  }
+  const toggleNeedGroup = (group: NeedGroup): void => {
+    const board = data && data.board
+    const needs = board ? needsOf(board) : []
+    const keys = new Set(needGroups(needs).map(g => g.key))
+    const chosen = Object.fromEntries(Object.entries(readNeedsOpen()).filter(([key]) => keys.has(key)))
+    needsOpenKept.write(JSON.stringify(needGroupToggled(chosen, group)))
+    keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board || null, needs, new Set()))
   }
 
   // A folded space, per viewer: the side bar's own state, the browser's storage. DOM-side, so untested; foldKey is.
@@ -2051,7 +2144,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needGroupOpen, needGroupToggled, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,

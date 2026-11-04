@@ -72,13 +72,14 @@ def _warm_deadline(row: Row) -> datetime | None:
 
 
 def _board_standing(row: Row, now: datetime) -> str:
+    if row.status.endswith(', unverified'):
+        return 'unknown'  # T2: its process could not be checked; its record's busy or idle is a guess, its time too
     changed = row.record.status_updated_at if row.record is not None else None
     if row.record is None or row.record.status == 'busy' or changed is None:
         return row.status
     if now - changed < timedelta(minutes=ACTIVE_MINUTES):
         return row.status
-    unverified = ', unverified' if row.status.endswith(', unverified') else ''  # the time goes with the state
-    return f'{row.status[:len(row.status) - len(unverified)]} for {_age(_stamp(changed), now)}{unverified}'
+    return f'{row.status} for {_age(_stamp(changed), now)}'
 
 
 def _board_details(file: SessionFile | None, queued: list[Queued] | None = None) -> list[str]:

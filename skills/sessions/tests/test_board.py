@@ -87,8 +87,14 @@ def test_a_session_idle_or_waiting_ten_minutes_or_more_shows_for_how_long(tmp_pa
     assert 'ships (waiting (permission) for 3 h; no status)' in text
     assert 'terrain (busy; no status)' in text  # a running turn is never stopped
     assert 'UI (idle; no status)' in text  # under ten minutes: still between turns
-    unverified = board(tmp_path, sid=SID_C, pid=102, states={100: State.UNVERIFIED})
-    assert 'guns (idle for 25 min, unverified; no status)' in unverified
+
+
+def test_a_session_whose_process_could_not_be_checked_shows_unknown_never_a_guess(tmp_path):
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    write_record(tmp_path, 101, SID_B, statusUpdatedAt=1791316800000 - 25 * 60_000)  # NOW less 25 min
+    text = board(tmp_path, sid=SID_C, pid=102, states={100: State.UNVERIFIED, 101: State.UNVERIFIED})
+    assert 'guns (unknown; no status)' in text  # its record said busy
+    assert 'ships (unknown; no status)' in text  # idle for 25 min: the time goes with the state
 
 
 def test_a_status_whose_time_cannot_be_read_says_so(tmp_path):

@@ -629,6 +629,13 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .name.link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .row.needs.link { cursor: pointer; }
 .row.needs.link:hover .name { color: var(--amber); }
+/* A needs-you group (T2): its header toggles; its items under it, indented, each opening its session. */
+.need-head { cursor: pointer; }
+.need-items { margin: 2px 0 0; padding: 0 0 0 12px; }
+.need-item { padding: 2px 0; }
+.need-item.link { cursor: pointer; }
+.need-item.link:hover .question { color: var(--amber); }
+.need-item.arrived { animation: arrived 3s linear 2 both; }
 
 .meta {
   display: flex;
@@ -865,7 +872,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 
 /* The page's motion switch (app.js), off: everything holds still. */
 .board.still .bar, .board.still .meter > i, .board.still .row.flash, .board.still .row.unflash { transition: none; }
-.board.still .bar.busy::after, .board.still .row.changed, .board.still .row.arrived, .board.still .cursor { animation: none; }
+.board.still .bar.busy::after, .board.still .row.changed, .board.still .row.arrived, .board.still .need-item.arrived, .board.still .cursor { animation: none; }
 
 /* Spaces (spec 2026-10-14-spaces-design §3): a closed session inside its space, a need's space tag, the fold toggle. */
 .row.gone { opacity: .6; }
