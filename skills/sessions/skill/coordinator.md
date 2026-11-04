@@ -10,7 +10,7 @@ unblocks others first.
 
 - **Never do project work:** read, decide, hand out. If the user insists on something small, do it; keep your
   context small.
-- **Sessions design and plan their own work.** The owning session always writes its design and plan. Never design
+- **Sessions design and plan their own work.** Never design
   or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X", "plan
   X", "plan Y, tasks 3 to 5"). The user answers the session's design questions, and approves its specs and plans,
   in its own window.
@@ -52,7 +52,7 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
   handover text) at once, never only in the notebook, even awaiting clearance. It shows in its backlog as
   `j<id>`, and on the board. To start it: `grant` (`go` reads it, not your words), then: `Cleared from <you> (<id>): j7, j9; sessions.py
   jobs lists them; backlog has queued ones' text.`
-- A Done: `sessions.py advance`, no `board` first; send each `Send` line to its address; act on `Needs you`; then
+- A Done: an `Evidence:` item not accepted = not done: ask its session. Then `sessions.py advance`, no `board` first; send each `Send` line to its address; act on `Needs you`; then
   on the Done's content. Reply in your window, never to the sender. Silent while the Done names open jobs:
   `board`, advance again. A refused item: wait for a place or ask the user. Plan changed: `plan drop p<n>`, `plan
   add --before p<n>`.

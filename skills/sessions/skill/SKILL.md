@@ -35,7 +35,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 
 ## 2. Sending
 
-- Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its whole context, from the user's one usage window. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
+- Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its whole context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
 - **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
 - Hand over real work in another session's part, where the owner holds the context. Do small things yourself. To hand over a whole job of yours, name its `j<id>`.
 - **If you need the result to go on:**
@@ -58,11 +58,11 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 - **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question asked of the user that the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
 - **The user comes first.** If they write while you work on an entry, attend to them; the entry stays open.
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
-- **No acknowledgements:** the open entry is one. Reply with substance only: an answer, a hand-back, or a redirect.
+- **No acknowledgements:** reply only with an answer, a hand-back or a redirect.
 - **Not your part:** redirect it once, naming the right session. If you are already on its `Redirected from:` line, ask the user.
 - **Hand back by name:** look the requester up in the listing. If the id under that name is not the one on its `Reply to:` line, its conversation changed or closed: tell the user.
 - **Commits:** commit your own files by pathspec and name them in the hand-back. Where the handover touches a file holding uncommitted edits of yours, commit yours first, or follow the project's rule for shared files.
-- Tell the user in one line when you take a handover on, or a delivery notice says a message is held for approval.
+- Tell the user in one line when you take a handover on, or a notice says a message is held for approval.
 
 ## 4. Messages
 
@@ -92,6 +92,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
     Changed: <what, where>
     Commits: <hashes>
     Tested: <how, by the project's rules>
+    Evidence: <each Done-when item: accepted <pointer> | unverified | missing>
     Needs from you: <anything, or nothing>
 
 **Tell** an owner about a small edit you made in their part: one line, only when it changes something they rely on.
