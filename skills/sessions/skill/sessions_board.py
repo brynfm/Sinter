@@ -71,8 +71,13 @@ def _warm_deadline(row: Row) -> datetime | None:
     return None if busy or cheap else row.warmth.warm_until
 
 
+def _unchecked(row: Row) -> bool:
+    """Its process could not be checked (State.UNVERIFIED): the board shows it unknown, never busy or idle."""
+    return row.status.endswith(', unverified')
+
+
 def _board_standing(row: Row, now: datetime) -> str:
-    if row.status.endswith(', unverified'):
+    if _unchecked(row):
         return 'unknown'  # T2: its process could not be checked; its record's busy or idle is a guess, its time too
     changed = row.record.status_updated_at if row.record is not None else None
     if row.record is None or row.record.status == 'busy' or changed is None:
@@ -216,11 +221,13 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             closed = [line for entry, line in gone if space_of(spaces, entry.name) == label]
             if not members and not closed:
                 continue
-            busy = sum(1 for row in members if row.record is not None and row.record.status == 'busy')
+            unknown = sum(1 for row in members if _unchecked(row))  # T2: neither busy nor idle
+            busy = sum(1 for row in members if row.record is not None and row.record.status == 'busy'
+                       and not _unchecked(row))
             waiting = sum(1 for row in members if _asks_of(directory.files.get(row.session_id))
                           or _board_state(row, now).startswith('waiting')
                           or _stuck_kind(_file_status(directory.files.get(row.session_id))) == 'user')
-            counts = ([f'{busy} busy'] if busy else []) + (
+            counts = ([f'{busy} busy'] if busy else []) + ([f'{unknown} unknown'] if unknown else []) + (
                 [f'{waiting} wait{"s" if waiting == 1 else ""} on the user'] if waiting else [])
             lines.append(f'[{label or "No space"}] {len(members)} running'
                          + (': ' + ', '.join(counts) if counts else ''))

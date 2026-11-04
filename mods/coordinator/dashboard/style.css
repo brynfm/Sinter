@@ -288,6 +288,7 @@ button { font: inherit; color: inherit; }
 .bar.cleared:not(.filled) { background: transparent; box-shadow: inset 0 0 0 1px var(--c); }
 /* Queued work is a grey column; no tasks at all is hatched: a gap in the plan, easy to find. */
 .bar.queued { --c: var(--ghost); }
+.bar.unknown { --c: var(--text-muted); } /* T2: its process could not be checked: neither busy nor idle */
 .bar.empty { --c: var(--text-muted); background: repeating-linear-gradient(135deg, var(--c) 0 1px, transparent 1px 4px); }
 .bar.needs { --c: var(--amber); background: var(--c); }
 /* The coordinator (j381): first, set apart, outlined while idle; busy and needs-you colour it as any column. */
@@ -514,6 +515,7 @@ button { font: inherit; color: inherit; }
 .row.busy::before { background: var(--accent); }
 .row.cleared::before { box-shadow: inset 0 0 0 1px var(--accent); }
 .row.queued::before { background: var(--ghost); }
+.row.unknown::before { box-shadow: inset 0 0 0 1px var(--text-muted); }
 .row.empty::before { background: repeating-linear-gradient(135deg, var(--text-muted) 0 1px, transparent 1px 4px); }
 .readout .empty-count { color: var(--text); }
 .row.needs::before { background: var(--amber); }

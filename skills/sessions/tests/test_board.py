@@ -234,6 +234,13 @@ def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
         '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
 
 
+def test_a_space_counts_an_unchecked_session_unknown_never_busy(tmp_path):
+    mixed_crew(tmp_path)
+    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns', 'ships')))
+    text = board(tmp_path, states={100: State.UNVERIFIED})  # guns: its record says busy
+    assert '[Game] 2 running: 1 unknown, 2 wait on the user\n' in text
+
+
 def test_the_board_puts_unplaced_and_renamed_sessions_under_no_space_last(tmp_path):
     crew(tmp_path)
     with_spaces(tmp_path, Space('World', 'maps.', ('terrain', 'rifles')))  # guns was called rifles once

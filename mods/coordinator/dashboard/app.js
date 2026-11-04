@@ -46,6 +46,8 @@
 // ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
 
 
+// A viewer's open or shut for a NeedGroup, with the keys of its items waiting now when chosen.
+
 // Whoever may ask you something: a session or the coordinator, as Needs you reads them.
 
 
@@ -189,7 +191,10 @@
 
   // Idle is three things (user 2026-10-14): granted and not working, work queued but not granted, and nothing to do,
   // a session that may have been forgotten.
+  // Busy as far as the board can tell: an unchecked process (`unverified`, T2) is unknown, its own kind, never busy.
+  const busyNow = (s              )          => Boolean(s.isBusy) && !s.unverified
   const kindOf = (s              )       => {
+    if (s.unverified) return 'unknown'
     if (s.isBusy) return 'busy'
     if (holdsClearance(s)) return 'cleared'
     return hasWork(s) ? 'queued' : 'empty'
@@ -198,7 +203,7 @@
   // Idle six hours or more: drawn as a short row, in whichever group it belongs to.
   const asleep = (s              , board       )          => {
     const idle = since(s.idleMinutes, board)
-    return !s.isBusy && idle !== null && idle >= LONG_IDLE_MIN
+    return !busyNow(s) && idle !== null && idle >= LONG_IDLE_MIN
   }
 
   const GROUPS                                  = [
@@ -206,10 +211,11 @@
     { kind: 'cleared', title: 'Granted, not working' },
     { kind: 'queued', title: 'Tasks queued, not granted' },
     { kind: 'empty', title: 'No tasks' },
+    { kind: 'unknown', title: 'Unknown: its process could not be checked' },
   ]
 
   const counts = (board       )                       => {
-    const out = { busy: 0, cleared: 0, queued: 0, empty: 0 }
+    const out = { busy: 0, cleared: 0, queued: 0, empty: 0, unknown: 0 }
     for (const s of board.sessions) out[kindOf(s)]++
     return out
   }
@@ -218,9 +224,9 @@
 
   const sorted = (board       )                 => {
     const rank = (s              )         => {
-      if (s.isBusy) return 0
+      if (busyNow(s)) return 0
       if (needsYou(s)) return 1
-      return { busy: 0, cleared: 2, queued: 3, empty: 4 }[kindOf(s)]
+      return { busy: 0, cleared: 2, queued: 3, empty: 4, unknown: 5 }[kindOf(s)]
     }
     return [...board.sessions].sort(
       (a, b) => rank(a) - rank(b) || idleOf(a, board) - idleOf(b, board) || nameOf(a).localeCompare(nameOf(b)),
@@ -242,7 +248,7 @@
     const fresh = Math.max(0, 1 - Math.log10(age / window) / Math.log10(GRAPH_SPAN_MIN / window))
     return Math.round(GRAPH_FLOOR + (GRAPH_COLD - GRAPH_FLOOR) * fresh)
   }
-  const heightOf = (s              , board       )         => heightFor(s.isBusy, s.idleMinutes, s.warmUntil, needsYou(s), board)
+  const heightOf = (s              , board       )         => heightFor(busyNow(s), s.idleMinutes, s.warmUntil, needsYou(s), board)
 
   // A column's fill (j382, the user 2026-10-20): the context used against the size a session compacts at, in percent;
   // the hollow above it is the context free. Null, a solid column, when either is unknown. Any context shows.
@@ -1124,7 +1130,7 @@
     const agents = agentsTotal(board)
     return [...(kinds.busy ? [`${kinds.busy} busy`] : []), ...(needs ? [`${needs} need${needs === 1 ? 's' : ''} you`] : []),
       ...(kinds.cleared ? [`${kinds.cleared} cleared`] : []), ...(kinds.queued ? [`${kinds.queued} queued`] : []),
-      ...(kinds.empty ? [`${kinds.empty} no tasks`] : []), ...(agents ? [`${agents} agent${agents === 1 ? '' : 's'}`] : [])]
+      ...(kinds.empty ? [`${kinds.empty} no tasks`] : []), ...(kinds.unknown ? [`${kinds.unknown} unknown`] : []), ...(agents ? [`${agents} agent${agents === 1 ? '' : 's'}`] : [])]
   }
 
   const renderReadout = (board                          , needsList               )       => {
@@ -1173,9 +1179,11 @@
       const found         = []
       if (stuck && !asksOf(who).some(a => a.why === stuck))
         found.push({ id, term: who.id, name, space, question: stuck, age: who.age, job: currentJobOf(board, who.id) })
+      // T2: an unchecked process's prompt may be open: kept, said so, never `now` (its row says unknown).
+      const waits = who.waitingFor ? ` for ${who.waitingFor}` : ' for your answer in its window'
       if (who.state === 'waiting')
-        found.push({ id, term: who.id, name, space, question: `Waiting${who.waitingFor ? ` for ${who.waitingFor}` : ' for your answer in its window'}.`,
-          age: null, job: currentJobOf(board, who.id), now: true })
+        found.push({ id, term: who.id, name, space, question: who.unverified ? `May be waiting${waits} (its process could not be checked).` : `Waiting${waits}.`,
+          age: null, job: currentJobOf(board, who.id), now: !who.unverified, waiting: true })
       return found
     }
     const co = board.coordinator
@@ -1187,7 +1195,7 @@
         ...asked(co, null, co.name).filter(n => !n.run || !sessionRuns.has(command(n.run))))
     for (const s of sorted(board)) {
       const who        = { id: s.id, state: s.state, stuck: s.status ? s.status.stuck : '', stuckKind: s.status?.stuckKind,
-        age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor }
+        age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
       out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
     }
     // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
@@ -1207,7 +1215,7 @@
   }
 
   const needKey = (n      )         => n.raised ? `raised#${n.raised}`
-    : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now ? '#now' : ''}`
+    : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
   // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
   // it against its own latest data first); on the browser page the command alone, to copy.
@@ -1253,17 +1261,27 @@
   const NEED_KINDS                             = [['waiting', 'waiting', 'waiting'], ['question', 'question', 'questions'],
     ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised']]
   const needKind = (n      )         => n.raised ? 'raised' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
-    : n.now ? 'waiting' : 'stuck'
+    : n.waiting ? 'waiting' : 'stuck'
   const needCount = (needs        )         => `${needs.length}: ${NEED_KINDS.map(([kind, one, more]) => {
     const count = needs.filter(n => needKind(n) === kind).length
     return count ? `${count} ${count === 1 ? one : more}` : ''
   }).filter(Boolean).join(', ')}`
 
-  // Open unless the viewer shut it; shut by default unless an item waits now or it holds one (drawn as a plain row).
-  const needGroupOpen = (group           , chosen                         )          =>
-    chosen[group.key] ?? (group.now || group.needs.length === 1)
-  const needGroupToggled = (chosen                         , group           )                          =>
-    ({ ...chosen, [group.key]: !needGroupOpen(group, chosen) })
+  // A viewer's choice for a group: open or shut, and the keys of its items waiting now when made. Default: open up to
+  // NEED_GROUP_OPEN_MOST items or when one waits now. A shut choice gives way to an item waiting now that came after it
+  // (T2 review: a shut group hid an urgent ask; `.board.still` stops the flash, so opening is the signal).
+  const NEED_GROUP_OPEN_MOST = 3
+  const nowKeys = (group           )           => group.needs.filter(n => n.now).map(needKey)
+  const needGroupOpen = (group           , chosen                            )          => {
+    const choice = chosen[group.key]
+    const overtaken = choice && !choice.open && nowKeys(group).some(key => !choice.now.includes(key))
+    return choice && !overtaken ? choice.open : group.now || group.needs.length <= NEED_GROUP_OPEN_MOST
+  }
+  const needGroupToggled = (chosen                            , group           )                             =>
+    ({ ...chosen, [group.key]: { open: !needGroupOpen(group, chosen), now: nowKeys(group) } })
+  // The choices still standing: of groups on show, not overtaken by an item waiting now.
+  const needChoicesKept = (chosen                            , groups             )                             =>
+    Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
 
   // When it was asked, or that it waits on you now.
   const needWhen = (now                     , age               )                     =>
@@ -1273,7 +1291,7 @@
   const needRow = (board              , n      , arrived             )              => {
     const opens = needOpens(board, n)
     return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`, { tabindex: opens ? '0' : null,
-      onclick: opens ? () => openSession(opens.id, opens.name) : null,
+      'data-focus': `need:${needKey(n)}`, onclick: opens ? () => openSession(opens.id, opens.name) : null,
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('div.row-name', {}, h('span.name', {}, n.name)),
       h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
@@ -1288,16 +1306,17 @@
     const opens = needOpens(board, group.needs[0])
     const toggle = ()       => toggleNeedGroup(group)
     const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`,
-      { tabindex: opens ? '0' : null,
+      { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`,
         onclick: opens ? () => openSession(opens.id, opens.name) : null,
         onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
         group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
       isCommand(n) ? runLine(n) : null))) : null
-    return h(`li.row.needs.need-group${group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
+    // Open, the new item flashes, not the whole group.
+    return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
       h('div.need-head', { onclick: toggle },
         h('div.row-name', {}, h('span.name', {}, group.name)),
-        h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `need:${group.key}`,
+        h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
           title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, open ? '[-]' : '[+]'),
           termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
           h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age),
@@ -1309,8 +1328,11 @@
     const box = byId('needs')
     box.classList.toggle('has-items', needs.length > 0)
     fill(byId('needs-title'), 'Needs you', needs.length ? h('span.count', {}, ` ${needs.length}`) : null)
-    const chosen = readNeedsOpen()
-    const rows = needGroups(needs).map(group =>
+    const groups = needGroups(needs)
+    const read = readNeedsOpen()
+    const chosen = needChoicesKept(read, groups)
+    if (Object.keys(chosen).length !== Object.keys(read).length) writeNeedsOpen(chosen)
+    const rows = groups.map(group =>
       group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
     fill(byId('needs-rows'), rows.length ? rows : h('li.nothing', {}, board ? 'Nothing needs you.' : ''))
   }
@@ -1407,7 +1429,7 @@
   }
   // The words before a Needs you question that name the session's current job (J35); a question that already says
   // it waits ("Waiting for permission.") gets the job alone (review P7).
-  const needLead = (n      )         => (!n.job ? '' : /^waiting\b/i.test(n.question || '') ? `${n.job.handle} at ${n.job.stage}: `
+  const needLead = (n      )         => (!n.job ? '' : /^(may be )?waiting\b/i.test(n.question || '') ? `${n.job.handle} at ${n.job.stage}: `
     : `${n.job.handle} at ${n.job.stage}, waiting on you: `)
 
   // ---- Projects (pure) --------------------------------------------------------------------------------------------
@@ -1839,20 +1861,22 @@
 
   // Needs-you groups a viewer opened or shut (T2), kept like the rows; keys of groups gone drop at the next toggle.
   const needsOpenKept = keptChoice('needsOpen', 'claude-board-needs-open')
-  const readNeedsOpen = ()                          => {
+  const readNeedsOpen = ()                             => {
     try {
       const chosen          = JSON.parse(needsOpenKept.read() || '{}')
-      return chosen && typeof chosen === 'object' ? chosen                            : {}
+      if (!chosen || typeof chosen !== 'object') return {}
+      // Only well-formed choices: storage this page wrote, an older shape dropped.
+      return Object.fromEntries(Object.entries(chosen                                              )
+        .filter(([, c]) => c && typeof c.open === 'boolean' && Array.isArray(c.now)))
     } catch {
       return {}
     }
   }
+  const writeNeedsOpen = (chosen                            )       => needsOpenKept.write(JSON.stringify(chosen))
   const toggleNeedGroup = (group           )       => {
     const board = data && data.board
     const needs = board ? needsOf(board) : []
-    const keys = new Set(needGroups(needs).map(g => g.key))
-    const chosen = Object.fromEntries(Object.entries(readNeedsOpen()).filter(([key]) => keys.has(key)))
-    needsOpenKept.write(JSON.stringify(needGroupToggled(chosen, group)))
+    writeNeedsOpen(needGroupToggled(readNeedsOpen(), group))
     keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board || null, needs, new Set()))
   }
 
@@ -2093,7 +2117,7 @@
     const rise = !rendered && board && !still
     if (rise) root.classList.add('rising')
     renderHeader(board, needs)
-    renderNeeds(board, needs, arrived)
+    keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
     renderProjects(board)
     renderJobs(board)
     renderSessions(board, changed)
@@ -2145,7 +2169,7 @@
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needGroupOpen, needGroupToggled, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needGroupOpen, needGroupToggled, needChoicesKept, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
