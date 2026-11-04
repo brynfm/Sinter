@@ -7,13 +7,16 @@ export const MAPPED_SKILLS = ['brainstorming', 'writing-plans', 'executing-plans
 export const PLAN_SCRIPTS = ['task-start', 'task-brief', 'task-done', 'review-package']
 const RESULT_TEXT_MAX = 2048 // task-done prints its ledger line last (R31)
 // Job facts (OpenRig pick 3): a command that may show a commit, a push or a test run's total; sessions.py parses the
-// command and its answer strictly, this only picks what to send. Its answer's head (git commit's `[branch hash]`) and
-// tail (push ref lines, testing.py's total line), FACT_TEXT_MAX in all.
-const FACT_COMMAND = /\bgit\b[\s\S]*\b(?:commit|push)\b|testing\.py/
+// command and its answer strictly, this only picks what to send (each one sent holds its call ~0.3 s): `git [options]
+// commit|push` or a Python's `testing.py run` as a command, at the start or after `;`, `&`, `|`, `(` or a new line.
+// Its answer's head (git commit's `[branch hash]`) and tail (push ref lines, testing.py's total line), FACT_TEXT_MAX in all.
+const GIT_FACT = /(?:^|[;&|(\n])[ \t]*(?:[^\s;&|]*[\\/])?git(?:\.exe)?(?:[ \t]+(?:-[Cc][ \t]+\S+|-\S+))*[ \t]+(?:commit|push)\b/
+const TEST_FACT = /(?:^|[;&|(\n])[ \t]*(?:(?:[^\s;&|]*[\\/])?(?:py|python[0-9.]*)(?:\.exe)?(?:[ \t]+-\S+)*[ \t]+)?["']?[^\s;&|"']*testing\.py["']?[ \t]+run\b/
+export const factCommand = (command: string): boolean => GIT_FACT.test(command) || TEST_FACT.test(command)
 const FACT_TEXT_MAX = 8192
 
 export type JobEvent = { kind: 'skill'; skill: string; args: string }
-  | { kind: 'shell'; command: string; resultText?: string; factsOnly?: boolean }
+  | { kind: 'shell'; command: string; resultText?: string; factsOnly?: boolean; startedAt?: number }
 
 // `superpowers:brainstorming` -> `brainstorming`.
 export const skillName = (name: string) => name.slice(name.lastIndexOf(':') + 1).trim()
@@ -57,16 +60,18 @@ export const answered = (result: { deny?: unknown; isError?: unknown }) => resul
 // A shell call that may show a job fact, as a facts-only event (never a stage move): a subagent's too (its work is the
 // job's), a failed one too (a test run that failed exits 1); a refused one never ran: none.
 export const factEvent = (e: ToolCall, result: { deny?: unknown }): JobEvent | null =>
-  result.deny === undefined && (e.tool === 'Bash' || e.tool === 'PowerShell') && typeof e.command === 'string' && FACT_COMMAND.test(e.command)
+  result.deny === undefined && (e.tool === 'Bash' || e.tool === 'PowerShell') && typeof e.command === 'string' && factCommand(e.command)
     ? { kind: 'shell', command: e.command, factsOnly: true } : null
 
 const headAndTail = (text: string): string =>
   text.length <= FACT_TEXT_MAX ? text : `${text.slice(0, FACT_TEXT_MAX / 2)}\n${text.slice(-FACT_TEXT_MAX / 2)}`
 
 // task-done's answer travels with its event: sessions.py looks for the ledger line in it; a fact command's, for its
-// facts (its tail keeps task-done's ledger line).
-export const withResult = (event: JobEvent, text: string | undefined): JobEvent => {
+// facts (its tail keeps task-done's ledger line), with when the call started (`startedAt`, ms): a test run redirected
+// to a file is read from it only when the file is no older.
+export const withResult = (event: JobEvent, text: string | undefined, startedAt?: number): JobEvent => {
   if (event.kind !== 'shell') return event
-  if (FACT_COMMAND.test(event.command)) return { ...event, resultText: headAndTail(text ?? '') }
+  if (factCommand(event.command))
+    return { ...event, resultText: headAndTail(text ?? ''), ...(startedAt !== undefined ? { startedAt } : {}) }
   return event.command.includes('task-done') ? { ...event, resultText: (text ?? '').slice(-RESULT_TEXT_MAX) } : event
 }

@@ -1430,7 +1430,7 @@
   const jobProgress = (j          )         => (j.plan ? `${j.stage} ${j.plan.done || 0}/${j.plan.total ?? '?'}` : j.stage)
 
   // A job's facts as one tag (sessions_jobs.fact_tags words them the same): only what its session's calls showed;
-  // {} says so; older data with no field: no tag.
+  // {} says so on an open job (a closed one may predate facts); older data with no field: no tag.
   const jobFacts = (j          )             => {
     const f = j.facts
     if (!f) return null
@@ -1438,7 +1438,7 @@
     if (f.committed) words.push(f.committed.count === 1 ? `committed ${f.committed.last}` : `committed ${f.committed.count}, last ${f.committed.last}`)
     if (f.pushed) words.push(`pushed ${f.pushed.ref}`)
     if (f.tested) words.push(`tests ${f.tested.result}`)
-    return { text: words.length ? words.join(' · ') : 'no facts yet' }
+    return words.length ? { text: words.join(' · ') } : j.closedAt ? null : { text: 'no facts yet' }
   }
 
   // After the dots: time in stage (closed: how and when), its facts, origin, its project (`p1 design`, `p1 (dropped)`: projects

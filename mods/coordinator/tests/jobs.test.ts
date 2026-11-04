@@ -78,3 +78,18 @@ test("a fact command's event carries its answer's head and tail: a commit line c
   expect(event.kind === 'shell' && event.resultText?.endsWith('flags: none')).toBe(true)
   expect(event.kind === 'shell' && (event.resultText?.length ?? 0) <= 8193).toBe(true)
 })
+
+test('only git commit or push and testing.py run as commands are fact commands', () => {
+  for (const command of ['git -C repo commit -m x', 'cd x && git push origin main', 'python skills/testing/skill/testing.py run --since b > f 2>&1',
+    'git add a; git commit -F msg.txt'])
+    expect(factEvent({ tool: 'Bash', command }, {})).not.toBe(null)
+  for (const command of ['cat .git/hooks/commit-msg', 'git status; cat commit.md', 'python testing.py status --json', 'grep testing.py run.md',
+    'git log --grep push'])
+    expect(factEvent({ tool: 'Bash', command }, {})).toBe(null)
+})
+
+test("a fact command's event carries when the call started; another event none", () => {
+  const event = withResult({ kind: 'shell', command: 'python testing.py run', factsOnly: true }, '', 1_700_000_000_000)
+  expect(event.kind === 'shell' && event.startedAt).toBe(1_700_000_000_000)
+  expect(withResult({ kind: 'shell', command: 'task-start p.md 3' }, '', 5)).toEqual({ kind: 'shell', command: 'task-start p.md 3' })
+})

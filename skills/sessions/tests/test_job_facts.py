@@ -1,5 +1,7 @@
 """Job facts (OpenRig pick 3): what a session's calls showed for its current job: a commit, a push that updated a
 branch, a test run's total line. Only what the call's answer shows; a parse that fails records nothing."""
+import os
+
 import pytest
 
 import sessions_jobs as jobs
@@ -22,9 +24,9 @@ def db(tmp_path):
     return conn, owner, tmp_path, job
 
 
-def run(db, command, result, facts_only=False, gates=()):
+def run(db, command, result, facts_only=False, gates=(), started=None):
     conn, owner, root, _ = db
-    event = jobs.Event(kind='shell', command=command, result_text=result, facts_only=facts_only)
+    event = jobs.Event(kind='shell', command=command, result_text=result, facts_only=facts_only, started=started)
     return jobs.apply_event(conn, owner, event, STAMP, root, root, list(gates))
 
 
@@ -73,10 +75,12 @@ def test_facts_attach_to_the_current_job_only(db):
     second = store.new_job(conn, owner, 'Load the gun', 'build', STAMP, 'mod', current=True)
     run(db, 'git commit -m x', COMMITTED, facts_only=True)
     assert facts(db, second)['committed']['count'] == 1 and facts(db, first) == {}
-    store.make_current(conn, second, STAMP, current=False) if 'current' in store.make_current.__code__.co_varnames \
-        else conn.execute('UPDATE jobs SET current = 0')
+    store.make_current(conn, first, STAMP)
     run(db, 'git commit -m x', COMMITTED)
-    assert facts(db, second)['committed']['count'] == 1 and facts(db, first) == {}
+    assert facts(db, second)['committed']['count'] == 1 and facts(db, first)['committed']['count'] == 1
+    conn.execute('UPDATE jobs SET current = 0')  # no current job: nothing to attach to
+    run(db, 'git commit -m x', COMMITTED)
+    assert facts(db, second)['committed']['count'] == 1 and facts(db, first)['committed']['count'] == 1
 
 
 def test_several_commits_count_and_keep_the_last_hash(db):
@@ -96,3 +100,47 @@ def test_the_text_boards_tags_name_each_fact_seen():
     assert jobs.fact_tags({'committed': {'count': 3, 'last': '1a2b3c4'}, 'pushed': {'ref': 'main'},
                            'tested': {'result': 'pass', 'counts': '1 pass'}}) == [
         'committed 3, last 1a2b3c4 · pushed main · tests pass']
+
+
+def test_a_pulls_fetched_ref_lines_are_no_push(db):
+    run(db, 'git pull --rebase origin main && git push origin main',
+        'From github.com:owner/repo\n * branch            main       -> FETCH_HEAD\n'
+        '   9f8e7d6..1a2b3c4  main       -> origin/main\nCONFLICT (content): Merge conflict in x\n')
+    assert facts(db) == {}
+
+
+def test_a_ref_line_naming_a_remotes_branch_is_no_push(db):
+    run(db, 'git push origin main', 'To github.com:owner/repo.git\n   9f8e7d6..1a2b3c4  main -> origin/main\n')
+    assert facts(db) == {}
+
+
+def test_a_dry_run_push_records_nothing(db):
+    run(db, 'git push --dry-run origin main', PUSHED)
+    assert facts(db) == {}
+
+
+def test_a_push_of_several_refs_names_its_branches_not_its_tags(db):
+    run(db, 'git push --follow-tags origin main dev',
+        'To github.com:owner/repo.git\n   9f8e7d6..1a2b3c4  main -> main\n'
+        ' * [new branch]      dev -> dev\n * [new tag]         v1 -> v1\n')
+    assert facts(db)['pushed'] == {'ref': 'main, dev'}
+
+
+@pytest.mark.parametrize('redirect', ['> out.txt 2>&1', '>out.txt', '*> out.txt', '2>&1 | Out-File out.txt',
+                                      '| Out-File -Encoding utf8 out.txt', '| tee out.txt', '> "out.txt"',
+                                      '| Tee-Object -FilePath out.txt'])
+def test_a_test_run_redirected_to_a_file_is_read_from_it(db, redirect):
+    _, _, root, _ = db
+    (root / 'out.txt').write_text(TESTED, encoding='utf-8')
+    started = (os.path.getmtime(root / 'out.txt') - 5) * 1000
+    run(db, f'python skills/testing/skill/testing.py run --since 6aa5d98 {redirect}', '', started=started)
+    assert facts(db)['tested'] == {'result': 'pass', 'counts': '1 pass, 1 reused'}
+
+
+def test_a_redirect_file_older_than_the_call_is_stale(db):
+    _, _, root, _ = db
+    (root / 'out.txt').write_text(TESTED, encoding='utf-8')
+    started = (os.path.getmtime(root / 'out.txt') + 5) * 1000
+    run(db, 'python testing.py run --since x > out.txt 2>&1', '', started=started)
+    run(db, 'python testing.py run --since x > out.txt 2>&1', '')  # no start time: freshness unproven
+    assert facts(db) == {}

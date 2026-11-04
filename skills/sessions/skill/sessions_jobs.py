@@ -36,14 +36,26 @@ REDIRECT = re.compile(r'[0-9]*[<>]')  # `2>`, `>`, `>>out`: never a script's arg
 TEXT_TOOLS = frozenset({'grep', 'rg', 'git', 'echo', 'printf', 'cat', 'sed', 'awk', 'findstr', 'Select-String',
                         'Write-Output', 'Write-Host'})
 # Job facts (OpenRig pick 3): only what a call's answer shows. git's `[branch hash] subject` after a commit; a push's
-# ref line, `a..b`, forced `+ a...b` or `* [new branch]` (a rejected `!` line or `Everything up-to-date`: no update);
-# testing.py's last `total <time>: <counts>; flags:` line.
+# ref line, `a..b`, forced `+ a...b` or `* [new branch]`, under its `To <url>` line (a fetch's under `From <url>`; a
+# rejected `!` line, `[new tag]` or `Everything up-to-date`: no branch updated); testing.py's last
+# `total <time>: <counts>; flags:` line, in its answer or the file it was redirected to.
 COMMIT_LINE = re.compile(r'^\[[^\]\n]*? ([0-9a-f]{7,40})\] ', re.M)
 PUSH_LINE = re.compile(r'^[ \t]*(?:\+[ \t]*)?(?:[0-9a-f]{7,40}\.\.\.?[0-9a-f]{7,40}|\*[ \t]+\[new branch\])'
                        r'[ \t]+\S+[ \t]+->[ \t]+(\S+)', re.M)
 TOTAL_LINE = re.compile(r'^total [^:\n]*: ([^;\n]*); flags: ', re.M)
 GIT_VALUE_OPTIONS = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace'})  # their value is the next word
+PUSH_VALUE_OPTIONS = frozenset({'-o', '--push-option', '--repo', '--receive-pack', '--exec'})
+PUSH_DRY_RUN = frozenset({'-n', '--dry-run'})
 TEST_RUNNER = 'testing.py'
+RUNNER_RUN = re.compile(r'testing\.py["\']?[ \t]+run\b')
+COMMAND_END = re.compile(r'&&|\|\||;')  # where the runner's command ends; a pipe goes on (`| tee f`)
+QUOTED_OR_WORD = r'"[^"]*"|\'[^\']*\'|[^\s;&|<>]+'
+# stdout to a file: `> f`, `>f`, `>> f`, `1> f`, `*> f`, `&> f`; never `2> f` (stderr only) nor `2>&1`.
+OUTPUT_REDIRECT = re.compile(rf'(?<![0-9&>])[*1&]?>>?(?!&)[ \t]*({QUOTED_OR_WORD})')
+PIPE_FILE = re.compile(rf'\|[ \t]*(?:Tee-Object|Out-File|tee(?:\.exe)?)(?![^\s;&|])((?:[ \t]+(?:{QUOTED_OR_WORD}))*)', re.I)
+PATH_FLAGS = frozenset({'-filepath', '-literalpath', '-path'})  # Out-File, Tee-Object: the next word is the file
+VALUE_FLAGS_OUT = frozenset({'-encoding', '-width', '-variable'})  # a flag whose value is not the file
+OUTPUT_TAIL_BYTES = 65536  # the total line is the run's last
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,6 +68,7 @@ class Event:
     command: str = ''
     result_text: str = ''
     facts_only: bool = False  # a subagent's call or one that failed: its facts, never a stage move
+    started: float | None = None  # when the call started, ms since the epoch (the mod's clock): a redirect file's age
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,6 +99,10 @@ class Shell:
         return False
 
 
+def _started(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
 def read_event(data: object) -> Event | None:
     if not isinstance(data, dict) or data.get('kind') not in ('skill', 'shell'):
         return None
@@ -95,7 +112,8 @@ def read_event(data: object) -> Event | None:
         return value if isinstance(value, str) else ''
 
     event = Event(kind=data['kind'], skill=text('skill'), args=text('args'), command=text('command'),
-                  result_text=text('resultText'), facts_only=data.get('factsOnly') is True and data['kind'] == 'shell')
+                  result_text=text('resultText'), facts_only=data.get('factsOnly') is True and data['kind'] == 'shell',
+                  started=_started(data.get('startedAt')))
     return event if (event.skill if event.kind == 'skill' else event.command) else None
 
 
@@ -303,7 +321,7 @@ def apply_event(conn: store.Connection, owner: int, event: Event, stamp: str, ro
         return _skill(conn, owner, event, stamp)
     shell = parse_shell(event.command, folder)
     if event.facts_only:
-        return _facts(conn, owner, shell, event.result_text, stamp)
+        return _facts(conn, owner, shell, event, folder, stamp)
     said: list[str] = []
     for invocation in shell.invocations:
         if invocation.script == 'review-package':
@@ -315,7 +333,7 @@ def apply_event(conn: store.Connection, owner: int, event: Event, stamp: str, ro
         if current is not None and store.rank(current['stage']) < store.rank('gates'):
             store.set_stage(conn, current['id'], 'gates', stamp, 'mod', 'gate')
             said.append(f"j{current['id']}: {current['stage']} -> gates")
-    return said + _facts(conn, owner, shell, event.result_text, stamp)
+    return said + _facts(conn, owner, shell, event, folder, stamp)
 
 
 def _program(word: str) -> str:
@@ -353,23 +371,110 @@ def _test_result(counts: str) -> str | None:
     return 'pass' if named.get('pass') or named.get('reused') else None
 
 
-def seen_facts(shell: Shell, text: str) -> list[tuple[str, str]]:
-    """The facts a command's answer shows, (kind, value) in order: a fact needs both its command and its line."""
-    verbs = {_git_verb(words) for words in shell.ran}
-    found = [('committed', hash_) for hash_ in COMMIT_LINE.findall(text)] if 'commit' in verbs else []
-    refs = PUSH_LINE.findall(text) if 'push' in verbs else []
-    found += [('pushed', refs[-1])] if refs else []
-    totals = TOTAL_LINE.findall(text) if any(_runs_tests(words) for words in shell.ran) else []
-    result = _test_result(totals[-1].strip()) if totals else None
-    found += [('tested', f'{result}: {totals[-1].strip()}')] if result else []
+def _push_remote(words: tuple[str, ...]) -> str | None:
+    """A `git push`'s remote (`origin` when it names none); None for a dry run, which updates nothing."""
+    rest = iter(words[words.index('push') + 1:])
+    for word in rest:
+        if word in PUSH_DRY_RUN:
+            return None
+        if word in PUSH_VALUE_OPTIONS:
+            next(rest, None)
+        elif not word.startswith('-'):
+            return None if any(later in PUSH_DRY_RUN for later in rest) else word
+    return 'origin'
+
+
+def _pushed_refs(text: str, remotes: set[str]) -> list[str]:
+    """The branches a push's answer shows updated: ref lines under a `To` line, never a remote's tracking branch."""
+    refs: list[str] = []
+    pushing = False
+    for line in text.splitlines():
+        if line.startswith(('To ', 'From ')):
+            pushing = line.startswith('To ')
+            continue
+        match = PUSH_LINE.match(line) if pushing else None
+        ref = match.group(1) if match is not None else None
+        if ref and ref not in refs and not ref.startswith(('refs/remotes/', 'refs/tags/')) \
+                and ('/' not in ref or ref.split('/', 1)[0] not in remotes | {'origin'}):
+            refs.append(ref)
+    return refs
+
+
+def _unquoted_word(word: str) -> str:
+    return word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in '"\'' else word
+
+
+def _run_outputs(command: str, folder: Path) -> list[Path]:
+    """The files a test run's output was sent to (`> f`, `*> f`, `| Out-File f`, `| tee f`): what a call's answer
+    does not hold. A path with a variable in it cannot be known: left out."""
+    found: list[Path] = []
+    for line in _lines(command):
+        for run in RUNNER_RUN.finditer(line):
+            rest = line[run.end():]
+            end = COMMAND_END.search(rest)
+            rest = rest[:end.start()] if end is not None else rest
+            targets = [match.group(1) for match in OUTPUT_REDIRECT.finditer(rest)]
+            for pipe in PIPE_FILE.finditer(rest):
+                words = iter(re.findall(QUOTED_OR_WORD, pipe.group(1)))
+                for word in words:
+                    flag = word.lower()
+                    if flag in PATH_FLAGS:
+                        targets.append(next(words, ''))
+                    elif flag in VALUE_FLAGS_OUT:
+                        next(words, None)
+                    elif not word.startswith('-'):
+                        targets.append(word)
+                        break
+            found += [_resolved(folder, path) for path in map(_unquoted_word, targets)
+                      if path and not re.search(r'[$%]', path)]
     return found
 
 
-def _facts(conn: store.Connection, owner: int, shell: Shell, text: str, stamp: str) -> list[str]:
-    """The answer's facts onto the session's current job; none without one. A parse that fails records nothing."""
+def _file_tail(path: Path) -> str:
+    """A file's last OUTPUT_TAIL_BYTES as text: UTF-16 (PowerShell 5.1's `>` and Out-File) by its mark, else UTF-8."""
+    with path.open('rb') as handle:
+        wide = handle.read(2) == b'\xff\xfe'
+        size = handle.seek(0, os.SEEK_END)
+        start = max(2 if wide else 0, size - OUTPUT_TAIL_BYTES)
+        handle.seek(start + (start % 2 if wide else 0))
+        data = handle.read()
+    return data.decode('utf-16-le' if wide else 'utf-8', errors='replace').lstrip('\ufeff')
+
+
+def _redirected_totals(command: str, folder: Path, started: float | None) -> list[str]:
+    """The total lines of the files a test run wrote to, each written at or after the call started (an older one is
+    stale: another run's); no start time: none (freshness unproven)."""
+    if started is None:
+        return []
+    totals: list[str] = []
+    for path in _run_outputs(command, folder):
+        if path.is_file() and path.stat().st_mtime * 1000 >= started:
+            totals += TOTAL_LINE.findall(_file_tail(path))
+    return totals
+
+
+def seen_facts(shell: Shell, text: str, command: str = '', folder: Path | None = None,
+               started: float | None = None) -> list[tuple[str, str]]:
+    """The facts a command's answer shows, (kind, value) in order: a fact needs both its command and its line. A
+    test run's total line missing from the answer is read from the file it was redirected to (`command`, `folder`)."""
+    verbs = {_git_verb(words) for words in shell.ran}
+    found = [('committed', hash_) for hash_ in COMMIT_LINE.findall(text)] if 'commit' in verbs else []
+    pushes = [_push_remote(words) for words in shell.ran if _git_verb(words) == 'push']
+    refs = _pushed_refs(text, set(pushes)) if pushes and None not in pushes else []  # type: ignore[arg-type]
+    found += [('pushed', ', '.join(refs))] if refs else []
+    if any(_runs_tests(words) for words in shell.ran):
+        totals = TOTAL_LINE.findall(text) or (_redirected_totals(command, folder, started) if folder else [])
+        result = _test_result(totals[-1].strip()) if totals else None
+        found += [('tested', f'{result}: {totals[-1].strip()}')] if result else []
+    return found
+
+
+def _facts(conn: store.Connection, owner: int, shell: Shell, event: Event, folder: Path, stamp: str) -> list[str]:
+    """The answer's facts onto the session's current job; none without one. A parse or read that fails records
+    nothing."""
     try:
-        found = seen_facts(shell, text) if text else []
-    except (re.error, ValueError, IndexError, TypeError):
+        found = seen_facts(shell, event.result_text, event.command, folder, event.started)
+    except (re.error, ValueError, IndexError, TypeError, OSError, UnicodeError):
         return []
     current = store.current_job(conn, owner) if found else None
     if current is None:

@@ -11,7 +11,7 @@ import {
 } from './advance.ts'
 import type { CoordinatorHeldDone } from '../types'
 import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
-import { answered, commandEvent, compileGates, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
+import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, wakePrompt, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
@@ -1405,10 +1405,12 @@ export const register: Register = (on, options) => {
     }
     const question = toolQuestion(e as never)
     if (question !== null) questionAsked($, question)
+    const command = (e as { command?: unknown }).command
+    const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
     const result = await next(e)
     if (question !== null) questionAnswered($, question)
     const event = (answered(result) ? toolEvent(e, live.gates) : null) ?? factEvent(e, result)
-    if (event !== null) await sendEvent($, withResult(event, result.text), next.signal)
+    if (event !== null) await sendEvent($, withResult(event, result.text, started), next.signal)
     if (refreshesStatusLine(e)) refreshStatusLine($)
     return result
   }).catch(($, e, next) => next(e))
