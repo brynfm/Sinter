@@ -4,9 +4,11 @@
 // context, once per climb; at the cap every tool call is refused with what to do instead. The main loop is never
 // capped or refused (autoCompactWindow governs it), but at MAIN_WARN_FRACTION of that window its next tool result
 // says compaction is near (rewrite handoff.md), once per climb; the window = `autoCompactWindow` from
-// `$.settings.read` (tokens), the one source; unset -> off. Nor is any loop capped whose spawn the guard did not see:
-// the engine's own forks (memory, compaction) and a fork start at the session's whole context; agents running across
-// a reload of this mod go uncapped. Default cap = the `agentContextCap` option (thousand tokens, 0 = off); a brief or a resume prompt
+// `$.settings.read` (tokens), the one source, read once a session (the engine reads it only at start); unset -> off.
+// Not read: env CLAUDE_CODE_AUTO_COMPACT_WINDOW or a per-model /autocompact override: the warning follows the
+// top-level setting only. Nor is any loop capped whose spawn the guard did not see: the engine's own forks (memory,
+// compaction) and a fork start at the session's whole context; agents running across a reload of this mod go
+// uncapped. Default cap = the `agentContextCap` option (thousand tokens, 0 = off); a brief or a resume prompt
 // overrides it with a `Context cap: Nk` line. Fails open: an error lets the call through.
 
 import type { EngineInterface, On } from 'claude-code'
@@ -53,8 +55,9 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
     }
     return agent
   }
-  const main: { context?: number; warned: boolean; warnLine: number } = { warned: false, warnLine: Infinity }
-  // warnLine = MAIN_WARN_FRACTION of the window read at the warning: while context stays at or above it, no re-read
+  const main: { context?: number; warned: boolean } = { warned: false }
+  // The session's compact window: one settings read, shared by every call after it.
+  let compact: Promise<number | undefined> | undefined
   const capOf = (agent: Agent) => agent.capTokens ?? defaultCapThousands * 1000
 
   on('agent.spawn', async ($, e, next) => {
@@ -70,7 +73,9 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
     const response = yield* next(e)
     const usage = response.usage
     const agent = e.agentId === undefined ? undefined : agents.get(e.agentId)
-    const context = usage ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens : undefined
+    const context = usage
+      ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens
+      : undefined
     if (e.agentId === undefined && context !== undefined) main.context = context
     if (agent && context !== undefined) {
       agent.context = context
@@ -83,20 +88,22 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
     if (e.agentId === undefined) {
       const context = main.context
       if (context === undefined || NEVER_REFUSED.has(e.tool)) return next(e)
-      if (main.warned && context >= main.warnLine) return next(e) // told, still climbing: no settings read
       // Not near any window the engine allows: re-arm without reading the settings.
-      const window = context < MIN_COMPACT_WINDOW * MAIN_WARN_FRACTION ? undefined : await compactWindow($)
-      if (window === undefined || context < window * MAIN_WARN_FRACTION) {
+      const near = context >= MIN_COMPACT_WINDOW * MAIN_WARN_FRACTION
+      const tokens = near ? await (compact ??= compactWindow($)) : undefined
+      if (tokens === undefined || context < tokens * MAIN_WARN_FRACTION) {
         main.warned = false // compacted: warn again on the climb
         return next(e)
       }
       if (main.warned) return next(e)
+      main.warned = true // before the call: calls made at once in one step get one note
       const ran = await next(e)
-      if (ran.deny !== undefined) return ran
-      main.warned = true
-      main.warnLine = window * MAIN_WARN_FRACTION
+      if (ran.deny !== undefined) {
+        main.warned = false // refused: the next call carries the note
+        return ran
+      }
       const note =
-        `Context ${thousands(context)} of the ${thousands(window)} compact window: auto compaction is near. ` +
+        `Context ${thousands(context)} of the ${thousands(tokens)} compact window: auto compaction is near. ` +
         'Rewrite handoff.md now (Compacting rule), so the post-compact note is current.'
       return { ...ran, context: [...(ran.context ?? []), note] }
     }
@@ -112,9 +119,12 @@ export const registerCap = (on: On, defaultCapThousands: number) => {
           'changed and did not commit.',
       }
     if (agent.context < cap * WARN_FRACTION || agent.warned) return next(e)
+    agent.warned = true // before the call: calls made at once in one step get one note
     const ran = await next(e)
-    if (ran.deny !== undefined) return ran
-    agent.warned = true
+    if (ran.deny !== undefined) {
+      agent.warned = false // refused: the next call carries the note
+      return ran
+    }
     const note =
       `Context: ${where} (guard mod). Finish the step you are on, leave the tree building, commit, then report; ` +
       `from ${thousands(cap)} every tool call is refused.`

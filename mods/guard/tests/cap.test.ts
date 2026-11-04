@@ -241,6 +241,46 @@ test('with no autoCompactWindow set the main loop is not warned', async ($, on) 
   expect(result.context ?? []).toEqual([])
 })
 
+test('calls made at once in one step get one note between them, main loop and agent alike', async ($, on) => {
+  const { setContext } = world(on)
+  withWindow(on, 400_000)
+  await step($, undefined, 361_000, setContext)
+  const main = await Promise.all([grep($, 'x'), grep($, 'y')])
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 210_000, setContext)
+  const agent = await Promise.all([grep($, 'x', 'a1'), grep($, 'y', 'a1')])
+  expect(main.filter(result => (result.context ?? []).length > 0).length).toBe(1)
+  expect(agent.filter(result => (result.context ?? []).length > 0).length).toBe(1)
+})
+
+test('a call refused elsewhere carries no note: the next call gets it', async ($, on) => {
+  const { setContext } = world(on)
+  withWindow(on, 400_000)
+  on('tool.call', { tool: 'Glob' }, () => ({ deny: 'not here' }))
+  const glob = (agentId?: string) => $.tool.call({ tool: 'Glob', pattern: '*', ...(agentId ? { agentId } : {}) } as never) as Promise<{ deny?: string }>
+  await step($, undefined, 361_000, setContext)
+  expect((await glob()).deny).toBe('not here')
+  expect((await grep($, 'x')).context?.join('\n')).toContain('Context 361k of the 400k compact window')
+  await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
+  await step($, 'a1', 210_000, setContext)
+  expect((await glob('a1')).deny).toBe('not here')
+  expect((await grep($, 'y', 'a1')).context?.join('\n')).toContain('210k of your 250k context cap')
+})
+
+test('the compact window is read once a session: the engine reads it only at start', async ($, on) => {
+  const { setContext } = world(on)
+  let reads = 0
+  on('settings.read', () => {
+    reads += 1
+    return { value: { autoCompactWindow: 400_000 } as never }
+  })
+  for (const tokens of [200_000, 359_000, 361_000, 40_000, 365_000]) {
+    await step($, undefined, tokens, setContext)
+    await grep($, `at ${tokens}`)
+  }
+  expect(reads).toBe(1)
+})
+
 test('a subagent is not warned by the main loop rule', async ($, on) => {
   const { setContext } = world(on)
   withWindow(on, 400_000)
