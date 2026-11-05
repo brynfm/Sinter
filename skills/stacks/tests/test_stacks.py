@@ -10,10 +10,11 @@ STATUSES = {'proven', 'tried', 'suggested', 'gap'}
 KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
 SECTIONS = {
     'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
-    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Proven by', '## Gaps'],
+    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Tools', '## Proven by', '## Gaps'],
 }
 MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|Users/')  # as new-project's test_templates_hold_no_machine_path
 ROLE = re.compile(r'^- [^(\n]+ \((proven|tried|suggested)\): ', re.MULTILINE)
+TOOL = re.compile(r'^- [^(\n]+ \((proven|tried|suggested|declined)(, \d{4}-\d{2})?\): ', re.MULTILINE)
 PIECE_LINK = re.compile(r'\]\(\.\./pieces/([a-z0-9-]+)\.md\)')
 
 
@@ -83,6 +84,22 @@ def test_each_stack_proposes_sessions_each_marked_by_its_proof():
         _, body = split_front(path)
         lines = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
         assert lines and all(ROLE.match(line) for line in lines), path.name
+
+
+def test_each_stack_names_its_tools_each_marked_by_its_proof():
+    # j37: a tool says how far it is proven; a declined one says when, so it is not proposed again.
+    for path in sorted((SKILL / 'stacks').glob('*.md')):
+        _, body = split_front(path)
+        lines = [line for line in section(body, '## Tools').splitlines() if line.startswith('- ')]
+        assert lines and all(TOOL.match(line) for line in lines), path.name
+        assert all(', 20' in line for line in lines if '(declined' in line), path.name
+
+
+def test_contribute_and_integrate_take_tools():
+    contribute = (SKILL / 'contribute.md').read_text(encoding='utf-8')
+    integrate = (SKILL / 'integrate.md').read_text(encoding='utf-8')
+    choose = (SKILL / 'choose.md').read_text(encoding='utf-8')
+    assert 'tools for <stack>' in contribute and '## Tools' in integrate and '`declined`' in choose
 
 
 def test_contribute_and_integrate_take_sessions():

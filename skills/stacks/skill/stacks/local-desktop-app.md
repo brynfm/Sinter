@@ -41,6 +41,12 @@ A map to propose from; each opens when its first real work arrives. Backup, test
 - model (tried): datasets, training, evaluation, inference crate. Not plugging it in. Opens: the app trains its own model.
 - site (tried): website and store pages. Not the app. Opens: the app ships to others.
 
+## Tools
+
+Skills, plugins and mods that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given). Outside tools: the toolbox skill sets them up, per project, on the user's yes.
+
+- REA, toolbox (suggested): read a shipped app with no source (installer, Electron, binary) to back a claim.
+
 ## Proven by
 
 Status gap: native route days old, not proven: a native desktop app with hardware input, egui-eframe-tray + rust

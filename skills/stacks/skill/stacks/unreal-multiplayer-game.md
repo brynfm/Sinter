@@ -49,6 +49,13 @@ A map to propose from; each opens when its first real work arrives. Backup, test
 - persistence (suggested): saves, accounts, progression across matches. Opens: first thing that must survive a match.
 - VFX (suggested): effects and their budgets. Not sound. Opens: effects outgrow the features that use them.
 
+## Tools
+
+Skills, plugins and mods that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given). Outside tools: the toolbox skill sets them up, per project, on the user's yes.
+
+- REA, toolbox (suggested): read a shipped game build or capture when no source backs a claim.
+- archify, toolbox (suggested): a checked diagram of the game's systems or network flow to keep or send.
+
 ## Proven by
 
 - A game project: UE 5.8 multiplayer; since 2026-08; several Claude sessions on one

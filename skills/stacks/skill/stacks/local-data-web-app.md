@@ -48,6 +48,13 @@ A map to propose from; each opens when its first real work arrives. Backup, test
 - data (suggested): intake, schema, migrations, storage upkeep. Opens: first outside data feed.
 - services (suggested): Windows service, tasks, watchdog, deploys. Opens: first worker that outlives the GUI.
 
+## Tools
+
+Skills, plugins and mods that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given). Outside tools: the toolbox skill sets them up, per project, on the user's yes.
+
+- redesign-page skill (tried): a page of a Dash GUI designed in Claude Design, merged through shared tokens.
+- Playwright CLI, toolbox (suggested): the session works the running app itself (click, screenshot, console).
+
 ## Proven by
 
 - A data web app: data web app with background jobs; in use before 2026-07; ~448 test files, 158 decision

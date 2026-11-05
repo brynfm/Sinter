@@ -10,7 +10,8 @@ project for weeks, or a lesson about an existing entry was learned: offer once, 
 1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
    lines a read). Read `INDEX.md` and the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
-   correction, new stack, sessions for a stack (from `sessions.py` notes: roles that kept their context and earned
+   correction, new stack, tools for a stack (a skill, plugin or mod that helped or failed: what for, how long),
+   sessions for a stack (from `sessions.py` notes: roles that kept their context and earned
    it; one a job could have held, leave out). The user picks. A pick in step 2 is not a yes to post.
 3. Rules for every field, the title included:
    - Strip: host names, URLs, IP addresses, file paths, repository or branch names,
@@ -26,7 +27,7 @@ project for weeks, or a lesson about an existing entry was learned: offer once, 
 4. Per pick, write the body, already stripped, to a file: `<cide>/issues/<YYYY-MM-DD>-stacks-<short>.md`
    (`<cide>` = the CIDE folder on this machine, the one holding `cide.py`; the folder is gitignored). Shape:
 
-       # stacks: <new piece|lesson|correction|new stack|sessions for <stack>>: <name>
+       # stacks: <new piece|lesson|correction|new stack|tools for <stack>|sessions for <stack>>: <name>
        Realm:
        Piece (version used):
        Project: <generic description>, machine <its --machine name>, in use since <month>, scale <rough band>

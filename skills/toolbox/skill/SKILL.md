@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: Use when a task would go better with an outside agent tool CIDE installs only per project. Reverse engineering software without its source (binary, installer, desktop or Electron app, APK, game build, firmware, network capture) -> REA; the session working a web page itself (click through, screenshot, console, network, record a test) -> Playwright CLI; which Claude Code automations suit a codebase -> claude-code-setup; a checked interactive HTML diagram (architecture, sequence, data flow, ERD) or one-page explainer -> archify. Proposes it; sets it up on the user's yes.
+description: Use when a task would go better with an outside agent tool CIDE installs only per project. Reverse engineering software without its source (binary, installer, Electron app, APK, game build, firmware, capture) -> REA; the session working a web page itself (click, screenshot, console, network, record a test) -> Playwright CLI; which Claude Code automations suit a codebase -> claude-code-setup; a checked HTML diagram or one-page explainer -> archify; a web page that must not look generated, with Node -> Hallmark. Proposes it; sets it up on the user's yes.
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -14,6 +14,7 @@ CIDE lists it so a session that meets the need proposes it. Installing one is th
 | Playwright CLI | the session must see or work a web page itself | [tools/playwright-cli.md](tools/playwright-cli.md) |
 | claude-code-setup | which Claude Code automations suit a codebase CIDE did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
+| Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
 
 Steps:
 1. Match: the task fits a row's "Use when" and not the entry's "Not for". The project's own source and tools come

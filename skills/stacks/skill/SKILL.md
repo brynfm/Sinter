@@ -28,7 +28,7 @@ Entry rules (contributions and integration follow them; CIDE's `skills/stacks/te
   `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).
 - Piece sections: Pick it when, Pros, Cons, Lessons (trap -> fix, each with a generic project description and
-  month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Proven by,
-  Gaps.
+  month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Sessions, Tools (skills, plugins,
+  mods: status as entries, or `declined` with why), Proven by, Gaps.
 - A decision with its reasons, never a code snippet or tutorial. No machine path, no project folder, no person's
   name ("the user"). A number is a dated measurement from its project.

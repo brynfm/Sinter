@@ -13,6 +13,7 @@ By hand, with the user; how this works is revisited after the first batch.
    Lessons keep their project and month.
    Sessions for a stack: into that stack's `## Sessions`, same status words; another project's same role adds proof,
    a new line only for a new role.
+   Tools for a stack: into its `## Tools`, same status words; one that failed -> `declined`, with why and month.
 4. Check the entry again for confidential detail before it lands (`contribute.md` step 3).
 5. Update `INDEX.md`; run CIDE's `skills/stacks/tests` (pytest); commit by pathspec; close the issue with the commit
    (`gh issue close <number> --comment "<hash>"`); push.
