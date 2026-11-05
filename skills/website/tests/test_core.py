@@ -331,15 +331,15 @@ def test_cli_crash_exits_three_with_traceback(tmp_path, capsys, monkeypatch):
     assert 'planted crash' in capsys.readouterr().err
 
 
-def test_cli_render_without_playwright_notes_the_skip_and_seo_not_built_yet(tmp_path, capsys, monkeypatch):
+def test_cli_render_without_playwright_notes_the_skip_and_seo_runs(tmp_path, capsys, monkeypatch):
     write(tmp_path, {'index.html': page()})
     monkeypatch.setitem(sys.modules, 'playwright.sync_api', None)  # import fails
     assert check.main(['design', str(tmp_path), '--render']) == 0
     output = capsys.readouterr().out.splitlines()
     assert output[-2].startswith('render skipped: ')
     assert output[-1] == 'Summary: hard 0 FAIL, taste 0 FAIL (0 waived), seo 0 FAIL, 0 WARN, 0 excluded'
-    assert check.main(['seo', str(tmp_path)]) == 2
-    assert capsys.readouterr().out.strip() == 'seo: not built yet'
+    assert check.main(['seo', str(tmp_path)]) in (0, 1)  # seo is built (test_seo.py)
+    assert capsys.readouterr().out.splitlines()[-1].startswith('Summary: ')
 
 
 def test_cli_runs_as_a_script_from_another_folder(tmp_path):

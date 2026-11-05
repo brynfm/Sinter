@@ -1,0 +1,48 @@
+{
+  "ai_crawlers": {
+    "checked": "2026-11-05",
+    "note": "role: training | search | user | ads | control. search = feeds an AI answer engine's results; user = fetches on a person's request; control = a robots.txt token only, no crawler of its own. Vendor statements change: recheck before trusting.",
+    "items": [
+      {"token": "GPTBot", "vendor": "OpenAI", "role": "training"},
+      {"token": "OAI-SearchBot", "vendor": "OpenAI", "role": "search"},
+      {"token": "ChatGPT-User", "vendor": "OpenAI", "role": "user"},
+      {"token": "OAI-AdsBot", "vendor": "OpenAI", "role": "ads"},
+      {"token": "ClaudeBot", "vendor": "Anthropic", "role": "training"},
+      {"token": "Claude-SearchBot", "vendor": "Anthropic", "role": "search"},
+      {"token": "Claude-User", "vendor": "Anthropic", "role": "user"},
+      {"token": "PerplexityBot", "vendor": "Perplexity", "role": "search"},
+      {"token": "Perplexity-User", "vendor": "Perplexity", "role": "user"},
+      {"token": "Google-Extended", "vendor": "Google", "role": "control"},
+      {"token": "Google-Agent", "vendor": "Google", "role": "user"},
+      {"token": "Applebot-Extended", "vendor": "Apple", "role": "control"},
+      {"token": "CCBot", "vendor": "Common Crawl", "role": "training"},
+      {"token": "Bytespider", "vendor": "ByteDance", "role": "training"},
+      {"token": "cohere-ai", "vendor": "Cohere", "role": "training"}
+    ]
+  },
+  "retired_schema_types": {
+    "checked": "2026-11-05",
+    "note": "Types Google no longer shows rich results for, or that schema.org-based tools flag. Type name -> why, with the date Google gave.",
+    "items": [
+      {"type": "HowTo", "note": "rich results deprecated 2023-09"},
+      {"type": "SpecialAnnouncement", "note": "deprecated 2025-07-31"},
+      {"type": "CourseInfo", "note": "retired 2025-06"},
+      {"type": "EstimatedSalary", "note": "retired 2025-06"},
+      {"type": "LearningVideo", "note": "retired 2025-06"},
+      {"type": "ClaimReview", "note": "fact-check rich results retired 2025-06"},
+      {"type": "VehicleListing", "note": "retired 2025-06"},
+      {"type": "PracticeProblem", "note": "retired 2026-01"}
+    ]
+  },
+  "faq_retired": {
+    "checked": "2026-11-05",
+    "type": "FAQPage",
+    "note": "FAQ rich results retired for all sites 2026-05-07; harmless to keep, no search gain; QAPage fits real user questions"
+  },
+  "placeholder_strings": {
+    "checked": "2026-11-05",
+    "note": "Case-insensitive substrings of a JSON-LD string value that mean a template was never filled in; patterns are regexes (case-sensitive).",
+    "items": ["[Business Name]", "[City]", "[State]", "[Phone]", "[Address]", "[Your", "[INSERT", "[URL]", "[Email]"],
+    "patterns": ["\\bREPLACE(?:_[A-Z]+)*\\b"]
+  }
+}
