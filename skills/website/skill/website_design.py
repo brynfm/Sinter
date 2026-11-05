@@ -957,8 +957,8 @@ _PURPLE_FAMILIES = frozenset({'purple', 'violet', 'fuchsia'})
 _PARTNER_FAMILIES = frozenset({'blue', 'indigo', 'pink'})
 _UTILITY_STOP = re.compile(r'(?:^|:)(?:from|via|to)-([a-z]+)-\d{2,3}(?:/\d+)?$')
 # a purple verdict needs a clear purple stop or stops this far apart: deep blues (#1e3a8a, #172554) sit at
-# 265-268 degrees, inside the purple band, so a one-hue blue ramp is not purple to blue
-_CLEAR_PURPLE_HUE = 280
+# 265-268 degrees, inside the purple band, so a one-hue blue ramp is not purple to blue; indigos sit at 277
+_CLEAR_PURPLE_HUE = 274
 _HUE_SEPARATION = 20
 
 

@@ -256,6 +256,7 @@ def test_clean_page_has_no_taste_fail(tmp_path):
 J37_FAILING = [
     ('ai-gradient', {'css': '.h { background: linear-gradient(#4f46e5, #ec4899); }'}),  # indigo to pink
     ('ai-gradient', {'css': '.h { background: linear-gradient(#4f46e5, #60a5fa); }'}),  # indigo to blue, 22 degrees
+    ('ai-gradient', {'css': '.h { background: linear-gradient(#6366f1, #3b82f6); }'}),  # indigo-500 to blue-500, 17 degrees
     ('pure-black-white', {'css': '@media screen, print { body { color: #000; } }'}),  # not print only
 ]
 
