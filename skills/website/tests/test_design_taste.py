@@ -12,6 +12,7 @@ import website_design  # noqa: E402,F401  (registers the checks)
 PAGE = ('<!doctype html>\n<html lang="en">\n<head><meta name="viewport" content="width=device-width, initial-scale=1">'
         '<link rel="stylesheet" href="site.css"><title>Planted</title></head>\n<body>\n{body}\n</body></html>\n')
 TOKENS = ':root { --ink: #223344; --paper: #f4f1ea; }\n'
+FONT_TOKEN = ':root { --font-body: Lora, serif; }\n'
 LONG_REASON = 'house style of this brand, see its design doc'
 
 
@@ -57,7 +58,8 @@ FAILING = [
     ('caps-line-height', {'css': 'h2 { text-transform: uppercase; line-height: .9; }'}),
     ('caps-line-height', {'css': '.big { text-transform: uppercase; font-size: 3rem; line-height: 90%; }'}),
     ('colour-literal', {'css': TOKENS + '.card { color: #123456; }'}),
-    ('colour-literal', {'css': TOKENS + 'p { font-family: Georgia, serif; }'}),
+    ('colour-literal', {'css': TOKENS + FONT_TOKEN + 'p { font-family: Georgia, serif; }'}),
+    ('colour-literal', {'css': TOKENS + '.a { box-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 0 4px rgba(200, 30, 30, .4); }'}),
     ('colour-literal', {'css': TOKENS, 'body': '<p style="color: rgb(10, 20, 30)">x</p>'}),
     ('pure-black-white', {'css': 'p { color: #000; }'}),
     ('pure-black-white', {'css': '.a { background: white; }'}),
@@ -83,7 +85,7 @@ FAILING = [
     ('copy-dashes', {'body': '<p>Fast &ndash; and small</p>'}),
     ('copy-cadence', {'body': '<p>Not a tool. A teammate.</p><p>No setup. Just play.</p>'
                               '<p>Not slow. Instant.</p>'}),
-    ('template-punctuation', {'body': '<p>Fast · Small · Free</p>'}),
+    ('template-punctuation', {'body': '<p>Fast · Small · Free · Open</p>'}),
     ('template-punctuation', {'body': '<a href="/x">Get started →</a>'}),
     ('fake-chrome', {'body': '<div class="browser-bar"><span class="window-dots"></span></div>'}),
     ('fake-chrome', {'css': '.traffic-light { color: red; }'}),
@@ -94,6 +96,13 @@ FAILING = [
     ('word-budget', {'body': f'<h1>{words(8)}</h1>'}),
     ('word-budget', {'body': f'<section class="hero"><h1>Hi</h1><p>{words(13)}</p></section>'}),
     ('word-budget', {'body': f'<p>{words(460)}</p>'}),
+    ('display-font', {'css': '.feature-title { font-family: Roboto, sans-serif; }'}),
+    ('display-font', {'css': '.card .section-heading { font-family: Inter; }'}),
+    ('colour-literal', {'css': ':root { --color-brand-500: #345; }\n.a { color: #123456; }'}),  # not Tailwind's own name
+    ('copy-dashes', {'body': '<p>Open from 9am — until late</p>'}),
+    ('copy-dashes', {'body': '<p>Fast – and small</p>'}),
+    ('emoji-icon', {'body': '<h3>🚀 Fast</h3><p>♥ liked</p>'}),
+    ('fake-chrome', {'body': '<div class="mac-controls"></div>'}),
 ]
 
 PASSING = [
@@ -131,6 +140,41 @@ PASSING = [
     ('emoji-icon', {'body': '<h3>Fast © ™ → ✓ ★</h3><p>\U0001F680 in a paragraph</p>'}),
     ('word-budget', {'body': f'<h1>{words(7)}</h1><section class="hero"><p>{words(12)}</p></section>'}),
     ('word-budget', {'body': f'<p>{words(460)}</p>', 'name': 'about.html'}),  # not the landing page
+    ('word-budget', {'body': f'<h1>{words(9)}</h1>', 'name': 'about.html'}),
+    ('word-budget', {'body': f'<section class="hero"><p>{words(20)}</p></section>', 'name': 'about.html'}),
+    ('word-budget', {'body': f'<nav>{words(300)}</nav><p>Hi</p><aside>{words(100)}</aside><footer>{words(100)}</footer>'}),
+    # dark-mode token blocks do not make a light site dark paper
+    ('ai-gradient', {'css': ':root { --paper: #f4f1ea; }\n@media (prefers-color-scheme: dark) { :root { --paper: #0b1020; } }'
+                            '\n.dark { --bg: #000; }\n[data-theme=dark] { --background: #111; }'
+                            '\n.h { background: linear-gradient(#06b6d4, #22d3ee); }'}),
+    ('colour-literal', {'css': TOKENS + 'p { font-family: Georgia, serif; }'}),  # no --font-* token
+    ('colour-literal', {'css': TOKENS + FONT_TOKEN + '.i { font-family: "Material Symbols Outlined"; }'
+                                                      ' code { font-family: "Fira Code", monospace; }'
+                                                      ' pre { font-family: Menlo; } .x { font-family: Menlo, monospace; }'}),
+    ('colour-literal', {'css': TOKENS + '.a { box-shadow: 0 1px 2px rgba(0, 0, 0, .2); text-shadow: 0 0 2px rgb(0 0 0 / 30%); '
+                               'filter: drop-shadow(0 1px 1px rgba(10, 10, 10, .3)); }'}),
+    ('copy-dashes', {'body': '<table><tr><td>—</td><td>–</td></tr></table><select><option>Pick — one</option></select>'}),
+    ('copy-dashes', {'body': '<blockquote><p>Be bold.</p><footer>— Ada Lovelace</footer></blockquote>'
+                             '<figure><figcaption>— Photo: Sam</figcaption></figure>'}),
+    ('copy-dashes', {'body': '<p>Costs $5–$10, open 9am – 5pm, grade A–Z, Mon–Fri, Jan – Mar.</p>'}),
+    ('template-punctuation', {'body': '<p>Fast · Small · Free</p>'}),  # two separators
+    ('template-punctuation', {'body': '<footer><p>A · B · C · D</p></footer>'}),
+    ('template-punctuation', {'body': '<p class="post-meta">A · B · C · D</p>'}),
+    ('template-punctuation', {'body': '<div class="byline"><span>A</span> · B · C · D</div>'}),
+    ('template-punctuation', {'body': '<p><time datetime="2026-01-01">1 Jan</time> · A · B · C</p>'}),
+    ('template-punctuation', {'body': '<nav class="breadcrumb"><a href="/a">Home »</a><a href="/b">Shop ›</a></nav>'}),
+    ('template-punctuation', {'body': '<div aria-label="Breadcrumbs"><a href="/a">Home ›</a></div>'}),
+    ('template-punctuation', {'body': '<div class="pagination"><a href="/2">More →</a></div>'
+                                      '<a rel="next" href="/3">Older »</a><nav><a href="/x">Menu ›</a></nav>'}),
+    ('font-count', {'css': ':root { --font-bold: bold; --font-body: normal; --font-x: inherit; --font-y: italic; }'
+                           ' a { font-family: Aa; } b { font-family: Bb; } i { font-family: Cc; }'}),
+    ('font-count', {'css': 'a { font-family: Aa; } b { font-family: Bb; } i { font-family: Cc; } '
+                           'code { font-family: "Fira Code", Menlo, monospace; }'}),
+    ('display-font', {'css': '.hero p { font-family: Inter, sans-serif; } .hero-sub { font-family: Roboto; }'}),
+    ('fake-chrome', {'body': '<div class="title-bar"></div>', 'css': '.title-bar { color: red; }'}),
+    ('copy-buzzwords', {'body': '<blockquote>Seamless and robust, they said.</blockquote>'
+                                '<p>He called it <q>seamless</q> once.</p>'}),
+    ('emoji-icon', {'body': '<h3>Hearts ♥ ♠ ♣ ♦</h3><li>♥ liked</li>'}),
 ]
 
 

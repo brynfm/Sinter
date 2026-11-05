@@ -1,11 +1,11 @@
 {
   "checked": "2026-11-05",
-  "note": "Emoji codepoint ranges [first, last] as hex strings. Python re has no \\p{Extended_Pictographic}. Left out on purpose (typographic, not icons): (c) (R) TM, arrows U+2190-21FF, check and cross marks U+2713-2718, stars U+2605-2606, double exclamation, geometric triangles and squares, regional-indicator flags, variation selectors.",
+  "note": "Emoji codepoint ranges [first, last] as hex strings. Python re has no \\p{Extended_Pictographic}. Left out on purpose (typographic, not icons): (c) (R) TM, arrows U+2190-21FF, check and cross marks U+2713-2718, stars U+2605-2606, card suits U+2660-2666, double exclamation, geometric triangles and squares, regional-indicator flags, variation selectors.",
   "ranges": [
     ["231A", "231B"], ["2328", "2328"], ["23CF", "23CF"], ["23E9", "23F3"], ["23F8", "23FA"], ["24C2", "24C2"],
     ["2600", "2604"], ["260E", "260E"], ["2611", "2611"], ["2614", "2615"], ["2618", "2618"], ["261D", "261D"],
     ["2620", "2620"], ["2622", "2623"], ["2626", "2626"], ["262A", "262A"], ["262E", "262F"], ["2638", "263A"],
-    ["2640", "2640"], ["2642", "2642"], ["2648", "2653"], ["265F", "2660"], ["2663", "2663"], ["2665", "2666"],
+    ["2640", "2640"], ["2642", "2642"], ["2648", "2653"], ["265F", "265F"],
     ["2668", "2668"], ["267B", "267B"], ["267E", "267F"], ["2692", "2697"], ["2699", "2699"], ["269B", "269C"],
     ["26A0", "26A1"], ["26A7", "26A7"], ["26AA", "26AB"], ["26B0", "26B1"], ["26BD", "26BE"], ["26C4", "26C5"],
     ["26C8", "26C8"], ["26CE", "26CF"], ["26D1", "26D1"], ["26D3", "26D4"], ["26E9", "26EA"], ["26F0", "26F5"],

@@ -19,12 +19,15 @@ DATA_DIRECTORY = Path(__file__).resolve().parent / 'data'
 # Shared helpers --------------------------------------------------------------------------------
 
 
-def text_blocks(document: Document) -> list[tuple[Element, str]]:
-    """(nearest block element, its visible text) in document order; inline children joined without a gap."""
+def text_blocks(document: Document, skip: Callable[[Element], bool] | None = None) -> list[tuple[Element, str]]:
+    """(nearest block element, its visible text) in document order; inline children joined without a gap.
+    skip(owner) true leaves that text piece out."""
     entries: dict[int, list] = {}
     order: list[list] = []
     previous = None
     for owner, text in iter_visible_text(document):
+        if skip is not None and skip(owner):
+            continue
         block = owner
         while block.tag in INLINE_ELEMENTS and block.parent is not None and block.parent.tag != '#document':
             block = block.parent
@@ -666,7 +669,9 @@ def _is_token(declaration: Declaration) -> bool:
     return declaration.property.startswith('--')
 
 
-_TAILWIND_PALETTE = re.compile(r'^--color-[a-z]+-(?:50|100|200|300|400|500|600|700|800|900|950)$', re.IGNORECASE)
+_TAILWIND_PALETTE = re.compile(
+    r'^--color-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo'
+    r'|violet|purple|fuchsia|pink|rose)-(?:50|100|200|300|400|500|600|700|800|900|950)$', re.IGNORECASE)
 _FRAMEWORK_TOKEN = re.compile(r'^--(?:tw-|color-(?:black|white|transparent|current|inherit)$)', re.IGNORECASE)
 _HEADING_TAGS = ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
 
@@ -799,8 +804,16 @@ def _is_literal(token: str) -> bool:
     return token.startswith('#') or token.lower().startswith(('rgb', 'hsl', 'oklch', 'oklab'))
 
 
-def _colour_literals(value: str) -> list[str]:
-    return [token for token, (_, _, _, alpha) in find_colours(value) if alpha != 0 and _is_literal(token)]
+_SHADOW_PROPERTIES = ('box-shadow', 'text-shadow', 'filter', 'backdrop-filter')
+_ACHROMATIC = 0.02
+
+
+def _colour_literals(value: str, name: str = '') -> list[str]:
+    """Literal colours; a see-through black or grey in a shadow or filter is a neutral shadow, not a palette colour."""
+    shadow = name in _SHADOW_PROPERTIES
+    return [token for token, (red, green, blue, alpha) in find_colours(value)
+            if alpha != 0 and _is_literal(token)
+            and not (shadow and alpha < 1 and max(red, green, blue) - min(red, green, blue) < _ACHROMATIC)]
 
 
 _GENERIC_FAMILIES = frozenset(
@@ -820,31 +833,51 @@ def _has_colour_token(declarations: Iterable[Declaration]) -> bool:
     return any(_is_token(d) and not _framework_token(d) and find_colours(d.value) for d in declarations)
 
 
-def _literal_hit(site: DeclarationSite) -> Hit | None:
+_MONOSPACE_SELECTOR = re.compile(r'(?<![\w-])(?:code|pre|kbd|samp)(?![\w-])', re.IGNORECASE)
+
+
+def _monospace_site(site: DeclarationSite) -> bool:
+    if 'monospace' in site.declaration.value.lower():
+        return True
+    if site.element is not None:
+        return site.element.tag in ('code', 'pre', 'kbd', 'samp')
+    return bool(_MONOSPACE_SELECTOR.search(site.selector or ''))
+
+
+def _font_tokens(declarations: Iterable[Declaration]) -> bool:
+    return any(_is_token(d) and _FONT_TOKEN.match(d.property) for d in declarations)
+
+
+def _literal_hit(site: DeclarationSite, fonts: bool = False) -> Hit | None:
+    """fonts: the project has a --font-* token, so a font-family literal has a token to use instead."""
     declaration = site.declaration
     if _is_token(declaration):
         return None
-    literals = _colour_literals(declaration.value)
+    literals = _colour_literals(declaration.value, property_name(declaration))
     if literals:
         return Hit(site.file, site.line, f'{site.evidence()}: colour literal {literals[0]}, use a token')
-    if property_name(declaration) == 'font-family':
+    if fonts and property_name(declaration) == 'font-family' and not _monospace_site(site):
         family = _first_family(declaration.value)
-        if family and family not in _GENERIC_FAMILIES:
+        if family and family not in _GENERIC_FAMILIES and not _icon_family(family):
             return Hit(site.file, site.line, f'{site.evidence()}: font literal, use a token')
     return None
 
 
 @check('colour-literal', 'taste')
 def colour_literal(page: Page) -> Iterator[Hit]:
-    """Only where the project has its own colour tokens: a page with no tokens has nothing to use instead."""
+    """Only where the project has its own colour tokens: a page with no tokens has nothing to use instead.
+    Font literals only where it also has a --font-* token."""
     if page.memo('colour-tokens', lambda: _has_colour_token(
             site.declaration for site in page.declarations(include_inline=False))):
-        yield from declaration_hits(page, 'colour-literals', _literal_hit)
+        fonts = page.memo('font-tokens', lambda: _font_tokens(
+            site.declaration for site in page.declarations(include_inline=False)))
+        yield from declaration_hits(page, f'colour-literals-{fonts}', lambda site: _literal_hit(site, fonts))
         return
     inline = list(page.inline_declarations())
     if _has_colour_token(site.declaration for site in inline):
+        fonts = _font_tokens(site.declaration for site in inline)
         for site in inline:
-            hit = _literal_hit(site)
+            hit = _literal_hit(site, fonts)
             if hit:
                 yield hit
 
@@ -924,8 +957,20 @@ def _gradient_verdict(body: str, dark_paper: bool) -> str | None:
     return None
 
 
+_DARK_SCOPE = re.compile(r'dark', re.IGNORECASE)  # .dark, [data-theme=dark], [data-bs-theme=dark], [data-mode=dark]
+
+
+def _dark_scoped(site: DeclarationSite) -> bool:
+    """A prefers-color-scheme rule or a dark-theme selector: the dark variant of a site, not its paper."""
+    rule = site.rule
+    return rule is not None and (any('prefers-color-scheme' in at_rule.lower() for at_rule in rule.at_rules)
+                                 or bool(_DARK_SCOPE.search(rule.selector)))
+
+
 def _scan_dark_paper(page: Page) -> bool:
     for site in page.declarations(include_inline=False):
+        if _dark_scoped(site):
+            continue
         is_paper = site.declaration.property in _PAPER_TOKENS or (
             property_name(site.declaration) in ('background', 'background-color') and _on_root(site))
         colours = find_colours(site.declaration.value) if is_paper else []
@@ -1034,13 +1079,34 @@ def _stock_family(family: str) -> bool:
     return tail in _FAMILY_SUFFIXES and head in _STOCK_DISPLAY
 
 
+_DISPLAY_TAGS = ('h1', 'h2', 'h3')
+_DISPLAY_CLASS = re.compile(r'(?:^|-)(?:title|heading|headline|display)$', re.IGNORECASE)
+_LAST_COMPOUND = re.compile(r'[^\s>+~]+$')
+
+
+def _display_selector(selector: str) -> bool:
+    """Some part of the selector list ends in h1-h3 or a class named like -title/-heading/-headline/-display."""
+    for part in split_top_level(selector):
+        compound = _LAST_COMPOUND.search(part.strip())
+        if not compound:
+            continue
+        text = re.sub(r'::?[\w-]+(?:\([^)]*\))?', '', compound.group(0))
+        tag = re.match(r'[a-zA-Z][\w-]*', text)
+        if tag and tag.group(0).lower() in _DISPLAY_TAGS:
+            return True
+        classes = re.findall(r'\.([\w-]+)', text)
+        if classes and _DISPLAY_CLASS.search(classes[-1]):
+            return True
+    return False
+
+
 def _display_font_hit(site: DeclarationSite) -> Hit | None:
     declaration = site.declaration
     if _DISPLAY_TOKEN.match(declaration.property):
         wanted = True
     elif property_name(declaration) == 'font-family':
-        wanted = (site.element is not None and site.element.tag in _HEADING_TAGS) or (
-            site.selector is not None and bool(_HEADINGISH.search(site.selector)))
+        wanted = (site.element is not None and site.element.tag in _DISPLAY_TAGS) or (
+            site.selector is not None and _display_selector(site.selector))
     else:
         wanted = False
     family = _first_family(declaration.value) if wanted else None
@@ -1062,6 +1128,16 @@ def _icon_family(family: str) -> bool:
     return 'icon' in family or 'awesome' in family or 'material symbols' in family
 
 
+_FONT_KEYWORDS = frozenset(
+    'normal bold bolder lighter italic oblique small-caps condensed expanded semi-condensed semi-expanded '
+    'ultra-condensed ultra-expanded extra-condensed extra-expanded'.split())
+
+
+def _monospace_stack(value: str) -> bool:
+    parts = split_top_level(value)
+    return bool(parts) and parts[-1].strip().lower() in ('monospace', 'ui-monospace')
+
+
 def _family_entries(sites: Iterable[DeclarationSite]) -> list[tuple[str, str, int]]:
     entries = []
     for site in sites:
@@ -1071,7 +1147,11 @@ def _family_entries(sites: Iterable[DeclarationSite]) -> list[tuple[str, str, in
                 continue
         elif property_name(declaration) != 'font-family':
             continue
+        if _monospace_stack(declaration.value):
+            continue
         family = _first_family(declaration.value)
+        if _is_token(declaration) and family in _FONT_KEYWORDS:
+            continue
         if family and family not in _GENERIC_FAMILIES and not _icon_family(family):
             entries.append((family, site.file, site.line))
     return entries
@@ -1089,7 +1169,7 @@ def font_count(page: Page) -> Iterator[Hit]:
 
 
 _FAKE_CHROME = re.compile(
-    r'(?<![a-z])(?:(?:browser|window|mac|osx)[-_]?(?:bar|chrome|dots|controls)|traffic[-_]?light|title[-_]?bar'
+    r'(?<![a-z])(?:(?:browser|window|mac|osx)[-_]?(?:bar|chrome|dots|controls)|traffic[-_]?light'
     r'|window[-_]?(?:dots|buttons)|url[-_]?(?:bar|pill))', re.IGNORECASE)
 
 
@@ -1130,12 +1210,37 @@ def copy_buzzwords(page: Page) -> Iterator[Hit]:
     if page.document is None:
         return
     pattern = _buzzwords()
-    for element, text in text_blocks(page.document):
+    for element, text in text_blocks(page.document, skip=_in_quotation):
         for match in pattern.finditer(text):
             yield Hit(page.file, element.line, f'"{context(text, match.start(), match.end())}": buzzword')
 
 
-_DASH = re.compile('—|(?<!\\d)–|–(?!\\d)|(?<=\\w)\\s--\\s(?=\\w)')  # a digit range 2019-2021 is fine
+_DASH = re.compile('—|–|(?<=\\w)\\s--\\s(?=\\w)')
+_DASHES_ONLY = re.compile(r'[\s—–−-]+')
+_ATTRIBUTION_TAGS = ('cite', 'figcaption', 'blockquote')
+_NUMERIC_TOKEN = re.compile(r'[\d$€£¥]')
+_MONTH_DAY = frozenset(
+    'mon tue tues wed thu thur thurs fri sat sun monday tuesday wednesday thursday friday saturday sunday '
+    'jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august '
+    'september october november december'.split())
+
+
+def _in_quotation(element: Element) -> bool:
+    return any(node.tag in ('blockquote', 'q') for node in (element, *element.ancestors()))
+
+
+def _range_dash(text: str, match: re.Match) -> bool:
+    """En dash between numbers or prices ($5–$10, 9am – 5pm), single capitals (A–Z), or day or month names."""
+    if match.group(0) != '–':
+        return False
+    left = text[:match.start()].split()[-1:] or ['']
+    right = text[match.end():].split()[:1] or ['']
+    left_token, right_token = left[0].strip('.,;:()[]"\'').lower(), right[0].strip('.,;:()[]"\'').lower()
+    if _NUMERIC_TOKEN.search(left_token) and _NUMERIC_TOKEN.search(right_token):
+        return True
+    if len(left_token) == 1 and len(right_token) == 1 and left_token.isalpha() and right_token.isalpha():
+        return left[0].strip('.,;:()[]"\'').isupper() and right[0].strip('.,;:()[]"\'').isupper()
+    return left_token in _MONTH_DAY and right_token in _MONTH_DAY
 
 
 @check('copy-dashes', 'taste', content=True)
@@ -1143,7 +1248,12 @@ def copy_dashes(page: Page) -> Iterator[Hit]:
     if page.document is None:
         return
     for element, text in text_blocks(page.document):
+        if _DASHES_ONLY.fullmatch(text) or element.tag == 'option':
+            continue
+        attribution = any(node.tag in _ATTRIBUTION_TAGS for node in (element, *element.ancestors()))
         for match in _DASH.finditer(text):
+            if (attribution and match.start() == 0) or _range_dash(text, match):
+                continue
             yield Hit(page.file, element.line, f'"{context(text, match.start(), match.end())}": dash in copy')
 
 
@@ -1175,15 +1285,36 @@ def _in_ticker(element: Element) -> bool:
                for node in (element, *element.ancestors()))
 
 
+_SEPARATOR_LIMIT = 3
+_META_CLASS = re.compile(r'byline|meta', re.IGNORECASE)  # byline, meta, post-meta, entry-meta
+_NAVIGATION_CLASS = re.compile(r'breadcrumb|pagination', re.IGNORECASE)
+
+
+def _meta_line(element: Element) -> bool:
+    """Footer, byline or meta element, or a block holding a <time>: a date and author strip is ordinary."""
+    nodes = (element, *element.ancestors())
+    return bool(find_all(element, 'time')) or any(
+        node.tag == 'footer' or _META_CLASS.search(' '.join(_classes(node))) for node in nodes)
+
+
+def _navigation_arrow(element: Element) -> bool:
+    """Arrow on a breadcrumb, pagination or next/previous link, or in a nav."""
+    if 'next' in element.attrs.get('rel', '').lower().split() or 'prev' in element.attrs.get('rel', '').lower().split():
+        return True
+    return any(node.tag == 'nav' or _NAVIGATION_CLASS.search(' '.join(_classes(node)))
+               or 'breadcrumb' in node.attrs.get('aria-label', '').lower() for node in (element, *element.ancestors()))
+
+
 @check('template-punctuation', 'taste', content=True)
 def template_punctuation(page: Page) -> Iterator[Hit]:
     if page.document is None:
         return
     for element, text in text_blocks(page.document):
-        if sum(text.count(separator) for separator in _SEPARATORS) >= 2 and not _in_ticker(element):
+        if sum(text.count(separator) for separator in _SEPARATORS) >= _SEPARATOR_LIMIT and not _in_ticker(element) \
+                and not _meta_line(element):
             yield Hit(page.file, element.line, f'"{clip(text, 80)}": dot-separated strip')
     for element in iter_elements(page.document):
-        if element.tag in ('a', 'button') and not _hidden(element):
+        if element.tag in ('a', 'button') and not _hidden(element) and not _navigation_arrow(element):
             text = ' '.join(element.text_content().split())
             if len(text) > 1 and text.endswith(_ARROWS):
                 yield Hit(page.file, element.line, f'"{clip(text, 60)}": link text ends in an arrow')
@@ -1254,9 +1385,16 @@ def _off_screen(element: Element) -> bool:
                for node in (element, *element.ancestors()))
 
 
+def _page_furniture(element: Element) -> bool:
+    """Navigation, footer and aside text: not the page's message, left out of the word total."""
+    return any(node.tag in ('nav', 'footer', 'aside')
+               or node.attrs.get('role', '').lower() in ('navigation', 'contentinfo')
+               for node in (element, *element.ancestors()))
+
+
 @check('word-budget', 'taste', scopes=('page',), content=True)
 def word_budget(page: Page) -> Iterator[Hit]:
-    if page.document is None:
+    if page.document is None or not page.is_landing:
         return
     first_line = 0
     for heading in find_all(page.document, 'h1'):
@@ -1271,7 +1409,7 @@ def word_budget(page: Page) -> Iterator[Hit]:
         words = len(visible_text(paragraph).split())
         if words > _HERO_PARAGRAPH_WORDS:
             yield Hit(page.file, paragraph.line, f'hero paragraph has {words} words (> {_HERO_PARAGRAPH_WORDS})')
-    if page.is_landing:
-        total = sum(len(text.split()) for block, text in text_blocks(page.document) if not _off_screen(block))
-        if total > _LANDING_WORDS:
-            yield Hit(page.file, first_line or 1, f'landing page has {total} visible words (> {_LANDING_WORDS})')
+    total = sum(len(text.split()) for block, text in text_blocks(page.document)
+                if not _off_screen(block) and not _page_furniture(block))
+    if total > _LANDING_WORDS:
+        yield Hit(page.file, first_line or 1, f'landing page has {total} visible words (> {_LANDING_WORDS})')
