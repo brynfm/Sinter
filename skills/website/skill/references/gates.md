@@ -53,10 +53,10 @@ Render checks run only with `--render`.
 - `fake-chrome` taste: a drawn browser bar, window dots or title bar around a screenshot. Fix: the screenshot alone, or a real capture.
 - `copy-buzzwords` taste: seamless, cutting-edge, world-class, game-changer and the like. Fix: say what it does, specifically.
 - `copy-dashes` taste: em or en dashes between words in visible text. Fix: a full stop, comma, colon or brackets; waive if the brand writes with dashes.
-- `copy-cadence` taste: "Not X. Y." used three or more times. Fix: state the point plainly.
-- `template-punctuation` taste: middle dots between labels, arrows on the end of links and buttons. Fix: plain text; the link is the affordance.
+- `copy-cadence` taste: "Not X. Y." three or more times. Fix: state the point plainly.
+- `template-punctuation` taste: middle dots between 3+ labels (not footer, byline, breadcrumb), arrows on the end of links and buttons. Fix: plain text; the link is the affordance.
 - `emoji-icon` taste: emoji as icons in headings, buttons, lists, nav. Fix: real icons (svg) or none.
-- `word-budget` taste: landing page over budget: h1 over 7 words, hero line over 12, page over 450 words. Fix: cut (craft.md copy limits).
+- `word-budget` taste: landing page over budget: h1 over 7 words, hero line over 12, page over 450 words (nav, footer not counted). Fix: cut (craft.md copy limits).
 - `hero-fold` taste (render): at 1280x800 the headline or the first call to action sits below the fold. Fix: a shorter hero, or waive when key art or a trailer leads on purpose.
 - `wide-text` taste (render): at 1920 the hero text runs wider than 1600 px or hugs the edge. Fix: a max-width on the container, gutters of 120 px or more.
 - `screen-words` taste (render): more than about 95 words inside one screen height at 1440. Fix: cut, or split into sections.
