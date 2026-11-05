@@ -74,8 +74,8 @@ def test_media_inside_supports_stacks_at_rules():
 
 def test_keyframes_steps_kept_apart_from_rules():
     sheet = parse_css('@keyframes fade { from { opacity: 0 } 50% { opacity: .5 } to { opacity: 1 } }')
-    assert [step.selector for step in sheet.keyframes['fade']] == ['from', '50%', 'to']
-    assert sheet.keyframes['fade'][-1].declarations[0].value == '1'
+    assert [step.selector for step in sheet.keyframes['fade'][0].steps] == ['from', '50%', 'to']
+    assert sheet.keyframes['fade'][0].steps[-1].declarations[0].value == '1'
     assert sheet.rules == []
 
 
@@ -161,7 +161,59 @@ def test_oklch_purple_is_blue_led_violet():
     assert blue > red > green
 
 
-def test_find_colours_in_gradient_and_shadow_skips_var_and_words():
+def test_find_colours_in_gradient_and_shadow_reads_var_fallback_skips_words():
     found = find_colours('linear-gradient(to right, #7c3aed 0%, rgb(59 130 246 / .8)), '
                          '0 1px 2px var(--shadow, black), white')
-    assert [text for text, _ in found] == ['#7c3aed', 'rgb(59 130 246 / .8)', 'white']
+    assert [text for text, _ in found] == ['#7c3aed', 'rgb(59 130 246 / .8)', 'black', 'white']
+
+
+def test_escaped_and_quoted_ampersand_not_replaced_by_parent():
+    sheet = parse_css(r'.p { .q\&r & { top: 0 } [data-x="&"] & { left: 0 } }')
+    assert [rule.selector for rule in sheet.rules] == [r'.q\&r .p', '[data-x="&"] .p']
+
+
+def test_braces_in_custom_property_value_stay_in_the_value():
+    sheet = parse_css('.a{--data:{"a":1;"b":2};color:red}')
+    assert len(sheet.rules) == 1
+    assert [(d.property, d.value) for d in sheet.rules[0].declarations] == [
+        ('--data', '{"a":1;"b":2}'), ('color', 'red')]
+
+
+def test_find_colours_function_names_ignore_case():
+    assert [text for text, _ in find_colours('0 0 2px RGB(0,0,0)')] == ['RGB(0,0,0)']
+
+
+def test_find_colours_skips_quoted_strings():
+    assert find_colours('"Gold Sans", "Black Ops One", serif') == []
+    assert find_colours('"#fff"') == []
+
+
+def test_find_colours_reads_var_fallback():
+    assert [text for text, _ in find_colours('var(--x, #fff) var(--y)')] == ['#fff']
+
+
+def test_keyframes_keep_every_variant_with_its_at_rules():
+    sheet = parse_css('@keyframes fade { to { opacity: 1 } }\n'
+                      '@media (prefers-reduced-motion: reduce) { @keyframes fade { to { opacity: 1 } } }')
+    variants = sheet.keyframes['fade']
+    assert [(variant.at_rules, variant.line) for variant in variants] == [
+        ((), 1), (('@media (prefers-reduced-motion: reduce)',), 2)]
+    assert variants[0].steps[0].selector == 'to'
+
+
+def test_nesting_cross_product_capped_with_error():
+    ten = ', '.join(f'.s{index}' for index in range(10))
+    sheet = parse_css(f'{ten} {{ {ten} {{ {ten} {{ {ten} {{ top: 0 }} }} }} }}')
+    assert len(sheet.rules[0].selectors) == 1000
+    assert any('selectors' in message for _, message in sheet.errors)
+
+
+def test_html_comment_markers_dropped():
+    sheet = parse_css('<!--\na { color: red }\n-->')
+    assert [rule.selector for rule in sheet.rules] == ['a']
+    assert not sheet.errors
+
+
+def test_inline_style_lines_stay_on_element_line():
+    declarations = parse_inline_style('color: red;\n  top: 0;\n  left: 0', 4)
+    assert [d.line for d in declarations] == [4, 4, 4]

@@ -7,9 +7,11 @@ import re
 from dataclasses import dataclass, field
 
 MAX_NESTING_DEPTH = 100
+MAX_RESOLVED_SELECTORS = 1000  # nested comma lists multiply
 
 _IDENTIFIER_CHARS = re.compile(r'[\w-]')
 _IMPORTANT = re.compile(r'!\s*important\s*$', re.IGNORECASE)
+_CUSTOM_PROPERTY_START = re.compile(r'\s*--[\w-]*\s*:')
 _AT_KEYWORD = re.compile(r'@(-[a-z]+-)?([\w-]+)', re.IGNORECASE)
 
 
@@ -38,6 +40,15 @@ class KeyframeStep:
 
 
 @dataclass
+class KeyframesRule:
+    """One @keyframes block; a name may have several (one per enclosing @media etc.), in source order."""
+    name: str
+    steps: list[KeyframeStep]
+    line: int
+    at_rules: tuple[str, ...] = ()
+
+
+@dataclass
 class PropertyRule:
     name: str
     declarations: list[Declaration]
@@ -57,7 +68,7 @@ class AtRule:
 class Stylesheet:
     source: str
     rules: list[Rule] = field(default_factory=list)
-    keyframes: dict[str, list[KeyframeStep]] = field(default_factory=dict)
+    keyframes: dict[str, list[KeyframesRule]] = field(default_factory=dict)
     font_faces: list[list[Declaration]] = field(default_factory=list)
     properties: list[PropertyRule] = field(default_factory=list)
     imports: list[tuple[int, str]] = field(default_factory=list)
@@ -116,6 +127,11 @@ def _lex(text: str, first_line: int, comments: list, errors: list) -> list[_Toke
             line += body.count('\n')
             buffer.append(' ')
             index = end + 2
+            continue
+        if chunk_line is None and (text.startswith('<!--', index) or text.startswith('-->', index)):
+            # CDO/CDC: legacy markers around <style> content, ignored between statements
+            buffer.append(' ')
+            index += 4 if char == '<' else 3
             continue
         if char in '"\'':
             end = index + 1
@@ -198,7 +214,23 @@ def _build_tree(tokens: list[_Token], errors: list) -> list:
     def current() -> list:
         return stack[-1].items if stack else root
 
-    for token in tokens:
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token.kind == '{' and pending and _CUSTOM_PROPERTY_START.match(pending.text):
+            # --name: { ... }: the braces belong to the value, balanced
+            pieces = [pending.text, '{']
+            depth = 1
+            while index < len(tokens) and depth:
+                inner = tokens[index]
+                index += 1
+                depth += {'{': 1, '}': -1}.get(inner.kind, 0)
+                pieces.append(inner.text)
+            if depth:
+                errors.append((pending.line, 'unclosed { in custom property value'))
+            pending = _Token('text', ''.join(pieces), pending.line)
+            continue
         if token.kind == 'text':
             pending = token
         elif token.kind == ';':
@@ -285,18 +317,46 @@ def _parse_declaration(text: str, line: int) -> Declaration | None:
     return Declaration(name, value, important, line)
 
 
-def _resolve_selectors(selector_text: str, parents: tuple[str, ...] | None) -> tuple[str, ...]:
+def _replace_nesting(child: str, parent: str) -> str | None:
+    """child with each unescaped '&' outside strings replaced by parent; None when it has none."""
+    pieces: list[str] = []
+    found = False
+    quote = ''
+    index = 0
+    while index < len(child):
+        char = child[index]
+        if char == '\\':
+            pieces.append(child[index:index + 2])
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ''
+        elif char in '"\'':
+            quote = char
+        elif char == '&':
+            pieces.append(parent)
+            found = True
+            index += 1
+            continue
+        pieces.append(char)
+        index += 1
+    return ''.join(pieces) if found else None
+
+
+def _resolve_selectors(selector_text: str, parents: tuple[str, ...] | None) -> tuple[tuple[str, ...], bool]:
+    """Full selectors and whether the cross product hit MAX_RESOLVED_SELECTORS."""
     children = [' '.join(part.split()) for part in split_top_level(selector_text)]
     if parents is None:
-        return tuple(children)
+        return tuple(children[:MAX_RESOLVED_SELECTORS]), len(children) > MAX_RESOLVED_SELECTORS
     resolved = []
     for parent in parents:
         for child in children:
-            if '&' in child:
-                resolved.append(child.replace('&', parent))
-            else:
-                resolved.append(f'{parent} {child}')
-    return tuple(resolved)
+            if len(resolved) == MAX_RESOLVED_SELECTORS:
+                return tuple(resolved), True
+            replaced = _replace_nesting(child, parent)
+            resolved.append(replaced if replaced is not None else f'{parent} {child}')
+    return tuple(resolved), False
 
 
 def _at_rule_name(prelude: str) -> str:
@@ -364,7 +424,10 @@ class _Interpreter:
             self.sheet.errors.append((block.line, 'block without a selector'))
             return
         if not prelude.startswith('@'):
-            selectors = _resolve_selectors(prelude, parents)
+            selectors, truncated = _resolve_selectors(prelude, parents)
+            if truncated:
+                self.sheet.errors.append(
+                    (block.line, f'more than {MAX_RESOLVED_SELECTORS} nested selectors; rest dropped'))
             if not selectors:
                 self.sheet.errors.append((block.line, 'block without a selector'))
                 return
@@ -372,7 +435,7 @@ class _Interpreter:
             return
         name = _at_rule_name(prelude)
         if name == 'keyframes':
-            self.keyframes(block)
+            self.keyframes(block, at_rules)
         elif name == 'font-face':
             self.sheet.font_faces.append(self.declarations_of(block.items))
         elif name == 'property':
@@ -384,7 +447,7 @@ class _Interpreter:
             self.walk(block.items, parents, at_rules + (prelude,), depth,
                       owner_prelude=prelude if parents is None else None, owner_line=block.line)
 
-    def keyframes(self, block: _Block) -> None:
+    def keyframes(self, block: _Block, at_rules: tuple[str, ...]) -> None:
         parts = block.prelude.split(None, 1)
         name = parts[1].strip().strip('"\'') if len(parts) > 1 else ''
         steps: list[KeyframeStep] = []
@@ -393,7 +456,7 @@ class _Interpreter:
                 declarations = self.declarations_of(item.items)
                 for selector in split_top_level(item.prelude):
                     steps.append(KeyframeStep(selector.lower(), declarations, item.line))
-        self.sheet.keyframes[name] = steps
+        self.sheet.keyframes.setdefault(name, []).append(KeyframesRule(name, steps, block.line, at_rules))
 
 
 def parse_css(text: str, source: str = '', *, first_line: int = 1) -> Stylesheet:
@@ -412,7 +475,7 @@ def parse_inline_style(text: str, line: int) -> list[Declaration]:
     declarations = []
     for token in _lex(text, line, comments, errors):
         if token.kind == 'text':
-            declaration = _parse_declaration(token.text.strip(), token.line)
+            declaration = _parse_declaration(token.text.strip(), line)
             if declaration:
                 declarations.append(declaration)
     return declarations
@@ -600,7 +663,8 @@ _COLOUR_CANDIDATE = re.compile(
     r'#[0-9a-fA-F]{3,8}(?![\w-])'
     r'|(?<![\w-])(?:rgba?|hsla?|oklch|oklab)\([^()]*\)'
     r'|(?<![\w-])(?:url|var)\('
-    r'|(?<![\w#-])[a-zA-Z]+(?![\w(-])')
+    r'|["\']'
+    r'|(?<![\w#-])[a-zA-Z]+(?![\w(-])', re.IGNORECASE)
 
 
 def _skip_parenthesised(text: str, start: int) -> int:
@@ -617,7 +681,8 @@ def _skip_parenthesised(text: str, start: int) -> int:
 
 
 def find_colours(value: str) -> list[tuple[str, tuple[float, float, float, float]]]:
-    """Every parseable colour in a value (gradients, shadows), in order; url() and var() contents skipped."""
+    """Every parseable colour in a value (gradients, shadows), in order.
+    Skipped: url() contents, quoted strings (font names), a var() name; its fallback is scanned."""
     found = []
     position = 0
     while True:
@@ -626,8 +691,18 @@ def find_colours(value: str) -> list[tuple[str, tuple[float, float, float, float
             return found
         token = match.group(0)
         position = match.end()
-        if token.lower() in ('url(', 'var('):
-            position = _skip_parenthesised(value, match.end())
+        if token in '"\'':
+            end = value.find(token, position)
+            position = len(value) if end == -1 else end + 1
+            continue
+        if token.lower() == 'url(':
+            position = _skip_parenthesised(value, position)
+            continue
+        if token.lower() == 'var(':
+            end = _skip_parenthesised(value, position)
+            arguments = split_top_level(value[position:end - 1])
+            fallback_start = value.find(',', position, end)
+            position = fallback_start + 1 if len(arguments) > 1 and fallback_start != -1 else end
             continue
         colour = parse_colour(token)
         if colour is not None:
