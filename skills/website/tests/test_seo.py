@@ -277,7 +277,16 @@ def test_server_rendered_flags_js_shells_and_thin_pages(tmp_path):
     assert not [f for f in result.open_findings() if f.file == 'app.html' and f.id in ('h1-one', 'img-alt')]
     thin = edit(good_files(), 'index.html', WORDS, 'just a few words here')
     result = run(tmp_path / 'thin', thin)
-    assert ('server-rendered', 'WARN') in found(result) and ('server-rendered', 'FAIL') not in found(result)
+    assert 'server-rendered' not in {i for i, _ in found(result)}  # a short static page is fine
+    for number, script in enumerate(('<script type="module" src="/main.js"></script>',
+                                     '<script src="/assets/index-B4x9kQ2a.js"></script>',
+                                     '<script src="/static/js/main.bundle.js"></script>')):
+        result = run(tmp_path / f'bundle{number}', edit(thin, 'index.html', '</body>', script + '</body>'))
+        assert ('server-rendered', 'WARN') in found(result), script
+        assert ('server-rendered', 'FAIL') not in found(result)
+    plain = edit(thin, 'index.html', '</body>',
+                 '<script src="/js/menu.js"></script><script src="/analytics-tracking.js"></script></body>')
+    assert 'server-rendered' not in {i for i, _ in found(run(tmp_path / 'plain', plain))}
 
 
 def test_partials_without_html_or_head_are_not_pages(tmp_path):
@@ -861,3 +870,20 @@ def test_duplicate_titles_and_descriptions_are_one_finding_with_the_count(tmp_pa
 def test_site_wide_disallow_text_says_it_applies_to_crawlers_without_their_own_group(tmp_path):
     result = run(tmp_path, {**good_files(), 'robots.txt': 'User-agent: *\nDisallow: /\n'})
     assert 'without their own group' in evidence(result, 'robots')
+
+
+def test_quoted_confirm_silences_only_the_hit_holding_its_text(tmp_path):
+    reason = 'the logo is an svg sized by its viewBox attribute'
+    files = edit(good_files(), 'index.html', '</body>',
+                 f'<!-- website: confirm img-dims "a.png" {reason} -->\n<img src="a.png" alt="A">\n'
+                 '<img src="b.png" alt="B">\n</body>')
+    result = run(tmp_path, files)
+    assert sorted((f.evidence.split('"')[1], f.status) for f in result.findings if f.id == 'img-dims') == [
+        ('a.png', 'confirmed'), ('b.png', 'open')]
+
+
+def test_seo_confirm_that_matches_no_hit_warns(tmp_path):
+    files = edit(good_files(), 'index.html', '</body>',
+                 '<!-- website: confirm img-dims "nothing.png" the user sized this image in its own css -->\n</body>')
+    unmatched = [f for f in run(tmp_path, files).open_findings() if f.id == 'waiver-refused']
+    assert len(unmatched) == 1 and 'matched no hit' in unmatched[0].evidence

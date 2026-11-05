@@ -6,7 +6,8 @@ Read in build mode before writing a page's content. Rule first, then how.
 
 - A number, quote, name, logo, price, date, review or count the user did not give is absent. Never write "trusted by
   thousands", "4.9 stars", "10x faster", a testimonial or a logo wall to fill space. The checker flags metric-shaped
-  text (`invented-metric`): confirm each with the user, then `website: confirm invented-metric <where it came from>`.
+  text (`invented-metric`): confirm each with the user, then
+  `website: confirm invented-metric "<the claim>" <where it came from, 24+ chars>`.
 - A fact the page cannot do without (launch date, venue, price, platform): a text slot, not a guess.
   `<span class="fill" data-fill="launch-date">Launch date to be announced</span>`, muted, dashed outline. At most two a
   page; each listed in the handoff with what belongs there.

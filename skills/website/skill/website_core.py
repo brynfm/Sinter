@@ -12,7 +12,7 @@ from typing import Callable, Iterable, Iterator
 from urllib.parse import unquote, urlsplit
 
 from website_css import Declaration, KeyframesRule, Rule, Stylesheet, parse_css
-from website_html import Document, Element, iter_elements, parse_html, visible_text
+from website_html import Document, Element, find_all, iter_elements, parse_html, visible_text
 
 KINDS = ('hard', 'taste', 'warn', 'seo')
 SEVERITIES = ('FAIL', 'WARN')
@@ -166,6 +166,23 @@ def is_js_shell(document: Document) -> bool:
 
 # Page model ------------------------------------------------------------------------------------
 
+def print_only(media: str) -> bool:
+    """A media query list that matches print alone (`print`, `only print`, `print and (...)`); never
+    `screen, print`, `not print` or an empty list."""
+    queries = [query.split() for query in media.lower().split(',')]
+    for words in queries:
+        if words[:1] == ['only']:
+            words = words[1:]
+        if words[:1] != ['print']:
+            return False
+    return True
+
+
+def rule_print_only(rule: Rule) -> bool:
+    return any(at_rule.lower().startswith('@media') and print_only(at_rule[len('@media'):])
+               for at_rule in rule.at_rules)
+
+
 @dataclass
 class StyleSource:
     sheet: Stylesheet
@@ -173,6 +190,11 @@ class StyleSource:
     first_line: int  # line of the CSS text's first character in that file
     origin: str      # link | import | style | file
     text: str
+    media: str = ''  # <link media> / <style media> it came in under, inherited by its @imports
+
+    @property
+    def print_only(self) -> bool:
+        return print_only(self.media)
 
 
 @dataclass
@@ -190,6 +212,12 @@ class DeclarationSite:
     declaration: Declaration
     rule: Rule | None
     element: Element | None  # set for a style="" attribute
+    sheet_print_only: bool = False  # its stylesheet is linked for print alone
+
+    @property
+    def print_only(self) -> bool:
+        """Applies in print alone: a print-only sheet or an @media print rule."""
+        return self.sheet_print_only or (self.rule is not None and rule_print_only(self.rule))
 
     @property
     def line(self) -> int:
@@ -217,8 +245,9 @@ class Page:
 
     @property
     def style_key(self) -> tuple:
-        """Identity of the page's stylesheet set: Loader shares one Stylesheet object per file."""
-        return tuple(id(source.sheet) for source in self.styles)
+        """Identity of the page's stylesheet set: Loader shares one Stylesheet object per file; media too (a
+        sheet linked for print on one page and for screen on another checks apart)."""
+        return tuple((id(source.sheet), source.media) for source in self.styles)
 
     def memo(self, name, compute: Callable[[], object]):
         """compute() once per name and stylesheet set; only for work that reads page.styles alone."""
@@ -248,7 +277,7 @@ class Page:
     def declarations(self, include_inline: bool = True) -> Iterator[DeclarationSite]:
         for source, rule in self.rules():
             for declaration in rule.declarations:
-                yield DeclarationSite(source.file, rule.selector, declaration, rule, None)
+                yield DeclarationSite(source.file, rule.selector, declaration, rule, None, source.print_only)
         if include_inline:
             yield from self.inline_declarations()
 
@@ -300,6 +329,7 @@ class Loader:
         self.sheets: dict[Path, Stylesheet] = {}
         self.excluded: set[Path] = set()
         self.findings: list[Finding] = []
+        self.listings: dict[Path, list[str]] = {}
 
     def display(self, path: Path) -> str:
         return display_path(path, self.root)
@@ -347,7 +377,29 @@ class Loader:
             return Path(os.path.normpath(self.root / path_part.lstrip('/')))
         return Path(os.path.normpath(base_file.parent / path_part))
 
-    def stylesheet(self, path: Path, origin: str, seen: set[Path]) -> list[StyleSource]:
+    def disk_spelling(self, path: Path) -> Path | None:
+        """path as the disk spells it, each part under the root matched case-insensitively; None: no such file."""
+        try:
+            parts = path.relative_to(self.root).parts
+            current = self.root
+        except ValueError:
+            parts, current = (path.name,), path.parent
+        for part in parts:
+            if current not in self.listings:
+                try:
+                    self.listings[current] = sorted(os.listdir(current))
+                except OSError:
+                    self.listings[current] = []
+            names = self.listings[current]
+            if part not in names:
+                folded = [name for name in names if name.casefold() == part.casefold()]
+                if not folded:
+                    return None
+                part = folded[0]
+            current = current / part
+        return current if current.is_file() else None
+
+    def stylesheet(self, path: Path, origin: str, seen: set[Path], media: str = '') -> list[StyleSource]:
         """The sheet at path with its @imports first (cascade order); each file once per page."""
         if path in seen:
             return []
@@ -358,11 +410,11 @@ class Loader:
                 return []
             self.sheets[path] = parse_css(text, self.display(path))
         sheet = self.sheets[path]
-        sources = self.imports(sheet, path, seen)
-        sources.append(StyleSource(sheet, self.display(path), 1, origin, self.texts[path] or ''))
+        sources = self.imports(sheet, path, seen, media)
+        sources.append(StyleSource(sheet, self.display(path), 1, origin, self.texts[path] or '', media))
         return sources
 
-    def imports(self, sheet: Stylesheet, base_file: Path, seen: set[Path]) -> list[StyleSource]:
+    def imports(self, sheet: Stylesheet, base_file: Path, seen: set[Path], media: str = '') -> list[StyleSource]:
         sources: list[StyleSource] = []
         for line, href in sheet.imports:
             target = self.resolve(href, base_file)
@@ -375,7 +427,7 @@ class Loader:
                 self.findings.append(Finding(
                     'stylesheet-missing', 'warn', 'WARN', sheet.source, line, f'@import {href}: no such file'))
                 continue
-            sources.extend(self.stylesheet(target, 'import', seen))
+            sources.extend(self.stylesheet(target, 'import', seen, media))
         return sources
 
 
@@ -425,34 +477,46 @@ def discover(paths: list[Path], loader: Loader) -> tuple[list[Path], list[Path]]
     return html_files, css_files
 
 
-def build_page(path: Path, loader: Loader, scope: str, is_landing: bool, text: str | None = None) -> Page | None:
-    """text: the markup to parse instead of the file (the rendered DOM)."""
+def build_page(path: Path, loader: Loader, scope: str, is_landing: bool, text: str | None = None,
+               require_page: bool = False) -> Page | None:
+    """text: the markup to parse instead of the file (the rendered DOM). require_page: None for a fragment."""
     if text is None:
         text = loader.read(path)
     if text is None:
         return None
     display = loader.display(path)
     document = parse_html(text, display)
+    if require_page and not is_page(document):
+        return None
     page = Page(display, scope, loader.root, path, document, is_landing=is_landing)
     for line, message in getattr(document, 'errors', ()):
         loader.findings.append(Finding('parse-error', 'warn', 'WARN', display, line, message))
     seen: set[Path] = set()
-    for line, href, *_ in document.stylesheet_links:  # (line, href[, media])
+    for line, href, *rest in document.stylesheet_links:  # (line, href[, media])
         target = loader.resolve(href, path)
         if target is None:
             continue
         if loader.is_excluded(target):
             loader.note_excluded(target)
             continue
-        if not target.is_file():
+        spelled = loader.disk_spelling(target)
+        if spelled is None:
             loader.findings.append(Finding(
                 'stylesheet-missing', 'warn', 'WARN', display, line, f'<link href="{href}">: no such file'))
             continue
-        page.styles.extend(loader.stylesheet(target, 'link', seen))
-    for line, css, *_ in document.style_blocks:  # (line, css[, media])
+        if str(spelled) != str(target):  # loads on Windows and macOS, 404 on a Linux host
+            loader.findings.append(Finding(
+                'stylesheet-missing', 'warn', 'WARN', display, line,
+                f'<link href="{href}">: the file is {loader.display(spelled)}, case differs (404 on Linux hosts)'))
+            if not target.is_file():
+                continue
+            target = spelled
+        page.styles.extend(loader.stylesheet(target, 'link', seen, rest[0] if rest else ''))
+    for line, css, *rest in document.style_blocks:  # (line, css[, media])
+        media = rest[0] if rest else ''
         sheet = parse_css(css, display, first_line=line)
-        page.styles.extend(loader.imports(sheet, path, seen))
-        page.styles.append(StyleSource(sheet, display, line, 'style', css))
+        page.styles.extend(loader.imports(sheet, path, seen, media))
+        page.styles.append(StyleSource(sheet, display, line, 'style', css, media))
     for element in iter_elements(document):
         if element.tag != 'script':
             continue
@@ -472,6 +536,18 @@ def build_page(path: Path, loader: Loader, scope: str, is_landing: bool, text: s
         if script_text is not None:
             page.scripts.append(ScriptSource(loader.display(target), 1, script_text, element))
     return page
+
+
+_DOCTYPE_START = re.compile(r'\s*<!doctype', re.IGNORECASE)
+PAGE_MARKERS = ('html', 'head', 'title', 'body', 'meta', 'h1')
+
+
+def is_page(document: Document) -> bool:
+    """A page has a doctype, <html> or <head> (HTML5 may omit both tags) or <title>, <body>, <meta>, <h1>; a bare
+    fragment (a nav partial, a google<hex>.html verification file) has none."""
+    if _DOCTYPE_START.match(document.source.lstrip('\ufeff')):
+        return True
+    return any(find_all(document, tag) for tag in PAGE_MARKERS)
 
 
 def component_page(path: Path, loader: Loader, scope: str) -> Page | None:
@@ -533,8 +609,6 @@ def _refusal(waiver: Waiver, kinds: dict[str, str], seen_reasons: set[str]) -> s
         return f'{waiver.id} is hard: fix it, a hard check is never waived'
     if waiver.action == 'waive' and kind != 'taste':
         return f'{waiver.id} is {kind}: waivers are for taste checks; a WARN takes confirm'
-    if waiver.action == 'confirm' and kind in ('hard', 'taste'):
-        return f'{waiver.id} is {kind}: confirm silences a WARN only'
     if waiver.text is not None and not waiver.text.strip():
         return 'empty quoted text: quote words from the hit evidence'
     if len(waiver.reason) < MIN_REASON_CHARS:
@@ -549,6 +623,11 @@ def _refusal(waiver: Waiver, kinds: dict[str, str], seen_reasons: set[str]) -> s
 def _refused(waiver: Waiver, why: str) -> Finding:
     return Finding('waiver-refused', 'warn', 'WARN', waiver.file, waiver.line,
                    f'{waiver.action} {waiver.id}: {why}')
+
+
+def unmatched_confirm(waiver: Waiver) -> Finding:
+    quoted = f' holding "{waiver.text}"' if waiver.text is not None else ''
+    return _refused(waiver, f'matched no hit{quoted}')
 
 
 def comments_of(file: str, page: Page) -> list[tuple[int, str]]:
@@ -666,6 +745,7 @@ class Result:
     # static pass; rendered(page, html) = the content checks on the rendered DOM of a JS-shell page
     late: Callable[[Page, Iterable[Finding]], None] | None = None
     rendered: Callable[[Page, str], list[Finding]] | None = None
+    render_done: Callable[[], None] | None = None  # after a full render pass: unmatched render-check confirms
 
     def open_findings(self) -> list[Finding]:
         return [finding for finding in self.findings if finding.status == 'open']
@@ -726,18 +806,26 @@ def run_design(options: DesignOptions) -> Result:
         if waivers_path != default_waivers:
             parse_waivers_file(waivers_path, display_path(waivers_path, root), kinds, project)
     landing = Path(os.path.abspath(options.landing)) if options.landing else None
+    if landing is not None and not landing.is_file():
+        raise UsageError(f'--landing: no such file: {options.landing}')
 
     loader = Loader(root, options.excludes + project.excludes)
     html_files, css_files = discover(paths, loader)
+    if not html_files and not css_files and not loader.excluded:
+        raise UsageError(f'no HTML or CSS under {", ".join(options.paths)}: give the built output folder')
     pages: list[Page] = []
+    fragments = 0
     for path in html_files:
         is_landing = path == (landing or root / 'index.html')
-        page = build_page(path, loader, options.scope or 'page', is_landing)
+        # no --scope: an HTML file without page markers is a fragment (a partial, a verification file): skipped
+        page = build_page(path, loader, options.scope or 'page', is_landing, require_page=options.scope is None)
         if page:
             pages.append(page)
-    linked = {source.file for page in pages for source in page.styles}
+        elif loader.read(path) is not None:
+            fragments += 1
+    linked = {os.path.normcase(source.file) for page in pages for source in page.styles}
     for path in css_files:
-        if loader.display(path) not in linked:
+        if os.path.normcase(loader.display(path)) not in linked:
             page = component_page(path, loader, options.scope or 'component')
             if page:
                 pages.append(page)
@@ -752,6 +840,10 @@ def run_design(options: DesignOptions) -> Result:
     in_file: dict[str, list[Waiver]] = {}
     project_waived = {waiver.id for waiver in project.waivers}
     waiver_sets: dict[str, tuple[set[str], list[Waiver]]] = {}
+    every_confirm: dict[int, Waiver] = {}  # id(waiver) -> waiver
+    matched: set[int] = set()              # id() of each confirm that silenced a hit on some page
+    no_hit_keys: dict[int, tuple] = {}     # id(waiver) -> key of its "matched no hit" finding
+    render_ids = {info.id for info in checks if info.render}
     for page in pages:
         page_waivers: list[Waiver] = []
         for file in page.files:
@@ -763,25 +855,49 @@ def run_design(options: DesignOptions) -> Result:
             page_waivers.extend(in_file[file])
         waived = project_waived | {waiver.id for waiver in page_waivers if waiver.action == 'waive'}
         confirms = [waiver for waiver in page_waivers if waiver.action == 'confirm']
+        every_confirm.update((id(waiver), waiver) for waiver in confirms)
         waiver_sets[page.file] = (waived, confirms)
         page_findings = list(run_checks(page, checks))
-        _apply_waivers(page_findings, waived, confirms)
+        matched.update(_apply_waivers(page_findings, waived, confirms))
         for finding in page_findings:
             _merge(findings, finding)
     for finding in house_style_findings(in_file, pages):
         _merge(findings, finding)
-    result = Result(sort_findings(list(findings.values())), len(loader.excluded), [], pages)
+
+    def report_unmatched(wanted: Callable[[str], bool]) -> None:
+        """A confirm that silenced nothing on any page: WARN on its line (stale, or its quote is off)."""
+        for key, waiver in every_confirm.items():
+            if key not in matched and key not in no_hit_keys and wanted(waiver.id):
+                finding = unmatched_confirm(waiver)
+                no_hit_keys[key] = finding.key()
+                _merge(findings, finding)
+    report_unmatched(lambda check_id: check_id not in render_ids)  # render ids: once a render pass ran
+    notes = [f'{fragments} fragments skipped (no doctype, html, head, title, body, meta or h1)'] if fragments else []
+    result = Result(sort_findings(list(findings.values())), len(loader.excluded), notes, pages)
 
     def late(page: Page, found: Iterable[Finding]) -> None:
         waived, confirms = waiver_sets.get(page.file, (project_waived, []))
         found = list(found)
-        _apply_waivers(found, waived, confirms)
+        for key in _apply_waivers(found, waived, confirms):
+            matched.add(key)
+            stale = no_hit_keys.pop(key, None)
+            if stale is not None:  # a content check on the rendered DOM found its hit after all
+                findings.pop(stale, None)
         for finding in found:
             _merge(findings, finding)
         result.findings = sort_findings(list(findings.values()))
 
+    def render_done() -> None:
+        report_unmatched(lambda check_id: check_id in render_ids)
+        result.findings = sort_findings(list(findings.values()))
+
     def rendered(page: Page, html: str) -> list[Finding]:
+        start = len(loader.findings)
         rebuilt = build_page(page.path, loader, page.scope, page.is_landing, text=html)
+        for finding in loader.findings[start:]:  # parse-error, stylesheet-missing of the rendered DOM
+            finding.evidence = clip(f'(rendered DOM) {finding.evidence}')
+            _merge(findings, finding)
+        result.findings = sort_findings(list(findings.values()))
         if rebuilt is None:
             return []
         for key in [key for key in findings if key[0] == 'js-rendered' and key[1] == page.file]:
@@ -790,31 +906,40 @@ def run_design(options: DesignOptions) -> Result:
         for finding in found:  # lines count in the rendered markup, not in the file
             finding.evidence = clip(f'(rendered DOM) {finding.evidence}')
         return found
-    result.late, result.rendered = late, rendered
+    result.late, result.rendered, result.render_done = late, rendered, render_done
     return result
 
 
-def _apply_waivers(page_findings: list[Finding], waived: set[str], confirms: list[Waiver]) -> None:
+def _apply_waivers(page_findings: list[Finding], waived: set[str], confirms: list[Waiver]) -> set[int]:
     for finding in page_findings:
         if finding.kind == 'taste' and finding.id in waived:
             finding.status = 'waived'
-    apply_confirms(confirms, page_findings)
+    return apply_confirms(confirms, page_findings)
 
 
-def apply_confirms(confirms: list[Waiver], page_findings: list[Finding]) -> None:
+def apply_confirms(confirms: list[Waiver], page_findings: list[Finding]) -> set[int]:
     """Quoted text: confirms the page's WARN hits of the id whose evidence contains it. No text: the nearest
-    hit of the id at or after the comment's line in its file. Never every hit of the id."""
+    hit of the id at or after the comment's line in its file, else the nearest before it (page-level hits sit
+    on line 1). Never every hit of the id; any kind's WARN, never a FAIL. Returns id() of each confirm that matched."""
+    matched: set[int] = set()
     for waiver in confirms:
         candidates = [finding for finding in page_findings
                       if finding.id == waiver.id and finding.severity == 'WARN']
         if waiver.text is not None:
-            for finding in candidates:
-                if waiver.text in finding.evidence:
-                    finding.status = 'confirmed'
-            continue
-        after = [finding for finding in candidates if finding.file == waiver.file and finding.line >= waiver.line]
-        if after:
-            min(after, key=lambda finding: finding.line).status = 'confirmed'
+            chosen = [finding for finding in candidates if waiver.text in finding.evidence]
+        else:
+            same_file = [finding for finding in candidates if finding.file == waiver.file]
+            after = [finding for finding in same_file if finding.line >= waiver.line]
+            before = [finding for finding in same_file if finding.line < waiver.line]
+            if after:
+                chosen = [min(after, key=lambda finding: finding.line)]
+            else:
+                chosen = [max(before, key=lambda finding: finding.line)] if before else []
+        for finding in chosen:
+            finding.status = 'confirmed'
+        if chosen:
+            matched.add(id(waiver))
+    return matched
 
 
 # Output ----------------------------------------------------------------------------------------

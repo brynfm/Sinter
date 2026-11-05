@@ -663,17 +663,6 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-_DOCTYPE_START = re.compile(r'\s*<!doctype', re.IGNORECASE)
-
-
-def _is_page(document) -> bool:
-    """A page has a doctype, <html> or <head> (HTML5 may omit both tags) or <title>, <body>, <meta>, <h1>; a bare
-    fragment (a nav partial) has none."""
-    if _DOCTYPE_START.match(document.source.lstrip('\ufeff')):
-        return True
-    return any(find_all(document, tag) for tag in ('html', 'head', 'title', 'body', 'meta', 'h1'))
-
-
 def _load_sitemaps(site: Site) -> None:
     """sitemap.xml and the sitemaps robots.txt names, then the children of any index, as local files."""
     queue: list[Path] = []
@@ -734,7 +723,7 @@ def build_site(root: Path, base: str | None, url: str | None) -> tuple[Site, Loa
             continue
         display = loader.display(path)
         document = parse_html(text, display)
-        if not _is_page(document):  # a partial or fragment, not a page
+        if not website_core.is_page(document):  # a partial or fragment, not a page
             continue
         for line, message in document.errors:
             loader.findings.append(Finding('parse-error', 'warn', 'WARN', display, line, message))
@@ -1150,14 +1139,32 @@ def jsonld(page: Page) -> Iterator[Hit]:
         yield from hits
 
 
+# a script that builds the page: a hashed or bundle file name, or a framework's build folder
+_BUNDLE_SOURCE = re.compile(r'(?:bundle|chunk)[\w.-]*\.m?js\b|[.-](?=[\w-]*\d)[\w-]{8,}\.m?js\b|/_next/|/_nuxt/',
+                            re.IGNORECASE)
+
+
+def _client_bundle(page: Page) -> str | None:
+    for script in find_all(page.document, 'script'):
+        source = script.attrs.get('src', '')
+        if script.attrs.get('type', '').strip().lower() == 'module':
+            return '<script type="module">'
+        if _BUNDLE_SOURCE.search(source):
+            return f'<script src="{clip(source, 60)}">'
+    return None
+
+
 @page_check('server-rendered')
 def server_rendered(page: Page) -> Iterator[Hit]:
+    """FAIL: a JS shell. WARN: thin HTML with a shell marker or a client bundle; a short static page is fine."""
     facts = js_shell_facts(page.document)
     if facts.words < SERVER_RENDERED_FAIL_WORDS and facts.marker:
         yield fail(page.file, 1, f'{facts.words} words in the HTML and {facts.marker}: crawlers see an empty page')
     elif facts.words < SERVER_RENDERED_WARN_WORDS:
-        yield warn(page.file, 1, f'only {facts.words} words in the HTML (aim {SERVER_RENDERED_WARN_WORDS}+)'
-                   + (f'; {facts.marker}' if facts.marker else ''))
+        sign = facts.marker or _client_bundle(page)
+        if sign:
+            yield warn(page.file, 1, f'only {facts.words} words in the HTML (aim {SERVER_RENDERED_WARN_WORDS}+) '
+                                     f'and {sign}: the rest may need JavaScript')
 
 
 @site_check('canonical-noindex')
@@ -1398,19 +1405,17 @@ def run_seo(folder: str, base: str | None = None, url: str | None = None,
                      'are skipped as fragments)')
     kinds = _seo_kinds()
 
-    confirmed: dict[str, set[str]] = {}
+    confirms: dict[str, list] = {}
     findings: dict[tuple, Finding] = {}
 
     def add(finding: Finding) -> None:
-        if finding.severity == 'WARN' and finding.id in confirmed.get(finding.file, ()):
-            finding.status = 'confirmed'
         findings.setdefault(finding.key(), finding)
 
     for finding in loader.findings:
         add(finding)
-    for page in site.pages:  # `website: confirm <id> <reason>` in a comment silences one WARN on that page
+    for page in site.pages:
         accepted, refusals = website_core.parse_in_file(page.file, page.document.comments, kinds)
-        confirmed[page.file] = {waiver.id for waiver in accepted if waiver.action == 'confirm'}
+        confirms[page.file] = [waiver for waiver in accepted if waiver.action == 'confirm']
         for refusal in refusals:
             add(refusal)
     for info in website_core.registry('seo'):
@@ -1423,6 +1428,14 @@ def run_seo(folder: str, base: str | None = None, url: str | None = None,
                 continue
             for hit in info.function(page) or ():
                 add(_hit_to_finding(info, hit))
+    # `website: confirm <id> ["<text>"] <reason>` silences that page's WARN hits holding the text, else the
+    # nearest hit (design's rule); a confirm that matches nothing warns on its line
+    for file, page_confirms in confirms.items():
+        matched = website_core.apply_confirms(
+            page_confirms, [finding for finding in findings.values() if finding.file == file])
+        for waiver in page_confirms:
+            if id(waiver) not in matched:
+                add(website_core.unmatched_confirm(waiver))
     return Result(website_core.sort_findings(list(findings.values())), len(loader.excluded), notes, site.pages)
 
 

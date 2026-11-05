@@ -20,7 +20,7 @@ types, AI crawler names) live in `data/seo-lists.json` with their `checked` date
 - `img-dims` seo: img has width and height. Fix: the image's real size, so the layout does not jump.
 - `links-internal` seo: a link to a file the site lacks (FAIL), or to an anchor that is missing (WARN). Fix: the right path or id.
 - `jsonld` seo: structured data parses, has a schema.org @context and an @type, holds no placeholder text and no retired type (FAIL); FAQPage no longer earns rich results (WARN). Fix: correct or remove the block.
-- `server-rendered` seo: a page that is an empty shell until JavaScript runs (FAIL under 50 words with a shell marker; WARN under 150). Fix: pre-render or a static build.
+- `server-rendered` seo: a page that is an empty shell until JavaScript runs (FAIL under 50 words with a shell marker; WARN under 150 with a shell marker or a client bundle: `type="module"`, a hashed or bundle script; a short static page passes). Fix: pre-render or a static build.
 - `robots` seo: robots.txt exists and parses; `Disallow: /` for every crawler blocks the site (FAIL); Sitemap lines absolute. Fix: allow what should be found.
 - `ai-crawlers` seo: a named AI search crawler blocked from the whole site. Fix: allow search crawlers; block only training ones if the user wants.
 - `sitemap` seo: sitemap.xml valid, within limits, every listed URL a page the site has (FAIL); lastmod dates valid and not all identical, every page listed (WARN). Fix: regenerate it from the build.

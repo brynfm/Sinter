@@ -249,3 +249,45 @@ def test_clean_page_has_no_taste_fail(tmp_path):
     result = run_page(tmp_path, body=CLEAN_BODY, css=CLEAN_CSS)
     taste = [finding for finding in result.open_findings() if finding.kind == 'taste']
     assert taste == [], taste
+
+
+# j37 final review fixes ------------------------------------------------------------------------
+
+J37_FAILING = [
+    ('ai-gradient', {'css': '.h { background: linear-gradient(#4f46e5, #ec4899); }'}),  # indigo to pink
+    ('ai-gradient', {'css': '.h { background: linear-gradient(#4f46e5, #60a5fa); }'}),  # indigo to blue, 22 degrees
+    ('pure-black-white', {'css': '@media screen, print { body { color: #000; } }'}),  # not print only
+]
+
+J37_PASSING = [
+    ('ai-gradient', {'css': '.band { background: linear-gradient(180deg, #1e3a8a, #2563eb); }\n'
+                            '.deep { background: linear-gradient(#172554, #1d4ed8); }'}),  # one blue hue
+    ('pure-black-white', {'css': '@media print { body { color: #000; background: #fff; } }'}),
+    ('pure-black-white', {'css': '@media only print { @supports (display: grid) { p { color: black; } } }'}),
+    ('colour-literal', {'css': TOKENS + '@media print { .a { color: #123456; } }'}),
+]
+
+
+@pytest.mark.parametrize('check_id, case', J37_FAILING)
+def test_j37_taste_check_fires_on_planted_page(tmp_path, check_id, case):
+    assert check_id in ids(run_page(tmp_path, **case))
+
+
+@pytest.mark.parametrize('check_id, case', J37_PASSING)
+def test_j37_taste_check_quiet_on_fixed_page(tmp_path, check_id, case):
+    assert check_id not in ids(run_page(tmp_path, **case))
+
+
+def test_print_stylesheet_link_skips_the_colour_checks(tmp_path):
+    (tmp_path / 'print.css').write_text('body { color: black; background: white; }\n.a { color: #123456; }',
+                                        encoding='utf-8')
+    body = '<link rel="stylesheet" media="print" href="print.css">'
+    result = run_page(tmp_path, body=body, css=TOKENS)
+    assert not ids(result) & {'pure-black-white', 'colour-literal'}
+    screen = run_page(tmp_path, body=body.replace('media="print"', 'media="screen"'), css=TOKENS)
+    assert {'pure-black-white', 'colour-literal'} <= ids(screen)
+
+
+def test_pure_black_is_one_finding_not_also_a_colour_literal(tmp_path):
+    result = run_page(tmp_path, css=TOKENS + 'p { color: #000; }')
+    assert [finding.id for finding in result.open_findings()] == ['pure-black-white']

@@ -223,3 +223,34 @@ def test_focus_default_reports_once_per_stylesheet_set(tmp_path):
     _shared_css_site(tmp_path, '.x { color: red; }')
     result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
     assert [finding.file for finding in hits(result, 'focus-default')] == ['p0.html']
+
+
+# j37 final review fixes ------------------------------------------------------------------------
+
+J37_FAILING = [
+    ('hidden-until-js', {'css': '.slide { opacity: 0; }\n.slide-current { opacity: 1; }'}),  # no state class
+    ('svg-label', {'body': '<button><svg viewBox="0 0 1 1"><path d="M0 0"/></svg></button>'}),
+    ('control-name', {'body': '<div style="display: block"><input name="website"></div>'}),
+]
+
+J37_PASSING = [
+    ('hidden-until-js', {'css': '.slide { opacity: 0; }\n.slide.is-current { opacity: 1; }'}),
+    ('hidden-until-js', {'css': '.slide { visibility: hidden; }\n.slide[aria-current] { visibility: visible; }'}),
+    ('hidden-until-js', {'css': '.slide { opacity: 0; }\n.slide.selected, .x { opacity: .9; }'}),
+    ('hidden-until-js', {'css': '.slide { opacity: 0; }\n.slide[aria-expanded="true"] { opacity: 1; }'}),
+    ('hidden-until-js', {'css': '.slide:not(.current) { opacity: 0; }\n.tab:not(.is-selected) { visibility: hidden; }'}),
+    ('svg-label', {'body': '<a href="/cart"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg> Cart</a>'
+                           '<button><span><svg><path d="M0 0"/></svg></span>Menu</button>'}),
+    ('control-name', {'body': '<input name="website" style="display:none">'
+                              '<div style="visibility: hidden"><input name="company"></div>'}),
+]
+
+
+@pytest.mark.parametrize('check_id, parts', J37_FAILING, ids=[_case_id(case) for case in J37_FAILING])
+def test_j37_planted_page_fails(tmp_path, check_id, parts):
+    assert hits(run_page(tmp_path, **parts), check_id), f'{check_id} did not fire'
+
+
+@pytest.mark.parametrize('check_id, parts', J37_PASSING, ids=[_case_id(case) for case in J37_PASSING])
+def test_j37_fixed_page_passes(tmp_path, check_id, parts):
+    assert hits(run_page(tmp_path, **parts), check_id) == []

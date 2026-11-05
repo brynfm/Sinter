@@ -183,7 +183,6 @@ def test_project_waivers_file_at_root_and_named_file(tmp_path, taste_check):
     (f'website: waive no-such-check {LONG_REASON}', 'unknown id'),
     (f'website: waive transition-all {LONG_REASON}', 'hard'),
     (f'website: waive invented-metric {LONG_REASON}', 'confirm'),
-    (f'website: confirm img-alt {LONG_REASON}', 'WARN only'),
 ])
 def test_in_file_waiver_refusals(tmp_path, taste_check, line, why):
     write(tmp_path, {'index.html': page(body=f'<!-- {line} -->')})
@@ -357,3 +356,91 @@ def test_meta_findings_group_by_evidence_too():
     assert website_core.finding_lines(findings) == [
         'WARN waiver-refused a.html:3 waive x: unknown id x',
         'WARN waiver-refused a.html:5,7 (2 hits) waive y: unknown id y']
+
+
+# j37 final review fixes ------------------------------------------------------------------------
+
+def test_html_without_page_markers_is_skipped_as_a_fragment_with_a_note(tmp_path):
+    write(tmp_path, {'index.html': page(body='<p>Hello</p>'),
+                     'google1a2b3c4d5e6f7a8b.html': 'google-site-verification: google1a2b3c4d5e6f7a8b.html\n'})
+    result = run(tmp_path)
+    assert open_ids(result) == [] and [page_model.file for page_model in result.pages] == ['index.html']
+    assert '1 fragments skipped' in ' '.join(result.notes)
+    forced = run(tmp_path / 'google1a2b3c4d5e6f7a8b.html', scope='component')
+    assert [page_model.file for page_model in forced.pages] == ['google1a2b3c4d5e6f7a8b.html']
+
+
+def test_a_folder_without_html_or_css_is_a_usage_error(tmp_path):
+    write(tmp_path, {'src/App.jsx': 'export default () => <h1>Hi</h1>;\n'})
+    with pytest.raises(website_core.UsageError, match='no HTML or CSS under'):
+        run(tmp_path / 'src')
+
+
+def test_landing_that_is_not_a_file_is_a_usage_error(tmp_path):
+    write(tmp_path, {'index.html': page()})
+    with pytest.raises(website_core.UsageError, match='--landing'):
+        run(tmp_path, landing=str(tmp_path / 'nope.html'))
+
+
+@pytest.fixture
+def hard_warn_check(monkeypatch):
+    """A planted hard check that reports WARN (like script-error offline): one hit per <aside>."""
+    def planted(page_model):
+        for element in website_core.iter_elements(page_model.document):
+            if element.tag == 'aside':
+                yield Hit(page_model.file, element.line, f'<aside> {element.text_content()}', 'WARN')
+    info = CheckInfo('planted-hard-warn', 'hard', ('page',), 'design', planted)
+    monkeypatch.setitem(website_core._REGISTRY, ('design', 'planted-hard-warn'), info)
+    return info
+
+
+def test_confirm_accepts_a_warn_from_a_hard_check_and_waive_stays_refused(tmp_path, hard_warn_check):
+    write(tmp_path, {'index.html': page(body=f'<!-- website: confirm planted-hard-warn {LONG_REASON} -->\n'
+                                             f'<aside>offline</aside>\n'
+                                             f'<!-- website: waive planted-hard-warn {OTHER_REASON} -->')})
+    result = run(tmp_path)
+    assert [finding.status for finding in result.findings if finding.id == 'planted-hard-warn'] == ['confirmed']
+    refused = [finding.evidence for finding in result.open_findings() if finding.id == 'waiver-refused']
+    assert len(refused) == 1 and 'never waived' in refused[0]
+
+
+def test_confirm_that_matches_no_hit_warns_on_its_line(tmp_path):
+    write(tmp_path, {'index.html': page(body='<p>Ship 10x faster</p>\n'
+                                             '<!-- website: confirm invented-metric "20x" '
+                                             'the user gave this benchmark from their tests -->\n'
+                                             f'<!-- website: confirm leftover-tbd {LONG_REASON} -->')})
+    result = run(tmp_path)
+    unmatched = sorted((finding.line, finding.evidence) for finding in result.open_findings()
+                       if finding.id == 'waiver-refused')
+    assert [line for line, _ in unmatched] == [6, 7]
+    assert all('matched no hit' in text for _, text in unmatched)
+    assert [finding.status for finding in result.findings if finding.id == 'invented-metric'] == ['open']
+    write(tmp_path, {'index.html': page(body=f'<!-- website: confirm console-error {LONG_REASON} -->')})
+    assert open_ids(run(tmp_path)) == []  # a render check's confirm waits for the render pass
+
+
+def test_unquoted_confirm_after_a_page_level_hit_takes_the_nearest_before(tmp_path):
+    write(tmp_path, {'index.html': page(body='<p>Ship 9x faster</p>\n<p>Ship 10x faster</p>\n'
+                                             '<!-- website: confirm invented-metric '
+                                             'the user gave this benchmark from their tests -->')})
+    assert _metric_status(run(tmp_path)) == [(5, '9x faster', 'open'), (6, '10x faster', 'confirmed')]
+
+
+def test_rendered_dom_parse_errors_and_missing_stylesheets_reach_the_result(tmp_path):
+    write(tmp_path, {'index.html': '<html><body><div id="root"></div><script src="app.js"></script></body></html>'})
+    result = run(tmp_path)
+    shell = result.pages[0]
+    result.rendered(shell, '<html lang="en"><head><link rel="stylesheet" href="gone.css"></head>'
+                           '<body><h1>Hi</h1></body></html>')
+    assert ('stylesheet-missing', 'index.html') in {(finding.id, finding.file) for finding in result.open_findings()}
+
+
+def test_a_link_whose_case_differs_from_the_file_on_disk_warns_and_is_checked_once(tmp_path):
+    write(tmp_path, {'index.html': page('<link rel="stylesheet" href="Style.css">'),
+                     'style.css': '.btn { transition: all .2s; }'})
+    result = run(tmp_path)
+    missing = [finding.evidence for finding in result.open_findings() if finding.id == 'stylesheet-missing']
+    assert len(missing) == 1 and 'case' in missing[0]
+    if (tmp_path / 'STYLE.CSS').is_file():  # case-insensitive disk: the sheet loads, once, as the page's
+        assert [finding.file for finding in result.open_findings() if finding.id == 'transition-all'] == ['style.css']
+        assert [page_model.file for page_model in result.pages] == ['index.html']

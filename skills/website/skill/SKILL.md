@@ -30,7 +30,8 @@ Read for the job, only that:
 - Waive a taste check with its reason, in the page: `<!-- website: waive <id> <reason, 24+ chars, about this page> -->`
   (CSS: `/* ... */`). Project-wide house style: `website-waivers.txt` at the root, same lines, plus `exclude <glob>`
   for bundled library CSS. The project's design doc says why.
-- Confirm a WARN that is true (a metric the user gave): `website: confirm <id> "<text in the finding>" <where from>`.
+- Confirm a WARN that is true (a metric the user gave), any kind's WARN: `website: confirm <id> "<text in the
+  finding>" <where from, 24+ chars>`. A confirm that matches no hit warns.
 - Playwright missing: the checker says how to install it; ask the user before installing anything.
 
 ## Build

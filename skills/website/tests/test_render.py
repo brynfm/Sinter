@@ -1,5 +1,6 @@
 """website_render: planted pages served through the real code path (local server, one browser for the module)."""
 import argparse
+import re
 import sys
 import threading
 import types
@@ -53,7 +54,10 @@ PAGES = {
     'script_bad.html': page('<h1>T</h1><script>throw new Error("boom on load")</script>'),
     'console_bad.html': page('<h1>T</h1><script>console.error("bad thing")</script><img src="/missing.png" alt="">'),
     'quiet_good.html': page('<h1>T</h1><p>nothing wrong</p><script>console.log("fine")</script>'),
-    'wide_bad.html': page('<h1>Edge to edge</h1><p style="width:1700px;margin:0">' + LOREM + '</p>', wrap=False),
+    'wide_bad.html': page('<h1>Edge to edge</h1><p style="width:1700px;margin:0">' + words(400) + '</p>', wrap=False),
+    'wide_footer_good.html': page('<main style="max-width:700px;margin:0 auto"><h1>Centred</h1><p>' + LOREM + '</p></main>'
+                                  '<footer><p style="margin:0">Copyright 2026 Planted Studio. All rights reserved.</p></footer>',
+                                  wrap=False),
     'wide_good.html': page('<h1>Centred</h1><p>' + LOREM + '</p>'),
     'words_fail.html': page(f'<h1>T</h1><p>{words(120)}</p>'),
     'words_warn.html': page(f'<h1>T</h1><p>{words(88)}</p>'),
@@ -95,6 +99,7 @@ PAGES = {
     'cdn.html': page('<h1>T</h1><script src="https://cdn.example.test/lib.js"></script>'
                      '<script>$("body").hide()</script>'),
     'shell.html': page('<div id="root"></div><script src="/js/app.js"></script>'),
+    'confirm_stale.html': page('<h1>T</h1><!-- website: confirm console-error the user traced it to a browser extension -->'),
     'css/site.css': 'body{background:#111;color:#f5f5f5}\n',
     'css/low.css': 'p{color:#bbb}\n',
     'js/app.js': SHELL_SCRIPT,
@@ -192,8 +197,10 @@ def test_console_error_and_failed_request_warn(rendered):
 
 def test_wide_text_flags_wide_blocks_and_edge_hugging_hero(rendered):
     text = ' '.join(f.evidence for f in hits(rendered, 'wide-text', 'wide_bad.html'))
-    assert '1700px wide' in text and 'hero text starts' in text
+    widths = [int(width) for width in re.findall(r'line (\d+)px wide', text)]
+    assert widths and 1600 < widths[0] <= 1700 and 'hero text starts' in text
     assert not hits(rendered, 'wide-text', 'wide_good.html')
+    assert not hits(rendered, 'wide-text', 'wide_footer_good.html')  # full-width box, short line
 
 
 def test_screen_words_warn_over_80_fail_over_95(rendered):
@@ -384,3 +391,8 @@ def test_svg_camel_case_tags_find_their_source_line(tmp_path):
     context = website_render.RenderContext(model, None, 0)
     line = context.line_of({'tag': 'linearGradient', 'index': 0, 'count': 1, 'id': 'g', 'classes': '', 'text': ''})
     assert line == 7
+
+
+def test_a_render_check_confirm_that_matched_nothing_warns_after_the_render_pass(rendered):
+    stale = [f for f in rendered[0].findings if f.id == 'waiver-refused' and f.file == 'confirm_stale.html']
+    assert len(stale) == 1 and 'matched no hit' in stale[0].evidence

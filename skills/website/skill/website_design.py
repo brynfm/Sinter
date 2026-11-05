@@ -58,10 +58,16 @@ def tag_evidence(element: Element, names: tuple[str, ...] = ('id', 'class', 'src
     return f'<{element.tag}{attributes}>'
 
 
+_INLINE_HIDDEN = re.compile(r'(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b', re.IGNORECASE)
+
+
 def _hidden(element: Element) -> bool:
-    """Not rendered or not exposed: hidden/aria-hidden/template/noscript on it or an ancestor."""
+    """Not rendered or not exposed: hidden/aria-hidden/template/noscript, or style="display:none" /
+    "visibility:hidden" (a honeypot field), on it or an ancestor."""
     for node in (element, *element.ancestors()):
         if node.is_masked() and node.tag not in ('code', 'pre', 'kbd', 'samp'):
+            return True
+        if _INLINE_HIDDEN.search(node.attrs.get('style', '')):
             return True
     return False
 
@@ -284,7 +290,11 @@ _JS_SCOPED = re.compile(r'\.js(?![\w-])|\.js-[\w-]|\[data-js|no-js', re.IGNORECA
 _SCRIPTING_QUERY = re.compile(r'scripting\s*:\s*enabled', re.IGNORECASE)
 _HIDE_ALLOWED = re.compile(r'tooltip|modal|menu|dialog|toast|:hover|:focus|\[open|sr-only', re.IGNORECASE)
 _FRAMEWORK_TRANSITION = re.compile(r'-(enter-from|leave-to|enter-active|leave-active)\b', re.IGNORECASE)
-_STATE_NOT = re.compile(r':not\(\s*\.(?:is-)?(show|shown|active|open|visible)\b', re.IGNORECASE)
+_STATE_WORDS = r'(?:show|shown|active|open|visible|current|selected)'
+_STATE_NOT = re.compile(rf':not\(\s*\.(?:is-)?{_STATE_WORDS}\b', re.IGNORECASE)
+# the selector plus a state: .is-current, .selected, [aria-current], [aria-selected], [aria-expanded=true]
+_STATE_SUFFIX = re.compile(rf'^(?:\.(?:is-)?{_STATE_WORDS}|\[aria-(?:current|selected)(?:=["\']?true["\']?)?\]'
+                           rf'|\[aria-expanded=["\']?true["\']?\])+$', re.IGNORECASE)
 
 
 def _is_zero(value: str) -> bool:
@@ -312,6 +322,26 @@ def _ends_visible(steps) -> bool:
                 return (float(value.rstrip('%')) / 100 if value.endswith('%') else float(value)) >= 1
             except ValueError:
                 return False
+    return False
+
+
+def _shows(declaration: Declaration) -> bool:
+    name = declaration.property.lower()
+    if name == 'opacity':
+        return not _is_zero(declaration.value)
+    return name == 'visibility' and declaration.value.strip().lower() == 'visible'
+
+
+def _state_restored(page: Page, selector: str) -> bool:
+    """A rule on the selector plus a state class (.slide.is-current) shows it again: a slider or tab set whose
+    current item is marked in the markup, not hidden until a script runs."""
+    normal = ' '.join(selector.split())
+    for _, rule in page.rules():
+        for item in rule.selectors:
+            item = ' '.join(item.split())
+            if item.startswith(normal) and _STATE_SUFFIX.match(item[len(normal):]) \
+                    and any(_shows(declaration) for declaration in rule.declarations):
+                return True
     return False
 
 
@@ -344,7 +374,7 @@ def hidden_until_js(page: Page) -> Iterator[Hit]:
             if not _REVEAL.search(selector) or _JS_SCOPED.search(selector) or _HIDE_ALLOWED.search(selector) \
                     or _FRAMEWORK_TRANSITION.search(selector) or _STATE_NOT.search(selector):
                 continue
-            if _animated_in(page, selector, keyframes):
+            if _animated_in(page, selector, keyframes) or _state_restored(page, selector):
                 continue
             declaration = hiding[0]
             yield Hit(source.file, declaration.line,
@@ -418,6 +448,9 @@ def svg_label(page: Page) -> Iterator[Hit]:
             continue
         if element.tag == 'canvas' and element.text_content().strip():
             continue
+        control = next((ancestor for ancestor in element.ancestors() if ancestor.tag in ('a', 'button')), None)
+        if control is not None and visible_text(control).strip():
+            continue  # an icon beside the link's own words
         yield Hit(page.file, element.line,
                   f'{tag_evidence(element)}: add aria-hidden="true" (decorative) or role="img" + aria-label')
 
@@ -851,9 +884,11 @@ def _font_tokens(declarations: Iterable[Declaration]) -> bool:
 def _literal_hit(site: DeclarationSite, fonts: bool = False) -> Hit | None:
     """fonts: the project has a --font-* token, so a font-family literal has a token to use instead."""
     declaration = site.declaration
-    if _is_token(declaration):
+    if _is_token(declaration) or site.print_only:
         return None
-    literals = _colour_literals(declaration.value, property_name(declaration))
+    # pure black and white: pure-black-white reports them, one declaration gives one FAIL
+    literals = [token for token in _colour_literals(declaration.value, property_name(declaration))
+                if not _pure(token)]
     if literals:
         return Hit(site.file, site.line, f'{site.evidence()}: colour literal {literals[0]}, use a token')
     if fonts and property_name(declaration) == 'font-family' and not _monospace_site(site):
@@ -885,14 +920,25 @@ def colour_literal(page: Page) -> Iterator[Hit]:
 _COLOURED_PROPERTIES = ('color', 'background', 'background-color', 'outline', 'outline-color')
 
 
+def _pure_kind(red: float, green: float, blue: float, alpha: float) -> str | None:
+    if alpha > 0.999 and (min(red, green, blue) > 0.999 or max(red, green, blue) < 0.001):
+        return 'white' if red > 0.5 else 'black'
+    return None
+
+
+def _pure(token: str) -> bool:
+    return any(_pure_kind(*colour) for _, colour in find_colours(token))
+
+
 def _pure_hit(site: DeclarationSite) -> Hit | None:
+    """Print-only rules and sheets skipped: black on white is right on paper."""
     declaration = site.declaration
     name = property_name(declaration)
-    if _is_token(declaration) or not (name in _COLOURED_PROPERTIES or name.startswith('border')):
+    if _is_token(declaration) or site.print_only or not (name in _COLOURED_PROPERTIES or name.startswith('border')):
         return None
-    for token, (red, green, blue, alpha) in find_colours(declaration.value):
-        if alpha > 0.999 and (min(red, green, blue) > 0.999 or max(red, green, blue) < 0.001):
-            kind = 'white' if red > 0.5 else 'black'
+    for token, colour in find_colours(declaration.value):
+        kind = _pure_kind(*colour)
+        if kind:
             return Hit(site.file, site.line, f'{site.evidence()}: pure {kind} ({token}); tint it toward the palette')
     return None
 
@@ -910,6 +956,10 @@ _PAPER_TOKENS = ('--color-paper', '--paper', '--color-bg', '--bg', '--background
 _PURPLE_FAMILIES = frozenset({'purple', 'violet', 'fuchsia'})
 _PARTNER_FAMILIES = frozenset({'blue', 'indigo', 'pink'})
 _UTILITY_STOP = re.compile(r'(?:^|:)(?:from|via|to)-([a-z]+)-\d{2,3}(?:/\d+)?$')
+# a purple verdict needs a clear purple stop or stops this far apart: deep blues (#1e3a8a, #172554) sit at
+# 265-268 degrees, inside the purple band, so a one-hue blue ramp is not purple to blue
+_CLEAR_PURPLE_HUE = 280
+_HUE_SEPARATION = 20
 
 
 def _gradient_bodies(value: str) -> list[str]:
@@ -938,20 +988,28 @@ def _hue_names(hue: float) -> set[str]:
     return names
 
 
+def _hue_gap(first: float, second: float) -> float:
+    gap = abs(first - second) % 360
+    return min(gap, 360 - gap)
+
+
 def _gradient_verdict(body: str, dark_paper: bool) -> str | None:
     names: set[str] = set()
-    chromatic = 0
+    hues: list[float] = []
     for _, (red, green, blue, alpha) in find_colours(body):
         if alpha <= _VISIBLE_ALPHA:
             continue
         _, chroma, hue = srgb_to_oklch(red, green, blue)
         if chroma > _CHROMATIC:
-            chromatic += 1
+            hues.append(hue)
             names |= _hue_names(hue)
-    if 'purple' in names and 'blue' in names:
+    separated = any(_CLEAR_PURPLE_HUE <= hue <= 330 for hue in hues) or any(
+        _hue_gap(first, second) >= _HUE_SEPARATION for first in hues for second in hues)
+    if 'purple' in names and 'blue' in names and separated:
         return 'purple to blue'
-    if 'purple' in names and 'pink' in names:
+    if 'purple' in names and 'pink' in names and separated:
         return 'purple to pink'
+    chromatic = len(hues)
     if 'cyan' in names and chromatic >= 2 and dark_paper:
         return 'cyan on dark'
     return None

@@ -332,10 +332,32 @@ return found;
 
 WIDE_TEXT_SCRIPT = "() => {" + PRELUDE + r"""
 const out = {wide: [], hero: []};
+// widest rendered line of the element's own text: a full-width box holding one short line reads fine
+const widestLine = (el) => {
+  const lines = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent.trim()) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (rect.width < 1 || rect.height < 1) continue;
+      const line = lines.find((item) => Math.min(item.bottom, rect.bottom) - Math.max(item.top, rect.top)
+        > Math.min(item.bottom - item.top, rect.height) / 2);
+      if (line) {
+        line.left = Math.min(line.left, rect.left); line.right = Math.max(line.right, rect.right);
+      } else {
+        lines.push({left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom});
+      }
+    }
+  }
+  return lines.reduce((widest, line) => Math.max(widest, line.right - line.left), 0);
+};
 for (const el of document.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote')) {
   if (!hasBox(el) || !isShown(el) || el.closest('[aria-hidden="true"]')) continue;
   if ((el.innerText || '').trim().split(/\s+/).length < 4) continue;
-  const width = el.getBoundingClientRect().width;
+  if (el.getBoundingClientRect().width <= %(wide)d) continue;
+  const width = widestLine(el);
   if (width > %(wide)d) out.wide.push({width: Math.round(width), element: describe(el)});
 }
 const textLeft = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; };
@@ -496,7 +518,7 @@ def overflow(context: RenderContext) -> Iterator[Hit]:
 def wide_text(context: RenderContext) -> Iterator[Hit]:
     measured = context.measure('wide-text', WIDE_TEXT_SCRIPT, 1920, 1080)
     for item in measured['wide'][:3]:
-        yield context.hit(item['element'], f'text block {item["width"]}px wide at 1920 (max {WIDE_TEXT_PX}):')
+        yield context.hit(item['element'], f'text line {item["width"]}px wide at 1920 (max {WIDE_TEXT_PX}):')
     for item in measured['hero']:
         yield context.hit(item['element'], f'hero text starts {item["left"]}px from the left at 1920 (min {HERO_GUTTER_PX}):')
 
@@ -741,6 +763,8 @@ def _run_pages(browser, pages: list[Page], result: Result, base: str, local: boo
             notes.append(f'render: {model.file} not checked: {(str(error).strip().splitlines() or [type(error).__name__])[0]}')
         finally:
             browser_page.close()
+    if not unchecked and result.render_done:  # every page rendered: a render-check confirm that hit nothing warns
+        result.render_done()
     if blocked_hosts:
         listed_hosts = ', '.join(blocked_hosts[:8]) + (f' (+{len(blocked_hosts) - 8} more)' if len(blocked_hosts) > 8 else '')
         notes.append(f'render: offline, external requests blocked to {listed_hosts}; '
