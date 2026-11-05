@@ -20,7 +20,7 @@ SCOPES = ('page', 'component')
 COMMANDS = ('design', 'seo')
 # Kind -> severity when a check's hit names none; seo checks name theirs (most are WARN).
 DEFAULT_SEVERITY = {'hard': 'FAIL', 'taste': 'FAIL', 'warn': 'WARN', 'seo': 'WARN'}
-COMMAND_MODULES = {'design': ('website_design',), 'seo': ('website_seo',)}
+COMMAND_MODULES = {'design': ('website_design', 'website_render'), 'seo': ('website_seo',)}
 
 SKIPPED_DIRECTORIES = frozenset({'node_modules', 'vendor', '.venv', 'coverage', '.git'})
 HTML_SUFFIXES = ('.html', '.htm')
@@ -78,13 +78,14 @@ class CheckInfo:
     function: Callable[['Page'], Iterable[Hit]]
     content: bool = False  # reads page content: skipped on a JS-shell page
     css_only: bool = False  # reads page.styles only: hits memoised per stylesheet set
+    render: bool = False   # browser check (website_render): never run by run_checks
 
 
 _REGISTRY: dict[tuple[str, str], CheckInfo] = {}
 
 
 def check(check_id: str, kind: str, scopes: tuple[str, ...] = SCOPES, command: str = 'design',
-          content: bool = False, css_only: bool = False):
+          content: bool = False, css_only: bool = False, render: bool = False):
     """Register a check. The same function may be registered under several commands (img-alt, lang)."""
     if kind not in KINDS:
         raise ValueError(f'unknown kind {kind}')
@@ -99,7 +100,7 @@ def check(check_id: str, kind: str, scopes: tuple[str, ...] = SCOPES, command: s
         if existing and (existing.function.__module__, existing.function.__qualname__) != (
                 function.__module__, function.__qualname__):
             raise ValueError(f'check {check_id} registered twice for {command}')
-        _REGISTRY[key] = CheckInfo(check_id, kind, tuple(scopes), command, function, content, css_only)
+        _REGISTRY[key] = CheckInfo(check_id, kind, tuple(scopes), command, function, content, css_only, render)
         return function
     return register
 
@@ -424,8 +425,10 @@ def discover(paths: list[Path], loader: Loader) -> tuple[list[Path], list[Path]]
     return html_files, css_files
 
 
-def build_page(path: Path, loader: Loader, scope: str, is_landing: bool) -> Page | None:
-    text = loader.read(path)
+def build_page(path: Path, loader: Loader, scope: str, is_landing: bool, text: str | None = None) -> Page | None:
+    """text: the markup to parse instead of the file (the rendered DOM)."""
+    if text is None:
+        text = loader.read(path)
     if text is None:
         return None
     display = loader.display(path)
@@ -659,6 +662,10 @@ class Result:
     excluded: int = 0
     notes: list[str] = field(default_factory=list)
     pages: list[Page] = field(default_factory=list)
+    # render hooks, set by run_design: late(page, findings) waives and merges findings found after the
+    # static pass; rendered(page, html) = the content checks on the rendered DOM of a JS-shell page
+    late: Callable[[Page, Iterable[Finding]], None] | None = None
+    rendered: Callable[[Page, str], list[Finding]] | None = None
 
     def open_findings(self) -> list[Finding]:
         return [finding for finding in self.findings if finding.status == 'open']
@@ -670,7 +677,7 @@ class Result:
 def run_checks(page: Page, checks: list[CheckInfo]) -> Iterator[Finding]:
     shell = page.document is not None and page.scope == 'page' and is_js_shell(page.document)
     for info in checks:
-        if page.scope not in info.scopes or (shell and info.content):
+        if page.scope not in info.scopes or info.render or (shell and info.content):
             continue
         if info.css_only:
             hits = page.memo(('check', info.id), lambda: list(info.function(page) or ()))
@@ -744,6 +751,7 @@ def run_design(options: DesignOptions) -> Result:
         _merge(findings, finding)
     in_file: dict[str, list[Waiver]] = {}
     project_waived = {waiver.id for waiver in project.waivers}
+    waiver_sets: dict[str, tuple[set[str], list[Waiver]]] = {}
     for page in pages:
         page_waivers: list[Waiver] = []
         for file in page.files:
@@ -754,16 +762,43 @@ def run_design(options: DesignOptions) -> Result:
                     _merge(findings, refusal)
             page_waivers.extend(in_file[file])
         waived = project_waived | {waiver.id for waiver in page_waivers if waiver.action == 'waive'}
+        confirms = [waiver for waiver in page_waivers if waiver.action == 'confirm']
+        waiver_sets[page.file] = (waived, confirms)
         page_findings = list(run_checks(page, checks))
-        for finding in page_findings:
-            if finding.kind == 'taste' and finding.id in waived:
-                finding.status = 'waived'
-        apply_confirms([waiver for waiver in page_waivers if waiver.action == 'confirm'], page_findings)
+        _apply_waivers(page_findings, waived, confirms)
         for finding in page_findings:
             _merge(findings, finding)
     for finding in house_style_findings(in_file, pages):
         _merge(findings, finding)
-    return Result(sort_findings(list(findings.values())), len(loader.excluded), [], pages)
+    result = Result(sort_findings(list(findings.values())), len(loader.excluded), [], pages)
+
+    def late(page: Page, found: Iterable[Finding]) -> None:
+        waived, confirms = waiver_sets.get(page.file, (project_waived, []))
+        found = list(found)
+        _apply_waivers(found, waived, confirms)
+        for finding in found:
+            _merge(findings, finding)
+        result.findings = sort_findings(list(findings.values()))
+
+    def rendered(page: Page, html: str) -> list[Finding]:
+        rebuilt = build_page(page.path, loader, page.scope, page.is_landing, text=html)
+        if rebuilt is None:
+            return []
+        for key in [key for key in findings if key[0] == 'js-rendered' and key[1] == page.file]:
+            del findings[key]  # the rendered DOM is now checked
+        found = list(run_checks(rebuilt, [info for info in checks if info.content]))
+        for finding in found:  # lines count in the rendered markup, not in the file
+            finding.evidence = clip(f'(rendered DOM) {finding.evidence}')
+        return found
+    result.late, result.rendered = late, rendered
+    return result
+
+
+def _apply_waivers(page_findings: list[Finding], waived: set[str], confirms: list[Waiver]) -> None:
+    for finding in page_findings:
+        if finding.kind == 'taste' and finding.id in waived:
+            finding.status = 'waived'
+    apply_confirms(confirms, page_findings)
 
 
 def apply_confirms(confirms: list[Waiver], page_findings: list[Finding]) -> None:
