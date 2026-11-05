@@ -11,10 +11,12 @@ import secrets
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+import xml.parsers.expat
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import website_core
 import website_design
@@ -62,16 +64,37 @@ def warn(file: str, line: int, evidence: str) -> Hit:
 # URL -> file resolver --------------------------------------------------------------------------
 
 def _inside(root: Path, path: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
+    root_text, path_text = os.path.normcase(str(root)), os.path.normcase(str(path))
+    return path_text == root_text or path_text.startswith(root_text.rstrip(os.sep) + os.sep)
 
 
-def resolve_in_root(root: Path, url_path: str) -> Path | None:
-    """File a URL path serves, folder-relative: p, p.html, p/index.html (a trailing slash tries the index first)."""
-    path = unquote(url_path.split('?', 1)[0].split('#', 1)[0]).replace('\\', '/')
+def _listing(directory: Path, listings: dict) -> frozenset:
+    """Exact names in a directory (cached per directory): existence checks are case-sensitive, as on a Linux host."""
+    if directory not in listings:
+        try:
+            listings[directory] = frozenset(os.listdir(directory))
+        except OSError:
+            listings[directory] = frozenset()
+    return listings[directory]
+
+
+def _is_file_exact_case(root: Path, relative: str, listings: dict) -> Path | None:
+    current = root
+    parts = relative.split('/')
+    for index, part in enumerate(parts):
+        if part not in _listing(current, listings):
+            return None
+        current = current / part
+        if index < len(parts) - 1 and not current.is_dir():
+            return None
+    return current if current.is_file() else None
+
+
+def resolve_in_root(root: Path, decoded_path: str, listings: dict | None = None) -> Path | None:
+    """File a DECODED URL path serves, folder-relative: p, p.html, p/index.html (a trailing slash tries the index
+    first). Every path part must match the directory listing's case."""
+    listings = {} if listings is None else listings
+    path = decoded_path.replace('\\', '/')
     stripped = path.strip('/')
     if not stripped:
         candidates = ['index.html', 'index.htm']
@@ -81,8 +104,11 @@ def resolve_in_root(root: Path, url_path: str) -> Path | None:
         candidates = [stripped, f'{stripped}.html', f'{stripped}.htm', f'{stripped}/index.html',
                       f'{stripped}/index.htm']
     for candidate in candidates:
-        target = Path(os.path.normpath(root / candidate))
-        if _inside(root, target) and target.is_file():
+        relative = os.path.normpath(candidate).replace('\\', '/')
+        if relative == '..' or relative.startswith('../') or os.path.isabs(candidate) or ':' in relative.split('/')[0]:
+            continue  # outside the folder (or a drive path)
+        target = _is_file_exact_case(root, relative, listings)
+        if target is not None:
             return target
     return None
 
@@ -129,22 +155,36 @@ class Resolver:
         self.base = normalize_base(base)
         self.base_given = bool(self.base)
         self.base_inferred = False
+        self.listings: dict = {}
+        self._resolved: dict = {}
 
-    def resolve(self, url_path: str) -> Path | None:
-        """Tries the path under the base first, then as given."""
+    def lookup(self, decoded_path: str) -> Path | None:
+        """The file a decoded path serves, no base."""
+        return resolve_in_root(self.root, decoded_path, self.listings)
+
+    def resolve(self, url_path: str, decoded: bool = False) -> Path | None:
+        """Tries the path under the base first, then as given. The path is percent-encoded (a URL's) unless
+        decoded; it is decoded exactly once."""
+        key = (url_path, decoded)
+        if key not in self._resolved:
+            self._resolved[key] = self._resolve(url_path, decoded)
+        return self._resolved[key]
+
+    def _resolve(self, url_path: str, decoded: bool) -> Path | None:
+        path = url_path if decoded else unquote(url_path.split('?', 1)[0].split('#', 1)[0])
         if self.base:
-            stripped = strip_base(url_path, self.base)
+            stripped = strip_base(path, self.base)
             if stripped is not None:
-                target = resolve_in_root(self.root, stripped)
+                target = self.lookup(stripped)
                 if target:
                     return target
-        return resolve_in_root(self.root, url_path)
+        return self.lookup(path)
 
     def infer_base(self, url_paths: list[str]) -> None:
         """No --base and no path maps: strip the paths' common directory prefix, if that makes some map."""
         if self.base_given or self.base_inferred or not url_paths:
             return
-        if any(self.resolve(url_path) for url_path in url_paths):
+        if any(self.resolve(url_path) for url_path in url_paths):  # stops at the first path that maps
             return
         prefix = common_directory_prefix(url_paths)
         if not prefix:
@@ -153,6 +193,7 @@ class Resolver:
         if any(candidate.resolve(url_path) for url_path in url_paths):
             self.base = prefix
             self.base_inferred = True
+            self._resolved.clear()  # earlier answers were given without the base
 
 
 def normalized_page_path(url_path: str, base: str = '') -> str:
@@ -172,10 +213,11 @@ class RobotsRule:
     pattern: str
     line: int
     regex: re.Pattern
+    normalised: str = ''
 
     @property
     def length(self) -> int:
-        return len(self.pattern)
+        return len(self.normalised or self.pattern)
 
 
 @dataclass
@@ -204,6 +246,7 @@ class RobotsFile:
     def match(self, token: str, path: str) -> RobotsRule | None:
         """The deciding rule: longest pattern, allow wins a tie; None = no rule matches (allowed)."""
         best: RobotsRule | None = None
+        path = normalise_robots_path(path)
         for group in self.groups_for(token):
             for rule in group.rules:
                 if not rule.regex.match(path):
@@ -216,6 +259,19 @@ class RobotsFile:
     def is_allowed(self, token: str, path: str) -> bool:
         rule = self.match(token, path)
         return rule is None or rule.allow
+
+
+_UNRESERVED = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~')
+
+
+def normalise_robots_path(text: str) -> str:
+    """RFC 9309: equivalent octets compare equal: %XX of an unreserved char is the char, other escapes upper-case,
+    non-ASCII is UTF-8 percent-encoded."""
+    def unescape(match: re.Match) -> str:
+        character = chr(int(match.group(1), 16))
+        return character if character in _UNRESERVED else '%' + match.group(1).upper()
+    text = re.sub(r'%([0-9a-fA-F]{2})', unescape, text)
+    return ''.join(character if ord(character) < 128 else quote(character) for character in text)
 
 
 def _pattern_regex(pattern: str) -> re.Pattern:
@@ -248,7 +304,9 @@ def parse_robots(text: str) -> RobotsFile:
         elif field_name in ('allow', 'disallow'):
             collecting_agents = False
             if current is not None and value:  # an empty rule matches nothing
-                current.rules.append(RobotsRule(field_name == 'allow', value, number, _pattern_regex(value)))
+                normalised = normalise_robots_path(value)
+                current.rules.append(RobotsRule(field_name == 'allow', value, number, _pattern_regex(normalised),
+                                                normalised))
         elif field_name == 'sitemap':
             sitemaps.append((number, value))
     return RobotsFile(groups, sitemaps)
@@ -265,18 +323,66 @@ class SitemapData:
     entries: list[tuple[str, str | None]] = field(default_factory=list)  # (loc, lastmod)
     error: str | None = None
     size: int = 0
+    content: bytes = b''  # the XML bytes (gunzipped when the file was gzip)
 
 
 def _local_name(tag: str) -> str:
     return tag.rsplit('}', 1)[-1]
 
 
+GZIP_MAGIC = b'\x1f\x8b'
+
+
+class _Doctype(Exception):
+    pass
+
+
+class _RootReached(Exception):
+    pass
+
+
+def has_doctype(data: bytes) -> bool:
+    """Structural DOCTYPE test through expat: any encoding, stops at the root element. No entity is expanded."""
+    parser = xml.parsers.expat.ParserCreate()
+
+    def found_doctype(*args):
+        raise _Doctype
+
+    def reached_root(*args):
+        raise _RootReached
+    parser.StartDoctypeDeclHandler = found_doctype
+    parser.StartElementHandler = reached_root
+    try:
+        parser.Parse(data, True)
+    except _Doctype:
+        return True
+    except (_RootReached, xml.parsers.expat.ExpatError):
+        return False
+    return False
+
+
+def gunzip_bounded(data: bytes, limit: int) -> bytes:
+    """Gunzip at most limit + 1 bytes (a bomb stops there); ValueError when it is not gzip."""
+    try:
+        return zlib.decompressobj(31).decompress(data, limit + 1)
+    except zlib.error as error:
+        raise ValueError(f'not valid gzip: {error}') from error
+
+
 def parse_sitemap(data: bytes) -> SitemapData:
     result = SitemapData(size=len(data))
+    if data.startswith(GZIP_MAGIC):
+        try:
+            data = gunzip_bounded(data, SITEMAP_MAX_BYTES)
+        except ValueError as error:
+            result.error = str(error)
+            return result
+        result.size = len(data)
+    result.content = data
     if not data.strip():
         result.error = 'empty file'
         return result
-    if b'<!doctype' in data.lower():
+    if has_doctype(data):
         result.error = 'has a DOCTYPE: not allowed in a sitemap'
         return result
     try:
@@ -302,9 +408,21 @@ def parse_sitemap(data: bytes) -> SitemapData:
     return result
 
 
-def line_of(text: str, needle: str) -> int:
-    index = text.find(needle)
-    return text.count('\n', 0, index) + 1 if index >= 0 else 1
+def entry_lines(text: str, locs: list[str]) -> list[int]:
+    """Line of each loc, in document order, one forward pass (duplicate locs get their own lines)."""
+    lines: list[int] = []
+    cursor = 0
+    line = 1
+    for loc in locs:
+        index = text.find(loc, cursor)
+        if index < 0:
+            lines.append(line)
+            continue
+        line += text.count('\n', cursor, index)
+        lines.append(line)
+        line += text.count('\n', index, index + len(loc))
+        cursor = index + len(loc)
+    return lines
 
 
 @dataclass
@@ -314,6 +432,7 @@ class SitemapFile:
     text: str
     data: SitemapData
     missing_children: list[tuple[str, int]] = field(default_factory=list)
+    lines: list[int] = field(default_factory=list)  # line of each data.entries item
 
 
 # Network ---------------------------------------------------------------------------------------
@@ -327,7 +446,8 @@ class Response:
     error: str | None = None
     capped: bool = False          # the request budget ran out: nothing was sent
     chain: list = field(default_factory=list)  # every URL requested, in order
-    left_host: str | None = None  # the redirect that was not followed, host it named
+    left_host: str | None = None  # the redirect that was not followed, host[:port] it named
+    truncated: bool = False       # the body hit the read cap
 
     @property
     def hops(self) -> int:
@@ -343,9 +463,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx surfaces as an HTTPError: redirects are followed by hand, host-checked
 
 
+def _origin_key(url: str) -> tuple[str, int | None] | None:
+    """(host, port) with the scheme's default port (80, 443) as no port: http -> https on a host is the same site."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return host.casefold(), None if port in (None, 80, 443) else port
+
+
 def same_host(first: str, second: str) -> bool:
-    one, two = urlsplit(first).hostname, urlsplit(second).hostname
-    return bool(one and two and one.casefold() == two.casefold())
+    one, two = _origin_key(first), _origin_key(second)
+    return one is not None and one == two
 
 
 class Fetcher:
@@ -365,7 +497,7 @@ class Fetcher:
     def remaining(self) -> int:
         return self.limit - self.count
 
-    def once(self, url: str, method: str) -> Response:
+    def once(self, url: str, method: str, max_bytes: int = MAX_BODY_BYTES) -> Response:
         if self.count >= self.limit:
             return Response(url, error='request cap reached', capped=True, chain=[url])
         self.count += 1
@@ -376,29 +508,38 @@ class Fetcher:
                 response.status = opened.status
                 response.headers = {key.lower(): value for key, value in opened.headers.items()}
                 if method != 'HEAD':
-                    response.body = opened.read(MAX_BODY_BYTES)
+                    self._read_body(response, opened, max_bytes)
         except urllib.error.HTTPError as error:
             response.status = error.code
             response.headers = {key.lower(): value for key, value in error.headers.items()}
             if method != 'HEAD':
-                response.body = error.read(MAX_BODY_BYTES)
+                try:  # a failing read here would escape the sibling handlers below
+                    self._read_body(response, error, max_bytes)
+                except (OSError, http.client.HTTPException):
+                    response.body = b''
         except urllib.error.URLError as error:
             response.error = str(error.reason)
         except (OSError, ValueError, http.client.HTTPException) as error:
             response.error = str(error) or type(error).__name__
         return response
 
-    def get(self, url: str, method: str = 'GET', follow: bool = True) -> Response:
-        response = self.once(url, method)
+    @staticmethod
+    def _read_body(response: Response, stream, max_bytes: int) -> None:
+        body = stream.read(max_bytes + 1)
+        response.truncated = len(body) > max_bytes
+        response.body = body[:max_bytes]
+
+    def get(self, url: str, method: str = 'GET', follow: bool = True, max_bytes: int = MAX_BODY_BYTES) -> Response:
+        response = self.once(url, method, max_bytes)
         chain = list(response.chain)
         while follow and response.status in REDIRECT_STATUSES and response.headers.get('location'):
             target = urljoin(chain[-1], response.headers['location'])
             if not same_host(self.base_url, target):
-                response.left_host = urlsplit(target).hostname
+                response.left_host = urlsplit(target).netloc
                 break
             if len(chain) > MAX_REDIRECT_HOPS:
                 break
-            response = self.once(target, method)
+            response = self.once(target, method, max_bytes)
             chain.append(target)
             if response.capped:
                 break
@@ -417,12 +558,18 @@ class NetworkFacts:
     heads: list[Response] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     requests: int = 0
+    sitemap_problems: list[tuple[str, str]] = field(default_factory=list)  # (url, why it could not be read)
 
 
-def _decode_sitemap_locs(response: Response) -> SitemapData | None:
+def _decode_sitemap_locs(response: Response, facts: 'NetworkFacts | None' = None) -> SitemapData | None:
     if response.status != 200:
         return None
-    return parse_sitemap(response.body)
+    data = parse_sitemap(response.body)
+    if data.error and facts is not None:
+        why = f'cut at the {SITEMAP_MAX_BYTES // (1024 * 1024)} MB limit, ' if response.truncated else ''
+        facts.sitemap_problems.append((response.url, f'sitemap could not be read ({why}{data.error}): '
+                                                    'its URLs were not checked'))
+    return data
 
 
 def probe_network(site: 'Site', fetcher: Fetcher) -> NetworkFacts:
@@ -430,6 +577,7 @@ def probe_network(site: 'Site', fetcher: Fetcher) -> NetworkFacts:
     facts = NetworkFacts(fetcher.base_url)
     parts = urlsplit(fetcher.base_url)
     origin = f'{parts.scheme}://{parts.netloc}'
+    base_path = parts.path.rstrip('/')  # a project site (/repo): sitemap and llms.txt live under it, robots.txt does not
     facts.robots = fetcher.get(origin + '/robots.txt')
     if facts.robots.status is None and not facts.robots.capped:
         facts.notes.append(f'network: {origin} unreachable ({facts.robots.error}); other network checks skipped')
@@ -440,26 +588,26 @@ def probe_network(site: 'Site', fetcher: Fetcher) -> NetworkFacts:
         named = [value for _, value in parse_robots(facts.robots.text).sitemaps
                  if urlsplit(value).scheme in ('http', 'https') and same_host(fetcher.base_url, value)]
     if not named:
-        named = [origin + '/sitemap.xml']
+        named = [origin + base_path + '/sitemap.xml']
     remote_locs: list[str] = []
     for sitemap_url in named[:MAX_NAMED_SITEMAPS]:
-        response = fetcher.get(sitemap_url)
+        response = fetcher.get(sitemap_url, max_bytes=SITEMAP_MAX_BYTES)
         facts.sitemaps.append(response)
-        data = _decode_sitemap_locs(response)
+        data = _decode_sitemap_locs(response, facts)
         if data is None or data.error:
             continue
         if data.kind == 'sitemapindex':
             for child_url, _ in data.entries[:MAX_INDEX_CHILDREN]:
                 if not same_host(fetcher.base_url, child_url):
                     continue
-                child = fetcher.get(child_url)
+                child = fetcher.get(child_url, max_bytes=SITEMAP_MAX_BYTES)
                 facts.sitemaps.append(child)
-                child_data = _decode_sitemap_locs(child)
+                child_data = _decode_sitemap_locs(child, facts)
                 if child_data and not child_data.error and child_data.kind == 'urlset':
                     remote_locs.extend(loc for loc, _ in child_data.entries)
         else:
             remote_locs.extend(loc for loc, _ in data.entries)
-    facts.llms = fetcher.get(origin + '/llms.txt')
+    facts.llms = fetcher.get(origin + base_path + '/llms.txt')
     facts.probe = fetcher.get(fetcher.base_url.rstrip('/') + '/website-check-404-' + secrets.token_hex(4))
     facts.home = fetcher.get(fetcher.base_url)
     candidates = remote_locs or [loc for sitemap in site.sitemaps if sitemap.data.kind == 'urlset'
@@ -471,7 +619,10 @@ def probe_network(site: 'Site', fetcher: Fetcher) -> NetworkFacts:
         if loc in seen or not same_host(fetcher.base_url, loc):
             continue
         seen.add(loc)
-        facts.heads.append(fetcher.get(loc, method='HEAD', follow=False))
+        head = fetcher.get(loc, method='HEAD', follow=False)
+        if head.status in (405, 501):  # some servers refuse HEAD: ask once with GET (counts to the cap)
+            head = fetcher.get(loc, method='GET', follow=False)
+        facts.heads.append(head)
     facts.requests = fetcher.count
     return facts
 
@@ -512,8 +663,15 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+_DOCTYPE_START = re.compile(r'\s*<!doctype', re.IGNORECASE)
+
+
 def _is_page(document) -> bool:
-    return bool(find_all(document, 'html') or find_all(document, 'head'))
+    """A page has a doctype, <html> or <head> (HTML5 may omit both tags) or <title>, <body>, <meta>, <h1>; a bare
+    fragment (a nav partial) has none."""
+    if _DOCTYPE_START.match(document.source.lstrip('\ufeff')):
+        return True
+    return any(find_all(document, tag) for tag in ('html', 'head', 'title', 'body', 'meta', 'h1'))
 
 
 def _load_sitemaps(site: Site) -> None:
@@ -543,9 +701,11 @@ def _load_sitemaps(site: Site) -> None:
             with open(path, 'rb') as handle:
                 data = handle.read(SITEMAP_MAX_BYTES + 1)
             parsed = parse_sitemap(data)
-            parsed.size = size
-            text = data.decode('utf-8-sig', errors='replace')
-            sitemap = SitemapFile(path, website_core.display_path(path, site.root), text, parsed)
+            if not data.startswith(GZIP_MAGIC):
+                parsed.size = size  # a gzipped file keeps its unpacked size
+            text = parsed.content.decode('utf-8-sig', errors='replace')
+            sitemap = SitemapFile(path, website_core.display_path(path, site.root), text, parsed,
+                                  lines=entry_lines(text, [loc for loc, _ in parsed.entries]))
             site.sitemaps.append(sitemap)
             parsed_now.append(sitemap)
             locs.extend(urlsplit(loc).path or '/' for loc, _ in parsed.entries)
@@ -554,10 +714,10 @@ def _load_sitemaps(site: Site) -> None:
         for sitemap in parsed_now:
             if sitemap.data.kind != 'sitemapindex':
                 continue
-            for loc, _ in sitemap.data.entries:
+            for (loc, _), line in zip(sitemap.data.entries, sitemap.lines):
                 target = site.resolver.resolve(urlsplit(loc).path or '/')
                 if target is None:
-                    sitemap.missing_children.append((loc, line_of(sitemap.text, loc)))
+                    sitemap.missing_children.append((loc, line))
                 else:
                     queue.append(target)
         if not queue:
@@ -637,16 +797,27 @@ def page_title(page: Page) -> str:
     return page.document.title or ''
 
 
-def robots_meta(page: Page) -> tuple[Element, str] | None:
-    return meta_content(page, 'robots', 'googlebot')
+def robots_metas(page: Page) -> list[tuple[Element, str]]:
+    """Every <meta name=robots|googlebot>: all of them apply, not only the first."""
+    found = []
+    for element in find_all(page.document, 'meta'):
+        if (element.attrs.get('name') or '').strip().lower() in ('robots', 'googlebot'):
+            found.append((element, element.attrs.get('content', '').strip()))
+    return found
+
+
+def _says_noindex(content: str) -> bool:
+    tokens = {token.strip() for token in content.lower().split(',')}
+    return 'noindex' in tokens or 'none' in tokens
+
+
+def noindex_meta(page: Page) -> tuple[Element, str] | None:
+    """The first robots/googlebot meta that says noindex."""
+    return next((item for item in robots_metas(page) if _says_noindex(item[1])), None)
 
 
 def has_noindex(page: Page) -> bool:
-    found = robots_meta(page)
-    if not found:
-        return False
-    tokens = {token.strip() for token in found[1].lower().split(',')}
-    return 'noindex' in tokens or 'none' in tokens
+    return noindex_meta(page) is not None
 
 
 def canonical_link(page: Page) -> Element | None:
@@ -662,10 +833,22 @@ def page_url_path(page: Page) -> str:
 
 # Site-level text checks ------------------------------------------------------------------------
 
+DUPLICATE_FILES_SHOWN = 5
+
+
+def _duplicate_text(what: str, places: list[tuple[str, int]], text: str = '') -> str:
+    """One finding per duplicated value, on its first page: the count and the other files."""
+    others = [file for file, _ in places[1:]]
+    shown = ', '.join(others[:DUPLICATE_FILES_SHOWN])
+    more = len(others) - DUPLICATE_FILES_SHOWN
+    return (f'same {what} on {len(places)} pages, also {shown}' + (f' and {more} more' if more > 0 else '')
+            + (f': {text}' if text else ''))
+
 @site_check('title')
 def title_check(site: Site) -> Iterator[Hit]:
     """Present (FAIL), 30-60 chars, unique across pages."""
-    seen: dict[str, str] = {}
+    seen: dict[str, list[tuple[str, int]]] = {}
+    texts: dict[str, str] = {}
     for page in site.pages:
         element = title_element(page)
         text = page_title(page)
@@ -677,16 +860,17 @@ def title_check(site: Site) -> Iterator[Hit]:
         if not low <= len(text) <= high:
             yield warn(page.file, line, f'title is {len(text)} chars (aim {low}-{high}): {text}')
         key = text.casefold()
-        if key in seen:
-            yield warn(page.file, line, f'same title as {seen[key]}: {text}')
-        else:
-            seen[key] = page.file
+        seen.setdefault(key, []).append((page.file, line))
+        texts.setdefault(key, text)
+    for key, places in seen.items():
+        if len(places) > 1:
+            yield warn(places[0][0], places[0][1], _duplicate_text('title', places, texts[key]))
 
 
 @site_check('description')
 def description_check(site: Site) -> Iterator[Hit]:
     """Present, 120-160 chars, unique, not starting with the title."""
-    seen: dict[str, str] = {}
+    seen: dict[str, list[tuple[str, int]]] = {}
     for page in site.pages:
         found = meta_content(page, 'description')
         if not found or not found[1]:
@@ -699,11 +883,10 @@ def description_check(site: Site) -> Iterator[Hit]:
         title = page_title(page)
         if title and text.casefold().startswith(title.casefold()):
             yield warn(page.file, element.line, 'description starts with the title: say something new')
-        key = text.casefold()
-        if key in seen:
-            yield warn(page.file, element.line, f'same description as {seen[key]}')
-        else:
-            seen[key] = page.file
+        seen.setdefault(text.casefold(), []).append((page.file, element.line))
+    for places in seen.values():
+        if len(places) > 1:
+            yield warn(places[0][0], places[0][1], _duplicate_text('description', places))
 
 
 # Per-page checks -------------------------------------------------------------------------------
@@ -743,8 +926,9 @@ def canonical(page: Page) -> Iterator[Hit]:
 
 @page_check('noindex')
 def noindex(page: Page) -> Iterator[Hit]:
-    if has_noindex(page):
-        element, content = robots_meta(page)
+    found = noindex_meta(page)
+    if found:
+        element, content = found
         yield warn(page.file, element.line, f'meta robots "{content}": is hiding this page intended?')
 
 
@@ -818,18 +1002,18 @@ def link_target(site: Site, page: Page, href: str) -> tuple[str, Path | None] | 
             href += '#' + parts.fragment
     parts = urlsplit(href)
     fragment = unquote(parts.fragment)
-    path = unquote(parts.path)
+    path = unquote(parts.path)  # decoded once: the resolver is given decoded paths below
     if not path:
         return fragment, page.path
     if path.startswith('/'):
-        return fragment, site.resolver.resolve(path)
+        return fragment, site.resolver.resolve(path, decoded=True)
     joined = Path(os.path.normpath(page.path.parent / path))
     if not _inside(site.root, joined):
         return None
     relative = '/' + joined.relative_to(site.root).as_posix()
     if path.endswith('/') or path.rsplit('/', 1)[-1] in ('.', '..'):
         relative += '/'
-    return fragment, resolve_in_root(site.root, relative)
+    return fragment, site.resolver.lookup(relative)
 
 
 @site_check('links-internal')
@@ -901,6 +1085,40 @@ def _nodes(value) -> Iterator[dict]:
             yield from _nodes(item)
 
 
+def _root_hits(page: Page, line: int, roots: list, retired: dict, faq: dict, placeholders: list,
+               patterns: list) -> Iterator[Hit]:
+    for root in roots:
+        context_ok = _context_ok(root.get('@context'))
+        if '@context' not in root:
+            yield warn(page.file, line, 'ld+json has no @context (need https://schema.org)')
+        elif not context_ok:
+            yield warn(page.file, line, f'@context is not schema.org: {clip(str(root["@context"]), 80)}')
+        if '@graph' in root:
+            if not isinstance(root['@graph'], list) or not all(isinstance(item, dict) for item in root['@graph']):
+                yield warn(page.file, line, '@graph must be a list of objects')
+            else:
+                for item in root['@graph']:
+                    if '@type' not in item:
+                        yield warn(page.file, line, f'@graph item without @type: {clip(str(item)[:80])}')
+        elif '@type' not in root:
+            yield warn(page.file, line, 'ld+json has no @type')
+        for text in _strings(root):
+            lowered = text.lower()
+            bad = next((mark for mark in placeholders if mark in lowered), None)
+            if bad is None:
+                match = next((pattern.search(text) for pattern in patterns if pattern.search(text)), None)
+                bad = match.group(0) if match else None
+            if bad:
+                yield fail(page.file, line, f'ld+json placeholder left in: "{bad}"')
+                break
+        for node in _nodes(root):
+            for name in _type_names(node):
+                if name in retired:
+                    yield fail(page.file, line, f'@type {name} is retired: {retired[name]}')
+                elif name == faq['type']:
+                    yield warn(page.file, line, f'@type FAQPage: {faq["note"]}')
+
+
 @page_check('jsonld')
 def jsonld(page: Page) -> Iterator[Hit]:
     lists = load_lists()
@@ -914,6 +1132,9 @@ def jsonld(page: Page) -> Iterator[Hit]:
         line = script.line
         try:
             data = json.loads(script.text_content())
+        except RecursionError:
+            yield fail(page.file, line, 'ld+json is nested too deeply to read')
+            continue
         except ValueError as error:
             yield fail(page.file, line, f'ld+json does not parse: {error}')
             continue
@@ -921,36 +1142,12 @@ def jsonld(page: Page) -> Iterator[Hit]:
         if not all(isinstance(root, dict) for root in roots):
             yield warn(page.file, line, 'ld+json must be an object or a list of objects')
             continue
-        for root in roots:
-            context_ok = _context_ok(root.get('@context'))
-            if '@context' not in root:
-                yield warn(page.file, line, 'ld+json has no @context (need https://schema.org)')
-            elif not context_ok:
-                yield warn(page.file, line, f'@context is not schema.org: {clip(str(root["@context"]), 80)}')
-            if '@graph' in root:
-                if not isinstance(root['@graph'], list) or not all(isinstance(item, dict) for item in root['@graph']):
-                    yield warn(page.file, line, '@graph must be a list of objects')
-                else:
-                    for item in root['@graph']:
-                        if '@type' not in item:
-                            yield warn(page.file, line, f'@graph item without @type: {clip(str(item)[:80])}')
-            elif '@type' not in root:
-                yield warn(page.file, line, 'ld+json has no @type')
-            for text in _strings(root):
-                lowered = text.lower()
-                bad = next((mark for mark in placeholders if mark in lowered), None)
-                if bad is None:
-                    match = next((pattern.search(text) for pattern in patterns if pattern.search(text)), None)
-                    bad = match.group(0) if match else None
-                if bad:
-                    yield fail(page.file, line, f'ld+json placeholder left in: "{bad}"')
-                    break
-            for node in _nodes(root):
-                for name in _type_names(node):
-                    if name in retired:
-                        yield fail(page.file, line, f'@type {name} is retired: {retired[name]}')
-                    elif name == faq['type']:
-                        yield warn(page.file, line, f'@type FAQPage: {faq["note"]}')
+        try:  # a deeply nested document overflows the recursive walkers: that script fails, the run goes on
+            hits = list(_root_hits(page, line, roots, retired, faq, placeholders, patterns))
+        except RecursionError:
+            yield fail(page.file, line, 'ld+json is nested too deeply to read')
+            continue
+        yield from hits
 
 
 @page_check('server-rendered')
@@ -995,7 +1192,8 @@ def robots_check(site: Site) -> Iterator[Hit]:
         return
     rule = site.robots.match('*', '/')
     if rule is not None and not rule.allow:
-        yield fail('robots.txt', rule.line, f'Disallow: {rule.pattern} blocks the whole site for every crawler (*)')
+        yield fail('robots.txt', rule.line, f'Disallow: {rule.pattern} blocks the whole site for crawlers without '
+                                    'their own group (User-agent: *)')
     for number, value in site.robots.sitemaps:
         parts = urlsplit(value)
         if not (parts.scheme in ('http', 'https') and parts.netloc):
@@ -1016,9 +1214,9 @@ def ai_crawlers(site: Site) -> Iterator[Hit]:
                        f'{crawler["token"]} ({crawler["vendor"]} search) is blocked at /: no citations from it')
 
 
-def _mapped_locs(site: Site, sitemap: SitemapFile) -> Iterator[tuple[str, str | None, Path | None]]:
-    for loc, lastmod in sitemap.data.entries:
-        yield loc, lastmod, site.resolver.resolve(urlsplit(loc).path or '/')
+def _mapped_locs(site: Site, sitemap: SitemapFile) -> Iterator[tuple[str, str | None, Path | None, int]]:
+    for (loc, lastmod), line in zip(sitemap.data.entries, sitemap.lines):
+        yield loc, lastmod, site.resolver.resolve(urlsplit(loc).path or '/'), line
 
 
 @site_check('sitemap')
@@ -1041,8 +1239,7 @@ def sitemap_check(site: Site) -> Iterator[Hit]:
         for loc, line in sitemap.missing_children:
             yield fail(sitemap.display, line, f'{loc}: no such sitemap file in the folder')
         lastmods = []
-        for loc, lastmod, target in _mapped_locs(site, sitemap):
-            line = line_of(sitemap.text, loc)
+        for loc, lastmod, target, line in _mapped_locs(site, sitemap):
             if data.kind == 'urlset':
                 if not (urlsplit(loc).scheme and urlsplit(loc).netloc):
                     yield warn(sitemap.display, line, f'loc is not an absolute URL: {loc}')
@@ -1114,6 +1311,8 @@ def sitemap_status(site: Site) -> Iterator[Hit]:
             continue
         if response.status != 200:
             yield warn(response.url, 1, f'answers {_describe(response)}')
+    for url, problem in facts.sitemap_problems:
+        yield warn(url, 1, problem)
 
 
 @site_check('llms-status')
@@ -1158,7 +1357,7 @@ def redirect_chain(site: Site) -> Iterator[Hit]:
         if response.hops > 1:
             yield warn(response.chain[0], 1, f'{response.hops} redirects: ' + ' -> '.join(response.chain))
         if response.left_host:
-            yield warn(response.chain[0], 1, f'redirects to another host ({response.left_host}), not followed: '
+            yield warn(response.chain[0], 1, f'redirects to another host or port ({response.left_host}), not followed: '
                                               'check that host')
 
 
@@ -1182,7 +1381,11 @@ def run_seo(folder: str, base: str | None = None, url: str | None = None,
     if not root.is_dir():
         raise UsageError(f'no such folder: {folder}')
     if url is not None:
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+            parts.port  # noqa: B018 -- raises ValueError for a bad port
+        except ValueError as error:
+            raise UsageError(f'--url is not a valid URL ({error}): {url}') from error
         if parts.scheme not in ('http', 'https') or not parts.netloc:
             raise UsageError(f'--url needs an http(s) base URL: {url}')
     site, loader = build_site(root, base, url)
@@ -1190,6 +1393,9 @@ def run_seo(folder: str, base: str | None = None, url: str | None = None,
     if url:
         site.network = probe_network(site, fetcher or Fetcher(url))
         notes.extend(site.network.notes)
+    if not site.pages:
+        notes.append(f'no HTML pages found in {folder} (files without a doctype, html, head, title, body, meta or h1 '
+                     'are skipped as fragments)')
     kinds = _seo_kinds()
 
     confirmed: dict[str, set[str]] = {}

@@ -1,8 +1,12 @@
 """website_seo: planted site folders, resolver, robots parser, network checks against a local server."""
+import gzip
+import io
 import json
 import re
 import sys
 import threading
+import time
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -139,7 +143,7 @@ def test_title_missing_fails_and_length_and_duplicates_warn(tmp_path):
     result = run(tmp_path / 'short', files)
     assert ('title', 'WARN') in found(result) and ('title', 'FAIL') not in found(result)
     files = {**good_files(), 'about.html': page_text('about', 'about', title='Home page of the planted example site')}
-    assert 'same title as' in evidence(run(tmp_path / 'dup', files), 'title')
+    assert 'same title on 2 pages' in evidence(run(tmp_path / 'dup', files), 'title')
 
 
 def test_description_missing_length_title_start_and_duplicate_warn(tmp_path):
@@ -151,7 +155,7 @@ def test_description_missing_length_title_start_and_duplicate_warn(tmp_path):
     files = {**good_files(), 'index.html': page_text('home', description=start)}
     assert 'starts with the title' in evidence(run(tmp_path / 'c', files), 'description')
     files = {**good_files(), 'about.html': page_text('about', 'about', description=DESCRIPTION.format(name='home'))}
-    assert 'same description as' in evidence(run(tmp_path / 'd', files), 'description')
+    assert 'same description on 2 pages' in evidence(run(tmp_path / 'd', files), 'description')
 
 
 def test_h1_must_be_exactly_one(tmp_path):
@@ -449,7 +453,7 @@ def test_resolver_clean_urls_folders_and_trailing_slash(tmp_path):
     assert resolve('/') == tmp_path / 'index.html'
     assert resolve('/files/a.txt').name == 'a.txt'
     assert resolve('/nope') is None and resolve('/files') is None
-    assert resolve('/../outside') is None and resolve('/%61bout').name == 'about.html'
+    assert resolve('/../outside') is None and resolve('/%61bout') is None  # takes a decoded path
 
 
 def test_resolver_base_strips_a_prefix_and_infers_the_common_one(tmp_path):
@@ -491,6 +495,7 @@ class Server:
         self.routes = {}
         self.log = []
         self.drop = False  # close each connection without an answer
+        self.head_status = None  # answer HEAD with this status and no body
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -500,6 +505,8 @@ class Server:
                     self.close_connection = True
                     return
                 route = outer.routes.get(self.path)
+                if self.command == 'HEAD' and outer.head_status:
+                    route = (outer.head_status, {}, b'')
                 if route is None:
                     route = outer.routes.get('*', (404, {}, b'not found'))
                 status, headers, body = route
@@ -646,3 +653,211 @@ def test_llms_5xx_warns_and_a_missing_deployed_file_warns(tmp_path, server):
     live.routes.pop('/llms.txt')
     files = {**good_files(), 'llms.txt': '# Studio\n\n[Home](https://example.com/) is the home page of the studio'}
     assert ('llms-status', 'WARN') in network_found(run(tmp_path / 'b', files, url=live.base))
+
+
+# T4 review fixes -------------------------------------------------------------------------------
+
+def sitemap_gz(text=SITEMAP) -> bytes:
+    return gzip.compress(text.encode())
+
+
+def test_html5_files_without_html_or_head_are_pages_and_an_empty_folder_notes_it(tmp_path):
+    bare = '<!doctype html><title>Bare page of the planted example site</title><h1>Bare</h1><p>' + WORDS + '</p>'
+    result = run(tmp_path / 'a', {**good_files(), 'bare.html': bare})
+    assert any(f.file == 'bare.html' for f in result.findings)
+    for name, text in (('h1', '<h1>x</h1>'), ('meta', '<meta charset="utf-8">'), ('body', '<body>x</body>'),
+                       ('title', '<title>x</title>')):
+        assert any(f.file == 'p.html' for f in run(tmp_path / name, {'p.html': text}).findings), name
+    empty = run(tmp_path / 'empty', {'robots.txt': ROBOTS})
+    assert any('no HTML pages' in note for note in empty.notes)
+
+
+def test_a_failing_error_body_read_is_an_answer_not_a_crash():
+    class Broken(io.RawIOBase):
+        def read(self, size=-1):
+            raise ConnectionResetError('reset mid-body')
+
+    def refuse(*args, **kwargs):
+        raise urllib.error.HTTPError('http://127.0.0.1:1/x', 500, 'boom', {}, Broken())
+    fetcher = website_seo.Fetcher('http://127.0.0.1:1')
+    fetcher.opener = SimpleNamespace(open=refuse)
+    response = fetcher.once('http://127.0.0.1:1/x', 'GET')
+    assert response.status == 500 and response.body == b''
+
+
+def test_gzipped_local_sitemaps_and_index_children_are_read(tmp_path):
+    write(tmp_path, {**good_files(), 'robots.txt': ROBOTS.replace('sitemap.xml', 'sitemap.xml.gz')})
+    (tmp_path / 'sitemap.xml').unlink()
+    (tmp_path / 'sitemap.xml.gz').write_bytes(sitemap_gz())
+    result = website_seo.run_seo(str(tmp_path))
+    assert 'sitemap' not in {i for i, _ in found(result)}
+    index = (f'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>{ORIGIN}/pages.xml.gz'
+             '</loc></sitemap></sitemapindex>')
+    (tmp_path / 'sitemap.xml.gz').write_bytes(gzip.compress(index.encode()))
+    (tmp_path / 'pages.xml.gz').write_bytes(sitemap_gz())
+    assert 'sitemap' not in {i for i, _ in found(website_seo.run_seo(str(tmp_path)))}
+
+
+def test_a_gzip_bomb_is_cut_at_the_sitemap_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(website_seo, 'SITEMAP_MAX_BYTES', 2000)
+    write(tmp_path, {**good_files(), 'robots.txt': ROBOTS.replace('sitemap.xml', 'sitemap.xml.gz')})
+    (tmp_path / 'sitemap.xml').unlink()
+    bomb = gzip.compress(b'<urlset>' + b' ' * 50_000_000 + b'</urlset>')
+    (tmp_path / 'sitemap.xml.gz').write_bytes(bomb)
+    assert website_seo.parse_sitemap(bomb).size <= 2001
+    assert 'sitemap' in {i for i, _ in found(website_seo.run_seo(str(tmp_path)))}
+
+
+def test_a_sitemap_with_a_doctype_is_rejected_in_any_encoding():
+    entity = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE urlset [<!ENTITY a "b">]>'
+              '<urlset><url><loc>&a;</loc></url></urlset>')
+    for encoding in ('utf-16', 'utf-16-le'):
+        data = website_seo.parse_sitemap(entity.encode(encoding))
+        assert data.error and 'DOCTYPE' in data.error and not data.entries, encoding
+    comment = b'<?xml version="1.0"?><!-- <!doctype x> --><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>'
+    assert website_seo.parse_sitemap(comment).error is None
+
+
+def test_a_remote_sitemap_larger_than_a_page_and_a_gzipped_one_are_read(tmp_path, server):
+    live = server().healthy()
+    body = live.sitemap(['/', '/about'])[2].replace(b'</urlset>', b'<!--' + b'x' * 1_300_000 + b'--></urlset>')
+    live.routes['/sitemap.xml'] = (200, {}, body)
+    run(tmp_path / 'a', good_files(), url=live.base)
+    assert ('HEAD', '/about') in {(method, path) for method, path, _ in live.log}
+    packed = server().healthy()
+    packed.routes['/sitemap.xml'] = (200, {}, gzip.compress(packed.sitemap(['/', '/about'])[2]))
+    run(tmp_path / 'b', good_files(), url=packed.base)
+    assert ('HEAD', '/about') in {(method, path) for method, path, _ in packed.log}
+
+
+def test_an_unparseable_remote_sitemap_warns_instead_of_vanishing(tmp_path, server):
+    live = server().healthy()
+    live.routes['/sitemap.xml'] = (200, {}, b'<urlset><url><loc>')
+    result = run(tmp_path, good_files(), url=live.base)
+    assert ('sitemap-status', 'WARN') in network_found(result)
+    assert 'not valid XML' in evidence(result, 'sitemap-status')
+
+
+def test_a_project_site_url_looks_for_sitemap_and_llms_under_its_path(tmp_path, server):
+    live = server()
+    live.routes.update({'/robots.txt': (200, {}, b'User-agent: *\nAllow: /\n'),
+                        '/repo/sitemap.xml': live.sitemap(['/repo/', '/repo/about']),
+                        '/repo/llms.txt': (200, {}, b'# x'), '/repo/': (200, {}, b'h'), '/repo/about': (200, {}, b'a')})
+    result = run(tmp_path, good_files(), url=live.base + '/repo/', base='/repo')
+    assert '/repo/sitemap.xml' in live.paths() and '/repo/llms.txt' in live.paths()
+    assert '/sitemap.xml' not in live.paths() and '/llms.txt' not in live.paths()
+    assert '/robots.txt' in live.paths()
+    ids = {i for i, _ in network_found(result)}
+    assert 'sitemap-status' not in ids and 'llms-status' not in ids
+
+
+def test_link_and_sitemap_existence_is_case_sensitive_as_on_a_linux_host(tmp_path):
+    files = edit(good_files(), 'index.html', 'href="about.html"', 'href="About.html"')
+    result = run(tmp_path / 'a', edit(files, 'sitemap.xml', '/about<', '/About<'))
+    assert ('links-internal', 'FAIL') in found(result) and ('sitemap', 'FAIL') in found(result)
+    nested = {**good_files(), 'Docs/Guide.html': page_text('guide', 'docs/guide')}
+    nested = edit(nested, 'index.html', 'href="about.html"', 'href="docs/guide.html"')
+    assert ('links-internal', 'FAIL') in found(run(tmp_path / 'b', nested))
+
+
+def test_twenty_thousand_sitemap_locs_are_checked_quickly(tmp_path):
+    urls = ''.join(f'<url><loc>{ORIGIN}/page-{number}</loc><lastmod>2026-10-01</lastmod></url>\n'
+                   for number in range(20000))
+    sitemap = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>'
+    write(tmp_path, {**good_files(), 'sitemap.xml': sitemap})
+    started = time.perf_counter()
+    result = website_seo.run_seo(str(tmp_path))
+    assert time.perf_counter() - started < 10
+    lines = sorted(f.line for f in result.findings if f.id == 'sitemap' and f.file == 'sitemap.xml' and 'page-' in f.evidence)
+    assert lines[:3] == [2, 3, 4] and len(lines) == 20000
+
+
+def test_duplicate_locs_get_their_own_lines(tmp_path):
+    extra = f'<url><loc>{ORIGIN}/nowhere</loc></url>\n<url><loc>{ORIGIN}/nowhere</loc></url>\n</urlset>'
+    result = run(tmp_path, {**good_files(), 'sitemap.xml': SITEMAP.replace('</urlset>', extra)})
+    assert sorted(f.line for f in result.findings if f.id == 'sitemap' and 'nowhere' in f.evidence) == [5, 6]
+
+
+def test_an_encoded_hash_in_a_link_or_loc_is_decoded_once(tmp_path):
+    files = {**good_files(), 'a#b.html': page_text('hash', 'a%23b'), 'a%25b.html': page_text('pct', 'a%2525b')}
+    files = edit(files, 'index.html', 'href="about.html"', 'href="a%23b.html"><a href="a%2525b.html"')
+    sitemap = SITEMAP.replace('</urlset>', f'<url><loc>{ORIGIN}/a%23b.html</loc></url>\n</urlset>')
+    result = run(tmp_path, {**files, 'sitemap.xml': sitemap})
+    assert 'links-internal' not in {i for i, _ in found(result)}
+    assert not [f for f in result.findings if f.id == 'sitemap' and f.severity == 'FAIL']
+
+
+def test_deeply_nested_jsonld_fails_that_script_instead_of_crashing(tmp_path):
+    for name, depth in (('huge', 100000), ('huger', 3000)):
+        text = '{"@context":"https://schema.org","@type":"Thing","x":' + '{"a":' * depth + '1' + '}' * depth + '}'
+        files = {**good_files(), 'index.html': page_text(head=f'<script type="application/ld+json">{text}</script>')}
+        assert ('jsonld', 'FAIL') in found(run(tmp_path / name, files)), name
+
+
+def test_malformed_url_arguments_are_usage_errors(tmp_path):
+    write(tmp_path, good_files())
+    for url in ('http://[::1', 'http://127.0.0.1:99999/', 'http://127.0.0.1:abc/'):
+        with pytest.raises(website_core.UsageError):
+            website_seo.run_seo(str(tmp_path), url=url)
+
+
+def test_head_refused_with_405_is_retried_with_get_and_counts_to_the_cap(tmp_path, server):
+    live = server().healthy()
+    live.head_status = 405
+    result = run(tmp_path / 'a', good_files(), url=live.base)
+    assert ('GET', '/about') in {(method, path) for method, path, _ in live.log}
+    assert 'sitemap-status' not in {i for i, _ in network_found(result)}
+    live.routes['/about'] = (404, {}, b'')
+    assert ('sitemap-status', 'WARN') in network_found(run(tmp_path / 'b', good_files(), url=live.base))
+    many = server().healthy()
+    many.head_status = 501
+    many.routes['/sitemap.xml'] = many.sitemap([f'/p{number}' for number in range(120)])
+    run(tmp_path / 'c', good_files(), url=many.base)
+    assert len(many.log) == website_seo.REQUEST_LIMIT
+
+
+def test_a_redirect_to_another_port_is_not_followed(tmp_path, server):
+    live = server().healthy()
+    other = server().healthy()
+    live.routes['/'] = (301, {'Location': other.base + '/moved'}, b'')
+    result = run(tmp_path, good_files(), url=live.base)
+    assert '/moved' not in other.paths()
+    assert 'another host' in evidence(result, 'redirect-chain')
+    assert website_seo.same_host('http://x.test/a', 'https://X.test/b')
+    assert not website_seo.same_host('http://x.test:8080/a', 'http://x.test/b')
+
+
+def test_robots_patterns_and_paths_match_after_percent_normalising():
+    robots = parse('User-agent: *\nDisallow: /caf%C3%A9/\nDisallow: /a~b\nDisallow: /x%2fy\n')
+    assert not robots.is_allowed('*', '/café/menu') and not robots.is_allowed('*', '/caf%c3%a9/menu')
+    assert not robots.is_allowed('*', '/a%7Eb') and not robots.is_allowed('*', '/x%2Fy')
+    assert robots.is_allowed('*', '/x/y')
+    assert parse('User-agent: *\nDisallow: /café\n').match('*', '/caf%C3%A9').length == len('/caf%C3%A9')
+
+
+def test_every_robots_meta_counts_not_only_the_first(tmp_path):
+    head = '<meta name="robots" content="index, follow"><meta name="googlebot" content="noindex">'
+    result = run(tmp_path, {**good_files(), 'about.html': page_text('about', 'about', head=head)})
+    hits = [f for f in result.findings if f.id == 'noindex' and f.file == 'about.html']
+    assert len(hits) == 1 and 'noindex' in hits[0].evidence
+
+
+def test_duplicate_titles_and_descriptions_are_one_finding_with_the_count(tmp_path):
+    files = dict(good_files())
+    for number in range(7):
+        files[f'p{number}.html'] = page_text('dup', f'p{number}', title='Home page of the planted example site',
+                                             description=DESCRIPTION.format(name='home'))
+    files['index.html'] = page_text('home', title='Home page of the planted example site',
+                                    description=DESCRIPTION.format(name='home'))
+    result = run(tmp_path, files)
+    titles = [f for f in result.findings if f.id == 'title' and 'same title' in f.evidence]
+    assert len(titles) == 1 and 'on 8 pages' in titles[0].evidence
+    assert titles[0].file == 'index.html' and 'p4.html' in titles[0].evidence and 'p5.html' not in titles[0].evidence
+    assert '2 more' in titles[0].evidence
+    descriptions = [f for f in result.findings if f.id == 'description' and 'same description' in f.evidence]
+    assert len(descriptions) == 1 and 'on 8 pages' in descriptions[0].evidence
+
+
+def test_site_wide_disallow_text_says_it_applies_to_crawlers_without_their_own_group(tmp_path):
+    result = run(tmp_path, {**good_files(), 'robots.txt': 'User-agent: *\nDisallow: /\n'})
+    assert 'without their own group' in evidence(result, 'robots')
