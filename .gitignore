@@ -13,3 +13,6 @@ private-names.local.txt
 !/docs/linux-team-sandbox.md
 /skills/*/docs/
 /mods/docs/
+
+# agent worktrees (Agent isolation: worktree): never part of a change
+.claude/worktrees/
