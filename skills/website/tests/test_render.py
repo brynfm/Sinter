@@ -1,6 +1,8 @@
 """website_render: planted pages served through the real code path (local server, one browser for the module)."""
 import argparse
 import sys
+import threading
+import types
 from pathlib import Path
 
 import pytest
@@ -35,7 +37,7 @@ PAGES = {
     'contrast_good.html': page(
         '<h1>Title</h1><p style="color:#111">dark text</p>'
         '<p style="color:#ddd" aria-hidden="true">hidden from readers</p>'
-        '<a href="/" style="color:#ddd">Wordmark</a>'
+        '<header><a href="/" style="color:#ddd">Wordmark</a></header>'
         '<p style="color:#ddd;opacity:0">invisible</p>'
         '<p style="color:#767676;font-size:30px">large text needs only 3:1</p>'),
     'contrast_unsure.html': page(
@@ -56,6 +58,42 @@ PAGES = {
     'words_fail.html': page(f'<h1>T</h1><p>{words(120)}</p>'),
     'words_warn.html': page(f'<h1>T</h1><p>{words(88)}</p>'),
     'words_good.html': page(f'<h1>T</h1><p>{words(20)}</p>'),
+    'contrast_logo_good.html': page(
+        '<h1>T</h1><a href="/" style="color:#ddd"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="> Brand name</a>'
+        '<nav><a href="/index.html" style="color:#ddd">Brand</a></nav>'),
+    'contrast_logo_bad.html': page(
+        '<h1>T</h1>\n<a href="/" style="color:#ddd">Loose home link</a>'
+        '<nav><a href="/" style="color:#ddd">One two three four</a></nav>'),
+    'contrast_edge.html': page('<h1>T</h1><p style="color:rgb(114,120,119)">ratio 4.498</p>'),
+    'contrast_many_unsure.html': page(
+        '<h1>T</h1><div style="background-image:linear-gradient(#000,#fff)">' + '<p>x</p>' * 320 + '</div>'
+        '<p style="color:#aaa">the real failure</p>'),
+    'contrast_hero.html': page(
+        '<header style="position:absolute;top:0;left:0;right:0;color:#fff"><span>Menu</span></header>'
+        '<section style="height:300px;padding-top:80px;background:#111"><h1 style="color:#fff">Hero</h1></section>',
+        wrap=False),
+    'contrast_hero_bad.html': page(
+        '<header style="position:absolute;top:0;left:0;right:0;color:#222"><span>Menu</span></header>'
+        '<section style="height:300px;padding-top:80px;background:#111"><h1 style="color:#fff">Hero</h1></section>',
+        wrap=False),
+    'contrast_hero_image.html': page(
+        '<header style="position:absolute;top:0;left:0;right:0;color:#222"><span>Menu</span></header>'
+        '<section style="height:300px;padding-top:80px;background:linear-gradient(#000,#333)"><h1>Hero</h1></section>',
+        wrap=False),
+    'overflow_clipped_html.html': page('<h1>Title</h1><div style="width:600px;background:#ccc">wide</div>',
+                                       '<style>html{overflow-x:hidden}</style>'),
+    'overflow_clipped_body.html': page('<h1>Title</h1><div style="width:600px;background:#ccc">wide</div>',
+                                       '<style>body{overflow-x:hidden}</style>'),
+    'sticky_noise.html': page(
+        '<header style="position:sticky;top:0;background:#fff">one<div style="position:fixed;top:0">inner</div></header>'
+        '<div style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:-1;background:#eee"></div>'
+        '<aside style="position:fixed;top:0;left:0;width:300px;height:100px;transform:translateX(-100%)">drawer</aside>'
+        '<h1>T</h1>'),
+    'hero_toggle.html': page(
+        '<header><h1>T</h1><div style="height:900px"></div>'
+        '<button aria-expanded="false" aria-label="Menu">menu</button></header>'),
+    'cdn.html': page('<h1>T</h1><script src="https://cdn.example.test/lib.js"></script>'
+                     '<script>$("body").hide()</script>'),
     'shell.html': page('<div id="root"></div><script src="/js/app.js"></script>'),
     'css/site.css': 'body{background:#111;color:#f5f5f5}\n',
     'css/low.css': 'p{color:#bbb}\n',
@@ -90,7 +128,7 @@ def hits(rendered, check_id: str, page_name: str):
 
 
 def test_run_gives_no_notes_on_a_working_browser(rendered):
-    assert rendered[1] == []
+    assert [note for note in rendered[1] if 'external requests blocked' not in note] == []
 
 
 def test_registry_has_render_checks_that_run_checks_never_calls(rendered):
@@ -212,3 +250,137 @@ def test_missing_playwright_gives_one_skip_note_and_keeps_static_results(tmp_pat
     assert len(notes) == 1 and notes[0].startswith('render skipped: ')
     assert notes[0].endswith('install: pip install playwright && python -m playwright install chromium (on the user\'s yes)')
     assert result.findings == before
+
+
+def test_error_after_a_blocked_cdn_script_warns_and_the_run_lists_the_blocked_hosts(rendered):
+    found = hits(rendered, 'script-error', 'cdn.html')
+    assert len(found) == 1 and found[0].severity == 'WARN' and 'cdn.example.test' in found[0].evidence
+    blocked = [note for note in rendered[1] if 'external requests blocked' in note]
+    assert len(blocked) == 1 and 'cdn.example.test' in blocked[0]
+    assert hits(rendered, 'script-error', 'script_bad.html')[0].severity == 'FAIL'  # no blocked script there
+
+
+def test_two_sticky_ignores_backdrops_drawers_and_nested_fixed_children(rendered):
+    assert not hits(rendered, 'two-sticky', 'sticky_noise.html')
+
+
+def test_text_in_a_transparent_header_is_measured_against_what_paints_behind_it(rendered):
+    assert not hits(rendered, 'contrast', 'contrast_hero.html') and not hits(rendered, 'contrast-unsure', 'contrast_hero.html')
+    found = hits(rendered, 'contrast', 'contrast_hero_bad.html')
+    assert len(found) == 1 and found[0].severity == 'FAIL' and 'on #111111' in found[0].evidence and 'Menu' in found[0].evidence
+    unsure = hits(rendered, 'contrast-unsure', 'contrast_hero_image.html')
+    assert any('Menu' in f.evidence for f in unsure) and not hits(rendered, 'contrast', 'contrast_hero_image.html')
+
+
+def test_home_link_skip_is_only_for_image_logos_and_short_wordmarks_in_the_first_header_or_nav(rendered):
+    assert not hits(rendered, 'contrast', 'contrast_logo_good.html')
+    text = ' '.join(f.evidence for f in hits(rendered, 'contrast', 'contrast_logo_bad.html'))
+    assert 'Loose home link' in text and 'One two three four' in text
+
+
+def test_overflow_clipped_by_the_viewport_is_a_warning(rendered):
+    for name, who in (('overflow_clipped_html.html', 'html'), ('overflow_clipped_body.html', 'body')):
+        found = hits(rendered, 'overflow', name)
+        assert len(found) == 1 and found[0].severity == 'WARN', name
+        assert f'clipped by overflow-x: hidden on <{who}>' in found[0].evidence and 'at 320px' in found[0].evidence
+
+
+def test_contrast_fails_are_not_crowded_out_by_many_unsure_results(rendered):
+    found = hits(rendered, 'contrast', 'contrast_many_unsure.html')
+    assert len(found) == 1 and 'the real failure' in found[0].evidence
+    assert hits(rendered, 'contrast-unsure', 'contrast_many_unsure.html')
+
+
+def test_ratio_just_under_the_threshold_prints_below_it(rendered):
+    found = hits(rendered, 'contrast', 'contrast_edge.html')
+    assert len(found) == 1 and '4.49:1 < 4.5:1' in found[0].evidence
+
+
+def test_hero_fold_ignores_menu_toggles(rendered):
+    assert not hits(rendered, 'hero-fold', 'hero_toggle.html')
+
+
+def test_a_stalled_asset_does_not_lose_the_page(tmp_path, monkeypatch):
+    (tmp_path / 'p.html').write_text(page('<h1>P</h1><p style="color:#aaa">pale</p><img src="/stall.png" alt="">'), encoding='utf-8')
+    result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
+    release = threading.Event()
+    original = website_render._QuietHandler.do_GET
+
+    def do_GET(self):
+        if self.path.startswith('/stall.png'):
+            release.wait(10)
+            return
+        original(self)
+
+    monkeypatch.setattr(website_render._QuietHandler, 'do_GET', do_GET)
+    monkeypatch.setattr(website_render, 'LOAD_TIMEOUT_MS', 800)
+    monkeypatch.setattr(website_render, 'OVERFLOW_WIDTHS', (1280,))
+    try:
+        notes = website_render.run(result, argparse.Namespace(render=True, render_url=None, shots=None, root=None))
+    finally:
+        release.set()
+    if any(note.startswith('render skipped') for note in notes):
+        pytest.skip(f'no Playwright browser here: {notes[0]}')
+    assert any('did not finish loading' in note and 'p.html' in note for note in notes)
+    assert not any('not checked' in note for note in notes)
+    assert any(f.id == 'contrast' and f.file == 'p.html' for f in result.findings)
+
+
+def test_time_cap_during_shots_keeps_the_checked_page(tmp_path, monkeypatch):
+    (tmp_path / 'a.html').write_text(page('<h1>A</h1><p style="color:#aaa">pale</p>'), encoding='utf-8')
+    (tmp_path / 'b.html').write_text(page('<h1>B</h1>'), encoding='utf-8')
+    result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
+    original = website_render.RenderContext.resize
+
+    def resize(self, width, height):
+        if width == 111:
+            raise website_render.RenderStopped
+        original(self, width, height)
+
+    monkeypatch.setattr(website_render.RenderContext, 'resize', resize)
+    monkeypatch.setattr(website_render, 'SHOT_WIDTHS', (111,))
+    monkeypatch.setattr(website_render, 'OVERFLOW_WIDTHS', (1280,))
+    notes = website_render.run(result, argparse.Namespace(render=True, render_url=None, shots=str(tmp_path / 'shots'), root=None))
+    if any(note.startswith('render skipped') for note in notes):
+        pytest.skip(f'no Playwright browser here: {notes[0]}')
+    assert any(f.id == 'contrast' and f.file == 'a.html' for f in result.findings)  # a.html was checked
+    stopped = [f for f in result.findings if f.id == 'render-stopped']
+    assert len(stopped) == 1 and 'b.html' in stopped[0].evidence and 'a.html' not in stopped[0].evidence.split('not checked:')[1]
+    assert any('screenshots stopped at a.html' in note for note in notes)
+
+
+def test_closed_connections_leave_nothing_on_stderr(tmp_path, capsys):
+    server = website_render.LocalServer(tmp_path)
+    try:
+        try:
+            raise ConnectionAbortedError('the browser closed the page')
+        except ConnectionAbortedError:
+            server.httpd.handle_error(None, ('127.0.0.1', 1))
+    finally:
+        server.close()
+    assert capsys.readouterr().err == ''
+
+
+def test_playwright_failing_to_start_is_a_skip_note_not_a_crash(tmp_path, monkeypatch):
+    (tmp_path / 'p.html').write_text(page('<h1>P</h1>'), encoding='utf-8')
+    result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
+
+    class Refuses:
+        def __enter__(self):
+            raise RuntimeError('It looks like you are using Playwright Sync API inside the asyncio loop.')
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setitem(sys.modules, 'playwright', sys.modules.get('playwright') or types.ModuleType('playwright'))
+    monkeypatch.setitem(sys.modules, 'playwright.sync_api', types.SimpleNamespace(sync_playwright=Refuses))
+    notes = website_render.run(result, argparse.Namespace(render=True, render_url=None, shots=None, root=None))
+    assert len(notes) == 1 and notes[0].startswith('render skipped: playwright could not start') and 'asyncio loop' in notes[0]
+
+
+def test_svg_camel_case_tags_find_their_source_line(tmp_path):
+    (tmp_path / 'p.html').write_text(page('<svg><defs>\n<linearGradient id="g"></linearGradient></defs></svg>'), encoding='utf-8')
+    model = website_core.run_design(website_core.DesignOptions([str(tmp_path)])).pages[0]
+    context = website_render.RenderContext(model, None, 0)
+    line = context.line_of({'tag': 'linearGradient', 'index': 0, 'count': 1, 'id': 'g', 'classes': '', 'text': ''})
+    assert line == 7

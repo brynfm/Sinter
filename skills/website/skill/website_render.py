@@ -5,6 +5,7 @@ Line numbers: each element is described in the page (tag, id, per-tag index, per
 the start tag in the parsed source when the tag counts match (and the id when there is one), else line 1."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import http.server
 import re
@@ -13,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from website_core import DEFAULT_SEVERITY, Finding, Hit, Page, Result, check, clip, is_js_shell, registry
 from website_html import iter_elements
@@ -41,6 +42,11 @@ class RenderStopped(Exception):
 
 # Local server ----------------------------------------------------------------------------------
 
+class _QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):  # a closed page aborts connections: no traceback on stderr
+        pass
+
+
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME_TYPES}
 
@@ -53,7 +59,7 @@ class LocalServer:
 
     def __init__(self, root: Path):
         handler = functools.partial(_QuietHandler, directory=str(root))
-        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        self.httpd = _QuietServer(('127.0.0.1', 0), handler)
         self.httpd.daemon_threads = True
         self.thread = threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
         self.thread.start()
@@ -70,7 +76,7 @@ class LocalServer:
 # describe(el): what Python needs to find the start tag and to print the element.
 PRELUDE = r"""
 const describe = (el) => {
-  const tag = el.tagName.toLowerCase();
+  const tag = el.localName;  // SVG keeps camelCase (linearGradient); Python lowercases to match the parsed source
   const same = document.getElementsByTagName(tag);
   const classes = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean) : [];
   return {tag, index: Array.prototype.indexOf.call(same, el), count: same.length, id: el.id || '',
@@ -90,6 +96,9 @@ OVERFLOW_SCRIPT = "() => {" + PRELUDE + r"""
 const root = document.documentElement;
 const width = window.innerWidth;
 if (root.scrollWidth <= width) return null;
+const clipsX = (value) => value === 'hidden' || value === 'clip';
+const clippedBy = clipsX(getComputedStyle(root).overflowX) ? 'html'
+  : (clipsX(getComputedStyle(document.body).overflowX) ? 'body' : null);
 let best = null;
 for (const el of document.querySelectorAll('body *')) {
   const rect = el.getBoundingClientRect();
@@ -102,7 +111,7 @@ for (const el of document.querySelectorAll('body *')) {
   }
   if (!clipped) best = {el, right: rect.right};
 }
-return {scrollWidth: root.scrollWidth, innerWidth: width, right: best ? Math.round(best.right) : null,
+return {scrollWidth: root.scrollWidth, innerWidth: width, clippedBy, right: best ? Math.round(best.right) : null,
         culprit: best ? describe(best.el) : null};
 }"""
 
@@ -155,13 +164,55 @@ for (const el of document.querySelectorAll('img, video, canvas, picture')) {
   const r = el.getBoundingClientRect();
   media.push({el, left: r.left + scrollX, right: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY});
 }
-const isHome = (anchor) => {
+const firstHeader = document.querySelector('header'), firstNav = document.querySelector('nav');
+const isLogo = (anchor) => {  // link to / holding an image or svg, or a short wordmark in the first header or nav
   try {
     const u = new URL(anchor.href);
-    return u.origin === location.origin && (u.pathname === '/' || u.pathname === '/index.html');
+    if (u.origin !== location.origin || (u.pathname !== '/' && u.pathname !== '/index.html')) return false;
   } catch (e) { return false; }
+  if (anchor.querySelector('img, svg')) return true;
+  const wordCount = (anchor.textContent || '').trim().split(/\s+/).filter(Boolean).length;
+  return wordCount <= 3 && ((firstHeader && firstHeader.contains(anchor)) || (firstNav && firstNav.contains(anchor)));
+};
+const opacityCache = new Map();
+const opacityOf = (node) => {  // cumulative opacity of a node and its ancestors
+  if (!node || node.nodeType !== 1) return 1;
+  if (!opacityCache.has(node)) opacityCache.set(node, parseFloat(getComputedStyle(node).opacity) * opacityOf(node.parentElement));
+  return opacityCache.get(node);
+};
+// A positioned element can paint behind text that is not inside it (a transparent absolute header over a dark
+// hero): the page's paint order at the text's centre says what is really behind. null = no such element.
+const paintedBehind = (el, x, y) => {
+  const stack = x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight ? document.elementsFromPoint(x, y) : [];
+  const start = stack.findIndex((node) => el.contains(node));
+  if (start < 0) return null;
+  let foreign = false;
+  for (let i = start; i < stack.length && !foreign; i++) {
+    const node = stack[i];
+    if (el.contains(node) || node.contains(el)) {
+      if (node.contains(el) && !el.contains(node) && parseColor(getComputedStyle(node).backgroundColor)[3] * opacityOf(node) >= 0.999) break;
+      continue;
+    }
+    const s = getComputedStyle(node);
+    foreign = s.backgroundImage !== 'none' || parseColor(s.backgroundColor)[3] > 0;
+  }
+  if (!foreign) return null;
+  const layers = [];
+  for (let i = start; i < stack.length; i++) {
+    const node = stack[i];
+    if (node !== el && el.contains(node)) continue;
+    const s = getComputedStyle(node);
+    if (s.backgroundImage !== 'none') return {unsure: 'background image or gradient behind the text'};
+    if (s.backdropFilter !== 'none' || s.filter !== 'none' || s.mixBlendMode !== 'normal') return {unsure: 'filter or blend'};
+    if (hasPaintedPseudo(node)) return {unsure: 'positioned ::before/::after'};
+    const bg = parseColor(s.backgroundColor);
+    const alpha = bg[3] * opacityOf(node);
+    if (alpha > 0) { layers.push([bg[0], bg[1], bg[2], alpha]); if (alpha >= 0.999) break; }
+  }
+  return {layers};
 };
 const results = [];
+const counts = {fail: 0, unsure: 0};
 for (const el of document.body.querySelectorAll('*')) {
   if (SKIP_TAGS.has(el.tagName) || el instanceof SVGElement) continue;
   let hasText = false;
@@ -171,7 +222,7 @@ for (const el of document.body.querySelectorAll('*')) {
   const box = el.getBoundingClientRect();
   if (box.width <= 1 || box.height <= 1) continue;  // sr-only
   const anchor = el.closest('a[href]');
-  if (anchor && isHome(anchor)) continue;  // logo / wordmark
+  if (anchor && isLogo(anchor)) continue;  // logo / wordmark
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
   const range = document.createRange();
   for (const node of el.childNodes) {
@@ -199,7 +250,7 @@ for (const el of document.body.querySelectorAll('*')) {
   const fill = parseColor(style.webkitTextFillColor || style.color);
   const textColor = parseColor(style.color);
   if (fill[3] === 0 && textColor[3] > 0) unsure = 'transparent text fill';
-  const layers = [];
+  let layers = [];
   let opaque = false;
   for (let i = 0; i < chain.length && !unsure; i++) {
     const s = styles[i];
@@ -219,6 +270,12 @@ for (const el of document.body.querySelectorAll('*')) {
       }
     }
   }
+  if (!unsure) {
+    const behind = paintedBehind(el, (left + right) / 2, (top + bottom) / 2);
+    if (behind) {
+      if (behind.unsure) unsure = behind.unsure; else layers = behind.layers;
+    }
+  }
   let base = [255, 255, 255, 1];
   for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
   const ink = over([fill[0], fill[1], fill[2], fill[3] * opacity[0]], base);
@@ -226,8 +283,12 @@ for (const el of document.body.querySelectorAll('*')) {
   const ratio = (light + 0.05) / (dark + 0.05);
   const threshold = large ? 3 : 4.5;
   if (!unsure && ratio >= threshold) continue;
-  results.push({unsure, ratio: Math.round(ratio * 100) / 100, threshold, fg: hex(ink), bg: hex(base), element: describe(el)});
-  if (results.length >= 300) break;
+  const kind = unsure ? 'unsure' : 'fail';
+  if (counts[kind] >= 300) continue;  // each group capped on its own: unsure ones must not hide the fails
+  counts[kind]++;
+  // floored: a rounded 4.4996 would print as "4.5:1 < 4.5:1"
+  results.push({unsure, ratio: Math.floor(ratio * 100) / 100, threshold, fg: hex(ink), bg: hex(base), element: describe(el)});
+  if (counts.fail >= 300 && counts.unsure >= 300) break;
 }
 return results;
 }"""
@@ -241,19 +302,29 @@ if (h1 && hasBox(h1) && isShown(h1)) out.h1 = {bottom: Math.round(h1.getBounding
 const containers = Array.from(document.querySelectorAll('header, section')).slice(0, 2);
 for (const container of containers) {
   const found = Array.from(container.querySelectorAll('button, a.btn, a.cta, a[class*="btn"], a[class*="cta"]'))
-    .find((el) => !el.closest('nav, [role="navigation"]') && hasBox(el) && isShown(el));
+    .find((el) => !el.closest('nav, [role="navigation"]') && !el.matches('[aria-label], [aria-controls], [aria-expanded]')
+                  && hasBox(el) && isShown(el));  // menu toggles are not the page's call to action
   if (found) { out.cta = {bottom: Math.round(found.getBoundingClientRect().bottom), element: describe(found)}; break; }
 }
 return out;
 }"""
 
 STICKY_SCRIPT = "() => {" + PRELUDE + r"""
-const found = [];
+const found = [], counted = [];
 for (const el of document.querySelectorAll('body *')) {
   const style = getComputedStyle(el);
   if (style.position !== 'sticky' && style.position !== 'fixed') continue;
   if (style.top === 'auto' || parseFloat(style.top) > 0 || parseFloat(style.top) < -1) continue;
   if (el.closest('dialog, [aria-modal="true"], [hidden], table') || !hasBox(el) || !isShown(el)) continue;
+  // a header is a bar on screen: not a full-screen backdrop, a layer under the page or an off-canvas drawer
+  const rect = el.getBoundingClientRect();
+  const centreX = (rect.left + rect.right) / 2, centreY = (rect.top + rect.bottom) / 2;
+  if (centreX < 0 || centreX > window.innerWidth || centreY < 0 || centreY > window.innerHeight) continue;
+  if (rect.height > window.innerHeight / 2) continue;
+  const layer = parseInt(style.zIndex, 10);
+  if (layer < 0) continue;
+  if (counted.some((outer) => outer.contains(el))) continue;
+  counted.push(el);
   found.push({position: style.position, element: describe(el)});
 }
 return found;
@@ -325,6 +396,7 @@ class RenderContext:
     page_errors: list[str] = field(default_factory=list)
     console_errors: list[str] = field(default_factory=list)
     request_failures: list[str] = field(default_factory=list)
+    blocked_script_hosts: list[str] = field(default_factory=list)  # offline run: external scripts aborted for this page
     _size: tuple[int, int] = DEFAULT_SIZE
     _cache: dict = field(default_factory=dict)
     _by_tag: dict | None = None
@@ -356,7 +428,7 @@ class RenderContext:
             self._by_tag = {}
             for element in iter_elements(self.model.document):
                 self._by_tag.setdefault(element.tag, []).append(element)
-        elements = self._by_tag.get(described['tag'], [])
+        elements = self._by_tag.get(described['tag'].lower(), [])  # the parsed source lowercases tags
         if len(elements) == described['count'] and 0 <= described['index'] < len(elements):
             element = elements[described['index']]
             if not described['id'] or element.attrs.get('id') == described['id']:
@@ -384,8 +456,13 @@ class RenderContext:
 
 @check('script-error', 'hard', scopes=('page',), render=True)
 def script_error(context: RenderContext) -> Iterator[Hit]:
+    hosts = ', '.join(context.blocked_script_hosts)
     for message in context.page_errors:
-        yield context.page_hit(f'uncaught error on load: {clip(message, 120)}')
+        if hosts:  # "$ is not defined" after a blocked CDN script is our doing, not the page's
+            yield context.page_hit(f'uncaught error on load: {clip(message, 120)} (offline: external scripts blocked from {hosts}; '
+                                   f'may be caused by that, run with --render-url to load them)', 'WARN')
+        else:
+            yield context.page_hit(f'uncaught error on load: {clip(message, 120)}')
 
 
 @check('console-error', 'warn', scopes=('page',), render=True)
@@ -407,9 +484,12 @@ def overflow(context: RenderContext) -> Iterator[Hit]:
             first = first or measured
     if failing:
         message = f'horizontal scroll at {",".join(map(str, failing))}px (scrollWidth {first["scrollWidth"]} > {first["innerWidth"]})'
+        clipped_by = first.get('clippedBy')
+        if clipped_by:  # the page cannot scroll sideways, content is only cut off: not a hard failure
+            message += f', clipped by overflow-x: hidden on <{clipped_by}>'
         if first['culprit']:
             message += f'; widest, right edge {first["right"]}px:'
-        yield context.hit(first['culprit'], message)
+        yield context.hit(first['culprit'], message, 'WARN' if clipped_by else None)
 
 
 @check('wide-text', 'taste', scopes=('page',), render=True)
@@ -563,7 +643,11 @@ def run(result: Result, args) -> list[str]:
     base = args.render_url.rstrip('/') if args.render_url else server.base
     shots = Path(args.shots) if args.shots else None
     try:
-        with sync_playwright() as playwright:
+        with contextlib.ExitStack() as stack:
+            try:
+                playwright = stack.enter_context(sync_playwright())
+            except Exception as error:  # e.g. the sync API called inside a running asyncio loop
+                return _skip_note(f'playwright could not start ({(str(error).strip().splitlines() or [type(error).__name__])[0]})')
             browser, why = _launch(playwright)
             if browser is None:
                 return _skip_note(why)
@@ -585,9 +669,20 @@ def _run_pages(browser, pages: list[Page], result: Result, base: str, local: boo
         shots.mkdir(parents=True, exist_ok=True)
     browser_context = browser.new_context(viewport={'width': DEFAULT_SIZE[0], 'height': DEFAULT_SIZE[1]},
                                           service_workers='block', ignore_https_errors=True)
+    blocked_hosts: list[str] = []  # every external host aborted in this run, first seen first
+    blocked_scripts: list[str] = []  # script hosts aborted since the current page started
+
+    def block(route) -> None:
+        host = urlsplit(route.request.url).hostname or route.request.url[:40]
+        if host not in blocked_hosts:
+            blocked_hosts.append(host)
+        if route.request.resource_type == 'script' and host not in blocked_scripts:
+            blocked_scripts.append(host)
+        route.abort()
+
     if local:  # offline by default: only the served root loads
         local_origin = re.escape(base)
-        browser_context.route(re.compile(rf'^(?!{local_origin}|data:|blob:|about:)'), lambda route: route.abort())
+        browser_context.route(re.compile(rf'^(?!{local_origin}|data:|blob:|about:)'), block)
     unchecked: list[str] = []
     for index, model in enumerate(pages):
         url = _page_url(base, model)
@@ -597,11 +692,26 @@ def _run_pages(browser, pages: list[Page], result: Result, base: str, local: boo
         if time.monotonic() > deadline:
             unchecked = [other.file for other in pages[index:]]
             break
+        blocked_scripts.clear()
         browser_page = browser_context.new_page()
         context = RenderContext(model, browser_page, deadline)
+        context.blocked_script_hosts = blocked_scripts  # the same list: filled while the page loads
         _attach_listeners(context, base if local else None)
         try:
-            response = browser_page.goto(url, wait_until='load', timeout=LOAD_TIMEOUT_MS)
+            response = None
+            try:
+                left_ms = int((deadline - time.monotonic()) * 1000)
+                if left_ms <= 0:
+                    raise RenderStopped
+                response = browser_page.goto(url, wait_until='load', timeout=min(LOAD_TIMEOUT_MS, left_ms))
+            except RenderStopped:
+                raise
+            except Exception as error:
+                if type(error).__name__ != 'TimeoutError':
+                    raise
+                # a stalled asset kept the load event away: check the page as it stands once the DOM is parsed
+                browser_page.wait_for_load_state('domcontentloaded', timeout=1000)
+                notes.append(f'render: {model.file} did not finish loading in time (a stalled asset?): checked as it stood')
             if response is not None and response.status >= 400:
                 notes.append(f'render: {model.file} answered {response.status} at {url}: not checked')
                 continue
@@ -616,9 +726,14 @@ def _run_pages(browser, pages: list[Page], result: Result, base: str, local: boo
                 result.late(model, result.rendered(model, browser_page.content()))
             _check_page(context, result)
             if shots:
-                for width in SHOT_WIDTHS:
-                    context.resize(width, DEFAULT_SIZE[1])
-                    browser_page.screenshot(path=str(shots / f'{shot_names[model.file]}-{width}.png'), full_page=True)
+                try:
+                    for width in SHOT_WIDTHS:
+                        context.resize(width, DEFAULT_SIZE[1])
+                        browser_page.screenshot(path=str(shots / f'{shot_names[model.file]}-{width}.png'), full_page=True)
+                except RenderStopped:  # this page is checked: only its shots and the pages after it are lost
+                    notes.append(f'render: screenshots stopped at {model.file}: {TOTAL_SECONDS}s cap')
+                    unchecked = [other.file for other in pages[index + 1:]]
+                    break
         except RenderStopped:
             unchecked = [other.file for other in pages[index:]]
             break
@@ -626,6 +741,10 @@ def _run_pages(browser, pages: list[Page], result: Result, base: str, local: boo
             notes.append(f'render: {model.file} not checked: {(str(error).strip().splitlines() or [type(error).__name__])[0]}')
         finally:
             browser_page.close()
+    if blocked_hosts:
+        listed_hosts = ', '.join(blocked_hosts[:8]) + (f' (+{len(blocked_hosts) - 8} more)' if len(blocked_hosts) > 8 else '')
+        notes.append(f'render: offline, external requests blocked to {listed_hosts}; '
+                     f'pages that need them may look broken (use --render-url to load them)')
     if unchecked:
         listed = ', '.join(unchecked[:5]) + (f' (+{len(unchecked) - 5} more)' if len(unchecked) > 5 else '')
         result.late(pages[0], [Finding('render-stopped', 'warn', 'WARN', unchecked[0], 1,
