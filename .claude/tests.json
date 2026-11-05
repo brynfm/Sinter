@@ -84,6 +84,15 @@
       "junit": true
     },
     {
+      "name": "website",
+      "budget_seconds": 20,
+      "paths": ["skills/website/**"],
+      "inputs": ["machines/**"],
+      "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
       "name": "toolbox",
       "budget_seconds": 10,
       "paths": ["skills/toolbox/**"],
