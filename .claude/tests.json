@@ -85,10 +85,21 @@
     },
     {
       "name": "website",
-      "budget_seconds": 20,
+      "budget_seconds": 10,
       "paths": ["skills/website/**"],
       "inputs": ["machines/**"],
       "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider",
+                  "--ignore=skills/website/tests/test_render.py", "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "website-render",
+      "budget_seconds": 35,
+      "paths": ["skills/website/skill/website_render.py", "skills/website/tests/test_render.py"],
+      "inputs": ["skills/website/skill/website_core.py", "skills/website/skill/website_html.py",
+                 "skills/website/skill/website_css.py", "skills/website/skill/website_design.py",
+                 "skills/website/skill/check.py"],
+      "command": ["{python}", "-m", "pytest", "skills/website/tests/test_render.py", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
       "junit": true
     },
