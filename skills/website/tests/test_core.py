@@ -225,13 +225,57 @@ def test_more_than_three_waivers_on_a_page_warns_house_style(tmp_path, taste_che
 
 def test_confirm_silences_a_warn_on_that_page_only(tmp_path):
     write(tmp_path, {
-        'a.html': page(body='<p>Ship 10x faster</p>\n<!-- website: confirm invented-metric '
-                            'the user gave this benchmark from their tests -->'),
+        'a.html': page(body='<!-- website: confirm invented-metric '
+                            'the user gave this benchmark from their tests -->\n<p>Ship 10x faster</p>'),
         'b.html': page(body='<p>Ship 10x faster</p>'),
     })
     result = run(tmp_path)
     assert [(finding.file, finding.status) for finding in result.findings if finding.id == 'invented-metric'] == [
         ('a.html', 'confirmed'), ('b.html', 'open')]
+
+
+def _metric_status(result: Result) -> list[tuple[int, str, str]]:
+    return [(finding.line, finding.evidence.split('"')[1], finding.status) for finding in result.findings
+            if finding.id == 'invented-metric']
+
+
+def test_confirm_with_quoted_text_silences_only_hits_containing_it(tmp_path):
+    write(tmp_path, {'index.html': page(body='<p>Ship 10x faster</p>\n<p>Trusted by 500 teams</p>\n'
+                                             '<!-- website: confirm invented-metric "10x faster" '
+                                             'the user gave this benchmark from their tests -->')})
+    assert _metric_status(run(tmp_path)) == [(5, '10x faster', 'confirmed'), (6, 'Trusted by 5', 'open')]
+
+
+def test_confirm_without_text_silences_only_the_nearest_hit_after_it(tmp_path):
+    write(tmp_path, {'index.html': page(body='<p>Ship 9x faster</p>\n<!-- website: confirm invented-metric '
+                                             'the user gave this benchmark from their tests -->\n'
+                                             '<p>Ship 10x faster</p>\n<p>Ship 2x faster</p>')})
+    assert _metric_status(run(tmp_path)) == [
+        (5, '9x faster', 'open'), (7, '10x faster', 'confirmed'), (8, '2x faster', 'open')]
+
+
+def test_waiver_id_trailing_colon_and_multiline_reason(tmp_path, taste_check):
+    write(tmp_path, {'index.html': page('<link rel="stylesheet" href="s.css">'),
+                     's.css': '/* website: waive planted-taste: brand guide\n'
+                              '   section 4 sets this on purpose */\n.planted { color: red; }'})
+    result = run(tmp_path)
+    assert open_ids(result) == [] and [finding.status for finding in result.findings] == ['waived']
+
+
+def test_landing_is_root_index_only_unless_named(tmp_path):
+    write(tmp_path, {'index.html': page(), 'blog/index.html': page(), 'about.html': page()})
+    landing = {page_model.file: page_model.is_landing for page_model in run(tmp_path).pages}
+    assert landing == {'index.html': True, 'blog/index.html': False, 'about.html': False}
+    named = run(tmp_path, landing=str(tmp_path / 'about.html'))
+    assert [page_model.file for page_model in named.pages if page_model.is_landing] == ['about.html']
+
+
+def test_library_folder_files_and_excluded_scripts_count_as_excluded(tmp_path):
+    write(tmp_path, {'index.html': page(body='<script src="lib/app.js"></script>'),
+                     'lib/app.js': 'x = 1',
+                     'node_modules/pkg/a.css': '.a {}', 'vendor/b.html': page(), 'vendor/notes.txt': 'x',
+                     '.git/c.css': '.c {}'})
+    assert run(tmp_path, excludes=['lib/*']).excluded == 3
 
 
 # Output and exit codes -----------------------------------------------------------------------
@@ -303,3 +347,12 @@ def test_cli_runs_as_a_script_from_another_folder(tmp_path):
                                capture_output=True, text=True, timeout=60)
     assert completed.returncode == 1, completed.stderr
     assert completed.stdout.splitlines()[0].startswith('FAIL autoplay-muted index.html:5')
+
+
+def test_meta_findings_group_by_evidence_too():
+    findings = [Finding('waiver-refused', 'warn', 'WARN', 'a.html', 3, 'waive x: unknown id x'),
+                Finding('waiver-refused', 'warn', 'WARN', 'a.html', 5, 'waive y: unknown id y'),
+                Finding('waiver-refused', 'warn', 'WARN', 'a.html', 7, 'waive y: unknown id y')]
+    assert website_core.finding_lines(findings) == [
+        'WARN waiver-refused a.html:3 waive x: unknown id x',
+        'WARN waiver-refused a.html:5,7 (2 hits) waive y: unknown id y']

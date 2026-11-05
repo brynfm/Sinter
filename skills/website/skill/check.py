@@ -26,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     design.add_argument('--waivers', help=f'waivers file (default: {website_core.WAIVERS_FILE_NAME} at --root)')
     design.add_argument('--exclude', action='append', default=[], help='glob of files to skip (repeatable)')
     design.add_argument('--scope', choices=website_core.SCOPES, help='force the scope of every file')
-    design.add_argument('--landing', help='the landing page (default: index.html)')
+    design.add_argument('--landing', help='the landing page (default: <root>/index.html)')
     design.add_argument('--json', action='store_true', help='every finding as JSON, uncapped')
     seo = commands.add_parser('seo', help='SEO checks on a built site folder')
     seo.add_argument('folder')

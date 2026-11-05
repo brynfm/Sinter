@@ -77,13 +77,14 @@ class CheckInfo:
     command: str
     function: Callable[['Page'], Iterable[Hit]]
     content: bool = False  # reads page content: skipped on a JS-shell page
+    css_only: bool = False  # reads page.styles only: hits memoised per stylesheet set
 
 
 _REGISTRY: dict[tuple[str, str], CheckInfo] = {}
 
 
 def check(check_id: str, kind: str, scopes: tuple[str, ...] = SCOPES, command: str = 'design',
-          content: bool = False):
+          content: bool = False, css_only: bool = False):
     """Register a check. The same function may be registered under several commands (img-alt, lang)."""
     if kind not in KINDS:
         raise ValueError(f'unknown kind {kind}')
@@ -98,7 +99,7 @@ def check(check_id: str, kind: str, scopes: tuple[str, ...] = SCOPES, command: s
         if existing and (existing.function.__module__, existing.function.__qualname__) != (
                 function.__module__, function.__qualname__):
             raise ValueError(f'check {check_id} registered twice for {command}')
-        _REGISTRY[key] = CheckInfo(check_id, kind, tuple(scopes), command, function, content)
+        _REGISTRY[key] = CheckInfo(check_id, kind, tuple(scopes), command, function, content, css_only)
         return function
     return register
 
@@ -210,6 +211,20 @@ class Page:
     styles: list[StyleSource] = field(default_factory=list)
     scripts: list[ScriptSource] = field(default_factory=list)
     is_landing: bool = False
+    # (name, style_key) -> value; run_design shares one dict across pages so a stylesheet set is scanned once
+    cache: dict = field(default_factory=dict, repr=False)
+
+    @property
+    def style_key(self) -> tuple:
+        """Identity of the page's stylesheet set: Loader shares one Stylesheet object per file."""
+        return tuple(id(source.sheet) for source in self.styles)
+
+    def memo(self, name, compute: Callable[[], object]):
+        """compute() once per name and stylesheet set; only for work that reads page.styles alone."""
+        key = (name, self.style_key)
+        if key not in self.cache:
+            self.cache[key] = compute()
+        return self.cache[key]
 
     @property
     def sheets(self) -> list[Stylesheet]:
@@ -233,7 +248,11 @@ class Page:
         for source, rule in self.rules():
             for declaration in rule.declarations:
                 yield DeclarationSite(source.file, rule.selector, declaration, rule, None)
-        if include_inline and self.document is not None:
+        if include_inline:
+            yield from self.inline_declarations()
+
+    def inline_declarations(self) -> Iterator[DeclarationSite]:
+        if self.document is not None:
             for element, _, declarations in self.document.inline_styles:
                 for declaration in declarations:
                     yield DeclarationSite(self.file, None, declaration, None, element)
@@ -359,9 +378,24 @@ class Loader:
         return sources
 
 
-def _walk(folder: Path) -> Iterator[Path]:
+def _site_files(folder: Path) -> Iterator[Path]:
+    for current, _, files in os.walk(folder):
+        for name in files:
+            if name.lower().endswith(HTML_SUFFIXES + CSS_SUFFIXES):
+                yield Path(current) / name
+
+
+def _walk(folder: Path, loader: Loader) -> Iterator[Path]:
+    """Files under folder; library folders pruned, their HTML/CSS files noted excluded (Summary count)."""
     for current, directories, files in os.walk(folder):
-        directories[:] = sorted(name for name in directories if name not in SKIPPED_DIRECTORIES)
+        kept = []
+        for name in sorted(directories):
+            if name not in SKIPPED_DIRECTORIES:
+                kept.append(name)
+            elif name != '.git':  # .git: no site files, often huge: pruned uncounted
+                for path in _site_files(Path(current) / name):
+                    loader.note_excluded(path)
+        directories[:] = kept
         for name in sorted(files):
             yield Path(current) / name
 
@@ -375,7 +409,7 @@ def discover(paths: list[Path], loader: Loader) -> tuple[list[Path], list[Path]]
         if given.is_file():
             candidates: Iterable[Path] = [given]
         elif given.is_dir():
-            candidates = _walk(given)
+            candidates = _walk(given, loader)
         else:
             raise UsageError(f'no such file or folder: {given}')
         for path in candidates:
@@ -424,7 +458,12 @@ def build_page(path: Path, loader: Loader, scope: str, is_landing: bool) -> Page
             page.scripts.append(ScriptSource(display, element.line, element.text_content(), element))
             continue
         target = loader.resolve(source, path)
-        if target is None or loader.is_excluded(target) or not target.is_file():
+        if target is None:
+            continue
+        if loader.is_excluded(target):
+            loader.note_excluded(target)
+            continue
+        if not target.is_file():
             continue
         script_text = loader.read(target)
         if script_text is not None:
@@ -453,6 +492,7 @@ class Waiver:
     file: str
     line: int
     project: bool = False  # from the waivers file
+    text: str | None = None  # confirm "<text>": silences hits whose evidence contains it
 
 
 def _normal_reason(reason: str) -> str:
@@ -467,6 +507,21 @@ def _clean_reason(reason: str) -> str:
     return reason
 
 
+def _clean_id(raw: str) -> str:
+    return raw.rstrip(':')
+
+
+_QUOTED = re.compile(r'"([^"]*)"\s*(.*)', re.DOTALL)
+
+
+def _split_confirm_text(reason: str) -> tuple[str | None, str]:
+    """confirm <id> "<text>" <reason> -> (text, reason); no leading quote -> (None, reason)."""
+    match = _QUOTED.match(reason)
+    if not match:
+        return None, reason
+    return match.group(1), match.group(2).strip()
+
+
 def _refusal(waiver: Waiver, kinds: dict[str, str], seen_reasons: set[str]) -> str | None:
     kind = kinds.get(waiver.id)
     if kind is None:
@@ -477,6 +532,8 @@ def _refusal(waiver: Waiver, kinds: dict[str, str], seen_reasons: set[str]) -> s
         return f'{waiver.id} is {kind}: waivers are for taste checks; a WARN takes confirm'
     if waiver.action == 'confirm' and kind in ('hard', 'taste'):
         return f'{waiver.id} is {kind}: confirm silences a WARN only'
+    if waiver.text is not None and not waiver.text.strip():
+        return 'empty quoted text: quote words from the hit evidence'
     if len(waiver.reason) < MIN_REASON_CHARS:
         return f'reason under {MIN_REASON_CHARS} chars: say why'
     normal = _normal_reason(waiver.reason)
@@ -508,12 +565,27 @@ def parse_in_file(file: str, comments: list[tuple[int, str]], kinds: dict[str, s
     refusals: list[Finding] = []
     seen_reasons: set[str] = set()
     for line, text in comments:
-        for offset, piece in enumerate(text.splitlines()):
-            match = IN_FILE_PATTERN.search(piece)
+        pieces = text.splitlines()
+        index = 0
+        while index < len(pieces):
+            match = IN_FILE_PATTERN.search(pieces[index])
             if not match:
+                index += 1
                 continue
-            waiver = Waiver(match.group(1).lower(), match.group(2), _clean_reason(match.group(3)),
-                            file, line + offset)
+            # the reason runs on over following lines of the comment until a blank line or the next directive
+            parts = [match.group(3)]
+            follow = index + 1
+            while follow < len(pieces) and pieces[follow].strip(' \t*') \
+                    and not IN_FILE_PATTERN.search(pieces[follow]):
+                parts.append(pieces[follow].strip().lstrip('*').strip())
+                follow += 1
+            action = match.group(1).lower()
+            reason = _clean_reason(' '.join(parts))
+            quoted = None
+            if action == 'confirm':
+                quoted, reason = _split_confirm_text(reason)
+            waiver = Waiver(action, _clean_id(match.group(2)), reason, file, line + index, text=quoted)
+            index = follow
             why = _refusal(waiver, kinds, seen_reasons)
             if why:
                 refusals.append(_refused(waiver, why))
@@ -546,7 +618,7 @@ def parse_waivers_file(path: Path, display: str, kinds: dict[str, str], into: Pr
             if match.group(2):
                 into.excludes.append(match.group(2))
             continue
-        waiver = Waiver(action, match.group(2), _clean_reason(match.group(3)), display, number, True)
+        waiver = Waiver(action, _clean_id(match.group(2)), _clean_reason(match.group(3)), display, number, True)
         if action == 'confirm':
             why = 'confirm belongs in the page it covers, never project-wide'
         else:
@@ -600,7 +672,11 @@ def run_checks(page: Page, checks: list[CheckInfo]) -> Iterator[Finding]:
     for info in checks:
         if page.scope not in info.scopes or (shell and info.content):
             continue
-        for hit in info.function(page) or ():
+        if info.css_only:
+            hits = page.memo(('check', info.id), lambda: list(info.function(page) or ()))
+        else:
+            hits = info.function(page) or ()
+        for hit in hits:
             severity = hit.severity or DEFAULT_SEVERITY[info.kind]
             yield Finding(info.id, info.kind, severity, hit.file, hit.line, clip(hit.evidence))
 
@@ -648,7 +724,7 @@ def run_design(options: DesignOptions) -> Result:
     html_files, css_files = discover(paths, loader)
     pages: list[Page] = []
     for path in html_files:
-        is_landing = path == landing if landing else path.name.lower() in ('index.html', 'index.htm')
+        is_landing = path == (landing or root / 'index.html')
         page = build_page(path, loader, options.scope or 'page', is_landing)
         if page:
             pages.append(page)
@@ -659,6 +735,9 @@ def run_design(options: DesignOptions) -> Result:
             if page:
                 pages.append(page)
 
+    shared_cache: dict = {}
+    for page in pages:
+        page.cache = shared_cache
     checks = registry('design')
     findings: dict[tuple, Finding] = {}
     for finding in loader.findings + project.refusals:
@@ -675,16 +754,32 @@ def run_design(options: DesignOptions) -> Result:
                     _merge(findings, refusal)
             page_waivers.extend(in_file[file])
         waived = project_waived | {waiver.id for waiver in page_waivers if waiver.action == 'waive'}
-        confirmed = {waiver.id for waiver in page_waivers if waiver.action == 'confirm'}
-        for finding in run_checks(page, checks):
+        page_findings = list(run_checks(page, checks))
+        for finding in page_findings:
             if finding.kind == 'taste' and finding.id in waived:
                 finding.status = 'waived'
-            elif finding.severity == 'WARN' and finding.id in confirmed:
-                finding.status = 'confirmed'
+        apply_confirms([waiver for waiver in page_waivers if waiver.action == 'confirm'], page_findings)
+        for finding in page_findings:
             _merge(findings, finding)
     for finding in house_style_findings(in_file, pages):
         _merge(findings, finding)
     return Result(sort_findings(list(findings.values())), len(loader.excluded), [], pages)
+
+
+def apply_confirms(confirms: list[Waiver], page_findings: list[Finding]) -> None:
+    """Quoted text: confirms the page's WARN hits of the id whose evidence contains it. No text: the nearest
+    hit of the id at or after the comment's line in its file. Never every hit of the id."""
+    for waiver in confirms:
+        candidates = [finding for finding in page_findings
+                      if finding.id == waiver.id and finding.severity == 'WARN']
+        if waiver.text is not None:
+            for finding in candidates:
+                if waiver.text in finding.evidence:
+                    finding.status = 'confirmed'
+            continue
+        after = [finding for finding in candidates if finding.file == waiver.file and finding.line >= waiver.line]
+        if after:
+            min(after, key=lambda finding: finding.line).status = 'confirmed'
 
 
 # Output ----------------------------------------------------------------------------------------
@@ -695,13 +790,18 @@ def sort_findings(findings: list[Finding]) -> list[Finding]:
         finding.id, finding.file, finding.line))
 
 
+# Findings about the run itself: each cause (evidence) prints apart, never folded into one group.
+META_IDS = frozenset({'waiver-refused', 'house-style', 'parse-error', 'stylesheet-missing', 'file-too-large'})
+
+
 def finding_lines(findings: list[Finding]) -> list[str]:
-    """One line per id + file group: its count and first lines when grouped."""
+    """One line per id + file group (+ evidence for META_IDS): its count and first lines when grouped."""
     groups: dict[tuple, list[Finding]] = {}
     for finding in sort_findings(findings):
-        groups.setdefault((finding.severity, finding.id, finding.file), []).append(finding)
+        cause = finding.evidence if finding.id in META_IDS else None
+        groups.setdefault((finding.severity, finding.id, finding.file, cause), []).append(finding)
     lines = []
-    for (severity, check_id, file), members in groups.items():
+    for (severity, check_id, file, _), members in groups.items():
         first = members[0]
         if len(members) == 1:
             lines.append(f'{severity} {check_id} {file}:{first.line} {first.evidence}')

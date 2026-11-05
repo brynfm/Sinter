@@ -59,9 +59,31 @@ FAILING = [
     ('fake-send', {'body': '<form><input aria-label="Email"><button type="submit">Join</button></form>'
                            '<script>form.onsubmit = e => { e.preventDefault(); box.textContent = '
                            '"Thanks for subscribing!"; };</script>'}),
+    # T1b review fixes
+    ('reduced-motion', {'css': '/* prefers-reduced-motion: later */\n@keyframes spin { to { opacity: 1; } }'}),
+    ('focus-removed', {'css': 'a:focus { outline: none; }\na:focus { outline-offset: 2px; }'}),
+    ('focus-removed', {'css': 'a:focus { outline: none; }\nform:focus-within { box-shadow: 0 0 0 2px #36c; }'}),
+    ('focus-removed', {'css': ':focus:not(:focus-visible), button { outline: none; }'}),
+    ('leftover-text', {'body': '<p>Total $NaN</p>'}),
+    ('leftover-text', {'body': '<p>Score: NaN</p>'}),
+    ('leftover-text', {'body': '<p><span>undefined</span> items</p>'}),
+    ('leftover-tbd', {'body': '<p>Release date: TBD</p>'}),
+    ('svg-label', {'body': '<svg><defs></defs><path d="M0 0"/></svg>'}),
 ]
 
 PASSING = [
+    # T1b review fixes
+    ('reduced-motion', {'css': '@media (prefers-reduced-motion: no-preference) {\n'
+                               '  @keyframes spin { to { opacity: 1; } }\n}'}),
+    ('focus-removed', {'css': ':focus:not(:focus-visible) { outline: none; }'}),
+    ('leftover-text', {'body': '<p>Reading an uninitialised value is undefined behaviour.</p>'
+                               '<p>Division gives NaN in IEEE 754.</p><p>Release date: TBD.</p>'}),
+    ('control-name', {'body': '<a href="/api"><code>parse()</code></a><button><kbd>Esc</kbd></button>'}),
+    ('svg-label', {'body': '<svg style="display: none"><symbol id="i"><path d="M0 0"/></symbol></svg>'}),
+    ('svg-label', {'body': '<svg><defs><symbol id="j"><path d="M0 0"/></symbol></defs></svg>'}),
+    ('img-alt', {'body': '<noscript><img height="1" width="1" src="https://px.example.com/tr"></noscript>'}),
+    ('hidden-until-js', {'css': '.js-enabled .reveal { opacity: 0; }'}),
+    ('hidden-until-js', {'css': '@media (scripting: enabled) { .fade-up { opacity: 0; } }'}),
     ('transition-all', {'css': '.btn { transition: color .2s, background-color .2s; }'}),
     ('reduced-motion', {'css': '@keyframes spin { to { transform: rotate(1turn); } }\n'
                                '@media (prefers-reduced-motion: reduce) { * { animation: none; } }'}),
@@ -111,7 +133,8 @@ def _case_id(case):
 def test_planted_page_fails(tmp_path, check_id, parts):
     found = hits(run_page(tmp_path, **parts), check_id)
     assert found, f'{check_id} did not fire'
-    expected_severity = 'WARN' if check_id in ('focus-default', 'wide-100vw', 'invented-metric', 'fake-send') \
+    expected_severity = 'WARN' if check_id in ('focus-default', 'wide-100vw', 'invented-metric', 'fake-send',
+                                                    'leftover-tbd') \
         else 'FAIL'
     assert all(finding.severity == expected_severity and finding.line >= 1 for finding in found)
 
@@ -165,3 +188,38 @@ def test_text_blocks_join_inline_pieces_and_skip_masked():
     document = parse_html('<div>Jo<b>hn</b> Doe<p>Next</p>tail<code>x</code></div>')
     texts = [text for _, text in website_design.text_blocks(document)]
     assert texts == ['John Doe tail', 'Next']
+
+
+def _shared_css_site(folder: Path, css: str, pages: int = 3) -> None:
+    (folder / 'site.css').write_text(css, encoding='utf-8')
+    for index in range(pages):
+        (folder / f'p{index}.html').write_text(PAGE.format(
+            lang=' lang="en"', viewport='width=device-width', title='T', body='<button>Buy</button>'),
+            encoding='utf-8')
+
+
+def test_css_work_runs_once_per_stylesheet_set(tmp_path, monkeypatch):
+    _shared_css_site(tmp_path, 'a:focus { outline: none; }\n.hero { min-height: 100vh; }')
+    calls = {'focus': 0, 'hero': 0}
+    scan = website_design._scan_focus_removals
+
+    def counted_scan(page):
+        calls['focus'] += 1
+        return scan(page)
+    monkeypatch.setattr(website_design, '_scan_focus_removals', counted_scan)
+    info = website_core._REGISTRY[('design', 'hero-vh')]
+    hero = info.function
+
+    def counted_hero(page):
+        calls['hero'] += 1
+        return hero(page)
+    monkeypatch.setattr(info, 'function', counted_hero)
+    result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
+    assert calls == {'focus': 1, 'hero': 1}
+    assert hits(result, 'focus-removed') and hits(result, 'hero-vh')
+
+
+def test_focus_default_reports_once_per_stylesheet_set(tmp_path):
+    _shared_css_site(tmp_path, '.x { color: red; }')
+    result = website_core.run_design(website_core.DesignOptions([str(tmp_path)]))
+    assert [finding.file for finding in hits(result, 'focus-default')] == ['p0.html']
