@@ -1,12 +1,20 @@
 """Static design checks: each a registered function over a Page; hard ones FAIL, warn ones WARN."""
 from __future__ import annotations
 
+import bisect
+import functools
+import json
 import re
-from typing import Callable, Iterator
+from pathlib import Path
+from typing import Callable, Iterable, Iterator
 
+from website_colour import srgb_to_oklch
 from website_core import DeclarationSite, Hit, Page, check, clip, is_js_shell, js_shell_facts
-from website_css import Declaration, Rule
-from website_html import INLINE_ELEMENTS, Document, Element, find_all, iter_elements, iter_visible_text
+from website_css import Declaration, Rule, find_colours, parse_colour, split_top_level
+from website_html import (INLINE_ELEMENTS, MASKED_ELEMENTS, Document, Element, find_all, iter_elements,
+                          iter_visible_text, visible_text)
+
+DATA_DIRECTORY = Path(__file__).resolve().parent / 'data'
 
 # Shared helpers --------------------------------------------------------------------------------
 
@@ -634,3 +642,636 @@ def js_rendered(page: Page) -> Iterator[Hit]:
         return
     facts = js_shell_facts(page.document)
     yield Hit(page.file, 1, f'content checks skipped, run --render ({facts.marker}, {facts.words} words)')
+
+
+# Taste checks (waivable) -----------------------------------------------------------------------
+
+RuleHitOf = Callable[[str, str, list, 'Element | None'], Iterable[Hit]]
+
+
+def rule_hits(page: Page, name: str, hit_of: RuleHitOf) -> Iterator[Hit]:
+    """hit_of(file, selector, declarations, element) per rule (memoised per stylesheet set) and per style=""."""
+    def scan_sheets() -> list[Hit]:
+        hits: list[Hit] = []
+        for source, rule in page.rules():
+            hits.extend(hit_of(source.file, rule.selector, rule.declarations, None))
+        return hits
+    yield from page.memo(name, scan_sheets)
+    if page.document is not None:
+        for element, _, declarations in page.document.inline_styles:
+            yield from hit_of(page.file, f'<{element.tag}> style', declarations, element)
+
+
+def _is_token(declaration: Declaration) -> bool:
+    return declaration.property.startswith('--')
+
+
+_TAILWIND_PALETTE = re.compile(r'^--color-[a-z]+-(?:50|100|200|300|400|500|600|700|800|900|950)$', re.IGNORECASE)
+_FRAMEWORK_TOKEN = re.compile(r'^--(?:tw-|color-(?:black|white|transparent|current|inherit)$)', re.IGNORECASE)
+_HEADING_TAGS = ('h1', 'h2', 'h3', 'h4', 'h5', 'h6')
+
+
+def _framework_token(declaration: Declaration) -> bool:
+    """Tailwind's default palette and internals: shipped in every build, not the project's choice."""
+    return bool(_TAILWIND_PALETTE.match(declaration.property) or _FRAMEWORK_TOKEN.match(declaration.property))
+
+
+def _classes(element: Element) -> list[str]:
+    return element.attrs.get('class', '').split()
+
+
+def _length_pixels(value: str) -> float | None:
+    match = re.fullmatch(r'\s*(\d*\.?\d+)(px|rem|em)\s*', value.lower())
+    if not match:
+        return None
+    return float(match.group(1)) * (1 if match.group(2) == 'px' else 16)
+
+
+# Motion and layout ---
+
+_LAYOUT_PROPERTIES = frozenset('width height top left right bottom inset flex-basis grid-template-columns'.split())
+
+
+def _layout_transition_hit(site: DeclarationSite) -> Hit | None:
+    if property_name(site.declaration) not in ('transition', 'transition-property'):
+        return None
+    named = [word for word in _words(site.declaration.value) if word in _LAYOUT_PROPERTIES]
+    if named:
+        return Hit(site.file, site.line, f'{site.evidence()}: animates layout ({named[0]}); use transform or opacity')
+    return None
+
+
+def _scan_layout_keyframes(page: Page) -> list[Hit]:
+    hits = []
+    for source in page.styles:
+        for name, variants in source.sheet.keyframes.items():
+            for variant in variants:
+                for step in variant.steps:
+                    for declaration in step.declarations:
+                        if property_name(declaration) in _LAYOUT_PROPERTIES:
+                            hits.append(Hit(source.file, declaration.line,
+                                            f'@keyframes {name} {{ {step.selector} {{ {declaration.property}: '
+                                            f'{declaration.value} }} }}: animates layout'))
+    return hits
+
+
+@check('layout-animation', 'taste')
+def layout_animation(page: Page) -> Iterator[Hit]:
+    yield from declaration_hits(page, 'layout-transitions', _layout_transition_hit)
+    yield from page.memo('layout-keyframes', lambda: _scan_layout_keyframes(page))
+
+
+def _focus_fade_hits(file: str, selector: str, declarations: list, element) -> list[Hit]:
+    if element is not None or not _focus_selector(selector):
+        return []
+    hits = []
+    for declaration in declarations:
+        if property_name(declaration) not in ('transition', 'transition-property'):
+            continue
+        named = [word for word in _words(declaration.value)
+                 if word.startswith('outline') or word in ('box-shadow', 'opacity', 'all')]
+        if named:
+            hits.append(Hit(file, declaration.line,
+                            f'{selector} {{ {declaration.property}: {declaration.value} }}: the focus ring fades in'))
+    return hits
+
+
+@check('focus-ring-fade', 'taste')
+def focus_ring_fade(page: Page) -> Iterator[Hit]:
+    yield from rule_hits(page, 'focus-ring-fade', _focus_fade_hits)
+
+
+_ROOT_SELECTOR = re.compile(r'(?:html|body|:root)(?:\s+body)?')  # bare only: body.menu-open is a scroll lock
+
+
+def _on_root(site: DeclarationSite) -> bool:
+    if site.element is not None:
+        return site.element.tag in ('html', 'body')
+    selectors = site.rule.selectors if site.rule is not None and site.rule.selectors else (site.selector or '',)
+    return any(_ROOT_SELECTOR.fullmatch(selector.strip().lower()) for selector in selectors)
+
+
+def _overflow_hidden_hit(site: DeclarationSite) -> Hit | None:
+    declaration = site.declaration
+    if property_name(declaration) in ('overflow', 'overflow-x') and 'hidden' in _words(declaration.value) \
+            and _on_root(site):
+        return Hit(site.file, site.line, f'{site.evidence()}: hides an overflow bug instead of fixing it')
+    return None
+
+
+@check('body-overflow-hidden', 'taste')
+def body_overflow_hidden(page: Page) -> Iterator[Hit]:
+    yield from declaration_hits(page, 'body-overflow-hidden', _overflow_hidden_hit)
+
+
+_HEADINGISH = re.compile(r'(?<![\w-])h[1-6](?![\w-])|title|heading|headline|display|hero|wordmark|masthead',
+                         re.IGNORECASE)
+_CAPS_FONT_SIZE = 28
+
+
+def _tight_line_height(value: str) -> bool:
+    match = re.fullmatch(r'\s*(\d*\.?\d+)(%|em|rem)?\s*', value.lower())
+    if not match:
+        return False
+    return float(match.group(1)) < (100 if match.group(2) == '%' else 1.0)
+
+
+def _caps_hits(file: str, selector: str, declarations: list, element) -> list[Hit]:
+    if not any(property_name(d) == 'text-transform' and 'uppercase' in _words(d.value) for d in declarations):
+        return []
+    sizes = [_length_pixels(d.value) for d in declarations if property_name(d) == 'font-size']
+    large = bool(sizes) and (sizes[-1] or 0) >= _CAPS_FONT_SIZE
+    heading = bool(_HEADINGISH.search(selector)) or (element is not None and element.tag in _HEADING_TAGS)
+    if not (heading or large):
+        return []
+    return [Hit(file, d.line, f'{selector} {{ line-height: {d.value} }} with uppercase: lines touch')
+            for d in declarations if property_name(d) == 'line-height' and _tight_line_height(d.value)]
+
+
+@check('caps-line-height', 'taste')
+def caps_line_height(page: Page) -> Iterator[Hit]:
+    yield from rule_hits(page, 'caps-line-height', _caps_hits)
+
+
+# Colour ---
+
+def _is_literal(token: str) -> bool:
+    return token.startswith('#') or token.lower().startswith(('rgb', 'hsl', 'oklch', 'oklab'))
+
+
+def _colour_literals(value: str) -> list[str]:
+    return [token for token, (_, _, _, alpha) in find_colours(value) if alpha != 0 and _is_literal(token)]
+
+
+_GENERIC_FAMILIES = frozenset(
+    'serif sans-serif monospace cursive fantasy system-ui ui-serif ui-sans-serif ui-monospace ui-rounded math emoji '
+    'fangsong inherit initial unset revert revert-layer -apple-system blinkmacsystemfont'.split())
+
+
+def _first_family(value: str) -> str | None:
+    """First family, lower-cased and unquoted; None for an empty value or one holding var()."""
+    if 'var(' in value.lower():
+        return None
+    parts = split_top_level(value)
+    return parts[0].strip().strip('"\'').strip().lower() if parts and parts[0].strip() else None
+
+
+def _has_colour_token(declarations: Iterable[Declaration]) -> bool:
+    return any(_is_token(d) and not _framework_token(d) and find_colours(d.value) for d in declarations)
+
+
+def _literal_hit(site: DeclarationSite) -> Hit | None:
+    declaration = site.declaration
+    if _is_token(declaration):
+        return None
+    literals = _colour_literals(declaration.value)
+    if literals:
+        return Hit(site.file, site.line, f'{site.evidence()}: colour literal {literals[0]}, use a token')
+    if property_name(declaration) == 'font-family':
+        family = _first_family(declaration.value)
+        if family and family not in _GENERIC_FAMILIES:
+            return Hit(site.file, site.line, f'{site.evidence()}: font literal, use a token')
+    return None
+
+
+@check('colour-literal', 'taste')
+def colour_literal(page: Page) -> Iterator[Hit]:
+    """Only where the project has its own colour tokens: a page with no tokens has nothing to use instead."""
+    if page.memo('colour-tokens', lambda: _has_colour_token(
+            site.declaration for site in page.declarations(include_inline=False))):
+        yield from declaration_hits(page, 'colour-literals', _literal_hit)
+        return
+    inline = list(page.inline_declarations())
+    if _has_colour_token(site.declaration for site in inline):
+        for site in inline:
+            hit = _literal_hit(site)
+            if hit:
+                yield hit
+
+
+_COLOURED_PROPERTIES = ('color', 'background', 'background-color', 'outline', 'outline-color')
+
+
+def _pure_hit(site: DeclarationSite) -> Hit | None:
+    declaration = site.declaration
+    name = property_name(declaration)
+    if _is_token(declaration) or not (name in _COLOURED_PROPERTIES or name.startswith('border')):
+        return None
+    for token, (red, green, blue, alpha) in find_colours(declaration.value):
+        if alpha > 0.999 and (min(red, green, blue) > 0.999 or max(red, green, blue) < 0.001):
+            kind = 'white' if red > 0.5 else 'black'
+            return Hit(site.file, site.line, f'{site.evidence()}: pure {kind} ({token}); tint it toward the palette')
+    return None
+
+
+@check('pure-black-white', 'taste')
+def pure_black_white(page: Page) -> Iterator[Hit]:
+    yield from declaration_hits(page, 'pure-black-white', _pure_hit)
+
+
+_GRADIENT_START = re.compile(r'(?<![\w-])(repeating-)?(?:linear|radial|conic)-gradient\(', re.IGNORECASE)
+_CHROMATIC = 0.04
+_VISIBLE_ALPHA = 0.05
+_DARK_PAPER_LIGHTNESS = 0.4
+_PAPER_TOKENS = ('--color-paper', '--paper', '--color-bg', '--bg', '--background', '--color-background')
+_PURPLE_FAMILIES = frozenset({'purple', 'violet', 'fuchsia'})
+_PARTNER_FAMILIES = frozenset({'blue', 'indigo', 'pink'})
+_UTILITY_STOP = re.compile(r'(?:^|:)(?:from|via|to)-([a-z]+)-\d{2,3}(?:/\d+)?$')
+
+
+def _gradient_bodies(value: str) -> list[str]:
+    """Text inside each non-repeating gradient( ) of a value."""
+    bodies = []
+    for match in _GRADIENT_START.finditer(value):
+        depth, index = 1, match.end()
+        while index < len(value) and depth:
+            depth += {'(': 1, ')': -1}.get(value[index], 0)
+            index += 1
+        if not match.group(1):
+            bodies.append(value[match.end():index - 1])
+    return bodies
+
+
+def _hue_names(hue: float) -> set[str]:
+    names = set()
+    if 265 <= hue <= 330:
+        names.add('purple')
+    if 200 <= hue < 265:
+        names.add('blue')
+    if 170 <= hue <= 230:
+        names.add('cyan')
+    if hue > 330 or hue <= 25:
+        names.add('pink')
+    return names
+
+
+def _gradient_verdict(body: str, dark_paper: bool) -> str | None:
+    names: set[str] = set()
+    chromatic = 0
+    for _, (red, green, blue, alpha) in find_colours(body):
+        if alpha <= _VISIBLE_ALPHA:
+            continue
+        _, chroma, hue = srgb_to_oklch(red, green, blue)
+        if chroma > _CHROMATIC:
+            chromatic += 1
+            names |= _hue_names(hue)
+    if 'purple' in names and 'blue' in names:
+        return 'purple to blue'
+    if 'purple' in names and 'pink' in names:
+        return 'purple to pink'
+    if 'cyan' in names and chromatic >= 2 and dark_paper:
+        return 'cyan on dark'
+    return None
+
+
+def _scan_dark_paper(page: Page) -> bool:
+    for site in page.declarations(include_inline=False):
+        is_paper = site.declaration.property in _PAPER_TOKENS or (
+            property_name(site.declaration) in ('background', 'background-color') and _on_root(site))
+        colours = find_colours(site.declaration.value) if is_paper else []
+        if colours and colours[0][1][3] > 0.5 and srgb_to_oklch(*colours[0][1][:3])[0] < _DARK_PAPER_LIGHTNESS:
+            return True
+    return False
+
+
+def _gradient_hit(site: DeclarationSite, dark_paper: bool) -> Hit | None:
+    value = site.declaration.value
+    if 'gradient(' not in value.lower():
+        return None
+    for body in _gradient_bodies(value):
+        verdict = _gradient_verdict(body, dark_paper)
+        if verdict:
+            return Hit(site.file, site.line, f'{site.evidence()}: {verdict} gradient')
+    return None
+
+
+@check('ai-gradient', 'taste')
+def ai_gradient(page: Page) -> Iterator[Hit]:
+    dark_paper = page.memo('dark-paper', lambda: _scan_dark_paper(page))
+    yield from declaration_hits(page, f'ai-gradient-{dark_paper}', lambda site: _gradient_hit(site, dark_paper))
+    if page.document is None:
+        return
+    for element in iter_elements(page.document):
+        families = {match.group(1) for name in _classes(element) if (match := _UTILITY_STOP.search(name))}
+        if families & _PURPLE_FAMILIES and families & _PARTNER_FAMILIES:
+            yield Hit(page.file, element.line, f'{tag_evidence(element, ("class",))}: purple gradient utilities')
+
+
+def _gradient_text_hits(file: str, selector: str, declarations: list, element) -> list[Hit]:
+    clipped = [d for d in declarations if property_name(d) == 'background-clip' and 'text' in _words(d.value)]
+    if not clipped:
+        return []
+    gradient = any(property_name(d) in ('background', 'background-image') and 'gradient(' in d.value.lower()
+                   for d in declarations)
+    transparent = any(property_name(d) in ('color', 'text-fill-color') and (
+        d.value.strip().lower() == 'transparent' or (parse_colour(d.value) or (0, 0, 0, 1))[3] == 0)
+        for d in declarations)
+    if gradient or transparent:
+        return [Hit(file, clipped[0].line, f'{selector} {{ background-clip: text }}: gradient or transparent text')]
+    return []
+
+
+@check('gradient-text', 'taste')
+def gradient_text(page: Page) -> Iterator[Hit]:
+    yield from rule_hits(page, 'gradient-text', _gradient_text_hits)
+
+
+_STOCK_HEX = ('#0f172a', '#1e293b', '#6366f1', '#8b5cf6', '#3b82f6', '#f8fafc', '#64748b')
+_STOCK_COLOURS = tuple((hex_value, parse_colour(hex_value)[:3]) for hex_value in _STOCK_HEX)
+_CHANNEL_TOLERANCE = 1 / 255 + 1e-9
+
+
+def _stock_hit(site: DeclarationSite) -> Hit | None:
+    if _framework_token(site.declaration):
+        return None
+    for _, (red, green, blue, _) in find_colours(site.declaration.value):
+        for hex_value, stock in _STOCK_COLOURS:
+            if all(abs(a - b) <= _CHANNEL_TOLERANCE for a, b in zip((red, green, blue), stock)):
+                return Hit(site.file, site.line, f'{site.evidence()}: stock Tailwind colour {hex_value}')
+    return None
+
+
+@check('stock-palette', 'taste')
+def stock_palette(page: Page) -> Iterator[Hit]:
+    yield from declaration_hits(page, 'stock-palette', _stock_hit)
+
+
+# Structure and type ---
+
+_CARD_CONTAINER_WORDS = re.compile(r'grid|list|rail|row|wrap|deck|group|stack|container|section|scroller|track')
+
+
+def _is_card(element: Element) -> bool:
+    for name in _classes(element):
+        name = re.sub(r'--.*$', '', name.lower())
+        if re.search(r'(?:^|[-_])card$', name) and not _CARD_CONTAINER_WORDS.search(name):
+            return True
+    return False
+
+
+@check('card-in-card', 'taste', content=True)
+def card_in_card(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    for element in iter_elements(page.document):
+        if _is_card(element):
+            outer = next((ancestor for ancestor in element.ancestors() if _is_card(ancestor)), None)
+            if outer is not None:
+                yield Hit(page.file, element.line,
+                          f'{tag_evidence(element, ("class",))} inside {tag_evidence(outer, ("class",))}')
+
+
+_STOCK_DISPLAY = frozenset({'inter', 'roboto', 'open sans', 'poppins', 'lato', 'system-ui', '-apple-system',
+                            'arial', 'helvetica', 'segoe ui'})
+_FAMILY_SUFFIXES = ('var', 'variable', 'tight', 'display', 'neue')  # Inter Tight, Helvetica Neue
+_DISPLAY_TOKEN = re.compile(r'^--font-(?:display|heading|title|hero)', re.IGNORECASE)
+
+
+def _stock_family(family: str) -> bool:
+    if family in _STOCK_DISPLAY:
+        return True
+    head, _, tail = family.rpartition(' ')
+    return tail in _FAMILY_SUFFIXES and head in _STOCK_DISPLAY
+
+
+def _display_font_hit(site: DeclarationSite) -> Hit | None:
+    declaration = site.declaration
+    if _DISPLAY_TOKEN.match(declaration.property):
+        wanted = True
+    elif property_name(declaration) == 'font-family':
+        wanted = (site.element is not None and site.element.tag in _HEADING_TAGS) or (
+            site.selector is not None and bool(_HEADINGISH.search(site.selector)))
+    else:
+        wanted = False
+    family = _first_family(declaration.value) if wanted else None
+    if family and _stock_family(family):
+        return Hit(site.file, site.line, f'{site.evidence()}: {family} as the display face')
+    return None
+
+
+@check('display-font', 'taste')
+def display_font(page: Page) -> Iterator[Hit]:
+    yield from declaration_hits(page, 'display-font', _display_font_hit)
+
+
+_MAX_FONT_FAMILIES = 3
+_FONT_TOKEN = re.compile(r'^--font-(?!size|weight|leading|tracking|stretch|style|feature|variation)', re.IGNORECASE)
+
+
+def _icon_family(family: str) -> bool:
+    return 'icon' in family or 'awesome' in family or 'material symbols' in family
+
+
+def _family_entries(sites: Iterable[DeclarationSite]) -> list[tuple[str, str, int]]:
+    entries = []
+    for site in sites:
+        declaration = site.declaration
+        if _is_token(declaration):
+            if not _FONT_TOKEN.match(declaration.property) or declaration.value.lstrip()[:1].isdigit():
+                continue
+        elif property_name(declaration) != 'font-family':
+            continue
+        family = _first_family(declaration.value)
+        if family and family not in _GENERIC_FAMILIES and not _icon_family(family):
+            entries.append((family, site.file, site.line))
+    return entries
+
+
+@check('font-count', 'taste')
+def font_count(page: Page) -> Iterator[Hit]:
+    entries = page.memo('font-families', lambda: _family_entries(page.declarations(include_inline=False)))
+    seen: dict[str, tuple[str, int]] = {}
+    for family, file, line in [*entries, *_family_entries(page.inline_declarations())]:
+        seen.setdefault(family, (file, line))
+    if len(seen) > _MAX_FONT_FAMILIES:
+        file, line = list(seen.values())[_MAX_FONT_FAMILIES]
+        yield Hit(file, line, f'{len(seen)} font families ({", ".join(seen)}): keep to {_MAX_FONT_FAMILIES}')
+
+
+_FAKE_CHROME = re.compile(
+    r'(?<![a-z])(?:(?:browser|window|mac|osx)[-_]?(?:bar|chrome|dots|controls)|traffic[-_]?light|title[-_]?bar'
+    r'|window[-_]?(?:dots|buttons)|url[-_]?(?:bar|pill))', re.IGNORECASE)
+
+
+@check('fake-chrome', 'taste')
+def fake_chrome(page: Page) -> Iterator[Hit]:
+    yield from page.memo('fake-chrome', lambda: [
+        Hit(source.file, rule.line, f'{rule.selector}: drawn window chrome')
+        for source, rule in page.rules() if _FAKE_CHROME.search(rule.selector)])
+    if page.document is None:
+        return
+    for element in iter_elements(page.document):
+        if _FAKE_CHROME.search(' '.join((*_classes(element), element.attrs.get('id', '')))):
+            yield Hit(page.file, element.line, f'{tag_evidence(element, ("id", "class"))}: drawn window chrome')
+
+
+# Copy ---
+
+@functools.lru_cache(maxsize=1)
+def load_words() -> dict:
+    with open(DATA_DIRECTORY / 'words.json', encoding='utf-8') as handle:
+        return json.load(handle)
+
+
+def _buzzword_regex(pattern: str) -> str:
+    body = ''
+    for character in pattern.rstrip('*'):
+        body += r'[-\s]' if character in ' -' else "['’]" if character == "'" else re.escape(character)
+    return r'(?<!\w)' + body + (r'\w*' if pattern.endswith('*') else r'(?!\w)')
+
+
+@functools.lru_cache(maxsize=1)
+def _buzzwords() -> re.Pattern:
+    return re.compile('|'.join(_buzzword_regex(pattern) for pattern in load_words()['patterns']), re.IGNORECASE)
+
+
+@check('copy-buzzwords', 'taste', content=True)
+def copy_buzzwords(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    pattern = _buzzwords()
+    for element, text in text_blocks(page.document):
+        for match in pattern.finditer(text):
+            yield Hit(page.file, element.line, f'"{context(text, match.start(), match.end())}": buzzword')
+
+
+_DASH = re.compile('—|(?<!\\d)–|–(?!\\d)|(?<=\\w)\\s--\\s(?=\\w)')  # a digit range 2019-2021 is fine
+
+
+@check('copy-dashes', 'taste', content=True)
+def copy_dashes(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    for element, text in text_blocks(page.document):
+        for match in _DASH.finditer(text):
+            yield Hit(page.file, element.line, f'"{context(text, match.start(), match.end())}": dash in copy')
+
+
+_CADENCE = re.compile(r'(?:^|(?<=[.!?])\s+)(?:not|no)\s+[^.!?]{1,60}\.\s+(?:just\s+|only\s+)?[^.!?]{1,60}[.!]',
+                      re.IGNORECASE)
+_CADENCE_LIMIT = 3
+
+
+@check('copy-cadence', 'taste', content=True)
+def copy_cadence(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    found = []
+    for element, text in text_blocks(page.document):
+        found += [(element, text, match) for match in _CADENCE.finditer(text)]
+    if len(found) >= _CADENCE_LIMIT:
+        element, text, match = found[0]
+        yield Hit(page.file, element.line,
+                  f'{len(found)}x "Not X. Y." cadence, first: "{clip(match.group(0).strip(), 80)}"')
+
+
+_TICKER = re.compile(r'marquee|ticker|tape|crawl', re.IGNORECASE)
+_ARROWS = ('→', '›', '»', '⟶')
+_SEPARATORS = (' · ', ' • ')
+
+
+def _in_ticker(element: Element) -> bool:
+    return any(node.tag == 'marquee' or _TICKER.search(' '.join((*_classes(node), node.attrs.get('id', ''))))
+               for node in (element, *element.ancestors()))
+
+
+@check('template-punctuation', 'taste', content=True)
+def template_punctuation(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    for element, text in text_blocks(page.document):
+        if sum(text.count(separator) for separator in _SEPARATORS) >= 2 and not _in_ticker(element):
+            yield Hit(page.file, element.line, f'"{clip(text, 80)}": dot-separated strip')
+    for element in iter_elements(page.document):
+        if element.tag in ('a', 'button') and not _hidden(element):
+            text = ' '.join(element.text_content().split())
+            if len(text) > 1 and text.endswith(_ARROWS):
+                yield Hit(page.file, element.line, f'"{clip(text, 60)}": link text ends in an arrow')
+
+
+@functools.lru_cache(maxsize=1)
+def _emoji_table() -> tuple[list[int], list[int]]:
+    with open(DATA_DIRECTORY / 'emoji.json', encoding='utf-8') as handle:
+        ranges = sorted((int(first, 16), int(last, 16)) for first, last in json.load(handle)['ranges'])
+    return [first for first, _ in ranges], [last for _, last in ranges]
+
+
+def emoji_positions(text: str) -> list[int]:
+    starts, ends = _emoji_table()
+    positions = []
+    for index, character in enumerate(text):
+        code = ord(character)
+        if code < starts[0]:
+            continue
+        slot = bisect.bisect_right(starts, code) - 1
+        if slot >= 0 and code <= ends[slot]:
+            positions.append(index)
+    return positions
+
+
+_ICON_CLASS = re.compile(r'(?:^|[-_])icons?(?:$|[-_])', re.IGNORECASE)
+_EMOJI_HOSTS = (*_HEADING_TAGS, 'button', 'li', 'nav')
+
+
+def _shown(element: Element) -> bool:
+    """Rendered text host: not script/style/template/code/svg or [hidden]; aria-hidden text still shows."""
+    return not any(node.tag in MASKED_ELEMENTS or 'hidden' in node.attrs for node in (element, *element.ancestors()))
+
+
+@check('emoji-icon', 'taste', content=True)
+def emoji_icon(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    for element in iter_elements(page.document):
+        text = ''.join(element.texts)
+        positions = emoji_positions(text)
+        if not positions or not _shown(element):
+            continue
+        if any(node.tag in _EMOJI_HOSTS or any(_ICON_CLASS.search(name) for name in _classes(node))
+               for node in (element, *element.ancestors())):
+            yield Hit(page.file, element.line,
+                      f'"{context(text, positions[0], positions[0] + 1, 20)}" in <{element.tag}>: emoji as an icon')
+
+
+_H1_WORDS = 7
+_HERO_PARAGRAPH_WORDS = 12
+_LANDING_WORDS = 450
+_SCREEN_READER = re.compile(r'sr-only|visually-hidden|screen-reader-text', re.IGNORECASE)
+
+
+def _first_hero_paragraph(document: Document) -> Element | None:
+    for element in iter_elements(document):
+        if 'hero' not in ' '.join((*_classes(element), element.attrs.get('id', ''))).lower():
+            continue
+        for paragraph in ([element] if element.tag == 'p' else find_all(element, 'p')):
+            if visible_text(paragraph):
+                return paragraph
+    return None
+
+
+def _off_screen(element: Element) -> bool:
+    return any('data-credits' in node.attrs or _SCREEN_READER.search(' '.join(_classes(node)))
+               for node in (element, *element.ancestors()))
+
+
+@check('word-budget', 'taste', scopes=('page',), content=True)
+def word_budget(page: Page) -> Iterator[Hit]:
+    if page.document is None:
+        return
+    first_line = 0
+    for heading in find_all(page.document, 'h1'):
+        if _hidden(heading):
+            continue
+        first_line = first_line or heading.line
+        words = len(visible_text(heading).split())
+        if words > _H1_WORDS:
+            yield Hit(page.file, heading.line, f'h1 has {words} words (> {_H1_WORDS})')
+    paragraph = _first_hero_paragraph(page.document)
+    if paragraph is not None:
+        words = len(visible_text(paragraph).split())
+        if words > _HERO_PARAGRAPH_WORDS:
+            yield Hit(page.file, paragraph.line, f'hero paragraph has {words} words (> {_HERO_PARAGRAPH_WORDS})')
+    if page.is_landing:
+        total = sum(len(text.split()) for block, text in text_blocks(page.document) if not _off_screen(block))
+        if total > _LANDING_WORDS:
+            yield Hit(page.file, first_line or 1, f'landing page has {total} visible words (> {_LANDING_WORDS})')

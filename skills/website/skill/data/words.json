@@ -1,0 +1,23 @@
+{
+  "checked": "2026-11-05",
+  "note": "Marketing buzzwords that mark generated copy. Pattern syntax: a trailing * = any word ending; a space or hyphen matches either; an apostrophe matches ' or the curly one. unlock/unleash/elevate are left out on purpose: game copy uses them. Recheck the list when the phrases that read as generated change.",
+  "patterns": [
+    "seamless*",
+    "robust",
+    "empower*",
+    "supercharge*",
+    "best-in-class",
+    "industry-leading",
+    "mission-critical",
+    "future-proof*",
+    "effortless*",
+    "next-generation",
+    "world-class",
+    "cutting-edge",
+    "streamline*",
+    "revolutionize*",
+    "game-changer",
+    "enterprise-grade",
+    "in today's"
+  ]
+}
