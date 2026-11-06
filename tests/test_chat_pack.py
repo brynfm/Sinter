@@ -261,7 +261,8 @@ def test_no_packed_text_file_carries_a_claude_code_word(real):
     assert chat_pack.ban_hits(scanned, manifest.get('allow', [])) == []
 
 
-@pytest.mark.parametrize('term', [*chat_pack.BAN_TERMS, 'j<id>', 'p<id>', 'j47'])
+@pytest.mark.parametrize('term', [*chat_pack.BAN_TERMS, 'j<id>', 'p<id>', 'j47', 'session', 'Sessions',
+                                  'compaction'])
 def test_the_ban_scan_catches_each_term(term):
     planted = {'skills/demo/SKILL.md': f'Run it with {term} today.\n'.encode('utf-8')}
     assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:1: {term}']
@@ -269,7 +270,19 @@ def test_the_ban_scan_catches_each_term(term):
 
 
 def test_the_ban_scan_leaves_ordinary_words():
-    assert chat_pack.ban_hits({'skills/demo/a.md': b'jq, pj7x, project p2 step, bash-like, a subject.\n'}, []) == []
+    assert chat_pack.ban_hits({'skills/demo/a.md': b'jq, pj7x, project p2 step, bash-like, a subject, an obsession, '
+                                                b'sessional work.\n'}, []) == []
+
+
+def test_no_real_packed_or_chat_file_holds_a_private_name(real):
+    names = chat_pack.pack._names(ROOT)
+    if not names:
+        pytest.skip(f'no {chat_pack.pack.PRIVATE_NAMES} here')
+    files, manifest, made = real
+    pattern = chat_pack.pack.private_pattern(names)
+    scanned = {**files, **chat_pack.tree_reader(ROOT)([chat_pack.CHAT])}  # manifest why lines, INSTRUCTIONS, HOW-TO
+    found = sorted(path for path, data in scanned.items() if pattern.search(data.decode('utf-8', 'replace')))
+    assert found == [] and not pattern.search('\n'.join(scanned))  # paths only: a name never reaches the log
 
 
 def test_the_real_pack_has_no_problem_build_refuses_on(real):
@@ -401,11 +414,13 @@ def test_humanizer_ships_its_body_licence_and_notice(real):
     source = (ROOT / 'third-party/humanizer/humanizer/SKILL.md').read_text(encoding='utf-8')
     packed = files['skills/humanizer/SKILL.md'].decode('utf-8')
     assert packed.split('\n---\n', 1)[1] == source.split('\n---\n', 1)[1]
-    assert files['skills/humanizer/LICENSE'] == (ROOT / 'third-party/humanizer/LICENSE').read_bytes()
+    assert files['skills/humanizer/LICENSE.txt'] == (ROOT / 'third-party/humanizer/LICENSE').read_bytes()
+    assert 'skills/humanizer/LICENSE' not in files and 'skills/humanizer/NOTICE' not in files
     origin = (ROOT / 'third-party/humanizer/SOURCE.md').read_text(encoding='utf-8')
     commit = re.search(r'commit ([0-9a-f]{40})', origin).group(1)
-    notice = files['skills/humanizer/NOTICE'].decode('utf-8')
+    notice = files['skills/humanizer/NOTICE.txt'].decode('utf-8')
     assert 'https://github.com/blader/humanizer\n' in notice and commit in notice and 'frontmatter shortened' in notice
+    assert 'LICENSE.txt beside this file' in notice
     assert 'skills/humanizer/SOURCE.md' not in files
 
 
@@ -426,8 +441,8 @@ A_SHA = hashlib.sha256(b'a\n').hexdigest()
 VARIANT = {'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'pins': {'src/a.md': A_SHA}}
 
 
-def _planted(manifest: dict) -> chat_pack.Reader:
-    tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': b'{"name": "cide"}',
+def _planted(manifest: dict, plugin: bytes = b'{"name": "cide"}') -> chat_pack.Reader:
+    tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': plugin,
             'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', 'src/a.md': b'a\n', 'src/b.md': b'b\n',
             'chat/skills/demo/SKILL.md': b'---\nname: demo\ndescription: x\n---\n'}
     return lambda prefixes: {path: data for path, data in tree.items()
@@ -459,12 +474,23 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
     ({'frontmatter': {'name': 'demo', 'description': 'x'},
       'files': [{'path': 'SKILL.md', 'action': 'generate', 'generator': 'frontmatter'}]}, 'reads a source'),
     ({'files': [{'path': 'NOTICE', 'action': 'generate', 'generator': 'notice'}]}, 'reads a source'),
+    ('a skill', 'skill demo is not an object'),
+    ({'files': ['a.md']}, 'skill demo, entry 1 is not an object'),
+    ({'files': 'a.md'}, 'skill demo: files is not a list'),
 ])
 def test_a_manifest_fault_refuses(skill, said):
     manifest = {'skills': {'demo': skill}}
     with pytest.raises(config.Refusal) as refused:
         chat_pack.contents(_planted(manifest), VERSION)
     assert said in str(refused.value)
+
+
+@pytest.mark.parametrize('plugin, said', [(b'[]', 'not an object'), (b'"cide"', 'not an object'),
+                                           (b'{"description": "x"}', 'no name'), (b'{"name": ""}', 'no name')])
+def test_a_plugin_json_fault_refuses(plugin, said):
+    with pytest.raises(config.Refusal) as refused:
+        chat_pack.contents(_planted({'skills': {'demo': {**VARIANT, 'files': []}}}, plugin), VERSION)
+    assert said in str(refused.value) and chat_pack.PLUGIN in str(refused.value)
 
 
 def test_a_sound_planted_manifest_packs():
@@ -613,6 +639,17 @@ def test_a_private_name_in_chat_refuses(tmp_path, seed):
     commit(folder, 'chat/HOW-TO.md', f'Ask {PRIVATE.lower()} for access.\n')
     said = refusal(folder, tmp_path / 'out')
     assert 'private name' in said and 'HOW-TO.md' in said and not (tmp_path / 'out').exists()
+
+
+def test_a_private_name_in_the_manifest_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    path = folder / chat_pack.MANIFEST
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    manifest['skills']['website']['files'][-1]['why'] += f', as {PRIVATE} said'  # a drop: nothing packed holds it
+    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
+    said = refusal(folder, tmp_path / 'out')
+    assert 'private name' in said and chat_pack.MANIFEST in said and not (tmp_path / 'out').exists()
 
 
 def test_a_private_name_in_a_packed_path_refuses(tmp_path, seed):

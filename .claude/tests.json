@@ -29,7 +29,7 @@
       "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/website/skill/**",
                  "skills/production-change/skill/**", "skills/project-analysis/skill/**", "skills/stacks/skill/**",
-                 "third-party/humanizer/**"],
+                 "third-party/humanizer/**", ".claude/tests.json", "skills/testing/skill/testing.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
       "junit": true

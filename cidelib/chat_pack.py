@@ -37,7 +37,9 @@ VALIDATE_TIMEOUT_S = 120
 # Claude Code words a chat skill must not carry: no such tool, path or command in claude.ai.
 BAN_TERMS = ('${CLAUDE_SKILL_DIR}', 'sessions.py', '/sessions', '~/.claude', '.claude/', 'CLAUDE.md', 'Skill tool',
              'Agent tool', 'subagent', 'Bash', 'WebFetch', 'TodoWrite', 'testing.py', 'tests.json', '/compact')
-BANS = re.compile('|'.join([*(re.escape(term) for term in BAN_TERMS), r'\bj<id>', r'\bp<id>', r'\bj\d+\b']))
+# session, compaction: Claude Code's working words; a plain-English use (an event's sessions) goes on the allow list.
+BANS = re.compile('|'.join([*(re.escape(term) for term in BAN_TERMS), r'\bj<id>', r'\bp<id>', r'\bj\d+\b',
+                            r'(?i:\bsessions?\b)', r'(?i:\bcompaction\b)']))
 SKILL_FOLDER = '<skill folder>/'  # how a chat skill names its own root: claude.ai substitutes no variable
 PLACEHOLDER = re.compile(r'[<>*{}$]|://')
 PATH_TAIL = re.compile(r'\.(md|py|json)$')
@@ -126,10 +128,16 @@ def _manifest(chat: dict[str, bytes]) -> dict:
     if not isinstance(skills, dict) or not skills:
         raise Refusal(f'{MANIFEST}: no skills.')
     for name, skill in skills.items():
+        if not isinstance(skill, dict):
+            raise Refusal(f'{MANIFEST}: skill {name} is not an object.')
+        if not isinstance(skill.get('files', []), list):
+            raise Refusal(f'{MANIFEST}: skill {name}: files is not a list.')
         if skill.get('variant') and skill.get('variant_of') not in skill.get('pins', {}):
             raise Refusal(f'{MANIFEST}: skill {name}: a variant names the SKILL.md it rewrites (variant_of) and '
                           'pins it.')
-        for entry in skill.get('files', []):
+        for number, entry in enumerate(skill.get('files', []), 1):
+            if not isinstance(entry, dict):
+                raise Refusal(f'{MANIFEST}: skill {name}, entry {number} is not an object.')
             action, source, path = entry.get('action'), entry.get('source'), entry.get('path', '')
             where = f"{MANIFEST}: skill {name}, {path or source}"
             glob = bool(source) and _is_glob(source)
@@ -236,7 +244,8 @@ def frontmatter(text: str, strict: bool = True) -> dict[str, str] | None:
 def _plain(value: str) -> bool:
     """Whether YAML reads the bare text as this string: no indicator first, no `: `, ` #` or closing `:`, and no
     boolean, null or number."""
-    return bool(value) and not value.startswith(YAML_INDICATOR) and ': ' not in value and ' #' not in value         and not value.endswith(':') and not YAML_TYPED.fullmatch(value)
+    return (bool(value) and not value.startswith(YAML_INDICATOR) and ': ' not in value and ' #' not in value
+            and not value.endswith(':') and not YAML_TYPED.fullmatch(value))
 
 
 def _yaml_value(value: str) -> str:
@@ -260,7 +269,7 @@ def _generate_notice(name: str, skill: dict, entry: dict, sources: dict[str, byt
     commit = re.search(r'\bcommit ([0-9a-f]{40})\b', text)
     if not (origin and commit):
         raise Refusal(f"Skill {name}: {entry['source']} gives no origin URL and upstream commit.")
-    return (f'{name}\n\nOrigin: {origin.group(1)}\nUpstream commit: {commit.group(1)}\nLicence: MIT, LICENSE beside '
+    return (f'{name}\n\nOrigin: {origin.group(1)}\nUpstream commit: {commit.group(1)}\nLicence: MIT, LICENSE.txt beside '
             f'this file.\nChanged: frontmatter shortened for claude.ai (name and description only); the body is '
             f'unchanged.\n').encode('utf-8')
 
@@ -296,6 +305,10 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
         plugin = json.loads(chat[PLUGIN].decode('utf-8'))
     except (KeyError, UnicodeDecodeError, ValueError) as error:
         raise Refusal(f'{PLUGIN} is missing or not JSON: {error}') from error
+    if not isinstance(plugin, dict):
+        raise Refusal(f'{PLUGIN} is not an object.')
+    if not isinstance(plugin.get('name'), str) or not plugin['name']:
+        raise Refusal(f'{PLUGIN} has no name.')
     plugin['version'] = version
     files['.claude-plugin/plugin.json'] = (json.dumps(plugin, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
     for top in TOP_FILES:
@@ -580,8 +593,9 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None = None) -
     if found:
         raise Refusal(f'The chat pack fails its checks: {pack.shown_paths(found)}.')
     pattern = pack.private_pattern(names)
-    private = sorted(f'{path}: {name}' for path in files for name in
-                     {hit.lower() for hit in pattern.findall(files[path].decode('utf-8', 'replace'))})
+    scanned = {**files, MANIFEST: read([MANIFEST])[MANIFEST]}  # its why lines: tracked text that no zip holds
+    private = sorted(f'{path}: {name}' for path in scanned for name in
+                     {hit.lower() for hit in pattern.findall(scanned[path].decode('utf-8', 'replace'))})
     private += [f'packed paths: {name}' for name in sorted({hit.lower() for hit in pattern.findall('\n'.join(files))})]
     if private:
         raise Refusal(f'Chat pack files hold a private name ({pack.PRIVATE_NAMES}): reword them first '

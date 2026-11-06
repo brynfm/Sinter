@@ -7,7 +7,8 @@
       "pins": {
         "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628",
         "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c",
-        "skills/website/skill/references/gates.md": "205aedebe2bedac93885f5fd96e42ff3a9843f8d6dae9bd1e5f8b0b32e0c83ed"
+        "skills/website/skill/references/gates.md": "205aedebe2bedac93885f5fd96e42ff3a9843f8d6dae9bd1e5f8b0b32e0c83ed",
+        "skills/website/skill/references/seo.md": "0c8212b8a5c33698c13a3fc6869d9c75b9d94f5cc72f4213b96f909084d4ea09"
       },
       "files": [
         {
@@ -45,7 +46,8 @@
         {
           "path": "references/seo.md",
           "source": "skills/website/skill/references/seo.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "its --url checks need network and a live site: marked not run in chat, --url cut from the usage line"
         },
         {
           "source": "skills/website/skill/SOURCE.md",
@@ -60,7 +62,8 @@
       "pins": {
         "skills/production-change/skill/SKILL.md": "43a1e3229363ccae227f7a27e67c7d9388feb141fb965bebabdd72bbd831db9c",
         "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
-        "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8"
+        "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8",
+        "skills/production-change/skill/runbook.md": "efc55b7cc91279ef354c3a670883b693b325dd85973d0ffbb5c18e563da02bac"
       },
       "files": [
         {
@@ -71,7 +74,8 @@
         {
           "path": "runbook.md",
           "source": "skills/production-change/skill/runbook.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "its last line hands another system's steps to another session: no sessions in chat"
         },
         {
           "path": "record.md",
@@ -122,7 +126,9 @@
         "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
         "skills/stacks/skill/pieces/python-stdlib-cli.md": "6d1c3d9808b84370444922ad9561425a3b6f23065e71e3998a8d81de85d5e7a0",
-        "skills/stacks/skill/stacks/public-web-site.md": "3be2f20d82f30a73458c895ef557d7f26d1f7b680bb187303ad76d32a65b0d2e"
+        "skills/stacks/skill/stacks/public-web-site.md": "3be2f20d82f30a73458c895ef557d7f26d1f7b680bb187303ad76d32a65b0d2e",
+        "skills/stacks/skill/pieces/decision-records.md": "7fd8c32ea39b41850a4eaa6255cc1a59b10deeae958a130dc9f14f848bd6c929",
+        "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346"
       },
       "files": [
         {
@@ -185,7 +191,8 @@
         {
           "path": "pieces/decision-records.md",
           "source": "skills/stacks/skill/pieces/decision-records.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "two lessons and a pro are about Claude Code sessions, compaction and agent context: cut"
         },
         {
           "source": "skills/stacks/skill/pieces/design-tokens-mirror.md",
@@ -302,7 +309,8 @@
         {
           "path": "pieces/typescript-web.md",
           "source": "skills/stacks/skill/pieces/typescript-web.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "Proven by names a CIDE command's project type and CIDE's own pages: the author's project template"
         },
         {
           "source": "skills/stacks/skill/pieces/unreal-cpp-plugins.md",
@@ -364,12 +372,12 @@
           "why": "body verbatim; frontmatter from this entry: claude.ai takes name and a description of 200 chars at most"
         },
         {
-          "path": "LICENSE",
+          "path": "LICENSE.txt",
           "source": "third-party/humanizer/LICENSE",
           "action": "copy"
         },
         {
-          "path": "NOTICE",
+          "path": "NOTICE.txt",
           "source": "third-party/humanizer/SOURCE.md",
           "action": "generate",
           "generator": "notice",
@@ -406,6 +414,21 @@
       "file": "skills/stacks/pieces/ci-pipelines.md",
       "term": "rules:changes",
       "why": "a GitLab CI keyword, not a plugin skill"
+    },
+    {
+      "file": "skills/humanizer/SKILL.md",
+      "term": "Session",
+      "why": "a worked example's login session tokens, plain English"
+    },
+    {
+      "file": "skills/humanizer/SKILL.md",
+      "term": "session",
+      "why": "a worked example's active login session, plain English"
+    },
+    {
+      "file": "skills/humanizer/SKILL.md",
+      "term": "sessions",
+      "why": "a worked example's event sessions (keynotes, talks), plain English"
     }
   ]
 }

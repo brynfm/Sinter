@@ -2,7 +2,7 @@
 
 Reader: the change manager and approvers; it decides approval. It answers what we are doing, what happens if it
 goes wrong, and why that is acceptable. An approver who reads only the header and STAC can decide; every section
-below STAC is the evidence. Execution detail lives in the runbook ([runbook.md](runbook.md)), named in the header.
+below STAC is the evidence. Execution detail lives in the runbook (format: runbook.md), named in the header.
 
 ## Shape
 
@@ -33,6 +33,8 @@ Header. No em-dash anywhere in the record (the gate counts it): an empty field r
     **Verdict:** risk=Low · impact=transparent · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
     Sources: <doc ids or paths>; <vendor release notes>
     Runbook: 2026-10-20-patch-vault-cluster-firmware-runbook.md
+
+The header names the runbook file; sections 9 and 11 link it as `[name](name)`, relative to the same download folder.
 
 Status: draft, submitted, approved, successful, backed out, failed or cancelled.
 

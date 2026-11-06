@@ -32,7 +32,7 @@ Skills and plugins that suit this kind of app; status as entries, `declined` = c
 
 ## Proven by
 
-Not yet used by a project of the user's. Default from new-project's former web type (TypeScript, `tsc --noEmit`, unit
+Not yet used by a project of the user's. Default from the author's project template (TypeScript, `tsc --noEmit`, unit
 tests, Playwright end-to-end, dev-server run check).
 
 ## Gaps

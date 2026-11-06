@@ -11,6 +11,7 @@ bind. Output: one Markdown document, `<capability>-analysis.md` (lowercase, each
 outputs folder (`/mnt/user-data/outputs` when it exists), offered as a download. Use for "how do we do secrets",
 "which SIEM", "keep the spreadsheet or buy a tool". Not for analysing code, a bug or a failure, nor for designing a
 feature (the brainstorming skill, if present).
+Section numbers below are the built-in template's; under a house template, map each to its matching section.
 
 ## Rules
 

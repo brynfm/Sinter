@@ -1,6 +1,6 @@
 ---
 name: production-change
-description: Plan a production change as a gated change request and runbook, for any ITSM or none, then record its outcome. Use for a change request, maintenance window, upgrade, rollback or migration.
+description: Plan a production change as a gated change request and runbook, any ITSM or none, then record its outcome. Use for a change request, maintenance window, or a production upgrade, rollback or migration.
 ---
 
 # production-change: one change, a gated record and runbook, closed on its outcome
@@ -27,12 +27,13 @@ record. Not for organisational change (training, adoption) or a code change's pu
 ## Steps
 
 1. **Scope.** Restate it in one sentence; confirm. A bare "plan a change": one scope question first.
-2. **Earlier records.** Ask once whether this change has a record already (an upload, Project knowledge). Found: read
+2. **Earlier records.** Ask once, in one round with step 3's profile question, whether this change has a record
+   already (an upload, Project knowledge). Found: read
    it, say where it stands in one line, work on the record not final; a window end passed with `Status: submitted` or
    `approved`: ask the outcome first (step 12); every record final and the change still wanted: the retry, a new
    record from step 4, its Sources line naming the earlier record. None: a new record.
 3. **Profile.** The house's ITSM profile from Project knowledge or an upload (its lines: `profile-halo.md`). Absent:
-   ask once which ITSM takes the change, or none. None: built-in fields (`record.md`). An ITSM and no profile: draft
+   ask, in step 2's round, which ITSM takes the change, or none. None: built-in fields (`record.md`). An ITSM and no profile: draft
    one (`profile-halo.md`), show it, and on the user's word offer it as a download to add to Project knowledge.
 4. **Anchors.** Before asking: the documents that describe the changed systems (design docs, runbooks, procedures,
    ADRs from Project knowledge or uploads), each by name or house id. A version or vendor patch: the vendor's release

@@ -3,7 +3,7 @@
 Status: draft · Decided: —
 
 > Built-in shape (project-analysis). Required: 1-5, 12, 13; the rest may read —. No effort, hours or per-task
-> dates. Money in the workspace's currency; — when unknown.
+> dates. Money in the user's currency; — when unknown.
 
 ## 1 Summary
 

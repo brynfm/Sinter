@@ -15,7 +15,7 @@ The user may not read code or long technical documents. Rules for every reply:
   Documents name that source ("settings.json, key timeout_s"), never copy the number. Change the source, then find
   old copies.
 - Riskier than it looks (data loss, production, security, money): say so first; the user decides.
-- Ask only real decisions: a design choice, a taste call. Otherwise draft first, ask the gaps in one round.
+- Ask only real decisions: a design choice, a taste call. Otherwise draft first, ask the gaps in one round, unless a skill sets its own order.
 - A question about look or feel is answered by using it: build, show, iterate.
 
 ## Writing for people

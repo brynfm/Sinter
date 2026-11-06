@@ -1,6 +1,6 @@
 ---
 name: stacks
-description: Use when starting a project or choosing its language, framework, database, test tool or hosting, or moving an HTML app to hosting. Starter stacks and pieces with pros, cons and lessons.
+description: Use when starting a software project or choosing its language, framework, database, test tool or hosting, or moving an HTML app to hosting. Starter stacks and pieces with pros, cons and lessons.
 ---
 
 # stacks: starter stacks and pieces, each a decision with its reasons
