@@ -1,0 +1,391 @@
+{
+  "about": "docs/2026-11-06-chat-pack-spec.md: what cide.py chat-pack puts in each chat skill. pins = sha256 of each source a chat variant or copy rewrites: a change refuses the pack until re-read and re-pinned.",
+  "skills": {
+    "website": {
+      "variant": "chat/skills/website/SKILL.md",
+      "pins": {
+        "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628"
+      },
+      "files": [
+        {
+          "path": "check.py",
+          "source": "skills/website/skill/check.py",
+          "action": "copy"
+        },
+        {
+          "path": "",
+          "source": "skills/website/skill/website_*.py",
+          "action": "copy"
+        },
+        {
+          "path": "data/",
+          "source": "skills/website/skill/data/*.json",
+          "action": "copy"
+        },
+        {
+          "path": "references/audit.md",
+          "source": "skills/website/skill/references/audit.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/craft.md",
+          "source": "skills/website/skill/references/craft.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/gates.md",
+          "source": "skills/website/skill/references/gates.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/seo.md",
+          "source": "skills/website/skill/references/seo.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/website/skill/SOURCE.md",
+          "action": "drop",
+          "why": "where the skill's ideas came from, for CIDE's maintainers; no file was copied, so no licence to carry"
+        }
+      ]
+    },
+    "production-change": {
+      "variant": "chat/skills/production-change/SKILL.md",
+      "pins": {
+        "skills/production-change/skill/SKILL.md": "43a1e3229363ccae227f7a27e67c7d9388feb141fb965bebabdd72bbd831db9c",
+        "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
+        "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8"
+      },
+      "files": [
+        {
+          "path": "interview.md",
+          "source": "skills/production-change/skill/interview.md",
+          "action": "copy"
+        },
+        {
+          "path": "runbook.md",
+          "source": "skills/production-change/skill/runbook.md",
+          "action": "copy"
+        },
+        {
+          "path": "record.md",
+          "source": "skills/production-change/skill/record.md",
+          "action": "chat",
+          "why": "its example header carries a task id (j7) and links a runbook not packed"
+        },
+        {
+          "path": "profile-halo.md",
+          "source": "skills/production-change/skill/profile-halo.md",
+          "action": "chat",
+          "why": "the profile comes from Project knowledge or an upload, not .claude/templates"
+        },
+        {
+          "path": "scripts/check_record.py",
+          "source": "skills/production-change/skill/scripts/check_record.py",
+          "action": "copy"
+        },
+        {
+          "source": "skills/production-change/skill/lead-rollout.md",
+          "action": "drop",
+          "why": "hands a project's rollout changes out through /sessions: no sessions in chat"
+        }
+      ]
+    },
+    "project-analysis": {
+      "variant": "chat/skills/project-analysis/SKILL.md",
+      "pins": {
+        "skills/project-analysis/skill/SKILL.md": "a3685c7075c20391252829af2226a1136426c91d610b7dde79abb632d0c01871",
+        "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
+      },
+      "files": [
+        {
+          "path": "analysis-template.md",
+          "source": "skills/project-analysis/skill/analysis-template.md",
+          "action": "chat",
+          "why": "its header line holds Task: j<id> and Project: p<id>"
+        }
+      ]
+    },
+    "stacks": {
+      "variant": "chat/skills/stacks/SKILL.md",
+      "pins": {
+        "skills/stacks/skill/SKILL.md": "d24531374be1014a5c3cd869bba7f7650f01f62aa06dc13ac762bb6d3872ff2c",
+        "skills/stacks/skill/choose.md": "695306f55d0765e0714aa70f0d8e693d4511816d38ed7f397b008c471f456c98",
+        "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
+        "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
+        "skills/stacks/skill/pieces/python-stdlib-cli.md": "6d1c3d9808b84370444922ad9561425a3b6f23065e71e3998a8d81de85d5e7a0",
+        "skills/stacks/skill/stacks/public-web-site.md": "3be2f20d82f30a73458c895ef557d7f26d1f7b680bb187303ad76d32a65b0d2e"
+      },
+      "files": [
+        {
+          "path": "INDEX.md",
+          "action": "generate",
+          "generator": "stacks-index",
+          "why": "the packed entries only, in the source INDEX.md line format"
+        },
+        {
+          "source": "skills/stacks/skill/INDEX.md",
+          "action": "drop",
+          "why": "lists entries not packed: INDEX.md is generated instead"
+        },
+        {
+          "source": "skills/stacks/skill/choose.md",
+          "action": "drop",
+          "why": "its routing is in the chat SKILL.md"
+        },
+        {
+          "source": "skills/stacks/skill/contribute.md",
+          "action": "drop",
+          "why": "posting back to the catalogue is a Claude Code step (sessions.py, CLAUDE.md)"
+        },
+        {
+          "source": "skills/stacks/skill/integrate.md",
+          "action": "drop",
+          "why": "the catalogue owner's step, in CIDE's own session"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/blender-recipes.md",
+          "action": "drop",
+          "why": "game content: not v1 work"
+        },
+        {
+          "path": "pieces/ci-pipelines.md",
+          "source": "skills/stacks/skill/pieces/ci-pipelines.md",
+          "action": "chat",
+          "why": "names CIDE's testing runner and its tests.json (ban scan): those lines cut"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/clientside-js-module.md",
+          "action": "drop",
+          "why": "assumes a Dash app (spec: Dash stack not packed)"
+        },
+        {
+          "path": "pieces/csv-datatables.md",
+          "source": "skills/stacks/skill/pieces/csv-datatables.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/daemon-thread-jobs.md",
+          "action": "drop",
+          "why": "a local GUI's background threads: nothing chat builds or runs"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/dash.md",
+          "action": "drop",
+          "why": "the local Dash stack is not packed: chat runs no local server"
+        },
+        {
+          "path": "pieces/decision-records.md",
+          "source": "skills/stacks/skill/pieces/decision-records.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/design-tokens-mirror.md",
+          "action": "drop",
+          "why": "mirrors tokens into a Python theme for Dash; Dash stack not packed"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/editor-python-recipes.md",
+          "action": "drop",
+          "why": "Unreal content: not v1 work"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/egui-eframe-tray.md",
+          "action": "drop",
+          "why": "native Rust tray tool: no build in chat"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/electron-node-tests.md",
+          "action": "drop",
+          "why": "tests on VS Code's Electron: Claude Code tooling"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/elevenlabs-audio.md",
+          "action": "drop",
+          "why": "game audio: not v1 work"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/encrypted-archive-backup.md",
+          "action": "drop",
+          "why": "7-Zip scripts on the user's machine: nothing chat runs"
+        },
+        {
+          "path": "pieces/flask-routes.md",
+          "source": "skills/stacks/skill/pieces/flask-routes.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/gate-scripts.md",
+          "action": "drop",
+          "why": "built around CIDE's testing runner (testing.py)"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/git-lfs.md",
+          "action": "drop",
+          "why": "game assets: not v1 work"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/mcp-thin-adapter.md",
+          "action": "drop",
+          "why": "local MCP server for Claude sessions: Claude Code tooling"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/modelling-loop.md",
+          "action": "drop",
+          "why": "3D modelling rounds with agents: not v1 work"
+        },
+        {
+          "path": "pieces/playwright-python.md",
+          "source": "skills/stacks/skill/pieces/playwright-python.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/plotly.md",
+          "action": "drop",
+          "why": "assumes a Dash app (spec: Dash stack not packed)"
+        },
+        {
+          "path": "pieces/python.md",
+          "source": "skills/stacks/skill/pieces/python.md",
+          "action": "chat",
+          "why": "links rules/languages.md (CIDE only) and the rust piece, not packed"
+        },
+        {
+          "path": "pieces/python-stdlib-cli.md",
+          "source": "skills/stacks/skill/pieces/python-stdlib-cli.md",
+          "action": "chat",
+          "why": "links the rust piece, not packed"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/rust.md",
+          "action": "drop",
+          "why": "native builds: no Rust toolchain in chat"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/server-authority-register.md",
+          "action": "drop",
+          "why": "Unreal multiplayer: not v1 work"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/shared-tree-sessions.md",
+          "action": "drop",
+          "why": "several Claude Code sessions in one tree: CIDE's own way of working"
+        },
+        {
+          "path": "pieces/sqlite-sqlalchemy-alembic.md",
+          "source": "skills/stacks/skill/pieces/sqlite-sqlalchemy-alembic.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/test-selection.md",
+          "action": "drop",
+          "why": "CIDE's testing runner (testing.py, tests.json)"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/thin-callbacks-pure-core.md",
+          "action": "drop",
+          "why": "Dash GUI callbacks; Dash stack not packed"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/typescript-committed-js.md",
+          "action": "drop",
+          "why": "VS Code extensions and Claude Code plugins: Claude Code tooling"
+        },
+        {
+          "path": "pieces/typescript-web.md",
+          "source": "skills/stacks/skill/pieces/typescript-web.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/unreal-cpp-plugins.md",
+          "action": "drop",
+          "why": "Unreal C++: not v1 work"
+        },
+        {
+          "path": "pieces/vercel.md",
+          "source": "skills/stacks/skill/pieces/vercel.md",
+          "action": "copy"
+        },
+        {
+          "source": "skills/stacks/skill/pieces/windows-service-and-tasks.md",
+          "action": "drop",
+          "why": "Windows services and scheduled tasks: nothing chat runs"
+        },
+        {
+          "source": "skills/stacks/skill/stacks/claude-tooling.md",
+          "action": "drop",
+          "why": "tools for Claude Code sessions: not v1 work"
+        },
+        {
+          "source": "skills/stacks/skill/stacks/local-data-web-app.md",
+          "action": "drop",
+          "why": "the Dash stack (spec): a local server chat cannot run"
+        },
+        {
+          "source": "skills/stacks/skill/stacks/local-desktop-app.md",
+          "action": "drop",
+          "why": "a desktop app on the user's machine: nothing chat runs"
+        },
+        {
+          "path": "stacks/public-web-site.md",
+          "source": "skills/stacks/skill/stacks/public-web-site.md",
+          "action": "chat",
+          "why": "Sessions section and CIDE-only Tools lines cut; links the dropped gate-scripts piece"
+        },
+        {
+          "source": "skills/stacks/skill/stacks/unreal-multiplayer-game.md",
+          "action": "drop",
+          "why": "game stack: not v1 work"
+        }
+      ]
+    },
+    "humanizer": {
+      "frontmatter": {
+        "name": "humanizer",
+        "description": "Rewrite AI-sounding text so it reads like the writer without changing what it says. Use when editing prose for AI tells: staged contrasts, one-line closers, forced triads, filler."
+      },
+      "pins": {
+        "third-party/humanizer/humanizer/SKILL.md": "0612f1dfb1672b0ea9b97e139bf1f06cabe98d8b27424fe8ff01e1fb4cc99cad"
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/humanizer/humanizer/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "why": "body verbatim; frontmatter from this entry: claude.ai takes name and a description of 200 chars at most"
+        },
+        {
+          "path": "LICENSE",
+          "source": "third-party/humanizer/LICENSE",
+          "action": "copy"
+        },
+        {
+          "path": "NOTICE",
+          "source": "third-party/humanizer/SOURCE.md",
+          "action": "generate",
+          "generator": "notice",
+          "why": "origin URL and upstream commit from SOURCE.md; says the frontmatter was shortened"
+        },
+        {
+          "source": "third-party/humanizer/SOURCE.md",
+          "action": "drop",
+          "why": "CIDE's refresh notes; NOTICE carries the origin and commit"
+        }
+      ]
+    }
+  },
+  "other_skills": {
+    "docx": "built-in",
+    "xlsx": "built-in",
+    "pptx": "built-in",
+    "pdf": "built-in"
+  },
+  "allow": [
+    {
+      "file": "skills/stacks/pieces/decision-records.md",
+      "term": "CONTEXT.md",
+      "why": "a glossary file in the reader's own project, not a packed file"
+    }
+  ]
+}

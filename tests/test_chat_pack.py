@@ -1,0 +1,592 @@
+"""cide.py chat-pack (j47, spec docs/2026-11-06-chat-pack-spec.md): CIDE's skills for Claude chat. Real-content tests
+read the real chat/ and HEAD's sources; refusal tests run real git in tmp repos seeded from them."""
+import contextlib
+import hashlib
+import io
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT, World
+from cidelib import admin_kit, chat_pack, config, process
+
+pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
+
+NOW = datetime(2026, 11, 6, 9, 15, 0)
+VERSION = '2026.11.6'
+SKILLS = {'website', 'production-change', 'project-analysis', 'stacks', 'humanizer'}
+PRIVATE = 'Zorblax'  # the tmp repos' private-names list
+CHECK_LINE = re.compile(r'(?<![\w/])check\.py((?:[ \t]+[^\s`]+)*)')
+RECORD = """# Patch vault cluster firmware to 4.2.1
+
+Drafted 2026-10-17 · Ticket: none · Task: none · Project: none · Status: draft
+**Verdict:** risk=Low · impact=transparent · abort-safe=yes · window 2026-10-20 18:00→19:00 (out-of-hours)
+Sources: docs/runbooks/vault-firmware.md; vendor release notes 4.2.1
+Runbook: 2026-10-20-patch-vault-runbook.md
+
+## STAC
+
+**Scope.** Firmware on the two vault nodes, one node at a time.
+**Technical impact.** Each node reboots once; the peer serves during the reboot.
+**Approvals.** Peer reviewer plus team lead.
+**Communication.** Monitoring on-call before and after.
+**Contingency.** Reflash the previous image from the node console.
+
+## Identity
+
+**Related services.** Vault cluster.
+**Category.** Infrastructure.
+**Summary.** Patch vault cluster firmware to 4.2.1.
+
+## Description / Justification
+
+**What changes.** Both nodes move from 4.1.9 to 4.2.1.
+**Driver.** The vendor advisory closes a certificate rotation defect.
+
+## Schedule
+
+**Start.** 2026-10-20 18:00
+**End.** 2026-10-20 19:00
+**Change type.** _(pending)_
+
+## Classification
+
+**Environment.** Production.
+**Internet-facing.** No.
+**Reason.** Maintenance.
+**Risk.** Low.
+**Impact.** Transparent, not degradation.
+
+## Risk Evaluation
+
+**Worst case.** A node fails to boot on the new image.
+**Abort-safe.** Yes. The console reflash restores the old image in ten minutes.
+**Blast radius.** None while the peer serves; a double failure would stop secret reads for the reflash time.
+**Working hours.** Out of hours from 18:00.
+
+## What Changes
+
+- Certificate rotation defect fixed.
+- Audit log format gains a node field.
+- Known issue: the web console caches the old version string until a reload.
+
+## Implementation Shape
+
+**Stages.** Two, one per node; each takes twenty minutes.
+**Service.** Reads continue through the peer during each reboot.
+Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
+
+## Validation
+
+**Proven.** Rehearsed on the lab pair last week.
+**Success.** Both nodes report 4.2.1 and the health check is green.
+**Backout trigger.** A health check red for five minutes.
+
+## Backout
+
+**Path.** Reflash the previous image from the console, one node at a time.
+**Abort-safe.** Yes; fifteen minutes per node.
+Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
+"""  # copied from skills/sessions/tests/test_change_record.py PASSING (task id cut), not imported
+GENERATED_PAGE = """<!doctype html>
+<html lang="en">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Acme</title>
+<style>.btn { transition: all .2s ease; }</style></head>
+<body><h1>Hello {{ name }}</h1><p>Lorem ipsum dolor sit amet</p><a class="btn" href="/start">Start</a></body>
+</html>
+"""
+HTML_APP = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shift rota</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem; color: #1d2733; background: #f6f4ef; }
+table { border-collapse: collapse; margin-top: 1rem; }
+td, th { border: 1px solid #b9b3a7; padding: .4rem .6rem; text-align: left; }
+</style>
+</head>
+<body>
+<main>
+<h1>Shift rota</h1>
+<p>Pick a week to see who is on call each day, then print the table for the office wall.</p>
+<label for="week">Week</label>
+<select id="week"><option value="1">Week 1</option><option value="2">Week 2</option></select>
+<table><thead><tr><th>Day</th><th>On call</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const rota = {1: ['Ana', 'Ben'], 2: ['Cho', 'Dev']};
+const week = document.getElementById('week');
+function show() {
+  document.getElementById('rows').innerHTML = rota[week.value]
+    .map((name, day) => '<tr><td>Day ' + (day + 1) + '</td><td>' + name + '</td></tr>').join('');
+}
+week.addEventListener('change', show);
+show();
+</script>
+</body>
+</html>
+"""
+PUBLIC_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbour walks: guided routes along the old docks</title>
+<meta name="description" content="Three guided walking routes along the old docks, with maps, distances and opening times.">
+<link rel="canonical" href="https://walks.example.org/">
+</head>
+<body><main><h1>Harbour walks</h1><p>Three routes along the old docks, from one to four kilometres.</p></main></body>
+</html>
+"""
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(['git', '-c', 'user.name=Test Person', '-c', 'user.email=test@example.com',
+                           '-c', 'commit.gpgsign=false', *args], cwd=cwd, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _chat_on_disk(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted((root / 'chat').rglob('*'))
+            if path.is_file() and '__pycache__' not in path.parts}
+
+
+def real_reader(prefixes: list[str]) -> dict[str, bytes]:
+    """The working tree's chat/ (it is what the next commit packs) and HEAD's sources."""
+    found = {}
+    rest = [prefix for prefix in prefixes if prefix != 'chat' and not prefix.startswith('chat/')]
+    if len(rest) < len(prefixes):
+        found.update(_chat_on_disk(ROOT))
+    if rest:
+        found.update(chat_pack.head_reader(ROOT)(rest))
+    return found
+
+
+@pytest.fixture(scope='module')
+def real():
+    files = chat_pack.contents(real_reader, VERSION)
+    manifest = json.loads((ROOT / chat_pack.MANIFEST).read_text(encoding='utf-8'))
+    return files, manifest, chat_pack.zips(files)
+
+
+def entries(data: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def extract(data: bytes, folder: Path) -> Path:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(folder)
+    return folder
+
+
+def run_python(script: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, '-I', '-S', str(script), *args], cwd=cwd, capture_output=True,
+                          text=True, encoding='utf-8', errors='replace', timeout=120)
+
+
+# Real content: the real chat/ and HEAD's sources.
+
+def test_each_skill_zip_holds_one_top_folder_named_for_the_skill(real):
+    files, manifest, made = real
+    assert set(manifest['skills']) == SKILLS
+    assert {name for name in made if name.startswith('skills/')} == {f'skills/{name}.zip' for name in SKILLS}
+    for name in SKILLS:
+        inside = entries(made[f'skills/{name}.zip'])
+        assert inside and {path.split('/', 1)[0] for path in inside} == {name}
+        assert f'{name}/SKILL.md' in inside
+
+
+def test_each_skill_md_has_the_frontmatter_claude_ai_takes(real):
+    files, manifest, made = real
+    for name in SKILLS:
+        raw = entries(made[f'skills/{name}.zip'])[f'{name}/SKILL.md']
+        assert raw.startswith(b'---\n') and not raw.startswith(b'\xef\xbb\xbf'), name
+        fields = chat_pack.frontmatter(raw.decode('utf-8'))
+        assert fields is not None and set(fields) == {'name', 'description'}, name
+        assert fields['name'] == name and re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', name) and len(name) <= 64
+        assert 'anthropic' not in name and 'claude' not in name
+        assert not any(mark in value for value in fields.values() for mark in '<>'), name
+        assert 0 < len(fields['description']) <= 200, (name, len(fields['description']))
+    assert chat_pack.frontmatter_problems(files) == []
+
+
+def test_the_frontmatter_check_catches_each_fault():
+    def skill(text: str) -> dict[str, bytes]:
+        return {'skills/demo/SKILL.md': text.encode('utf-8')}
+    assert chat_pack.frontmatter_problems(skill('---\nname: demo\ndescription: Does one thing.\n---\nBody\n')) == []
+    faults = ['name: demo\ndescription: x\n', '---\nname: demo\n---\n', '---\nname: other\ndescription: x\n---\n',
+              '---\nname: demo\ndescription: x\nlicense: MIT\n---\n', '---\nname: demo\ndescription: a <b>\n---\n',
+              '---\nname: demo\ndescription: ' + 'x' * 201 + '\n---\n', '---\nname: demo\ndescription: a: b\n---\n',
+              '﻿---\nname: demo\ndescription: x\n---\n']
+    for text in faults:
+        assert chat_pack.frontmatter_problems(skill(text)), text
+    assert chat_pack.frontmatter_problems({'skills/claude-demo/SKILL.md':
+                                           b'---\nname: claude-demo\ndescription: x\n---\n'})
+
+
+def test_no_packed_text_file_carries_a_claude_code_word(real):
+    files, manifest, made = real
+    plugin = entries(made[chat_pack.PLUGIN_ZIP])
+    for name in SKILLS:  # each skill zip holds what the plugin zip holds for it
+        assert {f'skills/{path}': data for path, data in entries(made[f'skills/{name}.zip']).items()} == {
+            path: data for path, data in plugin.items() if path.startswith(f'skills/{name}/')}
+    scanned = {**plugin, 'INSTRUCTIONS.md': files['INSTRUCTIONS.md']}
+    assert chat_pack.ban_hits(scanned, manifest.get('allow', [])) == []
+
+
+@pytest.mark.parametrize('term', [*chat_pack.BAN_TERMS, 'j<id>', 'p<id>', 'j47'])
+def test_the_ban_scan_catches_each_term(term):
+    planted = {'skills/demo/SKILL.md': f'Run it with {term} today.\n'.encode('utf-8')}
+    assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:1: {term}']
+    assert chat_pack.ban_hits(planted, [{'file': 'skills/demo/SKILL.md', 'term': term, 'why': 'test'}]) == []
+
+
+def test_the_ban_scan_leaves_ordinary_words():
+    assert chat_pack.ban_hits({'skills/demo/a.md': b'jq, pj7x, project p2 step, bash-like, a subject.\n'}, []) == []
+
+
+def test_every_relative_path_a_packed_md_names_is_in_its_zip(real):
+    files, manifest, made = real
+    assert chat_pack.broken_links(files, manifest.get('allow', [])) == []
+
+
+def test_the_link_check_resolves_and_catches():
+    files = {'skills/demo/SKILL.md': b'Run `python <skill folder>/check.py design <folder>`; read `refs/a.md`.\n'
+                                     b'See [b](refs/b.md#top) and `missing.py`.\n',
+             'skills/demo/check.py': b'', 'skills/demo/refs/a.md': b'[up](../SKILL.md) `a.md` `<slug>-x.md`\n',
+             'skills/demo/refs/b.md': b'```\npython gone.py\n```\n'}
+    assert chat_pack.broken_links(files, []) == ['skills/demo/SKILL.md:2: missing.py',
+                                                 'skills/demo/refs/b.md:2: gone.py']
+
+
+def test_every_skill_a_packed_md_names_is_packed_or_built_in(real):
+    files, manifest, made = real
+    assert chat_pack.unknown_skills(files, manifest) == []
+
+
+def test_the_skill_name_check_catches_an_unpacked_skill():
+    manifest = {'skills': {'demo': {}}, 'other_skills': {'docx': 'built-in'}}
+    files = {'skills/demo/SKILL.md': b'Use the demo skill, then the docx skill. Run `/demo`.\n'
+                                     b'Then the toolbox skill, `/sessions`, `superpowers:brainstorming`.\n'}
+    assert chat_pack.unknown_skills(files, manifest) == ['skills/demo/SKILL.md:2: toolbox',
+                                                         'skills/demo/SKILL.md:2: sessions',
+                                                         'skills/demo/SKILL.md:2: superpowers:brainstorming']
+
+
+def test_every_check_py_line_in_a_chat_skill_parses(real, tmp_path):
+    files, manifest, made = real
+    lines = []
+    for name in SKILLS:
+        text = files[f'skills/{name}/SKILL.md'].decode('utf-8').replace(chat_pack.SKILL_FOLDER, '')
+        for match in CHECK_LINE.finditer(text):
+            lines.append(shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1))))
+    assert lines, 'the website variant names no check.py line'
+    folder = extract(made['skills/website.zip'], tmp_path) / 'website'
+    script = ('import json, sys\nsys.path.insert(0, sys.argv[1])\nimport check\n'
+              'for args in json.loads(sys.argv[2]):\n    check.build_parser().parse_args(args)\n')
+    done = subprocess.run([sys.executable, '-I', '-S', '-c', script, str(folder), json.dumps(lines)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, (lines, done.stderr)
+
+
+def test_the_plugin_zip_holds_one_manifest_and_each_skill(real):
+    files, manifest, made = real
+    inside = entries(made[chat_pack.PLUGIN_ZIP])
+    assert [path for path in inside if path.endswith('plugin.json')] == ['.claude-plugin/plugin.json']
+    plugin = json.loads(inside['.claude-plugin/plugin.json'])
+    assert plugin['name'] == 'cide' and plugin['version'] == VERSION and plugin.get('description')
+    assert {path.split('/')[1] for path in inside if path.startswith('skills/')} == SKILLS
+    assert all(f'skills/{name}/SKILL.md' in inside for name in SKILLS)
+    assert all(path.startswith(('.claude-plugin/', 'skills/')) for path in inside)
+
+
+def test_zips_are_fixed_and_hold_no_bytecode(real):
+    files, manifest, made = real
+    for data in made.values():
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+            assert [info.filename for info in infos] == sorted(info.filename for info in infos)
+            for info in infos:
+                assert info.date_time == chat_pack.ZIP_DATE and info.create_system == 3
+                assert info.external_attr == chat_pack.ZIP_MODE and '\\' not in info.filename
+                assert '__pycache__' not in info.filename and not info.filename.endswith('.pyc')
+    assert chat_pack.zips(files) == made
+
+
+def test_the_website_checker_runs_from_the_extracted_folder(real, tmp_path):
+    files, manifest, made = real
+    check = extract(made['skills/website.zip'], tmp_path / 'skill') / 'website' / 'check.py'
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    generated, app, public = tmp_path / 'generated', tmp_path / 'app', tmp_path / 'public'
+    for folder, page in ((generated, GENERATED_PAGE), (app, HTML_APP), (public, PUBLIC_PAGE)):
+        folder.mkdir()
+        (folder / 'index.html').write_text(page, encoding='utf-8', newline='\n')
+    failed = run_python(check, 'design', str(generated), cwd=elsewhere)
+    assert failed.returncode == 1 and 'FAIL' in failed.stdout, failed.stdout + failed.stderr
+    passed = run_python(check, 'design', str(app), cwd=elsewhere)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    seo = run_python(check, 'seo', str(public), cwd=elsewhere)
+    assert seo.returncode in (0, 1) and 'Error' not in seo.stderr and 'not built yet' not in seo.stdout, (
+        seo.stdout + seo.stderr)
+
+
+def test_the_change_record_gate_runs_from_the_extracted_folder(real, tmp_path):
+    files, manifest, made = real
+    gate = extract(made['skills/production-change.zip'], tmp_path / 'skill') / 'production-change' / 'scripts' / \
+        'check_record.py'
+    record = tmp_path / 'records' / '2026-10-20-patch-vault.md'
+    record.parent.mkdir()
+    record.write_text(RECORD, encoding='utf-8', newline='\n')
+    done = run_python(gate, str(record), cwd=tmp_path)
+    assert done.returncode == 0 and 'RESULT: PASS' in done.stdout, done.stdout + done.stderr
+
+
+def test_the_instructions_fit_a_project(real):
+    files, manifest, made = real
+    assert 0 < len(files['INSTRUCTIONS.md'].decode('utf-8')) <= 3000
+
+
+def test_the_stacks_index_lists_the_packed_entries_only(real):
+    files, manifest, made = real
+    index = files['skills/stacks/INDEX.md'].decode('utf-8')
+    listed = [line for line in index.splitlines() if line.startswith('- [')]
+    packed = sorted(path[len('skills/stacks/'):] for path in files
+                    if re.fullmatch(r'skills/stacks/(stacks|pieces)/[a-z0-9-]+\.md', path))
+    assert sorted(re.search(r'\]\(([^)]+)\)', line).group(1) for line in listed) == packed
+    source = (ROOT / 'skills/stacks/skill/INDEX.md').read_text(encoding='utf-8').splitlines()
+    copied = {entry['path'] for entry in manifest['skills']['stacks']['files'] if entry['action'] == 'copy'}
+    for line in listed:  # a copied entry's line is the source's own line
+        if re.search(r'\]\(([^)]+)\)', line).group(1) in copied:
+            assert line in source, line
+
+
+def test_humanizer_ships_its_body_licence_and_notice(real):
+    files, manifest, made = real
+    source = (ROOT / 'third-party/humanizer/humanizer/SKILL.md').read_text(encoding='utf-8')
+    packed = files['skills/humanizer/SKILL.md'].decode('utf-8')
+    assert packed.split('\n---\n', 1)[1] == source.split('\n---\n', 1)[1]
+    assert files['skills/humanizer/LICENSE'] == (ROOT / 'third-party/humanizer/LICENSE').read_bytes()
+    origin = (ROOT / 'third-party/humanizer/SOURCE.md').read_text(encoding='utf-8')
+    commit = re.search(r'commit ([0-9a-f]{40})', origin).group(1)
+    notice = files['skills/humanizer/NOTICE'].decode('utf-8')
+    assert 'https://github.com/blader/humanizer\n' in notice and commit in notice and 'frontmatter shortened' in notice
+    assert 'skills/humanizer/SOURCE.md' not in files
+
+
+def test_every_chat_or_drop_entry_says_why_and_every_chat_copy_is_pinned(real):
+    files, manifest, made = real
+    for name, skill in manifest['skills'].items():
+        for entry in skill['files']:
+            if entry['action'] in ('chat', 'drop'):
+                assert entry.get('why'), (name, entry)
+            if entry['action'] == 'chat':
+                assert entry['source'] in skill['pins'], (name, entry)
+                assert (ROOT / 'chat' / 'skills' / name / entry['path']).is_file()
+
+
+# Manifest faults, over a reader of planted files.
+
+def _planted(manifest: dict) -> chat_pack.Reader:
+    tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': b'{"name": "cide"}',
+            'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', 'src/a.md': b'a\n'}
+    return lambda prefixes: {path: data for path, data in tree.items()
+                             if any(path == prefix or path.startswith(prefix + '/') for prefix in prefixes)}
+
+
+@pytest.mark.parametrize('entry, said', [
+    ({'path': 'a.md', 'source': 'src/a.md', 'action': 'move'}, 'action'),
+    ({'path': 'a.md', 'source': 'src/a.md', 'action': 'chat', 'why': 'x'}, 'pins its source'),
+    ({'source': 'src/a.md', 'action': 'drop'}, 'says why'),
+    ({'path': 'a.md', 'source': 'src/*.md', 'action': 'chat', 'why': 'x'}, 'glob only for copy'),
+    ({'path': 'a.md', 'source': 'src/gone.md', 'action': 'copy'}, 'missing source src/gone.md'),
+    ({'path': '', 'source': 'src/*.py', 'action': 'copy'}, 'glob matching no file'),
+])
+def test_a_manifest_fault_refuses(entry, said):
+    manifest = {'skills': {'demo': {'files': [entry]}}}
+    with pytest.raises(config.Refusal) as refused:
+        chat_pack.contents(_planted(manifest), VERSION)
+    assert said in str(refused.value)
+
+
+# Tmp git repos seeded from the real chat/ and HEAD's sources.
+
+@pytest.fixture(scope='module')
+def seed() -> dict[str, bytes]:
+    manifest = json.loads((ROOT / chat_pack.MANIFEST).read_text(encoding='utf-8'))
+    return {**chat_pack.head_reader(ROOT)(chat_pack._wanted(manifest)), **_chat_on_disk(ROOT)}
+
+
+def repo(tmp_path: Path, seed: dict[str, bytes]) -> Path:
+    folder = tmp_path / 'Team Folder' / 'CIDE'  # a space in the path
+    planted = {**seed, 'other.txt': b'other\n', '.gitignore': b'private-names.local.txt\n'}
+    for rel, data in planted.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_bytes(data)
+    shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
+    (folder / 'private-names.local.txt').write_text(f'{PRIVATE}\n', encoding='utf-8', newline='\n')
+    git(folder, 'init', '-q')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'one')
+    return folder
+
+
+def commit(folder: Path, rel: str, text: str) -> None:
+    path = folder / rel
+    path.write_bytes(path.read_bytes() + text.encode('utf-8'))
+    git(folder, 'commit', '-q', '-am', 'two')
+
+
+def refusal(folder: Path, out: Path) -> str:
+    with pytest.raises(config.Refusal) as refused:
+        chat_pack.build(folder, out, NOW, None)
+    return str(refused.value)
+
+
+def test_a_pack_writes_the_zips_and_the_texts(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    final = tmp_path / 'out' / f'cide-chat-2026-11-06-{sha[:7]}'
+    assert sorted(path.relative_to(final).as_posix() for path in final.rglob('*') if path.is_file()) == sorted(
+        ['cide-chat.zip', 'INSTRUCTIONS.md', 'HOW-TO.md', *(f'skills/{name}.zip' for name in SKILLS)])
+    assert (final / 'INSTRUCTIONS.md').read_bytes() == seed['chat/INSTRUCTIONS.md']
+    assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 cide-chat.zip ')
+    assert sorted(path.name for path in (tmp_path / 'out').iterdir()) == [final.name]  # no temp sibling left
+
+
+def test_an_uncommitted_manifest_source_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    (folder / 'skills/website/skill/check.py').write_text('changed\n', encoding='utf-8', newline='\n')
+    said = refusal(folder, tmp_path / 'out')
+    assert 'uncommitted' in said and 'skills/website/skill/check.py' in said
+    git(folder, 'checkout', '--', 'skills/website/skill/check.py')
+    (folder / 'skills/website/skill/data/new.json').write_text('{}\n', encoding='utf-8', newline='\n')  # a glob's
+    assert 'skills/website/skill/data/new.json' in refusal(folder, tmp_path / 'out')
+
+
+def test_an_uncommitted_chat_file_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    (folder / 'chat/skills/website/notes.md').write_text('x\n', encoding='utf-8', newline='\n')
+    assert 'chat/skills/website/notes.md' in refusal(folder, tmp_path / 'out')
+
+
+def test_an_uncommitted_file_elsewhere_does_not_refuse(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    (folder / 'other.txt').write_text('changed\n', encoding='utf-8', newline='\n')
+    (folder / 'skills/website/skill/notes.txt').write_text('untracked\n', encoding='utf-8', newline='\n')
+    chat_pack.build(folder, tmp_path / 'out', NOW, None)
+
+
+@pytest.mark.parametrize('source, rewrite', [
+    ('skills/website/skill/SKILL.md', 'chat/skills/website/SKILL.md'),
+    ('skills/production-change/skill/record.md', 'chat/skills/production-change/record.md'),
+    ('third-party/humanizer/humanizer/SKILL.md', 'chat/manifest.json frontmatter'),
+])
+def test_a_changed_pinned_source_refuses_naming_it(tmp_path, seed, source, rewrite):
+    folder = repo(tmp_path, seed)
+    commit(folder, source, '\nA new line.\n')
+    said = refusal(folder, tmp_path / 'out')
+    assert said.startswith('Pin mismatch') and f'{rewrite} rewrites {source}' in said
+    assert hashlib.sha256((folder / source).read_bytes()).hexdigest() in said
+
+
+def test_a_private_name_in_chat_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    commit(folder, 'chat/HOW-TO.md', f'Ask {PRIVATE.lower()} for access.\n')
+    said = refusal(folder, tmp_path / 'out')
+    assert 'private name' in said and 'HOW-TO.md' in said and not (tmp_path / 'out').exists()
+
+
+def test_no_private_names_list_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    (folder / 'private-names.local.txt').unlink()
+    assert 'private names: no list' in refusal(folder, tmp_path / 'out')
+
+
+@pytest.mark.parametrize('entry, said', [
+    ({'path': 'extra.md', 'source': 'skills/website/skill/gone.md', 'action': 'copy'},
+     'missing source skills/website/skill/gone.md'),
+    ({'path': 'extra/', 'source': 'skills/website/skill/data/*.yaml', 'action': 'copy'}, 'glob matching no file'),
+])
+def test_a_missing_source_or_an_empty_glob_refuses(tmp_path, seed, entry, said):
+    folder = repo(tmp_path, seed)
+    path = folder / chat_pack.MANIFEST
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    manifest['skills']['website']['files'].append(entry)
+    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
+    assert said in refusal(folder, tmp_path / 'out')
+
+
+def test_out_inside_cide_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    assert 'inside the CIDE folder' in refusal(folder, folder / 'out')
+
+
+def test_two_packs_are_byte_equal(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    chat_pack.build(folder, tmp_path / 'one', NOW, None)
+    chat_pack.build(folder, tmp_path / 'two', NOW, None)
+    first = {path.relative_to(tmp_path / 'one'): path.read_bytes() for path in (tmp_path / 'one').rglob('*')
+             if path.is_file()}
+    second = {path.relative_to(tmp_path / 'two'): path.read_bytes() for path in (tmp_path / 'two').rglob('*')
+              if path.is_file()}
+    assert first and first == second
+
+
+def test_a_rerun_replaces_the_folder(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    (final,) = (tmp_path / 'out').iterdir()
+    (final / 'stale.txt').write_text('old\n', encoding='utf-8')
+    (final / 'skills' / 'website.zip').write_bytes(b'old')
+    chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    assert [path.name for path in (tmp_path / 'out').iterdir()] == [final.name]
+    assert not (final / 'stale.txt').exists() and zipfile.is_zipfile(final / 'skills' / 'website.zip')
+
+
+def test_claude_validates_the_extracted_plugin(tmp_path, seed, monkeypatch):
+    folder = repo(tmp_path, seed)
+    seen = []
+
+    def passes(claude, target, cwd):
+        seen.append(sorted(path.relative_to(target).as_posix() for path in target.rglob('*') if path.is_file()))
+        return process.Ran(0, 'Validation passed', '')
+    monkeypatch.setattr(chat_pack, '_run_validate', passes)
+    lines = chat_pack.build(folder, tmp_path / 'out', NOW, 'claude')
+    assert 'validated by Claude Code' in lines[0] and '.claude-plugin/plugin.json' in seen[0]
+    monkeypatch.setattr(chat_pack, '_run_validate', lambda claude, target, cwd: process.Ran(1, 'Validation failed', ''))
+    assert 'validate failed' in refusal_with(folder, tmp_path / 'out2', 'claude')
+    monkeypatch.setattr(chat_pack, '_run_validate', lambda claude, target, cwd: process.Ran(1, 'unknown command', ''))
+    assert 'Not run' in chat_pack.build(folder, tmp_path / 'out3', NOW, 'claude')[0]
+
+
+def refusal_with(folder: Path, out: Path, claude: str) -> str:
+    with pytest.raises(config.Refusal) as refused:
+        chat_pack.build(folder, out, NOW, claude)
+    return str(refused.value)
+
+
+def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
+    import cide
+    folder = repo(tmp_path, seed)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    monkeypatch.setattr(admin_kit, 'find_claude', lambda: None)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cide.main(['chat-pack', '--out', str(tmp_path / 'given')], env=World(tmp_path / 'w').env,
+                         cide_dir=folder, now=NOW)
+    assert code == 0 and (tmp_path / 'given' / f'cide-chat-2026-11-06-{sha[:7]}' / 'cide-chat.zip').is_file()
+    assert out.getvalue().startswith('Chat pack ')

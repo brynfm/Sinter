@@ -11,6 +11,7 @@
     python cide.py copy-plugins               refresh third-party/ from the installed marketplace plugins
     python cide.py packs                      is each third-party/ copy still its source's current text?
     python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
+    python cide.py chat-pack [--out DIR]      CIDE's skills for Claude chat: a plugin zip, skill zips, instructions
     python cide.py doctor --json              read-only survey of this machine before any install
 """
 import sys
@@ -37,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from cidelib import admin_kit  # noqa: E402
+from cidelib import chat_pack  # noqa: E402
 from cidelib import apply as applying  # noqa: E402
 from cidelib import clear_allow  # noqa: E402
 from cidelib import config  # noqa: E402
@@ -125,6 +127,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         '--out', help='the folder for the zip; default: the folder holding this clone')
     sub.add_parser('pack', help='a zip of CIDE for a colleague').add_argument(
         '--out', help="the zip's folder (default: the CIDE folder's parent)")
+    sub.add_parser('chat-pack', help="CIDE's skills for Claude chat (claude.ai web and desktop)").add_argument(
+        '--out', help="where its folder goes (default: the CIDE folder's parent)")
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
         '--json', action='store_true', help='the only output: one JSON object')
     args = parser.parse_args(argv)
@@ -203,6 +207,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             lines = packing.pack(cide_dir, Path(args.out) if args.out else cide_dir.parent, now)
         elif args.command == 'admin-kit':
             lines = admin_kit.build(cide_dir, Path(args.out) if args.out else cide_dir.parent, now,
+                                    admin_kit.find_claude())
+        elif args.command == 'chat-pack':
+            lines = chat_pack.build(cide_dir, Path(args.out) if args.out else cide_dir.parent, now,
                                     admin_kit.find_claude())
         elif args.command == 'packs':
             lines, current = packs.check_all(config.config_dir(env), cide_dir / 'third-party', now)
