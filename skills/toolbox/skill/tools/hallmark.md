@@ -20,11 +20,12 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 
 ## Needs
 
-- CIDE security's check passed for the commit installed (`docs/security/`, the Hallmark review, j44). None yet: say
-  so and stop.
+- CIDE security's check for the commit installed: passed for `de4999e` with limits (2026-11-06, j44; Limits below).
+  Another commit: no check yet: say so and stop.
 - Node.js 18 or later. Check: `node --version`. Missing: the user installs it in their own terminal
   (`winget install OpenJS.NodeJS.LTS` on Windows).
-- For `--render` only: Chrome or Edge, and `puppeteer-core` where Node finds it. Without it the code check still runs.
+- For `--render`, capture or picture only: Chrome or Edge, and CIDE's own `puppeteer-core` (Setup). Without it the
+  code check still runs.
 - git and Python, to fetch and copy the skill (every CIDE machine has them).
 
 ## Cost and trust
@@ -40,6 +41,15 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 - Network: Wikimedia for stand-in photos (`theme.mjs photos --save`), the page's own fonts and libraries in the render
   check. Its imagery reference tells the session to start the user's product for screenshots: ask the user first.
 
+## Limits (CIDE security, 2026-11-06)
+
+- L1 Never install or start a product (npm install, a dev or start script, the app) without the user's yes in that
+  turn, and only the user's own project: its flow and imagery references tell the session to start it unasked.
+- L2 Render only through CIDE's pinned `puppeteer-core` (`HALLMARK_PUPPETEER`, Setup): otherwise its scripts load
+  puppeteer from the project's `node_modules` first, code the project could plant.
+- L3 Never run `scripts/install-hook.mjs`, though its flow reference says to: it writes `.claude/settings.json`.
+- L4 Never set `TOGETHER_API_KEY`; never add the Inspo MCP server.
+
 ## Setup
 
 Check passed and Node present. From the project root, on the user's yes:
@@ -49,12 +59,17 @@ Check passed and Node present. From the project root, on the user's yes:
   (writes `.claude/skills/hallmark/`), then delete the clone
 - keep it out of commits unless the project wants it: add `.claude/skills/hallmark/` and `.hallmark/` to
   `.git/info/exclude`
-- render check wanted: the user runs `npm install --no-save puppeteer-core` in the project in their own terminal
+- render check wanted (L2): the user runs, in their own terminal, `npm install --prefix ~/.claude/cide/tools/hallmark-render
+  puppeteer-core@<exact version>` (the current release from `npm view puppeteer-core version`; written to that folder's
+  package.json), then `.claude/settings.local.json` gets `"env": {"HALLMARK_PUPPETEER": "<home>/.claude/cide/tools/hallmark-render"}`
+  (absolute path; merged, never replacing the file) on the user's yes
 
 ## Check
 
 New session: the skill `hallmark` is listed. `node .claude/skills/hallmark/scripts/theme.mjs deal --genre modern-minimal --prompt "test page"`
-prints three themes. `node .claude/skills/hallmark/scripts/sloplint.mjs <a page>` prints its findings.
+prints three themes. `node .claude/skills/hallmark/scripts/sloplint.mjs <a page>` prints its findings. Render set up:
+`node -e "require.resolve('puppeteer-core',{paths:[process.env.HALLMARK_PUPPETEER]})"` in a new session prints a path
+under `hallmark-render`, and the project has no `node_modules/puppeteer*` of its own (else L2's guard is only first in line).
 
 ## Update
 
@@ -64,5 +79,5 @@ first; then delete `.claude/skills/hallmark/`, run Setup with the new commit, re
 ## Remove
 
 From the project root: delete `.claude/skills/hallmark/` and its lines in `.git/info/exclude`. `.hallmark/` holds the
-project's build log and image cache: ask before deleting it. `puppeteer-core` installed with `--no-save`: delete
-`node_modules/puppeteer-core` if nothing else uses it.
+project's build log and image cache: ask before deleting it. The `HALLMARK_PUPPETEER` line in
+`.claude/settings.local.json`; `~/.claude/cide/tools/hallmark-render` when no other project uses it.
