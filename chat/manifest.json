@@ -387,7 +387,9 @@
     "docx": "built-in",
     "xlsx": "built-in",
     "pptx": "built-in",
-    "pdf": "built-in"
+    "pdf": "built-in",
+    "brainstorming": "if present: a feature's design, named by project-analysis as not its job",
+    "deep-research": "if present: a wide market scan in project-analysis, on the user's yes"
   },
   "allow": [
     {
