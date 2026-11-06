@@ -5,7 +5,8 @@
       "variant": "chat/skills/website/SKILL.md",
       "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
-        "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628"
+        "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628",
+        "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c"
       },
       "files": [
         {
@@ -26,7 +27,8 @@
         {
           "path": "references/audit.md",
           "source": "skills/website/skill/references/audit.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "step 3 runs --render and --shots and judges screenshots: chat has no browser, static checks only"
         },
         {
           "path": "references/craft.md",
@@ -214,9 +216,9 @@
           "why": "7-Zip scripts on the user's machine: nothing chat runs"
         },
         {
-          "path": "pieces/flask-routes.md",
           "source": "skills/stacks/skill/pieces/flask-routes.md",
-          "action": "copy"
+          "action": "drop",
+          "why": "plain Flask routes beside a Dash app (login outside its bundle): assumes the Dash stack, not packed"
         },
         {
           "source": "skills/stacks/skill/pieces/gate-scripts.md",
@@ -346,7 +348,7 @@
     "humanizer": {
       "frontmatter": {
         "name": "humanizer",
-        "description": "Rewrite AI-sounding text so it reads like the writer without changing what it says. Use when editing prose for AI tells: staged contrasts, one-line closers, forced triads, filler."
+        "description": "Rewrite AI-sounding text so it reads like the writer without changing what it says. Use when editing prose for AI tells: not-X-but-Y contrasts, one-line closers, forced triads, filler."
       },
       "pins": {
         "third-party/humanizer/humanizer/SKILL.md": "0612f1dfb1672b0ea9b97e139bf1f06cabe98d8b27424fe8ff01e1fb4cc99cad"
@@ -390,6 +392,16 @@
       "file": "skills/stacks/pieces/decision-records.md",
       "term": "CONTEXT.md",
       "why": "a glossary file in the reader's own project, not a packed file"
+    },
+    {
+      "file": "skills/stacks/pieces/ci-pipelines.md",
+      "term": "workflow:rules",
+      "why": "a GitLab CI keyword, not a plugin skill"
+    },
+    {
+      "file": "skills/stacks/pieces/ci-pipelines.md",
+      "term": "rules:changes",
+      "why": "a GitLab CI keyword, not a plugin skill"
     }
   ]
 }
