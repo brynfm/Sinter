@@ -25,6 +25,7 @@ VERSION = '2026.11.6'
 SKILLS = {'website', 'production-change', 'project-analysis', 'stacks', 'humanizer'}
 PRIVATE = 'Zorblax'  # the tmp repos' private-names list
 CHECK_LINE = re.compile(r'(?<![\w/])check\.py((?:[ \t]+[^\s`]+)*)')
+BROWSER_FLAGS = {'--render', '--render-url', '--shots', '--url'}  # chat has no browser and may have no network
 RECORD = """# Patch vault cluster firmware to 4.2.1
 
 Drafted 2026-10-17 · Ticket: none · Task: none · Project: none · Status: draft
@@ -156,20 +157,24 @@ def git(cwd: Path, *args: str) -> str:
                           text=True).stdout.strip()
 
 
-def _chat_on_disk(root: Path) -> dict[str, bytes]:
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted((root / 'chat').rglob('*'))
-            if path.is_file() and '__pycache__' not in path.parts}
-
-
 def real_reader(prefixes: list[str]) -> dict[str, bytes]:
-    """The working tree's chat/ (it is what the next commit packs) and HEAD's sources."""
-    found = {}
-    rest = [prefix for prefix in prefixes if prefix != 'chat' and not prefix.startswith('chat/')]
-    if len(rest) < len(prefixes):
-        found.update(_chat_on_disk(ROOT))
-    if rest:
-        found.update(chat_pack.head_reader(ROOT)(rest))
-    return found
+    """The working tree, sources included: a run records its PASS for this content, so an edited pinned source must
+    fail here, before its commit (build reads HEAD; its dirty check makes the two equal)."""
+    return chat_pack.tree_reader(ROOT)(prefixes)
+
+
+def check_lines(text: str) -> list[list[str]]:
+    """The arguments of each `check.py` command in a code span or fenced block, placeholders as `x`."""
+    code, fenced = [], False
+    for line in text.replace(chat_pack.SKILL_FOLDER, '').splitlines():
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+        elif fenced:
+            code.append(line)
+        else:
+            code += chat_pack.SPAN.findall(line)
+    return [shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1))) for part in code
+            for match in CHECK_LINE.finditer(part)]
 
 
 @pytest.fixture(scope='module')
@@ -228,11 +233,22 @@ def test_the_frontmatter_check_catches_each_fault():
     faults = ['name: demo\ndescription: x\n', '---\nname: demo\n---\n', '---\nname: other\ndescription: x\n---\n',
               '---\nname: demo\ndescription: x\nlicense: MIT\n---\n', '---\nname: demo\ndescription: a <b>\n---\n',
               '---\nname: demo\ndescription: ' + 'x' * 201 + '\n---\n', '---\nname: demo\ndescription: a: b\n---\n',
-              '﻿---\nname: demo\ndescription: x\n---\n']
+              '﻿---\nname: demo\ndescription: x\n---\n', '---\nname: demo\ndescription: true\n---\n',
+              '---\nname: demo\ndescription: 42\n---\n', '---\nname: demo\ndescription: Notes:\n---\n',
+              '---\nname: demo\ndescription: ~\n---\n', '---\nname: demo\ndescription: null\n---\n']
     for text in faults:
         assert chat_pack.frontmatter_problems(skill(text)), text
     assert chat_pack.frontmatter_problems({'skills/claude-demo/SKILL.md':
                                            b'---\nname: claude-demo\ndescription: x\n---\n'})
+
+
+@pytest.mark.parametrize('value, written', [
+    ('Does one thing.', 'Does one thing.'), ('true', '"true"'), ('No', '"No"'), ('42', '"42"'), ('-1.5', '"-1.5"'),
+    ('~', '"~"'), ('null', '"null"'), ('Notes:', '"Notes:"'), ('a: b', '"a: b"'), ('#x', '"#x"')])
+def test_a_generated_value_is_quoted_unless_plain(value, written):
+    assert chat_pack._yaml_value(value) == written
+    assert chat_pack.frontmatter(f'---\nname: demo\ndescription: {written}\n---\n') == {
+        'name': 'demo', 'description': value}
 
 
 def test_no_packed_text_file_carries_a_claude_code_word(real):
@@ -254,6 +270,11 @@ def test_the_ban_scan_catches_each_term(term):
 
 def test_the_ban_scan_leaves_ordinary_words():
     assert chat_pack.ban_hits({'skills/demo/a.md': b'jq, pj7x, project p2 step, bash-like, a subject.\n'}, []) == []
+
+
+def test_the_real_pack_has_no_problem_build_refuses_on(real):
+    files, manifest, made = real
+    assert chat_pack.problems(files, manifest) == []
 
 
 def test_every_relative_path_a_packed_md_names_is_in_its_zip(real):
@@ -286,18 +307,21 @@ def test_the_skill_name_check_catches_an_unpacked_skill():
 
 def test_every_check_py_line_in_a_chat_skill_parses(real, tmp_path):
     files, manifest, made = real
-    lines = []
-    for name in SKILLS:
-        text = files[f'skills/{name}/SKILL.md'].decode('utf-8').replace(chat_pack.SKILL_FOLDER, '')
-        for match in CHECK_LINE.finditer(text):
-            lines.append(shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1))))
+    lines = [line for name in SKILLS for line in check_lines(files[f'skills/{name}/SKILL.md'].decode('utf-8'))]
     assert lines, 'the website variant names no check.py line'
+    assert not [args for args in lines if set(args) & BROWSER_FLAGS], 'chat has no browser'
     folder = extract(made['skills/website.zip'], tmp_path) / 'website'
     script = ('import json, sys\nsys.path.insert(0, sys.argv[1])\nimport check\n'
               'for args in json.loads(sys.argv[2]):\n    check.build_parser().parse_args(args)\n')
     done = subprocess.run([sys.executable, '-I', '-S', '-c', script, str(folder), json.dumps(lines)],
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, (lines, done.stderr)
+
+
+def test_check_lines_come_from_code_only():
+    text = ('Prose: check.py design --render is not code.\nRun `python <skill folder>/check.py design <folder>`.\n'
+            '```\npython check.py seo site --base /docs\n```\nAfter check.py --shots x.\n')
+    assert check_lines(text) == [['design', 'x'], ['seo', 'site', '--base', '/docs']]
 
 
 def test_the_plugin_zip_holds_one_manifest_and_each_skill(real):
@@ -398,26 +422,105 @@ def test_every_chat_or_drop_entry_says_why_and_every_chat_copy_is_pinned(real):
 
 # Manifest faults, over a reader of planted files.
 
+A_SHA = hashlib.sha256(b'a\n').hexdigest()
+VARIANT = {'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'pins': {'src/a.md': A_SHA}}
+
+
 def _planted(manifest: dict) -> chat_pack.Reader:
     tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': b'{"name": "cide"}',
-            'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', 'src/a.md': b'a\n'}
+            'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', 'src/a.md': b'a\n', 'src/b.md': b'b\n',
+            'chat/skills/demo/SKILL.md': b'---\nname: demo\ndescription: x\n---\n'}
     return lambda prefixes: {path: data for path, data in tree.items()
                              if any(path == prefix or path.startswith(prefix + '/') for prefix in prefixes)}
 
 
-@pytest.mark.parametrize('entry, said', [
-    ({'path': 'a.md', 'source': 'src/a.md', 'action': 'move'}, 'action'),
-    ({'path': 'a.md', 'source': 'src/a.md', 'action': 'chat', 'why': 'x'}, 'pins its source'),
-    ({'source': 'src/a.md', 'action': 'drop'}, 'says why'),
-    ({'path': 'a.md', 'source': 'src/*.md', 'action': 'chat', 'why': 'x'}, 'glob only for copy'),
-    ({'path': 'a.md', 'source': 'src/gone.md', 'action': 'copy'}, 'missing source src/gone.md'),
-    ({'path': '', 'source': 'src/*.py', 'action': 'copy'}, 'glob matching no file'),
+def _copy(path: str, source: str = 'src/a.md') -> dict:
+    return {'path': path, 'source': source, 'action': 'copy'}
+
+
+@pytest.mark.parametrize('skill, said', [
+    ({'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'move'}]}, 'action'),
+    ({'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'chat', 'why': 'x'}]}, 'pins its source'),
+    ({'files': [{'source': 'src/a.md', 'action': 'drop'}]}, 'says why'),
+    ({'files': [{'path': 'a.md', 'source': 'src/*.md', 'action': 'chat', 'why': 'x'}]}, 'glob only for copy'),
+    ({'files': [_copy('a.md', 'src/gone.md')]}, 'missing source src/gone.md'),
+    ({'files': [_copy('', 'src/*.py')]}, 'glob matching no file'),
+    ({'files': [_copy('../a.md')]}, 'bad path'),
+    ({'files': [_copy('refs/../../a.md')]}, 'bad path'),
+    ({'files': [_copy('/a.md')]}, 'bad path'),
+    ({'files': [_copy('refs\\a.md')]}, 'bad path'),
+    ({'files': [_copy('refs/')]}, 'bad path'),
+    ({'files': [_copy('refs', 'src/*.md')]}, 'a glob copies into a folder'),
+    ({'files': [_copy('a.md'), _copy('a.md', 'src/b.md')]}, 'two entries write skills/demo/a.md'),
+    ({'files': [_copy('', 'src/*.md'), _copy('b.md', 'src/b.md')]}, 'two entries write skills/demo/b.md'),
+    ({**VARIANT, 'files': [_copy('SKILL.md')]}, 'two entries write skills/demo/SKILL.md'),
+    ({'variant': 'chat/skills/demo/SKILL.md', 'files': []}, 'variant_of'),
+    ({'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'files': []}, 'variant_of'),
+    ({'frontmatter': {'name': 'demo', 'description': 'x'},
+      'files': [{'path': 'SKILL.md', 'action': 'generate', 'generator': 'frontmatter'}]}, 'reads a source'),
+    ({'files': [{'path': 'NOTICE', 'action': 'generate', 'generator': 'notice'}]}, 'reads a source'),
 ])
-def test_a_manifest_fault_refuses(entry, said):
-    manifest = {'skills': {'demo': {'files': [entry]}}}
+def test_a_manifest_fault_refuses(skill, said):
+    manifest = {'skills': {'demo': skill}}
     with pytest.raises(config.Refusal) as refused:
         chat_pack.contents(_planted(manifest), VERSION)
     assert said in str(refused.value)
+
+
+def test_a_sound_planted_manifest_packs():
+    manifest = {'skills': {'demo': {**VARIANT, 'files': [_copy('refs/', 'src/*.md'), _copy('extra.md')]}}}
+    files = chat_pack.contents(_planted(manifest), VERSION)
+    assert sorted(path for path in files if path.startswith('skills/')) == [
+        'skills/demo/SKILL.md', 'skills/demo/extra.md', 'skills/demo/refs/a.md', 'skills/demo/refs/b.md']
+
+
+# Readers over a tmp repo.
+
+def small_repo(tmp_path: Path) -> Path:
+    folder = tmp_path / 'small'
+    for rel, text in {'src/a.md': 'a\n', 'src/deep/b.md': 'b\n', 'src/gone.md': 'g\n', 'tests/t.py': 't\n',
+                      '.gitignore': 'src/ignored.md\n'}.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding='utf-8', newline='\n')
+    shutil.copyfile(ROOT / '.gitattributes', folder / '.gitattributes')
+    git(folder, 'init', '-q')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'one')
+    return folder
+
+
+def test_the_tree_reader_reads_the_working_tree_as_the_next_commit(tmp_path):
+    folder = small_repo(tmp_path)
+    (folder / 'src/a.md').write_text('edited\n', encoding='utf-8', newline='\n')
+    (folder / 'src/new.md').write_text('new\n', encoding='utf-8', newline='\n')
+    (folder / 'src/ignored.md').write_text('ignored\n', encoding='utf-8', newline='\n')
+    (folder / 'src/gone.md').unlink()
+    read = chat_pack.tree_reader(folder)
+    assert read(['src', 'tests', 'absent']) == {'src/a.md': b'edited\n', 'src/deep/b.md': b'b\n',
+                                                'src/new.md': b'new\n'}  # tests/ is export-ignore
+    assert chat_pack.head_reader(folder, git(folder, 'rev-parse', 'HEAD'))(['src']) == {
+        'src/a.md': b'a\n', 'src/deep/b.md': b'b\n', 'src/gone.md': b'g\n'}
+
+
+def test_the_head_reader_reads_the_given_commit_in_chunks(tmp_path, monkeypatch):
+    folder = small_repo(tmp_path)
+    first = git(folder, 'rev-parse', 'HEAD')
+    (folder / 'src/a.md').write_text('second\n', encoding='utf-8', newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
+    prefixes = ['src/a.md', 'src/deep', 'src/gone.md', 'absent/one.md']
+    whole = chat_pack.head_reader(folder, first)(prefixes)
+    assert whole == {'src/a.md': b'a\n', 'src/deep/b.md': b'b\n', 'src/gone.md': b'g\n'}
+    calls = []
+    real_git = chat_pack.pack._git
+
+    def counting(cide, *args, **kwargs):
+        if 'archive' in args:
+            calls.append(args)
+        return real_git(cide, *args, **kwargs)
+    monkeypatch.setattr(chat_pack, 'ARGV_CHUNK_CHARS', 12)
+    monkeypatch.setattr(chat_pack.pack, '_git', counting)
+    assert chat_pack.head_reader(folder, first)(prefixes) == whole
+    assert len(calls) == 3 and not any('absent/one.md' in call for call in calls)  # one confirmed prefix each
 
 
 # Tmp git repos seeded from the real chat/ and HEAD's sources.
@@ -425,7 +528,7 @@ def test_a_manifest_fault_refuses(entry, said):
 @pytest.fixture(scope='module')
 def seed() -> dict[str, bytes]:
     manifest = json.loads((ROOT / chat_pack.MANIFEST).read_text(encoding='utf-8'))
-    return {**chat_pack.head_reader(ROOT)(chat_pack._wanted(manifest)), **_chat_on_disk(ROOT)}
+    return chat_pack.tree_reader(ROOT)(['chat', *chat_pack._wanted(manifest)])
 
 
 def repo(tmp_path: Path, seed: dict[str, bytes]) -> Path:
@@ -474,6 +577,9 @@ def test_an_uncommitted_manifest_source_refuses(tmp_path, seed):
     git(folder, 'checkout', '--', 'skills/website/skill/check.py')
     (folder / 'skills/website/skill/data/new.json').write_text('{}\n', encoding='utf-8', newline='\n')  # a glob's
     assert 'skills/website/skill/data/new.json' in refusal(folder, tmp_path / 'out')
+    (folder / 'skills/website/skill/data/new.json').unlink()
+    (folder / 'skills/website/skill/website_css.py').unlink()  # deleted in the tree: ` D`
+    assert 'skills/website/skill/website_css.py' in refusal(folder, tmp_path / 'out')
 
 
 def test_an_uncommitted_chat_file_refuses(tmp_path, seed):
@@ -507,6 +613,44 @@ def test_a_private_name_in_chat_refuses(tmp_path, seed):
     commit(folder, 'chat/HOW-TO.md', f'Ask {PRIVATE.lower()} for access.\n')
     said = refusal(folder, tmp_path / 'out')
     assert 'private name' in said and 'HOW-TO.md' in said and not (tmp_path / 'out').exists()
+
+
+def test_a_private_name_in_a_packed_path_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    path = folder / chat_pack.MANIFEST
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    manifest['skills']['website']['files'].append(
+        {'path': f'references/{PRIVATE.lower()}-notes.md', 'source': 'skills/website/skill/references/seo.md',
+         'action': 'copy'})
+    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
+    said = refusal(folder, tmp_path / 'out')
+    assert 'private name' in said and 'packed paths' in said
+
+
+def test_a_ban_term_in_a_variant_refuses(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    commit(folder, 'chat/skills/website/SKILL.md', 'Then use the Bash tool.\n')
+    said = refusal(folder, tmp_path / 'out')
+    assert 'fails its checks' in said and 'skills/website/SKILL.md' in said and 'Bash' in said
+
+
+def test_a_failed_swap_keeps_the_last_pack(tmp_path, seed, monkeypatch):
+    folder = repo(tmp_path, seed)
+    chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    (final,) = (tmp_path / 'out').iterdir()
+    before = {path.relative_to(final): path.read_bytes() for path in final.rglob('*') if path.is_file()}
+    real_replace = chat_pack.os.replace
+
+    def failing(source, target):  # the new folder's rename fails; putting the old one back works
+        if Path(target) == final and '-old-' not in Path(source).name:
+            raise OSError('disk full')
+        return real_replace(source, target)
+    monkeypatch.setattr(chat_pack.os, 'replace', failing)
+    assert 'could not be written' in refusal(folder, tmp_path / 'out')
+    monkeypatch.undo()
+    assert [path.name for path in (tmp_path / 'out').iterdir()] == [final.name]
+    assert {path.relative_to(final): path.read_bytes() for path in final.rglob('*') if path.is_file()} == before
 
 
 def test_no_private_names_list_refuses(tmp_path, seed):
@@ -577,6 +721,21 @@ def refusal_with(folder: Path, out: Path, claude: str) -> str:
     with pytest.raises(config.Refusal) as refused:
         chat_pack.build(folder, out, NOW, claude)
     return str(refused.value)
+
+
+def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed):
+    sys.path.insert(0, str(ROOT / 'skills' / 'testing' / 'skill'))
+    import testing
+    targets = {target['name']: target for target in
+               json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']}
+    target = targets['chat-pack']
+    patterns = target['paths'] + target.get('inputs', [])
+    assert 'tests/test_chat_pack.py' in target['command'] and 'cidelib/chat_pack.py' in target['paths']
+    assert not testing.matches(targets['root']['paths'], 'chat/manifest.json')
+    assert '--ignore=tests/test_chat_pack.py' in targets['root']['command']
+    manifest = json.loads(seed[chat_pack.MANIFEST])
+    assert set(chat_pack._wanted(manifest)) <= {path for path in seed} | {path.rsplit('/', 1)[0] for path in seed}
+    assert [path for path in sorted(seed) if not testing.matches(patterns, path)] == []  # every file it reads
 
 
 def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):

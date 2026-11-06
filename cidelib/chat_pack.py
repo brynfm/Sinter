@@ -48,27 +48,62 @@ SLASH = re.compile(r'(?<![\w./:~<>-])/([a-z][a-z0-9-]*)(?![\w/-])(?!\.\w)')
 PLUGIN_SKILL = re.compile(r'^([a-z0-9-]+):([a-z0-9-]+)$')
 NOT_A_SKILL = {'same', 'other', 'own', 'new', 'next', 'one', 'first', 'last', 'this', 'that', 'chat', 'right'}
 YAML_INDICATOR = tuple('-?:,[]{}#&*!|>\'"%@`')
+YAML_TYPED = re.compile(r'(?i)(true|false|yes|no|on|off|y|n|null|~|[-+]?\.?\d[\d_.e+-]*)')  # read as no string
+ARGV_CHUNK_CHARS = 8000  # Windows caps a command line at 32,767 chars
 
 Reader = Callable[[list[str]], dict[str, bytes]]  # path prefixes (a folder or a file) -> {repo path: bytes}
 
 
-def head_reader(cide: Path) -> Reader:
-    """Every file at HEAD under the prefixes; an absent one is simply missing. export-ignore applies, as in pack."""
+def _chunks(prefixes: list[str]) -> list[list[str]]:
+    chunks, size = [[]], 0
+    for prefix in prefixes:
+        if chunks[-1] and size + len(prefix) > ARGV_CHUNK_CHARS:
+            chunks.append([])
+            size = 0
+        chunks[-1].append(prefix)
+        size += len(prefix)
+    return [chunk for chunk in chunks if chunk]
+
+
+def head_reader(cide: Path, commit: str) -> Reader:
+    """Every file at `commit` under the prefixes; an absent one is simply missing. export-ignore applies, as in
+    pack. The archive takes the confirmed prefixes, never each file, a chunk at a time."""
     def read(prefixes: list[str]) -> dict[str, bytes]:
-        listed = pack._git(cide, '--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', *prefixes)
-        if listed.returncode != 0:
-            raise Refusal(f'git ls-tree failed in {posix(cide)}: {listed.stderr.strip()}')
-        names = sorted(name for name in listed.stdout.split('\0') if name)
-        if not names:
-            return {}
-        with tempfile.TemporaryDirectory() as folder:
-            part = Path(folder) / 'chat.zip'
-            done = pack._git(cide, '--literal-pathspecs', 'archive', '--format=zip', '-o', str(part), 'HEAD', '--',
-                             *names)
-            if done.returncode != 0:
-                raise Refusal(f'git archive failed: {done.stderr.strip()}')
-            with zipfile.ZipFile(part) as archive:
-                return {name: archive.read(name) for name in archive.namelist() if not name.endswith('/')}
+        found = {}
+        for chunk in _chunks(prefixes):
+            listed = pack._git(cide, '--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', commit, '--', *chunk)
+            if listed.returncode != 0:
+                raise Refusal(f'git ls-tree failed in {posix(cide)}: {listed.stderr.strip()}')
+            names = [name for name in listed.stdout.split('\0') if name]
+            confirmed = [prefix for prefix in chunk if any(name == prefix or name.startswith(prefix + '/')
+                                                           for name in names)]
+            if not confirmed:
+                continue
+            with tempfile.TemporaryDirectory() as folder:
+                part = Path(folder) / 'chat.zip'
+                done = pack._git(cide, '--literal-pathspecs', 'archive', '--format=zip', '-o', str(part), commit,
+                                 '--', *confirmed)
+                if done.returncode != 0:
+                    raise Refusal(f'git archive failed: {done.stderr.strip()}')
+                with zipfile.ZipFile(part) as archive:
+                    found.update({name: archive.read(name) for name in archive.namelist() if not name.endswith('/')})
+        return found
+    return read
+
+
+def tree_reader(cide: Path) -> Reader:
+    """The working tree as the next commit would hold it: tracked and untracked files not gitignored, a deleted one
+    absent, export-ignore applied. Tests read this, so a run records its verdict for the content it saw."""
+    def read(prefixes: list[str]) -> dict[str, bytes]:
+        names = set()
+        for chunk in _chunks(prefixes):
+            listed = pack._git(cide, '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others',
+                               '--exclude-standard', '--', *chunk)
+            if listed.returncode != 0:
+                raise Refusal(f'git ls-files failed in {posix(cide)}: {listed.stderr.strip()}')
+            names |= {name for name in listed.stdout.split('\0') if name and not _junk(name)}
+        present = sorted(name for name in names if (cide / name).is_file())
+        return {name: (cide / name).read_bytes() for name in pack._shipped(cide, present)}
     return read
 
 
@@ -91,21 +126,34 @@ def _manifest(chat: dict[str, bytes]) -> dict:
     if not isinstance(skills, dict) or not skills:
         raise Refusal(f'{MANIFEST}: no skills.')
     for name, skill in skills.items():
+        if skill.get('variant') and skill.get('variant_of') not in skill.get('pins', {}):
+            raise Refusal(f'{MANIFEST}: skill {name}: a variant names the SKILL.md it rewrites (variant_of) and '
+                          'pins it.')
         for entry in skill.get('files', []):
-            action, source = entry.get('action'), entry.get('source')
-            where = f"{MANIFEST}: skill {name}, {entry.get('path') or source}"
+            action, source, path = entry.get('action'), entry.get('source'), entry.get('path', '')
+            where = f"{MANIFEST}: skill {name}, {path or source}"
+            glob = bool(source) and _is_glob(source)
             if action not in ACTIONS:
                 raise Refusal(f'{where}: action {action!r} is none of {", ".join(ACTIONS)}.')
             if action in ('chat', 'drop') and not entry.get('why'):
                 raise Refusal(f'{where}: a {action} entry says why.')
-            if action != 'drop' and not entry.get('path') and not (action == 'copy' and source and _is_glob(source)):
-                raise Refusal(f'{where}: no path.')
             if action in ('copy', 'chat', 'drop') and not source:
                 raise Refusal(f'{where}: no source.')
-            if source and _is_glob(source) and (action != 'copy' or _is_glob(posixpath.dirname(source))):
+            if action == 'generate' and entry.get('generator') in ('frontmatter', 'notice') and not source:
+                raise Refusal(f"{where}: the {entry['generator']} generator reads a source.")
+            if glob and (action != 'copy' or _is_glob(posixpath.dirname(source))):
                 raise Refusal(f'{where}: a glob only for copy, in its last part.')
             if action == 'chat' and source not in skill.get('pins', {}):
                 raise Refusal(f'{where}: a chat copy pins its source.')
+            if action == 'drop':
+                continue
+            if glob and path and not path.endswith('/'):
+                raise Refusal(f'{where}: a glob copies into a folder: its path is empty or ends with /.')
+            if not path and not glob:
+                raise Refusal(f'{where}: no path.')
+            parts = (path[:-1] if glob and path else path).split('/')
+            if path and ('\\' in path or path.startswith('/') or any(part in ('', '.', '..') for part in parts)):
+                raise Refusal(f'{where}: bad path {path!r}: relative to the skill root, forward slashes, no `..`.')
     return manifest
 
 
@@ -179,15 +227,20 @@ def frontmatter(text: str, strict: bool = True) -> dict[str, str] | None:
                 value = json.loads(value) if value[0] == '"' else value[1:-1].replace("''", "'")
             except ValueError:
                 return None
-        elif strict and value and (value.startswith(YAML_INDICATOR) or ': ' in value or ' #' in value):
-            return None  # not a YAML plain scalar: a strict reader would misread it
+        elif strict and value and not _plain(value):
+            return None  # not a YAML plain string: a strict reader would misread it
         fields[key.strip()] = value
     return fields
 
 
+def _plain(value: str) -> bool:
+    """Whether YAML reads the bare text as this string: no indicator first, no `: `, ` #` or closing `:`, and no
+    boolean, null or number."""
+    return bool(value) and not value.startswith(YAML_INDICATOR) and ': ' not in value and ' #' not in value         and not value.endswith(':') and not YAML_TYPED.fullmatch(value)
+
+
 def _yaml_value(value: str) -> str:
-    plain = value and not value.startswith(YAML_INDICATOR) and ': ' not in value and ' #' not in value
-    return value if plain else json.dumps(value, ensure_ascii=False)
+    return value if _plain(value) else json.dumps(value, ensure_ascii=False)
 
 
 def _generate_frontmatter(name: str, skill: dict, entry: dict, sources: dict[str, bytes]) -> bytes:
@@ -252,11 +305,16 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
     for name, skill in sorted(manifest['skills'].items()):
         _check_pins(name, skill, sources)
         prefix = f'skills/{name}/'
+
+        def put(path: str, data: bytes) -> None:
+            if path in files:
+                raise Refusal(f'{MANIFEST}: skill {name}: two entries write {path}.')
+            files[path] = data
         variant = skill.get('variant')
         if variant:
             if variant not in chat:
                 raise Refusal(f'Skill {name}: no variant {variant}.')
-            files[prefix + 'SKILL.md'] = chat[variant]
+            put(prefix + 'SKILL.md', chat[variant])
         later = []
         for entry in skill.get('files', []):
             action, source = entry['action'], entry.get('source')
@@ -266,22 +324,22 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
             if action == 'copy':
                 for path in _matches(source, sources):
                     target = entry.get('path', '') + posixpath.basename(path) if _is_glob(source) else entry['path']
-                    files[prefix + target] = sources[path]
+                    put(prefix + target, sources[path])
             elif action == 'chat':
                 copy = f"{CHAT}/skills/{name}/{entry['path']}"
                 if copy not in chat:
                     raise Refusal(f'Skill {name}: no chat copy {copy}.')
-                files[prefix + entry['path']] = chat[copy]
+                put(prefix + entry['path'], chat[copy])
             elif action == 'generate':
                 later.append(entry)
         for entry in later:  # after the copies: an index reads them
             generator = entry.get('generator')
             if generator == 'frontmatter':
-                files[prefix + entry['path']] = _generate_frontmatter(name, skill, entry, sources)
+                put(prefix + entry['path'], _generate_frontmatter(name, skill, entry, sources))
             elif generator == 'notice':
-                files[prefix + entry['path']] = _generate_notice(name, skill, entry, sources)
+                put(prefix + entry['path'], _generate_notice(name, skill, entry, sources))
             elif generator == 'stacks-index':
-                files[prefix + entry['path']] = _generate_stacks_index(name, files, prefix)
+                put(prefix + entry['path'], _generate_stacks_index(name, files, prefix))
             else:
                 raise Refusal(f'{MANIFEST}: skill {name}, {entry["path"]}: no generator {generator!r}.')
     return files
@@ -472,7 +530,8 @@ def _validate(claude: str | None, files: dict[str, bytes]) -> str:
 
 
 def _replace_folder(final: Path, files: dict[str, bytes]) -> None:
-    """Written beside, then renamed into place: a reader never sees half a pack."""
+    """Written beside, then renamed into place: a reader never sees half a pack; a failed swap puts the last one
+    back."""
     temp = Path(tempfile.mkdtemp(prefix=f'.{final.name}-', dir=final.parent))
     old = None
     try:
@@ -483,7 +542,13 @@ def _replace_folder(final: Path, files: dict[str, bytes]) -> None:
             old = Path(tempfile.mkdtemp(prefix=f'.{final.name}-old-', dir=final.parent))
             old.rmdir()
             os.replace(final, old)
-        os.replace(temp, final)
+        try:
+            os.replace(temp, final)
+        except OSError:
+            if old is not None:
+                os.replace(old, final)
+                old = None
+            raise
     finally:
         if temp.exists():
             shutil.rmtree(temp, ignore_errors=True)
@@ -496,7 +561,8 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None = None) -
     head = pack._git(cide, 'rev-parse', '--verify', 'HEAD')
     if head.returncode != 0 or not (cide / '.git').exists():
         raise Refusal(f'chat-pack runs on a clone of CIDE with a commit; {posix(cide)} is none.')
-    read = head_reader(cide)
+    sha = head.stdout.strip()  # once: what is archived is what the folder is named for
+    read = head_reader(cide, sha)
     manifest = _manifest(read([MANIFEST]))
     dirty = sorted(path for path in pack._changed(cide)
                    if path == CHAT or path.startswith(CHAT + '/') or source_matches(path, manifest))
@@ -516,13 +582,14 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None = None) -
     pattern = pack.private_pattern(names)
     private = sorted(f'{path}: {name}' for path in files for name in
                      {hit.lower() for hit in pattern.findall(files[path].decode('utf-8', 'replace'))})
+    private += [f'packed paths: {name}' for name in sorted({hit.lower() for hit in pattern.findall('\n'.join(files))})]
     if private:
         raise Refusal(f'Chat pack files hold a private name ({pack.PRIVATE_NAMES}): reword them first '
                       f'({pack.shown_paths(private)}).')
     checked = _validate(claude, files)
     made = zips(files)
     output = {**made, **{top: files[top] for top in TOP_FILES}}
-    final = out_dir / f'cide-chat-{now.date().isoformat()}-{head.stdout.strip()[:7]}'
+    final = out_dir / f'cide-chat-{now.date().isoformat()}-{sha[:7]}'
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         _replace_folder(final, output)

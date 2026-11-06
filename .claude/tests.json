@@ -15,11 +15,23 @@
       "name": "root",
       "budget_seconds": 36,
       "paths": ["tests/**", "cide.py", "project_backup.py", "cidelib/**", "rules/**", "machines/**", "settings/**", "hooks/**",
-                "agents/**", "third-party/**", "chat/**", "README.md", "INSTALL.md", "INSTALL.md", ".gitignore", ".claude/skills/**"],
+                "agents/**", "third-party/**", "README.md", "INSTALL.md", "INSTALL.md", ".gitignore", ".claude/skills/**"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
                  "mods/build/**",
                  "mods/cide-look/**", "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/vscode-board/**"],
-      "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "--junitxml={junit}"],
+      "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider",
+                  "--ignore=tests/test_chat_pack.py", "--junitxml={junit}"],
+      "junit": true
+    },
+    {
+      "name": "chat-pack",
+      "budget_seconds": 18,
+      "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py"],
+      "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/website/skill/**",
+                 "skills/production-change/skill/**", "skills/project-analysis/skill/**", "skills/stacks/skill/**",
+                 "third-party/humanizer/**"],
+      "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
       "junit": true
     },
     {

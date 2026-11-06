@@ -3,6 +3,7 @@
   "skills": {
     "website": {
       "variant": "chat/skills/website/SKILL.md",
+      "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
         "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628"
       },
@@ -51,6 +52,7 @@
     },
     "production-change": {
       "variant": "chat/skills/production-change/SKILL.md",
+      "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
         "skills/production-change/skill/SKILL.md": "43a1e3229363ccae227f7a27e67c7d9388feb141fb965bebabdd72bbd831db9c",
         "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
@@ -93,6 +95,7 @@
     },
     "project-analysis": {
       "variant": "chat/skills/project-analysis/SKILL.md",
+      "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
         "skills/project-analysis/skill/SKILL.md": "a3685c7075c20391252829af2226a1136426c91d610b7dde79abb632d0c01871",
         "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
@@ -108,6 +111,7 @@
     },
     "stacks": {
       "variant": "chat/skills/stacks/SKILL.md",
+      "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
         "skills/stacks/skill/SKILL.md": "d24531374be1014a5c3cd869bba7f7650f01f62aa06dc13ac762bb6d3872ff2c",
         "skills/stacks/skill/choose.md": "695306f55d0765e0714aa70f0d8e693d4511816d38ed7f397b008c471f456c98",
