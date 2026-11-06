@@ -6,7 +6,8 @@
       "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
         "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628",
-        "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c"
+        "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c",
+        "skills/website/skill/references/gates.md": "205aedebe2bedac93885f5fd96e42ff3a9843f8d6dae9bd1e5f8b0b32e0c83ed"
       },
       "files": [
         {
@@ -38,7 +39,8 @@
         {
           "path": "references/gates.md",
           "source": "skills/website/skill/references/gates.md",
-          "action": "copy"
+          "action": "chat",
+          "why": "js-rendered and script-error fixes name --render and --render-url, the judged list is walked against screenshots: chat has no browser"
         },
         {
           "path": "references/seo.md",
@@ -166,9 +168,9 @@
           "why": "assumes a Dash app (spec: Dash stack not packed)"
         },
         {
-          "path": "pieces/csv-datatables.md",
           "source": "skills/stacks/skill/pieces/csv-datatables.md",
-          "action": "copy"
+          "action": "drop",
+          "why": "Unreal game tuning in DataTables: not v1 work"
         },
         {
           "source": "skills/stacks/skill/pieces/daemon-thread-jobs.md",
@@ -348,7 +350,7 @@
     "humanizer": {
       "frontmatter": {
         "name": "humanizer",
-        "description": "Rewrite AI-sounding text so it reads like the writer without changing what it says. Use when editing prose for AI tells: not-X-but-Y contrasts, one-line closers, forced triads, filler."
+        "description": "Humanize text: rewrite AI-sounding prose so it reads like the writer, meaning unchanged. Fixes not-X-but-Y contrasts, one-line closers, forced triads, filler."
       },
       "pins": {
         "third-party/humanizer/humanizer/SKILL.md": "0612f1dfb1672b0ea9b97e139bf1f06cabe98d8b27424fe8ff01e1fb4cc99cad"

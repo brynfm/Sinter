@@ -7,9 +7,11 @@ Static checks only: no browser here, so no screenshots and no render checks.
    is built (plain HTML, a single-file app, a static generator, a framework, WordPress). Built by a tool: ask the user
    for the built output (saved pages or the output folder); the checker reads built output only.
 2. List the pages: file, route, landing page or not.
-3. Run the checker once on the work folder:
-   `python <skill folder>/check.py design <folder> --json`,
-   then `python <skill folder>/check.py seo <folder> --json` for a public site only (an internal app: design only).
+3. Run the checker once on the work folder: `python <skill folder>/check.py design <folder>` (at most 40 lines,
+   then the Summary); capped -> `python <skill folder>/check.py design <folder> --json` for all. Then
+   `python <skill folder>/check.py seo <folder>` for a public site only (an internal app: design only).
+   `js-rendered` WARN = content checks skipped, not passed: say so in the report; walk the markup built in the JS
+   strings by eye; never `--render`.
    Read the markup and CSS before the findings: judge the page as a visitor first.
 4. Walk the judged list in `gates.md` against the code (no screenshots).
 5. Report, in this order, for people (plain words; the humanizer pass, if present):

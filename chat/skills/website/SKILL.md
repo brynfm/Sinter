@@ -27,8 +27,10 @@ Read for the job, only that:
 - Say in the result: render checks (overflow, contrast, sticky bars, script errors, fold, widths) were not run, no
   browser here; check those by eye in a browser.
 - No screenshots: walk gates.md's judged list from the code (markup, CSS, text), and say so.
-- Output: changed or new files offered as downloads (one file, or a zip of the folder for several); the report in the
-  reply.
+- `js-rendered` WARN = content checks skipped, not passed: say so in the result; walk the markup built in the JS
+  strings by eye; never `--render`. A page built by its script is never "clean" on exit 0 alone.
+- Output: changed or new files written to the outputs folder (`/mnt/user-data/outputs` when it exists) and offered as
+  downloads (one file, or a zip of the folder for several); the report in the reply.
 
 ## The checker
 

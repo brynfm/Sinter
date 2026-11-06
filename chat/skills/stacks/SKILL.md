@@ -9,7 +9,8 @@ A starter stack per kind of app, made of swappable pieces. Each entry = when to 
 what else was considered. Suggestions, never rules: the user's project decides for itself.
 
 Statuses (say it when citing an entry). "Proven" = in the catalogue author's own projects, not the reader's: the
-reader's org, hosting and rules may differ.
+reader's org, hosting and rules may differ. In entries, "the user" and "CIDE" = the catalogue author and the
+author's tooling repo.
 - `proven`: in real use in one of the author's projects for weeks.
 - `tried`: used in one project, early or small.
 - `suggested`: a default no project of the author's has used yet.
@@ -26,13 +27,14 @@ missing here = not packed; say so, never guess its content.
    - A single-file HTML app that must call an API or be shared: "HTML app -> hosted" below; checks with the website
      skill.
    - A web site or app for many users: [public-web-site](stacks/public-web-site.md); typed code
-     [typescript-web](pieces/typescript-web.md); page checks [playwright-python](pieces/playwright-python.md).
+     [typescript-web](pieces/typescript-web.md); page checks [playwright-python](pieces/playwright-python.md) (needs a
+     machine with a browser; not in chat).
    - A small web app with stored data: [python](pieces/python.md) +
      [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md); hosting is the org's (below).
    - Python data work or a script that runs anywhere: [python](pieces/python.md),
      [python-stdlib-cli](pieces/python-stdlib-cli.md).
    - CI and tests: [ci-pipelines](pieces/ci-pipelines.md); browser tests
-     [playwright-python](pieces/playwright-python.md).
+     [playwright-python](pieces/playwright-python.md) (needs a machine with a browser; not in chat).
    - A choice worth keeping a record of: [decision-records](pieces/decision-records.md).
 3. Adopt, swap or add pieces to fit the project: the project decides. Language follows where the code runs (browser
    only -> JavaScript or TypeScript; anywhere else -> Python by default).
@@ -44,14 +46,16 @@ missing here = not packed; say so, never guess its content.
 ## HTML app -> hosted
 
 Why a local file falls short:
-- Opened from disk (`file://`), the page's origin is `null`. Most APIs refuse it: the browser's cross-origin rules
-  (CORS) block the call unless the server allows that origin, and few do. Some browsers also block `fetch` of other
+- Opened from disk (`file://`), the page's origin is `null`. Many APIs, and most internal ones, refuse it: the
+  browser's cross-origin rules (CORS) block the call unless the server allows that origin (one sending
+  `Access-Control-Allow-Origin: *` accepts `null`; most internal APIs do not). Some browsers also block `fetch` of other
   local files.
 - A file on one machine cannot be shared as a link: each copy drifts, nobody knows which is current, and a fix
   reaches no one.
 - An API key in the page is readable by anyone who opens it: never put keys, passwords or tokens in it.
 
-What to hand over, as a repository:
+What to hand over, as a repository: build it from the user's file (split out assets only when they help) and offer
+it as a zip download; the user pushes it.
 ```
 index.html        the app's page (inline CSS and JS may stay, or move to assets/)
 assets/           styles, scripts, images, fonts the page loads (relative paths)
@@ -62,6 +66,8 @@ tests/            optional: checks for the app's logic (a browser test needs a m
 - Relative paths throughout (`assets/app.js`, never `C:\...` or `file://`), so it runs from any host path.
 - Before handing over: the website skill's checks clean, or each finding explained.
 
-Then: push the repository to the org's git server; the org's deploy pipeline builds and hosts it. The org owns
-hosting, sign-in and secrets: the API key lives in the org's secret store or a server-side proxy, never in the page.
-Ask the org's platform team which pipeline and template to use; name no host here.
+Then: the user pushes the repository to the org's git server; the org's deploy pipeline builds and hosts it. The
+org owns hosting, sign-in and secrets: the API key lives in the org's secret store or a server-side proxy, never in
+the page. Ask the org's platform team which pipeline and template to use; name no host here. No org pipeline: ask
+the user who hosts internal tools, never pick a host for them.
+- [vercel](pieces/vercel.md) is for a public site the user owns; an internal app goes through the org.
