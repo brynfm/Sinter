@@ -86,7 +86,7 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     hook = ROOT / 'hooks' / 'cide-notice.py'
-    cwd = tmp_path / 'elsewhere'
+    cwd = world.home / 'elsewhere'  # under home: the walk stops inside tmp
     cwd.mkdir()
     (cwd / 'file.txt').write_text('x')  # non-git, not empty: no nudge
     done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
@@ -118,7 +118,7 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
     world = World(tmp_path)
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    cwd = tmp_path / 'elsewhere'
+    cwd = world.home / 'elsewhere'
     cwd.mkdir()
     (cwd / 'file.txt').write_text('x')
     done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
@@ -203,7 +203,7 @@ def test_nudge_is_silent_in_a_non_git_folder_with_files(tmp_path):
     folder = tmp_path / 'plain'
     folder.mkdir()
     (folder / 'a.txt').write_text('x')
-    assert load_hook().project_nudge(folder, tmp_path / 'home', None) is None
+    assert load_hook().project_nudge(folder, tmp_path, None) is None  # home = tmp_path: the walk stops inside tmp
 
 
 def test_nudge_walk_stops_after_32_levels(tmp_path):
@@ -218,7 +218,7 @@ def test_nudge_walk_stops_after_32_levels(tmp_path):
     deeper = folder / 'a'
     deeper.mkdir()
     (deeper / 'f.txt').write_text('x')
-    assert hook.project_nudge(deeper, tmp_path / 'home', None) is None  # 33 up: not found, folder not empty
+    assert hook.project_nudge(deeper, tmp_path, None) is None  # 33 up: not found, folder not empty
 
 
 def test_nudge_never_opens_a_file(tmp_path, monkeypatch):
@@ -288,3 +288,86 @@ def test_the_hook_is_silent_in_home(tmp_path):
     installed(world)
     (world.home / '.git').mkdir()
     assert run_hook(world, world.home).stdout == b''
+
+
+def test_the_hook_default_root_is_the_configs():
+    from cidelib import config
+    assert load_hook().ROOT_DEFAULT == config.ROOT_DEFAULT
+
+
+def test_a_git_file_linked_worktree_or_submodule_is_silent(tmp_path):
+    top = tmp_path / 'linked'
+    top.mkdir()
+    (top / '.git').write_text('gitdir: elsewhere')  # never read
+    (top / 'sub').mkdir()
+    hook = load_hook()
+    assert hook.project_nudge(top, tmp_path, None) is None
+    assert hook.project_nudge(top / 'sub', tmp_path, None) is None
+
+
+def test_main_prints_nothing_when_home_cannot_be_found(monkeypatch, capfdbinary):
+    hook = load_hook()
+
+    def no_home(*args, **kwargs):
+        raise RuntimeError('no home')
+
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    monkeypatch.setattr(pathlib.Path, 'home', no_home)
+    assert hook.main() == 0
+    assert capfdbinary.readouterr().out == b''
+
+
+def test_the_walk_uses_the_real_paths_once(tmp_path):
+    real = git_tree(tmp_path, 'real')
+    (real / 'sub').mkdir()
+    link = tmp_path / 'link'
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('no symlinks here')
+    hook = load_hook()
+    assert hook.project_nudge(link / 'sub', tmp_path / 'home', None) == NUDGE
+    assert hook.project_nudge(link, tmp_path / 'home', real) is None  # root through another name
+
+
+def record_for(world, machine='home', **extra):
+    return {'cide': str(world.cide), 'machine': machine, **extra}
+
+
+def test_projects_root_reads_a_machine_list_and_the_local_copy(tmp_path):
+    world = World(tmp_path)
+    hook = load_hook()
+    world.machine({'root': '{home}/work'})
+    assert hook.projects_root(world.claude, world.home, record_for(world)) == world.home / 'work'
+    world.live_file('cide/machine.json', json.dumps({'root': '{claude}/mine'}))
+    assert hook.projects_root(world.claude, world.home, record_for(world, 'local')) == world.claude / 'mine'
+    assert hook.projects_root(world.claude, world.home, record_for(world, root='{home}/r')) == world.home / 'r'
+
+
+@pytest.mark.parametrize('record', [None, [], 'text', 5, {}, {'cide': 5}, {'machine': 'home'}])
+def test_projects_root_is_none_for_a_garbage_record(tmp_path, record):
+    world = World(tmp_path)
+    assert load_hook().projects_root(world.claude, world.home, record) is None
+
+
+def test_projects_root_refuses_a_machine_name_that_leaves_the_machines_folder(tmp_path):
+    world = World(tmp_path)
+    hook = load_hook()
+    world.cide_file('x.json', json.dumps({'root': '/elsewhere'}))  # cide/machines/../x.json
+    assert hook.projects_root(world.claude, world.home, record_for(world, '../x')) is None
+    outside = tmp_path / 'abs.json'
+    outside.write_text(json.dumps({'root': '/elsewhere'}))
+    assert hook.projects_root(world.claude, world.home, record_for(world, str(tmp_path / 'abs'))) is None
+    assert hook.projects_root(world.claude, world.home, record_for(world, 'home')) is not None  # a plain name works
+
+
+def test_projects_root_reads_at_most_64k_of_a_machine_list(tmp_path):
+    world = World(tmp_path)
+    world.machine({'root': '/elsewhere', 'pad': 'a' * 70000})
+    assert load_hook().projects_root(world.claude, world.home, record_for(world)) is None
+
+
+def test_the_hook_nudges_with_a_garbage_install_record(tmp_path):
+    world = World(tmp_path)
+    world.live_file('cide/installed.json', '{broken')
+    assert run_hook(world, git_tree(world.home)).stdout.decode().splitlines() == [NUDGE]
