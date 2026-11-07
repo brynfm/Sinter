@@ -1083,6 +1083,111 @@ def test_task_start_runs_at_mode_0644_from_the_extracted_pack(real, tmp_path):
     assert 'brief:' in done.stdout and 'base:' in done.stdout, done.stdout
 
 
+MATTPOCOCK = ('codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grilling', 'writing-for-agents')
+
+
+def test_the_mattpocock_set_and_design_direction_are_packed_for_both_surfaces(real):
+    files, manifest, made = real
+    for name in (*MATTPOCOCK, 'security-audit', 'design-direction'):
+        text = files[f'skills/{name}/SKILL.md'].decode('utf-8')
+        assert not manifest['skills'][name].get('stub') and 'Stub.' not in text.splitlines(), name
+        assert 'variant' not in manifest['skills'][name], name  # generated from the upstream SKILL.md
+        assert chat_pack.IN_CHAT in text and chat_pack.IN_CLAUDE_CODE in text, name
+        assert section(text, chat_pack.IN_CHAT).strip().count('\n') >= 2, name
+        for path, each in packed_text(files, name).items():
+            assert path == 'NOTICE.txt' or '<skill-dir>' not in each and 'run-node' not in each, (name, path)
+
+
+def test_codebase_design_designs_the_options_in_sequence_in_chat(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'codebase-design')
+    assert {'SKILL.md', 'DEEPENING.md', 'DESIGN-IT-TWICE.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    chat = section(packed['SKILL.md'], chat_pack.IN_CHAT)
+    assert 'in sequence' in chat and 'DESIGN-IT-TWICE.md' in chat
+    assert 'where you have no sub-agents' in packed['DESIGN-IT-TWICE.md']  # the shared file says it too
+    assert 'DESIGN-IT-TWICE.md: ' in packed['NOTICE.txt']
+
+
+def test_diagnosing_bugs_works_on_uploaded_code_in_the_sandbox_in_chat(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'diagnosing-bugs')
+    assert {'SKILL.md', 'scripts/hitl-loop.template.sh', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    chat = section(packed['SKILL.md'], chat_pack.IN_CHAT)
+    assert 'uploaded' in chat and 'sandbox' in chat and 'no browser' in chat and 'no git' in chat
+    assert 'bash <skill folder>/scripts/hitl-loop.template.sh' in packed['SKILL.md']
+    assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
+
+
+def test_domain_modeling_hands_the_files_over_as_downloads_in_chat(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'domain-modeling')
+    assert {'SKILL.md', 'GLOSSARY-FORMAT.md', 'ADR-FORMAT.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    chat = section(packed['SKILL.md'], chat_pack.IN_CHAT)
+    assert 'outputs' in chat and 'download' in chat and 'GLOSSARY.md' in chat
+    assert 'commit' in section(packed['SKILL.md'], chat_pack.IN_CLAUDE_CODE).lower()
+    kept = {'GLOSSARY-MAP.md', '0001-slug.md', '0002-slug.md'}
+    assert kept <= set(manifest['skills']['domain-modeling']['project_files'])
+    assert sum(1 for entry in manifest['allow'] if entry['file'] == 'skills/domain-modeling/GLOSSARY-FORMAT.md') == 3
+
+
+def test_grilling_looks_facts_up_in_the_thread_or_asks_in_chat(real):
+    files, manifest, made = real
+    text = files['skills/grilling/SKILL.md'].decode('utf-8')
+    chat = section(text, chat_pack.IN_CHAT)
+    assert 'look each fact up yourself in this thread' in chat and 'ask the user only' in chat
+    body = text.replace(chat, '')
+    assert 'dispatch a sub-agent to find it' not in body and 'with a sub-agent where you have one' in body
+
+
+def test_writing_for_agents_ships_its_skill_mechanics_and_names_the_files(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'writing-for-agents')
+    assert {'SKILL.md', 'SKILL-MECHANICS.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    assert 'outputs' in section(packed['SKILL.md'], chat_pack.IN_CHAT)
+    assert 'edit' in section(packed['SKILL.md'], chat_pack.IN_CLAUDE_CODE).lower()
+
+
+def test_security_audit_in_chat_names_no_node_script(real):
+    chat = section(real[0]['skills/security-audit/SKILL.md'].decode('utf-8'), chat_pack.IN_CHAT)
+    assert chat.strip() and '.cjs' not in chat and 'node ' not in chat
+    assert 'guidance' in chat.lower() and 'pasted' in chat and 'uploaded' in chat
+
+
+def test_security_audit_ships_no_tests_or_run_node(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'security-audit')
+    assert not [path for path in files if path.startswith('skills/security-audit/') and
+                (path.endswith('.test.cjs') or 'run-node' in path)]
+    assert {'validate-findings.cjs', 'validate-coverage-ledger.cjs', 'report-schema.json'} <= set(packed)
+    assert 'node <skill folder>/validate-findings.cjs <output-dir>/findings.json' in packed['VALIDATION-AND-REPORTING.md']
+    assert 'node <skill folder>/validate-coverage-ledger.cjs' in packed['RECONNAISSANCE.md']
+    assert not [path for path, each in packed.items() if 'CIDE:' in each or 'python3 <skill' in each], 'run-node lines'
+    notice = packed['NOTICE.txt']
+    assert 'run-node.py: not shipped' in notice and 'validate-findings.test.cjs: not shipped' in notice
+    assert 'validate-coverage-ledger.test.cjs: not shipped' in notice
+    assert 'only when the user explicitly asks for an audit' in descriptions(files)['security-audit']
+
+
+def test_no_packed_file_names_the_claude_security_plugin(real):
+    files = real[0]
+    assert not [path for path, data in files.items() if b'claude-security' in data]
+
+
+def test_design_direction_is_the_frontend_design_source_under_its_own_name(real):
+    files, manifest, made = real
+    text = files['skills/design-direction/SKILL.md'].decode('utf-8')
+    assert text.startswith('---\nname: design-direction\n') and '\n# Design Direction\n' in text
+    assert 'Frontend Design' not in text and 'name: frontend-design' not in text
+    packed = packed_text(files, 'design-direction')
+    assert {'SKILL.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    assert 'Frontend Design' in packed['NOTICE.txt'] and 'Design Direction' in packed['NOTICE.txt']
+    assert files['skills/design-direction/LICENSE.txt'] == \
+        (ROOT / 'third-party/frontend-design/frontend-design/LICENSE.txt').read_bytes()
+    edit = manifest['skills']['design-direction']['files'][0]['replace']
+    assert edit == [{'old': '# Frontend Design', 'new': '# Design Direction', 'count': 1}]
+    assert 'outputs' in section(text, chat_pack.IN_CHAT)
+
+
 def test_a_skill_that_needs_another_names_it(real):
     manifest = {'skills': {'a': {'needs': ['b']}, 'b': {}}}
     assert chat_pack.needs_problems({'skills/a/SKILL.md': b'Uses b.\n', 'skills/b/SKILL.md': b''}, manifest) == [

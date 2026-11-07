@@ -1262,55 +1262,112 @@
       ]
     },
     "codebase-design": {
-      "stub": true,
       "frontmatter": {
         "name": "codebase-design",
         "description": "Shared vocabulary for deep modules. Use when designing or improving a module's interface, deciding where a seam goes, or when another skill needs the deep-module vocabulary."
       },
-      "variant": "chat/skills/codebase-design/SKILL.md",
-      "variant_of": "third-party/mattpocock/codebase-design/SKILL.md",
       "pins": {
-        "third-party/mattpocock/codebase-design/SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2"
+        "third-party/mattpocock/codebase-design/SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
+        "third-party/mattpocock/codebase-design/DESIGN-IT-TWICE.md": "52b52e75655a27aea59c6966b410bac82448968ad46ef1ebb9f07c274e3ae010"
       },
       "origin": "mattpocock",
+      "surfaces": {
+        "chat": "Design the interface options one after another in this thread, in sequence, with no helper agents. Follow DESIGN-IT-TWICE.md with one change: where it says to spawn sub-agents, write each design yourself, each under its own constraint from that file, and show them one at a time before the comparison. Code to restructure arrives as uploads; a written-up design goes back as a download in the outputs folder when it is long.",
+        "claude_code": "Read the code in the repo before naming a candidate. Where helper agents exist, run the parallel designs of DESIGN-IT-TWICE.md with them; where they do not, write the designs yourself one after another. Record a design that is kept as a note or decision record in the repo only when the user asks."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/mattpocock/codebase-design/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        },
+        {
+          "path": "DEEPENING.md",
+          "source": "third-party/mattpocock/codebase-design/DEEPENING.md",
+          "action": "copy"
+        },
+        {
+          "path": "DESIGN-IT-TWICE.md",
+          "source": "third-party/mattpocock/codebase-design/DESIGN-IT-TWICE.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "use this parallel sub-agent pattern.",
+              "new": "use this parallel sub-agent pattern; where you have no sub-agents (in chat), write each design yourself, one after another, each under its own constraint.",
+              "count": 1
+            }
+          ],
+          "why": "a surface with no helper agents designs the options in sequence"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "DESIGN-IT-TWICE.md: one sentence added for a surface with no helper agents (the designs written in sequence); the text is as upstream.",
+        "Both surface parts added."
       ]
     },
     "diagnosing-bugs": {
-      "stub": true,
       "frontmatter": {
         "name": "diagnosing-bugs",
         "description": "Diagnosis loop for hard bugs and performance regressions. Use when asked to debug or diagnose, or when something is broken, throwing, failing or slow."
       },
-      "variant": "chat/skills/diagnosing-bugs/SKILL.md",
-      "variant_of": "third-party/mattpocock/diagnosing-bugs/SKILL.md",
       "pins": {
-        "third-party/mattpocock/diagnosing-bugs/SKILL.md": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d"
+        "third-party/mattpocock/diagnosing-bugs/SKILL.md": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d",
+        "third-party/mattpocock/diagnosing-bugs/scripts/hitl-loop.template.sh": "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503"
       },
       "origin": "mattpocock",
+      "surfaces": {
+        "chat": "The code arrives as uploaded files and the bug as a pasted error, log or description. Build the feedback loop in the sandbox: run a test, a script or the program itself against the uploaded files and read the output.\n\n- The sandbox has no browser and no git: skip way 4 (headless browser script) and way 8 (`git bisect run`); use the others, with a fixture or a captured trace the user uploads.\n- Way 10 (the HITL script) needs a person at a terminal: ask the user to do the steps and paste what they see, then work from that.\n- Fixed files and the regression test go back as downloads in the outputs folder; state the hypothesis that held in the reply.",
+        "claude_code": "Run the loop in the repo. `git bisect run` needs history: a shallow clone (Claude Code on the web) has none, so fetch deeper first. A headless browser script works where Chrome is installed (the web VM has it). The HITL script needs a person at a terminal; on the web there is none, so ask the user to do the steps and paste what they see. Commit the fix and its regression test by pathspec, with the confirmed hypothesis in the message."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/mattpocock/diagnosing-bugs/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "`scripts/hitl-loop.template.sh`",
+              "new": "`bash <skill folder>/scripts/hitl-loop.template.sh`",
+              "count": 2
+            }
+          ],
+          "why": "a packed script runs through its interpreter by a path in the skill folder: an upload drops the exec bit"
+        },
+        {
+          "path": "scripts/hitl-loop.template.sh",
+          "source": "third-party/mattpocock/diagnosing-bugs/scripts/hitl-loop.template.sh",
+          "action": "copy"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "The two mentions of scripts/hitl-loop.template.sh name the interpreter and the skill folder.",
+        "Both surface parts added."
       ]
     },
     "domain-modeling": {
-      "stub": true,
       "frontmatter": {
         "name": "domain-modeling",
         "description": "Build and sharpen a project's domain model. Use when discussing its terminology, writing or editing its glossary, or recording an architecture decision (ADR)."
       },
-      "variant": "chat/skills/domain-modeling/SKILL.md",
-      "variant_of": "third-party/mattpocock/domain-modeling/SKILL.md",
       "pins": {
         "third-party/mattpocock/domain-modeling/SKILL.md": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
         "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
         "third-party/mattpocock/domain-modeling/ADR-FORMAT.md": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0"
       },
       "origin": "mattpocock",
-      "changes": [
-        "A stub: its body is written before the pack ships."
-      ],
+      "surfaces": {
+        "chat": "The repo is not here: the project arrives as uploads or as the conversation. Work the glossary and the decisions in the reply, and hand each file you create or change (GLOSSARY.md, GLOSSARY-MAP.md, an ADR) back as a download in the outputs folder, named by the repo path it belongs at. The user places it; say so once. Keep the inline discipline: write a term into the glossary text the moment it resolves, and hand the file over when the session settles or the user asks.",
+        "claude_code": "Create and update the files in the repo as the text says, lazily. Commit each by pathspec when its term or decision is settled: the glossary line and the code it names belong in one history."
+      },
       "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/mattpocock/domain-modeling/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        },
         {
           "path": "GLOSSARY-FORMAT.md",
           "source": "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md",
@@ -1322,6 +1379,9 @@
           "action": "copy"
         }
       ],
+      "changes": [
+        "Both surface parts added; the text is as upstream."
+      ],
       "project_files": {
         "GLOSSARY-MAP.md": "the map file the glossary format describes, in the reader's repo",
         "0001-slug.md": "the first ADR file name the ADR format describes, in the reader's repo",
@@ -1329,67 +1389,281 @@
       }
     },
     "grilling": {
-      "stub": true,
       "frontmatter": {
         "name": "grilling",
         "description": "Grill the user relentlessly about a plan, decision or idea. Use when the user wants to stress-test their thinking or says grill me."
       },
-      "variant": "chat/skills/grilling/SKILL.md",
-      "variant_of": "third-party/mattpocock/grilling/SKILL.md",
       "pins": {
         "third-party/mattpocock/grilling/SKILL.md": "befdff1e27a1dfe2a294d5871169ac1afe16d983911daa4f32627514a48c1e15"
       },
       "origin": "mattpocock",
+      "surfaces": {
+        "chat": "There are no helper agents here: look each fact up yourself in this thread (the uploaded files, the sandbox, a web search where you have one) and ask the user only what only they can answer. Keep the rounds: number the frontier questions, recommend an answer to each, wait. When the frontier is empty, write the settled design tree in the reply; a long one goes back as a download in the outputs folder.",
+        "claude_code": "Look facts up in the repo and the tools at hand. Where the Agent tool exists, a lookup can go to a helper agent while you ask the rest of the frontier; where it does not, look it up yourself. Write nothing into the repo until the user confirms the shared understanding."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/mattpocock/grilling/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "dispatch a sub-agent to find it;",
+              "new": "look it up, with a sub-agent where you have one;",
+              "count": 1
+            },
+            {
+              "old": "wait for the sub-agent to report;",
+              "new": "wait for the answer;",
+              "count": 1
+            }
+          ],
+          "why": "a surface with no helper agents looks the fact up itself; the surface part says how"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "The fact lookup no longer assumes a sub-agent: two phrases reworded, the surface part says what replaces it.",
+        "Both surface parts added."
       ]
     },
     "writing-for-agents": {
-      "stub": true,
       "frontmatter": {
         "name": "writing-for-agents",
         "description": "Writing documents for agents. Use when creating or editing a skill, or changing AGENTS.md or CLAUDE.md."
       },
-      "variant": "chat/skills/writing-for-agents/SKILL.md",
-      "variant_of": "third-party/mattpocock/writing-for-agents/SKILL.md",
       "pins": {
         "third-party/mattpocock/writing-for-agents/SKILL.md": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"
       },
       "origin": "mattpocock",
+      "surfaces": {
+        "chat": "You write the document in the reply or as a file in the outputs folder, named for the path it belongs at in the repo or the skill folder; the user places it. A skill you write for upload is a folder with a SKILL.md; give the files together as downloads.",
+        "claude_code": "Edit the files in the repo. Read SKILL-MECHANICS.md only when the document is a skill. Cut a no-op line and a stale one while editing a file; do not sweep other files for it."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/mattpocock/writing-for-agents/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        },
+        {
+          "path": "SKILL-MECHANICS.md",
+          "source": "third-party/mattpocock/writing-for-agents/SKILL-MECHANICS.md",
+          "action": "copy"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
-      ]
+        "Both surface parts added; the text is as upstream."
+      ],
+      "project_files": {
+        "package.json": "the example file the text names as a source of truth, in the reader's repo"
+      }
     },
     "security-audit": {
-      "stub": true,
       "frontmatter": {
         "name": "security-audit",
         "description": "Security audit and vulnerability review of code, APIs, services, CLIs and daemons. Use only when the user explicitly asks for an audit, pen test or security report, not for a passing question."
       },
-      "variant": "chat/skills/security-audit/SKILL.md",
-      "variant_of": "third-party/cloudflare/security-audit/SKILL.md",
       "pins": {
-        "third-party/cloudflare/security-audit/SKILL.md": "205be97c323ef6d1272eef78129600bf719b72b0eae3e3a835c224f103834e53"
+        "third-party/cloudflare/security-audit/SKILL.md": "205be97c323ef6d1272eef78129600bf719b72b0eae3e3a835c224f103834e53",
+        "third-party/cloudflare/security-audit/RECONNAISSANCE.md": "f3f33afd4ce9b02e68be8a4105f9949e0ea3cb59c8aed65f4fdfd07f7b579668",
+        "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "b1e8436a42e10e20217151c01d2f1bda7bea1e4efc0ec0d74d9379a96f9a6b51"
       },
       "origin": "cloudflare",
+      "surfaces": {
+        "chat": "Guidance mode only, on pasted or uploaded code. Review what the user gave you against the parts of this skill that fit (the core principles, ATTACK-CLASSES.md, the companion for the code at hand) and answer in the reply: the boundary crossed, the evidence, the severity, the smallest fix. There are no helper agents, no validators and no audit directory in chat. If the user asks for the full audit, say it needs Claude Code (many agents, a validator run, an output directory) and offer a focused review of the uploaded files instead. Write findings as a file in the outputs folder only on request.",
+        "claude_code": "Guidance mode stays the default; the full audit runs only on an explicit ask. The six phases use helper agents where the Agent tool exists. Phase 4 runs `node <skill folder>/validate-findings.cjs` and `node <skill folder>/validate-coverage-ledger.cjs`, which need node on PATH (Claude Code on the web has it); with none the run ends incomplete by rule (b). The output directory sits outside the target and writes nothing into the repo; copy the report into the repo only when the user asks. On the web the VM disappears with the session, so hand the report over before it ends."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/cloudflare/security-audit/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "CIDE: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.\n\n",
+              "new": "",
+              "count": 1
+            }
+          ],
+          "why": "the local run-node line is not upstream's and names a file that is not shipped; the validators run with node on PATH"
+        },
+        {
+          "path": "RECONNAISSANCE.md",
+          "source": "third-party/cloudflare/security-audit/RECONNAISSANCE.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "(no `node`: `python3 <skill-dir>/run-node.py` in its place, CIDE) ",
+              "new": "",
+              "count": 1
+            },
+            {
+              "old": "`node <skill-dir>/validate-coverage-ledger.cjs",
+              "new": "`node <skill folder>/validate-coverage-ledger.cjs",
+              "count": 1
+            }
+          ],
+          "why": "the run-node.py pointer is not shipped; the validator is called by its path in the skill folder"
+        },
+        {
+          "path": "VALIDATION-AND-REPORTING.md",
+          "source": "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "No `node` on PATH: `python3 <skill-dir>/run-node.py` in its place (CIDE; SKILL.md says how).\n\n",
+              "new": "",
+              "count": 1
+            },
+            {
+              "old": "node <skill-dir>/validate-",
+              "new": "node <skill folder>/validate-",
+              "count": 2
+            }
+          ],
+          "why": "the run-node.py pointer is not shipped; the validators are called by their paths in the skill folder"
+        },
+        {
+          "path": "AI-AND-LLM.md",
+          "source": "third-party/cloudflare/security-audit/AI-AND-LLM.md",
+          "action": "copy"
+        },
+        {
+          "path": "ATTACK-CLASSES.md",
+          "source": "third-party/cloudflare/security-audit/ATTACK-CLASSES.md",
+          "action": "copy"
+        },
+        {
+          "path": "CLIENT-SIDE.md",
+          "source": "third-party/cloudflare/security-audit/CLIENT-SIDE.md",
+          "action": "copy"
+        },
+        {
+          "path": "CLOUD-AND-DEPLOYMENT.md",
+          "source": "third-party/cloudflare/security-audit/CLOUD-AND-DEPLOYMENT.md",
+          "action": "copy"
+        },
+        {
+          "path": "DATA-ISOLATION-AND-LIFECYCLE.md",
+          "source": "third-party/cloudflare/security-audit/DATA-ISOLATION-AND-LIFECYCLE.md",
+          "action": "copy"
+        },
+        {
+          "path": "DESKTOP-MOBILE-AND-LOCAL-IPC.md",
+          "source": "third-party/cloudflare/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md",
+          "action": "copy"
+        },
+        {
+          "path": "HUNTING.md",
+          "source": "third-party/cloudflare/security-audit/HUNTING.md",
+          "action": "copy"
+        },
+        {
+          "path": "MEMORY-SAFETY-AND-BINARY.md",
+          "source": "third-party/cloudflare/security-audit/MEMORY-SAFETY-AND-BINARY.md",
+          "action": "copy"
+        },
+        {
+          "path": "PROTOCOLS-RPC-AND-MESSAGING.md",
+          "source": "third-party/cloudflare/security-audit/PROTOCOLS-RPC-AND-MESSAGING.md",
+          "action": "copy"
+        },
+        {
+          "path": "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md",
+          "source": "third-party/cloudflare/security-audit/RESOURCE-EXHAUSTION-AND-AVAILABILITY.md",
+          "action": "copy"
+        },
+        {
+          "path": "SUPPLY-CHAIN-AND-RELEASE.md",
+          "source": "third-party/cloudflare/security-audit/SUPPLY-CHAIN-AND-RELEASE.md",
+          "action": "copy"
+        },
+        {
+          "path": "WEB-PROTOCOL-AND-AUTH.md",
+          "source": "third-party/cloudflare/security-audit/WEB-PROTOCOL-AND-AUTH.md",
+          "action": "copy"
+        },
+        {
+          "path": "report-schema.json",
+          "source": "third-party/cloudflare/security-audit/report-schema.json",
+          "action": "copy"
+        },
+        {
+          "path": "validate-findings.cjs",
+          "source": "third-party/cloudflare/security-audit/validate-findings.cjs",
+          "action": "copy"
+        },
+        {
+          "path": "validate-coverage-ledger.cjs",
+          "source": "third-party/cloudflare/security-audit/validate-coverage-ledger.cjs",
+          "action": "copy"
+        },
+        {
+          "source": "third-party/cloudflare/security-audit/run-node.py",
+          "action": "drop",
+          "why": "a local launcher for machines with no node on PATH (VS Code's own); a chat sandbox or a web VM has node or none"
+        },
+        {
+          "source": "third-party/cloudflare/security-audit/validate-findings.test.cjs",
+          "action": "drop",
+          "why": "the validator's own tests: not needed to run it"
+        },
+        {
+          "source": "third-party/cloudflare/security-audit/validate-coverage-ledger.test.cjs",
+          "action": "drop",
+          "why": "the validator's own tests: not needed to run it"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
-      ]
+        "Both validators are called as `node <skill folder>/<validator>`; the three run-node.py pointers are removed.",
+        "Both surface parts added."
+      ],
+      "project_files": {
+        "findings.json": "an audit output file written in the audited project's output directory",
+        "coverage-ledger.json": "an audit output file written in the audited project's output directory",
+        "run-metadata.json": "an audit output file written in the audited project's output directory",
+        "architecture.md": "an audit output file written in the audited project's output directory",
+        "REPORT.md": "an audit output file written in the audited project's output directory",
+        "FINDINGS-DETAIL.md": "an audit output file written in the audited project's output directory",
+        "NEEDS-VALIDATION.md": "an audit output file written in the audited project's output directory",
+        "credentials.json": "an audit output file written in the audited project's output directory"
+      }
     },
     "design-direction": {
-      "stub": true,
       "frontmatter": {
         "name": "design-direction",
         "description": "Distinctive, intentional visual design for new UI or a reshaped one: aesthetic direction, typography, and choices that do not read as templated defaults."
       },
-      "variant": "chat/skills/design-direction/SKILL.md",
-      "variant_of": "third-party/frontend-design/frontend-design/SKILL.md",
       "pins": {
         "third-party/frontend-design/frontend-design/SKILL.md": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
       },
       "origin": "frontend-design",
+      "surfaces": {
+        "chat": "Deliver the design as files in the outputs folder: one self-contained HTML file with its CSS, and the design plan in the reply before the code. Critique with a screenshot only if the sandbox can render the page; otherwise review the file against the plan by reading it.",
+        "claude_code": "Build in the repo, in the stack the project already uses. Take screenshots to critique where a browser is installed (the web VM has Chrome). Commit the design by pathspec when the user accepts it."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/frontend-design/frontend-design/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "# Frontend Design",
+              "new": "# Design Direction",
+              "count": 1
+            }
+          ],
+          "why": "the title follows the new name; Anthropic ships an example skill named frontend-design"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Renamed: the title `# Frontend Design` is `# Design Direction`, and the skill is design-direction.",
+        "Both surface parts added."
       ]
     }
   },
@@ -1594,6 +1868,66 @@
       "file": "skills/requesting-code-review/SKILL.md",
       "term": "coordinator",
       "why": "plain English in a rationalization row ('You're the coordinator'): the session that dispatches, not a named session"
+    },
+    {
+      "file": "skills/domain-modeling/SKILL.md",
+      "term": "0001-event-sourced-orders.md",
+      "why": "an example ADR file name in the sample repo tree, not a packed file"
+    },
+    {
+      "file": "skills/domain-modeling/SKILL.md",
+      "term": "0002-postgres-for-write-model.md",
+      "why": "an example ADR file name in the sample repo tree, not a packed file"
+    },
+    {
+      "file": "skills/security-audit/SKILL.md",
+      "term": "tmp",
+      "why": "the system temp folder of the audited machine, named as a place not to write; not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "origin",
+      "why": "the browser origin in `postMessage`/origin trust, not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "debug",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "admin",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "test",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "status",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "health",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "metrics",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "env",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "skills/security-audit/ATTACK-CLASSES.md",
+      "term": "config",
+      "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
     }
   ]
 }
