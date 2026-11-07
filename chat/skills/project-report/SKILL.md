@@ -10,15 +10,19 @@ The user's figures, a table or CSV. Nothing is looked up or invented; a missing 
 unknown.
 
 - Project line, one per project: `project`, `start`, `due`, `due_reason`, `last_report`.
-- Task rows, one per task: `task`, `state` (todo, doing, done, held or blocked), `owner`, `done_on`, `note`.
+- Task rows, one per task: `project` (when there are several projects), `task`, `state` (todo, doing, done, held or
+  blocked), `owner`, `done_on`, `note`. Leave dropped tasks out of the rows: they count nowhere.
 
 ## Rules
 
 - Numbers are copied or counted from the user's rows, never rounded differently or estimated. Every task counts one.
-  Percent done = done tasks / all tasks, whole percent, shown with both counts.
+  Percent done = done tasks / all tasks, whole percent rounded down, shown with both counts. Held and blocked tasks
+  count, and are not done. Share of time gone = (today - start) / (due - start), kept between 0 and 1; start equal to
+  due: 0 before that day, 1 from it.
 - No effort, no estimate, no ETA, no task dates beyond `done_on`: the project's start and due, with its reason, are
   the only plan dates.
-- State, in this order: no tasks -> no tasks yet; all done -> done; no `due` -> no date; today past `due` -> late;
+- State is derived from the rows, never taken on trust, in this order: no tasks -> no tasks yet; all counted tasks
+  done -> done; no `due` -> no date; today past `due` -> late;
   share of time gone (start to due) ahead of the share done by more than 20 points -> at risk; else on track. At risk
   or late: say why in numbers (time gone against done). Colours or emoji only when the user's template maps them.
 - Honest: new tasks lower the percent; say "scope grew" with the counts against the previous report's `Progress:`
@@ -38,11 +42,13 @@ unknown.
 
 ## In chat
 
-The figures arrive pasted or as an uploaded CSV or sheet. Save the report as a download in the outputs folder
+The figures arrive pasted or as an uploaded CSV or sheet. The previous report, or its `Progress:` line, arrives too;
+without it, say the scope comparison is unavailable. Save the report as a download in the outputs folder
 (`<date>-status.md`; several projects: `<date>-portfolio.md`), and give the headline in the reply.
 
 ## In Claude Code
 
-The figures come from a repo file the user names. Save the report to `docs/reports/<date>-status.md` (several
-projects: `<date>-portfolio.md`; a second report the same day: suffix `-2`) and read the earlier reports in that folder
-for the previous `Progress:` line. Commit it by pathspec on the user's word, and push the working branch.
+The figures come from a repo file the user names. The previous report file is the latest one in `docs/reports/`: read
+its `Progress:` line for the scope comparison. Save the report to `docs/reports/<date>-status.md` (several projects:
+`<date>-portfolio.md`; a second report the same day: suffix `-2`). Commit it by pathspec on the user's word, and push
+the working branch.

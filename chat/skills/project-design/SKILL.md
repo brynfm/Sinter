@@ -44,7 +44,7 @@ template, if they name one, binds instead: its header, sections and notes.
 
 ## In chat
 
-The design lives in a markdown file the user keeps: the conversation may end. Build it in the sandbox from the template
+The analysis arrives pasted or uploaded; without it, step 1's no-analysis header. The design lives in a markdown file the user keeps: the conversation may end. Build it in the sandbox from the template
 and hand it over as a download in the outputs folder (`design-<slug>.md`) after each closed step. To continue later,
 the user uploads it.
 

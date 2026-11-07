@@ -663,6 +663,7 @@ def test_project_design_runs_in_one_conversation(real):
     chat, code = section(skill, chat_pack.IN_CHAT), section(skill, chat_pack.IN_CLAUDE_CODE)
     assert 'knowledge skill' in skill and 'questions' in chat and 'forward' in chat
     assert 'subagent' in code  # the user or a subagent answers, never another session
+    assert 'The analysis arrives pasted or uploaded' in chat
     outside = skill.replace(chat, '').replace(code, '')
     assert 'subagent' not in outside and 'session' not in outside
 
@@ -682,6 +683,21 @@ def test_project_report_reads_the_users_figures(real):
     assert '`Reported:`' in template and 'Progress: <done>/<counted>' in template
     assert 'docs/reports/<date>-status.md' in section(skill, chat_pack.IN_CLAUDE_CODE)
     assert 'outputs folder' in section(skill, chat_pack.IN_CHAT)
+    chat, code = section(skill, chat_pack.IN_CHAT), section(skill, chat_pack.IN_CLAUDE_CODE)
+    assert 'when there are several projects' in skill and 'rounded down' in skill and 'derived from the rows' in skill
+    assert 'previous report' in chat and '`Progress:`' in chat and 'scope comparison is unavailable' in chat
+    assert 'previous report file' in code and 'docs/reports/' in code
+    state_line = ' '.join(re.search(r'^- State.*?(?=^- |\n\n)', skill, re.M | re.S).group(0).split())
+    words = ['no tasks yet', 'done', 'no date', 'late', 'at risk', 'on track']  # the order the rules read them in
+    found = [state_line.index(f'-> {word}' if word != 'on track' else 'else on track') for word in words]
+    assert found == sorted(found) and len(set(found)) == 6
+
+
+def test_the_report_names_the_at_risk_gap_sessions_uses():
+    source = (ROOT / 'skills/sessions/skill/sessions_projects.py').read_text(encoding='utf-8')
+    gap = float(re.search(r'^AT_RISK_GAP = ([0-9.]+)', source, re.M).group(1))  # a regex: the module imports sessions_next
+    skill = chat_pack.tree_reader(ROOT)(['chat/skills/project-report/SKILL.md'])['chat/skills/project-report/SKILL.md']
+    assert f'more than {round(gap * 100)} points' in skill.decode('utf-8')
 
 
 def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
@@ -705,6 +721,10 @@ def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
     chat, code = section(skill, chat_pack.IN_CHAT), section(skill, chat_pack.IN_CLAUDE_CODE)
     assert 'outputs folder' in chat and 'one after another' in chat
     assert 'temp directory' in code and 'temp directory' not in skill.replace(code, '')
+    assert 'a path on the cloud machine is no use' in code
+    interface = packed['INTERFACE-DESIGN.md']
+    assert 'else write the designs yourself one after another' in interface
+    assert 'while the sub-agents work in parallel' not in interface
 
 
 def test_the_instructions_fit_a_project(real):

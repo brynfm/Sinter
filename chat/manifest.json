@@ -584,7 +584,7 @@
       "based_on": "an earlier upstream version of improve-codebase-architecture",
       "surfaces": {
         "chat": "Code arrives as uploads (a zip or single files): read it in the sandbox. There is no repo to walk and nothing to hand a search to.\n\n- Step 1: read the uploaded files yourself; ask for the ones that are missing.\n- Step 2: write the HTML report to the outputs folder and name it in the reply; the user opens it in a browser.\n- INTERFACE-DESIGN.md: the designs come one after another in this thread, each written under its own constraint, then compared as it says. Do not present them as made independently.\n- GLOSSARY.md arrives as an upload and a changed one goes back as a download; an ADR the same way (the domain-modeling skill).",
-        "claude_code": "The repo is the working folder: walk it in place.\n\n- Step 1: read the glossary and ADRs yourself; an Explore subagent may do the walking.\n- Step 2: write the HTML report to the OS temp directory (`$TMPDIR`, else the system temp folder) as `<tmpdir>/architecture-review-<timestamp>.html`, so nothing lands in the repo; open it for the user (`xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows) and tell them the absolute path. On the web the machine has no browser the user sees: give the path anyway, and on the user's word commit the file under `docs/` so it can be read in the repo.\n- INTERFACE-DESIGN.md: parallel subagents where the tool exists, as it says; else one after another.\n- GLOSSARY.md and ADRs live in the repo (the domain-modeling skill): change them by pathspec, commit on the user's word."
+        "claude_code": "The repo is the working folder: walk it in place.\n\n- Step 1: read the glossary and ADRs yourself; an Explore subagent may do the walking.\n- Step 2: write the HTML report to the OS temp directory (`$TMPDIR`, else the system temp folder) as `<tmpdir>/architecture-review-<timestamp>.html`, so nothing lands in the repo; open it for the user (`xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows) and tell them the absolute path. On the web, offer to commit the HTML under `docs/` first; a path on the cloud machine is no use to the user.\n- INTERFACE-DESIGN.md: parallel subagents where the tool exists, as it says; else one after another.\n- GLOSSARY.md and ADRs live in the repo (the domain-modeling skill): change them by pathspec, commit on the user's word."
       },
       "files": [
         {
@@ -638,9 +638,19 @@
               "old": "CONTEXT.md",
               "new": "GLOSSARY.md",
               "count": 1
+            },
+            {
+              "old": "use this parallel sub-agent pattern.",
+              "new": "use this pattern: parallel sub-agents where the Agent tool exists; else write the designs yourself one after another, each under its constraint, and say so.",
+              "count": 1
+            },
+            {
+              "old": "The user reads and thinks while the sub-agents work in parallel.",
+              "new": "The user reads and thinks while the designs are made.",
+              "count": 1
             }
           ],
-          "why": "the project glossary is GLOSSARY.md"
+          "why": "the project glossary is GLOSSARY.md; the parallel sub-agent steps have a fallback where no agent tool exists"
         },
         {
           "path": "LANGUAGE.md",
@@ -654,7 +664,6 @@
         }
       ],
       "changes": [
-        "CIDE's adaptation of upstream improve-codebase-architecture: the project glossary file is GLOSSARY.md throughout.",
         "In chat the code arrives by upload, the interface options come one after another in the thread and the HTML report goes to the outputs folder; in Claude Code it is as written."
       ]
     },
