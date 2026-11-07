@@ -368,6 +368,49 @@ def test_a_packed_script_called_without_its_interpreter_is_caught():
                                                       'skills/demo/SKILL.md:6: scripts/v.cjs']
 
 
+@pytest.mark.parametrize('call, hit', [
+    ('cd x && python t.py', False), ('FOO=1 python t.py', False), ('FOO=1 BAR=2 python -I t.py run', False),
+    ('python t.py a; python t.py b', False), ('ls | python t.py', False), ('false || python t.py', False),
+    ('cd x && t.py', True), ('FOO=1 t.py', True), ('cd x; t.py a', True), ('ls | t.py', True), ('cd x || t.py', True)])
+def test_the_script_call_check_reads_each_shell_segment(call, hit):
+    files = {'skills/demo/SKILL.md': f'Run `{call}`.\n```\n{call}\n```\n'.encode(), 'skills/demo/t.py': b''}
+    assert chat_pack.bare_script_calls(files, []) == (
+        ['skills/demo/SKILL.md:1: t.py', 'skills/demo/SKILL.md:3: t.py'] if hit else [])
+
+
+def test_a_parent_path_in_a_subfolder_is_never_read_from_the_skill_root():
+    files = {'skills/a/SKILL.md': b'See `references/a.md`.\n', 'skills/a/references/a.md': b'Run `bash ../b/x.sh`.\n',
+             'skills/b/x.sh': b''}
+    assert chat_pack.broken_links(files, [], needs={'a': ['b']}) == ['skills/a/references/a.md:1: ../b/x.sh']
+    files['skills/a/b/x.sh'] = b''  # references/../b/x.sh is the skill's own b/x.sh
+    assert chat_pack.broken_links(files, [], needs={'a': ['b']}) == []
+
+
+def test_chat_only_paths_are_instructions_and_each_surface_chat_entry():
+    manifest = {'skills': {'demo': {'files': [{**_copy('refs/a.md'), 'surface': 'chat'}, _copy('b.md', 'src/b.md')]}}}
+    assert chat_pack.chat_only_paths(manifest) == {'INSTRUCTIONS.md', 'skills/demo/refs/a.md'}
+
+
+def test_a_variant_of_a_non_skill_md_keeps_its_own_frontmatter_keys():
+    skill = {**VARIANT, 'variant_of': 'rules/r.md', 'pins': {'rules/r.md': _sha('rules/r.md')}, 'files': []}
+    files = chat_pack.contents(_planted(_one(skill)), VERSION)
+    assert files['skills/demo/SKILL.md'].startswith(b'---\nname: demo\n')
+
+
+def test_a_based_on_skill_notice_claims_no_upstream_commit():
+    origin = {'url': 'https://example.com/p', 'commit': 'abc123', 'licence': 'MIT',
+              'licence_file': 'third-party/p/LICENSE'}
+    skill = {**VARIANT, 'files': [], 'origin': 'p', 'based_on': 'an earlier upstream version of demo',
+             '_manifest': {'origins': {'p': origin}}}
+    notice = chat_pack.contents(_planted(_one(skill)), VERSION)['skills/demo/NOTICE.txt'].decode('utf-8')
+    assert notice.startswith('demo\n\nOrigin: https://example.com/p\n'
+                             'Based on an earlier upstream version of demo; no upstream commit claimed.\n')
+    assert 'Upstream commit' not in notice and 'abc123' not in notice
+    skill['based_on'] = None
+    notice = chat_pack.contents(_planted(_one(skill)), VERSION)['skills/demo/NOTICE.txt'].decode('utf-8')
+    assert 'Upstream commit: abc123\n' in notice
+
+
 def test_every_skill_a_packed_md_names_is_packed_or_built_in(real, listed):
     files, manifest, made = real
     assert chat_pack.unknown_skills(files, manifest, names=chat_pack.skill_names(listed)) == []
@@ -541,6 +584,16 @@ def test_every_third_party_skill_ships_its_licence_and_notice(real):
             assert notice.startswith(f'{name}\n') and f"Licence: {origin['licence']}, LICENSE.txt" in notice, name
 
 
+def test_the_cide_variant_of_an_upstream_skill_claims_no_upstream_commit(real):
+    files, manifest, made = real
+    notice = files['skills/improve-codebase-architecture-cide/NOTICE.txt'].decode('utf-8')
+    assert 'Upstream commit' not in notice and manifest['origins']['mattpocock']['commit'] not in notice
+    assert 'Based on an earlier upstream version of improve-codebase-architecture; no upstream commit claimed.\n' \
+        in notice
+    assert files['skills/improve-codebase-architecture-cide/LICENSE.txt'] == \
+        (ROOT / 'third-party/mattpocock/LICENSE').read_bytes()
+
+
 def test_each_origin_matches_its_source_md(real):
     files, manifest, made = real
     for pack, origin in manifest['origins'].items():
@@ -614,7 +667,8 @@ PLANTED = {'src/a.md': b'a\n', 'src/b.md': b'b\n', 'src/c.md': b'one two one\n',
            'third-party/p/LICENSE': b'licence text\n', 'third-party/p/demo/SKILL.md': THIRD_SOURCE,
            'third-party/p/demo/a.md': b'keep\ncut\n', 'third-party/p/demo/b.md': b'b\n',
            'third-party/p/demo/c.md': b'c\n', 'chat/skills/demo/b.md': b'chat b\n',
-           'chat/skills/demo/SKILL.md': VARIANT_BODY, 'chat/skills/demo/FRONT.md': b'---\nname: demo\n---\n# Demo\n'}
+           'chat/skills/demo/SKILL.md': VARIANT_BODY, 'chat/skills/demo/FRONT.md': b'---\nname: demo\n---\n# Demo\n',
+           'rules/r.md': b'---\npaths:\n  - "src/**"\n---\n# R\n'}
 VARIANT = {'frontmatter': FRONT, 'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md',
            'pins': {'src/a.md': A_SHA}}
 SURFACES = {'chat': 'Paste it.', 'claude_code': 'Run it.'}
@@ -706,6 +760,11 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
     (_third(_manifest={'origins': {'p': {**ORIGIN, 'licence_file': ''}}}), 'licence_file'),
     (_third(_manifest={'origins': {'p': {'licence': 'MIT', 'licence_file': 'third-party/p/LICENSE'}}}),
      'url and commit, or plugin and version'),
+    (_third(_manifest={'origins': {'p': {**ORIGIN, 'plugin': None, 'url': 'https://example.com/p'}}}),
+     'url without commit'),
+    ({**VARIANT, 'files': [], 'based_on': 'x'}, 'based_on goes with an origin'),
+    (_third(based_on=''), 'based_on'),
+    ({**VARIANT, 'files': [{**_copy('', 'src/*.md'), 'surface': 'chat'}]}, 'surface on a glob'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'demo': {'why': 'x'}}}}, 'also packed'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {'why': 'x', 'for': 'zzz'}}}}, 'for zzz'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {}}}}, 'says why'),
@@ -1061,9 +1120,8 @@ def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed, listed):
     manifest = json.loads(seed[chat_pack.MANIFEST])
     assert set(chat_pack._wanted(manifest)) <= {path for path in seed} | {path.rsplit('/', 1)[0] for path in seed}
     assert [path for path in sorted(seed) if not testing.matches(patterns, path)] == []  # every file it reads
-    skill_folders = [path for path in listed if path.startswith('skills/') and path.split('/')[2:3] == ['skill']]
-    assert [path for path in [*skill_folders, *(path for path in listed if path.startswith('third-party/'))]
-            if not testing.matches(patterns, path)] == []  # the listing: known names, unaccounted files
+    assert [path for path in listed if path.startswith(('skills/', 'third-party/'))
+            and not testing.matches(patterns, path)] == []  # the listing reads all of skills/: known names, unaccounted
 
 
 def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):

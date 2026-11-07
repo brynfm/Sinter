@@ -467,7 +467,9 @@
       },
       "needs": [
         "domain-modeling"
-      ]
+      ],
+      "origin": "mattpocock",
+      "based_on": "an earlier upstream version of improve-codebase-architecture"
     },
     "working-habits": {
       "stub": true,

@@ -62,6 +62,8 @@ SCRIPT_FILE = re.compile(r'\.(py|sh|cjs|js)$|(^|/)scripts/[^/]+$')  # a packed f
 GENERATORS = ('frontmatter', 'stacks-index')
 LINK = re.compile(r'\]\(([^)\s]+)\)')
 SPAN = re.compile(r'`([^`\n]+)`')
+SHELL_SEPARATOR = re.compile(r'&&|\|\||;|\|')  # each segment is its own command for the script-call check
+ENV_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')  # `FOO=1 python t.py`: the command starts after it
 THE_SKILL = re.compile(r'\b[Tt]he `?([a-z0-9][a-z0-9-]*)`? skill\b')
 SLASH = re.compile(r'(?<![\w./:~<>-])/([a-z][a-z0-9-]*)(?![\w/-])(?!\.\w)')
 PLUGIN_SKILL = re.compile(r'^([a-z0-9-]+):([a-z0-9-]+)$')
@@ -211,6 +213,9 @@ def _check_origin(key: str, origin) -> None:
         raise Refusal(f'{where} is not an object.')
     if not (origin.get('url') or (origin.get('plugin') and origin.get('version'))):
         raise Refusal(f'{where}: gives url and commit, or plugin and version (a url alone claims no upstream commit).')
+    if origin.get('url') and not origin.get('commit'):
+        raise Refusal(f"{where}: url without commit: a url origin names its upstream commit (a skill that is not "
+                      'that commit says based_on).')
     if not origin.get('licence'):
         raise Refusal(f'{where}: no licence.')
     if not origin.get('licence_file'):
@@ -263,6 +268,11 @@ def _check_skill(name: str, skill: dict, manifest: dict) -> None:
     origin = skill.get('origin')
     if origin is not None and origin not in manifest.get('origins', {}):
         raise Refusal(f'{where}: origin {origin} is not in origins.')
+    if 'based_on' in skill:
+        if not isinstance(skill['based_on'], str) or not skill['based_on'].strip():
+            raise Refusal(f'{where}: based_on names what the skill is based on (text).')
+        if origin is None:
+            raise Refusal(f'{where}: based_on goes with an origin (its licence and url).')
     source = skill_source(skill)
     if source and source.startswith('third-party/'):
         if origin is None:
@@ -294,6 +304,8 @@ def _check_entry(name: str, skill: dict, entry: dict) -> None:
         raise Refusal(f'{where}: a chat copy pins its source.')
     if entry.get('surface', 'chat') != 'chat':
         raise Refusal(f"{where}: surface is 'chat' (a chat-only file) or absent.")
+    if glob and 'surface' in entry:
+        raise Refusal(f'{where}: surface on a glob: chat_only_paths reads one path per entry.')
     if 'replace' in entry:
         if glob or not (action == 'copy' or (action == 'generate' and entry.get('generator') == 'frontmatter')):
             raise Refusal(f'{where}: a replace edit is for one file: a single-file copy or the frontmatter generator.')
@@ -486,7 +498,8 @@ def _notice(name: str, skill: dict, origin: dict) -> bytes:
         text = f"{name}\n\nOrigin: plugin {origin['plugin']}\nVersion: {origin['version']}\n"
     else:
         text = f"{name}\n\nOrigin: {origin['url']}\n" + (
-            f"Upstream commit: {origin['commit']}\n" if origin.get('commit') else '')
+            f"Based on {skill['based_on']}; no upstream commit claimed.\n" if skill.get('based_on')
+            else f"Upstream commit: {origin['commit']}\n")
     text += (f"Licence: {origin['licence']}, LICENSE.txt beside this file.\nChanged for claude.ai:\n"
              '- SKILL.md: frontmatter shortened (name and description only); a note on which part applies in chat '
              'and in Claude Code added' + ('; rewritten for claude.ai.\n' if skill.get('variant') else '.\n'))
@@ -564,7 +577,7 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
             if body.startswith('---'):
                 raise Refusal(f'Skill {name}: {variant} starts with frontmatter: a variant is the body only (the '
                               f'manifest gives name and description).')
-            if skill['variant_of'] in sources:
+            if skill['variant_of'].endswith('/SKILL.md') and skill['variant_of'] in sources:  # a rule's paths: stays
                 _check_source_keys(name, skill['variant_of'], _decoded(name, skill['variant_of'],
                                                                        sources[skill['variant_of']]))
             put(prefix + 'SKILL.md', _skill_md(skill, body))
@@ -716,16 +729,24 @@ def ban_hits(files: dict[str, bytes], allow: list[dict], used: set | None = None
     return hits
 
 
-def _code(text: str) -> list[tuple[int, list[str]]]:
-    """(line, words) for each code span and fenced line, `<skill folder>/` cut and edge punctuation stripped."""
+def _code_parts(text: str) -> list[tuple[int, str]]:
+    """(line, text) for each code span and fenced line, `<skill folder>/` cut."""
     found, fenced = [], False
     for number, line in enumerate(text.replace(SKILL_FOLDER, '').splitlines(), 1):
         if line.lstrip().startswith('```'):
             fenced = not fenced
             continue
-        for part in [line] if fenced else SPAN.findall(line):
-            found.append((number, [word.strip('\'",;:()') for word in part.split()]))
+        found += [(number, part) for part in ([line] if fenced else SPAN.findall(line))]
     return found
+
+
+def _words(part: str) -> list[str]:
+    return [word.strip('\'",;:()') for word in part.split()]
+
+
+def _code(text: str) -> list[tuple[int, list[str]]]:
+    """(line, words) for each code span and fenced line, edge punctuation stripped."""
+    return [(number, _words(part)) for number, part in _code_parts(text)]
 
 
 def _tokens(text: str) -> list[tuple[int, str]]:
@@ -743,8 +764,12 @@ def _tokens(text: str) -> list[tuple[int, str]]:
 
 
 def _resolve(name: str, path: str, word: str, files: dict[str, bytes], needs: dict) -> str | None:
-    """The packed path a word in skills/<name>/<path> names: inside the skill, or `../X/...` for X it needs."""
-    for each in (posixpath.normpath(posixpath.join(posixpath.dirname(path), word)), posixpath.normpath(word)):
+    """The packed path a word in skills/<name>/<path> names: inside the skill, or `../X/...` for X it needs.
+    Second candidate the skill root, never for a `../` word: from references/, ../b/x is the skill's own b/x."""
+    candidates = [posixpath.normpath(posixpath.join(posixpath.dirname(path), word))]
+    if not word.startswith('../'):
+        candidates.append(posixpath.normpath(word))
+    for each in candidates:
         if each.startswith('../'):
             other, _, rest = each[3:].partition('/')
             if other in needs.get(name, ()) and rest and not rest.startswith('../') \
@@ -778,8 +803,9 @@ def broken_links(files: dict[str, bytes], allow: list[dict], used: set | None = 
 
 def bare_script_calls(files: dict[str, bytes], allow: list[dict], used: set | None = None,
                       needs: dict | None = None) -> list[str]:
-    """Each code span or fenced line of 2+ words whose first packed-script word does not follow one interpreter and
-    only `-flags`: an upload drops exec bits, so `scripts/go x` cannot run where `bash scripts/go x` can."""
+    """Each code span or fenced line of 2+ words, per shell segment (`&&`, `||`, `;`, `|`): the segment's first
+    packed-script word must follow one interpreter and only `-flags`, after any leading `NAME=value` words: an upload
+    drops exec bits, so `scripts/go x` cannot run where `bash scripts/go x` can."""
     used = set() if used is None else used
     needs = needs or {}
     hits = []
@@ -788,18 +814,23 @@ def bare_script_calls(files: dict[str, bytes], allow: list[dict], used: set | No
             text = _text(inner[path]) if path.endswith('.md') else None
             if text is None:
                 continue
-            for number, words in _code(text):
-                if len(words) < 2:
+            for number, part in _code_parts(text):
+                if len(_words(part)) < 2:
                     continue
-                for index, word in enumerate(words):
-                    target = _resolve(name, path, word, files, needs) if word else None
-                    if not target or not SCRIPT_FILE.search(target):
-                        continue
-                    before = words[:index]
-                    if not (before and before[0] in INTERPRETERS and all(each.startswith('-') for each in before[1:])) \
-                            and not _allowed(allow, used, f'skills/{name}/{path}', word):
-                        hits.append(f'skills/{name}/{path}:{number}: {word}')
-                    break
+                for segment in SHELL_SEPARATOR.split(part):
+                    words = _words(segment)
+                    while words and ENV_ASSIGNMENT.match(words[0]):
+                        words = words[1:]
+                    for index, word in enumerate(words):
+                        target = _resolve(name, path, word, files, needs) if word else None
+                        if not target or not SCRIPT_FILE.search(target):
+                            continue
+                        before = words[:index]
+                        if not (before and before[0] in INTERPRETERS
+                                and all(each.startswith('-') for each in before[1:])) \
+                                and not _allowed(allow, used, f'skills/{name}/{path}', word):
+                            hits.append(f'skills/{name}/{path}:{number}: {word}')
+                        break
     return hits
 
 
