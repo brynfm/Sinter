@@ -4,7 +4,7 @@
     "website": {
       "frontmatter": {
         "name": "website",
-        "description": "Use when building or auditing a web page or a single-file HTML app. Honest content, rules against the generated look, and a Python checker run on the uploaded files until clean."
+        "description": "Use when building or auditing a web page, landing page or single-file HTML app: honest content, rules against the generated look, a Python checker run until clean, a light SEO check."
       },
       "variant": "chat/skills/website/SKILL.md",
       "variant_of": "skills/website/skill/SKILL.md",
@@ -63,7 +63,7 @@
     "production-change": {
       "frontmatter": {
         "name": "production-change",
-        "description": "Plan a production change as a gated change request and runbook, any ITSM or none, then record its outcome. Use for a change request, maintenance window, or a production upgrade, rollback or migration."
+        "description": "Plan a production change as a gated change request and runbook, then record its outcome. Use for a change request, maintenance window, or a production upgrade, rollback or migration."
       },
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
@@ -132,7 +132,7 @@
     "stacks": {
       "frontmatter": {
         "name": "stacks",
-        "description": "Use when starting a software project or choosing its language, framework, database, test tool or hosting, or moving an HTML app to hosting. Starter stacks and pieces with pros, cons and lessons."
+        "description": "Use when choosing a project's language, framework, database, test tool or hosting, or moving a single-file app to hosting. Starter stacks and swappable pieces with pros, cons and lessons."
       },
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
@@ -398,7 +398,7 @@
       "stub": true,
       "frontmatter": {
         "name": "knowledge",
-        "description": "Stub: knowledge."
+        "description": "Use when researching a question, recording what was learned (a finding, a decision, a lesson, a project word), checking recorded knowledge is still true, or setting up a knowledge base."
       },
       "variant": "chat/skills/knowledge/SKILL.md",
       "variant_of": "skills/knowledge/skill/SKILL.md",
@@ -410,7 +410,7 @@
       "stub": true,
       "frontmatter": {
         "name": "testing",
-        "description": "Stub: testing."
+        "description": "Use when giving a project its test map, running only the tests a change can affect, or when a run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE."
       },
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
@@ -422,7 +422,7 @@
       "stub": true,
       "frontmatter": {
         "name": "new-project",
-        "description": "Stub: new-project."
+        "description": "Use when starting or setting up a project in a folder (empty, an existing repo, or a folder of repos: web app, desktop app, game, tool) so it gets its gates first."
       },
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
@@ -434,7 +434,7 @@
       "stub": true,
       "frontmatter": {
         "name": "project-design",
-        "description": "Stub: project-design."
+        "description": "Drive a project's design phase across domains (network, compute, storage, identity): questions per domain, seams between pieces, an exit gate, then build pieces as ordered tasks."
       },
       "variant": "chat/skills/project-design/SKILL.md",
       "variant_of": "skills/project-design/skill/SKILL.md",
@@ -446,7 +446,7 @@
       "stub": true,
       "frontmatter": {
         "name": "project-report",
-        "description": "Stub: project-report."
+        "description": "Write a status report on a project for people outside it (a boss, a team): state, percent done, phases, due date, done since last time, blocked work, decisions needed, next."
       },
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
@@ -458,7 +458,7 @@
       "stub": true,
       "frontmatter": {
         "name": "improve-codebase-architecture-cide",
-        "description": "Stub: improve-codebase-architecture-cide."
+        "description": "Find deepening opportunities in a codebase, informed by its domain glossary and recorded decisions. Use to improve architecture, find refactoring opportunities or make code more testable."
       },
       "variant": "chat/skills/improve-codebase-architecture-cide/SKILL.md",
       "variant_of": "skills/improve-codebase-architecture-cide/skill/SKILL.md",
@@ -472,22 +472,26 @@
       "based_on": "an earlier upstream version of improve-codebase-architecture"
     },
     "working-habits": {
-      "stub": true,
       "frontmatter": {
         "name": "working-habits",
-        "description": "Stub: working-habits."
+        "description": "Use before a commit, a PR or calling work done, and when writing docs, a README or a commit message: proving work, choosing tests, plain writing, no AI credit."
       },
       "variant": "chat/skills/working-habits/SKILL.md",
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
-        "rules/working-with-the-user.md": "9073e24842f0f316c04eabb5efca451e5b10327270dc8aa384497477f8421595"
+        "rules/values.md": "345e96c54b5bfc34f294bf07353845f1359d65e5acb47aa539e422b31efe1c4e",
+        "rules/working-with-the-user.md": "9073e24842f0f316c04eabb5efca451e5b10327270dc8aa384497477f8421595",
+        "rules/writing.md": "3332e3667a2a1c492f18102cdc20d43aab790d7c9f128b0613066149122daa43",
+        "rules/testing.md": "f3febe9c2a5698194e519ed4c2f4ded29a718fa38db57deaeadd378c9620ea9f",
+        "rules/budget.md": "3a5741e84cfde754afa8145510fe3fdc33268ea03ba4279db03ce12e7e1cef2c",
+        "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
     },
     "brainstorming": {
       "stub": true,
       "frontmatter": {
         "name": "brainstorming",
-        "description": "Stub: brainstorming."
+        "description": "Use before creative work: a new feature, component or behaviour change, or planning anything new, in software or not. Turns an idea into an agreed design, one question at a time."
       },
       "variant": "chat/skills/brainstorming/SKILL.md",
       "variant_of": "third-party/superpowers/brainstorming/SKILL.md",
@@ -503,7 +507,7 @@
       "stub": true,
       "frontmatter": {
         "name": "writing-plans",
-        "description": "Stub: writing-plans."
+        "description": "Use when a spec or agreed design for a multi-step task exists, before touching code: writes a plan of small tasks, each with its files, tests and commands."
       },
       "variant": "chat/skills/writing-plans/SKILL.md",
       "variant_of": "third-party/superpowers/writing-plans/SKILL.md",
@@ -519,7 +523,7 @@
       "stub": true,
       "frontmatter": {
         "name": "executing-plans",
-        "description": "Stub: executing-plans."
+        "description": "Use to carry out a written plan yourself in this conversation, task by task with its checks, when no helper agents are wanted or available."
       },
       "variant": "chat/skills/executing-plans/SKILL.md",
       "variant_of": "third-party/superpowers/executing-plans/SKILL.md",
@@ -539,7 +543,7 @@
       "stub": true,
       "frontmatter": {
         "name": "test-driven-development",
-        "description": "Stub: test-driven-development."
+        "description": "Use when implementing a feature or bugfix, before writing its code: write a failing test, watch it fail, write the least code that passes, then refactor."
       },
       "variant": "chat/skills/test-driven-development/SKILL.md",
       "variant_of": "third-party/superpowers/test-driven-development/SKILL.md",
@@ -555,7 +559,7 @@
       "stub": true,
       "frontmatter": {
         "name": "verification-before-completion",
-        "description": "Stub: verification-before-completion."
+        "description": "Use when about to claim work is complete, fixed or passing: run the check that proves it and read its output first. Evidence before assertions, always."
       },
       "variant": "chat/skills/verification-before-completion/SKILL.md",
       "variant_of": "third-party/superpowers/verification-before-completion/SKILL.md",
@@ -571,7 +575,7 @@
       "stub": true,
       "frontmatter": {
         "name": "requesting-code-review",
-        "description": "Stub: requesting-code-review."
+        "description": "Use to request a review after a task or a major feature, or before merging: an independent reviewer checks the work against its requirements."
       },
       "variant": "chat/skills/requesting-code-review/SKILL.md",
       "variant_of": "third-party/superpowers/requesting-code-review/SKILL.md",
@@ -587,7 +591,7 @@
       "stub": true,
       "frontmatter": {
         "name": "receiving-code-review",
-        "description": "Stub: receiving-code-review."
+        "description": "Use when review feedback arrives, before acting on it: check each point against the code, push back on wrong ones, fix the rest. No performative agreement."
       },
       "variant": "chat/skills/receiving-code-review/SKILL.md",
       "variant_of": "third-party/superpowers/receiving-code-review/SKILL.md",
@@ -603,7 +607,7 @@
       "stub": true,
       "frontmatter": {
         "name": "finishing-a-development-branch",
-        "description": "Stub: finishing-a-development-branch."
+        "description": "Use when work on a branch is complete and tests pass, to decide how to integrate it: merge locally, push and open a pull request, keep it, or discard it."
       },
       "variant": "chat/skills/finishing-a-development-branch/SKILL.md",
       "variant_of": "third-party/superpowers/finishing-a-development-branch/SKILL.md",
@@ -619,7 +623,7 @@
       "stub": true,
       "frontmatter": {
         "name": "subagent-driven-development",
-        "description": "Stub: subagent-driven-development."
+        "description": "Use to carry out a plan of independent tasks in this conversation: a fresh subagent per task, then a review after each before the next."
       },
       "variant": "chat/skills/subagent-driven-development/SKILL.md",
       "variant_of": "third-party/superpowers/subagent-driven-development/SKILL.md",
@@ -638,7 +642,7 @@
       "stub": true,
       "frontmatter": {
         "name": "dispatching-parallel-agents",
-        "description": "Stub: dispatching-parallel-agents."
+        "description": "Use when two or more independent tasks or failures can be worked without shared state or order: one agent per problem, run in parallel."
       },
       "variant": "chat/skills/dispatching-parallel-agents/SKILL.md",
       "variant_of": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
@@ -654,7 +658,7 @@
       "stub": true,
       "frontmatter": {
         "name": "codebase-design",
-        "description": "Stub: codebase-design."
+        "description": "Shared vocabulary for deep modules. Use when designing or improving a module's interface, deciding where a seam goes, or when another skill needs the deep-module vocabulary."
       },
       "variant": "chat/skills/codebase-design/SKILL.md",
       "variant_of": "third-party/mattpocock/codebase-design/SKILL.md",
@@ -670,7 +674,7 @@
       "stub": true,
       "frontmatter": {
         "name": "diagnosing-bugs",
-        "description": "Stub: diagnosing-bugs."
+        "description": "Diagnosis loop for hard bugs and performance regressions. Use when asked to debug or diagnose, or when something is broken, throwing, failing or slow."
       },
       "variant": "chat/skills/diagnosing-bugs/SKILL.md",
       "variant_of": "third-party/mattpocock/diagnosing-bugs/SKILL.md",
@@ -686,7 +690,7 @@
       "stub": true,
       "frontmatter": {
         "name": "domain-modeling",
-        "description": "Stub: domain-modeling."
+        "description": "Build and sharpen a project's domain model. Use when discussing its terminology, writing or editing its glossary, or recording an architecture decision (ADR)."
       },
       "variant": "chat/skills/domain-modeling/SKILL.md",
       "variant_of": "third-party/mattpocock/domain-modeling/SKILL.md",
@@ -702,7 +706,7 @@
       "stub": true,
       "frontmatter": {
         "name": "grilling",
-        "description": "Stub: grilling."
+        "description": "Grill the user relentlessly about a plan, decision or idea, one question at a time. Use when the user wants to stress-test their thinking or says grill me."
       },
       "variant": "chat/skills/grilling/SKILL.md",
       "variant_of": "third-party/mattpocock/grilling/SKILL.md",
@@ -718,7 +722,7 @@
       "stub": true,
       "frontmatter": {
         "name": "writing-for-agents",
-        "description": "Stub: writing-for-agents."
+        "description": "Writing documents for agents. Use when creating or editing a skill, or changing AGENTS.md or CLAUDE.md."
       },
       "variant": "chat/skills/writing-for-agents/SKILL.md",
       "variant_of": "third-party/mattpocock/writing-for-agents/SKILL.md",
@@ -734,7 +738,7 @@
       "stub": true,
       "frontmatter": {
         "name": "security-audit",
-        "description": "Stub: security-audit."
+        "description": "Security audit and vulnerability review of code, APIs, services, CLIs and daemons. Use only when the user explicitly asks for an audit, pen test or security report, not for a passing question."
       },
       "variant": "chat/skills/security-audit/SKILL.md",
       "variant_of": "third-party/cloudflare/security-audit/SKILL.md",
@@ -750,7 +754,7 @@
       "stub": true,
       "frontmatter": {
         "name": "design-direction",
-        "description": "Stub: design-direction."
+        "description": "Distinctive, intentional visual design for new UI or a reshaped one: aesthetic direction, typography, and choices that do not read as templated defaults."
       },
       "variant": "chat/skills/design-direction/SKILL.md",
       "variant_of": "third-party/frontend-design/frontend-design/SKILL.md",

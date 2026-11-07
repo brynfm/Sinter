@@ -1,0 +1,217 @@
+[
+  {
+    "prompt": "Check my HTML app before I share it",
+    "skill": "website",
+    "keyword": "html app"
+  },
+  {
+    "prompt": "Build a landing page for my bakery",
+    "skill": "website",
+    "keyword": "landing page"
+  },
+  {
+    "prompt": "Draft the change request for Saturday's maintenance window",
+    "skill": "production-change",
+    "keyword": "maintenance window"
+  },
+  {
+    "prompt": "We need backups: help us decide which product to buy",
+    "skill": "project-analysis",
+    "keyword": "which product"
+  },
+  {
+    "prompt": "Which framework should this new web app use?",
+    "skill": "stacks",
+    "keyword": "framework"
+  },
+  {
+    "prompt": "Rewrite this AI-sounding paragraph so it reads like me",
+    "skill": "humanizer",
+    "keyword": "ai-sounding"
+  },
+  {
+    "prompt": "Set up a knowledge base for this repo",
+    "skill": "knowledge",
+    "keyword": "knowledge base"
+  },
+  {
+    "prompt": "Give this project a test map",
+    "skill": "testing",
+    "keyword": "test map"
+  },
+  {
+    "prompt": "The test run says OVER BUDGET: what now?",
+    "skill": "testing",
+    "keyword": "over budget"
+  },
+  {
+    "prompt": "I'm setting up a project in this empty folder",
+    "skill": "new-project",
+    "keyword": "setting up a project"
+  },
+  {
+    "prompt": "We chose the product; run the design phase",
+    "skill": "project-design",
+    "keyword": "design phase"
+  },
+  {
+    "prompt": "Shape our VPN rollout across domains: network, identity, certificates",
+    "skill": "project-design",
+    "keyword": "across domains"
+  },
+  {
+    "prompt": "Write a status report on the migration for my boss",
+    "skill": "project-report",
+    "keyword": "status report"
+  },
+  {
+    "prompt": "Find refactoring opportunities in this codebase",
+    "skill": "improve-codebase-architecture-cide",
+    "keyword": "refactoring opportunities"
+  },
+  {
+    "prompt": "Look for deepening opportunities in the billing code",
+    "skill": "improve-codebase-architecture-cide",
+    "keyword": "deepening"
+  },
+  {
+    "prompt": "Write a commit message for these changes",
+    "skill": "working-habits",
+    "keyword": "commit message"
+  },
+  {
+    "prompt": "Write the README for this tool",
+    "skill": "working-habits",
+    "keyword": "readme"
+  },
+  {
+    "prompt": "Tidy this up before a commit and push",
+    "skill": "working-habits",
+    "keyword": "before a commit"
+  },
+  {
+    "prompt": "I want a new feature: shared shopping lists",
+    "skill": "brainstorming",
+    "keyword": "new feature"
+  },
+  {
+    "prompt": "Help me with some creative work: plan a talk for the meetup",
+    "skill": "brainstorming",
+    "keyword": "creative work"
+  },
+  {
+    "prompt": "The spec is agreed; plan this multi-step task",
+    "skill": "writing-plans",
+    "keyword": "multi-step task"
+  },
+  {
+    "prompt": "Before touching code, write the plan for this spec",
+    "skill": "writing-plans",
+    "keyword": "before touching code"
+  },
+  {
+    "prompt": "Work through the plan task by task yourself",
+    "skill": "executing-plans",
+    "keyword": "task by task"
+  },
+  {
+    "prompt": "Implement this bugfix for the date parser",
+    "skill": "test-driven-development",
+    "keyword": "bugfix"
+  },
+  {
+    "prompt": "Start with a failing test for the new parser rule",
+    "skill": "test-driven-development",
+    "keyword": "failing test"
+  },
+  {
+    "prompt": "Don't claim work is done until you have checked it",
+    "skill": "verification-before-completion",
+    "keyword": "claim work"
+  },
+  {
+    "prompt": "Is the import bug fixed or passing now?",
+    "skill": "verification-before-completion",
+    "keyword": "fixed or passing"
+  },
+  {
+    "prompt": "Request a review of this branch before I merge",
+    "skill": "requesting-code-review",
+    "keyword": "request a review"
+  },
+  {
+    "prompt": "Here is the review feedback on my change; work through it",
+    "skill": "receiving-code-review",
+    "keyword": "review feedback"
+  },
+  {
+    "prompt": "The branch is done and green: open a pull request",
+    "skill": "finishing-a-development-branch",
+    "keyword": "pull request"
+  },
+  {
+    "prompt": "How should I integrate this branch?",
+    "skill": "finishing-a-development-branch",
+    "keyword": "integrate"
+  },
+  {
+    "prompt": "Run the plan with a subagent per task",
+    "skill": "subagent-driven-development",
+    "keyword": "subagent per task"
+  },
+  {
+    "prompt": "These three failing suites are unrelated: fix them in parallel",
+    "skill": "dispatching-parallel-agents",
+    "keyword": "in parallel"
+  },
+  {
+    "prompt": "Design the module's interface for the cache",
+    "skill": "codebase-design",
+    "keyword": "module's interface"
+  },
+  {
+    "prompt": "Make the cache a deep module with a small surface",
+    "skill": "codebase-design",
+    "keyword": "deep module"
+  },
+  {
+    "prompt": "Debug why the export throws on large files",
+    "skill": "diagnosing-bugs",
+    "keyword": "debug"
+  },
+  {
+    "prompt": "Find the performance regression in the search page since last week",
+    "skill": "diagnosing-bugs",
+    "keyword": "performance regression"
+  },
+  {
+    "prompt": "Pin down the terminology for orders and shipments",
+    "skill": "domain-modeling",
+    "keyword": "terminology"
+  },
+  {
+    "prompt": "Stress-test my plan to move to a four-day week",
+    "skill": "grilling",
+    "keyword": "stress-test"
+  },
+  {
+    "prompt": "Update AGENTS.md with the new build steps",
+    "skill": "writing-for-agents",
+    "keyword": "agents.md"
+  },
+  {
+    "prompt": "Run a pen test of our login API",
+    "skill": "security-audit",
+    "keyword": "pen test"
+  },
+  {
+    "prompt": "Do a vulnerability review of this service",
+    "skill": "security-audit",
+    "keyword": "vulnerability"
+  },
+  {
+    "prompt": "Choose the typography and look for the new dashboard",
+    "skill": "design-direction",
+    "keyword": "typography"
+  }
+]

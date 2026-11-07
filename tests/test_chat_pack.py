@@ -33,6 +33,14 @@ DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'systematic-debugging': 'di
                    'improve-codebase-architecture': 'improve-codebase-architecture-cide',
                    'grill-with-docs': 'brainstorming', 'writing-skills': 'writing-for-agents',
                    'frontend-design': 'design-direction'}  # dropped -> the packed skill CIDE names instead
+TRIGGERS = ROOT / 'chat' / 'triggers.json'  # [{prompt, skill, keyword}]: which packed skill a prompt should fire
+CONFUSABLE = ({'brainstorming', 'project-design', 'writing-plans'}, {'diagnosing-bugs', 'test-driven-development'},
+              {'codebase-design', 'improve-codebase-architecture-cide'},
+              {'working-habits', 'verification-before-completion', 'finishing-a-development-branch'})
+DONE_LINE = ('Done means proven: a check you ran and read (tests, a build, the page opened). Anything not checked is '
+             'reported as unverified.')
+NO_CREDIT_LINE = 'No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Generated with" line.'
+SUBAGENT_LINE = 'Where a subagent tool exists, use one for an independent review of a spec, a plan or a finished branch.'
 PRIVATE = 'Zorblax'  # the tmp repos' private-names list
 CHECK_LINE = re.compile(r'(?<![\w/])check\.py((?:[ \t]+[^\s`]+)*)')
 BROWSER_FLAGS = {'--render', '--render-url', '--shots', '--url'}  # chat has no browser and may have no network
@@ -562,6 +570,44 @@ def test_the_pack_fits_the_listing_budget(real):
     total = sum(len(chat_pack.frontmatter(inner['SKILL.md'].decode('utf-8'))['description'])
                 for inner in chat_pack.skills_of(files).values())
     assert total <= chat_pack.DESCRIPTION_SUM_LIMIT and chat_pack.budget_problems(files) == []
+
+
+def descriptions(files: dict[str, bytes]) -> dict[str, str]:
+    return {name: chat_pack.frontmatter(inner['SKILL.md'].decode('utf-8'))['description']
+            for name, inner in chat_pack.skills_of(files).items()}
+
+
+def triggers() -> list[dict]:
+    return json.loads(TRIGGERS.read_text(encoding='utf-8'))
+
+
+def test_each_trigger_keyword_belongs_to_one_description(real):
+    """Two descriptions matching one prompt: the wrong skill fires. Each prompt's keyword is in its skill's description
+    and no other."""
+    found = descriptions(real[0])
+    for row in triggers():
+        assert set(row) == {'prompt', 'skill', 'keyword'}, row
+        keyword = row['keyword'].lower()
+        assert keyword != row['skill'] and keyword in row['prompt'].lower(), row
+        assert keyword in found[row['skill']].lower(), row
+        assert [name for name, text in found.items() if keyword in text.lower()] == [row['skill']], row
+
+
+def test_every_packed_skill_has_a_trigger_row(real):
+    rows = triggers()
+    assert {row['skill'] for row in rows} == set(chat_pack.skills_of(real[0])) == SKILLS
+    for group in CONFUSABLE:  # skills one prompt could fire: two prompts each
+        for name in group:
+            assert sum(row['skill'] == name for row in rows) >= 2, name
+
+
+def test_working_habits_holds_the_load_bearing_lines(real):
+    text = real[0]['skills/working-habits/SKILL.md'].decode('utf-8')
+    assert DONE_LINE in text and NO_CREDIT_LINE in text
+    assert SUBAGENT_LINE in section(text, chat_pack.IN_CLAUDE_CODE)
+    assert not [line for line in text.splitlines() if re.search(r'(?i)\blanguages?\b', line)
+                and re.search(r'(?i)\b(prefer|choos|pick)', line)]  # a public pack takes no language stance
+    assert len(text.splitlines()) <= 110
 
 
 def test_every_skill_md_says_which_part_applies(real):
