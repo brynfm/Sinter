@@ -451,9 +451,12 @@ def test_skill_names_are_the_folders_under_skills_and_third_party():
 
 def test_every_check_py_line_in_a_chat_skill_parses(real, tmp_path):
     files, manifest, made = real
-    lines = [line for name in SKILLS for line in check_lines(files[f'skills/{name}/SKILL.md'].decode('utf-8'))]
+    texts = [files[f'skills/{name}/SKILL.md'].decode('utf-8') for name in SKILLS]
+    lines = [line for text in texts for line in check_lines(text)]
     assert lines, 'the website variant names no check.py line'
-    assert not [args for args in lines if set(args) & BROWSER_FLAGS], 'chat has no browser'
+    outside = [line for text in texts
+               for line in check_lines(text.replace(section(text, chat_pack.IN_CLAUDE_CODE), ''))]
+    assert not [args for args in outside if set(args) & BROWSER_FLAGS], 'chat has no browser: flags in Claude Code only'
     folder = extract(made['skills/website.zip'], tmp_path) / 'website'
     script = ('import json, sys\nsys.path.insert(0, sys.argv[1])\nimport check\n'
               'for args in json.loads(sys.argv[2]):\n    check.build_parser().parse_args(args)\n')
@@ -1232,6 +1235,80 @@ def test_the_budget_check_catches_too_many_skills_and_a_long_sum():
     assert [problem for problem in chat_pack.budget_problems(skills(2, long)) if 'description' in problem]
 
 
+J47_PARTS = {'website': 'check.py', 'production-change': 'docs/changes/', 'project-analysis': 'docs/analysis/',
+             'stacks': 'the repo'}  # hand-written variants: what each Claude Code part names
+
+
+def parts(text: str) -> dict[str, list[str]]:
+    """{heading: its non-empty lines, heading aside} for the two surface parts."""
+    return {heading: [line for line in section(text, heading).splitlines()[1:] if line.strip()]
+            for heading in (chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE)}
+
+
+def test_every_j47_variant_has_a_real_claude_code_part(real):
+    files, manifest, made = real
+    for name, token in J47_PARTS.items():
+        text = files[f'skills/{name}/SKILL.md'].decode('utf-8')
+        for heading, lines in parts(text).items():
+            assert len(lines) >= 3, (name, heading)
+        code = '\n'.join(parts(text)[chat_pack.IN_CLAUDE_CODE])
+        assert token in code and 'commit' in code.lower(), name
+    text = files['skills/humanizer/SKILL.md'].decode('utf-8')
+    found = parts(text)
+    assert all(len(lines) >= 3 for lines in found.values())
+    chat, code = ('\n'.join(found[heading]) for heading in (chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE))
+    assert 'pasted' in chat and 'upload' in chat and 'in place' in code
+    assert 'design-direction' in files['skills/website/SKILL.md'].decode('utf-8')
+
+
+def test_each_j47_variant_opens_with_its_two_parts(real):
+    files, manifest, made = real
+    for name in J47_PARTS:
+        body = files[f'skills/{name}/SKILL.md'].decode('utf-8').split('---\n', 2)[2]
+        lines = body.splitlines()
+        assert lines[0].startswith('# ') and lines[2] == chat_pack.SURFACE_LINE and lines[4] == chat_pack.IN_CHAT, name
+        headings = [line for line in lines if line.startswith('## ')]
+        assert headings[:2] == [chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE], name
+
+
+def test_no_real_skill_is_a_stub(real):
+    files, manifest, made = real
+    assert not [name for name, skill in manifest['skills'].items() if 'stub' in skill]
+    assert chat_pack.stub_problems(files) == []
+    planted = {'skills/a/SKILL.md': b'# A\n\n## In chat\n\nStub.\n', 'skills/b/SKILL.md': b'Stub. Not this.\n',
+               'skills/a/notes.md': b'Stub.\n'}
+    assert chat_pack.stub_problems(planted) == ['skills/a/SKILL.md:5: a line reads Stub.: its part is not written']
+
+
+def test_every_chat_copy_is_chat_only_or_read_on_both_surfaces(real):
+    files, manifest, made = real
+    for name, skill in manifest['skills'].items():
+        for entry in skill.get('files', []):
+            if entry['action'] != 'chat':
+                continue
+            assert entry.get('surface') in ('chat', 'both'), (name, entry['path'])
+            if entry['surface'] == 'chat':  # Claude Code reads the source's own copy at another path
+                assert [other for other in skill['files'] if other is not entry and other.get('action') == 'copy'
+                        and other.get('source') == entry['source']], (name, entry['path'])
+
+
+def test_the_how_to_names_every_skill_and_each_needs_pair(real):
+    files, manifest, made = real
+    lines = files['HOW-TO.md'].decode('utf-8').splitlines()
+
+    def named(name: str, line: str) -> bool:
+        return re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', line) is not None
+    for name, skill in manifest['skills'].items():
+        assert [line for line in lines if line.startswith('- ') and named(name, line)], name
+        for need in skill.get('needs', []):
+            assert [line for line in lines if named(name, line) and named(need, line)], (name, need)
+
+
+def test_the_how_to_names_only_the_plugin_zip(real):
+    how = real[0]['HOW-TO.md'].decode('utf-8')
+    assert chat_pack.PLUGIN_ZIP in how and not re.search(r'cide-chat-\d', how)
+
+
 # Manifest faults, over a reader of planted files.
 
 A_SHA = hashlib.sha256(b'a\n').hexdigest()
@@ -1343,6 +1420,8 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
     ({**VARIANT, 'files': [], 'based_on': 'x'}, 'based_on goes with an origin'),
     (_third(based_on=''), 'based_on'),
     ({**VARIANT, 'files': [{**_copy('', 'src/*.md'), 'surface': 'chat'}]}, 'surface on a glob'),
+    ({**VARIANT, 'files': [{**_copy('a.md'), 'surface': 'chat only'}]}, "surface is 'chat'"),
+    ({**VARIANT, 'files': [], 'stub': True}, 'skill demo is a stub'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'demo': {'why': 'x'}}}}, 'also packed'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {'why': 'x', 'for': 'zzz'}}}}, 'for zzz'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {}}}}, 'says why'),

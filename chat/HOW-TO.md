@@ -1,37 +1,81 @@
-# CIDE skills for Claude in the browser and desktop app
+# CIDE skills for Claude chat and Claude Code on the web
 
-These skills give Claude in the browser (claude.ai) and in the Claude desktop app some working habits and a checker for web pages.
+These skills give Claude working habits, checks and step-by-step methods. They work in two places:
 
-- website builds or checks an HTML app or web page. It flags layout, accessibility and design problems, and never makes up facts such as prices, dates or quotes.
-- stacks helps you choose how to build something, and how to move an HTML file into a repository so it can be hosted and shared.
-- production-change writes a change request and runbook for a planned change, then checks its sections and length.
-- project-analysis compares options for a need (including doing nothing) and writes up a recommendation.
-- humanizer rewrites text so it reads like a person wrote it.
+- Claude chat (claude.ai in the browser, and the Claude desktop app), where you upload files and download what Claude makes.
+- Claude Code on the web, where Claude works in a copy of your GitHub repository on a cloud machine and commits its work there.
 
-## Before you start
-
-The skills run code in Claude's own sandbox, so **Code execution and file creation** must be on: Settings > Capabilities. On a work account your organisation's admin controls this setting, and can also block uploaded skills. If you cannot find it, ask them.
+Each skill has a part for each place, and Claude reads the one that fits where it is running.
 
 ## Install
 
-1. Open Customize > Plugins > Add > Upload plugin, and choose `cide-chat.zip`.
-2. If plugins are not available to you, add the skills one at a time instead: Customize > Skills > + > Upload a skill, using the zips in the `skills` folder.
-3. Make a Project for your work and paste the text of `INSTRUCTIONS.md` into its instructions. Claude then follows the same habits in every chat in that Project. Add to the Project's knowledge anything the skills should reuse: your change system's template, earlier change records, your team's document templates.
+1. Open Customize > Plugins > Add > Upload plugin, and choose `cide-chat.zip`. That installs every skill at once.
+2. If plugins are not available to you, add the skills one at a time instead: Customize > Skills > + > Upload a skill, using the zips in the `skills` folder. A few skills rely on another one (listed below): install both.
+3. If you use Anthropic's own frontend-design skill, turn it or design-direction off. They do the same job and would compete.
+
+Skills you add here belong to your account, so Claude Code on the web picks them up too. Installing adds nothing to any repository.
 
 Menu names may differ slightly as Claude's app changes.
 
-## First try
+## Before you use them in chat
 
-Start a chat, upload your HTML file, and write "check my HTML app". Claude runs the checker and lists what to fix, with line numbers. Ask it to make the fixes, then check again.
+- Turn on **Code execution and file creation**: Settings > Capabilities. The skills run their checks in Claude's sandbox. On a work account your organisation's admin controls this setting, and can also block uploaded skills. If you cannot find it, ask them.
+- Make a Project for your work and paste the text of `INSTRUCTIONS.md` into its instructions, so Claude follows the same habits in every chat in that Project. Add to the Project's knowledge anything the skills should reuse, such as your change system's template, earlier change records or your team's document templates.
+
+## Before you use them in Claude Code on the web
+
+- Each session starts on a fresh cloud machine with your repository cloned, and the machine is thrown away afterwards. Claude commits its work and pushes the branch it worked on. You open the pull request on GitHub.
+- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, and two versions of one skill compete. One plugin is a single switch.
+
+## The skills
+
+Web pages and projects:
+- website builds or checks a web page or HTML app: layout, accessibility and design problems, and no made-up facts.
+- design-direction picks a visual direction (type, colour, layout) for a new or reshaped page.
+- stacks helps you choose a language, framework, database or hosting, and moves a single HTML file to hosting.
+- new-project sets up a project folder with its tests and checks from the start.
+- project-analysis compares options for a need, including doing nothing, and writes up a recommendation.
+- project-design takes a project through its design, one area at a time, then into ordered build tasks.
+- project-report writes a status report on a project for people outside it.
+- production-change writes a change request and runbook for a planned change, checks it, and records the outcome.
+
+Writing:
+- humanizer rewrites text so it reads like a person wrote it.
+- working-habits keeps commits, pull requests and documents plain, proven and free of AI credit.
+- writing-for-agents helps write skills and instruction files for Claude.
+
+Planning and building:
+- brainstorming turns an idea into an agreed design, one question at a time.
+- writing-plans turns a design into a plan of small tasks with their tests.
+- executing-plans works through a plan task by task. Install it with subagent-driven-development and requesting-code-review.
+- subagent-driven-development hands each task of a plan to a fresh helper and reviews it before the next. Install it with requesting-code-review.
+- dispatching-parallel-agents splits independent problems across helpers working at the same time.
+- test-driven-development writes a failing test first, then the code that passes it.
+- verification-before-completion runs the check that proves work is done before Claude says so.
+- requesting-code-review asks for a review of finished work against what it was meant to do.
+- receiving-code-review checks each review point against the code before acting on it.
+- finishing-a-development-branch decides how finished work on a branch is merged, pushed or kept.
+
+Code design and debugging:
+- codebase-design gives a shared vocabulary for designing a module and its interface.
+- improve-codebase-architecture-cide finds places where a codebase's structure can be simplified. Install it with domain-modeling.
+- domain-modeling builds a project's glossary and records its architecture decisions.
+- diagnosing-bugs works through a hard bug or a slowdown step by step.
+- grilling questions a plan or idea hard, to test it.
+- security-audit reviews code and services for security problems, only when you ask for an audit.
+
+Knowledge and tests:
+- knowledge researches a question and keeps what was learned where it can be found and checked again.
+- testing gives a project a test map and runs only the tests a change can affect.
 
 For Word, Excel, PowerPoint and PDF files, use Claude's own built-in skills for those formats.
 
-## What it cannot do
+## First try
 
-- Open the page in a browser. Check it yourself at phone and desktop width, and look at colour contrast on screen.
-- Reach files on your computer, run your app, or deploy it. You upload files and download what Claude makes.
+In chat, upload your HTML file and write "check my HTML app". Claude runs the checker and lists what to fix, with line numbers. Ask it to make the fixes, then check again.
+
+## What they cannot do
+
+- In chat, open a page in a browser. Check it yourself at phone and desktop width, and look at colour contrast on screen. Claude Code can do these checks only where a browser is installed for it.
+- In chat, reach files on your computer, run your app, or deploy it. You upload files and download what Claude makes.
 - Check WordPress PHP templates. Give it the HTML the site produces instead.
-
-## If you also use Claude Code
-
-Plugins and skills you add here also appear in Claude Code. If you already have CIDE installed there, turn this plugin (or these skills) off in Claude Code so the two versions of each skill do not compete.

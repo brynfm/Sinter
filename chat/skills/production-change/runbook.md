@@ -17,4 +17,4 @@ Reader: the engineer in the window; it decides how to execute. Completeness wins
    record's What Changes.
 
 Cite a procedure doc for any step that already exists in one (its id or path and section); write out in full any step
-that exists nowhere else. Another team's system: its steps come from the user (that team's doc, an upload).
+that exists nowhere else. Another team's system: its steps come from the user (that team's doc: an upload, or a file in the repo).

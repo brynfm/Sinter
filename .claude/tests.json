@@ -25,7 +25,7 @@
     },
     {
       "name": "chat-pack",
-      "budget_seconds": 18,
+      "budget_seconds": 40,
       "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json", "skills/testing/skill/testing.py"],

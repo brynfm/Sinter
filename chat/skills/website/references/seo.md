@@ -1,6 +1,6 @@
 # SEO checks: what each means and what fixes it
 
-`python <skill folder>/check.py seo <built site folder> [--base <path prefix>]`. FAIL = broken for search or sharing;
+`python <skill folder>/check.py seo <built site folder> [--base <path prefix>] [--url <live base>]` (`--url`: Claude Code only, on the user's yes). FAIL = broken for search or sharing;
 WARN = a heuristic (lengths, missing extras): look, fix or confirm. Lists that go stale (retired structured data
 types, AI crawler names) live in `data/seo-lists.json` with their `checked` date: past a year, check them first.
 
@@ -25,9 +25,9 @@ types, AI crawler names) live in `data/seo-lists.json` with their `checked` date
 - `ai-crawlers` seo: a named AI search crawler blocked from the whole site. Fix: allow search crawlers; block only training ones if the user wants.
 - `sitemap` seo: sitemap.xml valid, within limits, every listed URL a page the site has (FAIL); lastmod dates valid and not all identical, every page listed (WARN). Fix: regenerate it from the build.
 - `llms` seo: only when llms.txt exists: a title line, a link, some text. Search engines give it no weight.
-- `robots-status` seo, not run in chat (needs network and --url): robots.txt answers (5xx FAIL: crawlers stop). Fix: serve it.
-- `sitemap-status` seo, not run in chat (needs network and --url): the sitemap and its listed pages answer 200. Fix: the host's routes.
-- `llms-status` seo, not run in chat (needs network and --url): llms.txt answers when the folder has one. Fix: deploy it.
-- `soft-404` seo, not run in chat (needs network and --url): a missing page answers 200. Fix: the host returns 404 for unknown paths.
-- `x-robots-noindex` seo, not run in chat (needs network and --url): the home page's headers say noindex. Fix: the host's header config.
-- `redirect-chain` seo, not run in chat (needs network and --url): more than one redirect hop, or a redirect to another host. Fix: link the final URL.
+- `robots-status` seo, with --url only (network; never in chat): robots.txt answers (5xx FAIL: crawlers stop). Fix: serve it.
+- `sitemap-status` seo, with --url only (network; never in chat): the sitemap and its listed pages answer 200. Fix: the host's routes.
+- `llms-status` seo, with --url only (network; never in chat): llms.txt answers when the folder has one. Fix: deploy it.
+- `soft-404` seo, with --url only (network; never in chat): a missing page answers 200. Fix: the host returns 404 for unknown paths.
+- `x-robots-noindex` seo, with --url only (network; never in chat): the home page's headers say noindex. Fix: the host's header config.
+- `redirect-chain` seo, with --url only (network; never in chat): more than one redirect hop, or a redirect to another host. Fix: link the final URL.

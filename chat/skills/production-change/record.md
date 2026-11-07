@@ -34,7 +34,7 @@ Header. No em-dash anywhere in the record (the gate counts it): an empty field r
     Sources: <doc ids or paths>; <vendor release notes>
     Runbook: 2026-10-20-patch-vault-cluster-firmware-runbook.md
 
-The header names the runbook file; sections 9 and 11 link it as `[name](name)`, relative to the same download folder.
+The header names the runbook file; sections 9 and 11 link it as `[name](name)`, relative to the folder both files sit in.
 
 Status: draft, submitted, approved, successful, backed out, failed or cancelled.
 

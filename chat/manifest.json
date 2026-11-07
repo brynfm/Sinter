@@ -34,7 +34,8 @@
           "path": "references/audit.md",
           "source": "skills/website/skill/references/audit.md",
           "action": "chat",
-          "why": "step 3 runs --render and --shots and judges screenshots: chat has no browser, static checks only"
+          "why": "step 3 runs --render and --shots and judges screenshots: here only where Playwright and a browser exist (Claude Code), static checks and the code otherwise (chat)",
+          "surface": "both"
         },
         {
           "path": "references/craft.md",
@@ -45,13 +46,15 @@
           "path": "references/gates.md",
           "source": "skills/website/skill/references/gates.md",
           "action": "chat",
-          "why": "js-rendered and script-error fixes name --render and --render-url, the judged list is walked against screenshots: chat has no browser"
+          "why": "js-rendered and script-error fixes name --render and --render-url, the judged list is walked against screenshots: each says what to do where nothing renders (chat)",
+          "surface": "both"
         },
         {
           "path": "references/seo.md",
           "source": "skills/website/skill/references/seo.md",
           "action": "chat",
-          "why": "its --url checks need network and a live site: marked not run in chat, --url cut from the usage line"
+          "why": "its --url checks need network and a live site: Claude Code only, on the user's yes; marked never run in chat",
+          "surface": "both"
         },
         {
           "source": "skills/website/skill/SOURCE.md",
@@ -83,19 +86,22 @@
           "path": "runbook.md",
           "source": "skills/production-change/skill/runbook.md",
           "action": "chat",
-          "why": "its last line hands another system's steps to another session: no sessions in chat"
+          "why": "its last line hands another system's steps to another session: the user gives them",
+          "surface": "both"
         },
         {
           "path": "record.md",
           "source": "skills/production-change/skill/record.md",
           "action": "chat",
-          "why": "its example header carries a task id (j7) and links a runbook not packed"
+          "why": "its example header carries a task id (j7) and links a runbook not packed",
+          "surface": "both"
         },
         {
           "path": "profile-halo.md",
           "source": "skills/production-change/skill/profile-halo.md",
           "action": "chat",
-          "why": "the profile comes from Project knowledge or an upload, not .claude/templates"
+          "why": "the profile comes from Project knowledge or an upload (chat) or a repo file (Claude Code), not .claude/templates",
+          "surface": "both"
         },
         {
           "path": "scripts/check_record.py",
@@ -107,7 +113,10 @@
           "action": "drop",
           "why": "hands a project's rollout changes out through /sessions: no sessions in chat"
         }
-      ]
+      ],
+      "project_files": {
+        "docs/changes/change-profile.md": "the ITSM profile in the reader's repo (Claude Code part)"
+      }
     },
     "project-analysis": {
       "frontmatter": {
@@ -125,7 +134,8 @@
           "path": "analysis-template.md",
           "source": "skills/project-analysis/skill/analysis-template.md",
           "action": "chat",
-          "why": "its header line holds Task: j<id> and Project: p<id>"
+          "why": "its header line holds Task: j<id> and Project: p<id>",
+          "surface": "both"
         }
       ]
     },
@@ -190,19 +200,22 @@
           "path": "stacks/local-desktop-app.md",
           "source": "skills/stacks/skill/stacks/local-desktop-app.md",
           "action": "chat",
-          "why": "Sessions section cut; the five Dash-only pieces unlinked; the Tools line naming the toolbox cut"
+          "why": "Sessions section cut; the five Dash-only pieces unlinked; the Tools line naming the toolbox cut",
+          "surface": "both"
         },
         {
           "path": "stacks/public-web-site.md",
           "source": "skills/stacks/skill/stacks/public-web-site.md",
           "action": "chat",
-          "why": "Sessions section and the Tools lines naming the toolbox cut; the frontend-design line names the packed design-direction skill; the author's project template named in Proven by"
+          "why": "Sessions section and the Tools lines naming the toolbox cut; the frontend-design line names the packed design-direction skill; the author's project template named in Proven by",
+          "surface": "both"
         },
         {
           "path": "stacks/unreal-multiplayer-game.md",
           "source": "skills/stacks/skill/stacks/unreal-multiplayer-game.md",
           "action": "chat",
-          "why": "Sessions section cut; shared-tree-sessions unlinked; the Tools lines naming the toolbox cut"
+          "why": "Sessions section cut; shared-tree-sessions unlinked; the Tools lines naming the toolbox cut",
+          "surface": "both"
         },
         {
           "path": "pieces/blender-recipes.md",
@@ -213,7 +226,8 @@
           "path": "pieces/ci-pipelines.md",
           "source": "skills/stacks/skill/pieces/ci-pipelines.md",
           "action": "chat",
-          "why": "names CIDE's testing runner, its tests.json and a design note: those lines reworded"
+          "why": "names CIDE's testing runner, its tests.json and a design note: those lines reworded",
+          "surface": "both"
         },
         {
           "source": "skills/stacks/skill/pieces/clientside-js-module.md",
@@ -386,7 +400,8 @@
           "path": "pieces/typescript-web.md",
           "source": "skills/stacks/skill/pieces/typescript-web.md",
           "action": "chat",
-          "why": "Proven by names a CIDE command's project type and CIDE's own pages: the author's project template"
+          "why": "Proven by names a CIDE command's project type and CIDE's own pages: the author's project template",
+          "surface": "both"
         },
         {
           "path": "pieces/unreal-cpp-plugins.md",
@@ -414,8 +429,8 @@
         "description": "Humanize text: rewrite AI-sounding prose so it reads like the writer, meaning unchanged. Fixes not-X-but-Y contrasts, one-line closers, forced triads, filler."
       },
       "surfaces": {
-        "chat": "Stub.",
-        "claude_code": "Stub."
+        "chat": "- Text pasted into the chat: return the rewrite in the reply, then a line or two on what changed.\n- An uploaded file (.md, .txt): write the rewrite to the outputs folder (`/mnt/user-data/outputs` when it exists) under the same name and offer it as a download; the reply gives a short summary.\n- An uploaded .docx: rewrite its text, then rebuild it with the docx skill if present; else return the text as Markdown and say so.",
+        "claude_code": "- A file the user names: edit it in place (file mode below): prose only; code, commands, paths, frontmatter and data untouched. Show a short summary, not the whole file.\n- Text pasted into the conversation: return the rewrite in the reply.\n- Another task asking for it (a PR body, a commit message, a document): embedded mode below, the final text only.\n- Commit the edited file only when the user asks."
       },
       "origin": "humanizer",
       "pins": {
@@ -456,31 +471,36 @@
           "path": "capture.md",
           "source": "skills/knowledge/skill/capture.md",
           "action": "chat",
-          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py",
+          "surface": "both"
         },
         {
           "path": "check.md",
           "source": "skills/knowledge/skill/check.md",
           "action": "chat",
-          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py",
+          "surface": "both"
         },
         {
           "path": "research.md",
           "source": "skills/knowledge/skill/research.md",
           "action": "chat",
-          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py",
+          "surface": "both"
         },
         {
           "path": "setup.md",
           "source": "skills/knowledge/skill/setup.md",
           "action": "chat",
-          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py",
+          "surface": "both"
         },
         {
           "path": "templates/knowledge-rule.md",
           "source": "skills/knowledge/skill/templates/knowledge-rule.md",
           "action": "chat",
-          "why": "the rule setup writes names the script under the home folder's skills: the knowledge skill's folder instead"
+          "why": "the rule setup writes names the script under the home folder's skills: the knowledge skill's folder instead",
+          "surface": "both"
         }
       ],
       "project_files": {
@@ -510,7 +530,8 @@
           "path": "adopt.md",
           "source": "skills/testing/skill/adopt.md",
           "action": "chat",
-          "why": "calls the runner by path (python <skill folder>/testing.py); the testing-role, other-session and busy-machine lines cut"
+          "why": "calls the runner by path (python <skill folder>/testing.py); the testing-role, other-session and busy-machine lines cut",
+          "surface": "both"
         },
         {
           "source": "skills/testing/skill/check.md",
@@ -549,7 +570,8 @@
           "path": "templates/CLAUDE.md",
           "source": "skills/new-project/skill/templates/CLAUDE.md",
           "action": "chat",
-          "why": "small for a cloud repo: what it is, the gates table (the testing skill's run --since), architecture rules and the Compact Instructions block (rules/compact-instructions.md, its hand-off sentence cut: no hook feeds a note back there); no habits, no runner path under the home folder"
+          "why": "small for a cloud repo: what it is, the gates table (the testing skill's run --since), architecture rules and the Compact Instructions block (rules/compact-instructions.md, its hand-off sentence cut: no hook feeds a note back there); no habits, no runner path under the home folder",
+          "surface": "both"
         }
       ],
       "project_files": {
@@ -573,7 +595,8 @@
           "path": "design-template.md",
           "source": "skills/project-design/skill/design-template.md",
           "action": "chat",
-          "why": "the doc's shape for one conversation: project and task ids, the session and task columns and the production-change slash command cut; owner replaces session"
+          "why": "the doc's shape for one conversation: project and task ids, the session and task columns and the production-change slash command cut; owner replaces session",
+          "surface": "both"
         },
         {
           "source": "skills/project-design/skill/handovers.md",
@@ -598,7 +621,8 @@
           "path": "report-template.md",
           "source": "skills/project-report/skill/report-template.md",
           "action": "chat",
-          "why": "the report's shape from the user's figures: project id, lead and phases lines cut, the dropped and history sections gone with the data they read"
+          "why": "the report's shape from the user's figures: project id, lead and phases lines cut, the dropped and history sections gone with the data they read",
+          "surface": "both"
         }
       ]
     },
@@ -1927,6 +1951,11 @@
       "file": "skills/security-audit/ATTACK-CLASSES.md",
       "term": "config",
       "why": "an endpoint path in the audited service (the checklist line on unprotected endpoints), not a slash command"
+    },
+    {
+      "file": "HOW-TO.md",
+      "term": "frontend-design",
+      "why": "Anthropic's own frontend-design skill, which the reader turns off beside design-direction: not a CIDE skill"
     }
   ]
 }

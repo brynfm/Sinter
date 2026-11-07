@@ -2,7 +2,8 @@
 
 `python <skill folder>/check.py design`. hard = correctness, access or honesty: fix the cause, never waivable. taste = a house rule against
 the generated look: fix, or waive with a reason about this page. warn = suspected: look, then fix or confirm.
-Render checks need a browser: none in chat, so they are not run; say so in the result.
+Render checks run only with `--render` (Playwright for Python and a browser: Claude Code, where installed). None
+in chat: not run there; say so in the result.
 
 ## Hard
 
@@ -22,25 +23,25 @@ Render checks need a browser: none in chat, so they are not run; say so in the r
 - `overflow` hard (render): the page scrolls sideways at a width (WARN when `overflow-x: hidden` on html or body clips it instead: content is cut off, not scrollable). Fix: the element named; `min-width: 0` on flex/grid children, `max-width: 100%` on media.
 - `contrast` hard (render): text below 4.5:1 (3:1 for large text) against its background. Fix: darker or lighter text or background, from the tokens. Only the light scheme renders: check dark by eye.
 - `two-sticky` hard (render): two bars stuck to the top eat the screen. Fix: one sticky bar.
-- `script-error` hard (render): a script threw while the page loaded (WARN offline when an external script was blocked). Fix: the error named; in chat not run: read the script for an error by eye.
+- `script-error` hard (render): a script threw while the page loaded (WARN offline when an external script was blocked). Fix: the error named, or `--render-url`; not rendered: read the script for an error by eye.
 
 ## Warn
 
 - `focus-default` warn: no focus style of the page's own; the browser's ring shows. Fix: a `:focus-visible` style in the page's colours, or confirm.
-- `wide-100vw` warn: `100vw` counts the scrollbar and often overflows. Fix: `100%`; check by eye in a browser.
+- `wide-100vw` warn: `100vw` counts the scrollbar and often overflows. Fix: `100%`; render's overflow check confirms, else check by eye in a browser.
 - `leftover-tbd` warn: TBD in visible text. Fix: a slot "to be announced" with what is pending, or confirm.
 - `invented-metric` warn: a number shaped like a marketing claim (10x faster, trusted by 10,000+). Fix: remove it unless the user gave it; then confirm with where it came from.
 - `fake-send` warn: a form that shows success without sending anything. Fix: a real endpoint, or "Nothing was sent: this form is not connected yet".
-- `js-rendered` warn: the page is an empty shell until JavaScript runs: content checks skipped. In chat: content checks skipped, not passed: say so in the result; walk the markup built in the JS strings by eye; never `--render`. For search, pre-render.
+- `js-rendered` warn: the page is an empty shell until JavaScript runs: content checks skipped. Fix: `--render` where it runs (checks the rendered page); not rendered: skipped, not passed: say so in the result and walk the markup built in the JS strings by eye. For search, pre-render.
 - `console-error` warn (render): a console error or failed request on load. Fix: the request or error named, or confirm when third-party.
-- `contrast-unsure` warn (render): text over an image, gradient or video: contrast cannot be measured. Fix: check by eye in a browser; a scrim or solid backing if hard to read.
+- `contrast-unsure` warn (render): text over an image, gradient or video: contrast cannot be measured. Fix: look at the screenshot, else check by eye in a browser; a scrim or solid backing if hard to read.
 - `render-stopped` warn (render): the time cap ran out; pages named were not rendered. Fix: check them on their own.
 
 ## Taste
 
 - `layout-animation` taste: a transition or animation on width, height, top, left or grid tracks. Fix: animate transform and opacity; waive for an accordion that must.
 - `focus-ring-fade` taste: the focus ring fades in. Fix: no transition on outline or box-shadow at focus.
-- `body-overflow-hidden` taste: `overflow-x: hidden` on html or body hides a sideways scroll instead of fixing it. Fix: find the wide element (check by eye in a browser); remove the rule.
+- `body-overflow-hidden` taste: `overflow-x: hidden` on html or body hides a sideways scroll instead of fixing it. Fix: find the wide element (render's overflow check, else by eye in a browser); remove the rule.
 - `caps-line-height` taste: uppercase headings set under line-height 1: wrapped lines collide. Fix: line-height 1 or more, or keep the caps to one line.
 - `colour-literal` taste: a raw colour or font in a rule when the project has its own colour tokens. Fix: `var(--token)`; a new colour becomes a token first.
 - `pure-black-white` taste: pure #000 or #fff text or surface: harsh, reads generated. Fix: a near-black and an off-white from the palette.
@@ -61,7 +62,7 @@ Render checks need a browser: none in chat, so they are not run; say so in the r
 - `wide-text` taste (render): at 1920 a paragraph, heading, list item or quote of 4+ words has a line over 1600 px, or hero text hugs the edge. Fix: a max-width, gutters of 120 px or more.
 - `screen-words` taste (render): more than about 95 words inside one screen height at 1440. Fix: cut, or split into sections.
 
-## Judged (no check: walk these against the code; for an internal app skip the signature, competitor and fold items)
+## Judged (no check: walk these against the 375 and 1280 screenshots, or the code when there are none; for an internal app skip the signature, competitor and fold items)
 
 - Could this page belong to a competitor unchanged? Rewrite the headline and the signature until it could not.
 - One idea per screen; the signature on the first screen; nothing decorative that does not serve the brief.

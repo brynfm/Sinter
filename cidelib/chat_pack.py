@@ -51,6 +51,8 @@ SURFACE_LINE = ('Which part applies: **In Claude Code** when the working folder 
 IN_CHAT = '## In chat'
 IN_CLAUDE_CODE = '## In Claude Code'
 BOTH_SURFACES = '## Both surfaces'  # heading for a generated skill's opening shared body text
+SURFACES = ('chat', 'both')  # a chat copy's `surface`: chat-only (chat bans on every line) or read on both
+STUB_LINE = 'Stub.'  # a part not written yet: never ships
 SKILL_LIMIT = 30  # skills in the pack
 DESCRIPTION_SUM_LIMIT = 4800  # chars: docs/evidence/j51/listing-budget.md (60% of the 8,000 fallback; 40% left a guess)
 INTERPRETERS = ('bash', 'python', 'python3', 'node')  # an upload drops exec bits: a packed script runs through one
@@ -244,6 +246,8 @@ def _check_skill(name: str, skill: dict, manifest: dict) -> None:
         raise Refusal(f'{where}: frontmatter gives exactly name and description.')
     if fields['name'] != name:
         raise Refusal(f"{where}: frontmatter name {fields['name']} is not the skill's name.")
+    if skill.get('stub'):
+        raise Refusal(f'{where} is a stub: write its parts, then drop the stub key.')
     variant, surfaces = skill.get('variant'), skill.get('surfaces')
     if variant and surfaces is not None:
         raise Refusal(f'{where}: a variant or surfaces, not both.')
@@ -303,8 +307,8 @@ def _check_entry(name: str, skill: dict, entry: dict) -> None:
         raise Refusal(f'{where}: a glob only for copy, in its last part.')
     if action == 'chat' and source not in skill.get('pins', {}):
         raise Refusal(f'{where}: a chat copy pins its source.')
-    if entry.get('surface', 'chat') != 'chat':
-        raise Refusal(f"{where}: surface is 'chat' (a chat-only file) or absent.")
+    if entry.get('surface', 'chat') not in SURFACES:
+        raise Refusal(f"{where}: surface is 'chat' (a chat-only file), 'both' (read on both surfaces) or absent.")
     if glob and 'surface' in entry:
         raise Refusal(f'{where}: surface on a glob: chat_only_paths reads one path per entry.')
     if 'replace' in entry:
@@ -932,6 +936,16 @@ def surface_problems(files: dict[str, bytes]) -> list[str]:
     return found
 
 
+def stub_problems(files: dict[str, bytes]) -> list[str]:
+    """Each packed SKILL.md line that reads STUB_LINE alone, stub key or not."""
+    found = []
+    for name, inner in sorted(skills_of(files).items()):
+        lines = (_text(inner.get('SKILL.md', b'')) or '').splitlines()
+        found += [f'skills/{name}/SKILL.md:{number}: a line reads {STUB_LINE}: its part is not written'
+                  for number, line in enumerate(lines, 1) if line.strip() == STUB_LINE]
+    return found
+
+
 def needs_problems(files: dict[str, bytes], manifest: dict) -> list[str]:
     """A skill that needs another names it (`the X skill`): its zip may be installed alone."""
     found = []
@@ -947,7 +961,7 @@ def problems(files: dict[str, bytes], manifest: dict, listed: list[str] | tuple 
     under skills/ and third-party/, for the skill names and the source folders."""
     allow, used = manifest.get('allow', []), set()
     needs = needs_of(manifest)
-    found = frontmatter_problems(files) + budget_problems(files) + surface_problems(files) \
+    found = frontmatter_problems(files) + budget_problems(files) + surface_problems(files) + stub_problems(files) \
         + needs_problems(files, manifest) + ban_hits(files, allow, used, chat_only_paths(manifest)) \
         + broken_links(files, allow, used, needs, project_files_of(manifest)) \
         + bare_script_calls(files, allow, used, needs) \

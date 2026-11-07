@@ -1,5 +1,28 @@
 # stacks: starter stacks and pieces, each a decision with its reasons
 
+## In chat
+
+- The reader's project lives elsewhere: advise from the entries, and write the files a choice needs (a README, a
+  config, a starter layout) in a work folder, offered from the outputs folder (`/mnt/user-data/outputs` when it
+  exists) as downloads; a repository as one zip.
+- HTML app -> hosted: build the repository from the uploaded file and offer it as a zip; the user pushes it.
+- A choice worth keeping (step 4): one line for the user's design note, in the reply.
+- Pieces that need a machine with a browser or a toolchain (Playwright, Rust, Unreal): name them; nothing runs here.
+
+## In Claude Code
+
+- The project is the repo in the working folder: read what it already uses (its manifest files, CI config, README,
+  design notes) before suggesting a piece, and fit each piece to it.
+- Apply an adopted piece in the repo only on the user's yes: its files, config and a test that proves it works,
+  run once. Never install a package or tool without asking.
+- Step 4's line and step 6's Lessons go in the project's own design note or plan in the repo; never a new file just
+  for them.
+- HTML app -> hosted: build the repository in the working folder (or a new folder the user names).
+- Commit what was applied with the entry it came from in the message; a cloud machine is thrown away, so push the
+  working branch.
+
+## Both surfaces
+
 A starter stack per kind of app, made of swappable pieces. Each entry = when to pick it, pros, cons, lessons, proof,
 what else was considered. Suggestions, never rules: the user's project decides for itself.
 
@@ -68,8 +91,8 @@ Why a local file falls short:
   reaches no one.
 - An API key in the page is readable by anyone who opens it: never put keys, passwords or tokens in it.
 
-What to hand over, as a repository: build it from the user's file (split out assets only when they help) and offer
-it as a zip download; the user pushes it.
+What to hand over, as a repository: build it from the user's file (split out assets only when they help);
+your part above says how it reaches the user.
 ```
 index.html        the app's page (inline CSS and JS may stay, or move to assets/)
 assets/           styles, scripts, images, fonts the page loads (relative paths)
@@ -85,11 +108,3 @@ org owns hosting, sign-in and secrets: the API key lives in the org's secret sto
 the page. Ask the org's platform team which pipeline and template to use; name no host here. No org pipeline: ask
 the user who hosts internal tools, never pick a host for them.
 - [vercel](pieces/vercel.md) is for a public site the user owns; an internal app goes through the org.
-
-## In chat
-
-Stub.
-
-## In Claude Code
-
-Stub.
