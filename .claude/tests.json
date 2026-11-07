@@ -36,9 +36,10 @@
     },
     {
       "name": "coder-start",
-      "budget_seconds": 47,
+      "budget_seconds": 83,
       "paths": ["scripts/**", "tests/test_coder_start.py"],
-      "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "tests/helpers.py"],
+      "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
+                 "skills/**", "mods/**", "tests/helpers.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
       "junit": true

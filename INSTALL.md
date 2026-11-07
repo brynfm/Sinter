@@ -113,8 +113,9 @@ git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE
 ```
 
 Pinned or following main: `CIDE_REF` pins a commit, and a new CIDE reaches the workspaces only when that value
-changes. `CIDE_FOLLOW=main` takes the newest main on every start instead: anything pushed to main then runs in every
-workspace at its next start, with that workspace's access. Other settings: `CIDE_DIR` (default `~/cide`) and
+changes. Take `CIDE_REF` from main's history, never from a pull request. `CIDE_FOLLOW=main` takes the newest main on
+every start instead: anything pushed to main then runs in every workspace at its next start, with that workspace's
+access; it needs an https or ssh `CIDE_URL`. Other settings: `CIDE_DIR` (an absolute path, default `~/cide`) and
 `CIDE_MACHINE` (default `linux`).
 
 Sign-in for a private repository comes from the workspace's git credential helper (Coder's external auth). The script
@@ -122,9 +123,10 @@ refuses a URL holding a user name or token, and a clone whose git config holds a
 
 The script stops before installing when its settings are wrong or the checked-out commit is not the pinned one. The
 install itself fails, and Coder shows the script failed, when a file CIDE installed was edited in the workspace (its
-lines name the file and the two ways out) or the clone holds files that are not committed. When the fetch fails, it
-installs the copy already there. On a first start the editor may not be installed yet: the extensions then come on the
-next start.
+lines name the file and the two ways out) or the clone holds files that are not committed. When the fetch fails, a
+pinned workspace installs only the pinned commit, and only if the clone has it already; one following main installs
+the copy already there. On a first start the editor may not be installed yet: the extensions then come on the next
+start.
 
 Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
 `workdir`, never the home folder or the CIDE clone: the module marks that folder trusted, and every repository cloned
@@ -133,6 +135,7 @@ under a trusted folder runs its hooks without asking.
 ```hcl
 module "claude-code" {
   source   = "registry.coder.com/coder/claude-code/coder"
+  version  = "<module version>"
   agent_id = coder_agent.main.id
   workdir  = "/home/coder/projects"
 }

@@ -35,14 +35,22 @@ def git(*args) -> str:
     return subprocess.run(['git', *map(str, args)], check=True, capture_output=True, text=True).stdout.strip()
 
 
+HEAD = git('-C', ROOT, 'rev-parse', 'HEAD')
+PARENT = git('-C', ROOT, 'rev-parse', 'HEAD~1')
+
+
+def bare_origin(folder: Path) -> str:
+    """A bare origin at `folder`: main = ROOT's HEAD, old = the commit before it. Its file:// URL."""
+    git('clone', '-q', '--bare', ROOT, folder)
+    git('-C', folder, 'update-ref', 'refs/heads/main', HEAD)
+    git('-C', folder, 'update-ref', 'refs/heads/old', PARENT)
+    return folder.as_uri()
+
+
 @pytest.fixture(scope='module')
 def origin(tmp_path_factory):
-    """A bare origin whose main is ROOT's HEAD: (its file:// URL, the HEAD commit id)."""
-    folder = tmp_path_factory.mktemp('origin') / 'cide.git'
-    head = git('-C', ROOT, 'rev-parse', 'HEAD')
-    git('clone', '-q', '--bare', ROOT, folder)
-    git('-C', folder, 'update-ref', 'refs/heads/main', head)
-    return folder.as_uri(), head
+    """(The shared bare origin's file:// URL, the HEAD commit id)."""
+    return bare_origin(tmp_path_factory.mktemp('origin') / 'cide.git'), HEAD
 
 
 class Workspace:
@@ -73,6 +81,12 @@ class Workspace:
         mark = self.bin.parent / 'git-was-called'
         self.shim('git', f': > "{mark.as_posix()}"\nexit 1')
         return mark
+
+    def log_git(self) -> Path:
+        """A `git` shim that logs each call's arguments, then runs git: the log's path."""
+        log = self.bin.parent / 'git-calls.txt'
+        self.shim('git', f'printf \'%s\\n\' "$*" >> "{log.as_posix()}"\nexec "{Path(GIT).as_posix()}" "$@"')
+        return log
 
     def start(self, **values) -> subprocess.CompletedProcess:
         env = dict(self.env)
@@ -109,14 +123,50 @@ def test_pinned_sha_installs_and_second_start_changes_nothing(workspace, origin)
     assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
 
 
-@pytest.mark.parametrize('url', ['https://u:x@example.invalid/cide.git', 'https://token@example.invalid/cide.git'])
+@pytest.mark.parametrize('url', ['https://u:x@example.invalid/cide.git', 'https://token@example.invalid/cide.git',
+                                 'https://user@example.invalid/cide.git', 'ssh://git:pw@example.invalid/cide.git',
+                                 'git+ssh://git:pw@example.invalid/cide.git'])
 def test_userinfo_url_is_refused_before_any_git_call(workspace, origin, url):
     mark = workspace.spy_on_git()
     run = workspace.start(CIDE_URL=url, CIDE_REF=origin[1])
     assert run.returncode == 2, said(run)
     assert 'CIDE_URL holds a user name or token' in run.stdout
     assert not mark.exists() and not workspace.clone.exists()
-    assert 'u:x' not in said(run) and 'token@' not in said(run)
+    assert url.split('//')[1].split('/')[0] not in said(run)  # the user part and host, as written
+
+
+@pytest.mark.parametrize('url', ['ssh://git@example.invalid/cide.git', 'git+ssh://git@example.invalid/cide.git',
+                                 'ssh+git://git@example.invalid/cide.git'])
+def test_ssh_user_without_a_password_passes_the_url_check(workspace, origin, url):
+    mark = workspace.spy_on_git()  # its clone fails: exit 4, after the URL check
+    run = workspace.start(CIDE_URL=url, CIDE_REF=origin[1])
+    assert run.returncode == 4, said(run)
+    assert 'CIDE_URL holds' not in run.stdout and mark.exists()
+
+
+def test_url_starting_with_a_dash_is_refused(workspace, origin):
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_URL='--upload-pack=touch here', CIDE_REF=origin[1])
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_URL must not start with -' in run.stdout
+    assert not mark.exists()
+
+
+def test_relative_cide_dir_is_refused(workspace, origin):
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_DIR='relative/cide', CIDE_REF=origin[1])
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_DIR must be an absolute path' in run.stdout
+    assert not mark.exists()
+
+
+@pytest.mark.parametrize('url', ['http://example.invalid/cide.git', 'git://example.invalid/cide.git'])
+def test_follow_refuses_unauthenticated_transports(workspace, origin, url):
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_FOLLOW=main needs' in run.stdout
+    assert not mark.exists()
 
 
 def test_follow_other_than_main_is_refused(workspace, origin):
@@ -147,6 +197,14 @@ def test_follow_main_checks_out_fetch_head_detached(workspace, origin):
     assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
 
 
+def test_follow_main_takes_the_branch_not_a_tag_named_main(workspace, tmp_path):
+    url = bare_origin(tmp_path / 'tagged.git')
+    git('-C', tmp_path / 'tagged.git', 'tag', 'main', PARENT)
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 0, said(run)
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+
+
 def test_head_mismatch_exits_3(workspace, origin):
     real = Path(GIT).as_posix()
     workspace.shim('git', f'case "$*" in *"rev-parse HEAD"*) echo {"0" * 40}; exit 0 ;; esac\nexec "{real}" "$@"')
@@ -158,6 +216,7 @@ def test_head_mismatch_exits_3(workspace, origin):
 
 @pytest.mark.parametrize('key, value', [('credential.helper', 'store'),
                                         ('http.https://example.invalid/.extraheader', 'AUTHORIZATION: secret-x'),
+                                        ('http.extraheader', 'AUTHORIZATION: secret-x'),
                                         ('url.https://example.invalid/.insteadOf', 'file:///elsewhere'),
                                         ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/cide.git')])
 def test_credential_helper_in_git_config_is_refused(workspace, origin, key, value):
@@ -170,14 +229,88 @@ def test_credential_helper_in_git_config_is_refused(workspace, origin, key, valu
     assert not (workspace.claude / 'cide' / 'installed.json').exists()
 
 
-def test_fetch_failure_with_a_clone_installs_what_is_there(workspace, origin, tmp_path):
-    first = workspace.start(CIDE_REF=origin[1])
-    assert first.returncode == 0, said(first)
-    git('-C', workspace.clone, 'remote', 'set-url', 'origin', (tmp_path / 'gone.git').as_uri())
+def test_an_included_config_file_is_refused(workspace, origin, tmp_path):
+    included = tmp_path / 'included.cfg'
+    included.write_text('[credential]\n\thelper = store\n', encoding='utf-8')
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'config', 'include.path', included.as_posix())
     run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert "The clone's git config holds" in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_credential_check_runs_before_any_fetch(workspace, origin):
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'config', 'credential.helper', 'store')
+    log = workspace.log_git()
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert not [line for line in log.read_text(encoding='utf-8').splitlines() if ' fetch ' in f' {line} ']
+
+
+def test_ssh_push_url_in_git_config_is_allowed(workspace, origin):
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'config', 'remote.origin.pushurl', 'ssh://git@example.invalid/cide.git')
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 0, said(run)
+    assert 'Written: ' in run.stdout
+
+
+def test_a_clone_of_another_origin_is_refused(workspace, origin):
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    run = workspace.start(CIDE_URL='https://example.invalid/other.git', CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert "The clone's origin is not CIDE_URL" in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_fetch_failure_with_a_clone_installs_what_is_there(workspace, origin, tmp_path):
+    first = workspace.start(CIDE_FOLLOW='main')
+    assert first.returncode == 0, said(first)
+    gone = (tmp_path / 'gone.git').as_uri()
+    git('-C', workspace.clone, 'remote', 'set-url', 'origin', gone)
+    run = workspace.start(CIDE_URL=gone, CIDE_FOLLOW='main')
     assert run.returncode == 0, said(run)
     assert 'Could not fetch CIDE: installing the copy already here.' in run.stdout
     assert NOTHING in run.stdout
+
+
+def test_pinned_fetch_failure_with_the_clone_at_another_commit_installs_nothing(workspace, origin, tmp_path):
+    git('clone', '-q', '--single-branch', '--branch', 'old', '--no-tags', origin[0], workspace.clone)
+    gone = (tmp_path / 'gone.git').as_uri()
+    git('-C', workspace.clone, 'remote', 'set-url', 'origin', gone)
+    run = workspace.start(CIDE_URL=gone, CIDE_REF=HEAD)
+    assert run.returncode == 4, said(run)
+    assert 'Could not fetch CIDE_REF and the clone is at another commit: nothing installed.' in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_pinned_commit_here_already_is_checked_out_when_the_fetch_fails(workspace, origin, tmp_path):
+    git('clone', '-q', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'checkout', '-q', '--detach', PARENT)
+    gone = (tmp_path / 'gone.git').as_uri()
+    git('-C', workspace.clone, 'remote', 'set-url', 'origin', gone)
+    run = workspace.start(CIDE_URL=gone, CIDE_REF=HEAD)
+    assert run.returncode == 0, said(run)
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+    assert 'Written: ' in run.stdout
+
+
+def test_fresh_clone_whose_fetch_fails_exits_4(workspace, origin):
+    run = workspace.start(CIDE_REF='a' * 40)  # no such commit in origin: the clone works, the fetch fails
+    assert run.returncode == 4, said(run)
+    assert (workspace.clone / '.git').is_dir()
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_checkout_failure_exits_3(workspace, origin):
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    (workspace.clone / '.git' / 'index.lock').write_text('', encoding='utf-8')  # checkout cannot take the index
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert 'Could not check out CIDE: nothing installed.' in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
 
 
 def test_fetch_failure_without_a_clone_exits_4(workspace, origin, tmp_path):

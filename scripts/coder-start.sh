@@ -1,34 +1,55 @@
 #!/bin/sh
 # CIDE in a Coder workspace: coder_script (run_on_start, start_blocks_login) fetches CIDE at a pinned commit into a
 # clone, then runs `cide.py install --apply` unattended. INSTALL.md "Coder workspaces"; spec j48 call 4.
-# Env: CIDE_URL (required, no user or token in it: sign-in = the workspace's credential helper), CIDE_REF (40-hex
-# commit), CIDE_FOLLOW=main (opt-in: newest main, CIDE_REF ignored), CIDE_DIR (default $HOME/cide), CIDE_MACHINE
-# (default linux). Empty = unset.
-# Exit: 2 bad input, before any git call; 3 HEAD not the pinned commit, or the clone holds a credential; 4 no clone
-# and the fetch failed; else cide.py install's exit code (1 = an edited file or uncommitted shipped files: its lines say
-# which). Never prints the env's values (a URL or ref may be a secret by mistake).
+# Env: CIDE_URL (required; no password, and no user but ssh's: sign-in = the workspace's credential helper), CIDE_REF
+# (40-hex commit), CIDE_FOLLOW=main (opt-in: newest main, CIDE_REF ignored), CIDE_DIR (absolute; default $HOME/cide),
+# CIDE_MACHINE (default linux). Empty = unset.
+# Exit: 2 bad input, before any git call; 3 the clone holds a credential or another origin, its checkout failed, or HEAD
+# is not the pinned commit; 4 nothing to install (no clone, or the fetch failed and the clone is not at the pin); else
+# cide.py install's exit code (1 = an edited file or uncommitted shipped files: its lines say which).
+# Prints CIDE_DIR and git's own output (which names CIDE_URL and the commit once they passed the checks); never a value
+# it refuses.
 set -eu
 set -f  # no globbing: config lines are split on newlines below
 exec 2>&1  # one log: Coder's script log shows stdout
 
 log() { printf 'coder-start: %s\n' "$1"; }
 
-has_userinfo() {  # $1 a URL: true when scheme://user[:password]@ comes before the host
-    rest=${1#*://}
-    [ "$rest" != "$1" ] || return 1
-    case ${rest%%/*} in
-        *@*) return 0 ;;
+refuses_userinfo() {  # $1 a URL: true when its user part holds a password, or names a user on a scheme other than ssh
+    case $1 in
+        *://*) ;;
+        *) return 1 ;;  # no scheme (scp-style host:path, a path): no user part to hold a token
     esac
-    return 1
+    scheme=${1%%://*}
+    rest=${1#*://}
+    authority=${rest%%/*}
+    case $authority in
+        *@*) ;;
+        *) return 1 ;;
+    esac
+    userinfo=${authority%@*}
+    case $userinfo in
+        *:*) return 0 ;;
+    esac
+    case $scheme in
+        ssh | git+ssh | ssh+git) return 1 ;;
+    esac
+    return 0
 }
 
-# 1. The URL: set, and no user or token in it.
+# 1. The URL: set, not an option, no user or token in it.
 url=${CIDE_URL:-}
 if [ -z "$url" ]; then
     log 'CIDE_URL is not set: nothing to fetch CIDE from.'
     exit 2
 fi
-if has_userinfo "$url"; then
+case $url in
+    -*)
+        log 'CIDE_URL must not start with -.'
+        exit 2
+        ;;
+esac
+if refuses_userinfo "$url"; then
     log "CIDE_URL holds a user name or token: remove it; the workspace's git credential helper signs in."
     exit 2
 fi
@@ -41,16 +62,22 @@ if [ -n "$follow" ]; then
         log 'CIDE_FOLLOW takes only main.'
         exit 2
     fi
+    case $url in
+        [Hh][Tt][Tt][Pp]://* | [Gg][Ii][Tt]://*)  # no commit pins what an unauthenticated transport hands over
+            log 'CIDE_FOLLOW=main needs an https or ssh CIDE_URL.'
+            exit 2
+            ;;
+    esac
     if [ -n "$ref" ]; then
         log 'Following main (CIDE_FOLLOW=main): CIDE_REF is ignored.'
     else
         log 'Following main (CIDE_FOLLOW=main).'
     fi
-    fetch_ref=main
+    fetch_ref=refs/heads/main  # the branch: a tag named main must not win
     target=FETCH_HEAD
 else
     case $ref in
-        *[!0-9a-f]*) ref_ok=0 ;;
+        *[!0123456789abcdef]*) ref_ok=0 ;;
         *) ref_ok=1 ;;
     esac
     if [ "$ref_ok" = 0 ] || [ "${#ref}" -ne 40 ]; then
@@ -69,64 +96,85 @@ else
     log 'Neither CIDE_DIR nor HOME is set: nowhere to put CIDE.'
     exit 2
 fi
+case $dir in
+    /*) ;;
+    *)
+        log 'CIDE_DIR must be an absolute path (and HOME, when CIDE_DIR is unset).'
+        exit 2
+        ;;
+esac
 machine=${CIDE_MACHINE:-linux}
+python=$(command -v python3 || true)
+case $python in
+    /*) ;;
+    *) python=/usr/bin/python3 ;;  # never a relative PATH entry
+esac
 
-# 3. Clone once, then fetch on every start.
+check_clone() {  # exit 3 unless the clone's origin is CIDE_URL and its config holds no credential (security I2)
+    if [ "$(git -C "$dir" config --local --get remote.origin.url || true)" != "$url" ]; then
+        log "The clone's origin is not CIDE_URL: point it there (git remote set-url origin) or move the clone away."
+        exit 3
+    fi
+    if refuses_userinfo "$(git -C "$dir" remote get-url origin || true)"; then
+        log "The clone's origin URL holds a user name or token: remove it (git remote set-url)."
+        exit 3
+    fi
+    if git -C "$dir" config --local --includes --get-regexp \
+        '^(http\.(.*\.)?extraheader|credential\..*|url\..*|include\..*|includeif\..*)' >/dev/null; then
+        log "The clone's git config holds an http extraheader, credential, url or include setting: remove it."
+        exit 3
+    fi
+    config=$(git -C "$dir" config --local --includes --list || true)
+    saved_ifs=$IFS
+    IFS='
+'
+    for line in $config; do
+        if refuses_userinfo "${line%%=*}" || refuses_userinfo "${line#*=}"; then
+            log "The clone's git config holds a URL with a user name or token: remove it."
+            exit 3
+        fi
+    done
+    IFS=$saved_ifs
+}
+
+check_out() {  # $1 what to check out: exit 3 when it fails, or when a pinned HEAD is not CIDE_REF after it
+    if ! git -C "$dir" checkout --force --detach "$1"; then
+        log 'Could not check out CIDE: nothing installed.'
+        exit 3
+    fi
+    if [ -z "$follow" ] && [ "$(git -C "$dir" rev-parse HEAD || true)" != "$ref" ]; then
+        log 'HEAD is not the commit CIDE_REF names: nothing installed.'
+        exit 3
+    fi
+}
+
+# 3. Clone once; check the clone before any fetch; fetch on every start.
 if [ ! -e "$dir/.git" ]; then
     log "No clone at $dir yet: cloning."
-    if ! git clone --no-checkout "$url" "$dir"; then
+    if ! git clone --no-checkout -- "$url" "$dir"; then
         log 'Could not clone CIDE, and there is no copy here to install.'
         exit 4
     fi
 fi
+check_clone
 if git -C "$dir" fetch origin "$fetch_ref"; then
-    fetched=1
-else
-    fetched=0
+    check_out "$target"
+elif [ -n "$follow" ]; then
     log 'Could not fetch CIDE: installing the copy already here.'
+elif git -C "$dir" cat-file -e "$ref^{commit}"; then
+    log 'Could not fetch CIDE: the pinned commit is here already, so that is checked out.'
+    check_out "$ref"
+elif [ "$(git -C "$dir" rev-parse HEAD || true)" = "$ref" ]; then
+    log 'Could not fetch CIDE: the clone is at the pinned commit already.'
+else
+    log 'Could not fetch CIDE_REF and the clone is at another commit: nothing installed.'
+    exit 4
 fi
-
-# 4. No credential kept in the clone (security I2): its remote URL, or a header, helper or URL rewrite in its config.
-if has_userinfo "$(git -C "$dir" remote get-url origin || true)"; then
-    log "The clone's origin URL holds a user name or token: remove it (git remote set-url)."
-    exit 3
-fi
-if git -C "$dir" config --local --get-regexp '^(http\..*\.extraheader|credential\..*|url\..*)' >/dev/null; then
-    log "The clone's git config holds an http extraheader, credential or url setting: remove it; the workspace's git credential helper signs in."
-    exit 3
-fi
-config=$(git -C "$dir" config --local --list || true)
-newline='
-'
-saved_ifs=$IFS
-IFS=$newline
-for line in $config; do
-    if has_userinfo "$line"; then
-        log "The clone's git config holds a URL with a user name or token: remove it."
-        exit 3
-    fi
-done
-IFS=$saved_ifs
-
-# 5. Check out what was fetched; a pinned commit must be HEAD after it.
-if [ "$fetched" = 1 ]; then
-    if ! git -C "$dir" checkout --force --detach "$target"; then
-        log 'Could not check out what was fetched: nothing installed.'
-        exit 3
-    fi
-    if [ -z "$follow" ]; then
-        head=$(git -C "$dir" rev-parse HEAD || true)
-        if [ "$head" != "$ref" ]; then
-            log 'HEAD is not the commit CIDE_REF names: nothing installed.'
-            exit 3
-        fi
-    fi
-elif [ ! -f "$dir/cide.py" ]; then
+if [ ! -f "$dir/cide.py" ]; then
     log 'The clone holds no checked-out CIDE to install.'
     exit 4
 fi
 
-# 6. Install unattended: its exit code is this script's.
-python=$(command -v python3 || echo /usr/bin/python3)
+# 4. Install unattended: its exit code is this script's.
 cd "$dir"
 exec "$python" cide.py install --machine "$machine" --apply </dev/null
