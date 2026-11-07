@@ -1473,10 +1473,12 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         names, not_running = [t.name for t in config.targets], {}
     reused: dict[str, Mapping[str, Any]] = {}
     if full:
-        units = ['full', *config.beside] if config.full.command is not None else [t.name for t in config.targets]
+        excepted = set(args.except_names or ())  # only with --full --no-record and no full command (except_problem)
+        units = ['full', *config.beside] if config.full.command is not None \
+            else [t.name for t in config.targets if t.name not in excepted]
         record = full_reuse(config, records, fid, tids, now) if reuse else None
         reused = dict.fromkeys(units, record) if record is not None else {}
-        not_running = {}
+        not_running = {t.name: 'left out (--except)' for t in config.targets if t.name in excepted}
     else:
         units = names
         for name in names:
@@ -1484,6 +1486,25 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
             if found is not None:
                 reused[name] = found
     return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids)
+
+
+def except_problem(config: Config, args: argparse.Namespace) -> str | None:
+    """Why --except cannot run, else None. CI only: never recorded, since the full line's covers_ids would mark the
+    excepted targets covered; a full command runs as one unit, so nothing inside it can be left out."""
+    names = args.except_names or ()
+    if not names:
+        return None
+    if not args.full:
+        return '--except needs --full: it leaves targets out of the full tier'
+    if not args.no_record:
+        return '--except needs --no-record: a recorded full line would mark the excepted targets covered'
+    if config.full.command is not None:
+        return '--except needs a full tier made of targets: this map has a full command'
+    known = {t.name for t in config.targets}
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        return f'--except: no target named {", ".join(unknown)}'
+    return None
 
 
 def _unit_command(config: Config, unit: str) -> tuple[tuple[str, ...], bool]:
@@ -1588,6 +1609,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
     run.add_argument('--plan', action='store_true', help='print selection, reuse and expected time; run nothing')
     run.add_argument('--no-record', action='store_true', help='write no record (CI)')
+    run.add_argument('--except', dest='except_names', nargs='+', metavar='NAME',
+                     help='with --full --no-record: leave these targets out (CI: targets a runner cannot run)')
     run.add_argument('--json', action='store_true', help='one JSON object on stdout')
     status = commands.add_parser('status', help='last runs, timings and flags')
     status.add_argument('--json', action='store_true', help='one JSON object on stdout')
@@ -1715,6 +1738,12 @@ def _run(args: argparse.Namespace) -> int:
         print(err, file=sys.stderr)
         if args.json:
             print(json.dumps({'exit': 2, 'error': str(err)}))
+        return 2
+    problem = except_problem(config, args)
+    if problem is not None:
+        print(problem, file=sys.stderr)
+        if args.json:
+            print(json.dumps({'exit': 2, 'error': problem}))
         return 2
     folder = record_dir(root, os.environ)
     records = read_records(folder)

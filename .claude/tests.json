@@ -184,5 +184,5 @@
     }
   ],
   "full_on": [".gitattributes"],
-  "no_tests": ["docs/**", "*.md", ".superpowers/**", "issues/**", "mods/docs/**"]
+  "no_tests": ["docs/**", "*.md", ".superpowers/**", "issues/**", "mods/docs/**", ".github/**"]
 }

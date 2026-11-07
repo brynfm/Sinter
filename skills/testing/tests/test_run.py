@@ -658,3 +658,41 @@ def test_files_with_a_folder_selects_its_files(project):
     result = project.run('--files', 'a')
     assert result.code == 0 and 'full tier' not in result.out and line_of('RUN', 'a', result.out), result.out
     assert project.ran() == ['a']
+
+
+def test_except_drops_named_targets_from_full(project):
+    """j48 T5: CI leaves out targets a runner cannot run; they show under NOT RUNNING."""
+    result = project.run('--full', '--no-record', '--except', 'b')
+    assert result.code == 0, result.out + result.err
+    assert project.ran() == ['a']
+    assert line_of('PASS', 'a', result.out) and line_of('RUN', 'b', result.out) is None
+    assert re.search(r'^\s+b\s', result.out.split('NOT RUNNING')[1], re.M), result.out
+    assert not project.folder.exists()
+
+
+def test_except_unknown_name_is_an_error(project):
+    result = project.run('--full', '--no-record', '--except', 'a', 'nope')
+    assert result.code == 2, result.out + result.err
+    assert 'nope' in result.err and project.ran() == []
+
+
+def test_except_needs_full(project):
+    project.repo.write('a/x.py', 'changed\n')
+    for pick in (('--since', 'HEAD'), ()):
+        result = project.run(*pick, '--no-record', '--except', 'b')
+        assert result.code == 2 and '--full' in result.err, result.out + result.err
+    assert project.ran() == []
+
+
+def test_except_without_no_record_is_an_error(project):
+    """A recorded run would mark the excepted targets covered by the full line."""
+    result = project.run('--full', '--except', 'b')
+    assert result.code == 2 and '--no-record' in result.err, result.out + result.err
+    assert project.ran() == [] and project.lines() == []
+
+
+def test_except_with_a_full_command_is_an_error(project):
+    with_full_command(project, ['a'])
+    result = project.run('--full', '--no-record', '--except', 'b')
+    assert result.code == 2, result.out + result.err
+    assert '--except needs a full tier made of targets' in result.err and project.ran() == []
