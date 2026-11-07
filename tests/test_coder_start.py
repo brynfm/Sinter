@@ -1,0 +1,207 @@
+"""j48 T3: scripts/coder-start.sh, CIDE's Coder start script. Refusals come before any git call; a pinned commit (or
+main, opted in) is fetched into a clone, then `cide.py install --machine linux --apply` runs. The script under test is
+this tree's; the CIDE it installs is HEAD's, cloned from a bare origin. Git's own sh on Windows, never bash or WSL."""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT
+
+SCRIPT = ROOT / 'scripts' / 'coder-start.sh'
+NOTHING = 'Nothing to write; the record is up to date.'
+GIT = shutil.which('git')
+
+
+def find_sh() -> Path | None:
+    if sys.platform == 'win32':
+        if not GIT:
+            return None
+        # Git's own sh: <git>/bin/sh.exe, whether PATH found <git>/cmd/git.exe or <git>/mingw64/bin/git.exe
+        return next((parent / 'bin' / 'sh.exe' for parent in Path(GIT).parents[1:3]
+                     if (parent / 'bin' / 'sh.exe').is_file()), None)
+    found = shutil.which('sh')
+    return Path(found) if found else None
+
+
+SH = find_sh()
+pytestmark = pytest.mark.skipif(SH is None, reason='no POSIX sh here')
+
+
+def git(*args) -> str:
+    return subprocess.run(['git', *map(str, args)], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture(scope='module')
+def origin(tmp_path_factory):
+    """A bare origin whose main is ROOT's HEAD: (its file:// URL, the HEAD commit id)."""
+    folder = tmp_path_factory.mktemp('origin') / 'cide.git'
+    head = git('-C', ROOT, 'rev-parse', 'HEAD')
+    git('clone', '-q', '--bare', ROOT, folder)
+    git('-C', folder, 'update-ref', 'refs/heads/main', head)
+    return folder.as_uri(), head
+
+
+class Workspace:
+    """A fake workspace: its home (CIDE_DIR defaults to home/cide), a Claude config dir, and a bin folder first on PATH
+    holding a `python3` shim. PATH holds git's folder and nothing else of this machine's: no editor command line."""
+
+    def __init__(self, tmp: Path, url: str):
+        self.home, self.bin = tmp / 'home', tmp / 'bin'
+        self.claude, self.clone = self.home / '.claude', self.home / 'cide'
+        self.claude.mkdir(parents=True)
+        self.bin.mkdir()
+        self.shim('python3', f'exec "{Path(sys.executable).as_posix()}" "$@"')
+        places = [str(self.bin), str(Path(GIT).parent)]
+        if sys.platform != 'win32':
+            places += ['/usr/bin', '/bin']
+        self.env = {'HOME': str(self.home), 'USERPROFILE': str(self.home), 'CLAUDE_CONFIG_DIR': str(self.claude),
+                    'PATH': os.pathsep.join(places), 'CIDE_URL': url, 'TEMP': str(tmp), 'TMP': str(tmp)}
+        if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start
+            self.env['SYSTEMROOT'] = os.environ['SYSTEMROOT']
+
+    def shim(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_bytes(f'#!/bin/sh\n{body}\n'.encode('utf-8'))
+        path.chmod(0o755)
+
+    def spy_on_git(self) -> Path:
+        """A `git` shim that only leaves a mark: the mark's path."""
+        mark = self.bin.parent / 'git-was-called'
+        self.shim('git', f': > "{mark.as_posix()}"\nexit 1')
+        return mark
+
+    def start(self, **values) -> subprocess.CompletedProcess:
+        env = dict(self.env)
+        for name, value in values.items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
+        # Git's sh.exe puts its own folders before PATH: bin goes first again inside, so its shims win there too.
+        first = self.bin.as_posix()
+        if sys.platform == 'win32':
+            first = '/' + first[0].lower() + first[2:]  # C:/x -> /c/x: a drive colon would split PATH
+        return subprocess.run([str(SH), '-c', 'PATH="$1:$PATH"; export PATH; exec sh "$2"', 'sh', first, str(SCRIPT)],
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', timeout=180)
+
+
+@pytest.fixture
+def workspace(tmp_path, origin):
+    return Workspace(tmp_path, origin[0])
+
+
+def said(run) -> str:
+    return run.stdout + run.stderr
+
+
+def test_pinned_sha_installs_and_second_start_changes_nothing(workspace, origin):
+    runs = [workspace.start(CIDE_REF=origin[1]) for _ in range(2)]
+    for run in runs:
+        assert run.returncode == 0, said(run)
+    assert 'Written: ' in runs[0].stdout
+    assert NOTHING in runs[1].stdout and 'Written: ' not in runs[1].stdout
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == origin[1]
+    assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
+
+
+@pytest.mark.parametrize('url', ['https://u:x@example.invalid/cide.git', 'https://token@example.invalid/cide.git'])
+def test_userinfo_url_is_refused_before_any_git_call(workspace, origin, url):
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_URL=url, CIDE_REF=origin[1])
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_URL holds a user name or token' in run.stdout
+    assert not mark.exists() and not workspace.clone.exists()
+    assert 'u:x' not in said(run) and 'token@' not in said(run)
+
+
+def test_follow_other_than_main_is_refused(workspace, origin):
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_FOLLOW='master', CIDE_REF=origin[1])
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_FOLLOW takes only main.' in run.stdout
+    assert not mark.exists() and not workspace.clone.exists()
+
+
+@pytest.mark.parametrize('ref', [None, '', 'main', 'short', 'upper', 'long'])
+def test_missing_or_short_ref_without_follow_is_refused(workspace, origin, ref):
+    head = origin[1]
+    ref = {'short': head[:39], 'upper': 'A' + head[1:], 'long': head + '0'}.get(ref, ref)
+    mark = workspace.spy_on_git()
+    run = workspace.start(CIDE_REF=ref)
+    assert run.returncode == 2, said(run)
+    assert 'CIDE_REF must be a full 40-character commit id' in run.stdout
+    assert not mark.exists() and not workspace.clone.exists()
+
+
+def test_follow_main_checks_out_fetch_head_detached(workspace, origin):
+    run = workspace.start(CIDE_FOLLOW='main', CIDE_REF='not-a-commit')
+    assert run.returncode == 0, said(run)
+    assert 'Following main (CIDE_FOLLOW=main): CIDE_REF is ignored.' in run.stdout
+    assert 'Written: ' in run.stdout
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == origin[1]
+    assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
+
+
+def test_head_mismatch_exits_3(workspace, origin):
+    real = Path(GIT).as_posix()
+    workspace.shim('git', f'case "$*" in *"rev-parse HEAD"*) echo {"0" * 40}; exit 0 ;; esac\nexec "{real}" "$@"')
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert 'HEAD is not the commit CIDE_REF names: nothing installed.' in run.stdout
+    assert 'Written: ' not in run.stdout and not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+@pytest.mark.parametrize('key, value', [('credential.helper', 'store'),
+                                        ('http.https://example.invalid/.extraheader', 'AUTHORIZATION: secret-x'),
+                                        ('url.https://example.invalid/.insteadOf', 'file:///elsewhere'),
+                                        ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/cide.git')])
+def test_credential_helper_in_git_config_is_refused(workspace, origin, key, value):
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'config', key, value)
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert "The clone's git config holds" in run.stdout
+    assert 'secret-x' not in said(run)
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_fetch_failure_with_a_clone_installs_what_is_there(workspace, origin, tmp_path):
+    first = workspace.start(CIDE_REF=origin[1])
+    assert first.returncode == 0, said(first)
+    git('-C', workspace.clone, 'remote', 'set-url', 'origin', (tmp_path / 'gone.git').as_uri())
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 0, said(run)
+    assert 'Could not fetch CIDE: installing the copy already here.' in run.stdout
+    assert NOTHING in run.stdout
+
+
+def test_fetch_failure_without_a_clone_exits_4(workspace, origin, tmp_path):
+    run = workspace.start(CIDE_URL=(tmp_path / 'gone.git').as_uri(), CIDE_REF=origin[1])
+    assert run.returncode == 4, said(run)
+    assert 'Could not clone CIDE, and there is no copy here to install.' in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_untracked_shipped_file_makes_install_refuse(workspace, origin):
+    git('clone', '-q', origin[0], workspace.clone)
+    (workspace.clone / 'rules' / 'stray.md').write_text('# Stray\n', encoding='utf-8')
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 1, said(run)
+    assert 'Shipped files have uncommitted changes' in run.stdout and 'rules/stray.md' in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_an_edited_installed_file_fails_with_the_adopt_line(workspace, origin):
+    first = workspace.start(CIDE_REF=origin[1])
+    assert first.returncode == 0, said(first)
+    agent = workspace.claude / 'agents' / 'lean-worker.md'
+    agent.write_text(agent.read_text(encoding='utf-8') + '\nEdited here.\n', encoding='utf-8')
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 1, said(run)
+    assert 'Edited on this machine, so nothing was written' in run.stdout
+    assert 'adopt <id>' in run.stdout and '--discard <id>' in run.stdout

@@ -72,3 +72,73 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    that Claude Code rewrote settings.json without a key it does not know (2.1.146 dropped `attribution.sessionUrl`,
    CIDE #18; 2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
+
+## Coder workspaces
+
+A Coder workspace gets CIDE from `scripts/coder-start.sh` each time it starts: the script fetches CIDE at one commit
+into `~/cide`, then runs `cide.py install --machine linux --apply` with no terminal. Its output goes to the script's
+log in Coder. The install never uses sudo and never writes `/etc`; managed settings under `/etc/claude-code` stay the
+template's.
+
+The template (an administrator): copy `scripts/coder-start.sh`, taken at the commit you pin, into the template folder,
+and add
+
+```hcl
+resource "coder_script" "cide" {
+  agent_id           = coder_agent.main.id
+  display_name       = "CIDE"
+  run_on_start       = true
+  start_blocks_login = true
+  script             = file("${path.module}/coder-start.sh")
+}
+```
+
+with the settings on the agent, so the script and every shell see the same values:
+
+```hcl
+resource "coder_agent" "main" {
+  # ...
+  env = {
+    CIDE_URL = "<CIDE's git URL>"
+    CIDE_REF = "<the full 40-character commit id>"
+    # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
+  }
+}
+```
+
+Your own workspace, without a template change: one command, then the same script on each start you choose to run it.
+
+```sh
+git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE_REF=<commit> sh ~/cide/scripts/coder-start.sh
+```
+
+Pinned or following main: `CIDE_REF` pins a commit, and a new CIDE reaches the workspaces only when that value
+changes. `CIDE_FOLLOW=main` takes the newest main on every start instead: anything pushed to main then runs in every
+workspace at its next start, with that workspace's access. Other settings: `CIDE_DIR` (default `~/cide`) and
+`CIDE_MACHINE` (default `linux`).
+
+Sign-in for a private repository comes from the workspace's git credential helper (Coder's external auth). The script
+refuses a URL holding a user name or token, and a clone whose git config holds a credential.
+
+The script stops before installing when its settings are wrong or the checked-out commit is not the pinned one. The
+install itself fails, and Coder shows the script failed, when a file CIDE installed was edited in the workspace (its
+lines name the file and the two ways out) or the clone holds files that are not committed. When the fetch fails, it
+installs the copy already there. On a first start the editor may not be installed yet: the extensions then come on the
+next start.
+
+Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
+`workdir`, never the home folder or the CIDE clone: the module marks that folder trusted, and every repository cloned
+under a trusted folder runs its hooks without asking.
+
+```hcl
+module "claude-code" {
+  source   = "registry.coder.com/coder/claude-code/coder"
+  agent_id = coder_agent.main.id
+  workdir  = "/home/coder/projects"
+}
+```
+
+Sign-in for Claude is the administrator's choice; an API key helper (Claude Code's `apiKeyHelper` setting) keeps keys
+out of Terraform state. CIDE assumes the administrator also owns the workspace pods' network: a NetworkPolicy that is
+enforced, `automountServiceAccountToken: false` (otherwise Claude can reach the Kubernetes API with the pod's token),
+and the egress rules.
