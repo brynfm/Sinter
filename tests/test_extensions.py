@@ -274,3 +274,171 @@ def test_apply_on_a_remote_host_ends_with_where_the_look_goes(tmp_path, monkeypa
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0 and 'Installed VS Code cide.claude-board' in out
     assert out.rstrip().endswith(extensions.LOOK_ELSEWHERE)
+
+
+# -- j48 spec 3: each editor's list with its own command line: VS Code (`.vscode`, or VS Code Server's `.vscode-server`)
+# through `code`, code-server (`.local/share/code-server`) through `code-server`
+
+def code_server(world, **installed):
+    """code-server's list of installed extensions, id -> version."""
+    entries = [{'identifier': {'id': name}, 'version': version} for name, version in installed.items()]
+    path = world.home / '.local' / 'share' / 'code-server' / 'extensions' / 'extensions.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entries), encoding='utf-8')
+
+
+def clis(monkeypatch, calls, code='code', server='code-server'):
+    monkeypatch.setattr(extensions, 'run_command', calls)
+    monkeypatch.setattr(extensions, 'code_command', lambda ctx: code)
+    monkeypatch.setattr(extensions, 'code_server_command', lambda **kwargs: server)
+
+
+class Stat:
+    """Stands in for os.stat on the /tmp code-server: path -> (owner uid, mode); a path not listed is missing."""
+    def __init__(self, changed=None):
+        self.entries = {extensions.TMP_CODE_SERVER: (1000, 0o100755), '/tmp/code-server/bin': (1000, 0o040755),
+                        '/tmp/code-server': (1000, 0o040755), **(changed or {})}
+
+    def __call__(self, path):
+        if str(path) not in self.entries:
+            raise FileNotFoundError(path)
+        uid, mode = self.entries[str(path)]
+        return type('Stat', (), {'st_uid': uid, 'st_mode': mode})
+
+
+CODER = {'CODER': 'true'}
+
+
+def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('mechatroner.rainbow-csv', 'cide.claude-board'))
+    board(world, '0.10.0')
+    code_server(world)
+    calls = Calls()
+    clis(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert '  install  code-server mechatroner.rainbow-csv' in out
+    assert '  same     0 of 2 code-server extensions needed here' in out and 'VS Code' not in out
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    installer = str(world.cide / 'mods' / 'vscode-board' / 'install.py')
+    assert code == 0
+    assert calls.commands == [['code-server', '--install-extension', 'mechatroner.rainbow-csv'],
+                              ['python', installer, '--part', 'board', '--code', 'code-server']]
+    assert 'Installed code-server mechatroner.rainbow-csv' in out and 'Installed code-server cide.claude-board' in out
+    assert 'Reload each code-server window to start or stop them.' in out
+
+
+def test_both_lists_each_use_their_own_cli(tmp_path, monkeypatch):
+    # Review focus 2: VS Code Server's list and code-server's on one host: each installs through its own command line.
+    world = World(tmp_path)
+    remote_host(world, needed=('anthropic.claude-code', 'mechatroner.rainbow-csv'))  # its list holds claude-code
+    code_server(world, **{'mechatroner.rainbow-csv': '3.24.1'})
+    calls = Calls()
+    clis(monkeypatch, calls, code='/remote/code', server='/coder/code-server')
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0
+    assert calls.commands == [['/remote/code', '--install-extension', 'mechatroner.rainbow-csv'],
+                              ['/coder/code-server', '--install-extension', 'anthropic.claude-code@2.1.319']]
+    assert 'Installed VS Code mechatroner.rainbow-csv' in out and 'Installed code-server anthropic.claude-code' in out
+
+
+def test_fresh_code_server_without_a_list_still_gets_extensions(tmp_path, monkeypatch):
+    # Coder's first start: code-server writes its list only once an extension is in.
+    world = World(tmp_path)
+    machine(world, needed=('mechatroner.rainbow-csv',))
+    calls = Calls()
+    clis(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert '  install  code-server mechatroner.rainbow-csv' in out
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and calls.commands == [['code-server', '--install-extension', 'mechatroner.rainbow-csv']]
+
+
+def test_code_server_is_found_on_path_then_local_bin_then_tmp(tmp_path, monkeypatch):
+    home, on_path = tmp_path / 'home', tmp_path / 'bin'
+    on_path.mkdir()
+    monkeypatch.setattr(extensions, 'safe_tmp_binary', lambda path, env, **kwargs: 'CODER' in env)
+    assert extensions.code_server_command(env={'PATH': str(on_path)}, home=home) is None
+    assert extensions.code_server_command(env={'PATH': str(on_path), **CODER}, home=home) == extensions.TMP_CODE_SERVER
+    local = home / '.local' / 'bin' / 'code-server'
+    local.parent.mkdir(parents=True)
+    local.write_text('', encoding='utf-8')
+    assert extensions.code_server_command(env={'PATH': str(on_path), **CODER}, home=home) == str(local)
+    monkeypatch.setattr(extensions.shutil, 'which', lambda name, path=None: str(on_path / name)
+                        if path == str(on_path) and name == 'code-server' else None)
+    found = extensions.code_server_command(env={'PATH': str(on_path), **CODER}, home=home)
+    assert found == str(on_path / 'code-server')
+
+
+def test_tmp_code_server_needs_coder_env():
+    # Review focus 3: /tmp is anyone's; only inside a Coder workspace is a code-server there the workspace's own.
+    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, CODER, stat=Stat(), uid=1000) is True
+    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, {}, stat=Stat(), uid=1000) is False
+    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, CODER, stat=Stat(), uid=None) is False  # Windows
+
+
+def test_tmp_code_server_refused_when_world_or_group_writable():
+    tmp = extensions.TMP_CODE_SERVER
+    for changed in ({tmp: (1000, 0o100777)}, {tmp: (1000, 0o100775)}, {'/tmp/code-server': (1000, 0o040777)},
+                    {'/tmp/code-server/bin': (1000, 0o040775)}):
+        assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat(changed), uid=1000) is False, changed
+
+
+def test_tmp_code_server_refused_when_another_user_owns_it():
+    tmp = extensions.TMP_CODE_SERVER
+    for changed in ({tmp: (0, 0o100755)}, {'/tmp/code-server': (1001, 0o040755)},
+                    {'/tmp/code-server/bin': (0, 0o040755)}):
+        assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat(changed), uid=1000) is False, changed
+    missing = Stat()
+    del missing.entries[tmp]
+    assert extensions.safe_tmp_binary(tmp, CODER, stat=missing, uid=1000) is False
+    assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat({tmp: (1000, 0o040755)}), uid=1000) is False  # a folder
+
+
+def test_claude_code_on_code_server_is_pinned(tmp_path, monkeypatch):
+    # Open VSX: exact id under the verified Anthropic namespace, the version in one place.
+    assert extensions.CLAUDE_CODE_OPEN_VSX_VERSION == '2.1.319'
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code',))
+    code_server(world)
+    calls = Calls()
+    clis(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and calls.commands == [['code-server', '--install-extension', 'anthropic.claude-code@2.1.319']]
+    assert calls.timeouts == [extensions.MARKETPLACE_TIMEOUT_SECONDS]
+    assert 'Installed code-server anthropic.claude-code' in out
+    calls.codes = {'anthropic.claude-code@2.1.319': 3}
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0
+    assert ('Could not install anthropic.claude-code in code-server: install it there by hand (CIDE carries on).'
+            in out)
+
+
+def test_remove_extension_removes_from_every_editor(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code',))
+    vscode(world, **{'anthropic.claude-code': '2.1.301', 'ms-python.python': '1.0'})
+    code_server(world, **{'anthropic.claude-code': '2.1.319', 'ms-python.python': '1.0', 'redhat.java': '1.0'})
+    calls = Calls()
+    clis(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert ('  extra    code-server redhat.java: not needed here; remove it on your yes: --apply --remove-extension '
+            'redhat.java') in out
+    code, out = world.run('install', '--machine', 'home', '--apply', '--remove-extension', 'ms-python.python')
+    assert code == 0 and calls.commands == [['code', '--uninstall-extension', 'ms-python.python'],
+                                            ['code-server', '--uninstall-extension', 'ms-python.python']]
+    assert 'Removed VS Code ms-python.python' in out and 'Removed code-server ms-python.python' in out
+    calls.commands.clear()
+    code, out = world.run('install', '--machine', 'home', '--apply', '--remove-extension', 'redhat.java')
+    assert code == 0 and calls.commands == [['code-server', '--uninstall-extension', 'redhat.java']]
+
+
+def test_no_editor_at_all_says_extensions_skipped(tmp_path, monkeypatch):
+    # j48 spec 2a: Coder's first start before code-server is in: install carries on.
+    world = World(tmp_path)
+    machine(world)
+    calls = Calls()
+    clis(monkeypatch, calls, server=None)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and calls.commands == []
+    assert 'No VS Code or code-server here: extensions skipped.' in out
