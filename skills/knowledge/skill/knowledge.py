@@ -27,6 +27,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+# `python -I` leaves the script's folder off sys.path: the sibling modules import from it either way.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import knowledge_budget
 from knowledge_check import MAX_LINES, check
 from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,

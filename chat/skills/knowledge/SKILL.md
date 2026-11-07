@@ -1,9 +1,58 @@
-# knowledge
+# knowledge: find, record, check what a project knows
+
+Four jobs: research a question, capture what was learned, check recorded knowledge is still true, set up a store.
+Never read a store whole: search it, then read the one note or section a hit names. Never rewrite a recorded claim
+to fit a new one: quote both, recommend, the user decides.
+
+Project words: where the project already has a domain glossary (GLOSSARY.md, from the domain-modeling skill), add the
+word there, never a second list.
 
 ## In chat
 
-Stub.
+The store is the Project's knowledge (files added to the Project) and files the user uploads. Nothing carries to
+another conversation unless the user saves it there.
+
+- **Research:** state the question in one line; narrow a broad one first. Search the Project knowledge and uploads
+  first: a hit answers it -> answer and cite the file. Then the web, last: each web claim labelled `(web)` with its
+  URL and the version it holds for; vendor docs over blogs. Answer: what exists (or "nothing", and where you looked),
+  the recommendation and why, verified vs assumed, the cost.
+- **Capture:** say which kind it is (a researched fact, a decision and why, a lesson from a mistake, a project word)
+  and draft it in a note's shape: a one-line description first, facts terse and each traceable to a source, the date
+  checked. Offer it as a file in the outputs folder for the user to add to the Project knowledge; one note per
+  subject, so an update replaces the old file.
+- **Check:** only notes the current work relies on or the user names. Re-read each note's sources; a claim that still
+  holds gets today's date; a wrong one is quoted beside its source with a recommendation, never rewritten silently.
+- End a research answer with `Recorded: <file>` or `Recorded: nothing durable -- <reason>`.
 
 ## In Claude Code
 
-Stub.
+`<skill folder>` = the folder this file was read from; every path below is relative to it. Layout, in the repo:
+
+| Path | Holds |
+|---|---|
+| `.claude/rules/knowledge.md` | the always-loaded rules; its project part names the project's other stores |
+| `CLAUDE.md` | project rules + one index line per area file (this skill never edits it) |
+| `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
+| `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
+| `docs/knowledge/glossary.md` | project words, one line each |
+| `docs/knowledge/INDEX.md` | generated; never read whole |
+| `docs/evidence/` | proof behind a rule |
+
+Script: `python <skill folder>/knowledge.py` (`python3` where `python` is absent), from anywhere in the clone:
+- `python <skill folder>/knowledge.py find WORDS [--limit N]`: ranked `path -- description -- checked` lines; never a
+  body.
+- `python <skill folder>/knowledge.py show PATH [--section HEADING]`: one note or one section; a file over 150 lines
+  or without frontmatter prints its headings instead; `STALE (...)` first when stale.
+- `python <skill folder>/knowledge.py index`: regenerate INDEX.md.
+- `python <skill folder>/knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `budget:`
+  lines for rule files that load too much context (warnings).
+- `python <skill folder>/knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.
+
+The machine may be thrown away when the session ends: notes, rules and the index live only once committed. Commit
+them by pathspec with the work they record, and push the working branch.
+
+Read the mode file for the job, only that one:
+- setting up a project's knowledge: `<skill folder>/setup.md`
+- answering a question by research: `<skill folder>/research.md`
+- recording what was learned: `<skill folder>/capture.md`
+- is it still true?: `<skill folder>/check.md`

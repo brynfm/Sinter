@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shlex
 import shutil
@@ -42,7 +43,6 @@ DONE_LINE = ('Done means proven: a check you ran and read (tests, a build, the p
 NO_CREDIT_LINE = 'No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Generated with" line.'
 SUBAGENT_LINE = 'Where a subagent tool exists, use one for an independent review of a spec, a plan or a finished branch.'
 PRIVATE = 'Zorblax'  # the tmp repos' private-names list
-CHECK_LINE = re.compile(r'(?<![\w/])check\.py((?:[ \t]+[^\s`]+)*)')
 BROWSER_FLAGS = {'--render', '--render-url', '--shots', '--url'}  # chat has no browser and may have no network
 RECORD = """# Patch vault cluster firmware to 4.2.1
 
@@ -181,8 +181,9 @@ def real_reader(prefixes: list[str]) -> dict[str, bytes]:
     return chat_pack.tree_reader(ROOT)(prefixes)
 
 
-def check_lines(text: str) -> list[list[str]]:
-    """The arguments of each `check.py` command in a code span or fenced block, placeholders as `x`."""
+def check_lines(text: str, script: str = 'check.py') -> list[list[str]]:
+    """The arguments of each `script` command in a code span or fenced block, placeholders as `x`."""
+    pattern = re.compile(rf'(?<![\w/]){re.escape(script)}((?:[ \t]+[^\s`]+)*)')
     code, fenced = [], False
     for line in text.replace(chat_pack.SKILL_FOLDER, '').splitlines():
         if line.lstrip().startswith('```'):
@@ -192,7 +193,7 @@ def check_lines(text: str) -> list[list[str]]:
         else:
             code += chat_pack.SPAN.findall(line)
     return [shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1))) for part in code
-            for match in CHECK_LINE.finditer(part)]
+            for match in pattern.finditer(part)]
 
 
 @pytest.fixture(scope='module')
@@ -231,9 +232,9 @@ def extract(data: bytes, folder: Path) -> Path:
     return folder
 
 
-def run_python(script: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+def run_python(script: Path, *args: str, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, '-I', '-S', str(script), *args], cwd=cwd, capture_output=True,
-                          text=True, encoding='utf-8', errors='replace', timeout=120)
+                          text=True, encoding='utf-8', errors='replace', timeout=120, env=env)
 
 
 # Real content: the real chat/ and HEAD's sources.
@@ -304,10 +305,12 @@ def test_a_universal_term_is_caught_anywhere(term):
     line = f'Run it with {term} today.'
     planted = {'skills/demo/SKILL.md': f'# Demo\n\n{line}\n\n## In chat\n\n{line}\n'.encode('utf-8'),
                'skills/demo/x.py': f'# {line}\n'.encode('utf-8'), 'skills/demo/scripts/go': f'echo {line}\n'.encode()}
+    in_chat = [f'skills/demo/SKILL.md:7: {hit}' for hit in chat_pack.CHAT_BANS.findall(term)]  # `.claude/skills`
     assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:3: {term}', f'skills/demo/SKILL.md:7: {term}',
-                                               f'skills/demo/scripts/go:1: {term}', f'skills/demo/x.py:1: {term}']
+                                               *in_chat, f'skills/demo/scripts/go:1: {term}',
+                                               f'skills/demo/x.py:1: {term}']
     assert chat_pack.ban_hits(planted, [{'file': 'skills/demo/SKILL.md', 'term': term, 'why': 'test'}]) == [
-        f'skills/demo/scripts/go:1: {term}', f'skills/demo/x.py:1: {term}']
+        *in_chat, f'skills/demo/scripts/go:1: {term}', f'skills/demo/x.py:1: {term}']
 
 
 @pytest.mark.parametrize('term', chat_pack.CHAT_TERMS)
@@ -516,6 +519,131 @@ def test_the_change_record_gate_runs_from_the_extracted_folder(real, tmp_path):
     record.write_text(RECORD, encoding='utf-8', newline='\n')
     done = run_python(gate, str(record), cwd=tmp_path)
     assert done.returncode == 0 and 'RESULT: PASS' in done.stdout, done.stdout + done.stderr
+
+
+def test_the_knowledge_scripts_run_from_the_extracted_pack(real, tmp_path):
+    files, manifest, made = real
+    script = extract(made['skills/knowledge.zip'], tmp_path / 'skill') / 'knowledge' / 'knowledge.py'
+    project = tmp_path / 'project'
+    project.mkdir()
+    git(project, 'init', '-q')
+    setup = run_python(script, 'setup', cwd=project)  # -I: the script's folder is not on sys.path by itself
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+    with (project / 'docs' / 'knowledge' / 'glossary.md').open('a', encoding='utf-8', newline='\n') as glossary:
+        glossary.write('- **sprocket** -- a toothed wheel; defined in README.md\n')
+    for args in (('index',), ('find', 'sprocket')):
+        done = run_python(script, *args, cwd=project)
+        assert done.returncode == 0, (args, done.stdout + done.stderr)
+    assert 'sprocket' in done.stdout
+
+
+def test_no_packed_knowledge_file_names_a_home_skill_path(real):
+    files, manifest, made = real
+    knowledge = {path: data for path, data in files.items() if path.startswith('skills/knowledge/')}
+    assert 'skills/knowledge/templates/knowledge-rule.md' in knowledge
+    assert [path for path, data in knowledge.items() if b'.claude/skills' in data or b'$HOME/.claude' in data] == []
+
+
+def test_knowledge_says_commit_in_claude_code(real):
+    text = real[0]['skills/knowledge/SKILL.md'].decode('utf-8')
+    assert 'commit' in section(text, chat_pack.IN_CLAUDE_CODE)
+
+
+TESTS_MAP = {'version': 1, 'full': {'budget_minutes': 5},
+             'targets': [{'name': 'a', 'paths': ['a/**'], 'command': ['{python}', '-c', 'pass']},
+                         {'name': 'b', 'paths': ['b/**'], 'command': ['{python}', '-c', 'pass']}],
+             'no_tests': ['docs/**', '.claude/**']}  # skills/testing/tests/conftest.py _simple_map's shape
+TESTING_FLAGS = ('OVER BUDGET', 'SLOWER', 'FELL BACK', 'CHECK DUE')
+
+
+def repo_with_a_test_map(tmp_path: Path) -> Path:
+    """A repo with a test map, two commits: the second touches a/x.py."""
+    folder = tmp_path / 'project'
+    for rel, text in {'.claude/tests.json': json.dumps(TESTS_MAP, indent=2) + '\n', 'a/x.py': 'x = 1\n',
+                      'b/y.py': 'y = 1\n'}.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding='utf-8', newline='\n')
+    git(folder, 'init', '-q', '-b', 'main')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'one')
+    (folder / 'a' / 'x.py').write_text('x = 2\n', encoding='utf-8', newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
+    return folder
+
+
+def home_env(home: Path) -> dict:
+    """A cloud machine's: a fresh home, no Claude config folder or record override set."""
+    home.mkdir(exist_ok=True)
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in ('CLAUDE_CONFIG_DIR', 'CIDE_TESTS_DIR', 'CIDE_TESTS_NOW')}
+    return {**env, 'HOME': str(home), 'USERPROFILE': str(home)}
+
+
+def runner_from_pack(made: dict[str, bytes], tmp_path: Path) -> Path:
+    return extract(made['skills/testing.zip'], tmp_path / 'skill') / 'testing' / 'testing.py'
+
+
+def test_every_testing_py_line_in_the_testing_skill_parses(real, tmp_path):
+    files, manifest, made = real
+    lines = [line for path in ('SKILL.md', 'adopt.md')  # a bare `python testing.py` names the runner: no command
+             for line in check_lines(files[f'skills/testing/{path}'].decode('utf-8'), script='testing.py') if line]
+    assert len(lines) >= 4, lines
+    folder = runner_from_pack(made, tmp_path).parent
+    script = ('import json, sys\nsys.path.insert(0, sys.argv[1])\nimport testing\n'
+              'for args in json.loads(sys.argv[2]):\n    testing.build_parser().parse_args(args)\n')
+    done = subprocess.run([sys.executable, '-I', '-S', '-c', script, str(folder), json.dumps(lines)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, (lines, done.stderr)
+
+
+def test_the_testing_runner_plans_from_the_extracted_pack_with_no_claude_folder(real, tmp_path):
+    project, home = repo_with_a_test_map(tmp_path), tmp_path / 'home'
+    done = run_python(runner_from_pack(real[2], tmp_path), 'run', '--plan', cwd=project, env=home_env(home))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (home / '.claude' / 'skills').exists()
+
+
+def test_the_testing_record_stays_outside_the_repo_and_a_rerun_is_reused(real, tmp_path):
+    # `--since HEAD` on a clean tree selects nothing to reuse (spec I5's wording): HEAD~1 selects target a.
+    project, home = repo_with_a_test_map(tmp_path), tmp_path / 'home'
+    script, env = runner_from_pack(real[2], tmp_path), home_env(home)
+    first = run_python(script, 'run', '--since', 'HEAD~1', cwd=project, env=env)
+    assert first.returncode == 0 and 'REUSED' not in first.stdout, first.stdout + first.stderr
+    second = run_python(script, 'run', '--since', 'HEAD~1', cwd=project, env=env)
+    assert second.returncode == 0 and 'REUSED' in second.stdout, second.stdout + second.stderr
+    assert git(project, 'status', '--porcelain') == ''
+    assert (home / '.claude' / 'cide' / 'tests').is_dir()
+
+
+def test_the_testing_runner_names_a_shallow_clone(real, tmp_path):
+    project, home = repo_with_a_test_map(tmp_path), tmp_path / 'home'
+    git(tmp_path, 'clone', '-q', '--depth', '1', project.as_uri(), 'shallow')
+    script, env, shallow = runner_from_pack(real[2], tmp_path), home_env(home), tmp_path / 'shallow'
+    known = run_python(script, 'run', '--plan', '--since', 'origin/main', cwd=shallow, env=env)
+    assert known.returncode == 0, known.stdout + known.stderr
+    cut = run_python(script, 'run', '--plan', '--since', 'HEAD~1', cwd=shallow, env=env)
+    output = cut.stdout + cut.stderr
+    assert cut.returncode == 0 and 'shallow clone' in output and 'full tier' in output, output
+    assert 'Traceback' not in output
+
+
+def test_the_testing_skill_says_what_each_flag_means(real):
+    text = real[0]['skills/testing/SKILL.md'].decode('utf-8').partition('\n---\n')[2]  # the body: not the description
+    for flag in TESTING_FLAGS:
+        others = [other for other in TESTING_FLAGS if other != flag]
+        assert [line for line in text.splitlines() if flag in line and len(line) > len(flag) + 20
+                and not any(other in line for other in others)], flag
+
+
+def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
+    text = real[0]['skills/new-project/templates/CLAUDE.md'].decode('utf-8')
+    lines = text.splitlines()
+    assert '## Compact Instructions' in lines and len(lines) <= 30
+    assert DONE_LINE not in text and NO_CREDIT_LINE not in text
+    assert 'run --since <BASE>' in text and 'testing' in text
+    block = ' '.join(section(text, '## Compact Instructions').splitlines()[1:]).split()
+    rule = (ROOT / 'rules' / 'compact-instructions.md').read_text(encoding='utf-8').split()
+    assert block and rule[3:3 + len(block)] == block  # the rule's own words, after its heading
 
 
 def test_the_instructions_fit_a_project(real):

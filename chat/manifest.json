@@ -395,7 +395,6 @@
       ]
     },
     "knowledge": {
-      "stub": true,
       "frontmatter": {
         "name": "knowledge",
         "description": "Use when researching a question, recording what was learned (a finding, a decision, a lesson, a project word), checking recorded knowledge is still true, or setting up a knowledge base."
@@ -403,11 +402,57 @@
       "variant": "chat/skills/knowledge/SKILL.md",
       "variant_of": "skills/knowledge/skill/SKILL.md",
       "pins": {
-        "skills/knowledge/skill/SKILL.md": "f1be5f90fc74bc9d04a90dcfb8d8eddd31b4f5c37e990423f2d6df6d5cc40097"
+        "skills/knowledge/skill/SKILL.md": "f1be5f90fc74bc9d04a90dcfb8d8eddd31b4f5c37e990423f2d6df6d5cc40097",
+        "skills/knowledge/skill/capture.md": "866823901d722566a44c4d43b806deebd37c33294a876a69b33d60808279f5f4",
+        "skills/knowledge/skill/check.md": "9ca7c6146eb5336b28fb9566ecc2e90c4a3c62d90a56ebe999d65605ab7b80e2",
+        "skills/knowledge/skill/research.md": "707af02e73fcbe05a715e11d4bd34e1c6e27bd09c27258d0c03684e161b56651",
+        "skills/knowledge/skill/setup.md": "f47bb94f88f608a7ed7e0ee6283a8e2932359232d0c58f7c6245adf6035338a3",
+        "skills/knowledge/skill/templates/knowledge-rule.md": "bcb40b7098c0fc3c9ead6a85d6151f80aba16fe5500c4f622187799db867f508"
+      },
+      "files": [
+        {
+          "path": "",
+          "source": "skills/knowledge/skill/knowledge*.py",
+          "action": "copy"
+        },
+        {
+          "path": "capture.md",
+          "source": "skills/knowledge/skill/capture.md",
+          "action": "chat",
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+        },
+        {
+          "path": "check.md",
+          "source": "skills/knowledge/skill/check.md",
+          "action": "chat",
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+        },
+        {
+          "path": "research.md",
+          "source": "skills/knowledge/skill/research.md",
+          "action": "chat",
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+        },
+        {
+          "path": "setup.md",
+          "source": "skills/knowledge/skill/setup.md",
+          "action": "chat",
+          "why": "its knowledge.py lines call the script by path: python <skill folder>/knowledge.py"
+        },
+        {
+          "path": "templates/knowledge-rule.md",
+          "source": "skills/knowledge/skill/templates/knowledge-rule.md",
+          "action": "chat",
+          "why": "the rule setup writes names the script under the home folder's skills: the knowledge skill's folder instead"
+        }
+      ],
+      "project_files": {
+        ".claude/rules/knowledge.md": "the rule file setup writes in the reader's repo",
+        "docs/knowledge/glossary.md": "the glossary setup writes in the reader's repo",
+        "docs/knowledge/INDEX.md": "the index setup and index write in the reader's repo"
       }
     },
     "testing": {
-      "stub": true,
       "frontmatter": {
         "name": "testing",
         "description": "Use when giving a project its test map, running only the tests a change can affect, or when a run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE."
@@ -415,11 +460,32 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "771e3c75884bd5e8704d0dbbcabda61411b948e31882b097865703b8f832e271"
+        "skills/testing/skill/SKILL.md": "771e3c75884bd5e8704d0dbbcabda61411b948e31882b097865703b8f832e271",
+        "skills/testing/skill/adopt.md": "a7ed3f423c448945bcac8bd347286a639d2da365e68abb36029708f8fbb60b32"
+      },
+      "files": [
+        {
+          "path": "testing.py",
+          "source": "skills/testing/skill/testing.py",
+          "action": "copy"
+        },
+        {
+          "path": "adopt.md",
+          "source": "skills/testing/skill/adopt.md",
+          "action": "chat",
+          "why": "calls the runner by path (python <skill folder>/testing.py); the testing-role, other-session and busy-machine lines cut"
+        },
+        {
+          "source": "skills/testing/skill/check.md",
+          "action": "drop",
+          "why": "the testing role's routine across sessions and weeks: a cloud machine keeps no run history; the variant says what each flag means and what to do"
+        }
+      ],
+      "project_files": {
+        ".claude/tests.json": "the test map adopt writes in the reader's repo"
       }
     },
     "new-project": {
-      "stub": true,
       "frontmatter": {
         "name": "new-project",
         "description": "Use when starting or setting up a project in a folder (empty, an existing repo, or a folder of repos: web app, desktop app, game, tool) so it gets its gates first."
@@ -427,7 +493,30 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "9bf5fa8ac99f72ae65f39c60820493678502c4fbe6dbc300bffe7147e303956b"
+        "skills/new-project/skill/SKILL.md": "9bf5fa8ac99f72ae65f39c60820493678502c4fbe6dbc300bffe7147e303956b",
+        "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
+        "rules/compact-instructions.md": "a13c918a259b9a397b08eee7ea8efdfbc0618593df37dba4091ea94e98702de0"
+      },
+      "files": [
+        {
+          "path": "templates/README.md",
+          "source": "skills/new-project/skill/templates/README.md",
+          "action": "copy"
+        },
+        {
+          "path": "templates/",
+          "source": "skills/new-project/skill/templates/gitignore-*.txt",
+          "action": "copy"
+        },
+        {
+          "path": "templates/CLAUDE.md",
+          "source": "skills/new-project/skill/templates/CLAUDE.md",
+          "action": "chat",
+          "why": "small for a cloud repo: what it is, the gates table (the testing skill's run --since), architecture rules and the Compact Instructions block (rules/compact-instructions.md, its hand-off sentence cut: no hook feeds a note back there); no habits, no runner path under the home folder"
+        }
+      ],
+      "project_files": {
+        ".claude/tests.json": "the test map the testing skill's adopt mode writes in the reader's repo"
       }
     },
     "project-design": {
@@ -898,6 +987,46 @@
       "file": "skills/stacks/SKILL.md",
       "term": "assets/app.js",
       "why": "an example path in the reader's own project, not a packed file"
+    },
+    {
+      "file": "skills/knowledge/knowledge.py",
+      "term": "j227",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_budget.py",
+      "term": "j278",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_check.py",
+      "term": "j227",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_notes.py",
+      "term": "j227",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_search.py",
+      "term": "j227",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_setup.py",
+      "term": "j227",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/testing/testing.py",
+      "term": "sessions.py",
+      "why": "the busy-machine probe runs only when that file exists, absent here; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/capture.md",
+      "term": "note](other-note.md",
+      "why": "the library note example's Related link: an illustrative name, not a packed file"
     }
   ]
 }

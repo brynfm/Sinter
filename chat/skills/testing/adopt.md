@@ -1,0 +1,45 @@
+# adopt: give a project its map
+
+`<skill folder>` = the testing skill's folder.
+
+Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, CLAUDE.md naming the tiers.
+
+1. Read the stack's layout, not the code: packages, crates, plugins, modules, each test folder, the gate scripts.
+2. Targets: one per package/crate/plugin/module with tests. `command` = argv list, run from the project root, no
+   shell, no globs (list files); `{python}`, `{node}`, `{junit}` placeholders. Pytest: `--junitxml={junit}` +
+   `"junit": true` (per-test times feed `slowest`).
+3. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
+   parent paths, `require(`, imports, fixtures. A doc a test reads goes in that target's `paths`/`inputs`, never
+   `no_tests`. A gitignored file never keys an id or selects a target: a test reading one -> un-ignore it, or carry
+   its version in `tool_versions`/`env_keys`.
+4. Dependents: derive where the stack can (`cargo metadata`, package manifests' dependencies, `.uplugin` `Plugins`
+   arrays: a dependency's paths join the dependent's `inputs`); hand-write else, one line in the map's commit message
+   says how. Cargo workspace: `cargo test -p` resolves features for the chosen packages only, so a subset can build
+   every changed crate twice: measure; the fix that held: compile `--workspace`, filter which binaries run. Most crates
+   in one target: targeted runs save little (a Rust project 2026-10-30: 13 of 17 crates, ~90 s, full tier ~50 s more):
+   measure before splitting.
+5. `no_tests`: docs, history, plans no test reads. `full_on`: files that change everything (build config, lockfiles,
+   `.gitattributes`, CI): a change forces the full tier and joins every reuse id. `shared_inputs`: files every target
+   reads (a shared conftest, a toolchain pin).
+   `tool_versions` / `env_keys`: tool versions and env values a result depends on (joins every reuse id).
+6. Full tier: the gate script's real command -> `full.command`, `covers` = `"all"` or the target names it runs (read
+   the script, not its name). No such script -> omit `command`: the full tier runs every target. The gate's own checks:
+   tests' temp = a folder of the run's (TEMP/TMP or TMPDIR, set after the compile, gone with the run), and a passing
+   run fails on anything left in it (a Rust project 2026-10-30: ~281,000 folders had piled up unseen; 8 runs since, no
+   false alarm). A self-check script: a case that throws fails it (PowerShell try/finally with no catch skips the
+   rest and still prints PASS).
+7. `python <skill folder>/testing.py check-map` until exit 0: each UNMATCHED group -> a target, `full_on` or
+   `no_tests`.
+8. Measure: `python <skill folder>/testing.py run --full` once, foreground, output to a file, read its tail.
+   `full.budget_minutes` = 1.25 x measured minutes, rounded up (no measurement: 5). Each target's `budget_seconds`
+   the same from its time. Compiled project: the measured time = this run's tests + the median compile over several runs
+   that changed source, never one run's compile (a Rust project 2026-10-30: 23 s measured, 20-56 s that day: OVER BUDGET from
+   compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: default max(5 x budget, 300 s) per target, max(2 x budget, 600 s)
+   for the full tier (a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
+   that on a loaded machine, or a known hang to kill sooner. A target slower than a minute: tier it (cheap targeted
+   part, slow part in the full tier only) or record why.
+9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates
+   (its `run --full`); a REUSED line replaces a re-run.
+10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate
+    scripts as targets, or CLAUDE.md records why not.
+11. Commit the map by pathspec. A CANNOT RUN target here (no node, no tool) stays in the map: say so in the report.

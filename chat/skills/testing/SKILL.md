@@ -1,9 +1,50 @@
-# testing
+# testing: run what a change can affect; reuse a passed run on identical content
+
+Two tiers: while working, only the tests a change can affect; the whole suite at key gates (end of a plan or stage,
+before a merge, a release, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
+input; whole-system tests (a real server, a full app) belong to the full tier only.
 
 ## In chat
 
-Stub.
+No repository or test runner here: choose tests by reading the change.
+
+- List what changed: files, functions, data, config.
+- For each, the tests that exercise it: its own tests, then tests of anything that imports or reads it (a shared
+  helper or config file reaches every test that loads it). A change you cannot place -> the whole suite.
+- Name the tests chosen and why, run them where the sandbox can (a test file the user uploaded, run with its own
+  command), and report each result. Not run -> say so: unverified.
+- A doc-only change runs no tests, unless a test reads that doc.
 
 ## In Claude Code
 
-Stub.
+`<skill folder>` = the folder this file was read from; every path below is relative to it. Runner:
+`python <skill folder>/testing.py` (`python3` where `python` is absent), from the repo root. The map is the repo's
+`.claude/tests.json`; none yet -> read `<skill folder>/adopt.md` and write one.
+
+- `python <skill folder>/testing.py run --since <BASE>`: the targets the paths changed since BASE (dirty and untracked
+  included) can affect; per step and at task end. BASE = the commit the work started from.
+- `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
+  it before a long run.
+- `python <skill folder>/testing.py run --full`: every target, at key gates only.
+- `python <skill folder>/testing.py check-map`: every file's category; exit 1 while any path matches no target,
+  `full_on` or `no_tests`.
+- `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
+
+Exit codes: 0 = PASS or REUSED. 1 = a failure or timeout: fix it. 2 = map error: the reason names the field.
+3 = CANNOT RUN (a program missing): unverified, report it, never "fix the tests".
+
+Record: kept in the home folder, outside the repo; nothing to set, and it goes with the machine when the session
+ends. REUSED = this content passed earlier in this session: quote that line as the proof, never run it again.
+
+Shallow clone: a cloud session's clone may hold one commit, so `--since HEAD~1` finds no parent and the full tier runs
+(the output says shallow clone). Use `--since origin/main`, or deepen first with `git fetch --deepen 20`.
+
+Flags in a run's output:
+- OVER BUDGET: the full run took longer than `budget_minutes`, or a target longer than its `budget_seconds`. Name the
+  slowest tests (`status`) and make them cheaper; change a budget only from a fresh measurement.
+- SLOWER: a target took 1.5x its recent median. Compare its log with an earlier one: a new slow test, or a busy
+  machine (run it again once).
+- FELL BACK: changed paths no target claims forced the full tier. Map them (a target's `paths` or `inputs`,
+  `full_on`, `no_tests`), then `check-map` until it exits 0.
+- CHECK DUE: 30 days since the map's last routine check, or a flag raised since. Fix what the other flags name; say
+  in the report that it is due.

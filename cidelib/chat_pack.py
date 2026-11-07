@@ -37,8 +37,8 @@ ZIP_MODE = 0o100644 << 16
 REALMS = ('web', 'desktop', 'game', 'tools', 'any')  # stacks INDEX.md section order
 VALIDATE_TIMEOUT_S = 120
 # Words no packed file carries (HOW-TO.md aside): CIDE's own machinery, on no surface of the account pack.
-UNIVERSAL_TERMS = ('${CLAUDE_SKILL_DIR}', 'sessions.py', '/sessions', '~/.claude', 'cide.py', 'coordinator',
-                   'lean-worker', 'handoff.md')
+UNIVERSAL_TERMS = ('${CLAUDE_SKILL_DIR}', 'sessions.py', '/sessions', '~/.claude', '$HOME/.claude', '.claude/skills',
+                   'cide.py', 'coordinator', 'lean-worker', 'handoff.md')
 UNIVERSAL_BANS = re.compile('|'.join([*(re.escape(term) for term in UNIVERSAL_TERMS), r'\bj<id>', r'\bp<id>',
                                       r'\bj\d+\b']))
 # Claude Code words: no such tool, path or command in claude.ai. Banned in `## In chat` parts and chat-only files.

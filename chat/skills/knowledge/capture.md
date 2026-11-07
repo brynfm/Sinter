@@ -1,0 +1,59 @@
+# capture: record what was learned, in the right store
+
+Route by who needs it, and when:
+
+| What | Store |
+|---|---|
+| A mistake any session could make, whatever it works on | `CLAUDE.md` (sparingly: it loads every session) |
+| A mistake made while working in one area | `.claude/rules/areas/<area>.md` + one index line in CLAUDE.md |
+| Researched fact, best practice, chosen practice, analysis finding | library note `docs/knowledge/<topic>.md` |
+| A project word a session could misread | `docs/knowledge/glossary.md` |
+| Proof bulk (measurements, A/B runs, captures) | `docs/evidence/<slug>.md`, linked from its rule |
+| How the agent works with the user | Claude memory; never project facts |
+| A store the project part names (status docs, queues) | there |
+
+Steps:
+1. Say the store and why, in one line.
+2. `python <skill folder>/knowledge.py find <key words>`. Same topic -> update that note or section and refresh `checked`; a second note
+   on one subject becomes a contradiction later.
+3. Grade the evidence: one measurement = a measurement (number, conditions, date); a rule needs its mechanism;
+   cause unknown -> say so.
+4. Write it in the store's shape (below).
+5. `python <skill folder>/knowledge.py index`, then `python <skill folder>/knowledge.py check`; fix every error you caused.
+6. Report what went where. Commit as the project's rules say.
+
+Library note (kebab-case filename = title words; <= 150 lines, split past it):
+
+```
+---
+description: "One line; this IS the search and index line."
+tags: [vault, ha]
+sources: ["https://vendor/doc", "docs/projects/x/analysis.md"]
+checked: 2026-10-17
+versions: {vault: "1.18"}
+status: current
+source: hand
+---
+# Title words
+Facts first, terse, each traceable to sources. A web claim not re-verified: `(web, unverified)`.
+## Chosen here
+What this project decided and why.
+## Related
+- [Other note](other-note.md)
+```
+
+Frontmatter: one line per key; quote a value holding `:` `,` `#` `[` `{`; no block lists (`check` fails them).
+`status: superseded` needs `superseded_by: <path>`.
+
+Area rule: a heading that states the rule, not the topic; what happened, with numbers; why the obvious conclusion
+is wrong, if one is; verified vs assumed (which check proved it); the cost of ignoring it. A tuned value: name its
+cell, never the number (a measurement keeps its number, with its date). A new area file needs
+`paths:` frontmatter, a YAML list of quoted globs indented two spaces: malformed, it loads in every session.
+An area file is injected whole into every session and agent that reads a matching file, and again after each
+compaction; no agent can skip it. So: rules only (story, measurements, history -> `docs/evidence/`); `paths:` names
+the files the rule governs, never a whole plugin or folder; past `check`'s budget (`budget:` lines), split by
+subsystem.
+
+Glossary entry, one unwrapped line: `- **term** -- meaning; defined in <path>`.
+
+Never rewrite an existing claim to fit a new one: quote both, recommend, the user decides (check.md).
