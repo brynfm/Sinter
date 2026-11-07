@@ -15,11 +15,12 @@ checks.
    `js-rendered` WARN = content checks skipped, not passed: say so in the report; walk the markup built in the JS
    strings by eye. With Playwright and a browser (Claude Code), once with screenshots instead:
    `python <skill folder>/check.py design <folder> --render --shots <scratch folder> --json`.
-   Read the markup and CSS before the findings: judge the page as a visitor first.
+   Look at the screenshots first where they exist, else the markup and CSS, before the findings: judge the page as a
+   visitor first.
 4. Walk the judged list in `gates.md` against the 375 and 1280 screenshots, or against the code when there are none.
 5. Report, in this order, for people (plain words; the humanizer pass, if present):
    - One line each: what it is for; what works and should stay (at least one thing); what reads as generated (the
-     worst few, by check id); what is broken (hard FAILs, missing names).
+     worst few, by check id); what is broken (hard FAILs, contrast and overflow when rendered, missing names).
    - Findings by kind: hard FAIL, taste FAIL, SEO FAIL, then WARNs worth a look; each with file:line and the fix in
      one line. Group repeats ("12 buttons with no name").
    - Not rendered: say the render checks (overflow, contrast, sticky bars, script errors, fold, widths) were not

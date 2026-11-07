@@ -13,7 +13,7 @@ Each skill has a part for each place, and Claude reads the one that fits where i
 2. If plugins are not available to you, add the skills one at a time instead: Customize > Skills > + > Upload a skill, using the zips in the `skills` folder. A few skills rely on another one (listed below): install both.
 3. If you use Anthropic's own frontend-design skill, turn it or design-direction off. They do the same job and would compete.
 
-Skills you add here belong to your account, so Claude Code on the web picks them up too. Installing adds nothing to any repository.
+Skills you add here belong to your account, so Claude Code on the web picks them up too. If a Claude Code on the web session does not list the skills, upload the skill zips from the `skills` folder instead. Installing adds nothing to any repository.
 
 Menu names may differ slightly as Claude's app changes.
 
@@ -25,7 +25,7 @@ Menu names may differ slightly as Claude's app changes.
 ## Before you use them in Claude Code on the web
 
 - Each session starts on a fresh cloud machine with your repository cloned, and the machine is thrown away afterwards. Claude commits its work and pushes the branch it worked on. You open the pull request on GitHub.
-- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, two versions of one skill compete, and the plugin turns off with one switch.
+- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, and two versions of one skill compete. The plugin turns off with one switch.
 
 ## The skills
 
@@ -76,6 +76,6 @@ In chat, upload your HTML file and write "check my HTML app". Claude runs the ch
 
 ## What they cannot do
 
-- In chat, open a page in a browser. Check it yourself at phone and desktop width, and look at colour contrast on screen. Claude Code can do these checks only where a browser is installed for it.
+- In chat, open a page in a browser. Check it yourself at phone and desktop width, and look at colour contrast on screen. Claude Code can do these checks only where Playwright and a browser are installed for it.
 - In chat, reach files on your computer, run your app, or deploy it. You upload files and download what Claude makes.
 - Check WordPress PHP templates. Give it the HTML the site produces instead.

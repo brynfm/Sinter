@@ -17,7 +17,7 @@
   run once. Never install a package or tool without asking.
 - Step 4's line and step 6's Lessons go in the project's own design note or plan in the repo; never a new file just
   for them.
-- HTML app -> hosted: build the repository in the working folder (or a new folder the user names).
+- HTML app -> hosted: build the repository in the working folder (or a new folder the user names; on a cloud machine inside the clone, since outside it is lost and cannot be pushed).
 - Commit what was applied with the entry it came from in the message; a cloud machine is thrown away, so push the
   working branch.
 

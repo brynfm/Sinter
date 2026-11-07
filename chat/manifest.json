@@ -429,8 +429,8 @@
         "description": "Humanize text: rewrite AI-sounding prose so it reads like the writer, meaning unchanged. Fixes not-X-but-Y contrasts, one-line closers, forced triads, filler."
       },
       "surfaces": {
-        "chat": "- Text pasted into the chat: return the rewrite in the reply, then a line or two on what changed.\n- An uploaded file (.md, .txt): write the rewrite to the outputs folder (`/mnt/user-data/outputs` when it exists) under the same name and offer it as a download; the reply gives a short summary.\n- An uploaded .docx: rewrite its text, then rebuild it with the docx skill if present; else return the text as Markdown and say so.",
-        "claude_code": "- A file the user names: edit it in place (file mode below): prose only; code, commands, paths, frontmatter and data untouched. Show a short summary, not the whole file.\n- Text pasted into the conversation: return the rewrite in the reply.\n- Another task asking for it (a PR body, a commit message, a document): embedded mode below, the final text only.\n- Commit the edited file only when the user asks."
+        "chat": "- Text pasted into the chat: return it as What to return below says, in the reply.\n- An uploaded file (.md, .txt): write the rewrite to the outputs folder (`/mnt/user-data/outputs` when it exists) under the same name and offer it as a download; the reply gives a short summary.\n- An uploaded .docx: rewrite its text, then rebuild it with the docx skill if present; else return the text as Markdown and say so.",
+        "claude_code": "- A file the user names: edit it in place (file mode below): prose only; code, commands, paths, frontmatter and data untouched. Show a short summary, not the whole file.\n- Text pasted into the conversation: return it as What to return below says, in the reply.\n- Another task asking for it (a PR body, a commit message, a document): embedded mode below, the final text only.\n- Commit the edited file only when the user asks."
       },
       "origin": "humanizer",
       "pins": {

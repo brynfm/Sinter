@@ -1,6 +1,6 @@
 # Design checks: what each means and what fixes it
 
-`python <skill folder>/check.py design`. hard = correctness, access or honesty: fix the cause, never waivable. taste = a house rule against
+`python <skill folder>/check.py design <folder>`. hard = correctness, access or honesty: fix the cause, never waivable. taste = a house rule against
 the generated look: fix, or waive with a reason about this page. warn = suspected: look, then fix or confirm.
 Render checks run only with `--render` (Playwright for Python and a browser: Claude Code, where installed). None
 in chat: not run there; say so in the result.

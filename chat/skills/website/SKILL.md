@@ -33,7 +33,8 @@
   check output, gates.md's judged list and any screenshots, no transcript; its first word is ship, fix or rebuild.
   None: review in this conversation and say so.
 - Result: commit the changed files with the checker's Summary line in the message; a cloud machine is thrown away,
-  so push the working branch. Waivers go in the page or `website-waivers.txt` at the checked folder's root.
+  so push the working branch. Waivers go in the page, or in `website-waivers.txt` kept in the repo and passed with
+  `--waivers <path>`.
 
 ## Both surfaces
 
@@ -80,7 +81,8 @@ public page (its canonical, og and sitemap WARNs are noise for an app).
 4. One Picks block to the user, once: direction, sections, the signature (public page), which facts are slots. A
    redirect window, not a question round.
 5. An internal app: build the whole working screen; honest content, the taste rules, the checker. A public page: hero
-   first (nav and hero only), `python <skill folder>/check.py design <folder>`, fix, then the rest of the page.
+   first (nav and hero only), `python <skill folder>/check.py design <folder>` (with `--render` where your part above
+   allows), fix, then the rest of the page.
 6. Sweep: check until no hard or taste FAIL is left, WARNs looked at. One batch of fixes per run; after three runs,
    tell the user what remains and why. Walk gates.md's judged list (against screenshots where they exist, else from
    the code).

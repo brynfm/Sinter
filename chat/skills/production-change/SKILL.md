@@ -18,13 +18,14 @@
 - Inputs: the repo first: the profile (`docs/changes/change-profile.md`, or the path the user names), earlier records
   (search `docs/changes/` and the profile's records folder for the change), the design docs, runbooks, procedures and
   ADRs that describe the changed systems; then what the user gives (a file, a URL to fetch).
-- Files: `docs/changes/<slug>.md` and `docs/changes/<slug>-runbook.md`, or the profile's records folder when it names
-  one. The ITSM is the system of record and the folder is not a project's: say the user may keep it out of git;
-  never edit `.gitignore`.
+- Files: propose `docs/changes/<slug>.md` and `docs/changes/<slug>-runbook.md`, or the profile's records folder when it
+  names one, and confirm. The ITSM is the system of record: on a local machine, offer once that the user may keep the
+  folder out of git; never edit `.gitignore`. On a cloud machine (`CLAUDE_CODE_REMOTE` = true) the machine is thrown
+  away: record and runbook must be committed and pushed or they are lost.
 - A profile drafted at step 3: written to `docs/changes/change-profile.md` on the user's word.
 - Gate: `python <skill folder>/scripts/check_record.py docs/changes/<slug>.md`.
-- After PASS, and after each later step that changes the record (ticket, outcome): commit record and runbook; a
-  cloud machine is thrown away, so push the working branch.
+- After PASS, and after each later step that changes the record (ticket, outcome): when the folder is tracked, commit
+  record and runbook; on a cloud machine push the working branch.
 
 ## Both surfaces
 

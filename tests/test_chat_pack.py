@@ -182,7 +182,8 @@ def real_reader(prefixes: list[str]) -> dict[str, bytes]:
 
 
 def check_lines(text: str, script: str = 'check.py') -> list[list[str]]:
-    """The arguments of each `script` command in a code span or fenced block, placeholders as `x`."""
+    """The arguments of each `script` command in a code span or fenced block, placeholders as `x`, optional
+    `[...]` brackets dropped (every optional flag is then parsed)."""
     pattern = re.compile(rf'(?<![\w/]){re.escape(script)}((?:[ \t]+[^\s`]+)*)')
     code, fenced = [], False
     for line in text.replace(chat_pack.SKILL_FOLDER, '').splitlines():
@@ -192,7 +193,7 @@ def check_lines(text: str, script: str = 'check.py') -> list[list[str]]:
             code.append(line)
         else:
             code += chat_pack.SPAN.findall(line)
-    return [shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1))) for part in code
+    return [shlex.split(re.sub(r'<[^>]+>', 'x', match.group(1)).replace('[', '').replace(']', '')) for part in code
             for match in pattern.finditer(part)]
 
 
@@ -454,6 +455,10 @@ def test_every_check_py_line_in_a_chat_skill_parses(real, tmp_path):
     texts = [files[f'skills/{name}/SKILL.md'].decode('utf-8') for name in SKILLS]
     lines = [line for text in texts for line in check_lines(text)]
     assert lines, 'the website variant names no check.py line'
+    references = [files[f'skills/website/references/{name}.md'].decode('utf-8') for name in ('audit', 'seo', 'gates')]
+    reference_lines = [line for text in references for line in check_lines(text)]
+    assert len(reference_lines) >= 6, 'the website references name no check.py lines'
+    lines += reference_lines
     outside = [line for text in texts
                for line in check_lines(text.replace(section(text, chat_pack.IN_CLAUDE_CODE), ''))]
     assert not [args for args in outside if set(args) & BROWSER_FLAGS], 'chat has no browser: flags in Claude Code only'
@@ -469,6 +474,7 @@ def test_check_lines_come_from_code_only():
     text = ('Prose: check.py design --render is not code.\nRun `python <skill folder>/check.py design <folder>`.\n'
             '```\npython check.py seo site --base /docs\n```\nAfter check.py --shots x.\n')
     assert check_lines(text) == [['design', 'x'], ['seo', 'site', '--base', '/docs']]
+    assert check_lines('`check.py seo <site> [--base <a b>] [--url <live>]`') == [['seo', 'x', '--base', 'x', '--url', 'x']]
 
 
 def test_the_plugin_zip_holds_one_manifest_and_each_skill(real):
@@ -1261,6 +1267,12 @@ def test_every_j47_variant_has_a_real_claude_code_part(real):
     assert 'design-direction' in files['skills/website/SKILL.md'].decode('utf-8')
 
 
+def test_the_production_change_claude_code_part_confirms_the_folder_and_warns_a_cloud_machine(real):
+    text = real[0]['skills/production-change/SKILL.md'].decode('utf-8')
+    code = '\n'.join(parts(text)[chat_pack.IN_CLAUDE_CODE])
+    assert 'CLAUDE_CODE_REMOTE' in code and 'confirm' in code and 'never edit `.gitignore`' in code
+
+
 def test_each_j47_variant_opens_with_its_two_parts(real):
     files, manifest, made = real
     for name in J47_PARTS:
@@ -1269,15 +1281,19 @@ def test_each_j47_variant_opens_with_its_two_parts(real):
         assert lines[0].startswith('# ') and lines[2] == chat_pack.SURFACE_LINE and lines[4] == chat_pack.IN_CHAT, name
         headings = [line for line in lines if line.startswith('## ')]
         assert headings[:2] == [chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE], name
+        assert headings[2] == chat_pack.BOTH_SURFACES, name
 
 
 def test_no_real_skill_is_a_stub(real):
     files, manifest, made = real
     assert not [name for name, skill in manifest['skills'].items() if 'stub' in skill]
     assert chat_pack.stub_problems(files) == []
-    planted = {'skills/a/SKILL.md': b'# A\n\n## In chat\n\nStub.\n', 'skills/b/SKILL.md': b'Stub. Not this.\n',
+    planted = {'skills/a/SKILL.md': b'# A\n\n## In chat\n\nStub.\n', 'skills/b/SKILL.md': b'Stub. later\n',
+               'skills/c/SKILL.md': b'- Stub.\nStub\nThe stubbed part, a stub in prose.\n',
                'skills/a/notes.md': b'Stub.\n'}
-    assert chat_pack.stub_problems(planted) == ['skills/a/SKILL.md:5: a line reads Stub.: its part is not written']
+    said = 'a line starts with Stub: its part is not written'
+    assert chat_pack.stub_problems(planted) == [f'skills/a/SKILL.md:5: {said}', f'skills/b/SKILL.md:1: {said}',
+                                                f'skills/c/SKILL.md:1: {said}', f'skills/c/SKILL.md:2: {said}']
 
 
 def test_every_chat_copy_is_chat_only_or_read_on_both_surfaces(real):
@@ -1292,16 +1308,27 @@ def test_every_chat_copy_is_chat_only_or_read_on_both_surfaces(real):
                         and other.get('source') == entry['source']], (name, entry['path'])
 
 
-def test_the_how_to_names_every_skill_and_each_needs_pair(real):
-    files, manifest, made = real
-    lines = files['HOW-TO.md'].decode('utf-8').splitlines()
+def how_to_gaps(text: str, manifest: dict) -> list[tuple[str, str | None]]:
+    """(skill, None) when the skill has no line of its own (`- name `), (skill, need) when no line names both."""
+    lines = text.splitlines()
 
     def named(name: str, line: str) -> bool:
         return re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', line) is not None
+    gaps = []
     for name, skill in manifest['skills'].items():
-        assert [line for line in lines if line.startswith('- ') and named(name, line)], name
-        for need in skill.get('needs', []):
-            assert [line for line in lines if named(name, line) and named(need, line)], (name, need)
+        if not [line for line in lines if line.startswith(f'- {name} ')]:
+            gaps.append((name, None))
+        gaps += [(name, need) for need in skill.get('needs', [])
+                 if not [line for line in lines if named(name, line) and named(need, line)]]
+    return gaps
+
+
+def test_the_how_to_names_every_skill_and_each_needs_pair(real):
+    files, manifest, made = real
+    text = files['HOW-TO.md'].decode('utf-8')
+    assert how_to_gaps(text, manifest) == []
+    dropped = next(line for line in text.splitlines() if line.startswith('- requesting-code-review '))
+    assert how_to_gaps(text.replace(dropped + '\n', ''), manifest) == [('requesting-code-review', None)]
 
 
 def test_the_how_to_names_only_the_plugin_zip(real):
@@ -1421,6 +1448,8 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
     (_third(based_on=''), 'based_on'),
     ({**VARIANT, 'files': [{**_copy('', 'src/*.md'), 'surface': 'chat'}]}, 'surface on a glob'),
     ({**VARIANT, 'files': [{**_copy('a.md'), 'surface': 'chat only'}]}, "surface is 'chat'"),
+    ({**VARIANT, 'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'chat', 'why': 'x'}]},
+     "a chat copy says its surface: 'chat' or 'both'"),
     ({**VARIANT, 'files': [], 'stub': True}, 'skill demo is a stub'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'demo': {'why': 'x'}}}}, 'also packed'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {'why': 'x', 'for': 'zzz'}}}}, 'for zzz'),
@@ -1502,7 +1531,8 @@ def test_the_notice_names_origin_licence_and_every_changed_file():
     skill['files'] = [*skill['files'],
                       {**_copy('a.md', 'third-party/p/demo/a.md'), 'replace': [{'old': 'cut\n', 'new': ''}],
                        'why': 'a line cut'},
-                      {'path': 'b.md', 'source': 'third-party/p/demo/b.md', 'action': 'chat', 'why': 'a chat copy'},
+                      {'path': 'b.md', 'source': 'third-party/p/demo/b.md', 'action': 'chat', 'why': 'a chat copy',
+                       'surface': 'both'},
                       {'source': 'third-party/p/demo/c.md', 'action': 'drop', 'why': 'not for chat'}]
     manifest = {'origins': {'p': {**ORIGIN, 'local_changes': ['One local change.']}}, 'skills': {'demo': skill}}
     files = chat_pack.contents(_planted(manifest), VERSION)

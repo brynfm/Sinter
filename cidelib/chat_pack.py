@@ -52,7 +52,7 @@ IN_CHAT = '## In chat'
 IN_CLAUDE_CODE = '## In Claude Code'
 BOTH_SURFACES = '## Both surfaces'  # heading for a generated skill's opening shared body text
 SURFACES = ('chat', 'both')  # a chat copy's `surface`: chat-only (chat bans on every line) or read on both
-STUB_LINE = 'Stub.'  # a part not written yet: never ships
+STUB_START = re.compile(r'(?i)[-*\s]*stub\b')  # a line opening with Stub = a part not written yet: never ships
 SKILL_LIMIT = 30  # skills in the pack
 DESCRIPTION_SUM_LIMIT = 4800  # chars: docs/evidence/j51/listing-budget.md (60% of the 8,000 fallback; 40% left a guess)
 INTERPRETERS = ('bash', 'python', 'python3', 'node')  # an upload drops exec bits: a packed script runs through one
@@ -307,8 +307,10 @@ def _check_entry(name: str, skill: dict, entry: dict) -> None:
         raise Refusal(f'{where}: a glob only for copy, in its last part.')
     if action == 'chat' and source not in skill.get('pins', {}):
         raise Refusal(f'{where}: a chat copy pins its source.')
-    if entry.get('surface', 'chat') not in SURFACES:
-        raise Refusal(f"{where}: surface is 'chat' (a chat-only file), 'both' (read on both surfaces) or absent.")
+    if action == 'chat' and 'surface' not in entry:
+        raise Refusal(f"{where}: a chat copy says its surface: 'chat' or 'both'.")
+    if 'surface' in entry and entry['surface'] not in SURFACES:
+        raise Refusal(f"{where}: surface is 'chat' (a chat-only file) or 'both' (read on both surfaces).")
     if glob and 'surface' in entry:
         raise Refusal(f'{where}: surface on a glob: chat_only_paths reads one path per entry.')
     if 'replace' in entry:
@@ -888,12 +890,13 @@ def unknown_skills(files: dict[str, bytes], manifest: dict, used: set | None = N
 
 
 def unaccounted(manifest: dict, listed: list[str]) -> list[str]:
-    """Each file in a packed (not stub) skill's source folder (the dirname of its SKILL.md source) that no pin, entry
+    """Each file in a packed skill's source folder (the dirname of its SKILL.md source) that no pin, entry
     source or licence_file accounts for: a file upstream added since, neither packed nor dropped. tests/ parts aside."""
     found = []
     origins = manifest.get('origins', {})
     for name, skill in sorted(manifest['skills'].items()):
         source = skill_source(skill)
+        # stub: defence if a stub ever reaches here; _check_skill refuses a stub first
         if skill.get('stub') or not source or not source.startswith(('skills/', 'third-party/')):
             continue
         folder = posixpath.dirname(source) + '/'
@@ -937,12 +940,13 @@ def surface_problems(files: dict[str, bytes]) -> list[str]:
 
 
 def stub_problems(files: dict[str, bytes]) -> list[str]:
-    """Each packed SKILL.md line that reads STUB_LINE alone, stub key or not."""
+    """Each packed SKILL.md line that starts with Stub (bullet marks and case aside; "stubbed" mid-line is fine),
+    stub key or not."""
     found = []
     for name, inner in sorted(skills_of(files).items()):
         lines = (_text(inner.get('SKILL.md', b'')) or '').splitlines()
-        found += [f'skills/{name}/SKILL.md:{number}: a line reads {STUB_LINE}: its part is not written'
-                  for number, line in enumerate(lines, 1) if line.strip() == STUB_LINE]
+        found += [f'skills/{name}/SKILL.md:{number}: a line starts with Stub: its part is not written'
+                  for number, line in enumerate(lines, 1) if STUB_START.match(line)]
     return found
 
 
