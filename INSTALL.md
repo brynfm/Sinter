@@ -75,13 +75,13 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
 
 ## Coder workspaces
 
-A Coder workspace gets CIDE from `scripts/coder-start.sh` each time it starts: the script fetches CIDE at one commit
-into `~/cide`, then runs `cide.py install --machine linux --apply` with no terminal. Its output goes to the script's
-log in Coder. The install never uses sudo and never writes `/etc`; managed settings under `/etc/claude-code` stay the
-template's.
+Each time a Coder workspace starts, `scripts/coder-start.sh` fetches CIDE at one commit into `~/cide` and runs
+`cide.py install --machine linux --apply`. Nobody needs to be at a terminal, and the output goes to the script's log in
+Coder. The install never uses sudo and never writes to `/etc`, so managed settings under `/etc/claude-code` stay under
+the template's control.
 
-The template (an administrator): copy `scripts/coder-start.sh`, taken at the commit you pin, into the template folder,
-and add
+For a template, an administrator copies `scripts/coder-start.sh`, taken at the commit being pinned, into the template
+folder and adds:
 
 ```hcl
 resource "coder_script" "cide" {
@@ -93,7 +93,7 @@ resource "coder_script" "cide" {
 }
 ```
 
-with the settings on the agent, so the script and every shell see the same values:
+Put the settings on the agent, so the script and every shell see the same values:
 
 ```hcl
 resource "coder_agent" "main" {
@@ -106,30 +106,32 @@ resource "coder_agent" "main" {
 }
 ```
 
-Your own workspace, without a template change: one command, then the same script on each start you choose to run it.
+To add CIDE to your own workspace without changing the template, run this once. After that, run the script yourself
+whenever you want CIDE checked or updated.
 
 ```sh
 git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE_REF=<commit> sh ~/cide/scripts/coder-start.sh
 ```
 
-Pinned or following main: `CIDE_REF` pins a commit, and a new CIDE reaches the workspaces only when that value
-changes. Take `CIDE_REF` from main's history, never from a pull request. `CIDE_FOLLOW=main` takes the newest main on
-every start instead: anything pushed to main then runs in every workspace at its next start, with that workspace's
-access; it needs an https or ssh `CIDE_URL`. Other settings: `CIDE_DIR` (an absolute path, default `~/cide`) and
+`CIDE_REF` pins a commit, so a new CIDE reaches the workspaces only when that value changes. Take the commit from
+main's history, never from a pull request. Setting `CIDE_FOLLOW=main` instead takes the newest main on every start.
+Anything pushed to main then runs in every workspace at its next start, with that workspace's access, and following
+main needs an https or ssh `CIDE_URL`. Two more settings: `CIDE_DIR`, an absolute path (default `~/cide`), and
 `CIDE_MACHINE` (default `linux`).
 
-Sign-in for a private repository comes from the workspace's git credential helper (Coder's external auth). The script
-refuses a URL holding a user name or token, and a clone whose git config holds a credential.
+For a private repository, sign-in comes from the workspace's git credential helper (Coder's external auth). The script
+refuses a URL with a password in it, or with a user name on anything other than ssh, and a clone whose git config
+holds a credential.
 
 The script stops before installing when its settings are wrong or the checked-out commit is not the pinned one. The
-install itself fails, and Coder shows the script failed, when a file CIDE installed was edited in the workspace (its
-lines name the file and the two ways out) or the clone holds files that are not committed. When the fetch fails, a
-pinned workspace installs only the pinned commit, and only if the clone has it already; one following main installs
-the copy already there. On a first start the editor may not be installed yet: the extensions then come on the next
-start.
+install itself fails, and Coder shows the script as failed, when a file CIDE installed was edited in the workspace (the
+output names the file and both ways to resolve it) or when the clone holds uncommitted files. If the fetch fails, a
+pinned workspace installs only the pinned commit, and only when the clone already has it. A workspace following main
+installs the copy it already has. On the first start the editor may not be installed yet, and the extensions then
+arrive on the next start.
 
 Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
-`workdir`, never the home folder or the CIDE clone: the module marks that folder trusted, and every repository cloned
+`workdir`, never the home folder or the CIDE clone. The module marks that folder as trusted, and any repository cloned
 under a trusted folder runs its hooks without asking.
 
 ```hcl
@@ -141,7 +143,7 @@ module "claude-code" {
 }
 ```
 
-Sign-in for Claude is the administrator's choice; an API key helper (Claude Code's `apiKeyHelper` setting) keeps keys
-out of Terraform state. CIDE assumes the administrator also owns the workspace pods' network: a NetworkPolicy that is
-enforced, `automountServiceAccountToken: false` (otherwise Claude can reach the Kubernetes API with the pod's token),
-and the egress rules.
+How Claude signs in is the administrator's choice. An API key helper (Claude Code's `apiKeyHelper` setting) keeps
+keys out of Terraform state. CIDE assumes the administrator also owns the workspace pods' network: an enforced
+NetworkPolicy, `automountServiceAccountToken: false` (without it, Claude can reach the Kubernetes API with the pod's
+token), and the egress rules.
