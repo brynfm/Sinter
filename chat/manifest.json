@@ -721,170 +721,511 @@
       }
     },
     "brainstorming": {
-      "stub": true,
       "frontmatter": {
         "name": "brainstorming",
         "description": "Use before creative work: a new feature, component or behaviour change, or planning anything new, in software or not. Turns an idea into an agreed design, one question at a time."
       },
-      "variant": "chat/skills/brainstorming/SKILL.md",
-      "variant_of": "third-party/superpowers/brainstorming/SKILL.md",
       "pins": {
         "third-party/superpowers/brainstorming/SKILL.md": "afce1564f1391f946019499c97649bef8401721ca8e51bcf95e12629d4653f5e"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Save the written design as a file in the outputs folder (`<topic>-design.md`) and name it in the reply: it is a download, nothing is committed.\n\n- Mockups: there is no browser tab to open. Sketch in text, or write a small HTML or SVG file to the outputs folder when a picture helps.\n- Builder check: no helper agent is at hand, so read the document as that builder yourself, as the text below says.",
+        "claude_code": "In a software repo save the written design as `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` and commit that file by pathspec; elsewhere ask where it goes.\n\n- Builder check: use a fresh subagent with `builder-check-prompt.md` where the Agent tool exists.\n- On Claude Code on the web the clone has one working branch: commit the design there."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/brainstorming/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "**Show, don't tell.** Offer the visual companion (below) whenever seeing\nwould help more than reading:\n\n- something they'll look at: a screen, a page, a printout, a sign\n- a layout or arrangement: of a screen, a room, a schedule\n- a flow or a sequence of steps\n- options that would look different from each other\n- a structure that's easier to see than read: a diagram, a timeline, a map\n\nOnce they've accepted, use it for mockups to react to, side-by-side\noptions, and throwaway prototypes they can click.",
+              "new": "**Show, don't tell.** Where seeing would help more than reading (a screen, a layout, a flow, options\nthat would look different from each other), put a rough text sketch or a diagram next to the words.\nKeep requirements, scope and tradeoffs in plain text.",
+              "count": 1
+            },
+            {
+              "old": "Before you send a chunk, check it: does it describe something they'll\nlook at, like a page, a screen, a schedule, or a printout? If so, and\nthey haven't seen the visual companion offer yet, send the offer instead\n(its own message, below) and hold the chunk for the next message. Once\nthey've accepted, put a mockup next to the description.",
+              "new": "Before you send a chunk, check it: does it describe something they'll look at, like a page, a\nscreen, a schedule, or a printout? If so, put a small sketch next to the description.",
+              "count": 1
+            },
+            {
+              "old": "**Where it goes:** in a software repo,\n`docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`, committed.\nOtherwise, ask. Your human partner's preferences override both.",
+              "new": "**Where it goes:** the part for your surface at the top of this skill says where the document is saved. Your human\npartner's preferences override it.",
+              "count": 1
+            },
+            {
+              "old": "\n## Visual Companion\n\nA browser tab for showing mockups, diagrams, and prototypes. It's a\ntool, not a mode: accepting it doesn't send every question to the\nbrowser.\n\n**Offer it just-in-time.** Offer it the first time one of the moments\nabove comes up, never upfront. The offer is its own message with nothing\nelse in it:\n\n> \"This might be easier if I show you. Want me to open a browser tab with some mockups?\"\n\nIf they decline, stay in text and don't offer again unless they raise it.\n\n**Per question, ask: would they understand this better by seeing it?**\nMockups, layouts, diagrams, and side-by-side designs go in the browser.\nRequirements, scope, tradeoffs, and conceptual choices stay in text. A\nquestion about a UI topic isn't automatically a visual question.\n\nIf they accept, read `visual-companion.md` in this directory before\nstarting the server.",
+              "new": "",
+              "count": 1
+            }
+          ],
+          "why": "the visual companion is dropped (a local web server for the user's browser); where the written design is saved moved to the two surface parts"
+        },
+        {
+          "path": "builder-check-prompt.md",
+          "source": "third-party/superpowers/brainstorming/builder-check-prompt.md",
+          "action": "copy"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/visual-companion.md",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/scripts/frame-template.html",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/scripts/helper.js",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/scripts/server.cjs",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/scripts/start-server.sh",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        },
+        {
+          "source": "third-party/superpowers/brainstorming/scripts/stop-server.sh",
+          "action": "drop",
+          "why": "a local web server and browser tab for mockups: the user has no browser on the machine that runs the skill in chat or a cloud session"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "The visual companion (visual-companion.md and the server scripts for the user's browser) is not shipped; its section and the offers to open it are removed, and mockups are text sketches.",
+        "Where the written design goes moved into the two surface parts: a download in chat, a commit under docs/ in Claude Code."
       ]
     },
     "writing-plans": {
-      "stub": true,
       "frontmatter": {
         "name": "writing-plans",
         "description": "Use when a spec or agreed design for a multi-step task exists, before touching code: writes a plan of small tasks, each with its files, tests and commands."
       },
-      "variant": "chat/skills/writing-plans/SKILL.md",
-      "variant_of": "third-party/superpowers/writing-plans/SKILL.md",
       "pins": {
         "third-party/superpowers/writing-plans/SKILL.md": "6d476f62d4c961a363e96ef25da05d3305405362e93e011cd37743e5eb8054a3"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Write the plan to a file in the outputs folder (`<feature-name>-plan.md`) and name it in the reply: it is a download, nothing is committed.\n\n- Leave the `For agentic workers` line out of the header: nothing in chat runs a plan with helper agents.\n- Skip the choice of execution approach in the handoff: ask the user to review the plan. They can take it to Claude Code, or ask you to work the tasks here one after another.",
+        "claude_code": "Save the plan to `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md` in the repo and commit it by pathspec: it travels with the work. Keep the `For agentic workers` header line.\n\nOn Claude Code on the web the clone has one working branch: plan and commit on it."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/writing-plans/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "**Context:** If working in an isolated worktree, it should have been created via the `using-git-worktrees` skill at execution time.",
+              "new": "**Context:** The work happens on a branch, never on main/master.",
+              "count": 1
+            },
+            {
+              "old": "**Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`\n- (User preferences for plan location override this default)",
+              "new": "**Save plans to:** the part for your surface at the top of this skill says where. User preferences for plan location override it.",
+              "count": 1
+            },
+            {
+              "old": "saved to `docs/superpowers/plans/<filename>.md`",
+              "new": "saved to `<plan file>`",
+              "count": 2
+            }
+          ],
+          "why": "a worktree skill is not packed (work on a branch); where the plan is saved moved to the two surface parts"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "`using-git-worktrees` replaced by \"work on a branch\".",
+        "Where the plan is saved moved into the two surface parts: a download in chat, a commit under docs/ in Claude Code."
       ]
     },
     "executing-plans": {
-      "stub": true,
       "frontmatter": {
         "name": "executing-plans",
         "description": "Use to carry out a written plan yourself in this conversation, task by task with its checks, when no helper agents are wanted or available."
       },
-      "variant": "chat/skills/executing-plans/SKILL.md",
-      "variant_of": "third-party/superpowers/executing-plans/SKILL.md",
       "pins": {
-        "third-party/superpowers/executing-plans/SKILL.md": "fda988f826ca0f49a39f92699681c7a62a4347abb56ed217fa530bf24a67b1aa"
+        "third-party/superpowers/executing-plans/SKILL.md": "fda988f826ca0f49a39f92699681c7a62a4347abb56ed217fa530bf24a67b1aa",
+        "third-party/superpowers/executing-plans/scripts/task-start": "f833693c8fce3700fc9f841562d80f8015cd40f652c168a3405ac3e46947a1fe",
+        "third-party/superpowers/executing-plans/scripts/task-done": "d0d4f2397c85a4426443ea955e699ef12568b41b408ec6122d4ec2433ee3a5f6"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Not available in chat: it needs a repo and a shell for its task scripts. Work the plan's tasks in order in this conversation instead, and say after each what you checked.",
+        "claude_code": "Needs the subagent-driven-development skill (the scripts under `<skill folder>/../` and the workspace) and the requesting-code-review skill (the final reviewer prompt) installed beside this one.\n\n- The scripts need Bash and a git clone; they run through `bash` because the pack's files carry no exec bit.\n- The checked-out branch is the workspace; on Claude Code on the web work on it, not on main."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/executing-plans/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "systematic-debugging",
+              "new": "diagnosing-bugs",
+              "count": 4
+            },
+            {
+              "old": "Setup: worktree, workspace + ledger",
+              "new": "Setup: branch, workspace + ledger",
+              "count": 2
+            },
+            {
+              "old": "- Your harness has no subagent tool (see the per-platform references in\n  `../using-superpowers/references/`). Never fabricate a dispatch; run\n  the plan here.",
+              "new": "- Your harness has no subagent tool. Never fabricate a dispatch; run\n  the plan here.",
+              "count": 1
+            },
+            {
+              "old": "Ensure the work happens in an isolated workspace: use\nusing-git-worktrees to create one or verify the existing one.\nNever start implementation on a main/master branch without your human\npartner's explicit consent.",
+              "new": "Work on a branch. Never start implementation on a main/master branch without your human\npartner's explicit consent.",
+              "count": 1
+            },
+            {
+              "old": "`../subagent-driven-development/scripts/sdd-workspace PLAN_FILE`",
+              "new": "`bash <skill folder>/../subagent-driven-development/scripts/sdd-workspace PLAN_FILE`",
+              "count": 1
+            },
+            {
+              "old": "Run this skill's `scripts/task-start PLAN_FILE N`",
+              "new": "Run `bash <skill folder>/scripts/task-start PLAN_FILE N`",
+              "count": 1
+            },
+            {
+              "old": "Run this skill's `scripts/task-done PLAN_FILE N BASE -- <test command>`",
+              "new": "Run `bash <skill folder>/scripts/task-done PLAN_FILE N BASE -- <test command>`",
+              "count": 1
+            },
+            {
+              "old": "Run `../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`",
+              "new": "Run `bash <skill folder>/../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`",
+              "count": 1
+            },
+            {
+              "old": "[Setup: worktree verified]",
+              "new": "[Setup: on a branch]",
+              "count": 1
+            }
+          ],
+          "why": "`systematic-debugging` is diagnosing-bugs here; a worktree skill is not packed (work on a branch); the per-platform references are not packed; every script runs through bash because an upload drops exec bits"
+        },
+        {
+          "path": "scripts/task-start",
+          "source": "third-party/superpowers/executing-plans/scripts/task-start",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "out=$(\"$sdd/task-brief\" \"$plan\" \"$n\")",
+              "new": "out=$(bash \"$sdd/task-brief\" \"$plan\" \"$n\")",
+              "count": 1
+            }
+          ],
+          "why": "calls the task-brief script through bash: an upload drops the exec bit"
+        },
+        {
+          "path": "scripts/task-done",
+          "source": "third-party/superpowers/executing-plans/scripts/task-done",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "dir=$(\"$sdd/sdd-workspace\" \"$plan\")",
+              "new": "dir=$(bash \"$sdd/sdd-workspace\" \"$plan\")",
+              "count": 1
+            }
+          ],
+          "why": "calls the sdd-workspace script through bash: an upload drops the exec bit"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "`systematic-debugging` is diagnosing-bugs; `using-git-worktrees` replaced by \"work on a branch\"; the per-platform references line is removed.",
+        "Every script call runs through bash (SKILL.md, scripts/task-start, scripts/task-done): an upload drops the exec bit."
       ],
       "needs": [
         "subagent-driven-development",
         "requesting-code-review"
-      ]
+      ],
+      "project_files": {
+        "docs/superpowers/plans/feature-plan.md": "the example transcript's plan file in the reader's repo",
+        "recovery.js": "an illustrative file name in the example transcript"
+      }
     },
     "test-driven-development": {
-      "stub": true,
       "frontmatter": {
         "name": "test-driven-development",
         "description": "Use when implementing a feature or bugfix, before writing its code: write a failing test, watch it fail, write the least code that passes, then refactor."
       },
-      "variant": "chat/skills/test-driven-development/SKILL.md",
-      "variant_of": "third-party/superpowers/test-driven-development/SKILL.md",
       "pins": {
-        "third-party/superpowers/test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d"
+        "third-party/superpowers/test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+        "third-party/superpowers/test-driven-development/writing-good-tests.md": "d041f4a65ac5e8ccfb26834bddef32c0443c12482a36af8214123be46e39341a"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Run the tests in the sandbox on the uploaded code. Where nothing can run there, write the test, say plainly that it was not run, and do not claim the code passes.",
+        "claude_code": "Run the project's own test command for the one test you are writing, then for the file it touches; the whole suite only when the project says so."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/test-driven-development/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "**Test errors?** Fix error, re-run until it fails correctly.",
+              "new": "**Test errors?** Fix error, re-run until it fails correctly.\n\n**A bug that deletes, overwrites or writes outside the test: confine the test before its first run.** The RED run executes the bug, so unconfined it does the damage. Make a temp folder the working directory, redirect every root the code could resolve a path against (the buggy code's, not only the fix's), and add a guard that fails the test if a real path is touched.",
+              "count": 1
+            }
+          ],
+          "why": "CIDE adds the rule that a test of a bug that deletes or overwrites is confined before its first run"
+        },
+        {
+          "path": "writing-good-tests.md",
+          "source": "third-party/superpowers/test-driven-development/writing-good-tests.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "agent's behavior (writing-skills); prose",
+              "new": "agent's behavior; prose",
+              "count": 1
+            }
+          ],
+          "why": "no writing-skills skill is packed: the mention is cut"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Added the rule \"A bug that deletes, overwrites or writes outside the test: confine the test before its first run\" to Verify RED (a CIDE local change).",
+        "writing-good-tests.md: the writing-skills mention is cut."
       ]
     },
     "verification-before-completion": {
-      "stub": true,
       "frontmatter": {
         "name": "verification-before-completion",
         "description": "Use when about to claim work is complete, fixed or passing: run the check that proves it and read its output first. Evidence before assertions, always."
       },
-      "variant": "chat/skills/verification-before-completion/SKILL.md",
-      "variant_of": "third-party/superpowers/verification-before-completion/SKILL.md",
       "pins": {
         "third-party/superpowers/verification-before-completion/SKILL.md": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Check with what chat has: run the code in the sandbox, open the file you made, recompute the numbers. A claim you could not check is reported as unchecked.",
+        "claude_code": "Run the check in the working folder and read its output before saying done, commit or PR. On Claude Code on the web a push is a separate step: say what ran in the cloud machine."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/verification-before-completion/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "**Violating the letter of this rule is violating the spirit of this rule.**",
+              "new": "**Violating the letter of this rule is violating the spirit of this rule.**\n\nDone means proven: a check you ran and read (tests, a build, the page opened). Anything not checked is reported as unverified.",
+              "count": 1
+            }
+          ],
+          "why": "CIDE adds its one-line definition of done where the claim is made"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Added one line, \"Done means proven ...\", after the opening principle (a CIDE local change)."
       ]
     },
     "requesting-code-review": {
-      "stub": true,
       "frontmatter": {
         "name": "requesting-code-review",
         "description": "Use to request a review after a task or a major feature, or before merging: a reviewer, independent where a subagent tool exists, checks the work against its requirements."
       },
-      "variant": "chat/skills/requesting-code-review/SKILL.md",
-      "variant_of": "third-party/superpowers/requesting-code-review/SKILL.md",
       "pins": {
         "third-party/superpowers/requesting-code-review/SKILL.md": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "No reviewer agent in chat. Read `code-reviewer.md` and review the pasted diff, or the uploaded files, in this thread yourself, as a separate pass after the work. Say it is a review by the author, weaker than a fresh reviewer.",
+        "claude_code": "Dispatch the reviewer with the Agent tool, filling the template in `code-reviewer.md`.\n\nOn Claude Code on the web the clone may be shallow and have no `HEAD~1`: take the base from `git merge-base origin/main HEAD`, after `git fetch --deepen=50` if needed."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/requesting-code-review/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        },
+        {
+          "path": "code-reviewer.md",
+          "source": "third-party/superpowers/requesting-code-review/code-reviewer.md",
+          "action": "copy"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
-      ]
+        "Both surface parts added; the text is as upstream."
+      ],
+      "project_files": {
+        "docs/superpowers/plans/deployment-plan.md": "the example's plan file in the reader's repo"
+      }
     },
     "receiving-code-review": {
-      "stub": true,
       "frontmatter": {
         "name": "receiving-code-review",
         "description": "Use when review feedback arrives, before acting on it: check each point against the code, push back on wrong ones, fix the rest. No performative agreement."
       },
-      "variant": "chat/skills/receiving-code-review/SKILL.md",
-      "variant_of": "third-party/superpowers/receiving-code-review/SKILL.md",
       "pins": {
         "third-party/superpowers/receiving-code-review/SKILL.md": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "The feedback arrives as a pasted review or comments. Check each point against the uploaded files and answer in this thread; changed files go back as downloads.",
+        "claude_code": "Check each point against the code in the repo, then fix, test and commit by pathspec. On Claude Code on the web `gh` is not available: answer review comments on the PR page."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/receiving-code-review/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Both surface parts added; the text is as upstream."
       ]
     },
     "finishing-a-development-branch": {
-      "stub": true,
       "frontmatter": {
         "name": "finishing-a-development-branch",
         "description": "Use when work on a branch is complete and tests pass, to decide how to integrate it: merge locally, push and open a pull request, keep it, or discard it."
       },
-      "variant": "chat/skills/finishing-a-development-branch/SKILL.md",
-      "variant_of": "third-party/superpowers/finishing-a-development-branch/SKILL.md",
       "pins": {
         "third-party/superpowers/finishing-a-development-branch/SKILL.md": "8db5a922b242dd4e1bf824cb91c13b3e8d8e8a86d6ceaf7f0774eb9cce909d65"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Not available in chat: there is no repo to merge or push. Hand the files over as downloads and say what is left to do.",
+        "claude_code": "- On Claude Code on the web (the environment sets `CLAUDE_CODE_REMOTE`): the session works on its own branch in a cloud clone. Run the tests, push the branch, then open the pull request in the web UI; `gh pr create` fails there. Keep the branch and clean up no worktree.\n- On a local clone: the steps below.\n- No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no \"Generated with\" line."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/finishing-a-development-branch/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Claude Code on the web: push and open the pull request in the web UI, no worktree cleanup; a line on AI credit in commits and PR bodies added (CIDE local changes)."
       ]
     },
     "subagent-driven-development": {
-      "stub": true,
       "frontmatter": {
         "name": "subagent-driven-development",
         "description": "Use to carry out a plan of independent tasks in this conversation: a fresh subagent per task, then a review after each before the next."
       },
-      "variant": "chat/skills/subagent-driven-development/SKILL.md",
-      "variant_of": "third-party/superpowers/subagent-driven-development/SKILL.md",
       "pins": {
         "third-party/superpowers/subagent-driven-development/SKILL.md": "b8dcb953234326f2d0796336f98bfe7f42e212b5fb2655523bed0532a6750e41"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "Not available in chat: it needs helper agents and a repo. Work the plan's tasks yourself, in order, in this thread.",
+        "claude_code": "Needs the requesting-code-review skill installed beside this one (its reviewer prompt).\n\n- The scripts run through `bash`: the pack's files carry no exec bit.\n- Dispatch implementers and reviewers with the Agent tool. On Claude Code on the web they share the one clone: give each task its own files and work on the checked-out branch."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/subagent-driven-development/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "Setup: worktree, ledger check",
+              "new": "Setup: branch, ledger check",
+              "count": 2
+            },
+            {
+              "old": "Ensure the work happens in an isolated workspace: use\nusing-git-worktrees to create one or verify the existing one.\nNever start implementation on a main/master branch without your human\npartner's explicit consent.",
+              "new": "Work on a branch. Never start implementation on a main/master branch without your human\npartner's explicit consent.",
+              "count": 1
+            },
+            {
+              "old": "[Setup: worktree verified]",
+              "new": "[Setup: on a branch]",
+              "count": 1
+            },
+            {
+              "old": "brief `…/task-N-brief.md`",
+              "new": "brief `<workspace>/task-N-brief.md`",
+              "count": 1
+            },
+            {
+              "old": "report `…/task-N-report.md`",
+              "new": "report `<workspace>/task-N-report.md`",
+              "count": 1
+            }
+          ],
+          "why": "a worktree skill is not packed (work on a branch); an abbreviated path reads as a placeholder"
+        },
+        {
+          "path": "implementer-prompt.md",
+          "source": "third-party/superpowers/subagent-driven-development/implementer-prompt.md",
+          "action": "copy"
+        },
+        {
+          "path": "re-review-prompt.md",
+          "source": "third-party/superpowers/subagent-driven-development/re-review-prompt.md",
+          "action": "copy"
+        },
+        {
+          "path": "task-reviewer-prompt.md",
+          "source": "third-party/superpowers/subagent-driven-development/task-reviewer-prompt.md",
+          "action": "copy"
+        },
+        {
+          "path": "scripts/",
+          "source": "third-party/superpowers/subagent-driven-development/scripts/*",
+          "action": "copy"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "`using-git-worktrees` replaced by \"work on a branch\"; the abbreviated workspace paths read `<workspace>/...`."
       ],
       "needs": [
         "requesting-code-review"
-      ]
+      ],
+      "project_files": {
+        ".superpowers/sdd/progress.md": "the ledger the skill writes in the reader's repo, git-ignored",
+        "docs/superpowers/plans/feature-plan.md": "the example transcript's plan file in the reader's repo",
+        "test/recovery.test.js": "an illustrative file name in the example transcript"
+      }
     },
     "dispatching-parallel-agents": {
-      "stub": true,
       "frontmatter": {
         "name": "dispatching-parallel-agents",
         "description": "Use when two or more independent tasks or failures can be worked without shared state or order: one agent per problem, worked in parallel where agents exist."
       },
-      "variant": "chat/skills/dispatching-parallel-agents/SKILL.md",
-      "variant_of": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
       "pins": {
         "third-party/superpowers/dispatching-parallel-agents/SKILL.md": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c"
       },
       "origin": "superpowers",
+      "surfaces": {
+        "chat": "No parallel agents in chat: work the independent problems one after another in this thread, keeping each problem's findings apart.",
+        "claude_code": "Dispatch one agent per problem with the Agent tool, all in one message so they run at once. On Claude Code on the web the agents share one clone: give each its own files."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        }
+      ],
       "changes": [
-        "A stub: its body is written before the pack ships."
+        "Both surface parts added; the text is as upstream."
       ]
     },
     "codebase-design": {
@@ -1205,6 +1546,21 @@
       "file": "skills/domain-modeling/GLOSSARY-FORMAT.md",
       "term": "[Fulfillment](./src/fulfillment/GLOSSARY.md",
       "why": "an example link in the format's sample map, not a packed file"
+    },
+    {
+      "file": "skills/subagent-driven-development/SKILL.md",
+      "term": "scripts/sdd-workspace",
+      "why": "the example transcript line shows the command it ran (bash scripts/sdd-workspace), inside a bracketed narration line"
+    },
+    {
+      "file": "skills/receiving-code-review/SKILL.md",
+      "term": "replies",
+      "why": "the last segment of a GitHub API path in a gh command, not a slash command"
+    },
+    {
+      "file": "skills/requesting-code-review/SKILL.md",
+      "term": "coordinator",
+      "why": "plain English in a rationalization row ('You're the coordinator'): the session that dispatches, not a named session"
     }
   ]
 }

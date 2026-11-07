@@ -916,6 +916,140 @@ def test_every_file_in_a_packed_skills_source_folder_is_accounted(real, listed):
     assert chat_pack.unaccounted(manifest, listed) == []
 
 
+SUPERPOWERS = ('brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
+               'verification-before-completion', 'finishing-a-development-branch', 'requesting-code-review',
+               'receiving-code-review', 'subagent-driven-development', 'dispatching-parallel-agents')
+NOT_IN_CHAT = {'executing-plans', 'finishing-a-development-branch', 'subagent-driven-development'}  # say so, one line
+UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|systematic-debugging|writing-skills|using-superpowers|'
+                                  r'visual-companion|visual companion', re.IGNORECASE)
+
+
+def bare_variable_calls(text: str, scripts: set[str]) -> list[str]:
+    """Each `"$var/<script>"` call in a shell script whose line does not put `bash` or `"${BASH:-bash}"` just before it:
+    an upload drops exec bits, so a packed script cannot be run by path."""
+    pattern = re.compile(r'(?P<before>(?:bash|"\$\{BASH:-bash\}")\s+)?"\$\{?\w+\}?/(?P<name>[A-Za-z0-9_.-]+)"')
+    return [f"{match.group('name')}" for line in text.splitlines() if not line.lstrip().startswith('#')
+            for match in pattern.finditer(line) if match.group('name') in scripts and not match.group('before')]
+
+
+def test_the_static_script_call_check_catches_a_bare_call():
+    scripts = {'task-brief'}
+    assert bare_variable_calls('out=$("$sdd/task-brief" "$plan" "$n")\n', scripts) == ['task-brief']
+    assert bare_variable_calls('out=$(bash "$sdd/task-brief" "$plan")\n', scripts) == []
+    assert bare_variable_calls('dir=$("${BASH:-bash}" "$sdd/task-brief" "$plan")\n', scripts) == []
+    assert bare_variable_calls('# "$sdd/task-brief" is run by bash\ncd "$sdd/other"\n', scripts) == []
+
+
+def test_no_packed_script_calls_a_packed_script_by_path(real):
+    files, manifest, made = real
+    scripts = {path.rsplit('/', 1)[-1] for path in files if re.search(r'(^|/)scripts/[^/]+$', path)}
+    shell = {path: data.decode('utf-8') for path, data in files.items()
+             if re.search(r'(^|/)scripts/[^/.]+$|\.sh$', path) and chat_pack._text(data) is not None}
+    assert {'task-start', 'task-done', 'task-brief', 'sdd-workspace', 'review-package'} <= scripts and shell
+    assert [(path, call) for path, text in sorted(shell.items()) for call in bare_variable_calls(text, scripts)] == []
+
+
+def test_the_superpowers_set_is_packed_for_both_surfaces(real):
+    files, manifest, made = real
+    for name in SUPERPOWERS:
+        text = files[f'skills/{name}/SKILL.md'].decode('utf-8')
+        assert not manifest['skills'][name].get('stub') and 'Stub.' not in text.splitlines(), name
+        assert chat_pack.IN_CHAT in text and chat_pack.IN_CLAUDE_CODE in text, name
+        assert 'variant' not in manifest['skills'][name], name  # generated from the upstream SKILL.md
+        for path, each in packed_text(files, name).items():  # NOTICE.txt lists what was cut, by name
+            assert path == 'NOTICE.txt' or not UNPACKED_SUPERPOWERS.search(each), (name, path)
+        chat = section(text, chat_pack.IN_CHAT)
+        assert ('Not available in chat' in chat) == (name in NOT_IN_CHAT), name
+
+
+def test_brainstorming_ships_no_visual_companion(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'brainstorming')
+    assert {'SKILL.md', 'builder-check-prompt.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    assert not [path for path in files if path.startswith('skills/brainstorming/scripts')]
+    notice = packed['NOTICE.txt']
+    assert 'visual-companion.md: not shipped' in notice and 'scripts/server.cjs: not shipped' in notice
+    assert 'docs/superpowers/specs' in section(packed['SKILL.md'], chat_pack.IN_CLAUDE_CODE)
+    assert 'outputs' in section(packed['SKILL.md'], chat_pack.IN_CHAT)
+
+
+def test_writing_plans_saves_a_download_in_chat_and_a_commit_in_claude_code(real):
+    text = real[0]['skills/writing-plans/SKILL.md'].decode('utf-8')
+    assert 'agentic workers' in section(text, chat_pack.IN_CHAT) and 'outputs' in section(text, chat_pack.IN_CHAT)
+    assert 'docs/superpowers/plans' in section(text, chat_pack.IN_CLAUDE_CODE)
+    assert 'docs/superpowers/plans' not in section(text, chat_pack.IN_CHAT)
+
+
+def test_executing_plans_runs_every_script_through_bash(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'executing-plans')
+    assert {'scripts/task-start', 'scripts/task-done'} <= set(packed)
+    text = packed['SKILL.md']
+    assert 'bash <skill folder>/scripts/task-start' in text and 'bash <skill folder>/scripts/task-done' in text
+    assert 'bash <skill folder>/../subagent-driven-development/scripts/sdd-workspace' in text
+    assert 'bash <skill folder>/../subagent-driven-development/scripts/review-package' in text
+    assert 'diagnosing-bugs' in text and 'work on a branch' in text.lower()
+    assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
+    assert {'subagent-driven-development', 'requesting-code-review'} == set(manifest['skills']['executing-plans']['needs'])
+
+
+def test_tdd_carries_the_confine_rule(real):
+    files, manifest, made = real
+    text = files['skills/test-driven-development/SKILL.md'].decode('utf-8')
+    assert 'confine the test before its first run' in text
+    assert not re.search(r'\bj\d+\b|CIDE local change|mattpocock', text)  # the rule, without the job that made it
+    assert 'confine the test before its first run' in files['skills/test-driven-development/NOTICE.txt'].decode()
+    assert 'writing-skills' not in files['skills/test-driven-development/writing-good-tests.md'].decode()
+
+
+def test_the_habit_lines_also_sit_where_the_moment_is(real):
+    files = real[0]
+    assert DONE_LINE in files['skills/verification-before-completion/SKILL.md'].decode('utf-8')
+    assert NO_CREDIT_LINE in files['skills/finishing-a-development-branch/SKILL.md'].decode('utf-8')
+
+
+def test_finishing_a_branch_on_the_web_opens_the_pr_in_the_web_ui(real):
+    text = real[0]['skills/finishing-a-development-branch/SKILL.md'].decode('utf-8')
+    part = section(text, chat_pack.IN_CLAUDE_CODE)
+    assert 'gh pr create' in part and 'web' in part.lower() and 'worktree' in part
+    assert 'Not available in chat' in section(text, chat_pack.IN_CHAT)
+
+
+def test_requesting_a_review_in_chat_reviews_the_pasted_diff(real):
+    files, manifest, made = real
+    chat = section(files['skills/requesting-code-review/SKILL.md'].decode('utf-8'), chat_pack.IN_CHAT)
+    assert 'diff' in chat and 'code-reviewer.md' in chat
+    assert any(entry['term'] == 'coordinator' and entry.get('why') for entry in manifest['allow'])
+
+
+def test_the_subagent_driven_scripts_ship_with_the_skill(real):
+    packed = set(packed_text(real[0], 'subagent-driven-development'))
+    assert {'scripts/sdd-workspace', 'scripts/task-brief', 'scripts/review-package', 'implementer-prompt.md',
+            're-review-prompt.md', 'task-reviewer-prompt.md'} <= packed
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='a zip extracted on Windows keeps no unix mode: the 0644 case '
+                    'needs a unix extract, and Windows bash may be WSL, which sees a different filesystem')
+@pytest.mark.skipif(shutil.which('bash') is None, reason='bash is not installed')
+def test_task_start_runs_at_mode_0644_from_the_extracted_pack(real, tmp_path):
+    plugin = extract(real[2]['cide-chat.zip'], tmp_path / 'plugin')
+    script = plugin / 'skills' / 'executing-plans' / 'scripts' / 'task-start'
+    script.chmod(0o644)
+    for each in (plugin / 'skills' / 'subagent-driven-development' / 'scripts').iterdir():
+        each.chmod(0o644)
+    project = tmp_path / 'project'
+    (project / 'docs').mkdir(parents=True)
+    git(project, 'init', '-q', '-b', 'main')
+    (project / 'docs' / 'plan.md').write_text('# Plan\n\n### Task 1: Thing\n\n- [ ] **Step 1: do it**\n',
+                                              encoding='utf-8', newline='\n')
+    git(project, 'add', 'docs/plan.md')
+    git(project, 'commit', '-q', '-m', 'plan')
+    done = subprocess.run(['bash', str(script), 'docs/plan.md', '1'], cwd=project, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert 'brief:' in done.stdout and 'base:' in done.stdout, done.stdout
+
+
 def test_a_skill_that_needs_another_names_it(real):
     manifest = {'skills': {'a': {'needs': ['b']}, 'b': {}}}
     assert chat_pack.needs_problems({'skills/a/SKILL.md': b'Uses b.\n', 'skills/b/SKILL.md': b''}, manifest) == [
