@@ -141,10 +141,13 @@
         "skills/stacks/skill/choose.md": "695306f55d0765e0714aa70f0d8e693d4511816d38ed7f397b008c471f456c98",
         "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
-        "skills/stacks/skill/pieces/python-stdlib-cli.md": "6d1c3d9808b84370444922ad9561425a3b6f23065e71e3998a8d81de85d5e7a0",
         "skills/stacks/skill/stacks/public-web-site.md": "3be2f20d82f30a73458c895ef557d7f26d1f7b680bb187303ad76d32a65b0d2e",
-        "skills/stacks/skill/pieces/decision-records.md": "7fd8c32ea39b41850a4eaa6255cc1a59b10deeae958a130dc9f14f848bd6c929",
-        "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346"
+        "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346",
+        "skills/stacks/skill/stacks/local-desktop-app.md": "918b3d4c3d9a56a324753a9f90e101e74fe408435c37a9e328fa117cbdc69c0f",
+        "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
+        "skills/stacks/skill/pieces/encrypted-archive-backup.md": "d01792b3a43cb79531d489d961f61629d96b3fa5eb82178a469a0f0f7d9f2430",
+        "skills/stacks/skill/pieces/gate-scripts.md": "4414558b1cfc60a0f25574cc29b6ab12f97d60c0a279f77f419f1c3bbfcf09a9",
+        "skills/stacks/skill/pieces/test-selection.md": "6fa9dabbfdbce44d8718423af984d7d8e2c139846d239e08d134ab3597e27a1a"
       },
       "files": [
         {
@@ -161,12 +164,12 @@
         {
           "source": "skills/stacks/skill/choose.md",
           "action": "drop",
-          "why": "its routing is in the chat SKILL.md"
+          "why": "steps 6-7 are CIDE-only (/sessions, contribute.md, the toolbox skill): the routing is in the chat SKILL.md"
         },
         {
           "source": "skills/stacks/skill/contribute.md",
           "action": "drop",
-          "why": "posting back to the catalogue is a Claude Code step (sessions.py, CLAUDE.md)"
+          "why": "posting back to the catalogue is a CIDE step (issues on the CIDE repo, sessions.py)"
         },
         {
           "source": "skills/stacks/skill/integrate.md",
@@ -174,96 +177,139 @@
           "why": "the catalogue owner's step, in CIDE's own session"
         },
         {
-          "source": "skills/stacks/skill/pieces/blender-recipes.md",
+          "source": "skills/stacks/skill/stacks/claude-tooling.md",
           "action": "drop",
-          "why": "game content: not v1 work"
+          "why": "tools for Claude Code sessions: the catalogue owner's own tooling, not a stack for the reader's project"
+        },
+        {
+          "source": "skills/stacks/skill/stacks/local-data-web-app.md",
+          "action": "drop",
+          "why": "the Dash stack: a local server opened in a browser; its pieces (Dash, Plotly, tokens mirror, callbacks, clientside JS) are Dash-only and not packed"
+        },
+        {
+          "path": "stacks/local-desktop-app.md",
+          "source": "skills/stacks/skill/stacks/local-desktop-app.md",
+          "action": "chat",
+          "why": "Sessions section cut; the five Dash-only pieces unlinked; the Tools line naming the toolbox cut"
+        },
+        {
+          "path": "stacks/public-web-site.md",
+          "source": "skills/stacks/skill/stacks/public-web-site.md",
+          "action": "chat",
+          "why": "Sessions section and the Tools lines naming the toolbox cut; the frontend-design line names the packed design-direction skill; the author's project template named in Proven by"
+        },
+        {
+          "path": "stacks/unreal-multiplayer-game.md",
+          "source": "skills/stacks/skill/stacks/unreal-multiplayer-game.md",
+          "action": "chat",
+          "why": "Sessions section cut; shared-tree-sessions unlinked; the Tools lines naming the toolbox cut"
+        },
+        {
+          "path": "pieces/blender-recipes.md",
+          "source": "skills/stacks/skill/pieces/blender-recipes.md",
+          "action": "copy"
         },
         {
           "path": "pieces/ci-pipelines.md",
           "source": "skills/stacks/skill/pieces/ci-pipelines.md",
           "action": "chat",
-          "why": "names CIDE's testing runner and its tests.json (ban scan): those lines cut"
+          "why": "names CIDE's testing runner, its tests.json and a design note: those lines reworded"
         },
         {
           "source": "skills/stacks/skill/pieces/clientside-js-module.md",
           "action": "drop",
-          "why": "assumes a Dash app (spec: Dash stack not packed)"
+          "why": "Dash-only: a hand-written JS module inside a Dash app"
         },
         {
+          "path": "pieces/csv-datatables.md",
           "source": "skills/stacks/skill/pieces/csv-datatables.md",
-          "action": "drop",
-          "why": "Unreal game tuning in DataTables: not v1 work"
+          "action": "copy"
         },
         {
+          "path": "pieces/daemon-thread-jobs.md",
           "source": "skills/stacks/skill/pieces/daemon-thread-jobs.md",
-          "action": "drop",
-          "why": "a local GUI's background threads: nothing chat builds or runs"
+          "action": "copy"
         },
         {
           "source": "skills/stacks/skill/pieces/dash.md",
           "action": "drop",
-          "why": "the local Dash stack is not packed: chat runs no local server"
+          "why": "Dash-only: the local Dash stack is not packed"
         },
         {
           "path": "pieces/decision-records.md",
           "source": "skills/stacks/skill/pieces/decision-records.md",
-          "action": "chat",
-          "why": "two lessons and a pro are about Claude Code sessions, compaction and agent context: cut"
+          "action": "copy"
         },
         {
           "source": "skills/stacks/skill/pieces/design-tokens-mirror.md",
           "action": "drop",
-          "why": "mirrors tokens into a Python theme for Dash; Dash stack not packed"
+          "why": "Dash-only: mirrors CSS tokens into a Python theme for Dash tables and charts"
         },
         {
+          "path": "pieces/editor-python-recipes.md",
           "source": "skills/stacks/skill/pieces/editor-python-recipes.md",
-          "action": "drop",
-          "why": "Unreal content: not v1 work"
+          "action": "copy"
         },
         {
+          "path": "pieces/egui-eframe-tray.md",
           "source": "skills/stacks/skill/pieces/egui-eframe-tray.md",
-          "action": "drop",
-          "why": "native Rust tray tool: no build in chat"
+          "action": "copy"
         },
         {
+          "path": "pieces/electron-node-tests.md",
           "source": "skills/stacks/skill/pieces/electron-node-tests.md",
-          "action": "drop",
-          "why": "tests on VS Code's Electron: Claude Code tooling"
+          "action": "copy"
         },
         {
+          "path": "pieces/elevenlabs-audio.md",
           "source": "skills/stacks/skill/pieces/elevenlabs-audio.md",
-          "action": "drop",
-          "why": "game audio: not v1 work"
+          "action": "copy"
         },
         {
+          "path": "pieces/encrypted-archive-backup.md",
           "source": "skills/stacks/skill/pieces/encrypted-archive-backup.md",
-          "action": "drop",
-          "why": "7-Zip scripts on the user's machine: nothing chat runs"
+          "action": "copy",
+          "why": "names the backup skill, a local job that is not packed",
+          "replace": [
+            {
+              "old": "- Skill `backup` plans where it goes and proves it.\n",
+              "new": "",
+              "count": 1
+            }
+          ]
         },
         {
+          "path": "pieces/flask-routes.md",
           "source": "skills/stacks/skill/pieces/flask-routes.md",
-          "action": "drop",
-          "why": "plain Flask routes beside a Dash app (login outside its bundle): assumes the Dash stack, not packed"
+          "action": "copy"
         },
         {
+          "path": "pieces/gate-scripts.md",
           "source": "skills/stacks/skill/pieces/gate-scripts.md",
-          "action": "drop",
-          "why": "built around CIDE's testing runner (testing.py)"
+          "action": "copy",
+          "why": "names the runner by its file; the testing skill is packed under another folder",
+          "replace": [
+            {
+              "old": "(`testing.py`, skill `testing`) is the default selector",
+              "new": "(skill `testing`) is the default selector",
+              "count": 1
+            }
+          ]
         },
         {
+          "path": "pieces/git-lfs.md",
           "source": "skills/stacks/skill/pieces/git-lfs.md",
-          "action": "drop",
-          "why": "game assets: not v1 work"
+          "action": "copy"
         },
         {
+          "path": "pieces/mcp-thin-adapter.md",
           "source": "skills/stacks/skill/pieces/mcp-thin-adapter.md",
-          "action": "drop",
-          "why": "local MCP server for Claude sessions: Claude Code tooling"
+          "action": "copy"
         },
         {
+          "path": "pieces/modelling-loop.md",
           "source": "skills/stacks/skill/pieces/modelling-loop.md",
-          "action": "drop",
-          "why": "3D modelling rounds with agents: not v1 work"
+          "action": "copy"
         },
         {
           "path": "pieces/playwright-python.md",
@@ -273,34 +319,40 @@
         {
           "source": "skills/stacks/skill/pieces/plotly.md",
           "action": "drop",
-          "why": "assumes a Dash app (spec: Dash stack not packed)"
-        },
-        {
-          "path": "pieces/python.md",
-          "source": "skills/stacks/skill/pieces/python.md",
-          "action": "chat",
-          "why": "links rules/languages.md (CIDE only) and the rust piece, not packed"
+          "why": "Dash-only: charts inside a Dash app"
         },
         {
           "path": "pieces/python-stdlib-cli.md",
           "source": "skills/stacks/skill/pieces/python-stdlib-cli.md",
-          "action": "chat",
-          "why": "links the rust piece, not packed"
+          "action": "copy"
         },
         {
+          "path": "pieces/python.md",
+          "source": "skills/stacks/skill/pieces/python.md",
+          "action": "copy",
+          "why": "names CIDE's rules/languages.md, which is not packed",
+          "replace": [
+            {
+              "old": "Language by host: Languages rule (CIDE `rules/languages.md`).",
+              "new": "Language by host: where the code runs.",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "path": "pieces/rust.md",
           "source": "skills/stacks/skill/pieces/rust.md",
-          "action": "drop",
-          "why": "native builds: no Rust toolchain in chat"
+          "action": "copy"
         },
         {
+          "path": "pieces/server-authority-register.md",
           "source": "skills/stacks/skill/pieces/server-authority-register.md",
-          "action": "drop",
-          "why": "Unreal multiplayer: not v1 work"
+          "action": "copy"
         },
         {
           "source": "skills/stacks/skill/pieces/shared-tree-sessions.md",
           "action": "drop",
-          "why": "several Claude Code sessions in one tree: CIDE's own way of working"
+          "why": "several Claude Code sessions in one working tree: CIDE's own way of working"
         },
         {
           "path": "pieces/sqlite-sqlalchemy-alembic.md",
@@ -308,19 +360,27 @@
           "action": "copy"
         },
         {
+          "path": "pieces/test-selection.md",
           "source": "skills/stacks/skill/pieces/test-selection.md",
-          "action": "drop",
-          "why": "CIDE's testing runner (testing.py, tests.json)"
+          "action": "copy",
+          "why": "names the runner by its file; the testing skill is packed under another folder",
+          "replace": [
+            {
+              "old": "(`testing.py run --since <BASE>`)",
+              "new": "(the testing skill's `run --since <BASE>`)",
+              "count": 1
+            }
+          ]
         },
         {
           "source": "skills/stacks/skill/pieces/thin-callbacks-pure-core.md",
           "action": "drop",
-          "why": "Dash GUI callbacks; Dash stack not packed"
+          "why": "Dash-only: GUI callbacks wired to a pure core"
         },
         {
+          "path": "pieces/typescript-committed-js.md",
           "source": "skills/stacks/skill/pieces/typescript-committed-js.md",
-          "action": "drop",
-          "why": "VS Code extensions and Claude Code plugins: Claude Code tooling"
+          "action": "copy"
         },
         {
           "path": "pieces/typescript-web.md",
@@ -329,9 +389,9 @@
           "why": "Proven by names a CIDE command's project type and CIDE's own pages: the author's project template"
         },
         {
+          "path": "pieces/unreal-cpp-plugins.md",
           "source": "skills/stacks/skill/pieces/unreal-cpp-plugins.md",
-          "action": "drop",
-          "why": "Unreal C++: not v1 work"
+          "action": "copy"
         },
         {
           "path": "pieces/vercel.md",
@@ -339,37 +399,14 @@
           "action": "copy"
         },
         {
+          "path": "pieces/windows-service-and-tasks.md",
           "source": "skills/stacks/skill/pieces/windows-service-and-tasks.md",
-          "action": "drop",
-          "why": "Windows services and scheduled tasks: nothing chat runs"
-        },
-        {
-          "source": "skills/stacks/skill/stacks/claude-tooling.md",
-          "action": "drop",
-          "why": "tools for Claude Code sessions: not v1 work"
-        },
-        {
-          "source": "skills/stacks/skill/stacks/local-data-web-app.md",
-          "action": "drop",
-          "why": "the Dash stack (spec): a local server chat cannot run"
-        },
-        {
-          "source": "skills/stacks/skill/stacks/local-desktop-app.md",
-          "action": "drop",
-          "why": "a desktop app on the user's machine: nothing chat runs"
-        },
-        {
-          "path": "stacks/public-web-site.md",
-          "source": "skills/stacks/skill/stacks/public-web-site.md",
-          "action": "chat",
-          "why": "Sessions section and CIDE-only Tools lines cut; links the dropped gate-scripts piece"
-        },
-        {
-          "source": "skills/stacks/skill/stacks/unreal-multiplayer-game.md",
-          "action": "drop",
-          "why": "game stack: not v1 work"
+          "action": "copy"
         }
-      ]
+      ],
+      "project_files": {
+        ".claude/tests.json": "the test map the testing skill's adopt step writes in the reader's repo"
+      }
     },
     "humanizer": {
       "frontmatter": {
@@ -1097,7 +1134,7 @@
     {
       "file": "skills/stacks/pieces/decision-records.md",
       "term": "CONTEXT.md",
-      "why": "a glossary file in the reader's own project, not a packed file"
+      "why": "a dated record of one project's glossary name, not an instruction"
     },
     {
       "file": "skills/stacks/pieces/ci-pipelines.md",

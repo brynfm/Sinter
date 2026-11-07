@@ -746,6 +746,38 @@ def test_the_stacks_index_lists_the_packed_entries_only(real):
             assert line in source, line
 
 
+STACKS_EXCLUDED = {'stacks/claude-tooling.md', 'pieces/shared-tree-sessions.md', 'stacks/local-data-web-app.md',
+                   'pieces/dash.md', 'pieces/plotly.md', 'pieces/clientside-js-module.md',
+                   'pieces/design-tokens-mirror.md', 'pieces/thin-callbacks-pure-core.md'}  # + contribute, integrate
+
+
+def test_stacks_packs_every_entry_but_the_excluded(real):
+    files, manifest, made = real
+    source = {f'{folder}/{path.name}' for folder in ('stacks', 'pieces')
+              for path in (ROOT / 'skills/stacks/skill' / folder).glob('*.md')}
+    packed = {path[len('skills/stacks/'):] for path in files
+              if re.fullmatch(r'skills/stacks/(stacks|pieces)/[a-z0-9-]+\.md', path)}
+    assert STACKS_EXCLUDED <= source
+    assert packed == source - STACKS_EXCLUDED
+    for name in ('contribute.md', 'integrate.md'):
+        assert f'skills/stacks/{name}' not in files
+    for path in packed:
+        assert not re.search(r'(?m)^## Sessions', files[f'skills/stacks/{path}'].decode('utf-8')), path
+    dropped = {entry['source']: entry['why'] for entry in manifest['skills']['stacks']['files']
+               if entry['action'] == 'drop'}
+    for name in STACKS_EXCLUDED | {'contribute.md', 'integrate.md'}:
+        assert dropped.get(f'skills/stacks/skill/{name}'), name
+
+
+def test_the_stacks_routing_names_every_packed_entry(real):
+    files, manifest, made = real
+    routing = section(files['skills/stacks/SKILL.md'].decode('utf-8'), '## Choosing')
+    linked = {match.group(1) for match in re.finditer(r'\]\(((?:stacks|pieces)/[a-z0-9-]+\.md)\)', routing)}
+    packed = {path[len('skills/stacks/'):] for path in files
+              if re.fullmatch(r'skills/stacks/(stacks|pieces)/[a-z0-9-]+\.md', path)}
+    assert packed - linked == set()
+
+
 def test_humanizer_ships_its_body_licence_and_notice(real):
     files, manifest, made = real
     source = (ROOT / 'third-party/humanizer/humanizer/SKILL.md').read_text(encoding='utf-8')

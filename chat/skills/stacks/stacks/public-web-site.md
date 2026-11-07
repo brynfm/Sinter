@@ -19,13 +19,15 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 ## Pieces
 
 - [typescript-web](../pieces/typescript-web.md): language, typecheck, tests, dev-server run check
+- [gate-scripts](../pieces/gate-scripts.md): gates exit non-zero, quiet output
 - [vercel](../pieces/vercel.md): hosting, previews per branch, AI agent runtime (optional)
 
 ## Tools
 
-Skills and plugins that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given).
+Skills, plugins and mods that suit this kind of app; status as entries, `declined` = considered, not to be proposed (why given).
 
 - website skill (suggested): honest pages (no invented facts), a check against AI-looking design, a light SEO check; Python, no Node.
+- design-direction skill (suggested): visual direction (palette, type, layout) before the build.
 - humanizer skill (suggested): page copy, after the website skill's copy limits.
 - claude-seo (declined, 2026-11): 26 skills, 19 agents and an edit hook for one audit; the website skill's SEO check covers the free checks.
 - MotionSites (declined, 2026-11): sells a paid catalogue in every reply; pages play videos from its servers; 40-60k tokens a use.
@@ -37,4 +39,4 @@ tests, Playwright end-to-end, dev-server run check).
 
 ## Gaps
 
-- No framework, hosting, auth or database chosen: research per project, record why.
+- No framework, hosting, auth or database chosen: research per project (knowledge skill), record why.

@@ -23,7 +23,7 @@ missing here = not packed; say so, never guess its content.
      skill.
    - A web site or app for many users: [public-web-site](stacks/public-web-site.md); typed code
      [typescript-web](pieces/typescript-web.md); page checks [playwright-python](pieces/playwright-python.md) (needs a
-     machine with a browser; not in chat).
+     machine with a browser; not in chat); hosting a public site the user owns: [vercel](pieces/vercel.md).
    - A small web app with stored data: [python](pieces/python.md) +
      [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md); hosting is the org's (below).
    - Python data work or a script that runs anywhere: [python](pieces/python.md),
@@ -31,6 +31,25 @@ missing here = not packed; say so, never guess its content.
    - CI and tests: [ci-pipelines](pieces/ci-pipelines.md); browser tests
      [playwright-python](pieces/playwright-python.md) (needs a machine with a browser; not in chat).
    - A choice worth keeping a record of: [decision-records](pieces/decision-records.md).
+   - A desktop app for one user: [local-desktop-app](stacks/local-desktop-app.md) (status `gap`: read its Gaps and
+     say so); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with
+     [rust](pieces/rust.md); background jobs in a local GUI: [daemon-thread-jobs](pieces/daemon-thread-jobs.md);
+     login or raw HTTP beside a Dash app: [flask-routes](pieces/flask-routes.md) (the Dash entries are not in this
+     pack).
+   - Gates and test selection: [gate-scripts](pieces/gate-scripts.md), [test-selection](pieces/test-selection.md)
+     (both lean on the testing skill).
+   - Tools for Claude Code, scripts and CLIs: [python-stdlib-cli](pieces/python-stdlib-cli.md),
+     [electron-node-tests](pieces/electron-node-tests.md),
+     [typescript-committed-js](pieces/typescript-committed-js.md),
+     [mcp-thin-adapter](pieces/mcp-thin-adapter.md).
+   - Unattended work on a machine: [windows-service-and-tasks](pieces/windows-service-and-tasks.md); a backup of data
+     git does not hold: [encrypted-archive-backup](pieces/encrypted-archive-backup.md).
+   - A 3D multiplayer game: [unreal-multiplayer-game](stacks/unreal-multiplayer-game.md) and the pieces it lists
+     (Unreal, Blender, audio, assets, tuning: [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md),
+     [csv-datatables](pieces/csv-datatables.md), [editor-python-recipes](pieces/editor-python-recipes.md),
+     [blender-recipes](pieces/blender-recipes.md), [modelling-loop](pieces/modelling-loop.md),
+     [elevenlabs-audio](pieces/elevenlabs-audio.md), [git-lfs](pieces/git-lfs.md),
+     [server-authority-register](pieces/server-authority-register.md)).
 3. Adopt, swap or add pieces to fit the project: the project decides. Language follows where the code runs (browser
    only -> JavaScript or TypeScript; anywhere else -> Python by default).
 4. A choice off the catalogue, or a stack not taken: the project's design note says why, in one line.
