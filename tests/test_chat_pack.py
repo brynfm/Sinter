@@ -646,6 +646,67 @@ def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
     assert block and rule[3:3 + len(block)] == block  # the rule's own words, after its heading
 
 
+def packed_text(files: dict[str, bytes], name: str) -> dict[str, str]:
+    """{path inside the skill: text} for each text file packed in skill `name`."""
+    return {path: data.decode('utf-8') for path, data in chat_pack.skills_of(files)[name].items()
+            if chat_pack._text(data) is not None}
+
+
+def test_project_design_runs_in_one_conversation(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'project-design')
+    assert 'handovers.md' not in packed and not manifest['skills']['project-design'].get('stub')
+    assert not [path for path, text in packed.items() if re.search(r'(?i)handover|coordinator|\bjobs?\b', text)]
+    template = packed['design-template.md']
+    assert all(f'## {part}' in template for part in ('Decisions', 'Pieces', 'Seams', 'Exit gate', 'Parked'))
+    skill = packed['SKILL.md']
+    chat, code = section(skill, chat_pack.IN_CHAT), section(skill, chat_pack.IN_CLAUDE_CODE)
+    assert 'knowledge skill' in skill and 'questions' in chat and 'forward' in chat
+    assert 'subagent' in code  # the user or a subagent answers, never another session
+    outside = skill.replace(chat, '').replace(code, '')
+    assert 'subagent' not in outside and 'session' not in outside
+
+
+def test_project_report_reads_the_users_figures(real):
+    files, manifest, made = real
+    packed = packed_text(files, 'project-report')
+    skill = packed['SKILL.md']
+    assert not manifest['skills']['project-report'].get('stub') and '--json' not in skill
+    for field in ('project', 'start', 'due', 'due_reason', 'last_report', 'task', 'state', 'owner', 'done_on', 'note'):
+        assert f'`{field}`' in skill, field
+    for state in ('todo', 'doing', 'done', 'held', 'blocked'):
+        assert state in skill, state
+    for rule in ('scope grew', 'No effort', 'whole percent'):
+        assert rule in skill, rule
+    template = packed['report-template.md']
+    assert '`Reported:`' in template and 'Progress: <done>/<counted>' in template
+    assert 'docs/reports/<date>-status.md' in section(skill, chat_pack.IN_CLAUDE_CODE)
+    assert 'outputs folder' in section(skill, chat_pack.IN_CHAT)
+
+
+def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
+    files, manifest, made = real
+    name = 'improve-codebase-architecture-cide'
+    packed = packed_text(files, name)
+    assert not manifest['skills'][name].get('stub')
+    assert sorted(packed) == ['DEEPENING.md', 'HTML-REPORT.md', 'INTERFACE-DESIGN.md', 'LANGUAGE.md', 'LICENSE.txt', 'NOTICE.txt',
+                              'SKILL.md']
+    assert not [path for path, text in packed.items() if 'CONTEXT.md' in text]
+    assert packed['SKILL.md'].count('GLOSSARY.md') >= 5
+    assert packed['HTML-REPORT.md'].count('GLOSSARY.md') == 2 and packed['INTERFACE-DESIGN.md'].count('GLOSSARY.md') == 1
+    for copied in ('LANGUAGE.md', 'DEEPENING.md'):
+        assert packed[copied] == (ROOT / 'skills' / name / 'skill' / copied).read_text(encoding='utf-8'), copied
+    for linked in ('GLOSSARY-FORMAT.md', 'ADR-FORMAT.md'):
+        word = f'../domain-modeling/{linked}'
+        assert word in packed['SKILL.md']
+        assert chat_pack._resolve(name, 'SKILL.md', word, files, chat_pack.needs_of(manifest)) \
+            == f'skills/domain-modeling/{linked}'
+    skill = packed['SKILL.md']
+    chat, code = section(skill, chat_pack.IN_CHAT), section(skill, chat_pack.IN_CLAUDE_CODE)
+    assert 'outputs folder' in chat and 'one after another' in chat
+    assert 'temp directory' in code and 'temp directory' not in skill.replace(code, '')
+
+
 def test_the_instructions_fit_a_project(real):
     files, manifest, made = real
     assert 0 < len(files['INSTRUCTIONS.md'].decode('utf-8')) <= 3000
@@ -772,6 +833,7 @@ def test_the_cide_variant_of_an_upstream_skill_claims_no_upstream_commit(real):
         in notice
     assert files['skills/improve-codebase-architecture-cide/LICENSE.txt'] == \
         (ROOT / 'third-party/mattpocock/LICENSE').read_bytes()
+    assert manifest['origins']['mattpocock']['url'] in notice
 
 
 def test_each_origin_matches_its_source_md(real):

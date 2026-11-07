@@ -520,7 +520,6 @@
       }
     },
     "project-design": {
-      "stub": true,
       "frontmatter": {
         "name": "project-design",
         "description": "Drive a project's design phase across domains (network, compute, storage, identity): questions per domain, seams between pieces, an exit gate, then build pieces as ordered tasks."
@@ -528,37 +527,136 @@
       "variant": "chat/skills/project-design/SKILL.md",
       "variant_of": "skills/project-design/skill/SKILL.md",
       "pins": {
-        "skills/project-design/skill/SKILL.md": "86a1873ae5502f0ae5a5444fde338259ec0365012b1f8690e6e4ac55cbf14e07"
-      }
+        "skills/project-design/skill/SKILL.md": "86a1873ae5502f0ae5a5444fde338259ec0365012b1f8690e6e4ac55cbf14e07",
+        "skills/project-design/skill/design-template.md": "cc9967b18182a236b4ade0f3195220cbc3b86b0866f4cc31a4bddd6c49b952c6",
+        "skills/project-design/skill/handovers.md": "202c54d26c8e33d588d4aa28e8187716199abacc6e66805ec4277bb6d2503921"
+      },
+      "files": [
+        {
+          "path": "design-template.md",
+          "source": "skills/project-design/skill/design-template.md",
+          "action": "chat",
+          "why": "the doc's shape for one conversation: project and task ids, the session and task columns and the production-change slash command cut; owner replaces session"
+        },
+        {
+          "source": "skills/project-design/skill/handovers.md",
+          "action": "drop",
+          "why": "the message shapes between CIDE sessions about task handovers: one conversation has none"
+        }
+      ]
     },
     "project-report": {
-      "stub": true,
       "frontmatter": {
         "name": "project-report",
-        "description": "Write a status report on a project for people outside it (a boss, a team): state, percent done, phases, due date, done since last time, blocked work, decisions needed, next."
+        "description": "Write a status report on a project for people outside it (a boss, a team): state, percent done, due date, done since last time, blocked work, decisions needed, next."
       },
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
       "pins": {
-        "skills/project-report/skill/SKILL.md": "be48cd1f7492082f4a8c0b90076c1114e127a9386850c55c1c015a4021d04306"
-      }
+        "skills/project-report/skill/SKILL.md": "be48cd1f7492082f4a8c0b90076c1114e127a9386850c55c1c015a4021d04306",
+        "skills/project-report/skill/report-template.md": "5ccd69c87a5bfdc75beee1f1e8d770524ca8259aad3abff64186d720b78bfbfa"
+      },
+      "files": [
+        {
+          "path": "report-template.md",
+          "source": "skills/project-report/skill/report-template.md",
+          "action": "chat",
+          "why": "the report's shape from the user's figures: project id, lead and phases lines cut, the dropped and history sections gone with the data they read"
+        }
+      ]
     },
     "improve-codebase-architecture-cide": {
-      "stub": true,
       "frontmatter": {
         "name": "improve-codebase-architecture-cide",
         "description": "Find deepening opportunities in a codebase, informed by its domain glossary and recorded decisions. Use to improve architecture, find refactoring opportunities or make code more testable."
       },
-      "variant": "chat/skills/improve-codebase-architecture-cide/SKILL.md",
-      "variant_of": "skills/improve-codebase-architecture-cide/skill/SKILL.md",
       "pins": {
-        "skills/improve-codebase-architecture-cide/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d"
+        "skills/improve-codebase-architecture-cide/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d",
+        "skills/improve-codebase-architecture-cide/skill/HTML-REPORT.md": "ebe38693cf0c9476a59dbdb1aa5e899ec7a9a17db22f60942301d969bf17c1b0",
+        "skills/improve-codebase-architecture-cide/skill/INTERFACE-DESIGN.md": "678c3e34f1339015053212b3316bf0b676c70aa251050a0613667d4e755fb35e",
+        "skills/improve-codebase-architecture-cide/skill/LANGUAGE.md": "6feca2140439c54a774749e8367f18350899ff69c777144ed2248cd4407949fa",
+        "skills/improve-codebase-architecture-cide/skill/DEEPENING.md": "9577485f4fc32c0267639a9151bb41c8af0f8f6086e4bf8b84d5b236e30604e9"
       },
       "needs": [
         "domain-modeling"
       ],
       "origin": "mattpocock",
-      "based_on": "an earlier upstream version of improve-codebase-architecture"
+      "based_on": "an earlier upstream version of improve-codebase-architecture",
+      "surfaces": {
+        "chat": "Code arrives as uploads (a zip or single files): read it in the sandbox. There is no repo to walk and nothing to hand a search to.\n\n- Step 1: read the uploaded files yourself; ask for the ones that are missing.\n- Step 2: write the HTML report to the outputs folder and name it in the reply; the user opens it in a browser.\n- INTERFACE-DESIGN.md: the designs come one after another in this thread, each written under its own constraint, then compared as it says. Do not present them as made independently.\n- GLOSSARY.md arrives as an upload and a changed one goes back as a download; an ADR the same way (the domain-modeling skill).",
+        "claude_code": "The repo is the working folder: walk it in place.\n\n- Step 1: read the glossary and ADRs yourself; an Explore subagent may do the walking.\n- Step 2: write the HTML report to the OS temp directory (`$TMPDIR`, else the system temp folder) as `<tmpdir>/architecture-review-<timestamp>.html`, so nothing lands in the repo; open it for the user (`xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows) and tell them the absolute path. On the web the machine has no browser the user sees: give the path anyway, and on the user's word commit the file under `docs/` so it can be read in the repo.\n- INTERFACE-DESIGN.md: parallel subagents where the tool exists, as it says; else one after another.\n- GLOSSARY.md and ADRs live in the repo (the domain-modeling skill): change them by pathspec, commit on the user's word."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "skills/improve-codebase-architecture-cide/skill/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter",
+          "replace": [
+            {
+              "old": "CONTEXT.md",
+              "new": "GLOSSARY.md",
+              "count": 5
+            },
+            {
+              "old": "Then use the Agent tool with `subagent_type=Explore` to walk the codebase.",
+              "new": "Then walk the codebase.",
+              "count": 1
+            },
+            {
+              "old": "Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/architecture-review-<timestamp>.html` so each run gets a fresh file. Open it for the user — `xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows — and tell them the absolute path.",
+              "new": "Write the report as a self-contained HTML file; the part for your surface says where it goes and how the user opens it.",
+              "count": 1
+            }
+          ],
+          "why": "the project glossary is GLOSSARY.md; where the report goes and who explores moved to the two surface parts"
+        },
+        {
+          "path": "HTML-REPORT.md",
+          "source": "skills/improve-codebase-architecture-cide/skill/HTML-REPORT.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "CONTEXT.md",
+              "new": "GLOSSARY.md",
+              "count": 2
+            },
+            {
+              "old": " in the OS temp directory",
+              "new": "",
+              "count": 1
+            }
+          ],
+          "why": "the project glossary is GLOSSARY.md; where the file goes is in SKILL.md"
+        },
+        {
+          "path": "INTERFACE-DESIGN.md",
+          "source": "skills/improve-codebase-architecture-cide/skill/INTERFACE-DESIGN.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "CONTEXT.md",
+              "new": "GLOSSARY.md",
+              "count": 1
+            }
+          ],
+          "why": "the project glossary is GLOSSARY.md"
+        },
+        {
+          "path": "LANGUAGE.md",
+          "source": "skills/improve-codebase-architecture-cide/skill/LANGUAGE.md",
+          "action": "copy"
+        },
+        {
+          "path": "DEEPENING.md",
+          "source": "skills/improve-codebase-architecture-cide/skill/DEEPENING.md",
+          "action": "copy"
+        }
+      ],
+      "changes": [
+        "CIDE's adaptation of upstream improve-codebase-architecture: the project glossary file is GLOSSARY.md throughout.",
+        "In chat the code arrives by upload, the interface options come one after another in the thread and the HTML report goes to the outputs folder; in Claude Code it is as written."
+      ]
     },
     "working-habits": {
       "frontmatter": {
@@ -784,12 +882,31 @@
       "variant": "chat/skills/domain-modeling/SKILL.md",
       "variant_of": "third-party/mattpocock/domain-modeling/SKILL.md",
       "pins": {
-        "third-party/mattpocock/domain-modeling/SKILL.md": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3"
+        "third-party/mattpocock/domain-modeling/SKILL.md": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
+        "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
+        "third-party/mattpocock/domain-modeling/ADR-FORMAT.md": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0"
       },
       "origin": "mattpocock",
       "changes": [
         "A stub: its body is written before the pack ships."
-      ]
+      ],
+      "files": [
+        {
+          "path": "GLOSSARY-FORMAT.md",
+          "source": "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md",
+          "action": "copy"
+        },
+        {
+          "path": "ADR-FORMAT.md",
+          "source": "third-party/mattpocock/domain-modeling/ADR-FORMAT.md",
+          "action": "copy"
+        }
+      ],
+      "project_files": {
+        "GLOSSARY-MAP.md": "the map file the glossary format describes, in the reader's repo",
+        "0001-slug.md": "the first ADR file name the ADR format describes, in the reader's repo",
+        "0002-slug.md": "the second ADR file name the ADR format describes, in the reader's repo"
+      }
     },
     "grilling": {
       "stub": true,
@@ -1027,6 +1144,21 @@
       "file": "skills/knowledge/capture.md",
       "term": "note](other-note.md",
       "why": "the library note example's Related link: an illustrative name, not a packed file"
+    },
+    {
+      "file": "skills/domain-modeling/GLOSSARY-FORMAT.md",
+      "term": "[Ordering](./src/ordering/GLOSSARY.md",
+      "why": "an example link in the format's sample map, not a packed file"
+    },
+    {
+      "file": "skills/domain-modeling/GLOSSARY-FORMAT.md",
+      "term": "[Billing](./src/billing/GLOSSARY.md",
+      "why": "an example link in the format's sample map, not a packed file"
+    },
+    {
+      "file": "skills/domain-modeling/GLOSSARY-FORMAT.md",
+      "term": "[Fulfillment](./src/fulfillment/GLOSSARY.md",
+      "why": "an example link in the format's sample map, not a packed file"
     }
   ]
 }
