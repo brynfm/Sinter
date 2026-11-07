@@ -1095,7 +1095,8 @@ def test_the_mattpocock_set_and_design_direction_are_packed_for_both_surfaces(re
         assert chat_pack.IN_CHAT in text and chat_pack.IN_CLAUDE_CODE in text, name
         assert section(text, chat_pack.IN_CHAT).strip().count('\n') >= 2, name
         for path, each in packed_text(files, name).items():
-            assert path == 'NOTICE.txt' or '<skill-dir>' not in each and 'run-node' not in each, (name, path)
+            if name != 'security-audit' or path != 'NOTICE.txt':  # its NOTICE names run-node as not shipped
+                assert '<skill-dir>' not in each and 'run-node' not in each, (name, path)
 
 
 def test_codebase_design_designs_the_options_in_sequence_in_chat(real):
@@ -1113,7 +1114,7 @@ def test_diagnosing_bugs_works_on_uploaded_code_in_the_sandbox_in_chat(real):
     packed = packed_text(files, 'diagnosing-bugs')
     assert {'SKILL.md', 'scripts/hitl-loop.template.sh', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
     chat = section(packed['SKILL.md'], chat_pack.IN_CHAT)
-    assert 'uploaded' in chat and 'sandbox' in chat and 'no browser' in chat and 'no git' in chat
+    assert 'uploaded' in chat and 'sandbox' in chat and 'no browser' in chat and 'no repo history' in chat
     assert 'bash <skill folder>/scripts/hitl-loop.template.sh' in packed['SKILL.md']
     assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
 
@@ -1145,6 +1146,17 @@ def test_writing_for_agents_ships_its_skill_mechanics_and_names_the_files(real):
     assert {'SKILL.md', 'SKILL-MECHANICS.md', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
     assert 'outputs' in section(packed['SKILL.md'], chat_pack.IN_CHAT)
     assert 'edit' in section(packed['SKILL.md'], chat_pack.IN_CLAUDE_CODE).lower()
+
+
+def test_each_generated_part_holds_its_manifest_surface_text_and_none_of_the_shared_body(real):
+    files, manifest, made = real
+    generated = {name: skill['surfaces'] for name, skill in manifest['skills'].items() if skill.get('surfaces')}
+    assert len(generated) >= 8
+    for name, surfaces in generated.items():
+        text = files[f'skills/{name}/SKILL.md'].decode('utf-8')
+        for heading, key in ((chat_pack.IN_CHAT, 'chat'), (chat_pack.IN_CLAUDE_CODE, 'claude_code')):
+            part = section(text, heading).split('\n', 1)[1].strip('\n')
+            assert part == surfaces[key].strip('\n'), (name, heading)
 
 
 def test_security_audit_in_chat_names_no_node_script(real):
@@ -1361,7 +1373,26 @@ def test_a_generated_skill_md_gets_frontmatter_surface_line_and_parts():
     files = chat_pack.contents(_planted({'skills': {'demo': _generated()}}), VERSION)
     assert files['skills/demo/SKILL.md'] == (
         f'---\nname: demo\ndescription: Does one thing.\n---\n# Demo\n\n{chat_pack.SURFACE_LINE}\n\n## In chat\n\n'
-        f'Paste it.\n\n## In Claude Code\n\nRun it.\n\nBody.\n').encode()
+        f'Paste it.\n\n## In Claude Code\n\nRun it.\n\n## Both surfaces\n\nBody.\n').encode()
+
+
+def test_the_opening_body_text_of_a_generated_skill_gets_its_own_shared_heading():
+    skill = {'frontmatter': FRONT, 'surfaces': SURFACES}
+    head = f'---\nname: demo\ndescription: Does one thing.\n---\n'
+    parts = f'{chat_pack.SURFACE_LINE}\n\n## In chat\n\nPaste it.\n\n## In Claude Code\n\nRun it.'
+    assert chat_pack._skill_md(skill, 'Body.\n') == f'{head}{parts}\n\n## Both surfaces\n\nBody.\n'.encode()
+    assert chat_pack._skill_md(skill, '\n# Demo\n\n\nBody.\n\n## Later\n\nMore.\n') == (
+        f'{head}# Demo\n\n{parts}\n\n## Both surfaces\n\nBody.\n\n## Later\n\nMore.\n').encode()
+
+
+def test_a_generated_skill_whose_body_opens_with_a_part_heading_gets_no_shared_heading():
+    skill = {'frontmatter': FRONT, 'surfaces': SURFACES}
+    head = f'---\nname: demo\ndescription: Does one thing.\n---\n'
+    parts = f'{chat_pack.SURFACE_LINE}\n\n## In chat\n\nPaste it.\n\n## In Claude Code\n\nRun it.'
+    assert chat_pack._skill_md(skill, '## Later\n\nMore.\n') == f'{head}{parts}\n\n## Later\n\nMore.\n'.encode()
+    assert chat_pack._skill_md(skill, '# Demo\n\n## Later\n\nMore.\n') == (
+        f'{head}# Demo\n\n{parts}\n\n## Later\n\nMore.\n').encode()
+    assert chat_pack._skill_md(skill, '# Demo\n') == f'{head}# Demo\n\n{parts}\n'.encode()
 
 
 def test_a_variant_gets_the_manifest_frontmatter_and_the_surface_line():

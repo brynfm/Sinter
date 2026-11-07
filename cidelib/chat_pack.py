@@ -50,6 +50,7 @@ SURFACE_LINE = ('Which part applies: **In Claude Code** when the working folder 
                 'and leave through the outputs folder.')
 IN_CHAT = '## In chat'
 IN_CLAUDE_CODE = '## In Claude Code'
+BOTH_SURFACES = '## Both surfaces'  # heading for a generated skill's opening shared body text
 SKILL_LIMIT = 30  # skills in the pack
 DESCRIPTION_SUM_LIMIT = 4800  # chars: docs/evidence/j51/listing-budget.md (60% of the 8,000 fallback; 40% left a guess)
 INTERPRETERS = ('bash', 'python', 'python3', 'node')  # an upload drops exec bits: a packed script runs through one
@@ -464,7 +465,8 @@ def _decoded(name: str, path: str, data: bytes) -> str:
 
 def _skill_md(skill: dict, body: str) -> bytes:
     """Frontmatter from the manifest; after the `# ` title (else first) the surface line, and for `surfaces` the two
-    parts; then the rest of the body."""
+    parts; then the rest of the body. Body text opening before its first `##` goes under `## Both surfaces`, else it
+    would read as part of `## In Claude Code`."""
     fields = skill['frontmatter']
     head = '---\n' + ''.join(f'{key}: {_yaml_value(fields[key])}\n' for key in ('name', 'description')) + '---\n'
     block = SURFACE_LINE
@@ -473,9 +475,11 @@ def _skill_md(skill: dict, body: str) -> bytes:
         block += (f"\n\n{IN_CHAT}\n\n{surfaces['chat'].strip(chr(10))}\n\n{IN_CLAUDE_CODE}\n\n"
                   f"{surfaces['claude_code'].strip(chr(10))}")
     stripped = body.lstrip('\n')
-    if stripped.startswith('# '):
-        title, _, rest = stripped.partition('\n')
-        rest = rest.lstrip('\n')
+    titled = stripped.startswith('# ')
+    title, rest = (stripped.partition('\n')[0], stripped.partition('\n')[2].lstrip('\n')) if titled else ('', body)
+    if surfaces and rest.strip() and not rest.lstrip().startswith('## '):
+        block += f'\n\n{BOTH_SURFACES}'
+    if titled:
         text = f'{head}{title}\n\n{block}\n' + (f'\n{rest}' if rest else '')
     else:
         text = f'{head}{block}\n\n{body}'

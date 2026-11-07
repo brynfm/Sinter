@@ -1298,11 +1298,10 @@
               "count": 1
             }
           ],
-          "why": "a surface with no helper agents designs the options in sequence"
+          "why": "one sentence added so a surface with no helper agents designs the options in sequence; the text is as upstream"
         }
       ],
       "changes": [
-        "DESIGN-IT-TWICE.md: one sentence added for a surface with no helper agents (the designs written in sequence); the text is as upstream.",
         "Both surface parts added."
       ]
     },
@@ -1317,7 +1316,7 @@
       },
       "origin": "mattpocock",
       "surfaces": {
-        "chat": "The code arrives as uploaded files and the bug as a pasted error, log or description. Build the feedback loop in the sandbox: run a test, a script or the program itself against the uploaded files and read the output.\n\n- The sandbox has no browser and no git: skip way 4 (headless browser script) and way 8 (`git bisect run`); use the others, with a fixture or a captured trace the user uploads.\n- Way 10 (the HITL script) needs a person at a terminal: ask the user to do the steps and paste what they see, then work from that.\n- Fixed files and the regression test go back as downloads in the outputs folder; state the hypothesis that held in the reply.",
+        "chat": "The code arrives as uploaded files and the bug as a pasted error, log or description. Build the feedback loop in the sandbox: run a test, a script or the program itself against the uploaded files and read the output.\n\n- The sandbox has no browser and no repo history: skip way 4 (headless browser script) and way 8 (`git bisect run`); use the others, with a fixture or a captured trace the user uploads.\n- Way 10 (the HITL script) needs a person at a terminal: ask the user to do the steps and paste what they see, then work from that.\n- Fixed files and the regression test go back as downloads in the outputs folder; state the hypothesis that held in the reply.",
         "claude_code": "Run the loop in the repo. `git bisect run` needs history: a shallow clone (Claude Code on the web) has none, so fetch deeper first. A headless browser script works where Chrome is installed (the web VM has it). The HITL script needs a person at a terminal; on the web there is none, so ask the user to do the steps and paste what they see. Commit the fix and its regression test by pathspec, with the confirmed hypothesis in the message."
       },
       "files": [
@@ -1359,7 +1358,7 @@
       "origin": "mattpocock",
       "surfaces": {
         "chat": "The repo is not here: the project arrives as uploads or as the conversation. Work the glossary and the decisions in the reply, and hand each file you create or change (GLOSSARY.md, GLOSSARY-MAP.md, an ADR) back as a download in the outputs folder, named by the repo path it belongs at. The user places it; say so once. Keep the inline discipline: write a term into the glossary text the moment it resolves, and hand the file over when the session settles or the user asks.",
-        "claude_code": "Create and update the files in the repo as the text says, lazily. Commit each by pathspec when its term or decision is settled: the glossary line and the code it names belong in one history."
+        "claude_code": "Create and update the files in the repo as the text says, lazily. Commit by pathspec when the user asks, or when the session's terms are settled: the glossary line and the code it names belong in one history."
       },
       "files": [
         {
@@ -1437,7 +1436,7 @@
       },
       "origin": "mattpocock",
       "surfaces": {
-        "chat": "You write the document in the reply or as a file in the outputs folder, named for the path it belongs at in the repo or the skill folder; the user places it. A skill you write for upload is a folder with a SKILL.md; give the files together as downloads.",
+        "chat": "You write the document in the reply or as a file in the outputs folder, named for the path it belongs at in the repo or the skill folder; the user places it. A skill you write for upload is a folder with a SKILL.md; give the files together as downloads. An uploaded skill takes `name` and `description` in its frontmatter; `disable-model-invocation` is a Claude Code mechanic.",
         "claude_code": "Edit the files in the repo. Read SKILL-MECHANICS.md only when the document is a skill. Cut a no-op line and a stale one while editing a file; do not sweep other files for it."
       },
       "files": [
@@ -1454,7 +1453,8 @@
         }
       ],
       "changes": [
-        "Both surface parts added; the text is as upstream."
+        "Both surface parts added; the text is as upstream.",
+        "Adds the author's edit-in-place trim rule."
       ],
       "project_files": {
         "package.json": "the example file the text names as a source of truth, in the reader's repo"
@@ -1618,7 +1618,7 @@
         }
       ],
       "changes": [
-        "Both validators are called as `node <skill folder>/<validator>`; the three run-node.py pointers are removed.",
+        "Both validators are called as `node <skill folder>/<validator>`.",
         "Both surface parts added."
       ],
       "project_files": {
@@ -1658,11 +1658,10 @@
               "count": 1
             }
           ],
-          "why": "the title follows the new name; Anthropic ships an example skill named frontend-design"
+          "why": "the title `# Frontend Design` is `# Design Direction`, the skill being packed as design-direction: Anthropic ships an example skill named frontend-design"
         }
       ],
       "changes": [
-        "Renamed: the title `# Frontend Design` is `# Design Direction`, and the skill is design-direction.",
         "Both surface parts added."
       ]
     }
