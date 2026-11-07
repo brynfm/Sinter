@@ -39,7 +39,7 @@ was found and that it is too old.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
   or ask where their `claude` is (that path = `<claude>`, then step 3 as usual). Say which; never end the setup here.
 - Sandboxed = `.sandbox` set, or `SANDBOX_RUNTIME` is `1`.
-- `<claude>` = `.claude.path` when its `.claude.source` is `vscode-extension`, else `claude`.
+- `<claude>` = `.claude.path` when its `.claude.source` is `vscode-extension` or `local-bin`, else `claude`.
 
 ## 2. Report
 

@@ -65,7 +65,7 @@ def test_only_a_machine_without_the_marketplace_takes_the_copies_and_it_turns_th
         machine = json.loads(path.read_text(encoding='utf-8'))
         packs = set(machine.get('third_party', [])) & set(PLUGIN_PACKS)
         enabled = machine.get('settings', {}).get('enabledPlugins', {})
-        if path.stem == 'work-ubuntu':
+        if path.stem in ('work-ubuntu', 'linux'):  # j48: linux.json = work-ubuntu's lists
             assert packs == on_by_default
             assert all(enabled[copy.PACKS[pack]] is False for pack in PLUGIN_PACKS)
         else:

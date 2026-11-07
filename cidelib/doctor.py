@@ -111,6 +111,11 @@ def _claude(probes: Probes) -> dict:
     if on_path:
         return {'present': True, 'path': posix(on_path), 'source': 'path',
                 'version': _version(probes, [on_path, '--version'])}
+    # The native install's place, often off a headless host's PATH (j48 spec 8).
+    local_bin = probes.home / '.local' / 'bin' / ('claude.exe' if probes.platform == 'win32' else 'claude')
+    if local_bin.is_file():
+        return {'present': True, 'path': posix(local_bin), 'source': 'local-bin',
+                'version': _version(probes, [str(local_bin), '--version'])}
     binaries = _extension_binaries(probes)
     if not binaries:
         return {'present': False, 'path': None, 'source': None, 'version': None}

@@ -16,7 +16,8 @@ INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/vscode-board/install.py'
 OWN = {'cide.claude-board': ('mods/vscode-board', 'board'), 'cide.cide-look': ('mods/cide-look', 'look')}
 LIST_FOLDERS = ('.vscode', '.vscode-server')  # VS Code's own, then a remote host's (VS Code Remote): first found
-INSTALL_TIMEOUT_SECONDS = 600
+INSTALL_TIMEOUT_SECONDS = 600  # CIDE's own: builds its .vsix, then installs it
+MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
 # A remote host's install: the look is a ui extension and its fonts are the system's, so both go on the computer that
 # draws the window (CIDE j397: installed only on the host, the theme never showed). Said by install and --apply.
 LOOK_ELSEWHERE = ('This is a remote host (VS Code Remote): the look (CIDE, JetBrains Mono) goes on the computer '
@@ -126,9 +127,9 @@ def check_removals(extensions: Extensions | None, remove: list):
         raise Refusal('Not an extra VS Code extension here: ' + ', '.join(wrong) + '. Nothing was written.')
 
 
-def run_command(command: list) -> int:
+def run_command(command: list, timeout: int = INSTALL_TIMEOUT_SECONDS) -> int:
     try:
-        return subprocess.run(command, capture_output=True, timeout=INSTALL_TIMEOUT_SECONDS,
+        return subprocess.run(command, capture_output=True, timeout=timeout,
                               creationflags=NO_WINDOW).returncode
     except (OSError, subprocess.SubprocessError):
         return -1
@@ -146,7 +147,9 @@ def code_command(ctx) -> str | None:
 
 
 def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
-    """Install, update, and remove what the user named. Lines to print, and whether every command succeeded."""
+    """Install, update, and remove what the user named. Lines to print, and False only when CIDE's own extension or a
+    named --remove-extension failed (j48 spec 2a-b: no command line, or a marketplace one that would not install, is a
+    line and install carries on)."""
     if extensions is None or extensions.found is None:
         return [], True
     names = {name.lower() for name in remove}
@@ -159,16 +162,20 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
         return ["VS Code's command line (`code`) was not found; run these where it is: " + '; '.join(
             [f'code --install-extension {step.id}' for step in adding if step.id.lower() not in OWN]
             + [f'python {INSTALLER} --part {OWN[step.id.lower()][1]}' for step in adding if step.id.lower() in OWN]
-            + [f'code --uninstall-extension {step.id}' for step in removing])], False
+            + [f'code --uninstall-extension {step.id}' for step in removing])], True
     lines, ok = [], True
     for step in adding:
         own = OWN.get(step.id.lower())
-        command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', own[1], '--code', code] \
-            if own else [code, '--install-extension', step.id]
-        result = run_command(command)
-        ok = ok and result == 0
-        lines.append(f'Installed VS Code {step.id}' if result == 0 else
-                     f'VS Code could not install {step.id} (exit {result}).')
+        if own:
+            command = ctx.values['python'].split() + [str(ctx.cide / INSTALLER), '--part', own[1], '--code', code]
+            result = run_command(command, INSTALL_TIMEOUT_SECONDS)
+            ok = ok and result == 0
+            lines.append(f'Installed VS Code {step.id}' if result == 0 else
+                         f'VS Code could not install {step.id} (exit {result}).')
+        else:
+            result = run_command([code, '--install-extension', step.id], MARKETPLACE_TIMEOUT_SECONDS)
+            lines.append(f'Installed VS Code {step.id}' if result == 0 else
+                         f'Could not install {step.id} in VS Code: install it there by hand (CIDE carries on).')
     for step in removing:
         result = run_command([code, '--uninstall-extension', step.id])
         ok = ok and result == 0

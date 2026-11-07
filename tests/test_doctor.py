@@ -127,7 +127,23 @@ def test_linux_finds_the_extension_binary_under_any_vscode_folder(tmp_path, monk
     assert found == {'present': True, 'path': binary.as_posix(), 'source': 'vscode-extension', 'version': '2.0.31'}
 
 
-# sandbox, marketplace policy
+def test_doctor_finds_a_native_claude_in_local_bin(tmp_path, monkeypatch):
+    # j48 spec 8: the native install puts claude in ~/.local/bin, often not on a headless host's PATH; it wins over an
+    # extension binary, and PATH still wins over it.
+    made, _ = probes(tmp_path, monkeypatch, platform='linux',
+                     answers={'claude --version': Ran(0, '2.0.40 (Claude Code)\n', '')})
+    native = made.home / '.local' / 'bin' / 'claude'
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b'')
+    extension(made.home / '.vscode-server' / 'extensions', 'anthropic.claude-code-2.0.31-linux-x64', 'claude')
+    found = doctor.survey(a_zip(tmp_path), made)['claude']
+    assert found == {'present': True, 'path': native.as_posix(), 'source': 'local-bin', 'version': '2.0.40'}
+    windows, _ = probes(tmp_path, monkeypatch)
+    (windows.home / '.local' / 'bin' / 'claude.exe').write_bytes(b'')
+    assert doctor.survey(a_zip(tmp_path), windows)['claude']['path'] == native.with_name('claude.exe').as_posix()
+    on_path, _ = probes(tmp_path, monkeypatch, which={'claude': 'C:/Tools/claude.exe'})
+    assert doctor.survey(a_zip(tmp_path), on_path)['claude']['source'] == 'path'
+
 
 def test_sandbox_is_config_sandbox_source(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch, env={'SANDBOX_RUNTIME': '1'})

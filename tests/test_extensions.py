@@ -25,12 +25,14 @@ def board(world, version):
 
 
 class Calls:
-    """Stands in for VS Code's command line and the board's installer: records each command, answers `codes`."""
+    """Stands in for VS Code's command line and the board's installer: records each command and its timeout, answers
+    `codes`."""
     def __init__(self, codes=None):
-        self.commands, self.codes = [], codes or {}
+        self.commands, self.timeouts, self.codes = [], [], codes or {}
 
-    def __call__(self, command):
+    def __call__(self, command, timeout=None):
         self.commands.append(command)
+        self.timeouts.append(timeout)
         return self.codes.get(command[-1], 0)
 
 
@@ -138,22 +140,53 @@ def test_removing_one_that_is_no_extra_is_refused_before_anything_is_written(tmp
     assert code == 1 and '--remove-extension goes with --apply.' in out
 
 
-def test_a_failed_install_says_so_and_exits_1(tmp_path, monkeypatch):
+def test_a_failed_install_of_cides_own_says_so_and_exits_1(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('cide.claude-board',))
+    board(world, '0.10.0')
+    vscode(world)
+    fake(monkeypatch, Calls(codes={'code': 3}))  # the board installer's command ends `--code code`
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1 and 'VS Code could not install cide.claude-board (exit 3)' in out
+
+
+def test_a_marketplace_extension_that_fails_is_a_line_and_exit_0(tmp_path, monkeypatch):
+    # j48 spec 2b: Open VSX without it, or egress blocked: an unattended install carries on.
     world = World(tmp_path)
     machine(world, needed=('anthropic.claude-code',))
     vscode(world)
     fake(monkeypatch, Calls(codes={'anthropic.claude-code': 3}))
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 1 and 'VS Code could not install anthropic.claude-code (exit 3)' in out
+    assert code == 0
+    assert ('Could not install anthropic.claude-code in VS Code: install it there by hand (CIDE carries on).'
+            in out)
 
 
-def test_no_command_line_names_the_commands_to_run_and_exits_1(tmp_path, monkeypatch):
+def test_marketplace_installs_use_the_short_timeout(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.claude-board'))
+    board(world, '0.10.0')
+    vscode(world)
+    real = extensions.run_command
+    calls = Calls()
+    fake(monkeypatch, calls)
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    assert calls.timeouts == [extensions.MARKETPLACE_TIMEOUT_SECONDS, extensions.INSTALL_TIMEOUT_SECONDS]
+    assert extensions.MARKETPLACE_TIMEOUT_SECONDS == 120
+    seen = []
+    monkeypatch.setattr(extensions.subprocess, 'run',
+                        lambda command, **kwargs: seen.append(kwargs['timeout']) or type('Done', (), {'returncode': 0}))
+    assert real(['code'], 120) == 0 and seen == [120]
+
+
+def test_no_command_line_names_the_commands_to_run_and_exits_0(tmp_path, monkeypatch):
+    # j48 spec 2a: no editor command line here (a headless host, VS Code Remote): the plan line, and install carries on.
     world = World(tmp_path)
     machine(world, needed=('anthropic.claude-code',))
     vscode(world)
     monkeypatch.setattr(extensions, 'code_command', lambda ctx: None)
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 1 and "VS Code's command line (`code`) was not found" in out
+    assert code == 0 and "VS Code's command line (`code`) was not found" in out
     assert 'code --install-extension anthropic.claude-code' in out
 
 
@@ -176,6 +209,17 @@ def test_the_ubuntu_work_host_is_remote_with_its_own_root_and_reads_the_claude_f
     assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}', '/data/.cache']
     # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
     assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
+
+
+def test_linux_machine_list_is_work_ubuntu_without_sandbox_root_or_data_cache():
+    # j48 spec 1: a headless Linux host (Coder, Remote-SSH, WSL) with no /data and the sandbox opt-in (install --sandbox).
+    linux = json.loads((ROOT / 'machines' / 'linux.json').read_text(encoding='utf-8'))
+    expected = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
+    del expected['root']
+    expected['rules'].remove('sandbox')
+    expected['settings']['permissions']['additionalDirectories'] = ['{claude}']
+    assert linux == expected
+    assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.claude-board']
 
 
 # -- CIDE j397: on a remote host (VS Code Remote) the look goes on the computer whose window you look at, and an
