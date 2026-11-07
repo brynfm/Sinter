@@ -927,7 +927,8 @@ UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|systematic-debugging|wri
 def bare_variable_calls(text: str, scripts: set[str]) -> list[str]:
     """Each `"$var/<script>"` call in a shell script whose line does not put `bash` or `"${BASH:-bash}"` just before it:
     an upload drops exec bits, so a packed script cannot be run by path."""
-    pattern = re.compile(r'(?P<before>(?:bash|"\$\{BASH:-bash\}")\s+)?"\$\{?\w+\}?/(?P<name>[A-Za-z0-9_.-]+)"')
+    here = r'\$\(cd "\$\(dirname "\$0"\)" && pwd\)'  # the script's own folder
+    pattern = re.compile(rf'(?P<before>(?:bash|"\$\{{BASH:-bash\}}")\s+)?"(?:\$\{{?\w+\}}?|{here})/(?P<name>[A-Za-z0-9_.-]+)"')
     return [f"{match.group('name')}" for line in text.splitlines() if not line.lstrip().startswith('#')
             for match in pattern.finditer(line) if match.group('name') in scripts and not match.group('before')]
 
@@ -938,6 +939,10 @@ def test_the_static_script_call_check_catches_a_bare_call():
     assert bare_variable_calls('out=$(bash "$sdd/task-brief" "$plan")\n', scripts) == []
     assert bare_variable_calls('dir=$("${BASH:-bash}" "$sdd/task-brief" "$plan")\n', scripts) == []
     assert bare_variable_calls('# "$sdd/task-brief" is run by bash\ncd "$sdd/other"\n', scripts) == []
+    own = '"$(cd "$(dirname "$0")" && pwd)/task-brief"'
+    assert bare_variable_calls(f'out=$({own} "$plan")\n', scripts) == ['task-brief']
+    assert bare_variable_calls(f'out=$(bash {own} "$plan")\n', scripts) == []
+    assert bare_variable_calls(f'out=$("${{BASH:-bash}}" {own} "$plan")\n', scripts) == []
 
 
 def test_no_packed_script_calls_a_packed_script_by_path(real):
@@ -947,6 +952,14 @@ def test_no_packed_script_calls_a_packed_script_by_path(real):
              if re.search(r'(^|/)scripts/[^/.]+$|\.sh$', path) and chat_pack._text(data) is not None}
     assert {'task-start', 'task-done', 'task-brief', 'sdd-workspace', 'review-package'} <= scripts and shell
     assert [(path, call) for path, text in sorted(shell.items()) for call in bare_variable_calls(text, scripts)] == []
+
+
+def test_no_packed_superpowers_file_says_worktree_outside_finishing_a_branch(real):
+    files = real[0]
+    for name in SUPERPOWERS:
+        for path, each in packed_text(files, name).items():
+            if path.endswith('.md') and name != 'finishing-a-development-branch':  # a script comment may say it
+                assert not re.search(r'(?<!git )worktree', each, re.IGNORECASE), (name, path)  # `git worktree add` is a command
 
 
 def test_the_superpowers_set_is_packed_for_both_surfaces(real):
@@ -978,6 +991,7 @@ def test_writing_plans_saves_a_download_in_chat_and_a_commit_in_claude_code(real
     assert 'agentic workers' in section(text, chat_pack.IN_CHAT) and 'outputs' in section(text, chat_pack.IN_CHAT)
     assert 'docs/superpowers/plans' in section(text, chat_pack.IN_CLAUDE_CODE)
     assert 'docs/superpowers/plans' not in section(text, chat_pack.IN_CHAT)
+    assert 'For agentic workers' in section(text, chat_pack.IN_CLAUDE_CODE)
 
 
 def test_executing_plans_runs_every_script_through_bash(real):
@@ -989,6 +1003,8 @@ def test_executing_plans_runs_every_script_through_bash(real):
     assert 'bash <skill folder>/../subagent-driven-development/scripts/sdd-workspace' in text
     assert 'bash <skill folder>/../subagent-driven-development/scripts/review-package' in text
     assert 'diagnosing-bugs' in text and 'work on a branch' in text.lower()
+    for script in ('scripts/task-start', 'scripts/task-done'):
+        assert '"${BASH:-bash}" "$sdd/' in packed[script], script
     assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
     assert {'subagent-driven-development', 'requesting-code-review'} == set(manifest['skills']['executing-plans']['needs'])
 
@@ -1012,7 +1028,19 @@ def test_finishing_a_branch_on_the_web_opens_the_pr_in_the_web_ui(real):
     text = real[0]['skills/finishing-a-development-branch/SKILL.md'].decode('utf-8')
     part = section(text, chat_pack.IN_CLAUDE_CODE)
     assert 'gh pr create' in part and 'web' in part.lower() and 'worktree' in part
+    assert 'CLAUDE_CODE_REMOTE' in part and 'push' in part
     assert 'Not available in chat' in section(text, chat_pack.IN_CHAT)
+
+
+def test_receiving_a_review_on_the_web_names_what_gh_can_do(real):
+    text = real[0]['skills/receiving-code-review/SKILL.md'].decode('utf-8')
+    part = section(text, chat_pack.IN_CLAUDE_CODE)
+    assert '`gh` is not available' not in text and 'gh api repos/' in part and 'GraphQL' in part
+
+
+def test_requesting_a_review_on_the_web_takes_the_base_from_the_default_branch(real):
+    part = section(real[0]['skills/requesting-code-review/SKILL.md'].decode('utf-8'), chat_pack.IN_CLAUDE_CODE)
+    assert 'git merge-base origin/HEAD HEAD' in part and 'origin/main' not in part
 
 
 def test_requesting_a_review_in_chat_reviews_the_pasted_diff(real):
@@ -1020,6 +1048,11 @@ def test_requesting_a_review_in_chat_reviews_the_pasted_diff(real):
     chat = section(files['skills/requesting-code-review/SKILL.md'].decode('utf-8'), chat_pack.IN_CHAT)
     assert 'diff' in chat and 'code-reviewer.md' in chat
     assert any(entry['term'] == 'coordinator' and entry.get('why') for entry in manifest['allow'])
+
+
+def test_no_subagent_driven_file_runs_a_script_from_a_relative_path(real):
+    for path, each in packed_text(real[0], 'subagent-driven-development').items():
+        assert 'bash scripts/' not in each, path  # the repo is the working folder, not the skill folder
 
 
 def test_the_subagent_driven_scripts_ship_with_the_skill(real):

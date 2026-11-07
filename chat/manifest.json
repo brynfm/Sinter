@@ -914,6 +914,11 @@
               "old": "[Setup: worktree verified]",
               "new": "[Setup: on a branch]",
               "count": 1
+            },
+            {
+              "old": "a side effect outside this worktree",
+              "new": "a side effect outside this working tree",
+              "count": 1
             }
           ],
           "why": "`systematic-debugging` is diagnosing-bugs here; a worktree skill is not packed (work on a branch); the per-platform references are not packed; every script runs through bash because an upload drops exec bits"
@@ -925,7 +930,7 @@
           "replace": [
             {
               "old": "out=$(\"$sdd/task-brief\" \"$plan\" \"$n\")",
-              "new": "out=$(bash \"$sdd/task-brief\" \"$plan\" \"$n\")",
+              "new": "out=$(\"${BASH:-bash}\" \"$sdd/task-brief\" \"$plan\" \"$n\")",
               "count": 1
             }
           ],
@@ -938,7 +943,7 @@
           "replace": [
             {
               "old": "dir=$(\"$sdd/sdd-workspace\" \"$plan\")",
-              "new": "dir=$(bash \"$sdd/sdd-workspace\" \"$plan\")",
+              "new": "dir=$(\"${BASH:-bash}\" \"$sdd/sdd-workspace\" \"$plan\")",
               "count": 1
             }
           ],
@@ -1050,7 +1055,7 @@
       "origin": "superpowers",
       "surfaces": {
         "chat": "No reviewer agent in chat. Read `code-reviewer.md` and review the pasted diff, or the uploaded files, in this thread yourself, as a separate pass after the work. Say it is a review by the author, weaker than a fresh reviewer.",
-        "claude_code": "Dispatch the reviewer with the Agent tool, filling the template in `code-reviewer.md`.\n\nOn Claude Code on the web the clone may be shallow and have no `HEAD~1`: take the base from `git merge-base origin/main HEAD`, after `git fetch --deepen=50` if needed."
+        "claude_code": "Dispatch the reviewer with the Agent tool, filling the template in `code-reviewer.md`.\n\nOn Claude Code on the web the clone may be shallow and have no `HEAD~1`: take the base from `git merge-base origin/HEAD HEAD` (origin/HEAD is the default branch, whatever its name, and a clone sets it; if it is missing run `git remote set-head origin --auto`), after `git fetch --deepen=50` if needed."
       },
       "files": [
         {
@@ -1083,7 +1088,7 @@
       "origin": "superpowers",
       "surfaces": {
         "chat": "The feedback arrives as a pasted review or comments. Check each point against the uploaded files and answer in this thread; changed files go back as downloads.",
-        "claude_code": "Check each point against the code in the repo, then fix, test and commit by pathspec. On Claude Code on the web `gh` is not available: answer review comments on the PR page."
+        "claude_code": "Check each point against the code in the repo, then fix, test and commit by pathspec. On Claude Code on the web `gh pr` and `gh issue` fail (GraphQL is blocked) but `gh api repos/...` works; if a `gh` call fails, answer the comment on the PR page."
       },
       "files": [
         {
@@ -1108,7 +1113,7 @@
       "origin": "superpowers",
       "surfaces": {
         "chat": "Not available in chat: there is no repo to merge or push. Hand the files over as downloads and say what is left to do.",
-        "claude_code": "- On Claude Code on the web (the environment sets `CLAUDE_CODE_REMOTE`): the session works on its own branch in a cloud clone. Run the tests, push the branch, then open the pull request in the web UI; `gh pr create` fails there. Keep the branch and clean up no worktree.\n- On a local clone: the steps below.\n- No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no \"Generated with\" line."
+        "claude_code": "- On Claude Code on the web (`CLAUDE_CODE_REMOTE` is `true`, or `gh pr create` fails): the session works on its own branch in a cloud clone. Run the tests, push the branch, then open the pull request in the web UI. Keep the branch and clean up no worktree.\n- On a local clone: the steps below.\n- No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no \"Generated with\" line."
       },
       "files": [
         {
@@ -1128,7 +1133,9 @@
         "description": "Use to carry out a plan of independent tasks in this conversation: a fresh subagent per task, then a review after each before the next."
       },
       "pins": {
-        "third-party/superpowers/subagent-driven-development/SKILL.md": "b8dcb953234326f2d0796336f98bfe7f42e212b5fb2655523bed0532a6750e41"
+        "third-party/superpowers/subagent-driven-development/SKILL.md": "b8dcb953234326f2d0796336f98bfe7f42e212b5fb2655523bed0532a6750e41",
+        "third-party/superpowers/subagent-driven-development/re-review-prompt.md": "0828a5e9cbb12ba49f14621dd8c3953c48c0fc383e75bb5494f055ed0d6d824f",
+        "third-party/superpowers/subagent-driven-development/task-reviewer-prompt.md": "bfed55c8f19d0ff6ed57b0fe09127c92890e9311c6c73917129598826bf9ebe8"
       },
       "origin": "superpowers",
       "surfaces": {
@@ -1166,9 +1173,19 @@
               "old": "report `…/task-N-report.md`",
               "new": "report `<workspace>/task-N-report.md`",
               "count": 1
+            },
+            {
+              "old": "a side effect outside this worktree",
+              "new": "a side effect outside this working tree",
+              "count": 1
+            },
+            {
+              "old": "bash scripts/",
+              "new": "bash <skill folder>/scripts/",
+              "count": 8
             }
           ],
-          "why": "a worktree skill is not packed (work on a branch); an abbreviated path reads as a placeholder"
+          "why": "a worktree skill is not packed (work on a branch); an abbreviated path reads as a placeholder; the repo is the working folder, so a script runs from the skill folder"
         },
         {
           "path": "implementer-prompt.md",
@@ -1178,12 +1195,28 @@
         {
           "path": "re-review-prompt.md",
           "source": "third-party/superpowers/subagent-driven-development/re-review-prompt.md",
-          "action": "copy"
+          "action": "copy",
+          "replace": [
+            {
+              "old": "bash scripts/",
+              "new": "bash <skill folder>/scripts/",
+              "count": 1
+            }
+          ],
+          "why": "the repo is the working folder, so a script runs from the skill folder"
         },
         {
           "path": "task-reviewer-prompt.md",
           "source": "third-party/superpowers/subagent-driven-development/task-reviewer-prompt.md",
-          "action": "copy"
+          "action": "copy",
+          "replace": [
+            {
+              "old": "bash scripts/",
+              "new": "bash <skill folder>/scripts/",
+              "count": 2
+            }
+          ],
+          "why": "the repo is the working folder, so a script runs from the skill folder"
         },
         {
           "path": "scripts/",
@@ -1192,7 +1225,7 @@
         }
       ],
       "changes": [
-        "`using-git-worktrees` replaced by \"work on a branch\"; the abbreviated workspace paths read `<workspace>/...`."
+        "`using-git-worktrees` replaced by \"work on a branch\"; the abbreviated workspace paths read `<workspace>/...`; script calls read `bash <skill folder>/scripts/...` (SKILL.md and both reviewer prompts)."
       ],
       "needs": [
         "requesting-code-review"
@@ -1550,7 +1583,7 @@
     {
       "file": "skills/subagent-driven-development/SKILL.md",
       "term": "scripts/sdd-workspace",
-      "why": "the example transcript line shows the command it ran (bash scripts/sdd-workspace), inside a bracketed narration line"
+      "why": "a bracketed transcript line that already runs it through bash"
     },
     {
       "file": "skills/receiving-code-review/SKILL.md",
