@@ -1,8 +1,13 @@
+import importlib.util
+import json
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
 from datetime import datetime
+
+import pytest
 
 from helpers import ROOT, World
 
@@ -81,10 +86,13 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
     hook = ROOT / 'hooks' / 'cide-notice.py'
-    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, timeout=30)
+    cwd = tmp_path / 'elsewhere'
+    cwd.mkdir()
+    (cwd / 'file.txt').write_text('x')  # non-git, not empty: no nudge
+    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
     world.live_file('skills/other/SKILL.md', 'O')
-    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, timeout=30)
+    done = subprocess.run([sys.executable, str(hook)], input=b'{}', capture_output=True, env=env, cwd=cwd, timeout=30)
     assert done.stdout.decode().startswith('CIDE: 1 here but unknown to CIDE')
 
 
@@ -110,6 +118,173 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
     world = World(tmp_path)
     installed(world)
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
+    cwd = tmp_path / 'elsewhere'
+    cwd.mkdir()
+    (cwd / 'file.txt').write_text('x')
     done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
-                          env=env, timeout=30)
+                          env=env, cwd=cwd, timeout=30)
     assert done.returncode == 0 and done.stdout == b''
+
+
+NUDGE = 'No CIDE project here: the new-project skill sets one up.'
+
+
+def load_hook():
+    spec = importlib.util.spec_from_file_location('cide_notice_hook', ROOT / 'hooks' / 'cide-notice.py')
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+def git_tree(parent, name='proj'):
+    top = parent / name
+    (top / '.git').mkdir(parents=True)
+    return top
+
+
+def test_nudge_in_a_git_tree_without_a_marker(tmp_path):
+    top = git_tree(tmp_path)
+    (top / 'sub').mkdir()
+    hook = load_hook()
+    assert hook.project_nudge(top, tmp_path / 'home', None) == NUDGE
+    assert hook.project_nudge(top / 'sub', tmp_path / 'home', None) == NUDGE
+
+
+@pytest.mark.parametrize('marker', ['.claude/rules/sessions.md', '.claude/session-roles', '.cide'])
+def test_nudge_is_silent_when_the_git_top_has_a_marker(tmp_path, marker):
+    top = git_tree(tmp_path)
+    path = top / marker
+    if marker.endswith('.md'):
+        path.parent.mkdir(parents=True)
+        path.write_text('x')
+    else:
+        path.mkdir(parents=True)
+    (top / 'sub').mkdir()
+    hook = load_hook()
+    assert hook.project_nudge(top, tmp_path / 'home', None) is None
+    assert hook.project_nudge(top / 'sub', tmp_path / 'home', None) is None
+
+
+def test_nudge_in_an_empty_folder(tmp_path):
+    empty = tmp_path / 'fresh'
+    empty.mkdir()
+    assert load_hook().project_nudge(empty, tmp_path / 'home', None) == NUDGE
+
+
+def test_an_empty_folder_inside_a_marked_tree_is_silent(tmp_path):
+    top = git_tree(tmp_path)
+    (top / '.cide').mkdir()
+    empty = top / 'new'
+    empty.mkdir()
+    assert load_hook().project_nudge(empty, tmp_path / 'home', None) is None
+
+
+def test_nudge_is_silent_in_home_even_when_home_is_a_git_tree_or_empty(tmp_path):
+    hook = load_hook()
+    home = tmp_path / 'home'
+    home.mkdir()
+    assert hook.project_nudge(home, home, None) is None  # empty
+    (home / '.git').mkdir()
+    assert hook.project_nudge(home, home, None) is None  # git tree without a marker
+    (home / 'proj').mkdir()
+    (home / 'proj' / 'f.txt').write_text('x')
+    assert hook.project_nudge(home / 'proj', home, None) is None  # the walk stops at home: its .git does not count
+
+
+def test_nudge_is_silent_in_the_projects_root_but_not_below_it(tmp_path):
+    hook = load_hook()
+    root = git_tree(tmp_path, 'dev')
+    below = git_tree(root, 'proj')
+    assert hook.project_nudge(root, tmp_path / 'home', root) is None
+    assert hook.project_nudge(below, tmp_path / 'home', root) == NUDGE
+
+
+def test_nudge_is_silent_in_a_non_git_folder_with_files(tmp_path):
+    folder = tmp_path / 'plain'
+    folder.mkdir()
+    (folder / 'a.txt').write_text('x')
+    assert load_hook().project_nudge(folder, tmp_path / 'home', None) is None
+
+
+def test_nudge_walk_stops_after_32_levels(tmp_path):
+    top = git_tree(tmp_path)
+    folder = top
+    for _ in range(32):
+        folder = folder / 'a'
+    folder.mkdir(parents=True)
+    (folder / 'f.txt').write_text('x')
+    hook = load_hook()
+    assert hook.project_nudge(folder, tmp_path / 'home', None) == NUDGE  # .git 32 levels up: found
+    deeper = folder / 'a'
+    deeper.mkdir()
+    (deeper / 'f.txt').write_text('x')
+    assert hook.project_nudge(deeper, tmp_path / 'home', None) is None  # 33 up: not found, folder not empty
+
+
+def test_nudge_never_opens_a_file(tmp_path, monkeypatch):
+    top = git_tree(tmp_path)
+    hook = load_hook()
+
+    def refuse(*args, **kwargs):
+        raise AssertionError('opened a file')
+
+    monkeypatch.setattr('builtins.open', refuse)
+    monkeypatch.setattr(pathlib.Path, 'read_text', refuse)
+    monkeypatch.setattr(pathlib.Path, 'read_bytes', refuse)
+    assert hook.project_nudge(top, tmp_path / 'home', None) == NUDGE
+    (top / '.cide').mkdir()
+    assert hook.project_nudge(top, tmp_path / 'home', None) is None
+
+
+def hook_env(world):
+    return {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
+
+
+def run_hook(world, cwd):
+    return subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+                          env=hook_env(world), cwd=cwd, timeout=30)
+
+
+def test_the_hook_nudges_after_the_notice_line(tmp_path):
+    world = World(tmp_path)
+    shutil.copytree(ROOT / 'cidelib', world.cide / 'cidelib', ignore=shutil.ignore_patterns('__pycache__'))
+    installed(world)
+    world.live_file('skills/other/SKILL.md', 'O')
+    done = run_hook(world, git_tree(tmp_path))
+    lines = done.stdout.decode().splitlines()
+    assert lines[0].startswith('CIDE: 1 here but unknown to CIDE') and lines[1:] == [NUDGE]
+
+
+def test_the_hook_nudges_without_an_installed_copy(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    assert run_hook(world, git_tree(tmp_path)).stdout.decode().splitlines() == [NUDGE]
+
+
+def test_the_hook_is_silent_in_the_recorded_root_and_the_machine_lists_root(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    record_path = world.claude / 'cide' / 'installed.json'
+    record = json.loads(record_path.read_text(encoding='utf-8'))
+    # the machine list's root
+    world.machine({'root': '{home}/work', 'python': 'python', 'skills': ['s'], 'rules': ['one']})
+    work = git_tree(world.home, 'work')
+    assert run_hook(world, work).stdout == b''
+    assert run_hook(world, git_tree(work, 'p')).stdout.decode().splitlines() == [NUDGE]
+    # the record's own root wins over the list's
+    record['root'] = str(tmp_path / 'other')
+    record_path.write_text(json.dumps(record), encoding='utf-8')
+    assert run_hook(world, git_tree(tmp_path, 'other')).stdout == b''
+    assert run_hook(world, work).stdout.decode().splitlines() == [NUDGE]
+    # neither names one: the default {home}/dev
+    del record['root']
+    record_path.write_text(json.dumps(record), encoding='utf-8')
+    world.machine({'python': 'python', 'skills': ['s'], 'rules': ['one']})
+    assert run_hook(world, git_tree(world.home, 'dev')).stdout == b''
+
+
+def test_the_hook_is_silent_in_home(tmp_path):
+    world = World(tmp_path)
+    installed(world)
+    (world.home / '.git').mkdir()
+    assert run_hook(world, world.home).stdout == b''

@@ -3,6 +3,9 @@
 Runs the installed copy of the status code under -I, <cide> only data: a hook runs outside a Bash sandbox, and
 sandboxed Bash may write <cide>, so code from there would escape it. No copy yet: nothing.
 
+Then, after that line, one more when cwd is a git work tree without a CIDE marker, or an empty folder (project_nudge).
+Data only on cwd: stat and scandir, nothing in it is opened, read or run.
+
 Never in a session's way: any failure, or a status slower than the budget, prints nothing (the entry's own
 timeout is 5 s; this keeps it to about 1)."""
 import json
@@ -12,19 +15,81 @@ import sys
 from pathlib import Path
 
 BUDGET_SECONDS = 1.0
+NUDGE = 'No CIDE project here: the new-project skill sets one up.'
+MARKERS = ('.claude/rules/sessions.md', '.claude/session-roles', '.cide')  # at the git top (new-project skill)
+WALK_LEVELS = 32  # cwd and this many parents
+ROOT_DEFAULT = '{home}/dev'  # cidelib/config.py ROOT_DEFAULT: this hook imports nothing from the CIDE folder
+
+
+def _same(first: Path, second: Path) -> bool:
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
+    """NUDGE when cwd sits in a git work tree whose top has no CIDE marker, or cwd is an empty folder; else None.
+    Silent in home and in the projects root themselves. Git top = nearest .git at or above cwd, the walk stops at home
+    (home's own .git never counts) or after WALK_LEVELS parents. stat and scandir only."""
+    try:
+        if _same(cwd, home) or (root is not None and _same(cwd, root)):
+            return None
+        top = None
+        for level, folder in enumerate((cwd, *cwd.parents)):
+            if level > WALK_LEVELS or _same(folder, home):
+                break
+            if (folder / '.git').exists():
+                top = folder
+                break
+        if top is not None:
+            return None if any((top / marker).exists() for marker in MARKERS) else NUDGE
+        with os.scandir(cwd) as entries:
+            return NUDGE if next(entries, None) is None else None
+    except Exception:
+        return None
+
+
+def projects_root(claude: Path, home: Path, record) -> Path | None:
+    """install --root as recorded, else the recorded machine list's root, else the default; {home}, {claude}, {cide}
+    expanded (as cidelib/config.py _root). None when the record cannot be read."""
+    try:
+        cide = Path(record['cide'])
+        root = record.get('root')
+        machine = record.get('machine')
+        if not root and isinstance(machine, str) and machine:
+            listed = claude / 'cide' / 'machine.json' if machine == 'local' else cide / 'machines' / f'{machine}.json'
+            data = json.loads(listed.read_text(encoding='utf-8-sig'))
+            root = data.get('root') if isinstance(data, dict) else None
+        if not isinstance(root, str) or not root:
+            root = ROOT_DEFAULT
+        for name, text in (('home', home), ('claude', claude), ('cide', cide)):
+            root = root.replace('{' + name + '}', text.as_posix())
+        return Path(root)
+    except Exception:
+        return None
+
+
+def emit(line: str) -> None:
+    sys.stdout.buffer.write((line + '\n').encode('utf-8'))
+    sys.stdout.buffer.flush()
 
 
 def main() -> int:
+    record = None
+    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
     try:
-        claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
         record = json.loads((claude / 'cide' / 'installed.json').read_text(encoding='utf-8'))
         done = subprocess.run([sys.executable, '-I', str(claude / 'cide' / 'notice' / 'cidelib' / 'notice.py'), record['cide']],
                               capture_output=True, timeout=BUDGET_SECONDS,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         line = done.stdout.decode('utf-8', 'replace').strip()
         if done.returncode == 0 and line:
-            sys.stdout.buffer.write((line + '\n').encode('utf-8'))
-            sys.stdout.buffer.flush()
+            emit(line)
+    except Exception:
+        pass
+    try:  # independent of the notice: its failure or timeout does not stop the nudge
+        home = Path.home()
+        line = project_nudge(Path(os.getcwd()), home, projects_root(claude, home, record) if record else None)
+        if line:
+            emit(line)
     except Exception:
         pass
     return 0
