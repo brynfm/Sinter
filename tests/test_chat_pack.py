@@ -588,7 +588,8 @@ def test_each_trigger_keyword_belongs_to_one_description(real):
     for row in triggers():
         assert set(row) == {'prompt', 'skill', 'keyword'}, row
         keyword = row['keyword'].lower()
-        assert keyword != row['skill'] and keyword in row['prompt'].lower(), row
+        name = row['skill']  # a keyword naming its skill proves nothing about the description
+        assert name not in keyword and name.replace('-', ' ') not in keyword and keyword in row['prompt'].lower(), row
         assert keyword in found[row['skill']].lower(), row
         assert [name for name, text in found.items() if keyword in text.lower()] == [row['skill']], row
 
@@ -603,11 +604,16 @@ def test_every_packed_skill_has_a_trigger_row(real):
 
 def test_working_habits_holds_the_load_bearing_lines(real):
     text = real[0]['skills/working-habits/SKILL.md'].decode('utf-8')
-    assert DONE_LINE in text and NO_CREDIT_LINE in text
+    surfaces = section(text, chat_pack.IN_CHAT) + '\n' + section(text, chat_pack.IN_CLAUDE_CODE)
+    for line in (DONE_LINE, NO_CREDIT_LINE):  # shared text: both surfaces read it
+        assert line in text and line not in surfaces, line
     assert SUBAGENT_LINE in section(text, chat_pack.IN_CLAUDE_CODE)
-    assert not [line for line in text.splitlines() if re.search(r'(?i)\blanguages?\b', line)
-                and re.search(r'(?i)\b(prefer|choos|pick)', line)]  # a public pack takes no language stance
+    assert not [line for line in text.splitlines() if re.search(r'(?i)\blanguages?\b', line)]  # no language stance
     assert len(text.splitlines()) <= 110
+
+
+def test_security_audit_fires_only_on_an_explicit_ask(real):
+    assert 'only when the user explicitly asks for an audit' in descriptions(real[0])['security-audit']
 
 
 def test_every_skill_md_says_which_part_applies(real):

@@ -474,7 +474,7 @@
     "working-habits": {
       "frontmatter": {
         "name": "working-habits",
-        "description": "Use before a commit, a PR or calling work done, and when writing docs, a README or a commit message: proving work, choosing tests, plain writing, no AI credit."
+        "description": "Use before a commit, a PR description or calling work done, and when writing docs for people, a README or a commit message: proving work, plain writing, no AI credit."
       },
       "variant": "chat/skills/working-habits/SKILL.md",
       "variant_of": "rules/working-with-the-user.md",
@@ -575,7 +575,7 @@
       "stub": true,
       "frontmatter": {
         "name": "requesting-code-review",
-        "description": "Use to request a review after a task or a major feature, or before merging: an independent reviewer checks the work against its requirements."
+        "description": "Use to request a review after a task or a major feature, or before merging: a reviewer, independent where a subagent tool exists, checks the work against its requirements."
       },
       "variant": "chat/skills/requesting-code-review/SKILL.md",
       "variant_of": "third-party/superpowers/requesting-code-review/SKILL.md",
@@ -642,7 +642,7 @@
       "stub": true,
       "frontmatter": {
         "name": "dispatching-parallel-agents",
-        "description": "Use when two or more independent tasks or failures can be worked without shared state or order: one agent per problem, run in parallel."
+        "description": "Use when two or more independent tasks or failures can be worked without shared state or order: one agent per problem, worked in parallel where agents exist."
       },
       "variant": "chat/skills/dispatching-parallel-agents/SKILL.md",
       "variant_of": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
@@ -706,7 +706,7 @@
       "stub": true,
       "frontmatter": {
         "name": "grilling",
-        "description": "Grill the user relentlessly about a plan, decision or idea, one question at a time. Use when the user wants to stress-test their thinking or says grill me."
+        "description": "Grill the user relentlessly about a plan, decision or idea. Use when the user wants to stress-test their thinking or says grill me."
       },
       "variant": "chat/skills/grilling/SKILL.md",
       "variant_of": "third-party/mattpocock/grilling/SKILL.md",

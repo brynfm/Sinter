@@ -30,9 +30,9 @@
     "keyword": "ai-sounding"
   },
   {
-    "prompt": "Set up a knowledge base for this repo",
+    "prompt": "I am researching a question about backup retention: keep what we find",
     "skill": "knowledge",
-    "keyword": "knowledge base"
+    "keyword": "researching a question"
   },
   {
     "prompt": "Give this project a test map",

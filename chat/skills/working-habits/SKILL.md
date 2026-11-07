@@ -27,7 +27,8 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 
 - A value that can change (a price, a limit, a timeout) lives in its source: data file, config, settings, a code
   constant. A doc names the source ("settings.json, key timeout_s"), never copies the number: a copy goes stale and is
-  then trusted.
+  then trusted. Code too.
+- Readers need the value in the doc: generate that part from the source.
 - May stay: a dated measurement (value, date, conditions); a frozen record (plan, review, commit message).
 - Changing a value: change the source and its test, then search living docs for the old number.
 
@@ -42,8 +43,9 @@ Two readers, two styles.
   specific, the point first, only what that reader needs. Never: "not X but Y" contrasts; a closing line that
   restates; staged openers ("Here's the thing"); lists of three by habit; em dashes as connectors; a bold label on
   every list item; chat leftovers ("Great question", "I hope this helps").
-- Finished text for people: cut it to what its reader needs, then the humanizer skill's pass (code, paths and data
-  untouched). Never on text for an agent: it turns fragments back into sentences.
+- Finished text for anyone but the user in this conversation (a README, a PR description, page text): cut it to what
+  its reader needs, then the humanizer skill's pass where installed (code, paths and data untouched). Never on text
+  for an agent: it turns fragments back into sentences.
 - No key, password or token in a file anyone else opens.
 
 ## Tests
@@ -71,8 +73,9 @@ No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Ge
 - Commit by explicit pathspec (`git add <file> <file>`), never `git add -A` or a whole folder: unrelated changes stay
   out.
 - Before a commit: the targeted tests green, the diff read, the message plain (what changed and why).
-- Push the branch when the work is committed: a cloud session's work is lost with its machine unless pushed. Open the
-  pull request from the branch when the user asks for one.
+- Push the working branch when its work is committed: a cloud session's machine is thrown away with unpushed work.
+  The main branch, or a force push, only when the user asks. Open the pull request from the branch when the user asks
+  for one.
 - Strip any AI credit a tool or template adds to a commit or PR body before it is written.
 - Where a subagent tool exists, use one for an independent review of a spec, a plan or a finished branch.
 - A spec or plan written -> its independent review, unasked; check each finding against the code before folding it in,
