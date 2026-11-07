@@ -25,7 +25,7 @@ Menu names may differ slightly as Claude's app changes.
 ## Before you use them in Claude Code on the web
 
 - Each session starts on a fresh cloud machine with your repository cloned, and the machine is thrown away afterwards. Claude commits its work and pushes the branch it worked on. You open the pull request on GitHub.
-- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, and two versions of one skill compete. One plugin is a single switch.
+- If CIDE is installed in Claude Code on your own computer, install the plugin rather than the zips in the `skills` folder, and turn the plugin off in Claude Code on that computer. CIDE's own versions of these skills are already there, two versions of one skill compete, and the plugin turns off with one switch.
 
 ## The skills
 
