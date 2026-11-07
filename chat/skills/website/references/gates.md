@@ -1,6 +1,6 @@
 # Design checks: what each means and what fixes it
 
-`check.py design`. hard = correctness, access or honesty: fix the cause, never waivable. taste = a house rule against
+`python <skill folder>/check.py design`. hard = correctness, access or honesty: fix the cause, never waivable. taste = a house rule against
 the generated look: fix, or waive with a reason about this page. warn = suspected: look, then fix or confirm.
 Render checks need a browser: none in chat, so they are not run; say so in the result.
 

@@ -1,8 +1,3 @@
----
-name: website
-description: Use when building or auditing a web page or a single-file HTML app. Honest content, rules against the generated look, and a Python checker run on the uploaded files until clean.
----
-
 # website: pages and HTML apps that read as designed, with no invented facts
 
 A build mode, an audit mode and an SEO check, around one checker: `python <skill folder>/check.py design <folder>`.
@@ -86,3 +81,7 @@ Read for the job, only that:
 - Run the checker over a folder of source and output together (read twice): give it the built output.
 - Loosen a hard check by editing the page's meaning: fix the cause, or tell the user why it cannot be fixed.
 - Put an API key, password or token in a page: anyone who opens it can read them.
+
+## In Claude Code
+
+Stub.

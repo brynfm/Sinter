@@ -1,8 +1,3 @@
----
-name: project-analysis
-description: Take a need to a decision document with requirements, a fair options study, money cost and a recommendation. Use when choosing which product or approach delivers a capability.
----
-
 # project-analysis: a need to a decision the user downloads
 
 `<skill folder>` = the folder this file was read from; every path below is relative to it. Shape:
@@ -58,3 +53,11 @@ Section numbers below are the built-in template's; under a house template, map e
 Decision voice ("the recommended option is ..."). One statement per point; tables for grids. No policy voice ("users
 must"), no procedure steps, no design-grade detail (design's). Required content: sections 1-5, 12 and 13; the rest
 may read `—`.
+
+## In chat
+
+Stub.
+
+## In Claude Code
+
+Stub.

@@ -1,8 +1,3 @@
----
-name: stacks
-description: Use when starting a software project or choosing its language, framework, database, test tool or hosting, or moving an HTML app to hosting. Starter stacks and pieces with pros, cons and lessons.
----
-
 # stacks: starter stacks and pieces, each a decision with its reasons
 
 A starter stack per kind of app, made of swappable pieces. Each entry = when to pick it, pros, cons, lessons, proof,
@@ -71,3 +66,11 @@ org owns hosting, sign-in and secrets: the API key lives in the org's secret sto
 the page. Ask the org's platform team which pipeline and template to use; name no host here. No org pipeline: ask
 the user who hosts internal tools, never pick a host for them.
 - [vercel](pieces/vercel.md) is for a public site the user owns; an internal app goes through the org.
+
+## In chat
+
+Stub.
+
+## In Claude Code
+
+Stub.

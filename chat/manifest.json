@@ -1,7 +1,11 @@
 {
-  "about": "docs/2026-11-06-chat-pack-spec.md: what cide.py chat-pack puts in each chat skill. pins = sha256 of each source a chat variant or copy rewrites: a change refuses the pack until re-read and re-pinned.",
+  "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what cide.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job).",
   "skills": {
     "website": {
+      "frontmatter": {
+        "name": "website",
+        "description": "Use when building or auditing a web page or a single-file HTML app. Honest content, rules against the generated look, and a Python checker run on the uploaded files until clean."
+      },
       "variant": "chat/skills/website/SKILL.md",
       "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
@@ -57,6 +61,10 @@
       ]
     },
     "production-change": {
+      "frontmatter": {
+        "name": "production-change",
+        "description": "Plan a production change as a gated change request and runbook, any ITSM or none, then record its outcome. Use for a change request, maintenance window, or a production upgrade, rollback or migration."
+      },
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
@@ -102,6 +110,10 @@
       ]
     },
     "project-analysis": {
+      "frontmatter": {
+        "name": "project-analysis",
+        "description": "Take a need to a decision document with requirements, a fair options study, money cost and a recommendation. Use when choosing which product or approach delivers a capability."
+      },
       "variant": "chat/skills/project-analysis/SKILL.md",
       "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
@@ -118,6 +130,10 @@
       ]
     },
     "stacks": {
+      "frontmatter": {
+        "name": "stacks",
+        "description": "Use when starting a software project or choosing its language, framework, database, test tool or hosting, or moving an HTML app to hosting. Starter stacks and pieces with pros, cons and lessons."
+      },
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
@@ -360,6 +376,11 @@
         "name": "humanizer",
         "description": "Humanize text: rewrite AI-sounding prose so it reads like the writer, meaning unchanged. Fixes not-X-but-Y contrasts, one-line closers, forced triads, filler."
       },
+      "surfaces": {
+        "chat": "Stub.",
+        "claude_code": "Stub."
+      },
+      "origin": "humanizer",
       "pins": {
         "third-party/humanizer/humanizer/SKILL.md": "0612f1dfb1672b0ea9b97e139bf1f06cabe98d8b27424fe8ff01e1fb4cc99cad"
       },
@@ -370,33 +391,485 @@
           "action": "generate",
           "generator": "frontmatter",
           "why": "body verbatim; frontmatter from this entry: claude.ai takes name and a description of 200 chars at most"
-        },
-        {
-          "path": "LICENSE.txt",
-          "source": "third-party/humanizer/LICENSE",
-          "action": "copy"
-        },
-        {
-          "path": "NOTICE.txt",
-          "source": "third-party/humanizer/SOURCE.md",
-          "action": "generate",
-          "generator": "notice",
-          "why": "origin URL and upstream commit from SOURCE.md; says the frontmatter was shortened"
-        },
-        {
-          "source": "third-party/humanizer/SOURCE.md",
-          "action": "drop",
-          "why": "CIDE's refresh notes; NOTICE carries the origin and commit"
         }
       ]
+    },
+    "knowledge": {
+      "stub": true,
+      "frontmatter": {
+        "name": "knowledge",
+        "description": "Stub: knowledge."
+      },
+      "variant": "chat/skills/knowledge/SKILL.md",
+      "variant_of": "skills/knowledge/skill/SKILL.md",
+      "pins": {
+        "skills/knowledge/skill/SKILL.md": "f1be5f90fc74bc9d04a90dcfb8d8eddd31b4f5c37e990423f2d6df6d5cc40097"
+      }
+    },
+    "testing": {
+      "stub": true,
+      "frontmatter": {
+        "name": "testing",
+        "description": "Stub: testing."
+      },
+      "variant": "chat/skills/testing/SKILL.md",
+      "variant_of": "skills/testing/skill/SKILL.md",
+      "pins": {
+        "skills/testing/skill/SKILL.md": "771e3c75884bd5e8704d0dbbcabda61411b948e31882b097865703b8f832e271"
+      }
+    },
+    "new-project": {
+      "stub": true,
+      "frontmatter": {
+        "name": "new-project",
+        "description": "Stub: new-project."
+      },
+      "variant": "chat/skills/new-project/SKILL.md",
+      "variant_of": "skills/new-project/skill/SKILL.md",
+      "pins": {
+        "skills/new-project/skill/SKILL.md": "9bf5fa8ac99f72ae65f39c60820493678502c4fbe6dbc300bffe7147e303956b"
+      }
+    },
+    "project-design": {
+      "stub": true,
+      "frontmatter": {
+        "name": "project-design",
+        "description": "Stub: project-design."
+      },
+      "variant": "chat/skills/project-design/SKILL.md",
+      "variant_of": "skills/project-design/skill/SKILL.md",
+      "pins": {
+        "skills/project-design/skill/SKILL.md": "86a1873ae5502f0ae5a5444fde338259ec0365012b1f8690e6e4ac55cbf14e07"
+      }
+    },
+    "project-report": {
+      "stub": true,
+      "frontmatter": {
+        "name": "project-report",
+        "description": "Stub: project-report."
+      },
+      "variant": "chat/skills/project-report/SKILL.md",
+      "variant_of": "skills/project-report/skill/SKILL.md",
+      "pins": {
+        "skills/project-report/skill/SKILL.md": "be48cd1f7492082f4a8c0b90076c1114e127a9386850c55c1c015a4021d04306"
+      }
+    },
+    "improve-codebase-architecture-cide": {
+      "stub": true,
+      "frontmatter": {
+        "name": "improve-codebase-architecture-cide",
+        "description": "Stub: improve-codebase-architecture-cide."
+      },
+      "variant": "chat/skills/improve-codebase-architecture-cide/SKILL.md",
+      "variant_of": "skills/improve-codebase-architecture-cide/skill/SKILL.md",
+      "pins": {
+        "skills/improve-codebase-architecture-cide/skill/SKILL.md": "5afbd6d8c695e949dafdfe8627f4121455c69b8f56c6d7f4b33ee764f495822d"
+      },
+      "needs": [
+        "domain-modeling"
+      ]
+    },
+    "working-habits": {
+      "stub": true,
+      "frontmatter": {
+        "name": "working-habits",
+        "description": "Stub: working-habits."
+      },
+      "variant": "chat/skills/working-habits/SKILL.md",
+      "variant_of": "rules/working-with-the-user.md",
+      "pins": {
+        "rules/working-with-the-user.md": "9073e24842f0f316c04eabb5efca451e5b10327270dc8aa384497477f8421595"
+      }
+    },
+    "brainstorming": {
+      "stub": true,
+      "frontmatter": {
+        "name": "brainstorming",
+        "description": "Stub: brainstorming."
+      },
+      "variant": "chat/skills/brainstorming/SKILL.md",
+      "variant_of": "third-party/superpowers/brainstorming/SKILL.md",
+      "pins": {
+        "third-party/superpowers/brainstorming/SKILL.md": "afce1564f1391f946019499c97649bef8401721ca8e51bcf95e12629d4653f5e"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "writing-plans": {
+      "stub": true,
+      "frontmatter": {
+        "name": "writing-plans",
+        "description": "Stub: writing-plans."
+      },
+      "variant": "chat/skills/writing-plans/SKILL.md",
+      "variant_of": "third-party/superpowers/writing-plans/SKILL.md",
+      "pins": {
+        "third-party/superpowers/writing-plans/SKILL.md": "6d476f62d4c961a363e96ef25da05d3305405362e93e011cd37743e5eb8054a3"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "executing-plans": {
+      "stub": true,
+      "frontmatter": {
+        "name": "executing-plans",
+        "description": "Stub: executing-plans."
+      },
+      "variant": "chat/skills/executing-plans/SKILL.md",
+      "variant_of": "third-party/superpowers/executing-plans/SKILL.md",
+      "pins": {
+        "third-party/superpowers/executing-plans/SKILL.md": "fda988f826ca0f49a39f92699681c7a62a4347abb56ed217fa530bf24a67b1aa"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ],
+      "needs": [
+        "subagent-driven-development",
+        "requesting-code-review"
+      ]
+    },
+    "test-driven-development": {
+      "stub": true,
+      "frontmatter": {
+        "name": "test-driven-development",
+        "description": "Stub: test-driven-development."
+      },
+      "variant": "chat/skills/test-driven-development/SKILL.md",
+      "variant_of": "third-party/superpowers/test-driven-development/SKILL.md",
+      "pins": {
+        "third-party/superpowers/test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "verification-before-completion": {
+      "stub": true,
+      "frontmatter": {
+        "name": "verification-before-completion",
+        "description": "Stub: verification-before-completion."
+      },
+      "variant": "chat/skills/verification-before-completion/SKILL.md",
+      "variant_of": "third-party/superpowers/verification-before-completion/SKILL.md",
+      "pins": {
+        "third-party/superpowers/verification-before-completion/SKILL.md": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "requesting-code-review": {
+      "stub": true,
+      "frontmatter": {
+        "name": "requesting-code-review",
+        "description": "Stub: requesting-code-review."
+      },
+      "variant": "chat/skills/requesting-code-review/SKILL.md",
+      "variant_of": "third-party/superpowers/requesting-code-review/SKILL.md",
+      "pins": {
+        "third-party/superpowers/requesting-code-review/SKILL.md": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "receiving-code-review": {
+      "stub": true,
+      "frontmatter": {
+        "name": "receiving-code-review",
+        "description": "Stub: receiving-code-review."
+      },
+      "variant": "chat/skills/receiving-code-review/SKILL.md",
+      "variant_of": "third-party/superpowers/receiving-code-review/SKILL.md",
+      "pins": {
+        "third-party/superpowers/receiving-code-review/SKILL.md": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "finishing-a-development-branch": {
+      "stub": true,
+      "frontmatter": {
+        "name": "finishing-a-development-branch",
+        "description": "Stub: finishing-a-development-branch."
+      },
+      "variant": "chat/skills/finishing-a-development-branch/SKILL.md",
+      "variant_of": "third-party/superpowers/finishing-a-development-branch/SKILL.md",
+      "pins": {
+        "third-party/superpowers/finishing-a-development-branch/SKILL.md": "8db5a922b242dd4e1bf824cb91c13b3e8d8e8a86d6ceaf7f0774eb9cce909d65"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "subagent-driven-development": {
+      "stub": true,
+      "frontmatter": {
+        "name": "subagent-driven-development",
+        "description": "Stub: subagent-driven-development."
+      },
+      "variant": "chat/skills/subagent-driven-development/SKILL.md",
+      "variant_of": "third-party/superpowers/subagent-driven-development/SKILL.md",
+      "pins": {
+        "third-party/superpowers/subagent-driven-development/SKILL.md": "b8dcb953234326f2d0796336f98bfe7f42e212b5fb2655523bed0532a6750e41"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ],
+      "needs": [
+        "requesting-code-review"
+      ]
+    },
+    "dispatching-parallel-agents": {
+      "stub": true,
+      "frontmatter": {
+        "name": "dispatching-parallel-agents",
+        "description": "Stub: dispatching-parallel-agents."
+      },
+      "variant": "chat/skills/dispatching-parallel-agents/SKILL.md",
+      "variant_of": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
+      "pins": {
+        "third-party/superpowers/dispatching-parallel-agents/SKILL.md": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c"
+      },
+      "origin": "superpowers",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "codebase-design": {
+      "stub": true,
+      "frontmatter": {
+        "name": "codebase-design",
+        "description": "Stub: codebase-design."
+      },
+      "variant": "chat/skills/codebase-design/SKILL.md",
+      "variant_of": "third-party/mattpocock/codebase-design/SKILL.md",
+      "pins": {
+        "third-party/mattpocock/codebase-design/SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2"
+      },
+      "origin": "mattpocock",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "diagnosing-bugs": {
+      "stub": true,
+      "frontmatter": {
+        "name": "diagnosing-bugs",
+        "description": "Stub: diagnosing-bugs."
+      },
+      "variant": "chat/skills/diagnosing-bugs/SKILL.md",
+      "variant_of": "third-party/mattpocock/diagnosing-bugs/SKILL.md",
+      "pins": {
+        "third-party/mattpocock/diagnosing-bugs/SKILL.md": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d"
+      },
+      "origin": "mattpocock",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "domain-modeling": {
+      "stub": true,
+      "frontmatter": {
+        "name": "domain-modeling",
+        "description": "Stub: domain-modeling."
+      },
+      "variant": "chat/skills/domain-modeling/SKILL.md",
+      "variant_of": "third-party/mattpocock/domain-modeling/SKILL.md",
+      "pins": {
+        "third-party/mattpocock/domain-modeling/SKILL.md": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3"
+      },
+      "origin": "mattpocock",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "grilling": {
+      "stub": true,
+      "frontmatter": {
+        "name": "grilling",
+        "description": "Stub: grilling."
+      },
+      "variant": "chat/skills/grilling/SKILL.md",
+      "variant_of": "third-party/mattpocock/grilling/SKILL.md",
+      "pins": {
+        "third-party/mattpocock/grilling/SKILL.md": "befdff1e27a1dfe2a294d5871169ac1afe16d983911daa4f32627514a48c1e15"
+      },
+      "origin": "mattpocock",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "writing-for-agents": {
+      "stub": true,
+      "frontmatter": {
+        "name": "writing-for-agents",
+        "description": "Stub: writing-for-agents."
+      },
+      "variant": "chat/skills/writing-for-agents/SKILL.md",
+      "variant_of": "third-party/mattpocock/writing-for-agents/SKILL.md",
+      "pins": {
+        "third-party/mattpocock/writing-for-agents/SKILL.md": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"
+      },
+      "origin": "mattpocock",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "security-audit": {
+      "stub": true,
+      "frontmatter": {
+        "name": "security-audit",
+        "description": "Stub: security-audit."
+      },
+      "variant": "chat/skills/security-audit/SKILL.md",
+      "variant_of": "third-party/cloudflare/security-audit/SKILL.md",
+      "pins": {
+        "third-party/cloudflare/security-audit/SKILL.md": "205be97c323ef6d1272eef78129600bf719b72b0eae3e3a835c224f103834e53"
+      },
+      "origin": "cloudflare",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
+    },
+    "design-direction": {
+      "stub": true,
+      "frontmatter": {
+        "name": "design-direction",
+        "description": "Stub: design-direction."
+      },
+      "variant": "chat/skills/design-direction/SKILL.md",
+      "variant_of": "third-party/frontend-design/frontend-design/SKILL.md",
+      "pins": {
+        "third-party/frontend-design/frontend-design/SKILL.md": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
+      },
+      "origin": "frontend-design",
+      "changes": [
+        "A stub: its body is written before the pack ships."
+      ]
     }
+  },
+  "origins": {
+    "humanizer": {
+      "url": "https://github.com/blader/humanizer",
+      "commit": "0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0",
+      "licence": "MIT",
+      "licence_file": "third-party/humanizer/LICENSE"
+    },
+    "superpowers": {
+      "plugin": "superpowers@claude-plugins-official",
+      "version": "7.0.0",
+      "licence": "MIT",
+      "licence_file": "third-party/superpowers/LICENSE",
+      "local_changes": [
+        "`superpowers:<skill>` references rewritten to `<skill>`: a skill installed on its own has no plugin prefix."
+      ]
+    },
+    "mattpocock": {
+      "url": "https://github.com/mattpocock/skills",
+      "commit": "59db609eb1e18aaf59b63284d0e52255aff0c63c",
+      "licence": "MIT",
+      "licence_file": "third-party/mattpocock/LICENSE"
+    },
+    "cloudflare": {
+      "url": "https://github.com/cloudflare/security-audit-skill",
+      "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "licence": "MIT",
+      "licence_file": "third-party/cloudflare/LICENSE",
+      "local_changes": [
+        "SKILL.md description narrowed: it loads on an explicit ask for an audit, pen test, vulnerability review or security report.",
+        "Both validators patched to read files on Windows, each change marked."
+      ]
+    },
+    "frontend-design": {
+      "plugin": "frontend-design@claude-plugins-official",
+      "version": "1.1.1",
+      "licence": "Apache-2.0",
+      "licence_file": "third-party/frontend-design/frontend-design/LICENSE.txt"
+    }
+  },
+  "dropped": {
+    "backup": {
+      "why": "backs up a machine's projects and Claude Code's own files: a local job, nothing to protect in chat or a cloud session"
+    },
+    "sessions": {
+      "why": "messages between Claude Code sessions on one machine: no other sessions in chat or a cloud session"
+    },
+    "project-tracker": {
+      "why": "mirrors CIDE's own project records into an outside tracker: no such records in the account pack"
+    },
+    "redesign-page": {
+      "why": "redesigns a page of CIDE's own Dash GUI"
+    },
+    "token-audit": {
+      "why": "audits a local Claude Code setup's token use"
+    },
+    "toolbox": {
+      "why": "installs outside agent tools per project on the user's machine"
+    },
+    "claude-automation-recommender": {
+      "why": "recommends hooks, MCP servers and plugins for a local Claude Code setup"
+    },
+    "diagnosing-superpowers": {
+      "why": "diagnoses the superpowers plugin's own runs from local logs"
+    },
+    "using-git-worktrees": {
+      "why": "worktrees for local parallel agents; a cloud session already works on its own branch"
+    },
+    "using-superpowers": {
+      "why": "the superpowers plugin's skill-first bootstrap; each packed skill carries its own description"
+    },
+    "implement": {
+      "why": "user-only (disable-model-invocation, a key claude.ai refuses: spec I8)"
+    },
+    "tdd": {
+      "why": "CIDE's testing rule names test-driven-development: two skills for one loop would compete",
+      "for": "test-driven-development"
+    },
+    "systematic-debugging": {
+      "why": "diagnosing-bugs is shorter and CIDE's skill descriptions name it",
+      "for": "diagnosing-bugs"
+    },
+    "improve-codebase-architecture": {
+      "why": "user-only upstream (disable-model-invocation); CIDE's patched copy is packed",
+      "for": "improve-codebase-architecture-cide"
+    },
+    "grill-with-docs": {
+      "why": "a user-only pointer (disable-model-invocation); brainstorming holds the design talk",
+      "for": "brainstorming"
+    },
+    "writing-skills": {
+      "why": "skill authoring: writing-for-agents covers it, and claude.ai has its own skill-creator",
+      "for": "writing-for-agents"
+    },
+    "frontend-design": {
+      "why": "packed as design-direction: Anthropic ships an example skill named frontend-design",
+      "for": "design-direction"
+    }
+  },
+  "project_files": {
+    "GLOSSARY.md": "the reader's repo file",
+    "CLAUDE.md": "the reader's repo file",
+    "AGENTS.md": "the reader's repo file",
+    "README.md": "the reader's repo file"
   },
   "other_skills": {
     "docx": "built-in",
     "xlsx": "built-in",
     "pptx": "built-in",
     "pdf": "built-in",
-    "brainstorming": "if present: a feature's design, named by project-analysis as not its job",
     "deep-research": "if present: a wide market scan in project-analysis, on the user's yes"
   },
   "allow": [
@@ -416,19 +889,9 @@
       "why": "a GitLab CI keyword, not a plugin skill"
     },
     {
-      "file": "skills/humanizer/SKILL.md",
-      "term": "Session",
-      "why": "a worked example's login session tokens, plain English"
-    },
-    {
-      "file": "skills/humanizer/SKILL.md",
-      "term": "session",
-      "why": "a worked example's active login session, plain English"
-    },
-    {
-      "file": "skills/humanizer/SKILL.md",
-      "term": "sessions",
-      "why": "a worked example's event sessions (keynotes, talks), plain English"
+      "file": "skills/stacks/SKILL.md",
+      "term": "assets/app.js",
+      "why": "an example path in the reader's own project, not a packed file"
     }
   ]
 }

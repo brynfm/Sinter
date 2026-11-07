@@ -1,6 +1,6 @@
 # SEO checks: what each means and what fixes it
 
-`check.py seo <built site folder> [--base <path prefix>]`. FAIL = broken for search or sharing;
+`python <skill folder>/check.py seo <built site folder> [--base <path prefix>]`. FAIL = broken for search or sharing;
 WARN = a heuristic (lengths, missing extras): look, fix or confirm. Lists that go stale (retired structured data
 types, AI crawler names) live in `data/seo-lists.json` with their `checked` date: past a year, check them first.
 

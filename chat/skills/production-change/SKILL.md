@@ -1,8 +1,3 @@
----
-name: production-change
-description: Plan a production change as a gated change request and runbook, any ITSM or none, then record its outcome. Use for a change request, maintenance window, or a production upgrade, rollback or migration.
----
-
 # production-change: one change, a gated record and runbook, closed on its outcome
 
 `<skill folder>` = the folder this file was read from; every path below is relative to it. Side files:
@@ -58,3 +53,7 @@ record. Not for organisational change (training, adoption) or a code change's pu
     `## Outcome` (result: successful, backed out or failed; deviations from the runbook; backout used; follow-ups as a
     list for the user) and set Status; the record as a download. Backed out or failed: nothing delivered; the retry is
     a new record for its new window (step 2). Cancelled before the window: `Status: cancelled`.
+
+## In Claude Code
+
+Stub.

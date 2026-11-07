@@ -22,7 +22,17 @@ pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not 
 
 NOW = datetime(2026, 11, 6, 9, 15, 0)
 VERSION = '2026.11.6'
-SKILLS = {'website', 'production-change', 'project-analysis', 'stacks', 'humanizer'}
+SKILLS = {'website', 'stacks', 'production-change', 'project-analysis', 'humanizer', 'knowledge', 'testing',
+          'new-project', 'project-design', 'project-report', 'improve-codebase-architecture-cide', 'working-habits',
+          'brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
+          'verification-before-completion', 'requesting-code-review', 'receiving-code-review',
+          'finishing-a-development-branch', 'subagent-driven-development', 'dispatching-parallel-agents',
+          'codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grilling', 'writing-for-agents', 'security-audit',
+          'design-direction'}
+DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'systematic-debugging': 'diagnosing-bugs',
+                   'improve-codebase-architecture': 'improve-codebase-architecture-cide',
+                   'grill-with-docs': 'brainstorming', 'writing-skills': 'writing-for-agents',
+                   'frontend-design': 'design-direction'}  # dropped -> the packed skill CIDE names instead
 PRIVATE = 'Zorblax'  # the tmp repos' private-names list
 CHECK_LINE = re.compile(r'(?<![\w/])check\.py((?:[ \t]+[^\s`]+)*)')
 BROWSER_FLAGS = {'--render', '--render-url', '--shots', '--url'}  # chat has no browser and may have no network
@@ -184,6 +194,24 @@ def real():
     return files, manifest, chat_pack.zips(files)
 
 
+@pytest.fixture(scope='module')
+def listed() -> list[str]:
+    return chat_pack.tree_lister(ROOT)(['skills', 'third-party'])
+
+
+def section(text: str, heading: str) -> str:
+    """The lines of one `##` part, its heading included: to the next `#` or `##` heading outside a fence."""
+    found, inside, fenced = [], False, False
+    for line in text.splitlines():
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+        elif not fenced and line.startswith(('# ', '## ')):
+            inside = line == heading
+        if inside:
+            found.append(line)
+    return '\n'.join(found)
+
+
 def entries(data: bytes) -> dict[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
@@ -251,27 +279,47 @@ def test_a_generated_value_is_quoted_unless_plain(value, written):
         'name': 'demo', 'description': value}
 
 
-def test_no_packed_text_file_carries_a_claude_code_word(real):
+def test_no_packed_text_file_carries_a_banned_word(real):
     files, manifest, made = real
     plugin = entries(made[chat_pack.PLUGIN_ZIP])
     for name in SKILLS:  # each skill zip holds what the plugin zip holds for it
         assert {f'skills/{path}': data for path, data in entries(made[f'skills/{name}.zip']).items()} == {
             path: data for path, data in plugin.items() if path.startswith(f'skills/{name}/')}
     scanned = {**plugin, 'INSTRUCTIONS.md': files['INSTRUCTIONS.md']}
-    assert chat_pack.ban_hits(scanned, manifest.get('allow', [])) == []
+    chat_only = chat_pack.chat_only_paths(manifest)
+    assert 'INSTRUCTIONS.md' in chat_only
+    assert chat_pack.ban_hits(scanned, manifest.get('allow', []), chat_only=chat_only) == []
 
 
-@pytest.mark.parametrize('term', [*chat_pack.BAN_TERMS, 'j<id>', 'p<id>', 'j47', 'session', 'Sessions',
-                                  'compaction'])
-def test_the_ban_scan_catches_each_term(term):
-    planted = {'skills/demo/SKILL.md': f'Run it with {term} today.\n'.encode('utf-8')}
-    assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:1: {term}']
-    assert chat_pack.ban_hits(planted, [{'file': 'skills/demo/SKILL.md', 'term': term, 'why': 'test'}]) == []
+@pytest.mark.parametrize('term', [*chat_pack.UNIVERSAL_TERMS, 'j<id>', 'p<id>', 'j47'])
+def test_a_universal_term_is_caught_anywhere(term):
+    line = f'Run it with {term} today.'
+    planted = {'skills/demo/SKILL.md': f'# Demo\n\n{line}\n\n## In chat\n\n{line}\n'.encode('utf-8'),
+               'skills/demo/x.py': f'# {line}\n'.encode('utf-8'), 'skills/demo/scripts/go': f'echo {line}\n'.encode()}
+    assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:3: {term}', f'skills/demo/SKILL.md:7: {term}',
+                                               f'skills/demo/scripts/go:1: {term}', f'skills/demo/x.py:1: {term}']
+    assert chat_pack.ban_hits(planted, [{'file': 'skills/demo/SKILL.md', 'term': term, 'why': 'test'}]) == [
+        f'skills/demo/scripts/go:1: {term}', f'skills/demo/x.py:1: {term}']
+
+
+@pytest.mark.parametrize('term', chat_pack.CHAT_TERMS)
+def test_a_chat_term_is_caught_in_chat_parts_and_chat_only_files(term):
+    line = f'Run it with {term} today.'
+    planted = {'skills/demo/SKILL.md': f'# Demo\n\n## In chat\n\n{line}\n\n## In Claude Code\n\n{line}\n'.encode(),
+               'INSTRUCTIONS.md': f'{line}\n'.encode('utf-8'), 'skills/demo/x.py': f'# {line}\n'.encode('utf-8')}
+    assert chat_pack.ban_hits(planted, [], chat_only={'INSTRUCTIONS.md'}) == [
+        f'INSTRUCTIONS.md:1: {term}', f'skills/demo/SKILL.md:5: {term}']
+    assert chat_pack.ban_hits(planted, []) == [f'skills/demo/SKILL.md:5: {term}']
+
+
+def test_the_chat_part_runs_to_the_next_heading_of_level_two_or_less():
+    assert chat_pack.chat_lines('# T\n## In chat\na\n### s\nb\n```\n## x\n```\nc\n## Steps\nd\n') == {
+        2, 3, 4, 5, 6, 7, 8, 9}
 
 
 def test_the_ban_scan_leaves_ordinary_words():
     assert chat_pack.ban_hits({'skills/demo/a.md': b'jq, pj7x, project p2 step, bash-like, a subject, an obsession, '
-                                                b'sessional work.\n'}, []) == []
+                                                b'sessional work, a session, Sessions, compaction.\n'}, []) == []
 
 
 def test_no_real_packed_or_chat_file_holds_a_private_name(real):
@@ -285,17 +333,23 @@ def test_no_real_packed_or_chat_file_holds_a_private_name(real):
     assert found == [] and not pattern.search('\n'.join(scanned))  # paths only: a name never reaches the log
 
 
-def test_the_real_pack_has_no_problem_build_refuses_on(real):
+def test_the_real_pack_has_no_problem_build_refuses_on(real, listed):
     files, manifest, made = real
-    assert chat_pack.problems(files, manifest) == []
+    assert chat_pack.problems(files, manifest, listed) == []
 
 
 def test_every_relative_path_a_packed_md_names_is_in_its_zip(real):
     files, manifest, made = real
-    assert chat_pack.broken_links(files, manifest.get('allow', [])) == []
+    assert chat_pack.broken_links(files, manifest.get('allow', []), needs=chat_pack.needs_of(manifest),
+                                  project_files=chat_pack.project_files_of(manifest)) == []
 
 
-def test_the_link_check_resolves_and_catches():
+def test_the_link_check_follows_scripts_and_needs():
+    files = {'skills/a/SKILL.md': b'Run `bash scripts/go`, `node v.cjs`, `bash ../b/scripts/brief`, `bash ../c/x.sh`.\n'
+             b'And `bash scripts/gone`, `node w.js`, `GLOSSARY.md`.\n',
+             'skills/a/scripts/go': b'', 'skills/a/v.cjs': b'', 'skills/b/scripts/brief': b'', 'skills/c/x.sh': b''}
+    assert chat_pack.broken_links(files, [], needs={'a': ['b']}, project_files={'GLOSSARY.md'}) == [
+        'skills/a/SKILL.md:1: ../c/x.sh', 'skills/a/SKILL.md:2: scripts/gone', 'skills/a/SKILL.md:2: w.js']
     files = {'skills/demo/SKILL.md': b'Run `python <skill folder>/check.py design <folder>`; read `refs/a.md`.\n'
                                      b'See [b](refs/b.md#top) and `missing.py`.\n',
              'skills/demo/check.py': b'', 'skills/demo/refs/a.md': b'[up](../SKILL.md) `a.md` `<slug>-x.md`\n',
@@ -304,18 +358,41 @@ def test_the_link_check_resolves_and_catches():
                                                  'skills/demo/refs/b.md:2: gone.py']
 
 
-def test_every_skill_a_packed_md_names_is_packed_or_built_in(real):
+def test_a_packed_script_called_without_its_interpreter_is_caught():
+    files = {'skills/demo/SKILL.md': b'Run `scripts/go PLAN 1` and `bash scripts/go PLAN 2`.\n'
+             b'Then `python -I <skill folder>/t.py run` and `<skill folder>/t.py run --x`.\n'
+             b'Mention `t.py` alone.\n```\nnode scripts/v.cjs a\nscripts/v.cjs b\n```\n',
+             'skills/demo/scripts/go': b'', 'skills/demo/t.py': b'', 'skills/demo/scripts/v.cjs': b''}
+    assert chat_pack.bare_script_calls(files, []) == ['skills/demo/SKILL.md:1: scripts/go',
+                                                      'skills/demo/SKILL.md:2: t.py',
+                                                      'skills/demo/SKILL.md:6: scripts/v.cjs']
+
+
+def test_every_skill_a_packed_md_names_is_packed_or_built_in(real, listed):
     files, manifest, made = real
-    assert chat_pack.unknown_skills(files, manifest) == []
+    assert chat_pack.unknown_skills(files, manifest, names=chat_pack.skill_names(listed)) == []
 
 
-def test_the_skill_name_check_catches_an_unpacked_skill():
+def test_the_skill_name_check_flags_an_unpacked_skill_folder_name():
+    manifest = {'skills': {'a': {}, 'improve-codebase-architecture-cide': {}}}
+    files = {'skills/a/SKILL.md': b'Use using-git-worktrees. Then `backup`. Not improve-codebase-architecture-cide.\n'
+                                  b'Implement it; make a backup.\n'}
+    names = {'a', 'using-git-worktrees', 'backup', 'improve-codebase-architecture',
+             'improve-codebase-architecture-cide', 'implement'}
+    assert sorted(chat_pack.unknown_skills(files, manifest, names=names)) == [
+        'skills/a/SKILL.md:1: backup', 'skills/a/SKILL.md:1: using-git-worktrees']
     manifest = {'skills': {'demo': {}}, 'other_skills': {'docx': 'built-in'}}
     files = {'skills/demo/SKILL.md': b'Use the demo skill, then the docx skill. Run `/demo`.\n'
                                      b'Then the toolbox skill, `/sessions`, `superpowers:brainstorming`.\n'}
     assert chat_pack.unknown_skills(files, manifest) == ['skills/demo/SKILL.md:2: toolbox',
                                                          'skills/demo/SKILL.md:2: sessions',
                                                          'skills/demo/SKILL.md:2: superpowers:brainstorming']
+
+
+def test_skill_names_are_the_folders_under_skills_and_third_party():
+    assert chat_pack.skill_names(['skills/testing/skill/SKILL.md', 'skills/README.md',
+                                  'third-party/superpowers/LICENSE', 'third-party/superpowers/brainstorming/SKILL.md',
+                                  'third-party/mattpocock/tdd/tests.md']) == {'testing', 'brainstorming', 'tdd'}
 
 
 def test_every_check_py_line_in_a_chat_skill_parses(real, tmp_path):
@@ -413,7 +490,8 @@ def test_humanizer_ships_its_body_licence_and_notice(real):
     files, manifest, made = real
     source = (ROOT / 'third-party/humanizer/humanizer/SKILL.md').read_text(encoding='utf-8')
     packed = files['skills/humanizer/SKILL.md'].decode('utf-8')
-    assert packed.split('\n---\n', 1)[1] == source.split('\n---\n', 1)[1]
+    body = source.split('\n---\n', 1)[1].lstrip('\n')
+    assert body.startswith('# ') and packed.endswith(body.split('\n', 1)[1].lstrip('\n'))
     assert files['skills/humanizer/LICENSE.txt'] == (ROOT / 'third-party/humanizer/LICENSE').read_bytes()
     assert 'skills/humanizer/LICENSE' not in files and 'skills/humanizer/NOTICE' not in files
     origin = (ROOT / 'third-party/humanizer/SOURCE.md').read_text(encoding='utf-8')
@@ -427,7 +505,7 @@ def test_humanizer_ships_its_body_licence_and_notice(real):
 def test_every_chat_or_drop_entry_says_why_and_every_chat_copy_is_pinned(real):
     files, manifest, made = real
     for name, skill in manifest['skills'].items():
-        for entry in skill['files']:
+        for entry in skill.get('files', []):
             if entry['action'] in ('chat', 'drop'):
                 assert entry.get('why'), (name, entry)
             if entry['action'] == 'chat':
@@ -435,18 +513,143 @@ def test_every_chat_or_drop_entry_says_why_and_every_chat_copy_is_pinned(real):
                 assert (ROOT / 'chat' / 'skills' / name / entry['path']).is_file()
 
 
+def test_the_pack_fits_the_listing_budget(real):
+    files, manifest, made = real
+    assert len(chat_pack.skills_of(files)) == len(SKILLS) == 29 <= chat_pack.SKILL_LIMIT == 30
+    total = sum(len(chat_pack.frontmatter(inner['SKILL.md'].decode('utf-8'))['description'])
+                for inner in chat_pack.skills_of(files).values())
+    assert total <= chat_pack.DESCRIPTION_SUM_LIMIT and chat_pack.budget_problems(files) == []
+
+
+def test_every_skill_md_says_which_part_applies(real):
+    files, manifest, made = real
+    assert chat_pack.surface_problems(files) == []
+
+
+def test_every_third_party_skill_ships_its_licence_and_notice(real):
+    files, manifest, made = real
+    origins = manifest['origins']
+    for name, skill in manifest['skills'].items():
+        sources = [skill.get('variant_of', '')] + [entry.get('source', '') for entry in skill.get('files', [])
+                                                     if entry.get('generator') == 'frontmatter']
+        if any(source.startswith('third-party/') for source in sources):
+            assert skill.get('origin') in origins, name
+        if skill.get('origin'):
+            origin = origins[skill['origin']]
+            assert files[f'skills/{name}/LICENSE.txt'] == (ROOT / origin['licence_file']).read_bytes(), name
+            notice = files[f'skills/{name}/NOTICE.txt'].decode('utf-8')
+            assert notice.startswith(f'{name}\n') and f"Licence: {origin['licence']}, LICENSE.txt" in notice, name
+
+
+def test_each_origin_matches_its_source_md(real):
+    files, manifest, made = real
+    for pack, origin in manifest['origins'].items():
+        source = (ROOT / 'third-party' / pack / 'SOURCE.md').read_text(encoding='utf-8')
+        assert (origin.get('commit') or origin['version']) in source, pack
+        assert (origin.get('url') or origin['plugin']) in source, pack
+        assert (ROOT / origin['licence_file']).is_file(), pack
+
+
+def test_duplicate_pairs_keep_the_skill_cide_names(real):
+    files, manifest, made = real
+    dropped = manifest['dropped']
+    assert {name: entry['for'] for name, entry in dropped.items() if 'for' in entry} == DUPLICATE_PAIRS
+    for gone, kept in DUPLICATE_PAIRS.items():
+        assert kept in manifest['skills'] and gone not in manifest['skills'], gone
+
+
+def test_every_unpacked_skill_folder_is_dropped_with_a_why(real, listed):
+    files, manifest, made = real
+    assert chat_pack.skill_names(listed) - SKILLS == set(manifest['dropped'])
+    assert all(entry.get('why') for entry in manifest['dropped'].values())
+
+
+def test_every_file_in_a_packed_skills_source_folder_is_accounted(real, listed):
+    files, manifest, made = real
+    assert chat_pack.unaccounted(manifest, listed) == []
+
+
+def test_a_skill_that_needs_another_names_it(real):
+    manifest = {'skills': {'a': {'needs': ['b']}, 'b': {}}}
+    assert chat_pack.needs_problems({'skills/a/SKILL.md': b'Uses b.\n', 'skills/b/SKILL.md': b''}, manifest) == [
+        'skills/a/SKILL.md: needs b but never names the b skill']
+    assert chat_pack.needs_problems({'skills/a/SKILL.md': b'Needs the `b` skill beside it.\n'}, manifest) == []
+    files, manifest, made = real
+    assert chat_pack.needs_problems(files, manifest) == []
+
+
+def test_unaccounted_names_a_new_upstream_file():
+    manifest = {'skills': {'s': {
+        'frontmatter': {'name': 's', 'description': 'x'}, 'pins': {'third-party/p/s/SKILL.md': 'x'},
+        'files': [{'path': 'SKILL.md', 'source': 'third-party/p/s/SKILL.md', 'action': 'generate',
+                   'generator': 'frontmatter'}, {'path': 'a.md', 'source': 'third-party/p/s/a.md', 'action': 'copy'}]}}}
+    listed = ['third-party/p/LICENSE', 'third-party/p/s/SKILL.md', 'third-party/p/s/a.md', 'third-party/p/s/new.md',
+              'third-party/p/s/tests/t.py', 'third-party/p/s/__pycache__/a.cpython-313.pyc']
+    assert chat_pack.unaccounted(manifest, listed) == ["third-party/p/s/new.md: in s's source folder, neither packed "
+                                                       "nor dropped"]
+    manifest['skills']['s']['stub'] = True
+    assert chat_pack.unaccounted(manifest, listed) == []
+
+
+def test_the_budget_check_catches_too_many_skills_and_a_long_sum():
+    def skills(count: int, length: int) -> dict[str, bytes]:
+        return {f'skills/s{index}/SKILL.md': f'---\nname: s{index}\ndescription: {"x" * length}\n---\n'.encode()
+                for index in range(count)}
+    assert chat_pack.budget_problems(skills(30, 10)) == []
+    assert [problem for problem in chat_pack.budget_problems(skills(31, 10)) if '31 skills' in problem]
+    long = chat_pack.DESCRIPTION_SUM_LIMIT // 2 + 1
+    assert [problem for problem in chat_pack.budget_problems(skills(2, long)) if 'description' in problem]
+
+
 # Manifest faults, over a reader of planted files.
 
 A_SHA = hashlib.sha256(b'a\n').hexdigest()
-VARIANT = {'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'pins': {'src/a.md': A_SHA}}
+FRONT = {'name': 'demo', 'description': 'Does one thing.'}
+DEMO_SOURCE = b'---\nname: demo\nlicense: MIT\ndescription: long <x>\n---\n# Demo\n\nBody.\n'
+THIRD_SOURCE = b'---\nname: demo\ndescription: x\n---\n# Demo\n\nBody.\n'
+VARIANT_BODY = b'# Demo\n\n## In chat\n\nx\n\n## In Claude Code\n\ny\n'
+PLANTED = {'src/a.md': b'a\n', 'src/b.md': b'b\n', 'src/c.md': b'one two one\n', 'src/demo/SKILL.md': DEMO_SOURCE,
+           'src/user/SKILL.md': b'---\nname: demo\ndescription: x\ndisable-model-invocation: true\n---\n# Demo\n',
+           'src/tools/SKILL.md': b'---\nname: demo\ndescription: x\nallowed-tools: Read\n---\n# Demo\n',
+           'third-party/p/LICENSE': b'licence text\n', 'third-party/p/demo/SKILL.md': THIRD_SOURCE,
+           'third-party/p/demo/a.md': b'keep\ncut\n', 'third-party/p/demo/b.md': b'b\n',
+           'third-party/p/demo/c.md': b'c\n', 'chat/skills/demo/b.md': b'chat b\n',
+           'chat/skills/demo/SKILL.md': VARIANT_BODY, 'chat/skills/demo/FRONT.md': b'---\nname: demo\n---\n# Demo\n'}
+VARIANT = {'frontmatter': FRONT, 'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md',
+           'pins': {'src/a.md': A_SHA}}
+SURFACES = {'chat': 'Paste it.', 'claude_code': 'Run it.'}
+ORIGIN = {'plugin': 'x@y', 'version': '1.0', 'licence': 'Apache-2.0', 'licence_file': 'third-party/p/LICENSE'}
+
+
+def _sha(path: str) -> str:
+    return hashlib.sha256(PLANTED[path]).hexdigest()
+
+
+def _generated(source: str = 'src/demo/SKILL.md', **keys) -> dict:
+    return {'frontmatter': FRONT, 'surfaces': SURFACES, 'pins': {source: _sha(source)},
+            'files': [{'path': 'SKILL.md', 'source': source, 'action': 'generate', 'generator': 'frontmatter'}], **keys}
+
+
+def _third(**keys) -> dict:
+    """A third-party variant with its origin; `_manifest` carries the origins."""
+    return {'frontmatter': FRONT, 'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'third-party/p/demo/SKILL.md',
+            'pins': {'third-party/p/demo/SKILL.md': _sha('third-party/p/demo/SKILL.md')}, 'origin': 'p',
+            'changes': ['Rewritten.'], '_manifest': {'origins': {'p': ORIGIN}}, **keys}
 
 
 def _planted(manifest: dict, plugin: bytes = b'{"name": "cide"}') -> chat_pack.Reader:
     tree = {'chat/manifest.json': json.dumps(manifest).encode('utf-8'), 'chat/plugin.json': plugin,
-            'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', 'src/a.md': b'a\n', 'src/b.md': b'b\n',
-            'chat/skills/demo/SKILL.md': b'---\nname: demo\ndescription: x\n---\n'}
+            'chat/INSTRUCTIONS.md': b'x\n', 'chat/HOW-TO.md': b'x\n', **PLANTED}
     return lambda prefixes: {path: data for path, data in tree.items()
                              if any(path == prefix or path.startswith(prefix + '/') for prefix in prefixes)}
+
+
+def _one(skill) -> dict:
+    """{'skills': {'demo': skill}} plus the skill's `_manifest` top keys; a None value drops its key."""
+    if not isinstance(skill, dict):
+        return {'skills': {'demo': skill}}
+    skill = {key: value for key, value in skill.items() if value is not None}
+    return {**skill.pop('_manifest', {}), 'skills': {'demo': skill}}
 
 
 def _copy(path: str, source: str = 'src/a.md') -> dict:
@@ -454,34 +657,62 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
 
 
 @pytest.mark.parametrize('skill, said', [
-    ({'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'move'}]}, 'action'),
-    ({'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'chat', 'why': 'x'}]}, 'pins its source'),
-    ({'files': [{'source': 'src/a.md', 'action': 'drop'}]}, 'says why'),
-    ({'files': [{'path': 'a.md', 'source': 'src/*.md', 'action': 'chat', 'why': 'x'}]}, 'glob only for copy'),
-    ({'files': [_copy('a.md', 'src/gone.md')]}, 'missing source src/gone.md'),
-    ({'files': [_copy('', 'src/*.py')]}, 'glob matching no file'),
-    ({'files': [_copy('../a.md')]}, 'bad path'),
-    ({'files': [_copy('refs/../../a.md')]}, 'bad path'),
-    ({'files': [_copy('/a.md')]}, 'bad path'),
-    ({'files': [_copy('refs\\a.md')]}, 'bad path'),
-    ({'files': [_copy('refs/')]}, 'bad path'),
-    ({'files': [_copy('refs', 'src/*.md')]}, 'a glob copies into a folder'),
-    ({'files': [_copy('a.md'), _copy('a.md', 'src/b.md')]}, 'two entries write skills/demo/a.md'),
-    ({'files': [_copy('', 'src/*.md'), _copy('b.md', 'src/b.md')]}, 'two entries write skills/demo/b.md'),
+    ({**VARIANT, 'files': [{'path': 'a.md', 'source': 'src/a.md', 'action': 'move'}]}, 'action'),
+    ({**VARIANT, 'files': [{'path': 'b.md', 'source': 'src/b.md', 'action': 'chat', 'why': 'x'}]}, 'pins its source'),
+    ({**VARIANT, 'files': [{'source': 'src/a.md', 'action': 'drop'}]}, 'says why'),
+    ({**VARIANT, 'files': [{'path': 'a.md', 'source': 'src/*.md', 'action': 'chat', 'why': 'x'}]},
+     'glob only for copy'),
+    ({**VARIANT, 'files': [_copy('a.md', 'src/gone.md')]}, 'missing source src/gone.md'),
+    ({**VARIANT, 'files': [_copy('', 'src/*.py')]}, 'glob matching no file'),
+    ({**VARIANT, 'files': [_copy('../a.md')]}, 'bad path'),
+    ({**VARIANT, 'files': [_copy('refs/../../a.md')]}, 'bad path'),
+    ({**VARIANT, 'files': [_copy('/a.md')]}, 'bad path'),
+    ({**VARIANT, 'files': [_copy('refs\\a.md')]}, 'bad path'),
+    ({**VARIANT, 'files': [_copy('refs/')]}, 'bad path'),
+    ({**VARIANT, 'files': [_copy('refs', 'src/*.md')]}, 'a glob copies into a folder'),
+    ({**VARIANT, 'files': [_copy('a.md'), _copy('a.md', 'src/b.md')]}, 'two entries write skills/demo/a.md'),
+    ({**VARIANT, 'files': [_copy('', 'src/*.md'), _copy('b.md', 'src/b.md')]}, 'two entries write skills/demo/b.md'),
     ({**VARIANT, 'files': [_copy('SKILL.md')]}, 'two entries write skills/demo/SKILL.md'),
-    ({'variant': 'chat/skills/demo/SKILL.md', 'files': []}, 'variant_of'),
-    ({'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'files': []}, 'variant_of'),
-    ({'frontmatter': {'name': 'demo', 'description': 'x'},
-      'files': [{'path': 'SKILL.md', 'action': 'generate', 'generator': 'frontmatter'}]}, 'reads a source'),
-    ({'files': [{'path': 'NOTICE', 'action': 'generate', 'generator': 'notice'}]}, 'reads a source'),
+    ({'frontmatter': FRONT, 'variant': 'chat/skills/demo/SKILL.md', 'files': []}, 'variant_of'),
+    ({'frontmatter': FRONT, 'variant': 'chat/skills/demo/SKILL.md', 'variant_of': 'src/a.md', 'files': []},
+     'variant_of'),
+    (_generated(files=[{'path': 'SKILL.md', 'action': 'generate', 'generator': 'frontmatter'}]), 'reads a source'),
+    (_third(files=[_copy('NOTICE.txt')]), 'two entries write skills/demo/NOTICE.txt'),
+    (_third(files=[_copy('LICENSE.txt')]), 'two entries write skills/demo/LICENSE.txt'),
     ('a skill', 'skill demo is not an object'),
-    ({'files': ['a.md']}, 'skill demo, entry 1 is not an object'),
-    ({'files': 'a.md'}, 'skill demo: files is not a list'),
+    ({**VARIANT, 'files': ['a.md']}, 'skill demo, entry 1 is not an object'),
+    ({**VARIANT, 'files': 'a.md'}, 'skill demo: files is not a list'),
+    ({**VARIANT, 'frontmatter': None}, 'frontmatter'),
+    ({**VARIANT, 'frontmatter': {'name': 'other', 'description': 'x'}}, 'frontmatter name other'),
+    ({**VARIANT, 'frontmatter': {'name': 'demo'}}, 'exactly name and description'),
+    ({**VARIANT, 'surfaces': SURFACES}, 'not both'),
+    ({'frontmatter': FRONT, 'files': []}, 'neither'),
+    (_generated(files=[]), 'frontmatter generator'),
+    (_generated(surfaces={'chat': 'x'}), 'surfaces'),
+    ({**VARIANT, 'variant': 'chat/skills/demo/FRONT.md'}, 'body only'),
+    (_generated('src/user/SKILL.md'), 'user-only'),
+    (_generated('src/tools/SKILL.md'), 'allowed-tools'),
+    ({**VARIANT, 'files': [{**_copy('b.md', 'src/b.md'), 'replace': [{'old': 'b', 'new': 'c'}], 'why': 'x'}]},
+     'pins'),
+    ({**VARIANT, 'files': [{**_copy('a.md'), 'replace': [{'old': 'a', 'new': 'c'}]}]}, 'why'),
+    ({**VARIANT, 'files': [{**_copy('', 'src/*.md'), 'replace': [{'old': 'a', 'new': 'c'}], 'why': 'x'}]},
+     'one file'),
+    ({**VARIANT, 'files': [{**_copy('a.md'), 'replace': [{'old': '', 'new': 'c'}], 'why': 'x'}]}, 'replace'),
+    ({**VARIANT, 'needs': ['zzz']}, 'needs zzz, which is not packed'),
+    ({**VARIANT, 'needs': ['demo']}, 'needs itself'),
+    ({**VARIANT, 'origin': 'zzz'}, 'origin zzz'),
+    (_third(origin=None), 'names its origin'),
+    (_third(changes=[]), 'changes'),
+    (_third(_manifest={'origins': {'p': {**ORIGIN, 'licence_file': ''}}}), 'licence_file'),
+    (_third(_manifest={'origins': {'p': {'licence': 'MIT', 'licence_file': 'third-party/p/LICENSE'}}}),
+     'url and commit, or plugin and version'),
+    ({**VARIANT, 'files': [], '_manifest': {'dropped': {'demo': {'why': 'x'}}}}, 'also packed'),
+    ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {'why': 'x', 'for': 'zzz'}}}}, 'for zzz'),
+    ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {}}}}, 'says why'),
 ])
 def test_a_manifest_fault_refuses(skill, said):
-    manifest = {'skills': {'demo': skill}}
     with pytest.raises(config.Refusal) as refused:
-        chat_pack.contents(_planted(manifest), VERSION)
+        chat_pack.contents(_planted(_one(skill)), VERSION)
     assert said in str(refused.value)
 
 
@@ -497,7 +728,59 @@ def test_a_sound_planted_manifest_packs():
     manifest = {'skills': {'demo': {**VARIANT, 'files': [_copy('refs/', 'src/*.md'), _copy('extra.md')]}}}
     files = chat_pack.contents(_planted(manifest), VERSION)
     assert sorted(path for path in files if path.startswith('skills/')) == [
-        'skills/demo/SKILL.md', 'skills/demo/extra.md', 'skills/demo/refs/a.md', 'skills/demo/refs/b.md']
+        'skills/demo/SKILL.md', 'skills/demo/extra.md', 'skills/demo/refs/a.md', 'skills/demo/refs/b.md',
+        'skills/demo/refs/c.md']
+
+
+def test_a_generated_skill_md_gets_frontmatter_surface_line_and_parts():
+    files = chat_pack.contents(_planted({'skills': {'demo': _generated()}}), VERSION)
+    assert files['skills/demo/SKILL.md'] == (
+        f'---\nname: demo\ndescription: Does one thing.\n---\n# Demo\n\n{chat_pack.SURFACE_LINE}\n\n## In chat\n\n'
+        f'Paste it.\n\n## In Claude Code\n\nRun it.\n\nBody.\n').encode()
+
+
+def test_a_variant_gets_the_manifest_frontmatter_and_the_surface_line():
+    files = chat_pack.contents(_planted({'skills': {'demo': {**VARIANT, 'files': []}}}), VERSION)
+    assert files['skills/demo/SKILL.md'] == (
+        f'---\nname: demo\ndescription: Does one thing.\n---\n# Demo\n\n{chat_pack.SURFACE_LINE}\n\n## In chat\n\n'
+        f'x\n\n## In Claude Code\n\ny\n').encode()
+
+
+def test_replace_edits_apply_in_order_and_refuse_a_miss():
+    def packed(edits: list[dict]) -> dict[str, bytes]:
+        entry = {**_copy('c.md', 'src/c.md'), 'replace': edits, 'why': 'shorter'}
+        skill = {**VARIANT, 'pins': {**VARIANT['pins'], 'src/c.md': _sha('src/c.md')}, 'files': [entry]}
+        return chat_pack.contents(_planted({'skills': {'demo': skill}}), VERSION)
+    assert packed([{'old': 'one', 'new': '1', 'count': 2}, {'old': '1 two', 'new': 'x'}])['skills/demo/c.md'] == \
+        b'x 1\n'
+    for edits in ([{'old': 'three', 'new': '3'}], [{'old': 'one', 'new': '1'}],
+                  [{'old': 'one', 'new': '1', 'count': 2}, {'old': 'one', 'new': 'x'}]):
+        with pytest.raises(config.Refusal) as refused:
+            packed(edits)
+        assert 'replace' in str(refused.value) and 'demo' in str(refused.value) and 'c.md' in str(refused.value)
+
+
+def test_the_notice_names_origin_licence_and_every_changed_file():
+    skill = _generated('third-party/p/demo/SKILL.md', origin='p', changes=['One change.'])
+    skill['pins'] = {**skill['pins'], 'third-party/p/demo/a.md': _sha('third-party/p/demo/a.md'),
+                     'third-party/p/demo/b.md': _sha('third-party/p/demo/b.md')}
+    skill['files'] = [*skill['files'],
+                      {**_copy('a.md', 'third-party/p/demo/a.md'), 'replace': [{'old': 'cut\n', 'new': ''}],
+                       'why': 'a line cut'},
+                      {'path': 'b.md', 'source': 'third-party/p/demo/b.md', 'action': 'chat', 'why': 'a chat copy'},
+                      {'source': 'third-party/p/demo/c.md', 'action': 'drop', 'why': 'not for chat'}]
+    manifest = {'origins': {'p': {**ORIGIN, 'local_changes': ['One local change.']}}, 'skills': {'demo': skill}}
+    files = chat_pack.contents(_planted(manifest), VERSION)
+    notice = files['skills/demo/NOTICE.txt'].decode('utf-8')
+    assert notice.startswith('demo\n\nOrigin: plugin x@y\nVersion: 1.0\n')
+    assert 'Licence: Apache-2.0, LICENSE.txt beside this file.\n' in notice and 'frontmatter shortened' in notice
+    for line in ('- a.md: a line cut\n', '- b.md: a chat copy\n', '- c.md: not shipped: not for chat\n',
+                 '- One change.\n', "CIDE's copy also differs from upstream:\n- One local change.\n"):
+        assert line in notice, line
+    assert 'rewritten for claude.ai' not in notice
+    assert files['skills/demo/LICENSE.txt'] == b'licence text\n' and files['skills/demo/a.md'] == b'keep\n'
+    assert 'rewritten for claude.ai' in chat_pack.contents(_planted(_one(_third())), VERSION)[
+        'skills/demo/NOTICE.txt'].decode('utf-8')
 
 
 # Readers over a tmp repo.
@@ -657,7 +940,7 @@ def test_a_private_name_in_a_packed_path_refuses(tmp_path, seed):
     path = folder / chat_pack.MANIFEST
     manifest = json.loads(path.read_text(encoding='utf-8'))
     manifest['skills']['website']['files'].append(
-        {'path': f'references/{PRIVATE.lower()}-notes.md', 'source': 'skills/website/skill/references/seo.md',
+        {'path': f'references/{PRIVATE.lower()}-notes.md', 'source': 'skills/website/skill/references/craft.md',
          'action': 'copy'})
     path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
     git(folder, 'commit', '-q', '-am', 'two')
@@ -667,7 +950,12 @@ def test_a_private_name_in_a_packed_path_refuses(tmp_path, seed):
 
 def test_a_ban_term_in_a_variant_refuses(tmp_path, seed):
     folder = repo(tmp_path, seed)
-    commit(folder, 'chat/skills/website/SKILL.md', 'Then use the Bash tool.\n')
+    path = folder / 'chat/skills/website/SKILL.md'  # a chat word bans only inside the chat part
+    text = path.read_text(encoding='utf-8')
+    assert text.count('## In chat\n\n') == 1
+    path.write_text(text.replace('## In chat\n\n', '## In chat\n\nThen use the Bash tool.\n'), encoding='utf-8',
+                    newline='\n')
+    git(folder, 'commit', '-q', '-am', 'two')
     said = refusal(folder, tmp_path / 'out')
     assert 'fails its checks' in said and 'skills/website/SKILL.md' in said and 'Bash' in said
 
@@ -760,7 +1048,7 @@ def refusal_with(folder: Path, out: Path, claude: str) -> str:
     return str(refused.value)
 
 
-def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed):
+def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed, listed):
     sys.path.insert(0, str(ROOT / 'skills' / 'testing' / 'skill'))
     import testing
     targets = {target['name']: target for target in
@@ -773,6 +1061,9 @@ def test_the_chat_pack_target_covers_every_path_the_pack_reads(seed):
     manifest = json.loads(seed[chat_pack.MANIFEST])
     assert set(chat_pack._wanted(manifest)) <= {path for path in seed} | {path.rsplit('/', 1)[0] for path in seed}
     assert [path for path in sorted(seed) if not testing.matches(patterns, path)] == []  # every file it reads
+    skill_folders = [path for path in listed if path.startswith('skills/') and path.split('/')[2:3] == ['skill']]
+    assert [path for path in [*skill_folders, *(path for path in listed if path.startswith('third-party/'))]
+            if not testing.matches(patterns, path)] == []  # the listing: known names, unaccounted files
 
 
 def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
