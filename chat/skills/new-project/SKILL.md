@@ -14,7 +14,8 @@ Order, whatever the surface:
    that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test gate keeps
    every test off the project's real data: a temp folder as each test's working directory and a suite-wide guard
    (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's folders (a red run
-   executes the bug). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
+   executes the bug). The temp folder is the run's own, and a passing run fails on anything left in it (the testing
+   skill's adopt mode, step 6). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
    can try.
 
 Per type (mix where a project spans two):
@@ -43,7 +44,7 @@ No repository here: build the scaffold in the sandbox and hand it over as one zi
 
 ## In Claude Code
 
-The session works in a git clone already: no `git init`.
+In a cloud session the folder is a git clone already: no `git init`. A local folder that is not a repo yet: `git init` on the user's yes.
 
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
   scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes.

@@ -12,6 +12,7 @@ word there, never a second list.
 The store is the Project's knowledge (files added to the Project) and files the user uploads. Nothing carries to
 another conversation unless the user saves it there.
 
+- **Setup:** nothing to set up: the store is the Project knowledge; offer the first note as a download to add there.
 - **Research:** state the question in one line; narrow a broad one first. Search the Project knowledge and uploads
   first: a hit answers it -> answer and cite the file. Then the web, last: each web claim labelled `(web)` with its
   URL and the version it holds for; vendor docs over blogs. Answer: what exists (or "nothing", and where you looked),

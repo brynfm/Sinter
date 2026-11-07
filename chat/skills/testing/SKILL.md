@@ -37,7 +37,9 @@ Record: kept in the home folder, outside the repo; nothing to set, and it goes w
 ends. REUSED = this content passed earlier in this session: quote that line as the proof, never run it again.
 
 Shallow clone: a cloud session's clone may hold one commit, so `--since HEAD~1` finds no parent and the full tier runs
-(the output says shallow clone). Use `--since origin/main`, or deepen first with `git fetch --deepen 20`.
+(the output says shallow clone). Use `--since origin/<default branch>` (`git symbolic-ref --short
+refs/remotes/origin/HEAD` names it), or deepen first with `git fetch --deepen 20`; `--since HEAD~1` on one commit =
+the full tier.
 
 Flags in a run's output:
 - OVER BUDGET: the full run took longer than `budget_minutes`, or a target longer than its `budget_seconds`. Name the
@@ -47,4 +49,5 @@ Flags in a run's output:
 - FELL BACK: changed paths no target claims forced the full tier. Map them (a target's `paths` or `inputs`,
   `full_on`, `no_tests`), then `check-map` until it exits 0.
 - CHECK DUE: 30 days since the map's last routine check, or a flag raised since. Fix what the other flags name; say
-  in the report that it is due.
+  in the report that it is due. In a cloud session no routine check has run, so CHECK DUE means a flag above was
+  raised in this session: fix what it names; say in the report that it is due.

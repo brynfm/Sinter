@@ -540,10 +540,12 @@ def test_the_knowledge_scripts_run_from_the_extracted_pack(real, tmp_path):
     assert setup.returncode == 0, setup.stdout + setup.stderr
     with (project / 'docs' / 'knowledge' / 'glossary.md').open('a', encoding='utf-8', newline='\n') as glossary:
         glossary.write('- **sprocket** -- a toothed wheel; defined in README.md\n')
-    for args in (('index',), ('find', 'sprocket')):
+    for args in (('index',), ('find', 'sprocket'), ('check',), ('show', 'docs/knowledge/glossary.md')):
         done = run_python(script, *args, cwd=project)
         assert done.returncode == 0, (args, done.stdout + done.stderr)
-    assert 'sprocket' in done.stdout
+        if args[0] == 'find':
+            assert 'sprocket' in done.stdout
+    assert '# Glossary' in done.stdout  # show of a long file prints its outline
 
 
 def test_no_packed_knowledge_file_names_a_home_skill_path(real):
@@ -629,11 +631,14 @@ def test_the_testing_runner_names_a_shallow_clone(real, tmp_path):
     git(tmp_path, 'clone', '-q', '--depth', '1', project.as_uri(), 'shallow')
     script, env, shallow = runner_from_pack(real[2], tmp_path), home_env(home), tmp_path / 'shallow'
     known = run_python(script, 'run', '--plan', '--since', 'origin/main', cwd=shallow, env=env)
-    assert known.returncode == 0, known.stdout + known.stderr
+    assert known.returncode == 0 and 'shallow clone' not in known.stdout + known.stderr
     cut = run_python(script, 'run', '--plan', '--since', 'HEAD~1', cwd=shallow, env=env)
     output = cut.stdout + cut.stderr
     assert cut.returncode == 0 and 'shallow clone' in output and 'full tier' in output, output
     assert 'Traceback' not in output
+
+
+FLAG_VERB = re.compile(r'\b(Name|Compare|Map|Fix)\b')  # the action each flag's line gives
 
 
 def test_the_testing_skill_says_what_each_flag_means(real):
@@ -641,7 +646,7 @@ def test_the_testing_skill_says_what_each_flag_means(real):
     for flag in TESTING_FLAGS:
         others = [other for other in TESTING_FLAGS if other != flag]
         assert [line for line in text.splitlines() if flag in line and len(line) > len(flag) + 20
-                and not any(other in line for other in others)], flag
+                and not any(other in line for other in others) and FLAG_VERB.search(line)], flag
 
 
 def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
@@ -649,6 +654,7 @@ def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
     lines = text.splitlines()
     assert '## Compact Instructions' in lines and len(lines) <= 30
     assert DONE_LINE not in text and NO_CREDIT_LINE not in text
+    assert not re.search(r'(?i)\bbackup\b|\bsession|done means', text)
     assert 'run --since <BASE>' in text and 'testing' in text
     block = ' '.join(section(text, '## Compact Instructions').splitlines()[1:]).split()
     rule = (ROOT / 'rules' / 'compact-instructions.md').read_text(encoding='utf-8').split()
@@ -778,6 +784,20 @@ def test_stacks_packs_every_entry_but_the_excluded(real):
         assert dropped.get(f'skills/stacks/skill/{name}'), name
 
 
+REMOVED_STACK_WORDS = re.compile(r'(?i:\btoolbox\b|archify|hallmark|playwright cli)|\bREA\b')  # CIDE-only tools
+
+
+def test_no_packed_stack_or_piece_names_a_dropped_entry_or_a_cide_only_tool(real):
+    files, manifest, made = real
+    stems = [path.rpartition('/')[2].removesuffix('.md') for path in STACKS_EXCLUDED]
+    assert 'dash' in stems and 'local-data-web-app' in stems
+    for path, data in files.items():
+        if re.fullmatch(r'skills/stacks/(stacks|pieces)/[a-z0-9-]+\.md', path):
+            text = data.decode('utf-8')
+            assert not [stem for stem in stems if re.search(rf'\b{re.escape(stem)}\b', text)], path
+            assert not REMOVED_STACK_WORDS.search(text), path
+
+
 def test_the_stacks_routing_names_every_packed_entry(real):
     files, manifest, made = real
     routing = section(files['skills/stacks/SKILL.md'].decode('utf-8'), '## Choosing')
@@ -869,6 +889,13 @@ def test_security_audit_fires_only_on_an_explicit_ask(real):
 def test_every_skill_md_says_which_part_applies(real):
     files, manifest, made = real
     assert chat_pack.surface_problems(files) == []
+    line, chat, code = chat_pack.SURFACE_LINE, chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE
+    planted = {'skills/ok/SKILL.md': f'# T\n\n{line}\n\n{chat}\n\nx\n\n{code}\n\ny\n'.encode(),
+               'skills/nochat/SKILL.md': f'# T\n\n{line}\n\n{code}\n\ny\n'.encode(),
+               'skills/twice/SKILL.md': f'# T\n\n{line}\n\n{line}\n\n{chat}\n\nx\n\n{code}\n\ny\n'.encode()}
+    assert chat_pack.surface_problems(planted) == [
+        f'skills/nochat/SKILL.md: {chat} 0 times, not once',
+        'skills/twice/SKILL.md: the surface line 2 times, not once']
 
 
 def test_every_third_party_skill_ships_its_licence_and_notice(real):
@@ -1289,7 +1316,7 @@ def test_no_real_skill_is_a_stub(real):
     assert not [name for name, skill in manifest['skills'].items() if 'stub' in skill]
     assert chat_pack.stub_problems(files) == []
     planted = {'skills/a/SKILL.md': b'# A\n\n## In chat\n\nStub.\n', 'skills/b/SKILL.md': b'Stub. later\n',
-               'skills/c/SKILL.md': b'- Stub.\nStub\nThe stubbed part, a stub in prose.\n',
+               'skills/c/SKILL.md': b'- Stub.\nStub\nThe stubbed part, a stub in prose.\nStub the network call.\n',
                'skills/a/notes.md': b'Stub.\n'}
     said = 'a line starts with Stub: its part is not written'
     assert chat_pack.stub_problems(planted) == [f'skills/a/SKILL.md:5: {said}', f'skills/b/SKILL.md:1: {said}',
@@ -1454,6 +1481,19 @@ def _copy(path: str, source: str = 'src/a.md') -> dict:
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'demo': {'why': 'x'}}}}, 'also packed'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {'why': 'x', 'for': 'zzz'}}}}, 'for zzz'),
     ({**VARIANT, 'files': [], '_manifest': {'dropped': {'old': {}}}}, 'says why'),
+    ({**VARIANT, 'files': [{'path': 'x.md', 'source': 'src/a.md', 'action': 'generate', 'generator': 'nope'}]},
+     'generator nope is none of frontmatter, stacks-index'),
+    (_generated(pins={}), 'the frontmatter generator pins its source'),
+    ({**VARIANT, 'files': [{'path': 'x.md', 'source': 'src/a.md', 'action': 'generate', 'generator': 'frontmatter'}]},
+     'the frontmatter generator writes SKILL.md'),
+    (_third(_manifest={'origins': {'p': {**ORIGIN, 'licence': ''}}}), 'no licence.'),
+    (_third(_manifest={'origins': {'p': {**ORIGIN, 'local_changes': 'x'}}}), 'local_changes is not a list'),
+    (_third(_manifest={'origins': {'p': {**ORIGIN, 'licence_file': 'third-party/p/GONE'}}}),
+     'missing licence_file third-party/p/GONE'),
+    ({**VARIANT, 'needs': 'zzz'}, 'needs is not a list'),
+    ({**VARIANT, 'changes': 'x'}, 'changes is not a list'),
+    ({**VARIANT, 'project_files': {'a.md': ''}}, 'project_files (demo)'),
+    ({**VARIANT, 'files': [], '_manifest': {'project_files': ['a.md']}}, 'project_files (top)'),
 ])
 def test_a_manifest_fault_refuses(skill, said):
     with pytest.raises(config.Refusal) as refused:
@@ -1489,6 +1529,7 @@ def test_the_opening_body_text_of_a_generated_skill_gets_its_own_shared_heading(
     head = f'---\nname: demo\ndescription: Does one thing.\n---\n'
     parts = f'{chat_pack.SURFACE_LINE}\n\n## In chat\n\nPaste it.\n\n## In Claude Code\n\nRun it.'
     assert chat_pack._skill_md(skill, 'Body.\n') == f'{head}{parts}\n\n## Both surfaces\n\nBody.\n'.encode()
+    assert chat_pack._skill_md(skill, '\nBody.\n') == f'{head}{parts}\n\n## Both surfaces\n\nBody.\n'.encode()
     assert chat_pack._skill_md(skill, '\n# Demo\n\n\nBody.\n\n## Later\n\nMore.\n') == (
         f'{head}# Demo\n\n{parts}\n\n## Both surfaces\n\nBody.\n\n## Later\n\nMore.\n').encode()
 
@@ -1673,6 +1714,7 @@ def test_an_uncommitted_file_elsewhere_does_not_refuse(tmp_path, seed):
     ('skills/website/skill/SKILL.md', 'chat/skills/website/SKILL.md'),
     ('skills/production-change/skill/record.md', 'chat/skills/production-change/record.md'),
     ('third-party/humanizer/humanizer/SKILL.md', 'chat/manifest.json frontmatter'),
+    ('skills/stacks/skill/pieces/python.md', 'chat/manifest.json skill stacks, pieces/python.md replace'),
 ])
 def test_a_changed_pinned_source_refuses_naming_it(tmp_path, seed, source, rewrite):
     folder = repo(tmp_path, seed)

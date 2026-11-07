@@ -13,7 +13,7 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 
 ## Not for
 
-- Local single-user data app -> local-data-web-app (proven).
+- Local single-user data app -> a local stack (not in this pack).
 - Desktop app -> local-desktop-app.
 
 ## Pieces

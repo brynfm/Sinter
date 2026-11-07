@@ -33,5 +33,4 @@ TypeScript web views (2026-10).
 
 ## Instead
 
-- Local single-user app -> dash (proven).
-- Timing-critical module inside a Dash app -> clientside-js-module.
+- Local single-user data app -> a local server stack (not in this pack).

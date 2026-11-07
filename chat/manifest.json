@@ -157,7 +157,8 @@
         "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "d01792b3a43cb79531d489d961f61629d96b3fa5eb82178a469a0f0f7d9f2430",
         "skills/stacks/skill/pieces/gate-scripts.md": "4414558b1cfc60a0f25574cc29b6ab12f97d60c0a279f77f419f1c3bbfcf09a9",
-        "skills/stacks/skill/pieces/test-selection.md": "6fa9dabbfdbce44d8718423af984d7d8e2c139846d239e08d134ab3597e27a1a"
+        "skills/stacks/skill/pieces/test-selection.md": "6fa9dabbfdbce44d8718423af984d7d8e2c139846d239e08d134ab3597e27a1a",
+        "skills/stacks/skill/pieces/vercel.md": "3136ddffd0f30c37590a1b0279aef0e9885dd71ecdee4db21d56af65d8e1bcab"
       },
       "files": [
         {
@@ -411,7 +412,15 @@
         {
           "path": "pieces/vercel.md",
           "source": "skills/stacks/skill/pieces/vercel.md",
-          "action": "copy"
+          "action": "copy",
+          "why": "names local-data-web-app, the Dash stack, which is not packed",
+          "replace": [
+            {
+              "old": "(local-data-web-app, windows-service-and-tasks)",
+              "new": "(windows-service-and-tasks)",
+              "count": 1
+            }
+          ]
         },
         {
           "path": "pieces/windows-service-and-tasks.md",
@@ -838,7 +847,7 @@
       },
       "origin": "superpowers",
       "surfaces": {
-        "chat": "Write the plan to a file in the outputs folder (`<feature-name>-plan.md`) and name it in the reply: it is a download, nothing is committed.\n\n- Leave the `For agentic workers` line out of the header: nothing in chat runs a plan with helper agents.\n- Skip the choice of execution approach in the handoff: ask the user to review the plan. They can take it to Claude Code, or ask you to work the tasks here one after another.",
+        "chat": "Write the plan to a file in the outputs folder (`<feature-name>-plan.md`) and name it in the reply: it is a download, nothing is committed.\n\n- Leave the `For agentic workers` line out of the header: nothing in chat runs a plan with helper agents.\n- Skip the choice of execution approach in the handoff: say the plan is ready and what it covers; the user can take it to Claude Code, or ask you to work the tasks here one after another.",
         "claude_code": "Save the plan to `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md` in the repo and commit it by pathspec: it travels with the work. Keep the `For agentic workers` header line.\n\nOn Claude Code on the web the clone has one working branch: plan and commit on it."
       },
       "files": [
@@ -1686,7 +1695,7 @@
         }
       ],
       "changes": [
-        "Both surface parts added."
+        "SKILL.md modified: title renamed, surface parts added."
       ]
     }
   },

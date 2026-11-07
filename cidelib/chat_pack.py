@@ -52,7 +52,7 @@ IN_CHAT = '## In chat'
 IN_CLAUDE_CODE = '## In Claude Code'
 BOTH_SURFACES = '## Both surfaces'  # heading for a generated skill's opening shared body text
 SURFACES = ('chat', 'both')  # a chat copy's `surface`: chat-only (chat bans on every line) or read on both
-STUB_START = re.compile(r'(?i)[-*\s]*stub\b')  # a line opening with Stub = a part not written yet: never ships
+STUB_START = re.compile(r'(?i)[-*\s]*stub(\.|$)')  # a line opening with Stub = a part not written yet: never ships
 SKILL_LIMIT = 30  # skills in the pack
 DESCRIPTION_SUM_LIMIT = 4800  # chars: docs/evidence/j51/listing-budget.md (60% of the 8,000 fallback; 40% left a guess)
 INTERPRETERS = ('bash', 'python', 'python3', 'node')  # an upload drops exec bits: a packed script runs through one
@@ -294,6 +294,8 @@ def _check_entry(name: str, skill: dict, entry: dict) -> None:
     glob = bool(source) and _is_glob(source)
     if action not in ACTIONS:
         raise Refusal(f'{where}: action {action!r} is none of {", ".join(ACTIONS)}.')
+    if action == 'generate' and entry.get('generator') not in GENERATORS:
+        raise Refusal(f"{where}: generator {entry.get('generator')} is none of {', '.join(GENERATORS)}.")
     if action in ('chat', 'drop') and not entry.get('why'):
         raise Refusal(f'{where}: a {action} entry says why.')
     if action in ('copy', 'chat', 'drop') and not source:
@@ -303,6 +305,9 @@ def _check_entry(name: str, skill: dict, entry: dict) -> None:
             raise Refusal(f'{where}: the frontmatter generator reads a source.')
         if path != 'SKILL.md':
             raise Refusal(f'{where}: the frontmatter generator writes SKILL.md.')
+        if source not in skill.get('pins', {}):
+            raise Refusal(f'{where}: the frontmatter generator pins its source (description and parts are written '
+                          'against it).')
     if glob and (action != 'copy' or _is_glob(posixpath.dirname(source))):
         raise Refusal(f'{where}: a glob only for copy, in its last part.')
     if action == 'chat' and source not in skill.get('pins', {}):
@@ -382,6 +387,9 @@ def _matches(source: str, sources: dict[str, bytes]) -> list[str]:
 def _check_pins(name: str, skill: dict, sources: dict[str, bytes]) -> None:
     chat_copies = {entry['source']: f"chat/skills/{name}/{entry['path']}" for entry in skill.get('files', [])
                    if entry.get('action') == 'chat'}
+    for entry in skill.get('files', []):  # a replace-edited copy is rewritten in the manifest, not in chat/skills
+        if entry.get('action') == 'copy' and 'replace' in entry:
+            chat_copies.setdefault(entry['source'], f"{MANIFEST} skill {name}, {entry['path']} replace")
     for source, pinned in sorted(skill.get('pins', {}).items()):
         if source not in sources:
             raise Refusal(f'Skill {name}: missing source {source} (pinned in {MANIFEST}).')
@@ -482,13 +490,13 @@ def _skill_md(skill: dict, body: str) -> bytes:
                   f"{surfaces['claude_code'].strip(chr(10))}")
     stripped = body.lstrip('\n')
     titled = stripped.startswith('# ')
-    title, rest = (stripped.partition('\n')[0], stripped.partition('\n')[2].lstrip('\n')) if titled else ('', body)
+    title, rest = (stripped.partition('\n')[0], stripped.partition('\n')[2].lstrip('\n')) if titled else ('', stripped)
     if surfaces and rest.strip() and not rest.lstrip().startswith('## '):
         block += f'\n\n{BOTH_SURFACES}'
     if titled:
         text = f'{head}{title}\n\n{block}\n' + (f'\n{rest}' if rest else '')
     else:
-        text = f'{head}{block}\n\n{body}'
+        text = f'{head}{block}\n\n{stripped}'
     return text.encode('utf-8')
 
 
