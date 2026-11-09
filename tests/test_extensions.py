@@ -294,10 +294,12 @@ def clis(monkeypatch, calls, code='code', server='code-server'):
 
 
 class Stat:
-    """Stands in for os.stat on the /tmp code-server: path -> (owner uid, mode); a path not listed is missing."""
-    def __init__(self, changed=None):
+    """Stands in for os.lstat and os.path.realpath on the /tmp code-server: path -> (owner uid, mode); a path not listed
+    is missing; `links` maps a path to where it resolves (default: itself)."""
+    def __init__(self, changed=None, links=None):
         self.entries = {extensions.TMP_CODE_SERVER: (1000, 0o100755), '/tmp/code-server/bin': (1000, 0o040755),
                         '/tmp/code-server': (1000, 0o040755), **(changed or {})}
+        self.links = links or {}
 
     def __call__(self, path):
         if str(path) not in self.entries:
@@ -305,8 +307,16 @@ class Stat:
         uid, mode = self.entries[str(path)]
         return type('Stat', (), {'st_uid': uid, 'st_mode': mode})
 
+    def realpath(self, path):
+        return self.links.get(str(path), str(path))
+
 
 CODER = {'CODER': 'true'}
+
+
+def trusted(stat, env=None, uid=1000) -> bool:
+    return extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, CODER if env is None else env, stat=stat, uid=uid,
+                                      realpath=stat.realpath)
 
 
 def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
@@ -372,27 +382,43 @@ def test_code_server_is_found_on_path_then_local_bin_then_tmp(tmp_path, monkeypa
 
 def test_tmp_code_server_needs_coder_env():
     # Review focus 3: /tmp is anyone's; only inside a Coder workspace is a code-server there the workspace's own.
-    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, CODER, stat=Stat(), uid=1000) is True
-    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, {}, stat=Stat(), uid=1000) is False
-    assert extensions.safe_tmp_binary(extensions.TMP_CODE_SERVER, CODER, stat=Stat(), uid=None) is False  # Windows
+    assert trusted(Stat()) is True
+    assert trusted(Stat(), env={}) is False
+    assert trusted(Stat(), uid=None) is False  # Windows
 
 
 def test_tmp_code_server_refused_when_world_or_group_writable():
     tmp = extensions.TMP_CODE_SERVER
-    for changed in ({tmp: (1000, 0o100777)}, {tmp: (1000, 0o100775)}, {'/tmp/code-server': (1000, 0o040777)},
-                    {'/tmp/code-server/bin': (1000, 0o040775)}):
-        assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat(changed), uid=1000) is False, changed
+    for changed in ({tmp: (1000, 0o100777)}, {tmp: (1000, 0o100775)}, {tmp: (1000, 0o100757)},
+                    {'/tmp/code-server': (1000, 0o040777)}, {'/tmp/code-server/bin': (1000, 0o040775)},
+                    {'/tmp/code-server/bin': (1000, 0o040757)}):
+        assert trusted(Stat(changed)) is False, changed
 
 
 def test_tmp_code_server_refused_when_another_user_owns_it():
     tmp = extensions.TMP_CODE_SERVER
     for changed in ({tmp: (0, 0o100755)}, {'/tmp/code-server': (1001, 0o040755)},
                     {'/tmp/code-server/bin': (0, 0o040755)}):
-        assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat(changed), uid=1000) is False, changed
+        assert trusted(Stat(changed)) is False, changed
     missing = Stat()
     del missing.entries[tmp]
-    assert extensions.safe_tmp_binary(tmp, CODER, stat=missing, uid=1000) is False
-    assert extensions.safe_tmp_binary(tmp, CODER, stat=Stat({tmp: (1000, 0o040755)}), uid=1000) is False  # a folder
+    assert trusted(missing) is False
+    assert trusted(Stat({tmp: (1000, 0o040755)})) is False  # a folder
+
+
+def test_tmp_code_server_follows_its_symlink_and_checks_the_real_folders():
+    # Ledger T2-M1: the standalone install's bin/code-server is a symlink into lib/; each real folder up to
+    # /tmp/code-server is checked too, and a target outside /tmp/code-server is refused.
+    tmp, real = extensions.TMP_CODE_SERVER, '/tmp/code-server/lib/code-server-4.0.0/bin/code-server'
+    tree = {tmp: (1000, 0o120777), real: (1000, 0o100755),
+            '/tmp/code-server/lib/code-server-4.0.0/bin': (1000, 0o040755),
+            '/tmp/code-server/lib/code-server-4.0.0': (1000, 0o040755), '/tmp/code-server/lib': (1000, 0o040755)}
+    assert trusted(Stat(tree, links={tmp: real})) is True
+    assert trusted(Stat({**tree, '/tmp/code-server/lib': (1000, 0o040777)}, links={tmp: real})) is False
+    assert trusted(Stat({**tree, '/tmp/code-server/lib/code-server-4.0.0': (0, 0o040755)}, links={tmp: real})) is False
+    assert trusted(Stat({**tree, '/tmp/evil/code-server': (1000, 0o100755), '/tmp/evil': (1000, 0o040755)},
+                        links={tmp: '/tmp/evil/code-server'})) is False
+    assert trusted(Stat({'/tmp/code-server/bin': (1000, 0o120777)})) is False  # a folder on the way is a symlink
 
 
 def test_claude_code_on_code_server_is_pinned(tmp_path, monkeypatch):
@@ -442,3 +468,71 @@ def test_no_editor_at_all_says_extensions_skipped(tmp_path, monkeypatch):
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0 and calls.commands == []
     assert 'No VS Code or code-server here: extensions skipped.' in out
+
+
+# -- j48 final fix pass (ledger T1-M2, T1-M4 = T2-M5, T2-M3, T2-M4)
+
+def test_a_named_removal_that_fails_says_so_and_exits_1(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code',))
+    vscode(world, **{'anthropic.claude-code': '2.1.301', 'ms-python.python': '1.0'})
+    fake(monkeypatch, Calls(codes={'ms-python.python': 2}))
+    code, out = world.run('install', '--machine', 'home', '--apply', '--remove-extension', 'ms-python.python')
+    assert code == 1 and 'VS Code could not remove ms-python.python (exit 2).' in out
+    assert 'Reload' not in out  # nothing changed in VS Code
+
+
+def test_a_named_removal_with_no_command_line_names_the_uninstall_and_exits_0(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code',))
+    vscode(world, **{'anthropic.claude-code': '2.1.301', 'ms-python.python': '1.0'})
+    monkeypatch.setattr(extensions, 'code_command', lambda ctx: None)
+    code, out = world.run('install', '--machine', 'home', '--apply', '--remove-extension', 'ms-python.python')
+    assert code == 0 and "VS Code's command line (`code`) was not found" in out
+    assert 'code --uninstall-extension ms-python.python' in out
+
+
+def test_code_server_without_a_command_line_names_its_own_commands_and_exits_0(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.claude-board'))
+    board(world, '0.10.0')
+    code_server(world, **{'redhat.java': '1.0'})
+    calls = Calls()
+    clis(monkeypatch, calls, server=None)
+    code, out = world.run('install', '--machine', 'home', '--apply', '--remove-extension', 'redhat.java')
+    assert code == 0 and calls.commands == []
+    assert "code-server's command line was not found" in out
+    assert 'code-server --install-extension anthropic.claude-code@2.1.319' in out
+    assert 'python mods/vscode-board/install.py --part board --code code-server' in out
+    assert 'code-server --uninstall-extension redhat.java' in out
+    assert 'Reload' not in out
+
+
+def test_reload_is_said_only_for_an_editor_where_something_changed(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'mechatroner.rainbow-csv'))
+    vscode(world, **{'mechatroner.rainbow-csv': '3.24.1'})
+    code_server(world, **{'anthropic.claude-code': '2.1.319'})
+    calls = Calls(codes={'anthropic.claude-code': 3})  # VS Code's one fails; code-server's rainbow-csv installs
+    clis(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and 'Installed code-server mechatroner.rainbow-csv' in out
+    assert 'Reload each code-server window to start or stop them.' in out
+    assert 'Reload each VS Code' not in out
+    calls.codes = {'anthropic.claude-code': 3, 'mechatroner.rainbow-csv': 3}
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and 'Reload' not in out
+
+
+def test_a_code_server_only_host_says_nothing_of_the_look_elsewhere(tmp_path, monkeypatch):
+    # Ledger T2-M4: linux.json is marked remote; with code-server the only editor there is no VS Code window elsewhere.
+    world = World(tmp_path)
+    world.machine({'root': '/data', 'skills': [], 'rules': ['one'], 'remote': True,
+                   'vscode_extensions': ['anthropic.claude-code', 'cide.claude-board']})
+    board(world, '0.10.0')
+    code_server(world)
+    clis(monkeypatch, Calls())
+    assert extensions.LOOK_ELSEWHERE not in world.run('install', '--machine', 'home')[1]
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and 'Installed code-server cide.claude-board' in out
+    assert extensions.LOOK_ELSEWHERE not in out

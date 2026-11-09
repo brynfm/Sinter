@@ -143,7 +143,17 @@ module "claude-code" {
 }
 ```
 
+Give each project its own folder under `workdir` and start Claude there (`cd ~/projects/<name> && claude`). The
+module's button opens `workdir` itself, and setting up a project there would make the whole projects folder one project.
+
 How Claude signs in is the administrator's choice. An API key helper (Claude Code's `apiKeyHelper` setting) keeps
 keys out of Terraform state. CIDE assumes the administrator also owns the workspace pods' network: an enforced
 NetworkPolicy, `automountServiceAccountToken: false` (without it, Claude can reach the Kubernetes API with the pod's
 token), and the egress rules.
+
+Some things do not work in a workspace, and some have not been tried yet. CIDE's look (its colour theme and font) never
+installs on a headless host. The sandbox stays off unless you ask for it with `cide.py install --sandbox`. Extensions
+for VS Code Server install only when its `code` command is on PATH, as it is in VS Code's own terminal; otherwise the
+install prints the commands to run there by hand. A code-server in `/tmp/code-server` is used only inside a Coder
+workspace. The mods' pane, board and notifications have not been tried in code-server, and CIDE has not been tried on
+WSL or Alpine.

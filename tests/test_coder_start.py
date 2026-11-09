@@ -88,7 +88,8 @@ class Workspace:
         self.shim('git', f'printf \'%s\\n\' "$*" >> "{log.as_posix()}"\nexec "{Path(GIT).as_posix()}" "$@"')
         return log
 
-    def start(self, **values) -> subprocess.CompletedProcess:
+    def start(self, before: str = '', cwd: Path | None = None, **values) -> subprocess.CompletedProcess:
+        """Run the script with `values` set (None = unset); `before`: PATH entries ahead of bin, `cwd` its folder."""
         env = dict(self.env)
         for name, value in values.items():
             if value is None:
@@ -99,9 +100,11 @@ class Workspace:
         first = self.bin.as_posix()
         if sys.platform == 'win32':
             first = '/' + first[0].lower() + first[2:]  # C:/x -> /c/x: a drive colon would split PATH
-        return subprocess.run([str(SH), '-c', 'PATH="$1:$PATH"; export PATH; exec sh "$2"', 'sh', first, str(SCRIPT)],
-                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', timeout=180)
+        # With `before`, the script is sourced: Git's sh makes a relative PATH entry absolute when it starts another.
+        run = '. "$2"' if before else 'exec sh "$2"'
+        return subprocess.run([str(SH), '-c', f'PATH="$1:$PATH"; export PATH; {run}', 'sh', before + first,
+                               str(SCRIPT)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding='utf-8', errors='replace', timeout=180, cwd=cwd)
 
 
 @pytest.fixture
@@ -218,7 +221,13 @@ def test_head_mismatch_exits_3(workspace, origin):
                                         ('http.https://example.invalid/.extraheader', 'AUTHORIZATION: secret-x'),
                                         ('http.extraheader', 'AUTHORIZATION: secret-x'),
                                         ('url.https://example.invalid/.insteadOf', 'file:///elsewhere'),
-                                        ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/cide.git')])
+                                        ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/cide.git'),
+                                        # ledger T3-M3: a rewrite to a URL with a token; a token only in a key
+                                        ('url.https://u:secret-x@example.invalid/.insteadOf', 'https://x.invalid/'),
+                                        ('http.https://u:secret-x@example.invalid/.sslVerify', 'true'),
+                                        # ledger SEC-N1: settings that run a command of the clone's choosing
+                                        ('core.hooksPath', '/secret-x/hooks'), ('core.fsmonitor', 'secret-x'),
+                                        ('core.sshCommand', 'ssh -i /secret-x')])
 def test_credential_helper_in_git_config_is_refused(workspace, origin, key, value):
     git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
     git('-C', workspace.clone, 'config', key, value)
@@ -229,11 +238,12 @@ def test_credential_helper_in_git_config_is_refused(workspace, origin, key, valu
     assert not (workspace.claude / 'cide' / 'installed.json').exists()
 
 
-def test_an_included_config_file_is_refused(workspace, origin, tmp_path):
+@pytest.mark.parametrize('key', ['include.path', 'includeIf.gitdir:/nowhere/.path'])  # includeIf: ledger T3-M3
+def test_an_included_config_file_is_refused(workspace, origin, tmp_path, key):
     included = tmp_path / 'included.cfg'
     included.write_text('[credential]\n\thelper = store\n', encoding='utf-8')
     git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
-    git('-C', workspace.clone, 'config', 'include.path', included.as_posix())
+    git('-C', workspace.clone, 'config', key, included.as_posix())
     run = workspace.start(CIDE_REF=origin[1])
     assert run.returncode == 3, said(run)
     assert "The clone's git config holds" in run.stdout
@@ -263,6 +273,55 @@ def test_a_clone_of_another_origin_is_refused(workspace, origin):
     assert run.returncode == 3, said(run)
     assert "The clone's origin is not CIDE_URL" in run.stdout
     assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_a_second_origin_url_ahead_of_cide_url_is_refused(workspace, origin, tmp_path):
+    # Ledger T3-M1 = SEC-N2: git fetches from the first origin URL; every one must be CIDE_URL.
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    git('-C', workspace.clone, 'config', 'remote.origin.url', (tmp_path / 'other.git').as_uri())
+    git('-C', workspace.clone, 'config', '--add', 'remote.origin.url', origin[0])
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 3, said(run)
+    assert "The clone's origin is not CIDE_URL" in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_a_hook_planted_in_the_clone_never_runs(workspace, origin, tmp_path):
+    # Ledger SEC-N1: fetch and checkout run with hooks off; a clone's own hooks would run with the workspace's access.
+    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
+    mark = tmp_path / 'hook-ran'
+    for name in ('post-checkout', 'reference-transaction'):
+        hook = workspace.clone / '.git' / 'hooks' / name
+        hook.write_bytes(f'#!/bin/sh\n: > "{mark.as_posix()}"\n'.encode('utf-8'))
+        hook.chmod(0o755)
+    run = workspace.start(CIDE_REF=origin[1])
+    assert run.returncode == 0, said(run)
+    assert not mark.exists()
+
+
+def test_follow_with_a_fresh_clone_whose_fetch_fails_exits_4(workspace, tmp_path):
+    # Ledger T3-M3: main is gone from origin, so the fetch fails and the new clone has nothing checked out.
+    url = bare_origin(tmp_path / 'no-main.git')
+    git('-C', tmp_path / 'no-main.git', 'symbolic-ref', 'HEAD', 'refs/heads/old')
+    git('-C', tmp_path / 'no-main.git', 'update-ref', '-d', 'refs/heads/main')
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 4, said(run)
+    assert 'The clone holds no checked-out CIDE to install.' in run.stdout
+    assert not (workspace.claude / 'cide' / 'installed.json').exists()
+
+
+def test_a_relative_python3_on_path_is_never_run(workspace, origin, tmp_path):
+    # Ledger T3-M3: `command -v` gives a relative PATH entry's python3 as `rel/python3`; the script takes
+    # /usr/bin/python3 instead (absent on Windows: sh says so and exits 127).
+    (workspace.bin / 'python3').unlink()
+    (tmp_path / 'rel').mkdir()
+    mark = tmp_path / 'relative-python3-ran'
+    relative = tmp_path / 'rel' / 'python3'
+    relative.write_bytes(f'#!/bin/sh\n: > "{mark.as_posix()}"\nexit 1\n'.encode('utf-8'))
+    relative.chmod(0o755)
+    run = workspace.start(before='rel:', cwd=tmp_path, CIDE_REF=origin[1])
+    assert not mark.exists(), said(run)
+    assert run.returncode == 0 or '/usr/bin/python3' in said(run), said(run)
 
 
 def test_fetch_failure_with_a_clone_installs_what_is_there(workspace, origin, tmp_path):

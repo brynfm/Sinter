@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Claude Code from npm on push and manual runs; the weekly run takes the newest (security SEC-N3). Bumped at each
+  # Claude Code updates check.
+  CLAUDE_CODE_PIN: '2.1.321'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
@@ -48,9 +53,11 @@ jobs:
           node-version: '22'  # newest 22.x: the mods' .mts tests need 22.18 or newer (mods/README.md)
 
       - name: Tools
+        env:
+          CLAUDE_CODE_VERSION: ${{ github.event_name == 'schedule' && 'latest' || env.CLAUDE_CODE_PIN }}
         run: |
           python -m pip install pytest==8.4.2
-          npm install -g @anthropic-ai/claude-code
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
           python --version
           node --version
           claude --version

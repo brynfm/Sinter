@@ -4,9 +4,11 @@
 # Env: CIDE_URL (required; no password, and no user but ssh's: sign-in = the workspace's credential helper), CIDE_REF
 # (40-hex commit), CIDE_FOLLOW=main (opt-in: newest main, CIDE_REF ignored), CIDE_DIR (absolute; default $HOME/cide),
 # CIDE_MACHINE (default linux). Empty = unset.
-# Exit: 2 bad input, before any git call; 3 the clone holds a credential or another origin, its checkout failed, or HEAD
-# is not the pinned commit; 4 nothing to install (no clone, or the fetch failed and the clone is not at the pin); else
-# cide.py install's exit code (1 = an edited file or uncommitted shipped files: its lines say which).
+# Exit: 2 bad input, before any git call; 3 the clone holds a credential, another origin or a setting that runs a
+# command, its checkout failed, or HEAD is not the pinned commit; 4 nothing to install (no clone; the fetch failed and
+# the clone is not at the pin; or, following main, the fetch failed and the clone has nothing checked out yet, as on a
+# first start); else cide.py install's exit code (1 = an edited file or uncommitted shipped files: its lines say which).
+# Fetch and checkout run with the clone's hooks and fsmonitor off: git runs no command the clone names.
 # Prints CIDE_DIR and git's own output (which names CIDE_URL and the commit once they passed the checks); never a value
 # it refuses.
 set -eu
@@ -110,24 +112,36 @@ case $python in
     *) python=/usr/bin/python3 ;;  # never a relative PATH entry
 esac
 
-check_clone() {  # exit 3 unless the clone's origin is CIDE_URL and its config holds no credential (security I2)
-    if [ "$(git -C "$dir" config --local --get remote.origin.url || true)" != "$url" ]; then
-        log "The clone's origin is not CIDE_URL: point it there (git remote set-url origin) or move the clone away."
-        exit 3
-    fi
+newline='
+'
+# Config keys refused (security I2; ledger SEC-N1: the core ones make git run a command the clone names)
+refused_keys='^(http\.(.*\.)?extraheader|credential\..*|url\..*|include\..*|includeif\..*'\
+'|core\.(hookspath|fsmonitor|sshcommand))'
+
+check_clone() {  # exit 3 unless each origin URL is CIDE_URL and the config holds no credential or command (security I2)
+    origins=$(git -C "$dir" config --local --get-all remote.origin.url || true)
+    [ -n "$origins" ] || origins=' '  # no origin URL: refused below like another one
+    saved_ifs=$IFS
+    IFS=$newline
+    for origin in $origins; do  # git fetches from the first; a later CIDE_URL must not hide it
+        if [ "$origin" != "$url" ]; then
+            log "The clone's origin is not CIDE_URL: point it there (git remote set-url origin) or move the clone away."
+            exit 3
+        fi
+    done
+    IFS=$saved_ifs
     if refuses_userinfo "$(git -C "$dir" remote get-url origin || true)"; then
         log "The clone's origin URL holds a user name or token: remove it (git remote set-url)."
         exit 3
     fi
-    if git -C "$dir" config --local --includes --get-regexp \
-        '^(http\.(.*\.)?extraheader|credential\..*|url\..*|include\..*|includeif\..*)' >/dev/null; then
-        log "The clone's git config holds an http extraheader, credential, url or include setting: remove it."
+    if git -C "$dir" config --local --includes --get-regexp "$refused_keys" >/dev/null; then
+        log "The clone's git config holds an http extraheader, credential, url, include, hooksPath, fsmonitor or"\
+" sshCommand setting: remove it."
         exit 3
     fi
     config=$(git -C "$dir" config --local --includes --list || true)
     saved_ifs=$IFS
-    IFS='
-'
+    IFS=$newline
     for line in $config; do
         if refuses_userinfo "${line%%=*}" || refuses_userinfo "${line#*=}"; then
             log "The clone's git config holds a URL with a user name or token: remove it."
@@ -138,7 +152,7 @@ check_clone() {  # exit 3 unless the clone's origin is CIDE_URL and its config h
 }
 
 check_out() {  # $1 what to check out: exit 3 when it fails, or when a pinned HEAD is not CIDE_REF after it
-    if ! git -C "$dir" checkout --force --detach "$1"; then
+    if ! git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$dir" checkout --force --detach "$1"; then
         log 'Could not check out CIDE: nothing installed.'
         exit 3
     fi
@@ -157,15 +171,13 @@ if [ ! -e "$dir/.git" ]; then
     fi
 fi
 check_clone
-if git -C "$dir" fetch origin "$fetch_ref"; then
+if git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$dir" fetch origin "$fetch_ref"; then
     check_out "$target"
 elif [ -n "$follow" ]; then
     log 'Could not fetch CIDE: installing the copy already here.'
 elif git -C "$dir" cat-file -e "$ref^{commit}"; then
     log 'Could not fetch CIDE: the pinned commit is here already, so that is checked out.'
     check_out "$ref"
-elif [ "$(git -C "$dir" rev-parse HEAD || true)" = "$ref" ]; then
-    log 'Could not fetch CIDE: the clone is at the pinned commit already.'
 else
     log 'Could not fetch CIDE_REF and the clone is at another commit: nothing installed.'
     exit 4

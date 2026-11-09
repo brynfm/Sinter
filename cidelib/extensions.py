@@ -25,7 +25,8 @@ INSTALL_TIMEOUT_SECONDS = 600  # CIDE's own: builds its .vsix, then installs it
 MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
 # Open VSX (code-server's marketplace): exact id, verified Anthropic namespace, pinned (j48 spec 3, security I4).
 CLAUDE_CODE = 'anthropic.claude-code'
-CLAUDE_CODE_OPEN_VSX_VERSION = '2.1.319'
+CLAUDE_CODE_OPEN_VSX_VERSION = '2.1.319'  # bumped at each Claude Code updates check; first install only (code-server's
+# own auto-update moves it after)
 # Coder's code-server module installs here; /tmp is anyone's, so only trusted by safe_tmp_binary (security I3).
 TMP_CODE_SERVER_ROOT = '/tmp/code-server'
 TMP_CODE_SERVER = TMP_CODE_SERVER_ROOT + '/bin/code-server'
@@ -103,25 +104,34 @@ def _own_version(ctx, key: str) -> str | None:
     return str(read_json(path, f'{posix(path)}').get('version', '')) if path.is_file() else None
 
 
-def safe_tmp_binary(path: str, env, stat=os.stat, uid=_OWN_UID) -> bool:
-    """Run /tmp's code-server only inside a Coder workspace (`CODER` set) and when it and each folder up to
-    /tmp/code-server is a regular file or folder of this user's, not group- or world-writable (review focus 3)."""
+def safe_tmp_binary(path: str, env, stat=os.lstat, uid=_OWN_UID, realpath=os.path.realpath) -> bool:
+    """Run /tmp's code-server only inside a Coder workspace (`CODER` set), when it resolves (its symlink followed: the
+    standalone install links bin/ into lib/) to a regular file under /tmp/code-server, and when that file and every
+    folder up to /tmp/code-server, on the path as named and on the real one, is this user's, not group- or
+    world-writable, and no folder is a symlink (review focus 3, ledger T2-M1)."""
     if uid is _OWN_UID:
         uid = os.getuid() if hasattr(os, 'getuid') else None
-    if uid is None or 'CODER' not in env or not str(path).startswith(TMP_CODE_SERVER_ROOT + '/'):
+    prefix = TMP_CODE_SERVER_ROOT + '/'
+    if uid is None or 'CODER' not in env or not str(path).startswith(prefix):
         return False
-    current = str(path)
-    while True:
+    real = str(realpath(path))
+    if not real.startswith(prefix):
+        return False
+    folders = []
+    for start in (str(path), real):
+        current = posixpath.dirname(start)
+        while current.startswith(prefix):
+            folders.append(current)
+            current = posixpath.dirname(current)
+    for current in [real] + list(dict.fromkeys(folders)) + [TMP_CODE_SERVER_ROOT]:
         try:
             info = stat(current)
         except OSError:
             return False
-        is_kind = stat_module.S_ISREG(info.st_mode) if current == str(path) else stat_module.S_ISDIR(info.st_mode)
+        is_kind = stat_module.S_ISREG(info.st_mode) if current == real else stat_module.S_ISDIR(info.st_mode)
         if not is_kind or info.st_uid != uid or info.st_mode & 0o022:
             return False
-        if current == TMP_CODE_SERVER_ROOT:
-            return True
-        current = posixpath.dirname(current)
+    return True
 
 
 def code_server_command(env=None, home=None) -> str | None:
@@ -175,7 +185,10 @@ def plan(ctx) -> Extensions | None:
 
 
 def _remote(ctx, extensions: Extensions) -> bool:
-    """A remote host: its machine list says `"remote": true`, or the only VS Code list here is VS Code Server's."""
+    """A remote host: its machine list says `"remote": true`, or the only VS Code list here is VS Code Server's. Not
+    when code-server is the only editor here: its window is a browser tab, no VS Code elsewhere (ledger T2-M4)."""
+    if extensions.editors and all(each.editor is CODE_SERVER for each in extensions.editors):
+        return False
     return ctx.machine.get('remote') is True or any(each.editor.name == 'vscode-server' for each in extensions.editors)
 
 
@@ -279,6 +292,7 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
         if cli is None:
             lines.append(_no_cli_line(each, removing))
             continue
+        changed = False  # the Reload line names only an editor where one install, update or removal took
         for step in each.missing:
             own = OWN.get(step.id.lower())
             if own:
@@ -292,12 +306,15 @@ def apply(ctx, extensions: Extensions | None, remove: list) -> tuple:
                                      MARKETPLACE_TIMEOUT_SECONDS)
                 lines.append(f'Installed {label} {step.id}' if result == 0 else
                              f'Could not install {step.id} in {label}: install it there by hand (CIDE carries on).')
+            changed = changed or result == 0
         for name in removing:
             result = run_command([cli, '--uninstall-extension', name])
             ok = ok and result == 0
             lines.append(f'Removed {label} {name}' if result == 0 else
                          f'{label} could not remove {name} (exit {result}).')
-        reload.append(label)
+            changed = changed or result == 0
+        if changed:
+            reload.append(label)
         added = added or bool(each.missing)
     if reload:
         lines.append(f'Reload each {" or ".join(dict.fromkeys(reload))} window to start or stop them.')
