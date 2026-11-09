@@ -10,7 +10,7 @@ from pathlib import Path
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP, _unstuck
+from sessions_base import _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP, _unstuck
 from sessions_files import load_session_files, _own_key, _payload, _reading, SessionFile, _writing
 from sessions_agreement import _agreement_owner
 from sessions_coordination import (
@@ -18,6 +18,7 @@ from sessions_coordination import (
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller, _waits_on
 from sessions_handover import _job_ref, _write_own
 from sessions_board import _caller_grant
+from sessions_park import park_of
 
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
@@ -154,6 +155,11 @@ def _go_answer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             _write_own(caller, payload, previous, 'clear the stuck line')
         print(f'Go (already started: {line}).')
         return 0
+    park = park_of(coordinator, caller.session_id, mine, now)
+    if park is not None:  # j55: before the pause and wait rules; work the user asks for in its own window never runs go
+        print(f'Not cleared: parked since {_clock(_stamp(park.since))} ({park.reason}), by {park.by}. Your own '
+              "user's requests go ahead.")
+        return STOP
     if day is not None and day.paused_at(now):  # before the cycle rule: a wait across a pause is accepted
         print(f'{_pause_text(day)}: start nothing new; write your status line and stop.')
         return STOP

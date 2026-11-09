@@ -141,6 +141,17 @@ def test_a_session_the_user_spoke_to_holds_a_place_and_says_when(tmp_path):
     assert data['day']['working'] == 1 and session(data, 'guns')['spokenAt'] is None
 
 
+def test_board_json_park_object_and_null(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, parks={SID_A: {
+        'by': 'self', 'since': '2026-10-06T19:30:00Z', 'until': '2026-10-06T22:00:00Z', 'reason': 'waits for review'}})
+    data = board_json(tmp_path)  # the autouse conftest checks the shape against board.ts
+    assert session(data, 'guns')['park'] == {'by': 'self', 'since': '2026-10-06T19:30:00Z',
+                                             'until': '2026-10-06T22:00:00Z', 'reason': 'waits for review'}
+    assert session(data, 'ships')['park'] is None
+
+
 def test_a_closed_day_says_when_it_closed(tmp_path):
     crew(tmp_path)
     coordinated(tmp_path)

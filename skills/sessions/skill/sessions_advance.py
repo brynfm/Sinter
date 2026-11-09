@@ -17,6 +17,7 @@ from sessions_directory import build_directory, Directory, _holder_name, resolve
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
                           _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_pace import places_now
+from sessions_park import park_of
 
 
 def _handles(numbers) -> str:
@@ -191,6 +192,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             waiting_on = [after for n in open_jobs if n in held for after in _holds(caller.root, n)
                           if after not in open_jobs]
             blocker = ('not running' if row is None or row.record is None else
+                       'parked' if park_of(current, row.session_id, file, now) is not None else
                        'holds a grant' if grant_for(current, row.session_id, row.record) is not None else
                        'stuck' if status is not None and status.stuck else
                        'waits on another session' if file is not None and file.waiting is not None else
@@ -272,10 +274,11 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
            now: datetime) -> bool:
     """decide.ts's `ready`, simply: next jobs of its own or queued work not held, no clearance left, not busy (its
-    ending Done turn apart), not waiting on anyone, not released by hand, no wait."""
+    ending Done turn apart), not waiting on anyone, not released by hand, no wait, not parked."""
     record, file = row.record, directory.files.get(row.session_id)
     if record is None or row.empty or file is None or row.coordinator or (
-            caller.own is not None and record.pid == caller.own.pid):
+            caller.own is not None and record.pid == caller.own.pid) or (
+            park_of(coordinator, row.session_id, file, now) is not None):
         return False
     status = file.status
     own_next = (any(n not in held for n in file.next_jobs) if file.next_jobs

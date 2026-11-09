@@ -263,6 +263,20 @@ def test_a_grant_refused_keeps_the_answer(crewed, capsys):
     assert read_coordinator(crewed)['grants'][SID_A]['granted'] == GRANTED
 
 
+def test_a_parked_session_gets_its_answer_and_no_place_back(crewed, capsys):
+    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT}, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'}})
+    ask(crewed, why=QUESTION)
+    capsys.readouterr()
+    assert relay(crewed, 'a1') == 0
+    assert capsys.readouterr().out == (
+        "No place given back: guns is parked (waits for review); it goes on once `park guns --off` lifts it, on the "
+        "user's word.\n"
+        f"Recorded the user's answer to guns a1. Wake guns: send to uds:{PIPE} the line: {WAKE}\n")
+    assert asks(crewed)[0]['answer'] == WORDS
+    assert read_coordinator(crewed)['grants'][SID_A]['granted'] == GRANTED
+
+
 def test_a_closed_session_gets_its_answer_when_it_next_runs(crewed, capsys):
     ask(crewed, why=QUESTION)
     capsys.readouterr()

@@ -27,6 +27,7 @@ from sessions_files import (
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
 from sessions_day import _as_coordinator, _clearance_of, _grant_to
+from sessions_park import park_of
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine,
     resolve_session, Row, send_address, _session_caller)
@@ -613,12 +614,19 @@ def _place_back(root: Path, env: Mapping[str, str], now: datetime, who: Who, row
                 directory: Directory, coordinated: tuple[Caller, Coordinator],
                 state_of: Callable[[int, int | None], State]) -> None:
     """An answered session with no clearance left, in an open day not paused, cleared for one more task: the answer
-    lets it go on. A refused grant keeps the answer: the session goes on when it gets a place."""
+    lets it go on. A refused grant keeps the answer: the session goes on when it gets a place; a parked one, when
+    lifted."""
     caller, coordinator = coordinated
     day = coordinator.day
     if day is None or not day.open or day.paused_at(now):
         return
     if row is not None and _clearance_of(coordinator, row, directory.files.get(row.session_id))[1]:
+        return
+    park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
+    if park is not None:  # j55: a grant would be refused; it goes on when lifted, not when a place frees
+        ends = f', or at {_clock(_stamp(park.until))} when it ends' if park.until is not None else ''
+        print(f'No place given back: {who.name} is parked ({park.reason}); it goes on once `park {_named(who)} --off` '
+              f"lifts it, on the user's word{ends}.")
         return
     try:
         with contextlib.redirect_stdout(io.StringIO()):  # grant's own line asks for a handover: not this one's

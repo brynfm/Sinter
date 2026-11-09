@@ -32,6 +32,8 @@ export type BoardQueued = { id: number; job: string; queued: string; sender?: { 
 export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; turn?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean }
 // A named group of sessions (the agreement's `## Spaces`; sessions.py spaces design §1): grouping only.
 export type BoardSpace = { name: string; purpose: string; sessions: string[]; folders: string[] }
+// A session parked (`sessions.py park`, j55): never ready, nudged, placed or granted. `until` null: until lifted.
+export type Park = { by: 'coordinator' | 'self'; since: string; until: string | null; reason: string }
 
 export type BoardSession = {
   name: string | null
@@ -61,6 +63,7 @@ export type BoardSession = {
   place?: 'busy' | 'cleared' | 'spoken' | null
   spokenAt?: string | null
   space?: string | null
+  park?: Park | null // absent (older sessions.py) or null: not parked; readers test `!= null`
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the

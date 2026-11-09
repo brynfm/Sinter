@@ -574,11 +574,12 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
 
 def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
     """Why a running session holds a place at once: 'busy' (a turn running), 'cleared' (clearance left), 'spoken'
-    (the user prompted it lately; a release does not undo that); None: it holds none."""
+    (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken
+    only, never its clearance."""
     file = directory.files.get(row.session_id)
     if row.record.status == 'busy':
         return 'busy'
-    if _clearance_of(coordinator, row, file)[1]:
+    if park_of(coordinator, row.session_id, file, now) is None and _clearance_of(coordinator, row, file)[1]:
         return 'cleared'
     return 'spoken' if _spoken(file, now) is not None else None
 

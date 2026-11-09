@@ -38,6 +38,7 @@ from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
 from sessions_pace import places_now
+from sessions_park import Park, park_of
 from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import read_remote
@@ -400,7 +401,8 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
                      owner: str, directory: Directory) -> list[str]:
-    """A running session on the board: its state and status line, next tasks, clearance, stuck line and details."""
+    """A running session on the board: its state and status line, next tasks, park, clearance, stuck line and
+    details."""
     lines = []
     status = file.status if file is not None else None
     name = row.name or row.short_id
@@ -415,6 +417,10 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
         lines.append(f'{name} ({state}; status {_age(status.at, now)} old{stale}): {doing}')
         if status.next:
             lines.append('  next: ' + '; '.join(_with_handles(status, file)[:BOARD_NEXT_MAX]))
+    park = park_of(coordinator, row.session_id, file, now)
+    if park is not None:
+        until = f', until {_clock(_stamp(park.until))}' if park.until is not None else ''
+        lines.append(f'  parked: {park.reason} (by {park.by} since {_clock(_stamp(park.since))}{until})')
     grant, left = _clearance_of(coordinator, row, file) if coordinator is not None else (None, 0)
     if grant is not None:
         lines.append(f'  cleared: {left} of {grant.count} left ({grant.tasks})')
@@ -817,6 +823,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         released = releases.get(row.session_id)
         place = _place(coordinator, row, directory, now) if coordinator is not None and record is not None else None
         spoken = _spoken(file, now)
+        park = park_of(coordinator, row.session_id, file, now)
         data['sessions'].append({
             'name': row.name, 'id': row.session_id, 'shortId': row.short_id,
             'state': record.status if record is not None else row.status,
@@ -837,7 +844,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'asks': _asks_data(file, record, now),
             'queued': [_queued_data(item, directory) for item in _queued_of(coordinator, row.session_id, file)],
             'countsAsWorking': row.session_id in working, 'place': place if row.session_id in working else None,
-            'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name)})
+            'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
+            'park': _park_data(park) if park is not None else None})
     for entry in directory.dormant:
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
@@ -856,6 +864,12 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     return data
 
 
+def _park_data(park: Park) -> dict:
+    """A park as board.ts's Park reads it: stamps as `releasedAt`."""
+    return {'by': park.by, 'since': _stamp(park.since), 'until': _stamp(park.until) if park.until is not None else None,
+            'reason': park.reason}
+
+
 def _caller_grant(coordinator: Coordinator, caller: Caller, mine: SessionFile | None) -> Grant | None:
     """The caller's grant: its own, else the conversation its file was carried over from (a /clear)."""
     grant = grant_for(coordinator, caller.session_id, caller.own)
@@ -868,16 +882,21 @@ def _here_part(text: str) -> str:
     return text if len(text) <= HERE_PART_MAX else text[:HERE_PART_MAX - 3] + '...'
 
 
-def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], status: Status | None) -> str:
-    """A session's own line: its current job (stage, plan progress) or what it says it is doing, what is left of its
-    grant, its next job; a wait last. A question for the user is the whole line."""
+def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], status: Status | None,
+               park: Park | None = None) -> str:
+    """A session's own line: its park first (j55), its current job (stage, plan progress) or what it says it is doing,
+    what is left of its grant, its next job; a wait last. A question for the user is the whole line."""
     kind = _stuck_kind(status)
     if kind == 'user':
         return _cut(f'waiting on you: {status.stuck}')
+    parts = []
+    if park is not None:
+        until = f' until {_clock(_stamp(park.until))}' if park.until is not None else ''
+        parts.append(f'parked{until}: {_here_part(park.reason)}')
     if job is not None:
-        parts = [f"j{job['id']} {_job_progress(job)}"]
+        parts.append(f"j{job['id']} {_job_progress(job)}")
     else:
-        parts = [_here_part(status.doing) if status is not None and status.doing else 'no current task']
+        parts.append(_here_part(status.doing) if status is not None and status.doing else 'no current task')
     if left is not None:
         parts.append(f'cleared {left[0]} of {left[1]}')
     if next_jobs:
@@ -970,7 +989,8 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
         grant = _caller_grant(coordinator, caller, mine)
         if grant is not None:
             left = (clearance(grant, mine.starts if mine is not None else ()), grant.count)
-    return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine))
+    park = park_of(coordinator, caller.session_id, mine, now)
+    return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine), park)
 
 
 def run_state(root: Path, env: Mapping[str, str], session: str | None,

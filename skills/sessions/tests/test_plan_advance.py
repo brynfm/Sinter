@@ -292,6 +292,29 @@ def test_a_free_place_no_item_can_take_needs_you_naming_the_ready_and_each_block
     assert out['needs'] == [{'sig': f'free:{SID_A}:j3', 'text': '3 places free; ready: guns; p1 ships: not running'}]
 
 
+def park(root, session):
+    assert sessions.run_park(root, me(root, sid=SID_C, pid=102), NOW, session, 'waits for review', None, False,
+                             state_of=alive) == 0
+
+
+def test_advance_never_grants_a_parked_session(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    park(tmp_path, 'guns')
+    # the user talks to guns: it holds a place (2 free), and its blocker is parked, named before spoken
+    sessions.run_spoke(tmp_path, me(tmp_path), NOW - timedelta(minutes=5))
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['sends'] == [] and role(tmp_path).grants == ()
+    assert out['needs'] == [{'sig': f'free:{SID_B}:j1', 'text': '2 places free; ready: ships; p1 guns: parked'}]
+
+
+def test_advance_ready_excludes_parked(tmp_path, capsys):
+    setting(tmp_path)
+    park(tmp_path, 'ships')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'] == [{'sig': f'free:{SID_A}:', 'text': '3 places free; ready: guns'}]
+
+
 def test_an_item_follows_its_session_across_a_clear(tmp_path, capsys):
     setting(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', status=status('recoil', 'spread'), pid=100, procStart=str(START + 100),

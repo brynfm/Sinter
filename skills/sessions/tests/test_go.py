@@ -68,6 +68,20 @@ def test_work_its_running_sender_waits_on_goes_with_the_day_closed_and_is_record
                               'at': '2026-10-06T20:00:00Z'}
 
 
+def test_go_refuses_a_parked_session_before_the_wait_rule(tmp_path, capsys):
+    paced(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'}})
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')],
+             status={'doing': '', 'next': ['fit the craft guns'], 'stuck': '', 'at': '2026-10-06T19:00:00Z'})
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
+    assert go(tmp_path, entry='j1') == sessions.STOP
+    since = sessions._clock('2026-10-06T19:30:00Z')
+    assert capsys.readouterr().out == (f"Not cleared: parked since {since} (waits for review), by coordinator. Your "
+                                       "own user's requests go ahead.\n")
+    assert read_file(tmp_path).get('starts') in (None, [])  # nothing started
+
+
 def test_a_sender_waiting_through_another_session_counts_too(tmp_path, capsys):
     paced(tmp_path)
     write_record(tmp_path, 103, SID_D)

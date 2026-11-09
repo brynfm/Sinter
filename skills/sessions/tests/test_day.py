@@ -281,6 +281,46 @@ def test_taking_back_a_grant_frees_an_idle_sessions_place_and_the_users_prompt_s
         grant(tmp_path, 'UI', 1, now=NOW + timedelta(minutes=2))
 
 
+def parked(root, sid):
+    """A park written straight into the coordinator's record, its grant left standing (as `park` never leaves it):
+    the place rule alone is tested."""
+    data = role(root).data
+    data['parks'] = {sid: {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'review'}}
+    sessions.write_coordinator(project(root), data, '2026-10-06T19:30:00Z')
+
+
+def test_a_parked_idle_session_holds_no_place(tmp_path):
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')  # guns: a turn is running
+    ui(tmp_path)
+    day(tmp_path, 'open', unlimited=True, at_once=2)
+    grant(tmp_path, 'ships', 2)
+    parked(tmp_path, SID_B)  # ships: cleared, idle, parked
+    assert grant(tmp_path, 'UI', 1) == 0  # guns and UI: ships holds none
+
+
+def test_a_parked_session_the_user_talks_to_holds_a_place(tmp_path):
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    ui(tmp_path)
+    day(tmp_path, 'open', unlimited=True, at_once=2)
+    spoke(tmp_path, SID_B, 101)
+    parked(tmp_path, SID_B)
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+        grant(tmp_path, 'UI', 1)
+
+
+def test_a_parked_busy_session_holds_a_busy_place(tmp_path):
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    ui(tmp_path)
+    day(tmp_path, 'open', unlimited=True, at_once=2)
+    parked(tmp_path, SID_B)
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: busy\)'):
+        grant(tmp_path, 'UI', 1)
+
+
 def test_a_release_of_a_session_with_no_grant_takes_nothing_back(tmp_path, capsys):
     coordinated_crew(tmp_path)
     day(tmp_path, 'open', unlimited=True)

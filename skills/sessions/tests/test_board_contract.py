@@ -51,3 +51,12 @@ def test_the_real_board_ts_holds_the_board_and_its_parts():
     types = contract.board_types()
     assert {'Board', 'BoardSession', 'BoardStatus', 'BoardJob', 'BoardBudget'} <= set(types)
     assert types['Board'][0] == 'object' and 'sessions' in types['Board'][1]
+
+
+def test_the_real_board_ts_reads_a_sessions_park_as_optional_park_or_null():
+    types = contract.board_types()
+    assert types['BoardSession'][1]['park'] == (True, ('union', [('ref', 'Park'), ('ref', 'null')]))
+    park = {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'review'}
+    assert contract.problems(park, ('ref', 'Park'), types) == []
+    assert contract.problems({**park, 'by': 'user'}, ('ref', 'Park'), types) == [
+        "Park.by: 'user' where board.ts says 'coordinator' | 'self'"]

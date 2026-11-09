@@ -36,6 +36,21 @@ def test_the_board_shows_each_sessions_state_status_requests_and_wait_never_thei
     assert 'SECRET' not in text
 
 
+def test_board_row_shows_parked_line(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, parks={
+        SID_A: {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'},
+        SID_B: {'by': 'self', 'since': '2026-10-06T19:40:00Z', 'until': '2026-10-06T22:00:00Z', 'reason': 'usage'}})
+    lines = board(tmp_path, sid=SID_C, pid=102).splitlines()
+    since, later, until = (sessions._clock(stamp) for stamp in (
+        '2026-10-06T19:30:00Z', '2026-10-06T19:40:00Z', '2026-10-06T22:00:00Z'))
+    guns, ships = (next(at for at, line in enumerate(lines) if line.startswith(f'{name} ('))
+                   for name in ('guns', 'ships'))
+    assert lines[guns + 1] == f'  parked: waits for review (by coordinator since {since})'
+    assert lines[ships + 1] == f'  parked: usage (by self since {later}, until {until})'
+
+
 def test_the_header_names_the_coordinator_and_only_it_is_pointed_to_its_instructions(tmp_path):
     crew(tmp_path)
     coordinated(tmp_path)

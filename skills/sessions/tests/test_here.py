@@ -124,6 +124,22 @@ def test_here_json_for_the_coordinator_carries_its_own_part_and_the_day(tmp_path
     assert matches_the_mods_here_type(found)
 
 
+def test_here_shows_own_park(tmp_path, capsys):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': '2026-10-06T22:00:00Z', 'reason': 'review'}})
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'Reading the board', 'next': [], 'stuck': '',
+                                                  'at': '2026-10-06T19:48:00Z'})
+    assert sessions.run_here(tmp_path, me(tmp_path), NOW, state_of=alive) == 0
+    until = sessions._clock('2026-10-06T22:00:00Z')
+    assert capsys.readouterr().out == f'parked until {until}: review · Reading the board\n'
+    found = here_json(tmp_path, capsys)
+    assert found['session']['park']['reason'] == 'review' and matches_the_mods_here_type(found)
+    assert sessions._here_line(None, None, (), None, sessions.Park('self', NOW, None, 'usage')) == (
+        'parked: usage · no current task')
+
+
 def test_here_json_outside_a_set_up_project_is_null(tmp_path, capsys):
     assert cli(tmp_path, 'here', '--json', **me(tmp_path)) == 0
     assert capsys.readouterr().out == 'null\n'
