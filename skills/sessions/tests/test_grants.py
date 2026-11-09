@@ -1,6 +1,7 @@
 """Tests for `grants` (j55 D5): the standing grants, the parks and the recent take-backs, read-only."""
 import sessions
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, read_coordinator
+from helpers import (NOW, cli, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, read_coordinator,
+                     refuse_database)
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 GRANT = {'name': 'guns', 'count': 3, 'tasks': 'j1, j2', 'granted': '2026-10-06T19:30:00Z', 'pid': 100,
@@ -46,3 +47,40 @@ def test_grants_with_nothing_says_so(tmp_path, capsys):
     coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY)
     assert grants(tmp_path) == 0
     assert capsys.readouterr().out == 'No grants, parks or recent take-backs.\n'
+
+
+def test_grants_runs_with_the_database_refused_for_writes(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT})
+    refuse_database(monkeypatch)
+    capsys.readouterr()
+    assert cli(tmp_path, 'grants', **me(tmp_path, sid=SID_C, pid=102)) == 0  # through main: the write scope is real
+    assert capsys.readouterr().out.startswith('guns: ')
+
+
+def test_grants_names_a_plan_item_only_when_its_tasks_match_exactly(tmp_path, capsys):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(
+        tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT},
+        plan=[{'id': 'p1', 'name': 'guns', 'sessionId': SID_A, 'state': 'granted', 'tasks': 'j5'},
+              {'id': 'p2', 'name': 'guns', 'sessionId': SID_A, 'state': 'granted', 'tasks': 'j6'}])
+    assert grants(tmp_path) == 0
+    assert capsys.readouterr().out == f'guns: 3 of 3 left (j1, j2), granted {sessions._clock(GRANT["granted"])}' + chr(10)
+    coordinator_file(
+        tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT},
+        plan=[{'id': 'p1', 'name': 'guns', 'sessionId': SID_A, 'state': 'granted', 'tasks': 'j5'},
+              {'id': 'p2', 'name': 'guns', 'sessionId': SID_A, 'state': 'granted', 'tasks': 'j1, j2'}])
+    assert grants(tmp_path) == 0
+    assert capsys.readouterr().out.endswith(', plan p2' + chr(10))
+
+
+def test_a_grant_whose_session_is_not_running_shows_no_left_count(tmp_path, capsys):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT})
+    assert sessions.run_grants(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW,
+                               state_of=lambda pid, start: sessions.State.GONE if pid == 100 else sessions.State.RUNNING) == 0
+    assert capsys.readouterr().out == (f'guns: grant of 3 (j1, j2), granted {sessions._clock(GRANT["granted"])}; '
+                                       'not running' + chr(10))

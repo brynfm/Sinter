@@ -45,6 +45,7 @@ def test_brief_with_json_exits_2(tmp_path, capsys):
     assert cli(tmp_path, 'board', '--brief', '--json', **env) == 2
     assert '--brief' in capsys.readouterr().out
     assert cli(tmp_path, 'board', '--brief', '--publish', **env) == 2
+    assert cli(tmp_path, 'board', '--brief', '--loop', **env) == 2
     assert cli(tmp_path, 'board', '--brief', **env) == 0  # the text view alone
 
 

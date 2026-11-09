@@ -179,6 +179,13 @@ def test_list_marks_a_closed_sessions_park(tmp_path, capsys):
     assert out_of(capsys) == [f'guns: by coordinator since {clock(NOW)}: {REASON} (closed)']
 
 
+def test_bare_park_with_none_parked_says_so(tmp_path, capsys):
+    setting(tmp_path)
+    capsys.readouterr()
+    assert park(tmp_path) == 0
+    assert capsys.readouterr().out == 'No session is parked.' + chr(10)
+
+
 def test_bare_park_writes_nothing(tmp_path, capsys, monkeypatch):
     setting(tmp_path)
     park(tmp_path, 'guns', REASON)

@@ -872,7 +872,7 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
     """`grants` (j55 D5): a line per standing grant (session, what is left of its count, its tasks, when granted, the
     plan item it came from), then the parks, then the take-backs of the last ACTIVE_MINUTES. Read-only, so a
     coordinator reads what stands without the board's rest."""
-    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
+    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=False)  # a listing: no write transaction
     coordinator = project_coordinator(caller.root)
     if coordinator is None:
         raise Refusal("This project has no coordinator: grants are kept in the coordinator's record (/sessions, §8).")
@@ -881,11 +881,14 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
     lines = []
     for grant in coordinator.grants:
         ids = _ids_of(directory, grant.session_id)
-        mine = [item for item in items if item['sessionId'] in ids]
-        item = next((item for item in mine if item['tasks'] == grant.tasks), mine[0] if mine else None)
-        lines.append(f'{grant.name}: {_grant_left(coordinator, grant, directory)} of {grant.count} left ({grant.tasks}), '
-                     f'granted {_clock(grant.granted)}' + (f', plan {item["id"]}' if item is not None else '')
-                     + ('' if _grant_row(coordinator, grant, directory) is not None else ' (not running)'))
+        item = next((item for item in items if item['sessionId'] in ids and item['tasks'] == grant.tasks), None)
+        plan = f', plan {item["id"]}' if item is not None else ''  # named only when its tasks are the grant's
+        if _grant_row(coordinator, grant, directory) is None:  # no count: its starts are in a file not read here
+            lines.append(f'{grant.name}: grant of {grant.count} ({grant.tasks}), granted {_clock(grant.granted)}{plan}; '
+                         'not running')
+        else:
+            lines.append(f'{grant.name}: {_grant_left(coordinator, grant, directory)} of {grant.count} left '
+                         f'({grant.tasks}), granted {_clock(grant.granted)}{plan}')
     lines += [f'parked: {line}' for line in _park_lines(coordinator, directory, now)]
     for session_id, moment in sorted(_releases(coordinator).items(), key=lambda pair: pair[1]):
         if timedelta(0) <= now - moment <= timedelta(minutes=ACTIVE_MINUTES):
