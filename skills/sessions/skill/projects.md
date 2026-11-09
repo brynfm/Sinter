@@ -6,7 +6,8 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 ## Commands
 
 - `project new "<name>" --due YYYY-MM-DD --why "<reason>" [--start YYYY-MM-DD]`: you lead it. No date yet: leave out
-  `--due`. The coordinator never leads: it names one, `--lead <session>`.
+  `--due`. The coordinator never leads: it names one, `--lead <session>`. A stack choice, or an architecture
+  change across two or more sessions' parts: the `architect` session leads (suggest.md), when one is open.
 - `project p1`: its numbers, phases, tasks by session (held ones marked), history.
 - `project p1 --due YYYY-MM-DD --why "<reason>"` (a new date always says why; `--due none` too), `--name`, `--start`,
   `--lead <session>`: its lead or the coordinator.

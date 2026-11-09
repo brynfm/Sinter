@@ -17,6 +17,12 @@ the script in this folder, as in SKILL.md.
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
    reason and let the user trim. An empty or young repo (no area with steady work yet): one session, no
    coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work.
+   **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
+   features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
+   Files every slice touches (a shared types file, the app shell): list them in the project's CLAUDE.md as
+   `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
+   coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
+   clears one such task at a time.
    **Backup, every project, outside the sizing rule:** a `backup` session in the space holding the project's
    workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
    edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the
@@ -37,6 +43,27 @@ the script in this folder, as in SKILL.md.
    riskiest first. How many run, and when, the coordinator and the user decide. It fixes nothing in other sessions'
    files: findings go to their owners. A session already holding the project's security work takes the role.
    Starter prompt: write the audit plan, then audit its riskiest unit.
+   **Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session opens when a stack is
+   chosen or replaced, or an architecture change touches two or more sessions' parts. It leads that project
+   (projects.md): `/project-analysis`, the user decides, `/project-design`, build pieces handed to their owners by
+   job, then the stacks contribution. Each stack or architecture decision is the user's word. Nothing built is a
+   commitment: it weighs the current stack on today's versions, keeping nothing because it exists. Not: building
+   pieces, pacing, audits, the test map. It closes once the pieces are handed out; adopt it again for the next such
+   decision. One session in the project: that session leads instead. Starter prompt: the trigger and the capability;
+   `/project-analysis`; an independent review of the draft (Fable at `xhigh` for money or security work); the user
+   decides; `/project-design`; hand pieces out by job; offer the stacks contribution.
+   **Brand, every project with a public name, outside the sizing rule** (a site, app, store, game or published tool;
+   not an internal tool): a `brand` session opens before the first public release or domain purchase, or on a
+   naming or renaming. It owns the name's viability (trademark registers and name clashes in each market it sells
+   in, confusion with large brands), domain and handle research, records of permission for third-party names,
+   images and works the project shows, a dated proof log of each search and its source (knowledge skill), and later
+   the brand files pages read. Not: page copy or UI, the site build, the stack. Research and a recommendation only:
+   buying a domain or handle, filing a trademark or forming a company is the user's decision and spend; it names what
+   only a trademark attorney can clear and gives no legal advice. Quiet after; it reopens for a rename, a new market
+   or a filing. Starter prompt: ask the user the facts that decide the search (countries, owning body, stylisation);
+   check the registers (USPTO, EUIPO through TMview, UKIPO, WIPO Global Brand Database, by Nice class), clashes,
+   domains and handles; rate the risk with sources; propose alternatives if it is weak; record; recommend in plain
+   words.
 4. **Name what no one covers:** the survey's uncovered folders, with their commit counts.
 5. **One space at a time.** For each session: a name, short (Claude's tabs are narrow: one or two words, an area
    prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`, as

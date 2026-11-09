@@ -278,6 +278,28 @@ def test_suggest_md_offers_a_security_session_in_every_project_with_an_audit_pla
     assert 'one a day' not in suggest
 
 
+
+def test_suggest_md_allows_vertical_slices_and_the_coordinator_sequences_hotspot_files():
+    # j57 (GitHub #31): a part may be a feature end to end; files every slice touches are listed and reworked one task
+    # at a time, or in a worktree landed by a fast-forward merge.
+    suggest = ' '.join(text('suggest.md').split())
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'a vertical feature slice (its types, logic, UI and tests)' in suggest
+    assert '`Hotspot files: <paths>:' in suggest and 'git merge --ff-only' in suggest
+    assert 'nor two tasks reworking one hotspot file' in coordinator
+
+
+def test_suggest_md_offers_an_architect_on_a_cross_cutting_decision_and_a_brand_session_for_a_public_name():
+    # j61, j64 (from another project, 2026-11-09): named roles, each opened only on its trigger, research and the
+    # user's word for every decision; brand gives no legal advice and spends nothing.
+    suggest = ' '.join(text('suggest.md').split())
+    projects = ' '.join(text('projects.md').split())
+    assert '**Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session' in suggest
+    assert 'closes once the pieces are handed out' in suggest and 'One session in the project: that session leads' in suggest
+    assert '**Brand, every project with a public name, outside the sizing rule**' in suggest
+    assert "the user's decision and spend" in suggest and 'gives no legal advice' in suggest
+    assert 'the `architect` session leads (suggest.md)' in projects
+
 def test_go_has_a_new_task_pick_its_skills_and_a_handover_names_one_only_for_a_clear_fit():
     # j438 (the user, 2026-10-21): skills went unused; the session picks the ones that fit each task itself, and a
     # handover names one only when it is a clear win, never as an order.

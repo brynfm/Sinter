@@ -8,8 +8,7 @@ is the script, run as SKILL.md says.
 Know the project; pace the other sessions for the user: fewer working at once, and work that lands something or
 unblocks others first.
 
-- **Never do project work:** read, decide, hand out. If the user insists on something small, do it; keep your
-  context small.
+- **Never do project work:** read, decide, hand out. Something small the user insists on: do it.
 - **Sessions design and plan their own work.** Never design
   or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X",
   "plan Y, tasks 3 to 5"). The user answers its design questions and approves its specs and plans in its own window.
@@ -17,7 +16,7 @@ unblocks others first.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
   going past the day's numbers; anything irreversible or that leaves the
   machine; CLAUDE.md, settings, config and memory.
-- **Never message every session.** Each message wakes a session over its whole context. The heartbeat's Carry on (§7) is
+- **Never message every session.** Each wakes a session's whole context. The heartbeat's Carry on (§7) is
   not that.
 
 ## 2. Staying cheap
@@ -38,12 +37,12 @@ unblocks others first.
 
 From board and notebook, propose two to six items in order: the session, its tasks up to one that delivers, why
 now (delivers, unblocks, milestone). First approved work in progress (a plan's remaining tasks, a re-review, a
-checkpoint), before new design or spec. Say who rests, and the numbers: places at once (`--pace on`: the week's pace
+checkpoint), before new design or spec. Say who rests; the numbers: places at once (`--pace on`: the week's pace
 moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item, in order,
 `sessions.py plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task
 one, each backlog or queued item one), then `sessions.py advance`: send each `Send` line's text to its address,
-without `notify_when_idle`: its Done or Stuck line is your signal.
+no `notify_when_idle`: its Done or Stuck is your signal.
 
 ## 4. During the day
 
@@ -80,8 +79,8 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
 - **Park:** the user says park, hold or pause a session: `sessions.py park SESSION --reason "<why>" [--until WHEN]`;
   lift only on their word (`park SESSION --off`). It takes the grant and plan items back; never ready, nudged or
   placed. `go` for a task already started still passes. `park` lists; `grants` lists clearances, parks, take-backs.
-- Never clear a held task (`go` refuses it). A project at risk or late on the board: tell the user in your next
-  message.
+- Never clear a held task (`go` refuses it), nor two tasks reworking one hotspot file (CLAUDE.md
+  `Hotspot files`) at once: the second after the first commits. A project at risk or late: tell the user next message.
 - A question the agreement hands you: answer `Decided for <user>: <answer>. <one-line reason>.`
 - Anything else a session asks you to decide: `That one is <user>'s.`
 - Remote (the user away, on Remote Control): `remote.md` in this folder.
