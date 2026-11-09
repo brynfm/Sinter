@@ -20,7 +20,7 @@ description: Better Auth: self-hosted sign-in for a TypeScript web app; users in
 
 ## Cons
 
-- The app owns auth security: the security session audits it; patch releases are the app's job.
+- The app owns auth security: a security review audits it; patch releases are the app's job.
 
 ## Lessons
 

@@ -47,6 +47,9 @@ missing here = not packed; say so, never guess its content.
    - A web site or app for many users: [public-web-site](stacks/public-web-site.md); typed code
      [typescript-web](pieces/typescript-web.md); page checks [playwright-python](pieces/playwright-python.md) (needs a
      machine with a browser; not in chat); hosting a public site the user owns: [vercel](pieces/vercel.md).
+     An app that takes payments or sign-ins, one researched set (suggested): [nextjs](pieces/nextjs.md),
+     [postgres-drizzle](pieces/postgres-drizzle.md), [better-auth](pieces/better-auth.md),
+     [stripe-connect](pieces/stripe-connect.md).
    - A small web app with stored data: [python](pieces/python.md) +
      [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md); hosting is the org's (below).
    - Python data work or a script that runs anywhere: [python](pieces/python.md),

@@ -21,6 +21,10 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 - [typescript-web](../pieces/typescript-web.md): language, typecheck, tests, dev-server run check
 - [gate-scripts](../pieces/gate-scripts.md): gates exit non-zero, quiet output
 - [vercel](../pieces/vercel.md): hosting, previews per branch, AI agent runtime (optional)
+- [nextjs](../pieces/nextjs.md): framework for an app with pages, forms and an API (optional)
+- [postgres-drizzle](../pieces/postgres-drizzle.md): database where money or locks matter; two test tiers (optional)
+- [better-auth](../pieces/better-auth.md): self-hosted sign-in, passkeys, 2FA (optional)
+- [stripe-connect](../pieces/stripe-connect.md): marketplace payments held until release (optional)
 
 ## Tools
 
@@ -39,4 +43,5 @@ tests, Playwright end-to-end, dev-server run check).
 
 ## Gaps
 
-- No framework, hosting, auth or database chosen: research per project (knowledge skill), record why.
+- Framework, database, auth and payments: one researched set (nextjs, postgres-drizzle, better-auth, stripe-connect,
+  2026-11), none built yet; another project still researches its own (knowledge skill) and records why.

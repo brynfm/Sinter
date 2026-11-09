@@ -151,14 +151,15 @@
         "skills/stacks/skill/choose.md": "695306f55d0765e0714aa70f0d8e693d4511816d38ed7f397b008c471f456c98",
         "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
-        "skills/stacks/skill/stacks/public-web-site.md": "3be2f20d82f30a73458c895ef557d7f26d1f7b680bb187303ad76d32a65b0d2e",
+        "skills/stacks/skill/stacks/public-web-site.md": "bf090d8fc11b3d8ebca34fb7c566e2b07f0aa25dbfbe559d5a6f00888db77cfe",
         "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346",
         "skills/stacks/skill/stacks/local-desktop-app.md": "918b3d4c3d9a56a324753a9f90e101e74fe408435c37a9e328fa117cbdc69c0f",
         "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "d01792b3a43cb79531d489d961f61629d96b3fa5eb82178a469a0f0f7d9f2430",
         "skills/stacks/skill/pieces/gate-scripts.md": "4414558b1cfc60a0f25574cc29b6ab12f97d60c0a279f77f419f1c3bbfcf09a9",
-        "skills/stacks/skill/pieces/test-selection.md": "6fa9dabbfdbce44d8718423af984d7d8e2c139846d239e08d134ab3597e27a1a",
-        "skills/stacks/skill/pieces/vercel.md": "3136ddffd0f30c37590a1b0279aef0e9885dd71ecdee4db21d56af65d8e1bcab"
+        "skills/stacks/skill/pieces/test-selection.md": "be27b77081689b65d3b1166b752941a5b838c76658c3ec0690c46ec05046f898",
+        "skills/stacks/skill/pieces/vercel.md": "bdfe9dc906436d78fa5850ef08ed397bdd01af108e76894e34a9152080e162ca",
+        "skills/stacks/skill/pieces/nextjs.md": "ec62e58fb9bdfae6f8c8d317dc0ac6607ae1867e3e8db4d5fbdf23b894f4acb4"
       },
       "files": [
         {
@@ -421,6 +422,34 @@
               "count": 1
             }
           ]
+        },
+        {
+          "path": "pieces/nextjs.md",
+          "source": "skills/stacks/skill/pieces/nextjs.md",
+          "action": "copy",
+          "why": "names dash, the Dash piece, which is not packed",
+          "replace": [
+            {
+              "old": "\n- A local single-user app -> dash (proven).",
+              "new": "",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "path": "pieces/postgres-drizzle.md",
+          "source": "skills/stacks/skill/pieces/postgres-drizzle.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/better-auth.md",
+          "source": "skills/stacks/skill/pieces/better-auth.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/stripe-connect.md",
+          "source": "skills/stacks/skill/pieces/stripe-connect.md",
+          "action": "copy"
         },
         {
           "path": "pieces/windows-service-and-tasks.md",
