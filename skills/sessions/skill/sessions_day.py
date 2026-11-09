@@ -893,14 +893,3 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
             lines.append(f'taken back: {name} at {_clock(_stamp(moment))}')
     print('\n'.join(lines) if lines else 'No grants, parks or recent take-backs.')
     return 0
-    names = {}
-    for row in directory.running:
-        found = park_found(coordinator, row.session_id, directory.files.get(row.session_id), now)
-        if found is not None:
-            names[found[0]] = row.name or row.short_id
-    for key, park in standing.items():
-        name = names.get(key) or _text(stored[key].get('name')) or key[:8]
-        print(f'{name}: by {park.by} since {_clock(_stamp(park.since))}'
-              + (f', until {_clock(_stamp(park.until))}' if park.until is not None else '')
-              + f': {park.reason}' + ('' if key in names else ' (closed)'))
-    return 0
