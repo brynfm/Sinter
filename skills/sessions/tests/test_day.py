@@ -54,6 +54,20 @@ def test_the_coordinator_opens_a_day_with_three_at_once_unlimited_and_no_grants(
     assert role(tmp_path).grants == () and role(tmp_path).holder == SID_C
 
 
+def test_day_set_at_once_with_pace_on_says_pace_sets_places(tmp_path, capsys):
+    coordinated_crew(tmp_path)
+    assert sessions.run_usage(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, seven_day=20,
+                              seven_day_resets='2026-10-10T08:00:00Z') == 0  # far under even pace: 2 places scale to 3
+    assert day(tmp_path, 'open', unlimited=True, pace=True) == 0
+    capsys.readouterr()
+    assert day(tmp_path, 'set', at_once=2) == 0
+    assert capsys.readouterr().out.endswith('Pace sets places now (3); --at-once applies when pace is off.\n')
+    assert day(tmp_path, 'set', total=5) == 0  # no --at-once: no note
+    assert 'Pace sets places' not in capsys.readouterr().out
+    assert day(tmp_path, 'set', at_once=2, pace=False) == 0  # pace off: --at-once applies, no note
+    assert 'Pace sets places' not in capsys.readouterr().out
+
+
 def test_a_day_opens_only_on_a_total_chosen_a_number_or_unlimited(tmp_path):
     """j364 (Robin 2026-10-20): the total is a number or unlimited on purpose, never left unset by accident."""
     coordinated_crew(tmp_path)

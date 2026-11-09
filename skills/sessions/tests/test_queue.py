@@ -400,6 +400,45 @@ def test_standard_input_carries_the_rest_and_a_long_text_is_cut_like_a_handovers
     assert long['text'] == 'x' * sessions.TEXT_MAX + "\n[cut at 8000 characters: the rest is in the sender's conversation]"
 
 
+def test_queue_job_over_200_is_trimmed_and_whole_line_heads_the_text(tmp_path, capsys):
+    coordinated_crew(tmp_path)
+    long = 'Sights: ' + 'x' * 250
+    note = '--job trimmed to 200 characters; the whole line is at the top of the text.'
+    assert queue(tmp_path, 'guns', long, text='The rest.') == 0
+    out = capsys.readouterr().out
+    assert note in out
+    first = held(tmp_path)['queue'][SID_A]['items'][0]
+    assert first['job'] == long[:199] + '…' and first['text'] == long + '\n\nThe rest.'
+    assert peer(tmp_path, 'ships', long, text='The rest.') == 0  # a peer files it the same way
+    assert note in capsys.readouterr().out
+    row = next(row for row in jobs_of(tmp_path) if row['owner_name'] == 'ships')
+    assert row['title'] == long[:199] + '…' and row['text'] == long + '\n\nThe rest.'
+    assert queue(tmp_path, 'guns', 'Barrels') == 0  # within the line: nothing said, nothing prepended
+    assert note not in capsys.readouterr().out
+    assert held(tmp_path)['queue'][SID_A]['items'][1]['text'] == ''
+
+
+def test_a_trimmed_job_line_goes_on_top_before_the_text_is_cut(tmp_path):
+    coordinated_crew(tmp_path)
+    long = 'Sights: ' + 'x' * 250
+    assert queue(tmp_path, 'guns', long, text='y' * (sessions.TEXT_MAX + 5)) == 0
+    text = held(tmp_path)['queue'][SID_A]['items'][0]['text']
+    assert text.startswith(long + '\n\n') and '[cut at 8000 characters' in text
+    assert len(text.split('\n[cut at')[0]) == sessions.TEXT_MAX  # the whole line counts toward the cap
+
+
+def test_queue_and_backlog_take_text(tmp_path):
+    coordinated_crew(tmp_path)
+    assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Sights',
+                              text='No file.', state_of=alive) == 0
+    assert held(tmp_path)['queue'][SID_A]['items'][0]['text'] == 'No file.'
+    assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 'ships', job='Hull',
+                              text='From a peer.', state_of=alive) == 0
+    assert next(row for row in jobs_of(tmp_path) if row['owner_name'] == 'ships')['text'] == 'From a peer.'
+    assert sessions.build_parser().parse_args(['queue', 'guns', '--job', 'x', '--text', 'a']).text == 'a'
+    assert sessions.build_parser().parse_args(['backlog', 'add', '--from', 's', '--job', 'x', '--text', 'a']).text == 'a'
+
+
 def test_work_can_be_filed_for_a_closed_session_past_the_listings_two_weeks(tmp_path):
     coordinated_crew(tmp_path)
     put_file(tmp_path, SID_D, 'UI: screens.', name='UI')

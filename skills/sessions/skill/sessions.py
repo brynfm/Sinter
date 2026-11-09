@@ -20,7 +20,7 @@ Design: docs/ in the source folder.
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
     sessions.py register --note TEXT [--coordinator]
     sessions.py backlog                               this session's open requests, in full
-    sessions.py backlog add --from SESSION --job LINE --text-file FILE
+    sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id>
     sessions.py wait --on SESSION --job LINE --then LINE
     sessions.py wait --done
@@ -325,7 +325,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
                            getattr(args, 'number', None), project=getattr(args, 'project', None),
-                           phase=getattr(args, 'phase', None))
+                           phase=getattr(args, 'phase', None), text=getattr(args, 'text', None))
     if args.command == 'wait':
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
@@ -394,7 +394,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
-                         phase=args.phase)
+                         phase=args.phase, text=args.text)
     if args.command == 'job':
         return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
                        args.phase, args.after, agent_seen=args.agent_seen)
@@ -478,7 +478,9 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument('--from', dest='sender', required=True, help='the session it came from: name, or id start')
     add.add_argument('--job', required=True,
                      help='the job, in one line; or j<id>: the sender\'s whole job, which moves to you')
-    add.add_argument('--text-file', required=True, help='a file holding the whole message; deleted after reading')
+    message = add.add_mutually_exclusive_group(required=True)
+    message.add_argument('--text', help='the whole message, as an argument; or --text-file')
+    message.add_argument('--text-file', help='a file holding the whole message; deleted after reading')
     add.add_argument('--project', help="the handover's project (p<id>), from its Project: line")
     add.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
     done = actions.add_parser('done', help='remove a finished request, after handing it back')
@@ -591,8 +593,10 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')
     queue.add_argument('--job', help='the work, in one line; without --job or --drop, the coordinator lists what '
                                      'the session holds')
-    queue.add_argument('--text-file', help='a file holding the rest (the handover text), or - for standard input; '
-                                           'deleted after reading')
+    rest = queue.add_mutually_exclusive_group()
+    rest.add_argument('--text', help='the rest (the handover text), as an argument; or --text-file')
+    rest.add_argument('--text-file', help='a file holding the rest (the handover text), or - for standard input; '
+                                          'deleted after reading')
     queue.add_argument('--drop', help="the coordinator withdraws a queued job, by its handle (j7)")
     queue.add_argument('--project', help='with --job: link the queued job to a project (p<id>)')
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')

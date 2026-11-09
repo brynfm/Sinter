@@ -18,8 +18,8 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     _age, ASKS_MAX, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
-    _one_line, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued, read_title, Record,
-    Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, TEXT_MAX, Who)
+    _cut_text, _one_line, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued, read_title, Record,
+    Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
 from sessions_files import (
     forget_session_file, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _unlink_once_saved, _writing)
@@ -176,15 +176,17 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
 def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | None, job: str | None = None,
               text_file: str | None = None, drop: str | None = None,
               state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
-              phase: str | None = None) -> int:
+              phase: str | None = None, text: str | None = None) -> int:
     """`queue`: the coordinator records work for a session, running or closed, without a message (no turn of its
     context), lists what it holds, or drops an item. The session sees each item in its backlog as j<id>. Any other
     session of the project files work the same way with --job, and listing and --drop stay the coordinator's (D3,
     spec 2026-10-17: `_queue_for_peer`)."""
-    if drop is not None and (job is not None or text_file is not None):
+    if drop is not None and (job is not None or text_file is not None or text is not None):
         raise Refusal('--drop takes nothing else: drop an item, or queue one.')
-    if text_file is not None and job is None:
-        raise Refusal('--text-file needs --job: the job in one line, the text for the rest.')
+    if (text_file is not None or text is not None) and job is None:
+        raise Refusal('--text and --text-file need --job: the job in one line, the text for the rest.')
+    if text_file is not None and text is not None:
+        raise Refusal('Give --text or --text-file, not both.')
     if (project is not None or phase is not None) and job is None:
         raise Refusal('--project and --phase go with --job: the queued job is linked as it is recorded.')
     _link_words(project, phase)
@@ -195,7 +197,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     holder = holder_record(coordinator, caller.records, state_of)
     if holder is None or caller.own is None or holder.pid != caller.own.pid:
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
-                               project, phase)
+                               project, phase, text)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, session or '', files=files)
@@ -224,13 +226,10 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
                                 + (f' by {item.sender.name}' if item.sender is not None else '') + ')'
                                 for item in items]))
         return 0
-    line = _line('--job', job)
+    text = _input_text(text_file, 'text') if text_file is not None else text or ''
+    line, text = _trim_job(job, text)
+    text = _cut_text(text, 'ask the coordinator for the rest')
     joins = _project_named(caller, project)
-    text = ''
-    if text_file is not None:
-        text = _input_text(text_file, 'text')
-        if len(text) > TEXT_MAX:
-            text = text[:TEXT_MAX] + f'\n[cut at {TEXT_MAX} characters: ask the coordinator for the rest]'
     number = _next_queue_id(coordinator.data, files, last_job_id(caller.root))
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # review F1
     _, held = current.get(key, (who.name, []))
@@ -252,7 +251,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
 def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
                     holder: Record | None, session: str | None, job: str | None, text_file: str | None,
                     drop: str | None, state_of: Callable[[int, int | None], State], project: str | None,
-                    phase: str | None) -> int:
+                    phase: str | None, text: str | None = None) -> int:
     """`queue` from a session that is not the coordinator (D3): it files work for another session of the project,
     running or closed, and nothing is sent, so nothing wakes it. One queued job under that session with the caller as
     its sender, written in this command's transaction (store.queue_work); never through the coordinator's record,
@@ -270,13 +269,10 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     if directory.aliases.get(who.session_id, who.session_id) == directory.aliases.get(caller.session_id,
                                                                                      caller.session_id):
         raise Refusal('A session files no work for itself: job new "<title>" adds to its own.')
-    line = _line('--job', job)
+    text = _input_text(text_file, 'text') if text_file is not None else text or ''
+    line, text = _trim_job(job, text)
+    text = _cut_text(text, "the rest is in the sender's conversation")
     joins = _project_named(caller, project)
-    text = ''
-    if text_file is not None:
-        text = _input_text(text_file, 'text')
-        if len(text) > TEXT_MAX:
-            text = text[:TEXT_MAX] + f"\n[cut at {TEXT_MAX} characters: the rest is in the sender's conversation]"
     mine, _ = _mine(caller, files)
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # as the queue
     sender_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \

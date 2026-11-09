@@ -18,9 +18,9 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, _clock, _cut, find_transcript, JOB_HANDLE, LEGACY_HANDLE_DAYS, _line, LINE_MAX, _one_line, _parse_moment,
+    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, LEGACY_HANDLE_DAYS, _line, LINE_MAX, _one_line, _parse_moment,
     process_arguments, process_state, started_to_print, QUEUE_DONE_MAX, QUEUE_HANDLE, Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp,
-    State, STATUS_NEXT_MAX, _stuck_kind, STUCK_ON_WORDS, TEXT_MAX, UNBUILT, _unstuck, Who, WriteFailed)
+    State, STATUS_NEXT_MAX, _stuck_kind, STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
     Ask, Entry, free_text, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_once_saved, _unprintable, write_session_file, _writing)
@@ -114,7 +114,7 @@ def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, 
 def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str | None, sender: str | None = None,
                 job: str | None = None, text_file: str | None = None, number: int | str | None = None,
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
-                phase: str | None = None) -> int:
+                phase: str | None = None, text: str | None = None) -> int:
     """`backlog`: show, add or finish this session's open jobs (j<id>): requests from other sessions and work
     the coordinator queued."""
     caller = _session_caller(root, env, writes=action is not None)
@@ -147,22 +147,25 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
     _link_words(project, phase)
     directory = build_directory(root, env, now, state_of, caller=caller)
     who = resolve_session(directory, sender or '', include_closed=True)
-    line = _line('--job', job)
+    if (text is None) == (text_file is None):
+        raise Refusal('backlog add needs --text or --text-file, not both and not neither.')
     joins = _project_named(caller, project)
     link = {'project': joins['id'], 'phase': None if phase in (None, 'none') else phase} if joins is not None else {}
-    path = Path(text_file or '')
-    text = _input_text(text_file or '', 'message')
-    if len(text) > TEXT_MAX:
-        text = text[:TEXT_MAX] + f'\n[cut at {TEXT_MAX} characters: the rest is in your conversation]'
+    path = Path(text_file) if text_file is not None else None  # --text: no file to keep or delete
+    text = _input_text(text_file, 'message') if text_file is not None else text or ''
     handle = JOB_HANDLE.fullmatch((job or '').strip())
     if handle is not None:
+        text = _cut_text(text, 'the rest is in your conversation')
         return _take_job(caller, mine, previous, directory, who, int(handle.group(1)), text, path, now, link)
+    line, text = _trim_job(job, text)
+    text = _cut_text(text, 'the rest is in your conversation')
     payload = _payload(mine, caller.session_id)
     payload['backlog'].append({'from': who.name, 'fromId': who.session_id, 'job': line, 'text': text,
                                'received': _stamp(now), **link})
-    _write_own(caller, payload, previous, 'record the request', _still_in(path))
+    _write_own(caller, payload, previous, 'record the request', _still_in(path) if path else '')
     number = last_job_id(caller.root)  # the job just made: the newest id (R11)
-    _unlink_once_saved(path)
+    if path:
+        _unlink_once_saved(path)
     print(f'Recorded as j{number}: {line} (from {who.name}). {len(payload["backlog"])} open.')
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:
@@ -171,7 +174,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
 
 
 def _take_job(caller: Caller, mine: SessionFile | None, previous: Path | None, directory: Directory, who: Who,
-              number: int, text: str, path: Path, now: datetime, link: Mapping | None = None) -> int:
+              number: int, text: str, path: Path | None, now: datetime, link: Mapping | None = None) -> int:
     """`backlog add --job j<id>`: the sender's whole open job moves to this session as a handover (J23, R24)."""
     ids, _ = _ids_of(who.session_id, directory, load_session_files(caller.root))
     stamp = _stamp(now)
@@ -187,8 +190,9 @@ def _take_job(caller: Caller, mine: SessionFile | None, previous: Path | None, d
     payload = _payload(mine, caller.session_id)
     payload['backlog'].append({'id': number, 'from': who.name, 'fromId': who.session_id, 'job': found['title'],
                                'text': text, 'received': stamp})
-    _write_own(caller, payload, previous, 'record the request', _still_in(path))
-    _unlink_once_saved(path)
+    _write_own(caller, payload, previous, 'record the request', _still_in(path) if path else '')
+    if path:
+        _unlink_once_saved(path)
     print(f"Recorded as j{number}: {found['title']} (from {who.name}). {len(payload['backlog'])} open.")
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:

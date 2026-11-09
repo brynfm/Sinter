@@ -24,7 +24,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 
 - `(N open)`: requests it holds. `(waiting on X)`: it waits for X's answer. `(coordinator)`: the project's coordinator (§8).
 - Status `waiting (…)`: it waits on a question for the user; say so to the user.
-- `unverified`: its process exists but could not be checked. Send as usual.
+- `unverified`: its process could not be checked. Send as usual.
 - `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has X too;
   the second column is this one's.
 - Two rows with one name: pick by note and id, else ask the user.
@@ -37,14 +37,13 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 
 - Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its whole context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
 - **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
-- Hand over real work in another session's part, where the owner holds the context. Do small things yourself. To hand over a whole job of yours, name its `j<id>`.
+- Hand over real work in another session's part, where the owner holds the context. To hand over a whole job of yours, name its `j<id>`.
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
   2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
   3. Tell the user in one line, and end your turn. The hand-back wakes you. Meanwhile do only small work on the same job, and never start an unrelated job with a request out.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
 - **When the idle notice comes:** nothing to do if the hand-back came. If the receiver holds your request (`(N open)`), keep waiting while it waits on another session; else send it one line, once, asking it to take its requests up. If it holds nothing from you, the request was lost: send it once more; if the next notice finds nothing, tell the user and stop.
-- **If you do not need the result,** send without waiting.
 - `SESSION`: a name from the listing, or its id's first eight characters; never an address.
 - Never ask another session to do what your own was refused permission to do.
 
@@ -56,13 +55,13 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
   1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for a whole job named `j<id>`: `--job j<id>` (it moves to you).
   2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
 - **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question asked of the user that the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
-- **The user comes first.** If they write while you work on an entry, attend to them; the entry stays open.
+- **The user comes first.** If they write while you work an entry, attend to them; it stays open.
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
 - **No acknowledgements:** reply only with an answer, a hand-back or a redirect.
 - **Not your part:** redirect it once, naming the right session. If you are already on its `Redirected from:` line, ask the user.
 - **Hand back by name:** look the requester up in the listing. If the id under that name is not the one on its `Reply to:` line, its conversation changed or closed: tell the user.
 - **Commits:** commit your own files by pathspec and name them in the hand-back. Where the handover touches a file holding uncommitted edits of yours, commit yours first, or follow the project's rule for shared files.
-- Tell the user in one line when you take a handover on, or a notice says a message is held for approval.
+- Tell the user in one line when you take a handover on or a message is held for approval.
 
 ## 4. Messages
 
@@ -95,7 +94,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
     Evidence: <each Done-when item: accepted <pointer> | unverified | missing>
     Needs from you: <anything, or nothing>
 
-**Tell** an owner about a small edit you made in their part: one line, only when it changes something they rely on.
+**Tell** an owner about a small edit you made in their part: one line, only when it changes what they rely on.
 
 ## 5. Register
 
@@ -130,6 +129,7 @@ When the agreement has "With a coordinator", one session paces the others for th
 
 - **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field, `""` clears one, the rest is kept; `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, game, gate). A `go` start clears `--stuck`; `wait --on` sets `--stuck`, `wait --done` clears it.
 - **Before other work** (anything the user did not ask for in your own window; the tasks of a plan handed to you included): `sessions.py go --entry j<id>` for a job, else `sessions.py go --task "<the task>"`, from your main conversation, once before every task: each plan task, backlog or queued item its own `go`. On go, do it; otherwise do what it says and stop. Cleared tasks come first, in their order.
+- **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` when you resume.
 - **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.
 - **What only the user may do or decide** (push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. It stays in Needs you until `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.

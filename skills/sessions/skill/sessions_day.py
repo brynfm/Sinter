@@ -161,6 +161,9 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
     else:
         print(f'Day {"open" if action == "open" else "set"}: {_day_text(day)}.'
               + (f' {spent[0].upper()}{spent[1:]}; day pause stops new work.' if spent else ''))
+        if action == 'set' and at_once is not None and day.pace:  # j62: the number alone changes nothing visible
+            print(f'Pace sets places now ({places_now(day, coordinator, caller.root, now)[0]}); --at-once applies when '
+                  'pace is off.')
     return 0
 
 

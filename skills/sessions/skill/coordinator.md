@@ -12,11 +12,10 @@ unblocks others first.
   context small.
 - **Sessions design and plan their own work.** Never design
   or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X",
-  "plan Y, tasks 3 to 5"). The user answers the session's design questions, and approves its specs and plans,
-  in its own window.
+  "plan Y, tasks 3 to 5"). The user answers its design questions and approves its specs and plans in its own window.
 - **Never stop a session the user is talking to.** What the user asks a session in its own window goes ahead.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
-  designs, and approving specs and plans; going past the day's numbers; anything irreversible or that leaves the
+  going past the day's numbers; anything irreversible or that leaves the
   machine; CLAUDE.md, settings, config and memory.
 - **Never message every session.** Each message wakes a session over its whole context. The heartbeat's Carry on (§7) is
   not that.
@@ -24,9 +23,9 @@ unblocks others first.
 ## 2. Staying cheap
 
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
-- Each turn: `sessions.py board`, decide, reply in a line or two.
+- Each turn: `sessions.py board --brief` (no count line = none), decide, reply in a line or two.
 - Never read code. A plan's progress file or `git log --oneline` only when the board is not enough; the listing
-  (`sessions.py`) only for notes and addresses.
+  only for notes and addresses.
 - Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices, open questions,
   ownership) edited in place; a dated part (decisions, checkpoints) newest first; the day's list: `sessions.py
   plan`. Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives
@@ -59,16 +58,16 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
 - A Stuck line, a hand-back or a question: `board`, then act. A hand-back's `Evidence:` item not accepted = not done:
   ask its session (a Done line carries none). Off the plan: ask the user. A free place goes to
   approved work in progress before new design or spec.
-- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it (usage limit, busy machine, blocked session): then tell the project manager. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
+- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: then tell the project manager. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
   (the mod's `stays warm` wake). A wake costs its context (`Nk context`): give a big one several tasks per grant.
   Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
 - Usage share spent: the day runs on. `day pause` only on the user's word or yours;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`sessions.py account`).
 - A place is held while a session is busy, has clearance left, or the user prompted it within `ACTIVE_MINUTES`;
-  its own turns hold none. Off the plan: `sessions.py grant SESSION --count 0` takes back what is left.
+  its own turns hold none. Off the plan: `sessions.py grant SESSION --count 0` takes back what is left and its granted plan items (`plan add` re-adds).
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `sessions.py grant
-  SESSION --count 0`, so its place goes to approved work. Waiting on the user: leave it with the session; they answer
+  SESSION --count 0`, so its place goes to approved work. Waiting on the user: leave it; they answer
   in its window, it sends Done; then advance. `stuck, waiting on X:`: send X one line,
   once, naming the job. `stuck, blocked:`: nothing; it carries on once the tree, game or gate is free. When the user
   next writes, give them every one of these on the board, by session, in one message.
@@ -77,7 +76,10 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
   or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
 - `grant` refuses (places held), naming each holder. `busy`, `you spoke at HH:MM`: wait. `cleared` but idle: take
-  it back (`--count 0`); grant again.
+  it back (`--count 0`); grant again (`plan add` re-adds).
+- **Park:** the user says park, hold or pause a session: `sessions.py park SESSION --reason "<why>" [--until WHEN]`;
+  lift only on their word (`park SESSION --off`). It takes the grant and plan items back; never ready, nudged or
+  placed. `go` for a task already started still passes. `park` lists; `grants` lists clearances, parks, take-backs.
 - Never clear a held task (`go` refuses it). A project at risk or late on the board: tell the user in your next
   message.
 - A question the agreement hands you: answer `Decided for <user>: <answer>. <one-line reason>.`
@@ -86,8 +88,7 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
 
 ## 5. Inline or subagent-driven
 
-Take the plan's recommendation unless the day argues otherwise. Subagent-driven costs a fresh context per task and
-review; on a tight day, prefer inline when tasks share little.
+Take the plan's recommendation; on a tight day, inline when tasks share little.
 
 ## 6. Winding down (on the user's word)
 
@@ -105,17 +106,16 @@ heartbeat if one runs (§7).
 Within the user's numbers: `sessions.py day open --auto --total N` (`--at-once M` if given), or on an open day
 `sessions.py day set --auto --total N`. Then pick on your own judgment, each session through its next delivery
 point, approved work in progress first, until the total is spent or all left waits on the user. Keep picks queued
-(`plan add`): the mod hands them out; `1 place free` means it ran dry. A day left
-running: ask for a total that lasts it. Then tell the user what got done and every question waiting (§4),
+(`plan add`): the mod hands them out; `1 place free` means it ran dry. Then tell the user what got done and every question waiting (§4),
 run `sessions.py day set --normal`, and end the heartbeat. Never go past the user's numbers without asking.
 
-**The heartbeat.** Only a message wakes you; a stopped session sends none. **The coordinator mod**
+**The heartbeat.** **The coordinator mod**
 reads the board every two minutes and wakes you (`Heartbeat (coordinator mod):
 <reasons>`) only when something needs you. It runs when
 `.claude/session-roles/dashboard/board-data.js` is under five minutes old: then start no `/loop`, and end one
 running (CronList, CronDelete). **Without the mod**, before the user leaves a day running, give them
-`/loop 30m Heartbeat: coordinator.md §7.` (it outlasts a usage limit; afterwards check CronList still shows it).
-Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board`, then:
+`/loop 30m Heartbeat: coordinator.md §7.` (it outlasts a usage limit).
+Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --brief`, then:
 
 - `cleared: k of N left` with k above 0, `idle for` some minutes, no `waits on`, no `stuck,` or `run:` line: it
   stopped part way, or it waits on an agent of its own. Send it once, noted in the notebook: `Carry on
@@ -134,12 +134,10 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board`, t
   `; for <user>`: past twice its age, already in their Needs you: leave it. A session `unknown`: its process
   unchecked; `(may be waiting: …)` counts as waiting on the user (§4).
 
-End a `/loop` at the day's end (CronDelete).
-
 ## 8. Suggesting sessions
 
 Right after setup (offer once), when the user asks (`/sessions suggest`), and when commits, plans or requests land
-where no session's note covers them: follow `suggest.md` in this folder.
+where no session's note covers them: follow `suggest.md`.
 
 ## 9. Bugs, issues and playtest notes
 
@@ -149,7 +147,7 @@ Find a report's owner, cheapest first; stop once clear:
    `sessions.py space` shows which space holds it; ask that space's sessions first.
 2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them (messages and
    file names, not code).
-3. A Sonnet subagent reading the code and recent commits names the likely owner (it wakes no session).
+3. A Sonnet subagent reading the code and recent commits names the likely owner.
 4. A question to the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
    in a paragraph>. Why I think so: <one line>.` No, naming another: ask that one.
 

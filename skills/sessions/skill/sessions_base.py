@@ -937,6 +937,23 @@ def _line(label: str, text: str | None) -> str:
     return _text_line(label, text or '', LINE_MAX)
 
 
+def _trim_job(job: str | None, text: str) -> tuple[str, str]:
+    """`queue`/`backlog add` --job as one line and the text after it. Over LINE_MAX: trimmed to LINE_MAX-1 + '…', said,
+    and the whole line heads the text (nothing is lost). Empty: refused."""
+    whole = _one_line(job or '')
+    if len(whole) <= LINE_MAX:
+        return _line('--job', job), text
+    print(f'--job trimmed to {LINE_MAX} characters; the whole line is at the top of the text.')
+    return whole[:LINE_MAX - 1] + '…', f'{whole}\n\n{text}' if text else whole
+
+
+def _cut_text(text: str, rest: str) -> str:
+    """A handover's text kept to TEXT_MAX characters; `rest` says where the cut part is."""
+    if len(text) > TEXT_MAX:
+        return text[:TEXT_MAX] + f'\n[cut at {TEXT_MAX} characters: {rest}]'
+    return text
+
+
 def _text_line(label: str, text: str, most: int) -> str:
     line = _one_line(text)
     if not 1 <= len(line) <= most:
