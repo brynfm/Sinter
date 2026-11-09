@@ -10,7 +10,7 @@ The user runs one Claude session per part of a project, so each keeps its contex
 - Run it with the `sessions` tool (`args`: the words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. If it is not in your context, read that file now.
-- Never run `register`, `backlog`, `wait`, `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it carries your identity and writes your file.
+- Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
 - **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen`, `job new "<title>"` or `job j<id> --merge j<id>`.
 
 **Arguments:** `$ARGUMENTS`. Empty: list this project's sessions (§1). `all`: every project's. `register`: §5. `setup`: §6. `suggest`, `space`, `survey`: §8.

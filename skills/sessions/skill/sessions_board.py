@@ -221,8 +221,9 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
     grant flags. A grant: clearance left, its session neither busy nor waiting (a prompt, an ask, a stuck line, a
     wait), no job it names current; its age from the latest of the grant, a start under it, a named job's stage move,
     the session's last turn (its record's state change). A wait on a flagged handover of the same job: that one item,
-    naming the waiter. A wait whose hand-back came: `answered`, aged from it. A stamp after now (another clock) is
-    passed over; an item with no readable first stamp is skipped, never guessed."""
+    naming the waiter. A wait whose hand-back came: `answered`, aged from it. A parked session's handovers and an
+    unanswered wait on it: never (j55). A stamp after now (another clock) is passed over; an item with no readable
+    first stamp is skipped, never guessed."""
     out: list[StuckWork] = []
 
     def flag(kind: str, session_id: str, name: str, numbers: Sequence[int], what: str, first: datetime | None,
@@ -260,8 +261,8 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
                 turn = record.status_updated_at if record is not None else None
                 flag('cleared', session_id, name, numbers, grant.tasks, _parse_stamp(grant.granted),
                      [*starts, *moved, turn], CLEARED_STUCK_HOURS)
-        if file is None:
-            continue
+        if file is None or park_of(coordinator, session_id, file, now) is not None:
+            continue  # parked (j55): its handovers wait by design; asking about one would wake it
         for entry in file.backlog:
             job = jobs.get(entry.id) if entry.id is not None else None
             if entry.id is not None and job is not None and job['origin'] == 'handover' and not job['current'] \
@@ -287,7 +288,8 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
             if out and out[-1].kind == 'wait' and out[-1].session_id == session_id:
                 out[-1] = dataclasses.replace(out[-1], needs_you=False, answered=True)
             continue
-        flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', since, [], WAIT_STUCK_HOURS)
+        if park_of(coordinator, on, directory.files.get(on) or files.get(on), now) is None:  # a parked one: not asked
+            flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', since, [], WAIT_STUCK_HOURS)
     return out
 
 

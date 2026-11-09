@@ -291,3 +291,16 @@ def test_the_coordinator_reads_the_full_board_for_stuck_work_the_brief_only_coun
     # j55 T5 review I1: `board --brief` prints `Stuck work: N (board)`; the markers the bullet acts on are in `board`.
     coordinator = ' '.join(text('coordinator.md').split())
     assert '`Stuck work: N (board)` in the brief: read `board`' in coordinator
+
+
+def test_the_coordinator_never_grants_a_parked_row_and_re_adds_a_taken_back_stuck_item():
+    # j55 final F4, F5: §7's grant-it bullet skips a parked row; §4's stuck take-back removed its plan items.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'No `cleared:` line, no `stuck,` or `parked:`, idle' in coordinator
+    assert 'they answer in its window; `plan add` re-adds once answered' in coordinator
+
+
+def test_a_subagent_never_parks():
+    # j55 final F6: through Bash a subagent's park acts as its parent session; the bare listing writes nothing.
+    line = next(line for line in text('SKILL.md').splitlines() if line.startswith('- Never run `register`'))
+    assert '`park` (bare: fine)' in line

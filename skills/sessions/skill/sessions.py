@@ -579,7 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
     adding_item.add_argument('--count', type=int, required=True, help=f'its tasks, 1 to {GRANT_MAX}')
     adding_item.add_argument('--tasks', required=True, help='its jobs by handle, in order: "j7, j9"')
     adding_item.add_argument('--before', help='an item it goes ahead of (p3), not at the end')
-    dropping_item = plan_steps.add_parser('drop', help='a pending item, removed')
+    dropping_item = plan_steps.add_parser('drop', help='an item, removed; a granted one takes its grant back')
     dropping_item.add_argument('item', help='its id: p3')
     advancing = commands.add_parser('advance', help='the coordinator, after a Done: finished grants back, the next '
                                                     'pending items granted; what to send and what needs you')

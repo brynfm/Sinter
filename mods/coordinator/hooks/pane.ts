@@ -169,7 +169,7 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   if (day !== null) lines.push(day)
   const park = session?.park // j55: absent (older sessions.py) or null: not parked
   if (park != null) {
-    const until = park.until !== null ? `, until ${clock(park.until)}` : ''
+    const until = park.until != null ? `, until ${clock(park.until)}` : ''
     lines.push({ text: `Parked: ${park.reason} (by ${park.by} since ${clock(park.since)}${until})`, tone: 'warning', wrap: true })
   }
   if (session?.cleared) {

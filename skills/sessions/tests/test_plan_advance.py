@@ -377,3 +377,17 @@ def test_the_coordinators_instructions_run_advance_on_a_done():
     # A refused item and a change of plan each have an instruction (final review 9).
     assert 'A refused item: wait for a place or ask the user' in during
     assert '`plan drop p<n>`' in during
+
+
+def test_advance_names_parked_before_holds_a_grant(tmp_path, capsys):
+    # j55 final T2-M2: a grant written before the park (park takes it back; this record keeps both) reads parked.
+    setting(tmp_path)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, 'j2', state_of=alive)
+    data = role(tmp_path).data
+    coordinator_file(tmp_path, SID_C, 102, START + 102, **{
+        **{key: value for key, value in data.items() if key not in ('holder', 'holderPid', 'holderProcStart')},
+        'parks': {SID_A: {'by': 'coordinator', 'since': AT, 'until': None, 'reason': 'waits for review'}}})
+    assert role(tmp_path).grants and sessions.park_of(role(tmp_path), SID_A, None, NOW) is not None
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'][-1]['text'].endswith('p1 guns: parked')

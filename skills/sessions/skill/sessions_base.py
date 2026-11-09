@@ -933,6 +933,14 @@ class Who:
     session_id: str
 
 
+def _named(who: Who) -> str:
+    """A session as a command's argument, the same in PowerShell and bash: bare, else single-quoted (no expansion in
+    either); a name with a quote or a leading dash (argparse would read an option) by the start of its id."""
+    if re.fullmatch(r'[\w.][\w.-]*', who.name):
+        return who.name
+    return f"'{who.name}'" if "'" not in who.name and not who.name.startswith('-') else who.session_id[:8]
+
+
 def _line(label: str, text: str | None) -> str:
     return _text_line(label, text or '', LINE_MAX)
 

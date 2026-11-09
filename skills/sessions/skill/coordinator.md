@@ -68,8 +68,8 @@ without `notify_when_idle`: its Done or Stuck line is your signal.
   its own turns hold none. Off the plan: `sessions.py grant SESSION --count 0` takes back what is left and its granted plan items (`plan add` re-adds).
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `sessions.py grant
   SESSION --count 0`, so its place goes to approved work. Waiting on the user: leave it; they answer
-  in its window, it sends Done; then advance. `stuck, waiting on X:`: send X one line,
-  once, naming the job. `stuck, blocked:`: nothing; it carries on once the tree, game or gate is free. When the user
+  in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
+  once, naming the job. `stuck, blocked:`: nothing; it resumes once the tree, game or gate frees. When the user
   next writes, give them every one of these on the board, by session, in one message.
 - Never ask the user what a session's card asks: one ask per thing, the session's (`ask` refuses a copied command).
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
@@ -98,7 +98,7 @@ each noted session this text, one message each:
 
     Wind-down from <your name> (<your id>), for <user>: let any agents you have running finish, finish the task you are on, write your status line, then stop until the day starts again, unless <user> asks you for more in your own window. Start nothing new. No reply needed.
 
-Idle, empty-handed sessions get nothing. Then tell the user, in one line, who was told, and end the
+Idle, empty-handed sessions get nothing. Then tell the user in one line who was told; end the
 heartbeat if one runs (§7).
 
 ## 7. Autonomous mode (only on the user's word)
@@ -125,7 +125,7 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --b
   on`: stuck (§4); `did not reach it`: send it yourself.
 - `cleared: 0 of N left`, idle, and no Done from it: read its status line. Its last task finished: grant from its
   `next:` (by `j<id>`). Not finished: send the Carry on above.
-- No `cleared:` line, no `stuck,` line, idle, and a `next:` of approved work (its Done missed): grant it.
+- No `cleared:` line, no `stuck,` or `parked:`, idle, and a `next:` of approved work (its Done missed): grant it.
 - `waits:` S waits on cold X: grant and wake X, other work for S, or wait. Peer-queued items for a cold session
   wait for the mod's batch.
 - A free place and approved work: grant it and hand it out (§4).

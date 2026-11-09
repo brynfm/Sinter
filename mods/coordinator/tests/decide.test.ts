@@ -1092,6 +1092,14 @@ describe('a parked session (j55)', () => {
     expect(decide(inputs(board([waiter(), cold({ park: PARK })]))).wake).toBeNull() // holder parked
   })
 
+  test('a parked waiter never makes its cold holder ready: its filed item waits for the batch', () => {
+    const holder = session('ships', { cold: true, queued: [filed(1, 'guns')] })
+    const sender = (over: Partial<BoardSession> = {}) =>
+      session('guns', { waitsOn: { name: 'ships', job: 'j', since: '2026-10-13T19:59:00Z', id: 'ships-0000', cold: true }, ...over })
+    expect(keys(decide(inputs(board([sender(), holder], { working: 1 }))).wake)).toEqual(['free']) // control
+    expect(decide(inputs(board([sender({ park: PARK }), holder], { working: 1 }))).wake).toBeNull()
+  })
+
   test('board without park field: not parked', () => {
     const plain = ready('ships')
     expect('park' in plain).toBe(false)

@@ -35,7 +35,7 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
              count: int | None = None, tasks: str | None = None, item: str | None = None,
              before: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`plan`: the day's approved items in order (D1), coordinator only: list, add (at the end, or `before` an
-    item: a reorder is one drop and one add, j573), drop (a pending item)."""
+    item: a reorder is one drop and one add, j573), drop (an item; a granted one takes its grant back, j55 D3)."""
     with _coordinating(root, env, state_of) as (caller, coordinator):
         data, items = dict(coordinator.data), plan_items(coordinator.data)
         if action == 'list':
@@ -55,10 +55,10 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
                 if grant_for(coordinator, row.session_id if row else found['sessionId'],
                              row.record if row else None) is not None:  # j55 D3: its grant goes in the same call
                     who = row or Who(found.get('name') or found['sessionId'][:8], found['sessionId'])
-                    changes, _, removed = _take_back(coordinator, directory, who, now)
-                    data.update(changes)
+                    taken = _take_back(coordinator, directory, who, now)
+                    data.update(taken.changes)
                     lines = [_no_longer_cleared(found.get('name') or who.session_id[:8], row is not None),
-                             *(line for line in removed if not line.startswith(f'{item} ('))]
+                             *(line for removed, line in taken.removed if removed != item)]
             data['plan'] = [entry for entry in plan_items(data) if entry['id'] != item]
             _save_coordinator(caller, data, f'drop {item}', now)
             print('\n'.join([*lines, f"Dropped {item}: {found.get('name')} {found['tasks']}."]))

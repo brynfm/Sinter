@@ -85,6 +85,9 @@ test('pane marks a parked session', () => {
   expect(lines[1].tone).toBe('warning')
   const self = paneLines(here({ session: { ...here().session!, park: { ...park, by: 'self', until: null } } }), new Set())
   expect(texts(self)[1]).toBe(`Parked: out of scope today (by self since ${clock(park.since)})`)
+  const { until: _until, ...noUntil } = park // a board that left `until` out: no time, never a bad one
+  const missing = paneLines(here({ session: { ...here().session!, park: noUntil as typeof park } }), new Set())
+  expect(texts(missing)[1]).toBe(`Parked: out of scope today (by coordinator since ${clock(park.since)})`)
   expect(texts(paneLines(here({ session: { ...here().session!, park: null } }), new Set()))[1]).toBe('Cleared 2 of 3: attachments 5-7')
 })
 

@@ -1,5 +1,6 @@
 """Tests for `park` (spec docs/2026-11-09-hold-and-coordinator-feedback-spec.md D1, D3; j55): a parked session is
 never ready, nudged, placed or granted; parking takes its grant back and removes its granted plan items."""
+import json
 from datetime import timedelta
 
 import pytest
@@ -237,3 +238,67 @@ def test_grant_to_a_parked_session_is_refused(tmp_path):
         sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, 'j1', state_of=alive)
     assert str(refused.value) == f"guns is parked ({REASON}): `park guns --off` first, on the user's word."
     assert role(tmp_path).grants == ()
+
+
+def name_ships(root, name):
+    """ships renamed `name`: its title and its record's name."""
+    write_transcript(root, SID_B, jsonl(title(SID_B, name)))
+    put_file(root, SID_B, 'Craft.', status=status('hull'), pid=101, procStart=str(START + 101), name=name)
+
+
+def test_park_texts_quote_a_name_with_a_space(tmp_path, capsys):
+    # j55 final F1: the command each text hands out must parse.
+    setting(tmp_path)
+    name_ships(tmp_path, 'cide tests')
+    capsys.readouterr()
+    assert park(tmp_path, 'cide tests', REASON) == 0
+    assert out_of(capsys)[-1].endswith("until `park 'cide tests' --off`.")
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'cide tests', 1, 'j3', state_of=alive)
+    assert str(refused.value) == f"cide tests is parked ({REASON}): `park 'cide tests' --off` first, on the user's word."
+
+
+def test_unpark_drops_the_release_so_the_session_is_ready_again(tmp_path, capsys):
+    # j55 final F2: park's take-back stamps `released`; lifting the park drops it, else never ready again.
+    setting(tmp_path)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j1', state_of=alive)
+    park(tmp_path, 'guns', REASON)
+    assert SID_A in role(tmp_path).data['released']
+    later = NOW + timedelta(minutes=30)
+    assert park(tmp_path, 'guns', off=True, now=later) == 0
+    assert SID_A not in role(tmp_path).data.get('released', {})
+    capsys.readouterr()
+    assert sessions.run_advance(tmp_path, terrain, later, as_json=True, state_of=alive) == 0
+    [need] = json.loads(capsys.readouterr().out)['needs']
+    assert need['text'].startswith('3 places free; ready: guns')
+
+
+def test_the_coordinator_lifts_its_own_park_set_before_it_took_the_role(tmp_path, capsys):
+    # j55 final T1-M4: guns parked itself, then took the role; it may lift that park, never set one.
+    setting(tmp_path)
+    guns_park(tmp_path, reason='waiting on a build')
+    with sessions._writing(project(tmp_path)) as conn:
+        data = store.read_coordinator(conn)
+    coordinator_file(tmp_path, SID_A, 100, START + 100, **{key: value for key, value in data.items()
+                                                           if key not in ('holder', 'holderPid', 'holderProcStart')})
+    assert set(parks_data(tmp_path)) == {SID_A}
+    capsys.readouterr()
+    assert guns_park(tmp_path, off=True) == 0
+    assert out_of(capsys) == ['Unparked guns.']
+    assert parks_data(tmp_path) == {}
+    with pytest.raises(sessions.Refusal, match='The coordinator is never parked'):
+        guns_park(tmp_path, reason='x')
+
+
+def test_board_reads_a_park_through_a_former_id(tmp_path):
+    # j55 final T2-M3: parked before a /clear; the board's row under the new id still shows it.
+    setting(tmp_path)
+    park(tmp_path, 'guns', REASON)
+    clear_guns(tmp_path)
+    env = me(tmp_path, sid=SID_C, pid=102)
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    data = sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(caller.root), NOW, alive)
+    [row] = [row for row in data['sessions'] if row['id'] == SID_D]
+    assert row['park'] is not None and row['park']['reason'] == REASON

@@ -192,3 +192,15 @@ def test_the_text_board_reads_the_jobs_once(tmp_path, monkeypatch):
     monkeypatch.setattr(store, 'board_jobs', lambda *args: reads.append(1) or real(*args))
     _read(tmp_path, LATE, text=True)
     assert len(reads) == 1
+
+
+@pytest.mark.parametrize('parked', [False, True])
+def test_a_parked_sessions_handover_and_a_wait_on_it_are_never_flagged(tmp_path, parked):
+    # j55 final F3: asking a parked session about its work would wake it; the park says it waits by design.
+    _crew(tmp_path, **({'parks': {SID_A: {'by': 'coordinator', 'since': '2026-10-06T19:00:00Z', 'until': None,
+                                         'reason': 'waits for review'}}} if parked else {}))
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
+    put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='paint the guns'))
+    due = RECEIVED + timedelta(hours=max(HANDOVER_STUCK_HOURS, WAIT_STUCK_HOURS))
+    assert [(item['kind'], item['session']) for item in _stuck(tmp_path, due)] == (
+        [] if parked else [('handover', SID_A), ('wait', SID_B)])

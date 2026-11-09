@@ -427,7 +427,7 @@ export const decide = (inputs: Inputs): Decision => {
   // PEER_MAX_AGE_MS old, or a session waits on one (a grant serves that wait), one grant would pay a cold write
   // for little. Work the coordinator queued, or the session's own next tasks, ready it at once.
   const awaited = (s: BoardSession, item: BoardQueued) =>
-    item.sender !== undefined && sessions.some(t => t.id === item.sender!.id && t.waitsOn?.id === s.id)
+    item.sender !== undefined && sessions.some(t => t.id === item.sender!.id && t.waitsOn?.id === s.id && !parked(t))
   const batching = (s: BoardSession): boolean => {
     if (!s.cold || nextReady(s)) return false
     const open = (s.queued ?? []).filter(item => !heldTasks.has(item.id))

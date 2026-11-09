@@ -447,3 +447,26 @@ def test_job_current_starts_a_dropped_projects_task(tmp_path, capsys):
     capsys.readouterr()
     assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j1', 'current']) == 0
     assert capsys.readouterr().out == 'j1 is your current job: Vault VM.\n'
+
+
+PARKED = {SID_A: {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'}}
+
+
+def test_go_refuses_a_parked_session_before_the_pause_rule(tmp_path, capsys):
+    # j55 final T2-M1: a parked session in a paused day hears it is parked, not paused.
+    paced(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day={**DAY, 'pausedUntil': '2026-10-07T00:00:00Z',
+                                                             'pauseReason': 'usage'}, parks=PARKED)
+    assert go(tmp_path, 'attachments task 5') == sessions.STOP
+    assert capsys.readouterr().out.startswith('Not cleared: parked since ')
+
+
+def test_go_for_a_task_already_started_still_passes_while_parked(tmp_path, capsys):
+    # j55 final T2-M1: a resume spends nothing; the park stops new work only.
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'attachments task 5') == 0
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED)
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == 'Go (already started: attachments task 5).\n'
+    assert go(tmp_path, 'attachments task 6') == sessions.STOP

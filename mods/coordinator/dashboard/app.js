@@ -1776,7 +1776,7 @@
   const parkText = (s              )                => {
     const park = s.park
     if (park == null) return null
-    const until = park.until !== null ? `, until ${clockOf(ms(park.until))}` : ''
+    const until = park.until != null ? `, until ${clockOf(ms(park.until))}` : ''
     return `${park.reason} (by ${park.by} since ${clockOf(ms(park.since))}${until})`
   }
 

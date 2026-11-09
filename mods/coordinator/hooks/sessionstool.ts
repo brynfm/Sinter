@@ -48,6 +48,7 @@ export const sessionsCall = (e: { args?: unknown; text?: unknown; agentId?: stri
   if (typeof text !== 'string') return { refuse: 'text must be a string.' }
   if (!TAKES_TEXT(words)) return { refuse: 'text goes with `backlog add` or `queue` only.' }
   // Any spelling of the flags (`--text=x`, an argparse prefix): the script would read two messages.
+  // Known edge (j55 T4-M3): any word is checked, so a `--job` value starting `--text` is refused too.
   const flag = words.find(w => w.startsWith('--text'))
   if (flag !== undefined)
     return { refuse: `Give the message as text or as ${flag.startsWith('--text-') ? '--text-file' : '--text'}, not both.` }

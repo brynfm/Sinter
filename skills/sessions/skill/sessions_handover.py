@@ -18,9 +18,9 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, LEGACY_HANDLE_DAYS, _line, LINE_MAX, _one_line,
-    _parse_moment, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX, QUEUE_HANDLE, Queued,
-    read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
+    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, LEGACY_HANDLE_DAYS, _line, LINE_MAX, _named,
+    _one_line, _parse_moment, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX, QUEUE_HANDLE,
+    Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
     Ask, Entry, free_text, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
@@ -601,14 +601,6 @@ def _drop_copies(root: Path, project: Path, copies: Sequence[tuple[SessionFile, 
         for file, item in copies:
             store.drop_asks(conn, file.session_id, [item.id])
     return ', '.join(f'{_called(root, file)} a{item.id}' for file, item in copies)
-
-
-def _named(who: Who) -> str:
-    """A session as a command's argument, the same in PowerShell and bash: bare, else single-quoted (no expansion in
-    either); a name with a quote or a leading dash (argparse would read an option) by the start of its id."""
-    if re.fullmatch(r'[\w.][\w.-]*', who.name):
-        return who.name
-    return f"'{who.name}'" if "'" not in who.name and not who.name.startswith('-') else who.session_id[:8]
 
 
 def _folded(text: str) -> str:
