@@ -78,12 +78,12 @@ def test_a_name_two_sessions_share_is_refused_with_their_ids(tmp_path):
         add(tmp_path, 'ships')
 
 
-def test_a_job_is_one_line_of_200_characters_at_most(tmp_path):
+def test_a_job_is_one_line_and_not_empty(tmp_path):  # over 200 characters it is trimmed, not refused (j55 D7)
     crew(tmp_path)
     assert add(tmp_path, 'ships', job='Fit\n  the gun') == 0
     assert read_file(tmp_path)['backlog'][0]['job'] == 'Fit the gun'
-    with pytest.raises(sessions.Refusal, match='--job must be 1-200 characters on one line; this one is 201'):
-        add(tmp_path, 'ships', job='x' * 201)
+    with pytest.raises(sessions.Refusal, match='--job must be 1-200 characters on one line; this one is 0'):
+        add(tmp_path, 'ships', job='  ')
 
 
 def test_a_message_over_8000_characters_is_cut_with_a_marker(tmp_path):
