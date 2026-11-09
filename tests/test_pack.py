@@ -23,7 +23,7 @@ SHIPPED = ['cide.py', 'cidelib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
             'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json',
-            'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py']
+            'benchmark/run.py', 'benchmark/tasks/hidden/test_task.py', '.github/workflows/linux.yml']
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -59,8 +59,9 @@ def test_the_zip_holds_head_under_cide_without_docs_or_tests(tmp_path):
     assert [name for name in names if not name.endswith('/')] == sorted(
         f'CIDE/{rel}' for rel in SHIPPED + ['.gitattributes', 'VERSION'])
     assert not [name for name in names if name.endswith('/') and name != 'CIDE/docs/' and (
-        '/docs/' in name or '/tests/' in name or '/test/' in name)]  # no empty
+        '/docs/' in name or '/tests/' in name or '/test/' in name or '/.github/' in name)]  # no empty
     # folders left behind
+    assert not [name for name in names if '.github' in name]  # CI config stays out of a colleague's zip
 
 
 README_PATH = re.compile(r'(?<![\w/.<"{-])((?:docs|machines|rules|mods|settings|skills|hooks|agents|cidelib|'

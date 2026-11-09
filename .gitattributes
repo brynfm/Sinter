@@ -25,3 +25,6 @@
 # The benchmark kit: tracked to reach the Linux server, never shipped; its hidden tests stay out of the bundle too.
 /benchmark export-ignore
 /benchmark/** export-ignore
+# CI config (the Linux proof workflow): the owner's, never shipped.
+/.github export-ignore
+/.github/** export-ignore

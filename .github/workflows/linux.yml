@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -86,6 +86,7 @@ jobs:
       # paths and env (C:/Dev/..., USERPROFILE), which the engine resolves against the working folder on Linux; same
       # counts on Claude Code 2.1.296 and 2.1.321 (CI run 42688241029). Back in once their tests are host-neutral.
       - name: Tests (full tier)
+        if: ${{ !cancelled() }}
         run: python skills/testing/skill/testing.py run --full --no-record --except coordinator guard screen-share
 
       - name: Coder start script
@@ -100,6 +101,8 @@ jobs:
           sh scripts/coder-start.sh
           sh scripts/coder-start.sh
           code=0
-          CIDE_REF=main sh scripts/coder-start.sh || code=$?
+          CIDE_REF=main sh scripts/coder-start.sh >"$RUNNER_TEMP/refusal.txt" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/refusal.txt"
           echo "a branch name without CIDE_FOLLOW: exit $code"
           test "$code" -eq 2
+          grep -q 'CIDE_REF must be a full 40-character' "$RUNNER_TEMP/refusal.txt"

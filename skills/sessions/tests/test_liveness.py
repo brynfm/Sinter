@@ -213,7 +213,8 @@ def test_a_print_run_is_told_by_its_arguments():
 def test_a_running_process_has_its_arguments_and_an_exited_one_none():
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', '-p', 'a b'])
     try:
-        # Linux: Popen can return (vfork) before exec has set the new command line; /proc reads empty until then.
+        # Linux: Popen can return before exec has set the new argv: exec closes CLOEXEC fds (Popen's error pipe too) first,
+        # so /proc/<pid>/cmdline reads empty in that window; fork too.
         arguments = None
         for _ in range(50):
             arguments = sessions.process_arguments(child.pid)
