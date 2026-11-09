@@ -39,7 +39,7 @@ jobs:
           fetch-depth: 0  # coder-start.sh clones this checkout and fetches HEAD's commit from it
           persist-credentials: false
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0 (Node 24)
         with:
           python-version: '3.10'  # CIDE's floor
 
@@ -82,26 +82,11 @@ jobs:
         run: python cide.py doctor </dev/null
 
       # Budget flags (OVER BUDGET, SLOWER: budgets are the owner's PC's) are report lines: testing.py exits 0 on them.
+      # Left out: coordinator, guard, screen-share (`claude plugin test`, no login needed): their fixtures are Windows
+      # paths and env (C:/Dev/..., USERPROFILE), which the engine resolves against the working folder on Linux; same
+      # counts on Claude Code 2.1.296 and 2.1.321 (CI run 42688241029). Back in once their tests are host-neutral.
       - name: Tests (full tier)
-        run: python skills/testing/skill/testing.py run --full --no-record
-
-      - name: Failure detail (temporary, while CI is brought up)
-        if: failure()
-        run: |
-          for mod in coordinator guard screen-share; do
-            echo "=== $mod failures"
-            claude plugin test "mods/$mod" > "$RUNNER_TEMP/$mod.txt" 2>&1 || true
-            grep '^(fail)' "$RUNNER_TEMP/$mod.txt" | head -150 || true
-            echo "=== $mod detail"
-            grep -A12 '^(fail)' "$RUNNER_TEMP/$mod.txt" | head -100 || true
-          done
-          for mod in coordinator guard screen-share; do
-            echo "=== $mod on Claude Code 2.1.296 (the owner's PC)"
-            npx -y @anthropic-ai/claude-code@2.1.296 plugin test "mods/$mod" 2>&1 | tail -4 || true
-          done
-          echo "=== vscode-board"
-          node --test mods/vscode-board/test/board.test.js mods/vscode-board/test/extension.test.js \n            mods/vscode-board/test/page.test.js mods/vscode-board/test/roadmap-page.test.js > "$RUNNER_TEMP/board.txt" 2>&1 || true
-          grep -A30 '^not ok' "$RUNNER_TEMP/board.txt" | head -120 || true
+        run: python skills/testing/skill/testing.py run --full --no-record --except coordinator guard screen-share
 
       - name: Coder start script
         if: ${{ !cancelled() }}  # runs after a test failure too: one run shows both

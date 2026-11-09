@@ -330,3 +330,14 @@ def test_another_accounts_process_keeps_its_place_but_not_its_text(monkeypatch):
     assert rows[40].command == 'find /'
     assert strays_from(list(rows.values())) == []
     assert not sessions_strays._orphaned_search(rows[40], rows, 0)
+
+
+def test_the_process_list_asks_ps_for_unlimited_width(monkeypatch):
+    """j48 Linux CI: with no terminal, procps cuts `args` at 80 columns, so a tool call's long command line lost its
+    shell-snapshots mark and the orphan was never found. `-ww` = unlimited width (procps and macOS)."""
+    seen = []
+    monkeypatch.setattr(sessions_strays.os, 'geteuid', lambda: 1000, raising=False)
+    monkeypatch.setattr(sessions_strays.subprocess, 'run',
+                        lambda argv, **kwargs: seen.append(argv) or subprocess.CompletedProcess(argv, 0, '', ''))
+    assert sessions_strays._read_posix() == []
+    assert seen and '-ww' in seen[0]

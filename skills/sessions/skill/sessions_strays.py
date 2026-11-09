@@ -186,8 +186,9 @@ def _read_windows() -> list[Process] | None:
 
 
 def _read_posix() -> list[Process] | None:
-    ran = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,uid=,etime=,args='], capture_output=True, encoding='utf-8',
-                         errors='replace', timeout=30)
+    # -ww: with no terminal, procps cuts `args` at 80 columns and a tool call's mark is lost (j48 Linux CI)
+    ran = subprocess.run(['ps', '-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,args='], capture_output=True,
+                         encoding='utf-8', errors='replace', timeout=30)
     if ran.returncode != 0:
         return None
     rows = []
