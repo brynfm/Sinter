@@ -21,15 +21,29 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 - [typescript-web](../pieces/typescript-web.md): language, typecheck, tests, dev-server run check
 - [gate-scripts](../pieces/gate-scripts.md): gates exit non-zero, quiet output
 - [vercel](../pieces/vercel.md): hosting, previews per branch, AI agent runtime (optional)
+- [nextjs](../pieces/nextjs.md): framework for an app with pages, forms and an API (optional)
+- [postgres-drizzle](../pieces/postgres-drizzle.md): database where money or locks matter; two test tiers (optional)
+- [better-auth](../pieces/better-auth.md): self-hosted sign-in, passkeys, 2FA (optional)
+- [stripe-connect](../pieces/stripe-connect.md): marketplace payments held until release (optional)
 
 ## Sessions
 
 A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+Tried: a public marketplace web app's design phase (2026-11) ran architect, frontend, backend, tests, security, brand.
 
-- frontend (suggested): pages, components, design tokens, browser tests. Not APIs. Opens: first real page.
-- backend (suggested): APIs, business logic, jobs. Not schema changes, not sign-in. Opens: first API past a stub.
-- auth (suggested): sign-in, sessions, permissions. Builds them; the security session audits them. Opens: first login.
-- database (suggested): schema, migrations, query cost, data fixes. Not business logic. Opens: first migration on data that matters.
+- architect (tried): stack decision and the design across sessions: seams, each domain's questions, exit gate, build
+  hand-off. Not building pieces, not pacing. Opens: first stack or cross-domain design decision. Crossed hand-backs
+  -> a short follow-up to each naming the other's record and commit (2026-11).
+- frontend (tried): pages, components, design tokens, i18n UI. Not APIs, domain logic or database. Opens: first real page.
+- backend (tried): APIs, business logic, jobs; while one design owns them, also the database layer, payments and
+  sign-in. Opens: first API past a stub.
+- auth (suggested): only once sign-in outgrows backend: sign-in, sessions, permissions. Builds them; the security session audits them. Opens: first login.
+- database (suggested): only once data work outgrows backend: schema, migrations, query cost, data fixes. Not business logic. Opens: first migration on data that matters.
+- tests (tried): test map, tiers and budget, gate scripts, backup plan. Not feature code. Opens: with the design.
+- security (tried): threat model and acceptance list at design time, audit plan per trust boundary, audits later;
+  findings to their owners. Not fixes. Opens: with the design, before code.
+- brand (tried): name viability, trademark and name-clash research, domains, handles. Not page copy or code. Opens:
+  only when a name is at stake.
 
 ## Tools
 
@@ -50,4 +64,5 @@ tests, Playwright end-to-end, dev-server run check).
 
 ## Gaps
 
-- No framework, hosting, auth or database chosen: research per project (knowledge skill), record why.
+- Framework, database, auth and payments: one researched set (nextjs, postgres-drizzle, better-auth, stripe-connect,
+  2026-11), none built yet; another project still researches its own (knowledge skill) and records why.

@@ -4,12 +4,16 @@
 
 - [local-data-web-app](stacks/local-data-web-app.md) stack, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.
 - [public-web-site](stacks/public-web-site.md) stack, suggested: Public web site or web app for many users: TypeScript, typecheck, unit + Playwright end-to-end gates.
+- [better-auth](pieces/better-auth.md) piece, suggested: Better Auth: self-hosted sign-in for a TypeScript web app; users in the app's own database, passkeys and 2FA as plugins.
 - [clientside-js-module](pieces/clientside-js-module.md) piece, tried: One hand-written JS module in a Dash app, no Node or bundler, for interaction a round trip cannot serve.
 - [dash](pieces/dash.md) piece, proven: Dash + dash-bootstrap-components: Python-only GUI for local data apps; no JS build chain.
 - [design-tokens-mirror](pieces/design-tokens-mirror.md) piece, proven: CSS custom-property tokens + semantic CSS, mirrored by a Python theme for tables and charts; test-locked.
 - [flask-routes](pieces/flask-routes.md) piece, tried: Plain Flask routes beside Dash for pages Dash should not own, e.g. login; security headers.
+- [nextjs](pieces/nextjs.md) piece, suggested: Next.js on Node LTS with TypeScript: pages, server actions and API routes in one codebase for a public web app.
 - [playwright-python](pieces/playwright-python.md) piece, proven: Playwright through Python bindings: page checks, JS unit tests, end-to-end; no Node needed.
 - [plotly](pieces/plotly.md) piece, proven: Plotly charts in Dash apps with one shared template; matplotlib only in offline scripts.
+- [postgres-drizzle](pieces/postgres-drizzle.md) piece, suggested: PostgreSQL everywhere (local and production) with Drizzle; two test tiers: PGlite in-process, embedded real Postgres for locks.
+- [stripe-connect](pieces/stripe-connect.md) piece, suggested: Stripe Connect destination charges + manual payouts: a marketplace holds a seller's share until a release rule pays it out.
 - [thin-callbacks-pure-core](pieces/thin-callbacks-pure-core.md) piece, proven: Logic in a pure core behind named functions; GUI callbacks only wire inputs to it.
 - [typescript-web](pieces/typescript-web.md) piece, suggested: TypeScript for a public web site: tsc --noEmit, unit tests, Playwright end-to-end, dev-server run check.
 - [vercel](pieces/vercel.md) piece, suggested: Vercel: managed hosting and agentic infrastructure for public web apps and AI agents; serverless, pay per use.

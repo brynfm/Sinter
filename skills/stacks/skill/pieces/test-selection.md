@@ -22,7 +22,8 @@ description: Run only the tests a change can affect: the testing skill's map, pl
   `opt-level` for hot crates so a test run does not crawl. `-p` resolves features for those packages alone and can
   rebuild changed crates: where it does, compile `--workspace` and filter which binaries run. Plain `cargo test` has
   no per-test times: `-Z unstable-options --report-time` with `RUSTC_BOOTSTRAP=1` on the test binary, measuring only.
-- TS/JS: `vitest --changed` or `jest --changedSince=<ref>`, junit reporter.
+- TS/JS: `vitest related <file> --run` (tests that import the file, transitively) or `jest --findRelatedTests <file>`;
+  `vitest --changed` / `jest --changedSince=<ref>` pick by what git changed; junit reporter.
 - Unreal: a project router script that reads what changed and runs only the gates it could break (a game project's
   `gates.ps1`), with a full run at checkpoints.
 
@@ -30,7 +31,7 @@ description: Run only the tests a change can affect: the testing skill's map, pl
 
 - A map can be wrong: a path nobody listed selects nothing. `check-map` lists files no target covers; unplaced
   changes fall back to the full run.
-- Import-graph selectors (`--changed`, `--changedSince`) miss runtime links: data files, config, subprocesses.
+- Import-graph selectors (`related`, `--changed`, `--changedSince`) miss runtime links: data files, config, subprocesses.
 - Parallel runs (xdist, nextest) need tests that share no state or port.
 
 ## Lessons
@@ -40,6 +41,8 @@ description: Run only the tests a change can affect: the testing skill's map, pl
 - 133 h of test waits in 14 days, mostly whole-suite re-runs by agents (CIDE, 2026-10): the cost is in the re-runs,
   not in any one test.
 - Rust `-p` measured: shared system-bindings crate lost features other crates add, it and dependents recompiled, test binary hash differed from the workspace build's. Cargo's feature-unification setting gave the same hash as without it: not honoured on stable -> compile `--workspace`, run selected binaries; one build for all targets (a native desktop app, cargo 1.99 stable, 2026-10-30).
+- vitest 5 dropped `--findRelatedTests` -> `vitest related <file> --run` (no watch) (a public marketplace web app,
+  2026-11).
 
 ## Proven by
 
