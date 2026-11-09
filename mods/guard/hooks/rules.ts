@@ -205,9 +205,10 @@ const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf
       const o = options(args, 'e', ['--exclude'])
       return has(o, '-f', '--force') && !has(o, '-n', '--dry-run') ? g4('clean', args) : null
     }
+    case 'merge':
+      return merge(args)
     case 'switch':
     case 'rebase':
-    case 'merge':
     case 'pull':
       return g4(sub, args)
     default:
@@ -263,6 +264,17 @@ const g4 = (sub: string, args: string[]): string =>
   "this project's rule for shared files (its .claude/rules/sessions.md). " +
   'To undo your own edit, read `git diff -- <path>` and reverse only your lines with the Edit tool. To make a ' +
   'build recompile a file, `touch` it. To unstage your own file, `git restore --staged <path>`.'
+
+// j65: `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has
+// uncommitted edits, so no other session's work is lost. Any other flag (strategy, squash, autostash, abort) is G4.
+const mergeQuiet = new Set(['--ff-only', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
+  '--no-progress'])
+const merge = (args: string[]): string | null => {
+  const refs = args.filter(x => !x.startsWith('-'))
+  const flags = args.filter(x => x.startsWith('-'))
+  if (flags.includes('--ff-only') && flags.every(f => mergeQuiet.has(f)) && refs.length === 1) return null
+  return g4('merge', args) + ' A fast-forward merge of one branch is allowed: `git merge --ff-only <branch>`.'
+}
 
 const looksLikeRef = (x: string) => /[~^@]/.test(x) || /^[0-9a-f]{7,40}$/i.test(x) || !/[./\\]/.test(x)
 

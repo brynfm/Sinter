@@ -140,6 +140,18 @@ describe('G4 destroying others work', () => {
     ])
   })
 
+  test('a fast-forward-only merge of one branch is allowed: git refuses to overwrite uncommitted files (j65)', () => {
+    allowed([
+      'git merge --ff-only ci-linux', 'git merge -q --ff-only feature/park', 'git merge --ff-only --stat origin/main',
+    ])
+    blocked('G4', [
+      'git merge --ff-only', 'git merge --ff-only a b', 'git merge --ff-only --no-ff x', 'git merge --ff x',
+      'git merge --squash --ff-only x', 'git merge --ff-only -s ours x', 'git merge --ff-only -X theirs x',
+      'git merge --abort', 'git merge --ff-only --autostash x', 'git merge --ff-only -- x', 'git pull --ff-only',
+    ])
+    expect(verdict('git merge x') ?? '').toContain('git merge --ff-only <branch>')
+  })
+
   test('a reset naming one word unstages it when the word is a path on disk, else moves the branch (M9)', () => {
     const kinds = { 'C:/Dev/Acme/docs': 'dir', 'C:/Dev/Acme/README': 'file' } as const
     allowed(['git reset docs', 'git reset README', 'git reset -q docs'], { kinds })
