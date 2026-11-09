@@ -26,6 +26,7 @@ Design: docs/ in the source folder.
     sessions.py wait --done
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE]
     sessions.py board                                 what every session here is doing, for the coordinator
+    sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
@@ -34,6 +35,7 @@ Design: docs/ in the source folder.
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
     sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
     sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
+    sessions.py grants                                the standing grants, the parks and the recent take-backs
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
     sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
     sessions.py account [list]                        the Claude accounts the board tracks
@@ -151,7 +153,7 @@ from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
-from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_park, run_requests,
+from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
                           run_usage)
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
@@ -351,12 +353,16 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'ask':
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text)
+    if args.command == 'board' and args.brief and (args.json or args.publish or args.loop):
+        raise Refusal('--brief is the text page alone: it takes no --json, --publish or --loop.')
     if args.command == 'board' and (args.publish or args.loop):
         if not args.publish:
             raise Refusal('--loop goes with --publish.')
         return run_publish(root, env, now, loop=args.loop)
     if args.command == 'board':
-        return run_board(root, env, now, as_json=getattr(args, 'json', False))
+        return run_board(root, env, now, as_json=getattr(args, 'json', False), brief=args.brief)
+    if args.command == 'grants':
+        return run_grants(root, env, now)
     if args.command == 'roadmap':
         return run_roadmap(root, env, now)
     if args.command == 'go':
@@ -497,6 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
     outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
     outputs.add_argument('--publish', action='store_true',
                          help="write the side bar's board page and data, as the coordinator mod does, where it cannot load")
+    board.add_argument('--brief', action='store_true',
+                       help='the text page without its Jobs block; stuck work and projects at risk as counts')
     board.add_argument('--loop', action='store_true', help='with --publish: again every two minutes until stopped')
     commands.add_parser('roadmap', help="write the project's roadmap page, a static file; prints its path")
     day = commands.add_parser('day', help="the coordinator's working day: open it, change it, or close it")
@@ -553,6 +561,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f'how many of its next tasks, 0 to {GRANT_MAX}; 0 takes its grant back: it then '
                             'holds a place only while busy or while the user talks to it')
     grant.add_argument('--tasks', help='those tasks, in order, one line')
+    commands.add_parser('grants', help='the standing grants, the parks and the recent take-backs')
     parking = commands.add_parser('park', help='park a session: never ready, nudged, placed or granted until lifted; '
                                                'bare: the parks')
     parking.add_argument('session', nargs='?', help="the session: its name, or the start of its id; none: this one "

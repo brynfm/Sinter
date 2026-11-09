@@ -847,12 +847,52 @@ def run_park(root: Path, env: Mapping[str, str], now: datetime, session: str | N
     return 0
 
 
+def _park_lines(coordinator: Coordinator, directory: Directory, now: datetime) -> list[str]:
+    """Each standing park as one line, a closed session's marked."""
+    standing, stored = parks(coordinator, now), parks_data(coordinator, now)
+    names = {}
+    for row in directory.running:
+        found = park_found(coordinator, row.session_id, directory.files.get(row.session_id), now)
+        if found is not None:
+            names[found[0]] = row.name or row.short_id
+    return [f'{names.get(key) or _text(stored[key].get("name")) or key[:8]}: by {park.by} since '
+            f'{_clock(_stamp(park.since))}' + (f', until {_clock(_stamp(park.until))}' if park.until is not None else '')
+            + f': {park.reason}' + ('' if key in names else ' (closed)') for key, park in standing.items()]
+
+
 def _list_parks(coordinator: Coordinator, directory: Directory, now: datetime) -> int:
     """`park` bare: each standing park, a closed session's marked."""
-    standing, stored = parks(coordinator, now), parks_data(coordinator, now)
-    if not standing:
-        print('No session is parked.')
-        return 0
+    lines = _park_lines(coordinator, directory, now)
+    print('\n'.join(lines) if lines else 'No session is parked.')
+    return 0
+
+
+def run_grants(root: Path, env: Mapping[str, str], now: datetime,
+               state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`grants` (j55 D5): a line per standing grant (session, what is left of its count, its tasks, when granted, the
+    plan item it came from), then the parks, then the take-backs of the last ACTIVE_MINUTES. Read-only, so a
+    coordinator reads what stands without the board's rest."""
+    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        raise Refusal("This project has no coordinator: grants are kept in the coordinator's record (/sessions, §8).")
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    items = [item for item in plan_items(coordinator.data) if item['state'] == 'granted']
+    lines = []
+    for grant in coordinator.grants:
+        ids = _ids_of(directory, grant.session_id)
+        mine = [item for item in items if item['sessionId'] in ids]
+        item = next((item for item in mine if item['tasks'] == grant.tasks), mine[0] if mine else None)
+        lines.append(f'{grant.name}: {_grant_left(coordinator, grant, directory)} of {grant.count} left ({grant.tasks}), '
+                     f'granted {_clock(grant.granted)}' + (f', plan {item["id"]}' if item is not None else '')
+                     + ('' if _grant_row(coordinator, grant, directory) is not None else ' (not running)'))
+    lines += [f'parked: {line}' for line in _park_lines(coordinator, directory, now)]
+    for session_id, moment in sorted(_releases(coordinator).items(), key=lambda pair: pair[1]):
+        if timedelta(0) <= now - moment <= timedelta(minutes=ACTIVE_MINUTES):
+            name = directory.display.get(directory.aliases.get(session_id, session_id)) or session_id[:8]
+            lines.append(f'taken back: {name} at {_clock(_stamp(moment))}')
+    print('\n'.join(lines) if lines else 'No grants, parks or recent take-backs.')
+    return 0
     names = {}
     for row in directory.running:
         found = park_found(coordinator, row.session_id, directory.files.get(row.session_id), now)

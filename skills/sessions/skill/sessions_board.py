@@ -314,11 +314,13 @@ def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
 
 
 def format_board(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
-                 now: datetime, state_of: Callable[[int, int | None], State] = process_state) -> str:
+                 now: datetime, state_of: Callable[[int, int | None], State] = process_state,
+                 brief: bool = False) -> str:
     """One compact page about the caller's project for its coordinator: each session's state, status line, open
     requests (their job lines, never their text) and wait. The coordinator's own row is the header, with its own
     stuck line, requests and wait under it. Every line is cut at BOARD_LINE_MAX characters but the header's
-    first lines, which may carry a long path."""
+    first lines, which may carry a long path. `brief` (j55 D4): the same rows and gone lines; the stuck work and
+    the projects at risk as one count line each (none when 0); no empty-tab line, no Jobs block."""
     coordinator = project_coordinator(caller.root)
     holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
     if coordinator is None:
@@ -377,12 +379,27 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
                                           directory)
             lines += closed
-    if empty:  # nothing typed since opened or /clear: no row, one line (board truth §6)
+    if empty and not brief:  # nothing typed since opened or /clear: no row, one line (board truth §6)
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
+    if brief:
+        at_risk = _projects_at_risk(caller.root, now)
+        lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
+            [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
+        return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
     lines += _stuck_lines(stuck, owner)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
     return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
+
+
+def _projects_at_risk(project: Path, now: datetime) -> int:
+    """How many open projects are at risk or late (coordinator.md: tell the user), for the brief board."""
+    with _reading(project) as conn:
+        if conn is None:
+            return 0
+        rows = [row for row in store.projects(conn, False, _stamp(_today_start(now))) if row['closed_at'] is None]
+        counts = sessions_projects.progress(store.project_counts(conn)) if rows else {}
+    return sum(1 for row in rows if _project_view(row, counts, _today_start(now).date())[2].state in ('at risk', 'late'))
 
 
 def _asks_of(file: SessionFile | None) -> tuple:
@@ -1138,10 +1155,12 @@ def run_reach(root: Path, env: Mapping[str, str], now: datetime, to: str, as_jso
 
 
 def run_board(root: Path, env: Mapping[str, str], now: datetime,
-              state_of: Callable[[int, int | None], State] = process_state, as_json: bool = False) -> int:
+              state_of: Callable[[int, int | None], State] = process_state, as_json: bool = False,
+              brief: bool = False) -> int:
     """`board`: what every session in this project is doing, on one page, for the coordinator; with `--json`, the
-    same as data for the coordinator mod (ASCII, so a piped cp1252 stdout never fails). It writes nothing and
-    clears nothing out, so any session, or a subagent, may run it."""
+    same as data for the coordinator mod (ASCII, so a piped cp1252 stdout never fails); with `--brief`, the page
+    without its Jobs block (j55 D4). It writes nothing and clears nothing out, so any session, or a subagent, may
+    run it."""
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
@@ -1150,5 +1169,5 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     if as_json:
         print(json.dumps(board_data(root, caller, directory, files, now, state_of)))
     else:
-        print(format_board(root, caller, directory, files, now, state_of))
+        print(format_board(root, caller, directory, files, now, state_of, brief=brief))
     return 0

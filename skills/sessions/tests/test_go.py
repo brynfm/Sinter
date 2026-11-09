@@ -297,6 +297,47 @@ def test_go_for_a_job_under_a_grant_naming_no_jobs_goes(tmp_path, capsys):
     assert capsys.readouterr().out == 'Go: this is the last one cleared. Think which of your skills fit it, then start.\n'
 
 
+def named_grant(tmp_path, tasks, count=3, jobs=('Fit the gun', 'Paint it', 'Wire it')):
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': count, 'tasks': tasks}})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, list(jobs), None, state_of=alive)
+
+
+@pytest.mark.parametrize('tasks, starting, following', [('j1, j2', 'j1', 'j2'), ('j2, j1', 'j2', 'j1')])
+def test_go_names_the_next_granted_job(tmp_path, capsys, tasks, starting, following):
+    # j55 D6: the grant's order, first after the job starting. Both orders.
+    named_grant(tmp_path, tasks, count=2)
+    capsys.readouterr()
+    assert go(tmp_path, entry=starting) == 0
+    assert capsys.readouterr().out == (f'Go: 1 more cleared after this one (next: go --entry {following}). '
+                                       'Think which of your skills fit it, then start.\n')
+
+
+def test_go_skips_a_next_granted_job_that_is_closed_or_started(tmp_path, capsys):
+    named_grant(tmp_path, 'j1, j2, j3, j4', count=4, jobs=('Fit the gun', 'Paint it', 'Wire it', 'Test it'))
+    assert go(tmp_path, entry='j2') == 0  # j2 started
+    capsys.readouterr()
+    assert sessions.main(['job', 'j3', 'done'], me(tmp_path), NOW) == 0  # j3 closed
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == ('Go: 2 more cleared after this one (next: go --entry j4). '  # 4, less j2 and j1
+                                       'Think which of your skills fit it, then start.\n')
+
+
+def test_go_names_no_next_job_when_none_is_left_after_this_one(tmp_path, capsys):
+    named_grant(tmp_path, 'j2, j1', count=2)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0  # j1 is last in the grant's order
+    assert capsys.readouterr().out == 'Go: 1 more cleared after this one. Think which of your skills fit it, then start.\n'
+
+
+def test_count_only_grant_text_unchanged(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: {**GRANT, 'count': 2, 'tasks': 'one job (jobs list empty)'}})
+    sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Fit the gun', 'Paint it'], None, state_of=alive)
+    capsys.readouterr()
+    assert go(tmp_path, entry='j1') == 0
+    assert capsys.readouterr().out == 'Go: 1 more cleared after this one. Think which of your skills fit it, then start.\n'
+
+
 # -- projects: a held task (spec 2026-10-16 "After", P1) -----------------------------------------------------------------
 
 def held_setting(root, coordinator=True):

@@ -8,7 +8,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, c
 from sessions import Space, State
 
 
-def board(root, sid=SID_A, pid=100, states=None):
+def board(root, sid=SID_A, pid=100, states=None, brief=False):
     states = states or {}
 
     def state_of(p, start):
@@ -17,7 +17,8 @@ def board(root, sid=SID_A, pid=100, states=None):
     env = me(root, sid=sid, pid=pid)
     caller = sessions.find_caller(root, env)
     directory = sessions.build_directory(root, env, NOW, state_of, caller=caller)
-    return sessions.format_board(root, caller, directory, sessions.load_session_files(caller.root), NOW, state_of)
+    return sessions.format_board(root, caller, directory, sessions.load_session_files(caller.root), NOW, state_of,
+                                 brief=brief)
 
 
 def test_the_board_shows_each_sessions_state_status_requests_and_wait_never_their_text(tmp_path):
@@ -49,6 +50,60 @@ def test_board_row_shows_parked_line(tmp_path):
                    for name in ('guns', 'ships'))
     assert lines[guns + 1] == f'  parked: waits for review (by coordinator since {since})'
     assert lines[ships + 1] == f'  parked: usage (by self since {later}, until {until})'
+
+
+def brief_setting(tmp_path):
+    """Everything the full board shows: a day, a plan, the coordinator's own stuck line, rows with a park and a grant,
+    stuck work (a grant nobody started), a closed session holding something, a project at risk, jobs, an empty tab."""
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    coordinated(tmp_path)
+    for pid, sid in ((100, SID_A), (101, SID_B)):  # last turns ended before the grant
+        write_record(tmp_path, pid, sid, statusUpdatedAt=1791295200000)  # 14:00
+    coordinator_file(
+        tmp_path, SID_C, 102, START + 102,
+        day={'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None},
+        plan=[{'id': 'p1', 'name': 'guns', 'sessionId': SID_A, 'state': 'pending', 'tasks': 'j1'}],
+        queue={SID_A: {'name': 'guns', 'items': [{'id': 1, 'job': 'Queued 1', 'text': '',
+                                                  'queued': '2026-10-06T14:00:00Z'}]}},
+        grants={SID_A: {'name': 'guns', 'count': 2, 'tasks': 'j1', 'granted': '2026-10-06T15:00:00Z', 'pid': 100,
+                        'procStart': str(START + 100)}},
+        parks={SID_B: {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits'}})
+    put_file(tmp_path, SID_C, 'Coordinator.', status={'doing': 'the day', 'next': [], 'stuck': 'waiting for Robin',
+                                                      'at': '2026-10-06T19:50:00Z'})
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z', backlog=[request(SID_A, 'guns', job='an icon')])
+    cli(tmp_path, 'project', 'new', 'Vault', '--start', '2026-01-01', '--due', '2026-12-01', '--why', 'audit',
+        **me(tmp_path))
+    cli(tmp_path, 'job', 'new', 'Open task', **me(tmp_path))
+    cli(tmp_path, 'job', '--project', 'p1', '--phase', 'design', **me(tmp_path))
+    write_record(tmp_path, 103, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', statusUpdatedAt=1791313200000)
+
+
+def test_brief_keeps_rows_gone_lines_and_counts(tmp_path):
+    brief_setting(tmp_path)
+    full = board(tmp_path, sid=SID_C, pid=102).splitlines()
+    brief = board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
+    assert any(line.startswith('Stuck work: 1') for line in full) and 'Projects:' in full
+    assert any(line.startswith('Jobs:') for line in full) and any('empty Claude tab' in line for line in full)
+    assert brief[0].startswith('Acme: coordinator terrain (running). ')
+    assert next(line for line in brief if line.startswith('Day: open since '))
+    assert next(line for line in brief if line.startswith('Plan: p1 guns j1 pending'))
+    assert '  stuck, needs Robin: waiting for Robin' in brief[:8]  # the coordinator's own, under the header
+    assert any(line.startswith('guns (') for line in brief) and '  cleared: 2 of 2 left (j1)' in brief
+    assert any(line.startswith('  parked: waits (by coordinator since ') for line in brief)
+    assert 'not running: UI (1 open: an icon)' in brief
+    assert brief[-2:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)']
+    assert not any(line.startswith(('Jobs:', 'Projects:', '  p1 ', '  j1 ', '  intake:')) or 'empty Claude tab' in line
+                   for line in brief)
+    assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)'}  # nothing new but counts
+
+
+def test_brief_leaves_out_a_count_of_nothing(tmp_path):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    text = board(tmp_path, sid=SID_C, pid=102, brief=True)
+    assert 'Stuck work' not in text and 'Projects at risk' not in text
 
 
 def test_the_header_names_the_coordinator_and_only_it_is_pointed_to_its_instructions(tmp_path):

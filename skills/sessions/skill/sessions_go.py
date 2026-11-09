@@ -181,7 +181,12 @@ def _go_answer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
                   f'or send {_holder_name(root, coordinator, caller.records)} one line (j{number} next?) and stop.')
             return STOP
         _record_start(caller, mine, previous, now, day_id, line, 'grant', grant.granted)
-        cleared = f'{left - 1} more cleared after this one.' if left > 1 else 'this is the last one cleared.'
+        following = _next_granted(caller, mine, named, number, day_id) if left > 1 else None
+        if left <= 1:
+            cleared = 'this is the last one cleared.'
+        else:
+            cleared = f'{left - 1} more cleared after this one' + (
+                f' (next: go --entry j{following}).' if following is not None else '.')
         print(f'Go: {cleared} {SKILLS_NUDGE}')
         return 0
     if holder is None:
@@ -212,6 +217,21 @@ GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')
 def _granted_jobs(grant: Grant) -> list[int]:
     """The jobs a grant's tasks line names by handle, in its order, once each."""
     return list(dict.fromkeys(int(found) for found in GRANTED_JOB.findall(grant.tasks)))
+
+
+def _next_granted(caller: Caller, mine: SessionFile | None, named: list[int], number: int | None,
+                  day_id: str) -> int | None:
+    """j55 D6: the job to go on with after job `number`, the first the grant names after it that is still open and not
+    started today (a start under its title); None for a grant naming no job or a job it does not name."""
+    if number is None or number not in named:
+        return None
+    started = {start.task for start in (mine.starts if mine is not None else ()) if start.day == day_id}
+    with _reading(caller.root) as conn:
+        for job in named[named.index(number) + 1:]:
+            found = store.job(conn, job) if conn is not None else None
+            if found is not None and found['closed_at'] is None and found['title'] not in started:
+                return job
+    return None
 
 
 def _started_current(caller: Caller, mine: SessionFile | None, day_id: str, line: str) -> tuple[int, str] | None:

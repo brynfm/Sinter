@@ -39,6 +39,15 @@ def test_every_command_is_reachable_from_the_command_line(tmp_path, capsys):
     assert 'platform ' in capsys.readouterr().out
 
 
+def test_brief_with_json_exits_2(tmp_path, capsys):
+    live_record(tmp_path)
+    env = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': str(os.getpid())}
+    assert cli(tmp_path, 'board', '--brief', '--json', **env) == 2
+    assert '--brief' in capsys.readouterr().out
+    assert cli(tmp_path, 'board', '--brief', '--publish', **env) == 2
+    assert cli(tmp_path, 'board', '--brief', **env) == 0  # the text view alone
+
+
 def test_a_refused_command_says_why_and_exits_two(tmp_path, capsys):
     live_record(tmp_path)
     env = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': str(os.getpid())}
