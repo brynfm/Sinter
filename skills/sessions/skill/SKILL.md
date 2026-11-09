@@ -37,7 +37,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 
 - Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its whole context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
 - **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
-- Hand over real work in another session's part, where the owner holds the context. To hand over a whole job of yours, name its `j<id>`.
+- Hand over real work in another session's part, where the owner holds the context. Do small things yourself. To hand over a whole job of yours, name its `j<id>`.
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
   2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
@@ -94,7 +94,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
     Evidence: <each Done-when item: accepted <pointer> | unverified | missing>
     Needs from you: <anything, or nothing>
 
-**Tell** an owner about a small edit you made in their part: one line, only when it changes what they rely on.
+**Tell** an owner of a small edit you made in their part: one line, only if they rely on it.
 
 ## 5. Register
 

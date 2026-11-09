@@ -285,3 +285,9 @@ def test_go_has_a_new_task_pick_its_skills_and_a_handover_names_one_only_for_a_c
     import sessions_go
     assert inspect.getsource(sessions_go).count('Think which of your skills fit it, then start.') == 1
     assert '    Skills: <one that clearly fits, else no line>' in text('SKILL.md')
+
+
+def test_the_coordinator_reads_the_full_board_for_stuck_work_the_brief_only_counts():
+    # j55 T5 review I1: `board --brief` prints `Stuck work: N (board)`; the markers the bullet acts on are in `board`.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert '`Stuck work: N (board)` in the brief: read `board`' in coordinator

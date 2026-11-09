@@ -418,6 +418,14 @@ def test_queue_job_over_200_is_trimmed_and_whole_line_heads_the_text(tmp_path, c
     assert held(tmp_path)['queue'][SID_A]['items'][1]['text'] == ''
 
 
+def test_queue_job_of_exactly_200_characters_is_not_trimmed(tmp_path, capsys):
+    coordinated_crew(tmp_path)
+    exact = 'x' * 200
+    assert queue(tmp_path, 'guns', exact, text='The rest.') == 0
+    assert 'trimmed' not in capsys.readouterr().out
+    assert held(tmp_path)['queue'][SID_A]['items'][0] == item(1, exact, 'The rest.')
+
+
 def test_a_trimmed_job_line_goes_on_top_before_the_text_is_cut(tmp_path):
     coordinated_crew(tmp_path)
     long = 'Sights: ' + 'x' * 250

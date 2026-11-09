@@ -1,7 +1,7 @@
 # The coordinator
 
 Read this when you hold the project's coordinator role (`sessions.py register --coordinator`). `sessions.py`
-is the script in this folder, run as SKILL.md says.
+is the script, run as SKILL.md says.
 
 ## 1. Your job
 
@@ -23,7 +23,7 @@ unblocks others first.
 ## 2. Staying cheap
 
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
-- Each turn: `sessions.py board --brief` (no count line = none), decide, reply in a line or two.
+- Each turn: `sessions.py board --brief` (no count line = none), decide, reply briefly.
 - Never read code. A plan's progress file or `git log --oneline` only when the board is not enough; the listing
   only for notes and addresses.
 - Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices, open questions,
@@ -109,7 +109,7 @@ point, approved work in progress first, until the total is spent or all left wai
 (`plan add`): the mod hands them out; `1 place free` means it ran dry. Then tell the user what got done and every question waiting (§4),
 run `sessions.py day set --normal`, and end the heartbeat. Never go past the user's numbers without asking.
 
-**The heartbeat.** **The coordinator mod**
+**The heartbeat.** The coordinator mod
 reads the board every two minutes and wakes you (`Heartbeat (coordinator mod):
 <reasons>`) only when something needs you. It runs when
 `.claude/session-roles/dashboard/board-data.js` is under five minutes old: then start no `/loop`, and end one
@@ -129,7 +129,7 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --b
 - `waits:` S waits on cold X: grant and wake X, other work for S, or wait. Peer-queued items for a cold session
   wait for the mod's batch.
 - A free place and approved work: grant it and hand it out (§4).
-- `Stuck work:` `[unpicked Nh]` (cleared work, a handover): ask that session once, never re-send the
+- `Stuck work: N (board)` in the brief: read `board` for its lines. `[unpicked Nh]`: ask that session once, never re-send the
   work. `[unanswered Nh]` wait: ask the waited-on session once. `[answered: run wait --done]`: tell the waiter to.
   `; for <user>`: past twice its age, already in their Needs you: leave it. A session `unknown`: its process
   unchecked; `(may be waiting: …)` counts as waiting on the user (§4).

@@ -5,7 +5,7 @@ import io
 import pytest
 
 import sessions
-from helpers import NOW, alive, crew, me, read_file
+from helpers import NOW, SID_B, alive, cli, crew, jobs_of, me, read_file
 
 
 def stdin(monkeypatch, text):
@@ -64,3 +64,39 @@ def test_text_and_text_file_together_exit_2(tmp_path):
             sessions.main([*argv, '--text', 'a', '--text-file', 'b'], env, NOW)
         assert stopped.value.code == 2
 
+
+
+def test_backlog_add_job_of_exactly_200_stays_whole_and_a_long_trimmed_one_is_cut_at_text_max(tmp_path, capsys):
+    crew(tmp_path)
+    exact = 'x' * 200
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job=exact, text='Body',
+                                state_of=alive) == 0
+    assert 'trimmed' not in capsys.readouterr().out
+    assert read_file(tmp_path)['backlog'][0]['job'] == exact and read_file(tmp_path)['backlog'][0]['text'] == 'Body'
+    long = 'y' * 201
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job=long,
+                                text='z' * (sessions.TEXT_MAX + 5), state_of=alive) == 0
+    text = read_file(tmp_path)['backlog'][1]['text']
+    assert text.startswith(long + '\n\n')
+    assert text.endswith('\n[cut at 8000 characters: the rest is in your conversation]')
+    assert len(text.split('\n[cut at')[0]) == sessions.TEXT_MAX
+
+
+def test_backlog_add_with_both_text_arguments_or_neither_is_refused(tmp_path):
+    crew(tmp_path)
+    for options in ({'text': 'a', 'text_file': 'b'}, {}):
+        with pytest.raises(sessions.Refusal, match='needs --text or --text-file'):
+            sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit', state_of=alive,
+                                 **options)
+
+
+def test_backlog_add_a_whole_job_by_handle_takes_text_without_a_file(tmp_path, capsys):
+    crew(tmp_path)
+    ships = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
+    assert cli(tmp_path, 'job', 'new', 'Fit the gun', **ships) == 0
+    capsys.readouterr()
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender=SID_B, job='j1', text='Take it whole.',
+                                state_of=alive) == 0
+    assert capsys.readouterr().out.startswith('Recorded as j1: Fit the gun (from ships). 1 open.')
+    assert [(row['id'], row['text']) for row in jobs_of(tmp_path)] == [(1, 'Take it whole.')]
+    assert read_file(tmp_path)['backlog'][0]['text'] == 'Take it whole.'

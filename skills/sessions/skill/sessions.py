@@ -570,7 +570,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                     "(another: the coordinator's)")
     parking.add_argument('--reason', help='why, one line')
     parking.add_argument('--until', help='tomorrow (the next local midnight), or a UTC stamp; none: until lifted')
-    parking.add_argument('--off', action='store_true', help="lift the park (the coordinator's: only the coordinator)")
+    parking.add_argument('--off', action='store_true', help='lift the park (a self-park: that session or the coordinator; '
+                             'a coordinator park: only the coordinator)')
     planning = commands.add_parser('plan', help="the coordinator's approved items for the day, in order")
     plan_steps = planning.add_subparsers(dest='action')
     adding_item = plan_steps.add_parser('add', help='an item at the end: a session, its count and its jobs')
