@@ -76,6 +76,18 @@ test('a session: its state, clearance, doing, the question for the user, then ea
   expect(lines.filter(line => line.job !== undefined).map(line => line.job)).toEqual([2, 3, 4, 5, 6, CLOSED_GROUP])
 })
 
+// j55: a parked session says so under its heading, in the warning colour: who parked it, since, until, why.
+test('pane marks a parked session', () => {
+  const park = { by: 'coordinator' as const, since: '2026-10-16T07:30:00Z', until: '2026-10-16T12:00:00Z', reason: 'out of scope today' }
+  const lines = paneLines(here({ session: { ...here().session!, park } }), new Set())
+  const text = `Parked: out of scope today (by coordinator since ${clock(park.since)}, until ${clock(park.until)})`
+  expect(texts(lines).slice(0, 2)).toEqual(['guns · idle 4 min', text])
+  expect(lines[1].tone).toBe('warning')
+  const self = paneLines(here({ session: { ...here().session!, park: { ...park, by: 'self', until: null } } }), new Set())
+  expect(texts(self)[1]).toBe(`Parked: out of scope today (by self since ${clock(park.since)})`)
+  expect(texts(paneLines(here({ session: { ...here().session!, park: null } }), new Set()))[1]).toBe('Cleared 2 of 3: attachments 5-7')
+})
+
 // j445: the closed group starts as one row with a count, as the board's Earlier; opened, each closed task collapsed;
 // a task opened in it shows its detail.
 test('the closed group opens to its tasks, each collapsed, and a task in it opens to its detail', () => {

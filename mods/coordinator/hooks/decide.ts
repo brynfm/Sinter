@@ -88,8 +88,10 @@ export const freshMemory = (): Memory => ({
   remoteWas: false,
 })
 
-const carryOn = (lead: { name: string; id: string }) =>
-  `Carry on from ${lead.name} (${lead.id}): if your task stopped part way (a usage limit or an error), carry on from ` +
+// j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
+const carryOn = (lead: { name: string; id: string }, cleared: NonNullable<BoardSession['cleared']>) =>
+  `Carry on from ${lead.name} (${lead.id}): it cleared ${cleared.tasks || `${cleared.count} tasks`} at ` +
+  `${clock(Date.parse(cleared.grantedAt))}. If your task stopped part way (a usage limit or an error), carry on from ` +
   'your status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the ' +
   'user, send Stuck.'
 
@@ -137,6 +139,8 @@ const accountName = (account: BoardAccount) => account.name ?? account.key
 const onUser = (s: BoardSession) => Boolean(question(s)) || (s.asks?.length ?? 0) > 0
 // Waiting on someone: the user, or by its stuck line another session or the tree.
 const waitsOnSomeone = (s: BoardSession) => onUser(s) || Boolean(s.status?.stuck)
+// j55: parked (`sessions.py park`): never ready, nudged or woken for. Absent (an older sessions.py) or null: not parked.
+const parked = (s: BoardSession) => s.park != null
 
 export const decide = (inputs: Inputs): Decision => {
   const { board, now, usage, coordinator } = inputs
@@ -264,7 +268,7 @@ export const decide = (inputs: Inputs): Decision => {
     const newest = s.asks?.at(-1)
     const stuck = stuckText(s)
     const why = stuck || (newest ? (newest.run ? `waits on you to run a command (${newest.why})` : `waits on your answer (${newest.why})`) : '')
-    if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES)
+    if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !parked(s))
       reasons.push({ key: `stuck:${s.id}`, text: `${nameOf(s)} stuck with ${s.cleared.left} cleared: ${why}`, sig: stuck || newest!.at, report: true })
   }
   const lead = board.coordinator
@@ -314,10 +318,11 @@ export const decide = (inputs: Inputs): Decision => {
   for (const [id, until] of Object.entries(memory.resetNudged))
     if (!(now - Date.parse(until) < DAY_MS)) delete memory.resetNudged[id]
 
-  // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason.
+  // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason. Parked: none (j55).
   const stalled = sessions.filter(
     s =>
       !paused &&
+      !parked(s) &&
       !(limitedUntil(s) > now) &&
       s.cleared !== null &&
       s.cleared.left > 0 &&
@@ -339,7 +344,7 @@ export const decide = (inputs: Inputs): Decision => {
     const until = resetAt(s)
     if (!inputs.nudge || lead === null || !day?.open || Number.isNaN(until) || memory.resetNudged[s.id] === s.limitedUntil)
       continue
-    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead) })
+    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead, s.cleared!) })
     memory.resetNudged[s.id] = s.limitedUntil!
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now } // still stalled five minutes on: the coordinator
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (its usage limit reset at ${clock(until)})` }
@@ -351,7 +356,7 @@ export const decide = (inputs: Inputs): Decision => {
     const told = memory.nudged[s.id]
     if (told?.sig === s.cleared!.grantedAt) return told.refused === true || now - told.at >= NUDGE_WAIT_MS
     if (!canNudge) return true
-    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead!) })
+    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead!, s.cleared!) })
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now }
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (idle ${s.idleMinutes} min with ${s.cleared!.left} cleared)` }
     memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
@@ -373,11 +378,12 @@ export const decide = (inputs: Inputs): Decision => {
   // waking the cold session, scheduling is the coordinator's): after STALL_MINUTES the coordinator is woken, once per
   // wait (`since` is the signature), to wake it with a grant, give the waiter other work, or let it wait. The mod sends
   // the cold one nothing. Nothing while the day is paused; the wake's own gates (open day, usage hold) apply as to any reason.
+  // Waiter or holder parked (j55): none; a grant to a parked holder is refused anyway.
   for (const s of paused ? [] : sessions) {
     const wait = s.waitsOn
-    if (!wait?.cold || !(now - Date.parse(wait.since) >= STALL_MINUTES * MIN)) continue
+    if (parked(s) || !wait?.cold || !(now - Date.parse(wait.since) >= STALL_MINUTES * MIN)) continue
     const target = sessions.find(t => t.id === wait.id)
-    if (!target) continue
+    if (!target || parked(target)) continue
     const waiter = nameOf(s)
     const holder = nameOf(target)
     const filedBy = (target.queued ?? []).filter(item => item.sender?.id === s.id).map(item => `j${item.id}`)
@@ -430,6 +436,7 @@ export const decide = (inputs: Inputs): Decision => {
   }
   const ready = sessions.filter(
     s =>
+      !parked(s) && // j55: never ready, so no free or warm wake names it
       (nextReady(s) || (s.queued ?? []).some(item => !heldTasks.has(item.id))) &&
       !batching(s) &&
       !s.cleared?.left &&

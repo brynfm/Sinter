@@ -963,8 +963,10 @@ describe('stuck kinds (board truth §3)', () => {
 
 
 describe("the mod's own Carry on to a stalled session (j100)", () => {
+  // j55: it names the grant: its tasks line and the time it was granted (cleared(): 'plan tasks' at 19:00Z).
+  const GRANTED = new Date(Date.parse('2026-10-13T19:00:00Z')).toTimeString().slice(0, 5)
   const CARRY_ON =
-    'Carry on from coordinator (co): if your task stopped part way (a usage limit or an error), carry on from your status ' +
+    `Carry on from coordinator (co): it cleared plan tasks at ${GRANTED}. If your task stopped part way (a usage limit or an error), carry on from your status ` +
     'line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the user, send Stuck.'
   const guns = (over: Partial<BoardSession> = {}) => session('guns', { idleMinutes: 12, cleared: cleared(2), ...over })
   const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
@@ -1039,6 +1041,64 @@ describe("the mod's own Carry on to a stalled session (j100)", () => {
     ])
     const next = decide(inputs(later, on({ memory: first.memory, now: NOW + 6 * 60 * MIN })))
     expect(keys(next.wake)).toEqual(['stuck:guns-0000'])
+  })
+
+  test('Carry on names tasks and time', () => {
+    const at = '2026-10-13T19:20:00Z'
+    const head = (tasks: string) => decide(inputs(board([guns({ cleared: { left: 2, count: 4, tasks, grantedAt: at } })]), on())).nudges[0].text
+    const time = new Date(Date.parse(at)).toTimeString().slice(0, 5)
+    expect(head('p3 attachments 5-7')).toBe(`Carry on from coordinator (co): it cleared p3 attachments 5-7 at ${time}. If your task stopped part way ` +
+      '(a usage limit or an error), carry on from your status line. If you wait on an agent of yours, reply "Waiting on an agent" ' +
+      'and keep waiting. If you need the user, send Stuck.')
+    expect(head('')).toContain(`: it cleared 4 tasks at ${time}. If your task stopped part way`)
+  })
+})
+
+// -- a parked session (j55): never ready, nudged, placed or granted; a board from before park reads as not parked ------
+
+describe('a parked session (j55)', () => {
+  const PARK = { by: 'coordinator' as const, since: '2026-10-13T19:30:00Z', until: null, reason: 'out of scope today' }
+  const ready = (name: string, over: Partial<BoardSession> = {}) => session(name, { status: status({ next: ['next task'] }), ...over })
+  const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
+
+  test('parked session never in ready and no free wake names it', () => {
+    const both = decide(inputs(board([ready('ships', { park: PARK }), ready('sound')], { working: 1 })))
+    expect(keys(both.wake)).toEqual(['free'])
+    expect(both.wake?.[0].text).toBe('1 of 2 working; ready: sound')
+    expect(decide(inputs(board([ready('ships', { park: PARK })], { working: 1 }))).wake).toBeNull()
+    const queuedOnly = session('ships', { park: PARK, queued: [{ id: 7, job: 'Turret sounds', queued: '2026-10-13T19:00:00Z' }] })
+    expect(decide(inputs(board([queuedOnly], { working: 1 }))).wake).toBeNull()
+    const warm = ready('ships', { park: PARK, warmUntil: new Date(NOW + 5 * MIN).toISOString(), context: 240_000 })
+    expect(decide(inputs(board([warm], { working: 1 }))).wake).toBeNull() // no warm wake either
+  })
+
+  test('no Carry on, stalled, stuck or waits wake for a parked session', () => {
+    const stalled = session('guns', { idleMinutes: 12, cleared: cleared(2), park: PARK })
+    for (const nudge of [false, true]) {
+      const d = decide(inputs(board([stalled]), { nudge }))
+      expect(d.nudges).toEqual([])
+      expect(d.wake).toBeNull()
+    }
+    const reset = session('guns', { idleMinutes: 90, cleared: cleared(2), limitedUntil: '2026-10-13T19:40:00Z', park: PARK })
+    expect(decide(inputs(board([reset]), on())).nudges).toEqual([]) // usage-reset Carry on
+    const stuck = session('sound', { idleMinutes: 12, cleared: cleared(2), park: PARK, status: status({ stuck: 'the gates are red', stuckKind: 'blocked' }) })
+    expect(decide(inputs(board([stuck]))).wake).toBeNull()
+    const cold = (over: Partial<BoardSession> = {}) =>
+      session('ships', { cold: true, idleMinutes: 120, queued: [filed(7, 'guns')], ...over })
+    const waiter = (over: Partial<BoardSession> = {}) =>
+      session('guns', { waitsOn: { name: 'ships', job: 'the sights', since: WAIT_SINCE, id: 'ships-0000', cold: true }, ...over })
+    expect(keys(decide(inputs(board([waiter(), cold()]))).wake)).toEqual(['waits:guns-0000']) // control
+    expect(decide(inputs(board([waiter({ park: PARK }), cold()]))).wake).toBeNull() // waiter parked
+    expect(decide(inputs(board([waiter(), cold({ park: PARK })]))).wake).toBeNull() // holder parked
+  })
+
+  test('board without park field: not parked', () => {
+    const plain = ready('ships')
+    expect('park' in plain).toBe(false)
+    expect(decide(inputs(board([plain], { working: 1 }))).wake?.[0].text).toBe('1 of 2 working; ready: ships')
+    expect(decide(inputs(board([ready('ships', { park: null })], { working: 1 }))).wake?.[0].text).toBe('1 of 2 working; ready: ships')
+    const stalled = session('guns', { idleMinutes: 12, cleared: cleared(2) })
+    expect(decide(inputs(board([stalled]), on())).nudges.map(n => n.id)).toEqual(['guns-0000'])
   })
 })
 

@@ -13,7 +13,7 @@ export const SESSIONS_TOOL_SPEC = {
     type: 'object',
     properties: {
       args: { type: 'array', items: { type: 'string' }, description: 'The words after sessions.py, one per item.' },
-      text: { type: 'string', description: "`backlog add` or `queue`: the message, in place of --text-file." },
+      text: { type: 'string', description: "`backlog add` or `queue`: the message, in place of --text or --text-file." },
     },
     required: ['args'],
   },
@@ -23,7 +23,9 @@ export const SESSIONS_TOOL_SPEC = {
 const MAX_ARGS = 40
 const MAX_ARG = 4_000
 // What a subagent may run: reads only (SKILL.md: a subagent carries the session's identity and writes its file).
-const SUBAGENT_READS = ['all', 'board', 'jobs', 'here', 'state', 'check']
+const SUBAGENT_READS = ['all', 'board', 'jobs', 'here', 'state', 'check', 'grants']
+// Read bare, a write with words after (`park` alone lists; `park --off`, `park S --reason`: writes, j55).
+const BARE_READS = ['backlog', 'job', 'park']
 // Run by hooks and mods alone, never by a session.
 const NOT_FOR_SESSIONS = ['asked', 'usage']
 const TAKES_TEXT = (args: string[]) => (args[0] === 'backlog' && args[1] === 'add') || args[0] === 'queue'
@@ -39,13 +41,16 @@ export const sessionsCall = (e: { args?: unknown; text?: unknown; agentId?: stri
   if (command !== undefined && NOT_FOR_SESSIONS.includes(command))
     return { refuse: `sessions.py ${command} is run by the coordinator mod and the hooks, never by a session.` }
   if (e.agentId !== undefined) {
-    const read = command === undefined || SUBAGENT_READS.includes(command) || (['backlog', 'job'].includes(command) && words.length === 1)
+    const read = command === undefined || SUBAGENT_READS.includes(command) || (BARE_READS.includes(command) && words.length === 1)
     if (!read) return { refuse: `sessions.py ${command} from a subagent is refused: it carries the session's identity. Run it in the main conversation.` }
   }
   if (text === undefined) return { args: words }
   if (typeof text !== 'string') return { refuse: 'text must be a string.' }
   if (!TAKES_TEXT(words)) return { refuse: 'text goes with `backlog add` or `queue` only.' }
-  if (words.includes('--text-file')) return { refuse: 'Give the message as text or as --text-file, not both.' }
+  // Any spelling of the flags (`--text=x`, an argparse prefix): the script would read two messages.
+  const flag = words.find(w => w.startsWith('--text'))
+  if (flag !== undefined)
+    return { refuse: `Give the message as text or as ${flag.startsWith('--text-') ? '--text-file' : '--text'}, not both.` }
   return { args: [...words, '--text-file', '-'], stdin: text }
 }
 

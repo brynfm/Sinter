@@ -167,6 +167,11 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   lines.push({ text: `${here.name ?? 'This session'}${role}${state ? ` · ${state}` : ''}`, tone: 'heading' })
   const day = dayLine(here)
   if (day !== null) lines.push(day)
+  const park = session?.park // j55: absent (older sessions.py) or null: not parked
+  if (park != null) {
+    const until = park.until !== null ? `, until ${clock(park.until)}` : ''
+    lines.push({ text: `Parked: ${park.reason} (by ${park.by} since ${clock(park.since)}${until})`, tone: 'warning', wrap: true })
+  }
   if (session?.cleared) {
     lines.push({ text: `Cleared ${session.cleared.left} of ${session.cleared.count}: ${session.cleared.tasks}`, tone: 'dim', wrap: true })
   }

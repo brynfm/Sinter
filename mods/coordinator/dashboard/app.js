@@ -1771,8 +1771,18 @@
     return `${tabs.length} empty Claude tab${one ? '' : 's'} (nothing typed${when}): use or close ${one ? 'it' : 'them'} in VS Code`
   }
 
-  // A folded session row's counts, on its top line (j92): its grant, requests, queued work, commands to run.
+  // j55: a parked session's line (as the board's text row): why, by whom, since, until. null: not parked (absent in
+  // data from an older sessions.py, or null).
+  const parkText = (s              )                => {
+    const park = s.park
+    if (park == null) return null
+    const until = park.until !== null ? `, until ${clockOf(ms(park.until))}` : ''
+    return `${park.reason} (by ${park.by} since ${clockOf(ms(park.since))}${until})`
+  }
+
+  // A folded session row's counts, on its top line (j92): parked, its grant, requests, queued work, commands to run.
   const foldedCounts = (s              )           => [
+    ...(s.park != null ? ['parked'] : []),
     ...(s.cleared ? [`${s.cleared.left} of ${s.cleared.count} cleared`] : []),
     ...(s.open && s.open.length ? [`${s.open.length} open`] : []),
     ...(s.queued && s.queued.length ? [`${s.queued.length} queued`] : []),
@@ -1786,13 +1796,15 @@
     const st = stateText(s, board)
     const sleeping = asleep(s, board) && !needsYou(s)
     const folded = !sleeping && !openRows.has(s.id)
-    const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}`
+    const park = parkText(s)
+    const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}`
     const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
     // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
     // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
     if (sleeping)
       return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-        h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), state, termControl(board, s.id)))
+        h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
+          park !== null ? h('span.counts', { title: park }, 'parked') : null, state, termControl(board, s.id)))
     const counts = folded ? foldedCounts(s) : []
     const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
       title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
@@ -1826,6 +1838,7 @@
     const onclick = (e         )       => { if (!(e.target.closest && e.target.closest('button, a, input'))) toggleRow(s.id) }
     return h(classes, { id: `row-${s.id}`, onclick }, ...top,
       h('div.row-body', {},
+        park !== null ? h('p.parked', {}, h('span.dim', {}, 'Parked: '), park) : null,
         s.state === 'waiting' ? h('p.question', {}, h('span.dim', {}, 'Waiting for: '), s.waitingFor || 'your answer in its window') : null,
         status && status.stuck ? h('p.question', {}, h('span.dim', {}, stuckLabel(status)), status.stuck) : null,
         doingOf(status) ? h('p.doing', {}, ...withHandle(doingOf(status))) : null,
@@ -2222,7 +2235,7 @@
       accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, accountsTotalText, accountChoices, accountsNote, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
-      jobsViewOf, nextOf, dayTasks, foldedCounts, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
+      jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens }
   if (typeof document === 'undefined') return
 

@@ -29,6 +29,25 @@ test('a subagent reads, and nothing else', () => {
     expect((sessionsCall({ args, agentId: 'a1' }) as { refuse: string }).refuse).toContain('from a subagent is refused')
 })
 
+test('sessions tool lets a subagent read park and grants', () => {
+  for (const args of [['park'], ['grants']]) expect(sessionsCall({ args, agentId: 'a1' })).toEqual({ args })
+})
+
+// j55 review focus 2: a subagent carries the session's identity; a park write from it is refused here.
+test('sessions tool refuses a subagent park --off and park x --reason y', () => {
+  for (const args of [['park', '--off'], ['park', 'x', '--reason', 'y'], ['park', '--reason', 'y'], ['park', 'x', '--off']])
+    expect((sessionsCall({ args, agentId: 'a1' }) as { refuse: string }).refuse).toContain('from a subagent is refused')
+})
+
+test('sessions tool refuses --text with text', () => {
+  for (const flag of [['--text', 'x'], ['--text=x'], ['--text-file', 'm.md'], ['--text-file=m.md']])
+    expect(sessionsCall({ args: ['queue', 'guns', '--job', 'x', ...flag], text: 't' })).toHaveProperty('refuse')
+  expect((sessionsCall({ args: ['queue', 'guns', '--text', 'x'], text: 't' }) as { refuse: string }).refuse)
+    .toBe('Give the message as text or as --text, not both.')
+  expect((sessionsCall({ args: ['queue', 'guns', '--text-file=m.md'], text: 't' }) as { refuse: string }).refuse)
+    .toBe('Give the message as text or as --text-file, not both.')
+})
+
 test('what the mod and hooks run, or no list of words, is refused', () => {
   expect(sessionsCall({ args: ['usage'] })).toHaveProperty('refuse')
   expect(sessionsCall({ args: ['asked', 'Which?'] })).toHaveProperty('refuse')
