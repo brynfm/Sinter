@@ -112,18 +112,50 @@ def test_plan_add_refuses_a_bad_count_no_job_or_a_job_not_open_or_not_that_sessi
     assert role(tmp_path).data.get('plan', []) == []
 
 
-def test_plan_is_the_coordinators_and_a_granted_item_is_not_dropped(tmp_path, capsys):
+def test_plan_is_the_coordinators_and_a_take_back_removes_its_granted_item(tmp_path, capsys):
     setting(tmp_path)
     with pytest.raises(sessions.Refusal, match='terrain is the coordinator, not this session'):
         plan(tmp_path, 'add', 'ships', 1, 'j3', sid=SID_A, pid=100)
     plan(tmp_path, 'add', 'guns', 1, 'j1')
     advance(tmp_path, capsys)
-    with pytest.raises(sessions.Refusal, match=r'p1 is granted: take it back first \(grant guns --count 0\)'):
-        plan(tmp_path, 'drop', item='p1')
-    # The documented two steps work at once: the grant taken back, the item drops with no advance between.
     sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, state_of=alive)
+    assert states(tmp_path) == []  # j55 D3: gone with its grant, no advance between
+
+
+def test_take_back_removes_its_granted_plan_items(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    advance(tmp_path, capsys)
+    close(tmp_path, 1)  # guns's job closed while its grant stands: its item is done, not removed
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
+    capsys.readouterr()
+    sessions.run_grant(tmp_path, terrain, NOW, 'ships', 0, state_of=alive)
+    assert capsys.readouterr().out.splitlines()[-1] == 'p2 (j3) removed from the plan: `plan add` to resume.'
+    assert states(tmp_path) == [('p1', 'done')]
+
+
+def test_eleven_minutes_after_take_back_nothing_is_regranted(tmp_path, capsys):
+    setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    assert advance(tmp_path, capsys) == [send('guns', 'j1')]  # ships: no place free
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, state_of=alive)
+    later = NOW + timedelta(minutes=11)  # the hand release has lapsed
+    assert advance(tmp_path, capsys, now=later) == [send('ships', 'j3')]
+    assert [grant.name for grant in role(tmp_path).grants] == ['ships']
+
+
+def test_plan_drop_of_a_granted_item_takes_the_grant_back(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
     assert plan(tmp_path, 'drop', item='p1') == 0
-    assert states(tmp_path) == []
+    assert capsys.readouterr().out.splitlines() == [
+        'guns is no longer cleared; it holds a place only while busy or while the user talks to it.',
+        'Dropped p1: guns j1.']
+    assert states(tmp_path) == [] and role(tmp_path).grants == ()
 
 
 def test_day_close_drops_the_plan_and_prints_the_pending_items(tmp_path, capsys):
@@ -239,7 +271,7 @@ def test_plan_sync_both_ways(tmp_path, capsys):
     close(tmp_path, 3)  # ships's job closed while its grant stands
     sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 0, None, state_of=alive)
     advance(tmp_path, capsys)
-    assert states(tmp_path) == [('p1', 'pending'), ('p2', 'done')]  # guns: released by hand, so not granted again
+    assert states(tmp_path) == [('p2', 'done')]  # guns: taken back by hand, its item removed (j55 D3)
 
 
 def test_a_paused_day_grants_nothing_and_says_so(tmp_path, capsys):

@@ -33,6 +33,7 @@ Design: docs/ in the source folder.
     sessions.py day close
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
     sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
+    sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
     sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
     sessions.py account [list]                        the Claude accounts the board tracks
@@ -62,6 +63,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
     sessions_directory          who is calling; the listing (no command, all)
+    sessions_park               parks: the data a parked session is read from (j55)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
     sessions_setup              register, setup, tidy, migrate, backup
     sessions_projects           projects' rules: progress, date check, holds
@@ -71,7 +73,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
     sessions_work               adopt, forget, queue, job, jobs
-    sessions_day                day, budget, usage, requests, grant
+    sessions_day                day, budget, usage, requests, grant, park
     sessions_board              board, here, state, reach
     sessions_publish            board --publish
     sessions_roadmap            roadmap: the page's data and files
@@ -108,6 +110,7 @@ import sessions_files
 import sessions_agreement
 import sessions_coordination
 import sessions_directory
+import sessions_park
 import sessions_state_dir
 import sessions_setup
 import sessions_project_commands
@@ -148,7 +151,8 @@ from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
-from sessions_day import run_account, run_agents, run_budget, run_day, run_grant, run_requests, run_usage
+from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_park, run_requests,
+                          run_usage)
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -365,6 +369,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_advance(root, env, now, as_json=args.json)
     if args.command == 'grant':
         return run_grant(root, env, now, args.session, args.count, args.tasks)
+    if args.command == 'park':
+        return run_park(root, env, now, args.session, args.reason, args.until, args.off)
     if args.command == 'day':
         return run_day(root, env, now, args.action, getattr(args, 'at_once', None), getattr(args, 'total', None),
                        getattr(args, 'unlimited', False), getattr(args, 'auto', None),
@@ -547,6 +553,13 @@ def build_parser() -> argparse.ArgumentParser:
                        help=f'how many of its next tasks, 0 to {GRANT_MAX}; 0 takes its grant back: it then '
                             'holds a place only while busy or while the user talks to it')
     grant.add_argument('--tasks', help='those tasks, in order, one line')
+    parking = commands.add_parser('park', help='park a session: never ready, nudged, placed or granted until lifted; '
+                                               'bare: the parks')
+    parking.add_argument('session', nargs='?', help="the session: its name, or the start of its id; none: this one "
+                                                    "(another: the coordinator's)")
+    parking.add_argument('--reason', help='why, one line')
+    parking.add_argument('--until', help='tomorrow (the next local midnight), or a UTC stamp; none: until lifted')
+    parking.add_argument('--off', action='store_true', help="lift the park (the coordinator's: only the coordinator)")
     planning = commands.add_parser('plan', help="the coordinator's approved items for the day, in order")
     plan_steps = planning.add_subparsers(dest='action')
     adding_item = plan_steps.add_parser('add', help='an item at the end: a session, its count and its jobs')
@@ -805,7 +818,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
-          sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
+          sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
           sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
           sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
 

@@ -7,48 +7,20 @@ import json
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
-import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, _line, parse_filetime, process_state, Refusal, _same_start,
-                           _stamp, State, UNKNOWN_ADDRESS)
+from sessions_base import ACTIVE_MINUTES, GRANT_MAX, _line, process_state, Refusal, _stamp, State, UNKNOWN_ADDRESS, Who
 from sessions_files import load_session_files, _reading
 from sessions_coordination import (_coordinator_from, Coordinator, _grant, grant_for, _pause_text, _plan_named as _named,
                                    plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
-from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _releases, _releases_kept, _spoken,
-                          _started_today, _working)
+from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
+                          _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_pace import places_now
 
 
 def _handles(numbers) -> str:
     return ', '.join(f'j{number}' for number in numbers)
-
-
-def _ids_of(directory: Directory, session_id: str) -> set[str]:
-    """Every conversation id a session has had (a /clear changes it), its own included."""
-    current = directory.aliases.get(session_id, session_id)
-    return {former for former, now in directory.aliases.items() if now == current} | {session_id, current}
-
-
-def _item_row(item: Mapping, directory: Directory) -> Row | None:
-    """An item's running session: by conversation, through former ids, else by process (R6)."""
-    current = directory.aliases.get(item['sessionId'], item['sessionId'])
-    proc_start = parse_filetime(item.get('procStart'))
-    return next((row for row in directory.running if row.session_id == current), None) or next(
-        (row for row in directory.running if row.record is not None and row.record.pid == item.get('pid')
-         and proc_start is not None and row.record.proc_start is not None
-         and _same_start(row.record.proc_start, proc_start)), None)
-
-
-def _jobs(project: Path, numbers) -> tuple[dict[int, Any], set[int]]:
-    """The named jobs' rows, and the open jobs another open job holds (job_after)."""
-    with _reading(project) as conn:
-        if conn is None:
-            return {}, set()
-        rows = {number: row for number in set(numbers) if (row := store.job(conn, number)) is not None}
-        return rows, set(sessions_projects.held(store.after_edges(conn)))
 
 
 def _holds(project: Path, job: int) -> list[int]:
@@ -75,15 +47,20 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
             found = next((entry for entry in items if entry['id'] == item), None)
             if found is None:
                 raise Refusal(f'No plan item is called {item}: `sessions.py plan` lists them.')
+            lines = []
             if found['state'] == 'granted':
                 directory = build_directory(root, env, now, state_of, caller=caller)
                 row = _item_row(found, directory)
                 if grant_for(coordinator, row.session_id if row else found['sessionId'],
-                             row.record if row else None) is not None:  # taken back: as pending, before any advance
-                    raise Refusal(f"{item} is granted: take it back first (grant {found.get('name')} --count 0).")
-            data['plan'] = [entry for entry in items if entry is not found]
+                             row.record if row else None) is not None:  # j55 D3: its grant goes in the same call
+                    who = row or Who(found.get('name') or found['sessionId'][:8], found['sessionId'])
+                    changes, _, removed = _take_back(coordinator, directory, who, now)
+                    data.update(changes)
+                    lines = [_no_longer_cleared(found.get('name') or who.session_id[:8], row is not None),
+                             *(line for line in removed if not line.startswith(f'{item} ('))]
+            data['plan'] = [entry for entry in plan_items(data) if entry['id'] != item]
             _save_coordinator(caller, data, f'drop {item}', now)
-            print(f"Dropped {item}: {found.get('name')} {found['tasks']}.")
+            print('\n'.join([*lines, f"Dropped {item}: {found.get('name')} {found['tasks']}."]))
             return 0
         if count is None or not 1 <= count <= GRANT_MAX:
             raise Refusal(f'--count must be 1 to {GRANT_MAX}: the tasks the item clears.')

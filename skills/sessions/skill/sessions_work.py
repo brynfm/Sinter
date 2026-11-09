@@ -31,6 +31,7 @@ from sessions_directory import (
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
+from sessions_park import park_key
 
 
 def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who | None:
@@ -231,10 +232,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         if len(text) > TEXT_MAX:
             text = text[:TEXT_MAX] + f'\n[cut at {TEXT_MAX} characters: ask the coordinator for the rest]'
     number = _next_queue_id(coordinator.data, files, last_job_id(caller.root))
-    # Keyed by the session's file when it has one: the file follows it through every /clear (its former ids),
-    # a running id it has not written under yet does not (review F1).
-    own_file = directory.files.get(who.session_id) or files.get(who.session_id)
-    key = own_file.session_id if own_file is not None else who.session_id
+    key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # review F1
     _, held = current.get(key, (who.name, []))
     current[key] = (who.name, held + [Queued(id=number, job=line, text=text, queued=_stamp(now))])
     kept_open = _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(current), 'queueLast': number},
@@ -280,8 +278,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
         if len(text) > TEXT_MAX:
             text = text[:TEXT_MAX] + f"\n[cut at {TEXT_MAX} characters: the rest is in the sender's conversation]"
     mine, _ = _mine(caller, files)
-    own_file = directory.files.get(who.session_id) or files.get(who.session_id)  # keyed as the coordinator's queue is
-    key = own_file.session_id if own_file is not None else who.session_id
+    key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # as the queue
     sender_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
         caller.session_id[:8]
     with _writing(caller.root) as conn:
