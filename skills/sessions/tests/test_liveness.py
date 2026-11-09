@@ -213,7 +213,14 @@ def test_a_print_run_is_told_by_its_arguments():
 def test_a_running_process_has_its_arguments_and_an_exited_one_none():
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', '-p', 'a b'])
     try:
-        assert sessions.process_arguments(child.pid)[-3:] == ['import time; time.sleep(30)', '-p', 'a b']
+        # Linux: Popen can return (vfork) before exec has set the new command line; /proc reads empty until then.
+        arguments = None
+        for _ in range(50):
+            arguments = sessions.process_arguments(child.pid)
+            if arguments is not None:
+                break
+            time.sleep(0.1)
+        assert arguments is not None and arguments[-3:] == ['import time; time.sleep(30)', '-p', 'a b']
     finally:
         child.kill()
         child.wait()

@@ -85,7 +85,26 @@ jobs:
       - name: Tests (full tier)
         run: python skills/testing/skill/testing.py run --full --no-record
 
+      - name: Failure detail (temporary, while CI is brought up)
+        if: failure()
+        run: |
+          for mod in coordinator guard screen-share; do
+            echo "=== $mod failures"
+            claude plugin test "mods/$mod" > "$RUNNER_TEMP/$mod.txt" 2>&1 || true
+            grep '^(fail)' "$RUNNER_TEMP/$mod.txt" | head -150 || true
+            echo "=== $mod detail"
+            grep -A12 '^(fail)' "$RUNNER_TEMP/$mod.txt" | head -100 || true
+          done
+          for mod in coordinator guard screen-share; do
+            echo "=== $mod on Claude Code 2.1.296 (the owner's PC)"
+            npx -y @anthropic-ai/claude-code@2.1.296 plugin test "mods/$mod" 2>&1 | tail -4 || true
+          done
+          echo "=== vscode-board"
+          node --test mods/vscode-board/test/board.test.js mods/vscode-board/test/extension.test.js \n            mods/vscode-board/test/page.test.js mods/vscode-board/test/roadmap-page.test.js > "$RUNNER_TEMP/board.txt" 2>&1 || true
+          grep -A30 '^not ok' "$RUNNER_TEMP/board.txt" | head -120 || true
+
       - name: Coder start script
+        if: ${{ !cancelled() }}  # runs after a test failure too: one run shows both
         env:
           HOME: ${{ runner.temp }}/coder-home
         run: |

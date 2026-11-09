@@ -285,7 +285,8 @@ def test_a_real_orphan_is_reported_with_its_session_gone_and_stopped():
     ran = subprocess.run([sys.executable, '-c', ORPHAN, f'test-{time.time_ns()}'], capture_output=True, text=True, timeout=30)
     pid = int(ran.stdout)
     try:
-        found = next(s for s in find_strays(long_seconds=0) if s.pid == pid)
+        found = next((s for s in find_strays(long_seconds=0) if s.pid == pid), None)
+        assert found is not None, [row for row in read_processes() or [] if row.pid == pid]  # how the list saw it
         assert found.owner is None
         assert run_strays(stop=[pid], long_seconds=0) == 0
         for _ in range(50):

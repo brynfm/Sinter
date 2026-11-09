@@ -44,6 +44,13 @@ def test_srgb_to_oklch_matches_reference_values(lightness, chroma, hue, rgb):
         assert got[2] == pytest.approx(hue, abs=0.1)
 
 
+def test_srgb_to_oklch_needs_no_math_cbrt(monkeypatch):
+    """math.cbrt is Python 3.11+; CIDE's floor is 3.10 (j48 Linux CI)."""
+    monkeypatch.delattr(website_colour.math, 'cbrt', raising=False)
+    lightness, chroma, _ = website_colour.srgb_to_oklch(0, 0, 1)
+    assert lightness == pytest.approx(0.45201, abs=0.001) and chroma == pytest.approx(0.31321, abs=0.001)
+
+
 def test_srgb_to_oklch_tailwind_violet_500():
     lightness, chroma, hue = website_colour.srgb_to_oklch(0x8b / 255, 0x5c / 255, 0xf6 / 255)
     assert (round(lightness, 2), round(chroma, 2), round(hue)) == (0.61, 0.23, 294) or abs(hue - 293) < 2

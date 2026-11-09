@@ -193,7 +193,13 @@ test('writeIfChanged writes whole through a temp file and leaves the same text a
 
 test('download gives up on a registry that never answers', async () => {
   const never = (_url: string, init: { signal: AbortSignal }): Promise<Response> => new Promise((_resolve, reject) => {
-    init.signal.addEventListener('abort', () => reject(new Error('aborted')))
+    // A real fetch's socket keeps the event loop alive; AbortSignal.timeout's timer does not (Node unrefs it), so
+    // without this the loop empties first and Node cancels the test (j48 Linux CI, Node 22).
+    const socket = setTimeout(() => {}, 60_000)
+    init.signal.addEventListener('abort', () => {
+      clearTimeout(socket)
+      reject(new Error('aborted'))
+    })
   })
   await assert.rejects(download('https://example.invalid/x.tgz', never, 50))
 })
