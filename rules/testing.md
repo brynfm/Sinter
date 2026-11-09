@@ -11,6 +11,7 @@ a project with `.claude/tests.json`.
   controller quotes `testing.py status --json` record lines by `who`, runs only what changed since.
 - Cannot place a change -> full. Docs-only -> none, unless a test reads the doc.
 - Long run: `run --plan` first; foreground, tool timeout covering its expected time; never backgrounded and polled.
+  In a background agent a command past 3 min moves to the background by itself (2.1.318): wait for its notice.
 - A test: one behaviour, least cost: injected clock, small input, whole-system tests in the full tier only.
 - Exit 3 CANNOT RUN = unverified, report it, never "fix the tests". Exit 75 PAUSED = hold (heavy-work rule).
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).

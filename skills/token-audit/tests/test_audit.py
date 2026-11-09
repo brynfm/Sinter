@@ -103,6 +103,7 @@ def test_cache_shares_cold_wakes_agents_and_shell_lengths(tmp_path):
 def test_a_cache_read_weighs_by_its_model():
     assert audit.read_weight('claude-opus-5-5') == .05 and audit.read_weight('claude-sonnet-5-5') == .05
     assert audit.read_weight('claude-fable-5-1') == .025 and audit.read_weight('claude-opus-5') == .1
+    assert audit.read_weight('claude-fable-5-2') == .025  # default Fable from 2.1.321
 
 
 def test_old_calls_are_outside_the_window(tmp_path):
