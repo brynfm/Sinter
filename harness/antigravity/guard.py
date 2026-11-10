@@ -1,6 +1,289 @@
-"""CIDE's command guard for Antigravity: a PreToolUse hook on run_command. Stub: allows all (prints nothing, exit 0);
-j56 T3 fills it."""
+"""CIDE's command guard for Antigravity: a PreToolUse hook on run_command (stdlib only, Python 3.10+).
+Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reason": ...}; otherwise nothing (never
+"allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell only; Windows allows all.
+Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
+of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
+Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
+import json
+import posixpath
+import re
+import shlex
 import sys
+from pathlib import Path
+
+ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
+CWD_KEYS = ('Cwd', 'cwd')
+SEPARATORS = {';', '&&', '||', '|', '|&', '&', '(', ')', ';;'}
+REDIRECTS = {'<', '>', '>>', '>&', '&>', '&>>', '<&', '>|', '<>', '<<', '<<<'}
+STDIN_REDIRECTS = {'<', '<<', '<<<'}
+HEREDOCS = {'<<', '<<<'}
+PYTHON_NAME = re.compile(r'^((python|pypy)[0-9.]*w?|py)$')
+PYTHON_FLAGS = set('bBdEOPqsSuvxI')
+MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
+HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
+
+
+def command_of(payload):
+    """(command, cwd) from the hook payload; None for any other shape."""
+    if not isinstance(payload, dict):
+        return None
+    call = payload.get('toolCall')
+    args = call.get('args') if isinstance(call, dict) else None
+    if not isinstance(args, dict):
+        return None
+    command = next((args[key] for key in ARG_KEYS if isinstance(args.get(key), str)), None)
+    if command is None:
+        return None
+    cwd = next((args[key] for key in CWD_KEYS if isinstance(args.get(key), str)), None)
+    if cwd is None:
+        workspaces = payload.get('workspacePaths')
+        if isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str):
+            cwd = workspaces[0]
+    return command, cwd
+
+
+def segments(command):
+    """[(argv, stdin)] per simple command, split on ; && || |; None when shlex cannot parse it.
+    stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd digit before one are
+    dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest is a body or unparsed
+    = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under allow-on-doubt.
+    A quoted `;` or `|` is indistinguishable from the operator in shlex's token stream: it splits, harmlessly."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    result = []
+    argv = []
+    stdin = False
+
+    def flush():
+        nonlocal argv, stdin
+        if argv:
+            result.append((argv, stdin))
+        argv = []
+        stdin = False
+
+    try:
+        for token in lexer:
+            if token in SEPARATORS:
+                flush()
+                stdin = token in ('|', '|&')
+            elif token in REDIRECTS:
+                if argv and argv[-1].isdigit():
+                    argv.pop()  # `2>&1`: shlex splits the fd digit off; `echo 2 > x` loses its 2, harmless
+                if token in STDIN_REDIRECTS:
+                    stdin = True
+                next(lexer, None)  # the operator's target (or a heredoc delimiter)
+                if token in HEREDOCS:
+                    break
+            else:
+                argv.append(token)
+    except ValueError:
+        return None
+    flush()
+    return result
+
+
+def python_refusal(argv, stdin):
+    """G1: an interpreter started with no program opens a prompt the call cannot answer."""
+    name = posixpath.basename(argv[0])
+    if not PYTHON_NAME.match(name):
+        return None
+    index = 1
+    if name == 'py':
+        if any(arg in ('-0', '-0p', '--list', '--list-paths') for arg in argv[1:]):
+            return None
+        while index < len(argv) and (re.match(r'^-[0-9]', argv[index]) or argv[index].startswith('-V:')):
+            index += 1
+    program = False
+    interactive = False
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '-':
+            break
+        if arg == '--':
+            program = index + 1 < len(argv)
+            break
+        if arg.startswith('--'):
+            if re.match(r'^--(version|help(-env|-xoptions|-all)?)$', arg):
+                return None
+            if arg == '--check-hash-based-pycs':
+                index += 2
+                continue
+            return None
+        if arg.startswith('-') and len(arg) > 1:
+            done = False
+            for position in range(1, len(arg)):
+                letter = arg[position]
+                if letter in 'cm':
+                    program = True
+                    done = True
+                    break
+                if letter in 'WX':
+                    if position == len(arg) - 1:
+                        index += 1
+                    break
+                if letter in 'hV?':
+                    return None
+                if letter == 'i':
+                    interactive = True
+                elif letter not in PYTHON_FLAGS:
+                    return None
+            if done:
+                break
+            index += 1
+            continue
+        program = True
+        break
+    if stdin or (program and not interactive):
+        return None
+    what = 'its interactive prompt (-i)' if program else 'no program'
+    shown = ' '.join(argv)[:60]
+    return (
+        f'guard G1: `{shown}` starts Python with {what}. A tool call has no console, so Python\'s prompt prints '
+        'errors without end (one such call wrote 266 GB). Give it a program: `python -c "..."`, '
+        '`python -m <module>`, a script file, or a heredoc on stdin (`python - <<\'EOF\'`).')
+
+
+def _is_absolute(path):
+    return path.startswith('/') or re.match(r'^[A-Za-z]:/', path) is not None  # drive form: a test's tmp home
+
+
+def drive_path(path, cwd, home):
+    """Whether path names the filesystem root, a drive, the home folder or its parent. Posix strings only: os.path
+    would map `/` to a drive on Windows."""
+    if path == '':
+        return False
+    text = re.sub(r'(/\*+)+$', '/', path)
+    if HOME_VARIABLE.match(text.rstrip('/')):
+        return True
+    if re.match(r'^/+$', text) or re.match(r'^/mnt/[a-zA-Z]/*$', text):
+        return True
+    if re.search(r'[$`*?]', text):
+        return False
+    if text == '~' or text.startswith('~/'):
+        text = home + text[1:]
+    if not _is_absolute(text):
+        if cwd is None or not _is_absolute(cwd):
+            return False
+        text = cwd + '/' + text
+    target = posixpath.normpath(text).rstrip('/')
+    if target == '' or re.match(r'^[A-Za-z]:$', target):
+        return True
+    home_folder = posixpath.normpath(home).rstrip('/')
+    return target == home_folder or target == posixpath.dirname(home_folder)
+
+
+def _flags(args):
+    return [arg for arg in args if arg.startswith('-')]
+
+
+def _words(args):
+    return [arg for arg in args if not arg.startswith('-')]
+
+
+def _or_here(roots):
+    return roots if roots else ['.']
+
+
+def _bounded(args, flag):
+    for position, arg in enumerate(args):
+        if arg == flag:
+            try:
+                return int(args[position + 1]) <= MAX_DEPTH
+            except (IndexError, ValueError):
+                return False
+    return False
+
+
+def _find_roots(args):
+    if _bounded(args, '-maxdepth'):
+        return None
+    index = 0
+    while index < len(args) and re.match(r'^-([HLP]|O[0-9]*|D)$', args[index]):
+        index += 2 if args[index] == '-D' else 1
+    roots = []
+    while index < len(args) and not re.match(r'^[-(!]', args[index]):
+        roots.append(args[index])
+        index += 1
+    return _or_here(roots)
+
+
+def _past_pattern(args, named):
+    """Words past the pattern: the first word is the pattern unless a flag gave it."""
+    words = _words(args)
+    return _or_here(words if any(re.match(named, flag) for flag in _flags(args)) else words[1:])
+
+
+def _search_roots(name, args):
+    """The folders a command searches through recursively, as typed; None when it is no recursive search."""
+    if name == 'find':
+        return _find_roots(args)
+    if name in ('grep', 'egrep', 'fgrep', 'zgrep'):
+        recursive = any(re.match(r'^-[a-zA-Z]*[rR]', arg) or re.match(r'^--(dereference-)?recursive$', arg)
+                        for arg in args)
+        return _past_pattern(args, r'^(-[a-zA-Z]*[ef]|--regexp(=.*)?|--file(=.*)?)$') if recursive else None
+    if name in ('rg', 'fd', 'fdfind'):
+        return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
+    if name in ('du', 'tree'):
+        return _or_here(_words(args))
+    return None
+
+
+def search_refusal(argv, cwd, home):
+    """G5: a recursive search over a whole drive or home folder."""
+    name = posixpath.basename(argv[0])
+    roots = _search_roots(name, argv[1:])
+    if roots is None:
+        return None
+    root = next((path for path in roots if drive_path(path, cwd, home)), None)
+    if root is None:
+        return None
+    return (
+        f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
+        'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
+        "in. CIDE's skills are in ~/.gemini/config/plugins/cide/skills/<name>.")
+
+
+def judge(payload, home):
+    """Deny text for the payload's command, or None. home = posix string."""
+    found = command_of(payload)
+    if found is None:
+        return None
+    command, cwd = found
+    parsed = segments(command)
+    if parsed is None:
+        return None
+    for argv, stdin in parsed:
+        if not argv:
+            continue
+        text = python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
+        if text:
+            return text
+    return None
+
+
+def main(stdin_text, home, platform=sys.platform):
+    """Hook output for one stdin payload: deny JSON or ''."""
+    if (home / '.gemini' / 'cide' / 'guard-log').exists():  # opt-in: record raw payloads to learn Antigravity's shape
+        try:
+            with open(home / '.gemini' / 'cide' / 'guard-stdin.jsonl', 'a', encoding='utf-8', newline='\n') as log:
+                log.write(stdin_text.replace('\r', '').replace('\n', '') + '\n')
+        except OSError:
+            pass
+    if platform == 'win32':
+        return ''
+    try:
+        payload = json.loads(stdin_text)
+    except ValueError:
+        return ''
+    text = judge(payload, home.as_posix())
+    return json.dumps({'decision': 'deny', 'reason': text}) if text else ''
+
 
 if __name__ == '__main__':
+    try:
+        output = main(sys.stdin.buffer.read().decode('utf-8', 'replace'), Path.home())
+        if output:
+            print(output)
+    except Exception:
+        pass
     sys.exit(0)
