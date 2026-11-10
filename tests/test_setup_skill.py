@@ -7,9 +7,9 @@ from cidelib import config, doctor
 SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-cide'
 SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail goes in a file beside it
 # `--flags` the README names that belong to other commands (claude plugin, gh, sessions.py, the board installer,
-# xcode-select)
+# xcode-select, agy)
 OTHER_FLAGS = {'--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
-               '--text-file'}
+               '--text-file', '--strict'}
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
 
