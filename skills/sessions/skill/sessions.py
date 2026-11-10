@@ -39,6 +39,8 @@ Design: docs/ in the source folder.
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
     sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
     sessions.py mode                                  autonomous or attended; switching it is the user's terminal only
+    sessions.py decided ["WHAT" --where FILE|COMMIT [--taste] [--job j<id>]]  log a decision taken for the user
+    sessions.py digest [--since DATE|last]            what was done and decided for the user, printed and saved
     sessions.py account [list]                        the Claude accounts the board tracks
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
@@ -155,7 +157,7 @@ from sessions_setup import kept_days, read_settings, run_backup, run_migrate, ru
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
-from sessions_autonomous import run_mode
+from sessions_autonomous import run_decided, run_digest, run_mode
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
                           run_usage)
@@ -374,6 +376,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_go(root, env, now, args.task, args.entry)
     if args.command == 'mode':
         return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
+    if args.command == 'decided':
+        return run_decided(root, env, now, args.text, args.where, args.taste, args.job)
+    if args.command == 'digest':
+        return run_digest(root, env, now, args.since)
     if args.command == 'plan':
         return run_plan(root, env, now, args.action or 'list', session=getattr(args, 'session', None),
                         count=getattr(args, 'count', None), tasks=getattr(args, 'tasks', None),
@@ -605,6 +611,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with autonomous: this project's share of the account's week, 1 to 100")
     moding.add_argument('--start', metavar='HH:MM', help='with autonomous: when the day starts (default 08:00)')
     moding.add_argument('--rewrite', action='store_true', help='with autonomous: replace an edited CLAUDE.md section')
+    deciding = commands.add_parser('decided', help='log a decision you took for the user, before acting on it; '
+                                                  "with no text: the last 7 days' decisions")
+    deciding.add_argument('text', nargs='?', help='what was decided, one line')
+    deciding.add_argument('--where', metavar='FILE|COMMIT', help='the file or commit that holds it')
+    deciding.add_argument('--taste', action='store_true', help='a taste call the user would want to see')
+    deciding.add_argument('--job', metavar='J<ID>', help='the open job it was taken in')
+    digesting = commands.add_parser('digest', help='what was done and decided for the user and what waits on them; '
+                                                   'printed and saved under .claude/session-roles/digest')
+    digesting.add_argument('--since', metavar='DATE|last',
+                           help='a local date (2026-11-03), or last: since the newest digest (the default)')
     queue = commands.add_parser('queue', help='record work for a session without a message, so nothing wakes it: any '
                                               'session files it with --job; listing and --drop are the coordinator\'s')
     queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')

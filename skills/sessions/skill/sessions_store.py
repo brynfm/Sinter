@@ -19,7 +19,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -243,11 +243,19 @@ def _per_job_blocks(conn: Connection) -> None:
             conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} INTEGER')
 
 
+def _decisions(conn: Connection) -> None:
+    """Schema 14 (j68 T6, spec D5): each decision a session took for the user (`decided`); `session` = its
+    conversation id, `where_` = the file or commit holding it, `job` = the job it was taken in, else NULL."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS decisions (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, session TEXT NOT NULL, text TEXT NOT NULL, where_ TEXT NOT NULL,
+        taste INTEGER NOT NULL DEFAULT 0 CHECK (taste IN (0,1)), job INTEGER)""")
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
-    11: _JOB_FACTS, 12: (_per_job_blocks,)}
+    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,)}
 
 
 class StoreError(Exception):
@@ -364,6 +372,7 @@ def create(conn: Connection) -> None:
                           *_JOB_AGENT_LEVEL, *_JOB_FACTS):
             conn.execute(statement)
         _per_job_blocks(conn)
+        _decisions(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -1250,6 +1259,37 @@ def board_jobs(conn: Connection, today: str, limit: int = 50) -> tuple[list[sqli
                                  f'WHERE {where} ORDER BY job_history.rowid', (today, limit)):
             found.setdefault(item['job'], []).append(item)
     return rows, found
+
+
+# -- decisions and the digest (j68 T6) -----------------------------------------------------------------------------
+
+def add_decision(conn: Connection, at: str, session: str, text: str, where: str, taste: bool,
+                 job: int | None) -> int:
+    with classified(conn.path):
+        return conn.execute('INSERT INTO decisions (at, session, text, where_, taste, job) VALUES (?, ?, ?, ?, ?, ?)',
+                            (at, session, text, where, int(taste), job)).lastrowid or 0
+
+
+def decisions_since(conn: Connection, since: str) -> list[sqlite3.Row]:
+    """Decisions taken at or after `since` (a stamp), newest first."""
+    with classified(conn.path):
+        return conn.execute('SELECT * FROM decisions WHERE at >= ? ORDER BY at DESC, id DESC', (since,)).fetchall()
+
+
+def done_jobs_since(conn: Connection, since: str) -> list[sqlite3.Row]:
+    """Jobs closed done at or after `since`, by owner, then in the order they closed."""
+    with classified(conn.path):
+        return conn.execute(f"{_JOB_SELECT} WHERE jobs.closed_how = 'done' AND jobs.closed_at >= ? "
+                            'ORDER BY jobs.owner, jobs.closed_at, jobs.id', (since,)).fetchall()
+
+
+def open_asks(conn: Connection) -> list[sqlite3.Row]:
+    """Every session's asks with no answer recorded, oldest first; `owner_id` = the asking session's id."""
+    with classified(conn.path):
+        return conn.execute('SELECT asks.*, sessions.conversation_id AS owner_id FROM asks '
+                            'JOIN sessions ON sessions.id = asks.session WHERE NOT EXISTS (SELECT 1 FROM ask_answers '
+                            'WHERE ask_answers.session = asks.session AND ask_answers.id = asks.id) '
+                            'ORDER BY asks.at, asks.session, asks.id').fetchall()
 
 
 # -- the coordinator's record ------------------------------------------------------------------------------------
