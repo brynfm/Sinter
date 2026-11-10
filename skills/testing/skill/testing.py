@@ -417,15 +417,36 @@ def _env_get(env: Mapping[str, str], key: str) -> str | None:
     return None
 
 
+def antigravity_data_dir(here: Path | None = None) -> Path | None:
+    """CIDE's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
+    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    here = Path(__file__).absolute() if here is None else here
+    if len(here.parents) < 6:
+        return None
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+        return here.parents[5] / 'cide'
+    return None
+
+
 def config_root(env: Mapping[str, str]) -> Path:
     value = _env_get(env, 'CLAUDE_CONFIG_DIR')
     return Path(value) if value else Path.home() / '.claude'
 
 
 def record_base(env: Mapping[str, str]) -> Path:
-    """Every project's record folders: env CIDE_TESTS_DIR, else <config root>/cide/tests."""
+    """Every project's record folders: env CIDE_TESTS_DIR, else <data folder>/tests: ~/.gemini/cide inside an
+    Antigravity plugin, else <config root>/cide."""
     base = _env_get(env, 'CIDE_TESTS_DIR')
-    return Path(base) if base else config_root(env) / 'cide' / 'tests'
+    return Path(base) if base else (antigravity_data_dir() or config_root(env) / 'cide') / 'tests'
+
+
+def _sessions_script(env: Mapping[str, str]) -> Path:
+    """sessions.py beside this skill (an installed copy, either harness), else the config dir's: a run from the CIDE
+    repo (or a test with its own CLAUDE_CONFIG_DIR) still finds the busy gate."""
+    sibling = Path(__file__).absolute().parent.parent / 'sessions' / 'sessions.py'
+    return sibling if sibling.is_file() else config_root(env) / 'skills' / 'sessions' / 'sessions.py'
 
 
 def record_dir(root: Path, env: Mapping[str, str]) -> Path:
@@ -1303,7 +1324,7 @@ def _log_tail(path: Path | None) -> list[str]:
 def _busy_reason(env: Mapping[str, str]) -> str | None:
     """`sessions.py busy` (when that skill is installed) exit 75: the machine is busy, its first output line. Any
     other answer, or a failure to ask, lets the full tier run."""
-    script = config_root(env) / 'skills' / 'sessions' / 'sessions.py'
+    script = _sessions_script(env)
     if not script.is_file():
         return None
     with tempfile.TemporaryFile() as output:
@@ -1327,7 +1348,7 @@ def _busy_reason(env: Mapping[str, str]) -> str | None:
 def _start_cpu_probe(env: Mapping[str, str]) -> subprocess.Popen | None:
     """`sessions.py busy --json` alongside the run: asked in the background, so the tests never wait for its sample.
     None without that skill: the run records no load."""
-    script = config_root(env) / 'skills' / 'sessions' / 'sessions.py'
+    script = _sessions_script(env)
     if not script.is_file():
         return None
     try:

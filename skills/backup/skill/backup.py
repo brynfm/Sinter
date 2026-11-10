@@ -2,7 +2,8 @@
 
   backup.py discover   this machine's candidate backup resources, the project's git state, and what to ask the user
   backup.py check      the project's docs/backup.md record block against what exists: a report, never a gate
-  backup.py where      the machine record's path (CIDE_BACKUP_MACHINE, else ~/.claude/cide/backup-machine.md)
+  backup.py where      the machine record's path (CIDE_BACKUP_MACHINE, else <data folder>/backup-machine.md:
+                       ~/.claude/cide, or ~/.gemini/cide inside an Antigravity plugin)
 
 Each finder is a function of its inputs (environment, paths, command output), so every OS's finder is tested on fake
 trees on any OS. A finder that could not look says UNREADABLE: never the same as finding nothing. Never a client's
@@ -66,10 +67,23 @@ class Unreadable:
 Found = Candidate | Ask | Unreadable
 
 
+def antigravity_data_dir(here: Path | None = None) -> Path | None:
+    """CIDE's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
+    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    here = Path(__file__).absolute() if here is None else here
+    if len(here.parents) < 6:
+        return None
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+        return here.parents[5] / 'cide'
+    return None
+
+
 def machine_record_path(env: Mapping[str, str] | None = None) -> Path:
     """The machine record (D2): machine-local, never in a repository."""
     chosen = (os.environ if env is None else env).get('CIDE_BACKUP_MACHINE')
-    return Path(chosen) if chosen else Path.home() / '.claude' / 'cide' / 'backup-machine.md'
+    return Path(chosen) if chosen else (antigravity_data_dir() or Path.home() / '.claude' / 'cide') / 'backup-machine.md'
 
 
 # ---- finders ---------------------------------------------------------------------------------------------------------

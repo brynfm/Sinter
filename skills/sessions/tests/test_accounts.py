@@ -382,3 +382,10 @@ def test_accounts_path_prefers_env_then_process_then_home(monkeypatch, tmp_path)
 
 def test_no_test_reaches_the_real_registry(tmp_path):
     assert accounts.accounts_path() == tmp_path / 'accounts.json'  # conftest's autouse fixture
+
+
+def test_accounts_path_in_antigravity_layout(tmp_path, monkeypatch):
+    monkeypatch.delenv('CIDE_ACCOUNTS', raising=False)
+    here = tmp_path.joinpath('.gemini', 'config', 'plugins', 'cide', 'skills', 'sessions', 'sessions_accounts.py')
+    monkeypatch.setattr(accounts, '__file__', str(here))
+    assert accounts.accounts_path({}) == tmp_path / '.gemini' / 'cide' / 'accounts.json'

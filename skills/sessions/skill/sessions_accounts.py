@@ -91,11 +91,24 @@ def account_label(account: Account) -> str:
     return account.name or PLAN_LABELS.get(account.plan or '') or account_key(account.anchor)
 
 
+def antigravity_data_dir(here: Path | None = None) -> Path | None:
+    """CIDE's data folder when this script runs inside an Antigravity plugin
+    (<home>/.gemini/config/plugins/cide/skills/<skill>/<script>): <home>/.gemini/cide; else None (a Claude install).
+    Absolute, never resolved: a linked skills folder must not hide the layout. Copied into every script that needs
+    it (a script runs alone); tests/test_cide_data_dir.py keeps the copies equal."""
+    here = Path(__file__).absolute() if here is None else here
+    if len(here.parents) < 6:
+        return None
+    if tuple(here.parents[index].name for index in range(1, 6)) == ('skills', 'cide', 'plugins', 'config', '.gemini'):
+        return here.parents[5] / 'cide'
+    return None
+
+
 def accounts_path(env: Mapping[str, str] | None = None) -> Path:
     """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it.
     `CIDE_ACCOUNTS` moves it (tests set it)."""
     chosen = (env or {}).get('CIDE_ACCOUNTS') or os.environ.get('CIDE_ACCOUNTS')
-    return Path(chosen) if chosen else Path.home() / '.claude' / 'cide' / 'accounts.json'
+    return Path(chosen) if chosen else (antigravity_data_dir() or Path.home() / '.claude' / 'cide') / 'accounts.json'
 
 
 def _anchor(value: object) -> int | None:
