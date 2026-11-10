@@ -1,10 +1,12 @@
 """`mode` (j68, spec 2026-11-10 D1, D2): autonomous project mode, switched from the user's own terminal only. The switch
 lives in the project's database (`settings` keys `mode`, `dayStart`, `share`); absent = attended, which changes nothing.
+An autonomous project's share is also registered in {claude}/cide/shares.json, one per account (D10).
 Switching on writes the root CLAUDE.md's decision section from autonomous.md and installs the pre-push secret scan
 hook (prepush_scan.py); off removes the section when unedited and the hook when it is ours.
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -18,12 +20,12 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_stamp, process_state, RecordsUnavailable,
-    Refusal, _stamp, State)
+    config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_stamp, process_state,
+    RecordsUnavailable, Refusal, _stamp, State)
 from sessions_coordination import (
-    Coordinator, _day_data, plan_items, _plan_named, _project_lock, _save_coordinator)
-from sessions_day import _coordinating, _new_day
-from sessions_files import _reading, _writing
+    Coordinator, _day_data, file_lock, plan_items, _plan_named, _project_lock, _save_coordinator)
+from sessions_day import _coordinating, _new_day, week_used
+from sessions_files import _reading, _writing, write_atomic
 from sessions_directory import (build_directory, Caller, find_caller, _owner_name, _session_caller,
                                 _terminal_caller)
 from sessions_handover import _tied_job
@@ -59,6 +61,76 @@ def read_day_start(project: Path) -> str:
     with _reading(project) as conn:
         value = store.get_setting(conn, 'dayStart') if conn is not None else None
     return value if isinstance(value, str) and _CLOCK.fullmatch(value) else DEFAULT_DAY_START
+
+
+SHARES_LOCK = 'shares.json.lock'  # beside shares.json
+SHARE_SPENT = ('This project used its share of the week ({share}%): nothing starts until the week turns or the share '
+               'grows.')
+
+
+def shares_path(env: Mapping[str, str]) -> Path:
+    """{claude}/cide/shares.json: project -> percent of the account's week (D10); Claude's config folder is the
+    account's."""
+    return config_root(env) / 'cide' / 'shares.json'
+
+
+def share_key(project: Path) -> str:
+    """A project's key in shares.json: its resolved path, case-folded on Windows (one folder, any case)."""
+    key = str(project.resolve())
+    return key.casefold() if sys.platform == 'win32' else key
+
+
+def _valid_share(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 100
+
+
+def _read_shares(path: Path) -> dict[str, int]:
+    try:
+        text = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        raise Refusal(f'{path.as_posix()} cannot be read ({error}); run again in a moment.') from error
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not all(_valid_share(value) for value in data.values()):
+        raise Refusal(f"{path.as_posix()} is damaged: fix or delete it (it holds each autonomous project's share "
+                      'of the week), then run again.')
+    return data
+
+
+def set_share_entry(env: Mapping[str, str], project: Path, percent: int | None) -> int | None:
+    """Register the project's share in shares.json (`percent`), or delete its entry (None); refused when the shares
+    would sum past 100. Read-modify-write under a file lock; nothing written when nothing changes. Returns the
+    entry it replaced."""
+    path = shares_path(env)
+    if percent is None and not path.exists():
+        return None  # nothing to delete: no folder, lock or file made
+    key = share_key(project)
+    with file_lock(path.with_name(SHARES_LOCK), f'{path.as_posix()} is busy: run again in a moment.'):
+        shares = _read_shares(path)
+        others = {name: value for name, value in shares.items() if name != key}
+        taken = sum(others.values())
+        if percent is not None and taken + percent > 100:
+            raise Refusal(f"A share of {percent}% would put this account's week past 100%: other projects hold "
+                          + ', '.join(f'{name} {value}%' for name, value in sorted(others.items()))
+                          + f' ({taken}% taken, {100 - taken}% left). Lower a share, or switch a project to attended.')
+        changed = others if percent is None else {**others, key: percent}
+        if changed != shares:
+            write_atomic(path, json.dumps(changed, indent=2, sort_keys=True) + '\n')
+    return shares.get(key)
+
+
+def past_share(project: Path, now: datetime) -> int | None:
+    """The project's share when it is autonomous and its week-to-date use reached it (D10); else None."""
+    with _reading(project) as conn:
+        mode = store.get_setting(conn, 'mode') if conn is not None else None
+        share = store.get_setting(conn, 'share') if conn is not None else None
+    if mode != AUTONOMOUS or not isinstance(share, int) or not _valid_share(share):
+        return None
+    return share if week_used(project, now) >= share else None
 
 
 def template_text() -> str:
@@ -321,6 +393,10 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
                   f'delete it by hand to stop it.')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', ATTENDED)
+        try:
+            set_share_entry(env, project, None)
+        except Refusal as refusal:  # the switch is made; its share stays registered until the file is fixed
+            print(refusal)
         print(f'mode: {ATTENDED}')
         return 0
     if start is not None and not _CLOCK.fullmatch(start):
@@ -330,17 +406,28 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     hooks = hooks_dir(project)
     if hooks is None:  # checked before anything changes
         raise Refusal(NO_GIT)
-    if write_section(project / CLAUDE_MD, template_text(), rewrite=rewrite) == 'refused-edited':
-        raise Refusal(EDITED_REFUSED)
-    if install_hook(project) == 'foreign':
-        print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, add this line '
-              f'to it before its own work:\n  {chain_line()}')
-    with _writing(project) as conn:
-        store.set_setting(conn, 'mode', AUTONOMOUS)
-        if start is not None:
-            store.set_setting(conn, 'dayStart', start)
-        if share is not None:
-            store.set_setting(conn, 'share', share)
+    if share is None:  # without --share the stored one counts again
+        with _reading(project) as conn:
+            kept = store.get_setting(conn, 'share') if conn is not None else None
+        share = kept if isinstance(kept, int) and _valid_share(kept) else None
+    replaced = set_share_entry(env, project, share) if share is not None else None  # may refuse: nothing changed yet
+    try:
+        if write_section(project / CLAUDE_MD, template_text(), rewrite=rewrite) == 'refused-edited':
+            raise Refusal(EDITED_REFUSED)
+        if install_hook(project) == 'foreign':
+            print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
+                  f'add this line to it before its own work:\n  {chain_line()}')
+        with _writing(project) as conn:
+            store.set_setting(conn, 'mode', AUTONOMOUS)
+            if start is not None:
+                store.set_setting(conn, 'dayStart', start)
+            if share is not None:
+                store.set_setting(conn, 'share', share)
+    except BaseException:
+        if share is not None:  # the switch failed: its share goes back to what it was
+            with contextlib.suppress(Refusal, OSError):
+                set_share_entry(env, project, replaced)
+        raise
     print(f'mode: {mode_label(project)}')
     return 0
 

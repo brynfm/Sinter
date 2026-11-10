@@ -230,12 +230,47 @@ def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float
             used = ledger.used
             spent = _spent_text(ledger, now) is not None
             just_spent = spent and not was_spent
+        _note_week_used(caller.root, ledger, used)
         paused = day is not None and day.paused_at(now)
         print(json.dumps({'used': used, 'budget': ledger.share, 'weekDays': ledger.week_days,
                           'date': ledger.date or None, 'paused': paused,
                           'pausedUntil': day.paused_until if paused else None, 'spent': spent,
                           'justSpent': just_spent}))
     return 0
+
+
+WEEK_USED = 'weekUsed'  # settings key (j68 T9, spec D10): {"resetsAt": <window end>, "days": {<local date>: used%}}
+
+
+def _note_week_used(project: Path, ledger: Budget, used: float) -> None:
+    """The project's week-to-date use for its usage share (D10): today's `used` under the ledger's date; a new
+    window (its reset moved past WINDOW_SLACK) starts the week empty. Every project keeps it, so one switched to
+    autonomous mid-week has its week so far. No write when nothing moved."""
+    if not ledger.date:
+        return
+    with _writing(project) as conn:
+        stored = store.get_setting(conn, WEEK_USED)
+        kept = stored if (isinstance(stored, dict) and isinstance(stored.get('days'), dict)
+                          and isinstance(stored.get('resetsAt'), str)) else None
+        days = dict(kept['days']) if kept is not None and _same_window(kept['resetsAt'], ledger.resets_at) else {}
+        days[ledger.date] = used
+        value = {'resetsAt': ledger.resets_at, 'days': days}
+        if value != stored:
+            store.set_setting(conn, WEEK_USED, value)
+
+
+def week_used(project: Path, now: datetime) -> float:
+    """Week-to-date used percent (D10): the sum of `weekUsed`'s days; 0 once its window has reset, before the
+    new week's first reading."""
+    with _reading(project) as conn:
+        stored = store.get_setting(conn, WEEK_USED) if conn is not None else None
+    if not isinstance(stored, dict) or not isinstance(stored.get('days'), dict):
+        return 0.0
+    ends = _parse_moment(stored.get('resetsAt'))
+    if ends is not None and now >= ends:
+        return 0.0
+    return round(sum(value for value in stored['days'].values()
+                     if isinstance(value, (int, float)) and not isinstance(value, bool)), 1)
 
 
 def _local_date(stamp: str) -> str:

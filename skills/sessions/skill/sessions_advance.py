@@ -18,7 +18,7 @@ from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row,
                           _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_pace import places_now
 from sessions_park import park_of
-from sessions_autonomous import AUTONOMOUS, read_mode
+from sessions_autonomous import AUTONOMOUS, past_share, read_mode, SHARE_SPENT
 
 
 def _handles(numbers) -> str:
@@ -184,6 +184,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         places = places_now(day, current, caller.root, now)[0] if filling and day is not None else 0
         coordinator_name = _holder_name(root, coordinator, caller.records)
         per_job = read_mode(caller.root) == AUTONOMOUS  # j68 T5: a line tied to a job holds only that job's items
+        spent_share = past_share(caller.root, now) if filling else None  # j68 T9 (D10): its week's share used
+        if spent_share is not None:
+            needs.append({'sig': f'share:{spent_share}', 'text': SHARE_SPENT.format(share=spent_share)})
         for entry in items if filling else []:
             if entry['state'] != 'pending':
                 continue
@@ -214,6 +217,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             if blocker is not None or row is None or row.record is None:
                 blockers.append((entry, blocker or 'not running'))
                 continue
+            if spent_share is not None:
+                blockers.append((entry, 'past the share'))
+                continue
             count = int(entry.get('count') or 1)
             if day is not None and day.total is not None:
                 started = _started_today(day, files.values())
@@ -243,8 +249,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         # 4. Needs you: a place free that no pending item can take, while a running session is ready.
         if filling and day is not None:
             holding = working(current)
-            room = day.total is None or (_started_today(day, files.values()) + sum(
-                _grant_left(current, other, directory) for other in current.grants)) < day.total
+            room = spent_share is None and (day.total is None or (_started_today(day, files.values()) + sum(
+                _grant_left(current, other, directory) for other in current.grants)) < day.total)
             ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now)]
             if len(holding) < places and room and ready:
                 free = places - len(holding)
