@@ -214,3 +214,28 @@ for VS Code Server install only when its `code` command is on PATH, as it is in 
 install prints the commands to run there by hand. A code-server in `/tmp/code-server` is used only inside a Coder
 workspace. The mods' pane, board and notifications have not been tried in code-server, and CIDE has not been tried on
 WSL or Alpine.
+
+## A second Claude account
+
+On Windows you can use two Claude accounts on one PC by running a second VS Code window for the second account. Each
+account keeps its own login, settings, sessions database, board and coordinator.
+
+1. Print the shortcut line: `python "<cide>/cide.py" account-window --name b --print`. `b` becomes the end of both
+   folder names (`.claude-b`, `Code-b`); use lowercase letters or digits. The line looks like
+   `cmd /c "set CLAUDE_CONFIG_DIR=C:\Users\you\.claude-b&& code --user-data-dir "C:\Users\you\AppData\Roaming\Code-b""`.
+2. Make a Windows shortcut with that line as its target. It starts a separate VS Code with its own settings and stored
+   secrets. Extensions are shared, so Claude Code is already there.
+3. Install CIDE for that account once. In a Command Prompt, run `set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-b`, then
+   `python "<cide>/cide.py" install --machine <name>` to see the plan, and the same command with `--apply`.
+4. Open the shortcut and sign in to Claude Code with the second account.
+
+Claude Code's extension reads `CLAUDE_CONFIG_DIR` only from the environment VS Code started with. The
+`claudeCode.environmentVariables` setting reaches the command-line process and not the extension's login, which is why
+the second account needs its own VS Code instance.
+
+A terminal opened in the second window has the variable set, so `sessions.py` there reads the second account's
+database. Run from a terminal of the first window, it reads the first account's database, even on a project the second
+account works on.
+
+Sessions that come back by themselves after a restart need you to be logged on to Windows. Windows auto-logon makes
+that unattended, but anyone at the PC then gets your desktop. Turning it on is your security choice; CIDE never sets it.

@@ -38,6 +38,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from cidelib import account_window  # noqa: E402
 from cidelib import admin_kit  # noqa: E402
 from cidelib import antigravity  # noqa: E402
 from cidelib import chat_pack  # noqa: E402
@@ -146,6 +147,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         '--out', help="where its folder goes (default: the CIDE folder's parent)")
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
         '--json', action='store_true', help='the only output: one JSON object')
+    window = sub.add_parser('account-window', help='the shortcut line for a second Claude account (INSTALL.md)')
+    window.add_argument('--name', required=True, help='the account folder suffix: .claude-<name>, Code-<name>')
+    window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
     args = parser.parse_args(argv)
     now = now or datetime.now()
 
@@ -156,6 +160,14 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             print(f'doctor could not finish: {type(error).__name__}: {error}')
             return 1
         print(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == 'account-window':  # prints only: no install context needed
+        try:
+            print(account_window.shortcut_line(args.name, env))
+        except config.Refusal as error:
+            print(error)
+            return 1
         return 0
 
     if args.command == 'status' and args.brief:
