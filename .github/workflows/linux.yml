@@ -89,12 +89,11 @@ jobs:
         run: python cide.py doctor </dev/null
 
       # Budget flags (OVER BUDGET, SLOWER: budgets are the owner's PC's) are report lines: testing.py exits 0 on them.
-      # Left out: coordinator, guard, screen-share (`claude plugin test`, no login needed): their fixtures are Windows
-      # paths and env (C:/Dev/..., USERPROFILE), which the engine resolves against the working folder on Linux; same
-      # counts on Claude Code 2.1.296 and 2.1.321 (CI run 42688241029). Back in once their tests are host-neutral.
+      # Left out: screen-share (`claude plugin test`, no login needed): its fixtures are Windows paths and env, which the
+      # engine resolves against the working folder on Linux (CI run 42688241029). Back in once host-neutral (j63).
       - name: Tests (full tier)
         if: ${{ !cancelled() }}
-        run: python skills/testing/skill/testing.py run --full --no-record --except coordinator guard screen-share
+        run: python skills/testing/skill/testing.py run --full --no-record --except screen-share
 
       - name: Coder start script
         if: ${{ !cancelled() }}  # runs after a test failure too: one run shows both
