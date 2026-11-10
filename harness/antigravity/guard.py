@@ -21,6 +21,9 @@ PYTHON_NAME = re.compile(r'^((python|pypy)[0-9.]*w?|py)$')
 PYTHON_FLAGS = set('bBdEOPqsSuvxI')
 MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
+# A fd number glued to a redirect (`2>`, `1>>`) and starting a word: dropped before shlex, which splits it off and
+# loses the adjacency; a spaced digit (`-maxdepth 2 > x`) is an argument and stays.
+FD_BEFORE_REDIRECT = re.compile(r'(?<![^\s;&|()])\d+(?=[<>])')
 
 
 def command_of(payload):
@@ -44,11 +47,12 @@ def command_of(payload):
 
 def segments(command):
     """[(argv, stdin)] per simple command, split on ; && || |; None when shlex cannot parse it.
-    stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd digit before one are
-    dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest is a body or unparsed
-    = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under allow-on-doubt.
-    A quoted `;` or `|` is indistinguishable from the operator in shlex's token stream: it splits, harmlessly."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd number glued to one
+    (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest
+    is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
+    allow-on-doubt. A quoted token that is exactly an operator (`";"`, `"|"`) splits like the operator, harmlessly;
+    a longer quoted string holding one (`"a; b"`) stays one token."""
+    lexer = shlex.shlex(FD_BEFORE_REDIRECT.sub('', command), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     result = []
     argv = []
@@ -67,8 +71,6 @@ def segments(command):
                 flush()
                 stdin = token in ('|', '|&')
             elif token in REDIRECTS:
-                if argv and argv[-1].isdigit():
-                    argv.pop()  # `2>&1`: shlex splits the fd digit off; `echo 2 > x` loses its 2, harmless
                 if token in STDIN_REDIRECTS:
                     stdin = True
                 next(lexer, None)  # the operator's target (or a heredoc delimiter)
@@ -279,11 +281,17 @@ def main(stdin_text, home, platform=sys.platform):
     return json.dumps({'decision': 'deny', 'reason': text}) if text else ''
 
 
-if __name__ == '__main__':
+def hook_output(raw, home, platform=sys.platform):
+    """main() on stdin's bytes, never raising: undecodable bytes are replaced; any error (RecursionError from deep
+    JSON) -> '' = allowed."""
     try:
-        output = main(sys.stdin.buffer.read().decode('utf-8', 'replace'), Path.home())
-        if output:
-            print(output)
+        return main(raw.decode('utf-8', 'replace'), home, platform)
     except Exception:
-        pass
+        return ''
+
+
+if __name__ == '__main__':
+    output = hook_output(sys.stdin.buffer.read(), Path.home())
+    if output:
+        print(output)
     sys.exit(0)

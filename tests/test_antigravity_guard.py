@@ -57,7 +57,7 @@ G5_DENIED = [
     'find /* -name x', 'find -L / -name x', 'find . / -name x', 'find /mnt/c -type f',
     'grep -r foo /', 'grep -rn foo /', 'grep -R foo ~', 'grep --recursive foo ~', 'egrep -r foo /', 'zgrep -r foo /',
     'rg foo /', 'rg foo ~', 'rg --files /', 'rg -e foo /', 'fd x /', 'fdfind x /', 'du /', 'du -sh /', 'tree ~',
-    'tree /', 'ls; find / -name x',
+    'tree /', 'ls; find / -name x', 'find / 2>/dev/null', 'find / 2>&1 | head',
 ]
 # drivesearch.test.ts:78-102
 G5_ALLOWED = [
@@ -65,6 +65,7 @@ G5_ALLOWED = [
     'ls /', 'ls -R .', 'grep foo /etc/hosts', 'grep foo /', 'grep -r / src', 'rg / src', 'rg foo',
     'rg -g "*.ts" foo src', 'fd / src', 'du -sh build', 'du -sh /tmp/x', 'cat /', 'git log --grep / -- .',
     'echo hi > /tmp/x', 'ls 2>/dev/null', 'find /etc -name x',
+    'find / -maxdepth 2 > out.txt', 'find ~ -maxdepth 1 >/dev/null', 'find / -maxdepth 2 2>/dev/null',  # T3-M1
 ]
 
 
@@ -148,6 +149,8 @@ def test_segments():
         (['ls'], False), (['python', 'x'], False), (['echo', '1'], False), (['cat'], False), (['wc'], True)]
     assert guard.segments('python - < in.py') == [(['python', '-'], True)]
     assert guard.segments('python 2>&1 > out') == [(['python'], False)]
+    assert guard.segments('find / -maxdepth 2 > out.txt') == [(['find', '/', '-maxdepth', '2'], False)]
+    assert guard.segments('echo 2 >x 1>y') == [(['echo', '2'], False)]
     assert guard.segments("cat > x <<'EOF'\na; b\nEOF") == [(['cat'], True)]
     assert guard.segments('python "unclosed') is None
     assert guard.segments('') == []
@@ -222,3 +225,15 @@ def test_script_denies_through_stdin(tmp_path):
         assert done.stdout == b''
     else:
         assert json.loads(done.stdout)['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('raw', [b'[' * 200000, b'{"toolCall": {"args": {"command": "ls"}}, "x": "\xff\xfe"}',
+                                 b'\xff'], ids=['deep-json', 'bad-utf8-in-a-string', 'bad-utf8-only'])
+def test_hook_output_never_raises(raw, home):
+    """T3-M4: RecursionError from json.loads and undecodable bytes end in no output, never a traceback."""
+    assert guard.hook_output(raw, home, 'linux') == ''
+
+
+def test_hook_output_judges_a_payload_with_bad_utf8(home):
+    raw = b'{"toolCall": {"args": {"command": "python"}}, "x": "\xff"}'
+    assert json.loads(guard.hook_output(raw, home, 'linux'))['decision'] == 'deny'
