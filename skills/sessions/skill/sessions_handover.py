@@ -228,8 +228,8 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
     # row's own line). A line on this same session is the wait's to replace.
     if _stuck_kind(old) == '' or (_stuck_kind(old) == 'session' and old.stuck_on == who.session_id):
         status = payload['status'] or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
-        payload['status'] = {**status, 'stuck': payload['waiting']['job'], 'stuckOn': who.session_id,
-                             'at': _stamp(now)}
+        payload['status'] = {**{key: value for key, value in status.items() if key != 'stuckJob'},
+                             'stuck': payload['waiting']['job'], 'stuckOn': who.session_id, 'at': _stamp(now)}
     _write_own(caller, payload, previous, 'record the wait')
     print(f'Waiting on {who.name}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
           'on from your --then.')
@@ -239,9 +239,26 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
 ASK_NAME = re.compile(r'(?<!\w)a(\d+)(?!\w)')  # `a3` in a stuck line: that ask
 
 
+def _tied_job(root: Path, raw: str) -> int:
+    """`--job jN` (or N) of ask or status (j68 T5): the open job an ask or stuck line holds, in autonomous mode only
+    that job's plan items; Refusal when it names none or a closed one."""
+    text = raw.strip()
+    match = JOB_HANDLE.fullmatch(text if text[:1] in ('j', 'J') else f'j{text}')
+    if match is None:
+        raise Refusal(f'--job takes a job, j<id> or <id>; not {_one_line(raw)}.')
+    number = int(match.group(1))
+    with _reading(root) as conn:
+        row = store.job(conn, number) if conn is not None else None
+    if row is None:
+        raise Refusal(f'j{number} is no job here: --job names the open job the line holds.')
+    if row['closed_at'] is not None:
+        raise Refusal(f'j{number} is closed: --job names the open job the line holds.')
+    return number
+
+
 def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | None, upcoming: list[str] | None,
                stuck: str | None, on: str | None = None, job_done: bool | str = False,
-               state_of: Callable[[int, int | None], State] = process_state) -> int:
+               state_of: Callable[[int, int | None], State] = process_state, job: str | None = None) -> int:
     """`status`: what this session is doing, its next tasks and what it is stuck on, for the coordinator's board.
     Each field given replaces that field, an empty value clears it, and the rest are kept. A stuck line needs `on`:
     `user`, `blocked`, or the session it waits on, stored by id (board truth §3). --job-done closes the current job
@@ -257,9 +274,12 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
                       'a gate) or the name of the session you wait on.')
     if on is not None and not stuck_line:
         raise Refusal('--on goes with a --stuck line: it says who can unstick it.')
+    if job is not None and not stuck_line:
+        raise Refusal('--job goes with a --stuck line: the job it holds.')
     word = (on or '').casefold()
     named = _job_done_handle(job_done)
     caller = _session_caller(root, env, need_records=on is not None and word not in STUCK_ON_WORDS)
+    tied = _tied_job(caller.root, job) if job is not None else None
     mine, previous = _mine(caller, load_session_files(caller.root))
     if doing is None and upcoming is None and stuck is None:  # --job-done alone: the job closes, the line stays
         print(_close_current(caller, mine, now, named))
@@ -292,8 +312,12 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
             if who.session_id == caller.session_id:
                 raise Refusal('A session cannot be stuck on itself: --on user, blocked, or the session you wait on.')
             fields['stuckOn'] = who.session_id
+        if tied is not None:
+            fields['stuckJob'] = tied
     elif stuck_line is None and old is not None and old.stuck:
         fields['stuckOn'] = old.stuck_on
+        if old.stuck_job is not None:
+            fields['stuckJob'] = old.stuck_job
     # P5, R45: the listing first (it may refuse), then the close, the status row, the list, the naming
     listing = _next_listing(caller, mine, fields['next'], bool(job_done), named) if upcoming is not None else None
     try:
@@ -304,7 +328,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     payload['status'] = {**fields, 'at': _stamp(now)}
     # j444: the question outlives the line (a go start, a new line): an ask. A line naming an open ask is that ask.
     if stuck_line and word == 'user' and not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
-        _put_ask(payload, mine, stuck_line, now)
+        _put_ask(payload, mine, stuck_line, now, blocks=tied)
     _write_own(caller, payload, previous, 'save the status line')
     listed, notices = _write_next(caller, mine, listing, now) if listing is not None else ('', [])
     if doing is not None and fields['doing']:
@@ -517,14 +541,16 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
 
 
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
-             turn: bool = False, detail: str = '', at_pc: bool = False) -> int | None:
+             turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None) -> int | None:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
     (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
-    turn's ask; anything else gets None."""
+    turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask."""
     asks = payload['asks']
+    tie = {'blocks': blocks} if blocks is not None and not turn else {}
     same = next((item for item in asks if item['why'] == why and item['run'] == run), None)
     if same is not None:
-        same.update({**({'detail': detail} if detail else {}), **({'atPc': True} if at_pc else {})})
+        same.update({**({'detail': detail} if detail else {}), **({'atPc': True} if at_pc else {}),
+                     **(tie if not same.get('turn') else {})})
         return same['id']
     if len(asks) >= ASKS_MAX:
         oldest = next((item for item in asks if item.get('turn')), None) if turn else None
@@ -535,7 +561,7 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
     job = mine.current_job if mine is not None else None
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
                  **({'turn': True} if turn else {}), **({'detail': detail} if detail else {}),
-                 **({'atPc': True} if at_pc else {})})
+                 **({'atPc': True} if at_pc else {}), **tie})
     payload['askLast'] = number
     return number
 
@@ -779,7 +805,7 @@ def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None
 def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, why: str | None, done: str | None,
             state_of: Callable[[int, int | None], State] = process_state, ran: str | None = None,
             for_session: str | None = None, also: bool = False, detail: str | None = None, at_pc: str | None = None,
-            answer: str | None = None, text: str | None = None) -> int:
+            answer: str | None = None, text: str | None = None, job: str | None = None) -> int:
     """`ask`: what the user must do or answer, kept in this session's own file for the board's Needs you until it is
     marked done, whatever turns come between (j441, j444): a command the sandbox refused (`--run`, which the side bar
     types unrun into the session's terminal), or a question or decision (`--why` alone). `--done` once they ran or
@@ -787,8 +813,11 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     command (j443): the coordinator is refused one a session holds, a session's takes over the coordinator's, and
     done (`--done`, or `--ran` from any session) clears every ask for it. `--for`: the coordinator's, on a session's
     card (j533). Remote mode (j631): `--detail` (the options) and `--at-pc` (never on the phone) with `--why`;
-    `--answer ID`: the user's words the coordinator relayed, read once, then the ask is done.
+    `--answer ID`: the user's words the coordinator relayed, read once, then the ask is done. `--job jN` (j68 T5): the
+    job the ask holds; in autonomous mode only that job's plan items wait.
     `at_pc`: None absent, '' the flag on a new ask, else an ask id to mark (with --for only)."""
+    if job is not None and (for_session is not None or (why is None and run is None)):
+        raise Refusal('--job goes with --why or --run on your own ask: the job it holds.')
     if also and (for_session is None or why is None):
         raise Refusal("--also goes with --for and --why: a second question on a session's card.")
     if text is not None and (answer is None or for_session is None):
@@ -873,7 +902,8 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
                               'it everywhere.')
         else:
             taken = [(file, item) for file, item in copies if _holds_role(file.session_id, file, coordinator)]
-    number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None)
+    tied = _tied_job(caller.root, job) if job is not None else None
+    number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied)
     if number is None:
         raise Refusal(f'At most {ASKS_MAX} things wait for the user: you have {_ask_ids(asks)}. Mark the ones '
                       'done with ask --done <id> first.')

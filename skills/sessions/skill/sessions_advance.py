@@ -18,6 +18,7 @@ from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row,
                           _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_pace import places_now
 from sessions_park import park_of
+from sessions_autonomous import AUTONOMOUS, read_mode
 
 
 def _handles(numbers) -> str:
@@ -182,6 +183,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
 
         places = places_now(day, current, caller.root, now)[0] if filling and day is not None else 0
         coordinator_name = _holder_name(root, coordinator, caller.records)
+        per_job = read_mode(caller.root) == AUTONOMOUS  # j68 T5: a line tied to a job holds only that job's items
         for entry in items if filling else []:
             if entry['state'] != 'pending':
                 continue
@@ -189,14 +191,19 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             file = directory.files.get(row.session_id) if row is not None else None
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
             status = file.status if file is not None else None
+            named = set(_named(entry['tasks']))
+            asks = [item for item in (file.asks if file is not None else ())
+                    if not per_job or item.turn or item.blocks is None or item.blocks in named]
+            stuck = status is not None and bool(status.stuck) and (
+                not per_job or status.stuck_job is None or status.stuck_job in named)
             waiting_on = [after for n in open_jobs if n in held for after in _holds(caller.root, n)
                           if after not in open_jobs]
             blocker = ('not running' if row is None or row.record is None else
                        'parked' if park_of(current, row.session_id, file, now) is not None else
                        'holds a grant' if grant_for(current, row.session_id, row.record) is not None else
-                       'stuck' if status is not None and status.stuck else
+                       'stuck' if stuck else
                        'waits on another session' if file is not None and file.waiting is not None else
-                       'asks the user' if (file is not None and file.asks) or row.record.waiting_for else
+                       'asks the user' if asks or row.record.waiting_for else
                        'released by hand' if row.session_id in hand else
                        'the user is talking to it' if _spoken(file, now) is not None else
                        f'held by {_handles(waiting_on)}' if waiting_on else None)

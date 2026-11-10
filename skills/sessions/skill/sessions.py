@@ -24,7 +24,7 @@ Design: docs/ in the source folder.
     sessions.py backlog done j<id>
     sessions.py wait --on SESSION --job LINE --then LINE
     sessions.py wait --done
-    sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE]
+    sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
@@ -333,7 +333,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'wait':
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
-        return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done)
+        return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job)
     if args.command == 'state':
         return run_state(root, env, args.session)
     if args.command == 'reach':
@@ -356,7 +356,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_forget(root, env, now, args.session)
     if args.command == 'ask':
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
-                       also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text)
+                       also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
+                       job=args.job)
     if args.command == 'board' and args.brief and (args.json or args.publish or args.loop):
         raise Refusal('--brief is the text page alone: it takes no --json, --publish or --loop.')
     if args.command == 'board' and (args.publish or args.loop):
@@ -504,6 +505,8 @@ def build_parser() -> argparse.ArgumentParser:
                              '[delivers]')
     status.add_argument('--stuck', help='what you are stuck on, one line; an empty value when nothing')
     status.add_argument('--on', help='with --stuck, who can unstick it: user, blocked, or the session you wait on')
+    status.add_argument('--job', metavar='J<ID>', help='with --stuck: the job it holds; in autonomous mode only that '
+                        "job's plan items wait")
     status.add_argument('--job-done', nargs='?', const=True, default=False, metavar='J<ID>',
                         help='close your current job (at its end), or the one named')
     board = commands.add_parser('board', help="what every session here is doing, on one page, for the coordinator")
@@ -674,6 +677,8 @@ def build_parser() -> argparse.ArgumentParser:
                         'mockup, a playtest), never the phone list; with --for and an ask id: the coordinator marks it')
     asking.add_argument('--answer', metavar='ID', help="alone: the answer to your ask the coordinator relayed, read "
                         "once (the ask is then done); with --for and --text: the coordinator records the user's words")
+    asking.add_argument('--job', metavar='J<ID>', help='with --why or --run: the job it holds; in autonomous mode '
+                        "only that job's plan items wait")
     asking.add_argument('--text', help="with --for and --answer: the user's answer, word for word")
     here = commands.add_parser('here', help="this session's own line (job, clearance, next; the coordinator's day): "
                                             "the coordinator mod's status line above the chat box; writes nothing")

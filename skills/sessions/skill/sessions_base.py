@@ -1022,4 +1022,4 @@ def _plural(count: int, word: str) -> str:
 
 def _unstuck(status: dict) -> dict:
     """A status line as a file holds it, with its stuck line and that line's kind cleared."""
-    return {**{key: value for key, value in status.items() if key != 'stuckOn'}, 'stuck': ''}
+    return {**{key: value for key, value in status.items() if key not in ('stuckOn', 'stuckJob')}, 'stuck': ''}

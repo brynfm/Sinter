@@ -19,7 +19,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -233,11 +233,21 @@ _JOB_FACTS = (
     'CREATE INDEX IF NOT EXISTS job_facts_job ON job_facts (job)',
 )
 
+
+
+def _per_job_blocks(conn: Connection) -> None:
+    """Schema 13 (j68 T5): the job an ask or stuck line holds (`--job`, autonomous mode); NULL: the whole session.
+    Added only where missing: a test's hand-made older table may lack or hold them."""
+    for table, column in (('asks', 'blocks'), ('statuses', 'stuck_job')):
+        if column not in {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}:
+            conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} INTEGER')
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
-    11: _JOB_FACTS}
+    11: _JOB_FACTS, 12: (_per_job_blocks,)}
 
 
 class StoreError(Exception):
@@ -353,6 +363,7 @@ def create(conn: Connection) -> None:
         for statement in (*_PROJECTS, *_PROJECT_DOCS, *_ASK_FIELDS, *_AGENTS, *_ASK_REMOTE, *_PROJECT_RANK,
                           *_JOB_AGENT_LEVEL, *_JOB_FACTS):
             conn.execute(statement)
+        _per_job_blocks(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -587,9 +598,11 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
         status = payload.get('status')
         conn.execute('DELETE FROM statuses WHERE session = ?', (key,))
         if isinstance(status, Mapping):
-            conn.execute('INSERT INTO statuses (session, doing, next, stuck, stuck_on, at) VALUES (?, ?, ?, ?, ?, ?)',
+            conn.execute('INSERT INTO statuses (session, doing, next, stuck, stuck_on, stuck_job, at) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?)',
                          (key, status.get('doing') or '', '[]',  # next lives in jobs.next_rank since stage 4; read nowhere
-                          status.get('stuck') or '', status.get('stuckOn'), status.get('at') or ''))
+                          status.get('stuck') or '', status.get('stuckOn'), status.get('stuckJob'),
+                          status.get('at') or ''))
         waiting = payload.get('waiting')
         conn.execute('DELETE FROM waits WHERE session = ?', (key,))
         if isinstance(waiting, Mapping) and isinstance(waiting.get('onId'), str):
@@ -610,11 +623,11 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
             if ask['id'] in seen:
                 continue  # a hand-edited record: the first ask under an id stands (final review M3)
             seen.add(ask['id'])
-            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (key, ask['id'], ask.get('run') or '', ask.get('why') or '', ask.get('at') or '',
                           ask.get('job'), 1 if ask.get('turn') else 0, ask.get('detail') or '',
-                          1 if ask.get('atPc') else 0))
+                          1 if ask.get('atPc') else 0, ask.get('blocks')))
         kept = ', '.join('?' * len(seen))  # an answer outlives the session's rewrites, not its ask
         conn.execute(f'DELETE FROM ask_answers WHERE session = ? AND id NOT IN ({kept})', (key, *seen))
         _write_backlog(conn, key, payload.get('backlog') or [], stamp)
@@ -638,7 +651,8 @@ def _status_payload(row: sqlite3.Row | None, titles: list[str], listed_at: str) 
     if row is None:
         return {'doing': '', 'next': titles, 'stuck': '', 'at': listed_at} if titles else None
     return {'doing': row['doing'], 'next': titles, 'stuck': row['stuck'],
-            **({'stuckOn': row['stuck_on']} if row['stuck_on'] is not None else {}), 'at': row['at']}
+            **({'stuckOn': row['stuck_on']} if row['stuck_on'] is not None else {}),
+            **({'stuckJob': row['stuck_job']} if row['stuck_job'] is not None else {}), 'at': row['at']}
 
 
 def _answer_of(row: sqlite3.Row | None) -> dict:
@@ -689,6 +703,7 @@ def read_sessions(conn: Connection) -> list[dict]:
                       **({'turn': True} if ask['turn'] else {}),
                       **({'detail': ask['detail']} if ask['detail'] else {}),
                       **({'atPc': True} if ask['at_pc'] else {}),
+                      **({'blocks': ask['blocks']} if ask['blocks'] is not None else {}),
                       **_answer_of(answers.get((key, ask['id'])))}
                      for ask in asks.get(key, [])],
             'askLast': row['ask_last'],

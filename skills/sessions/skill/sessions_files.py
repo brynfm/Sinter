@@ -79,6 +79,7 @@ class Status:
     stuck: str
     at: str
     stuck_on: str = ''  # with a stuck line: 'user', 'blocked' or the conversation id it waits on (board truth §3)
+    stuck_job: int | None = None  # with a stuck line: the job it holds (`--job`, autonomous mode); None: the session
 
 
 @dataclasses.dataclass(frozen=True)
@@ -106,6 +107,7 @@ class Ask:
     at_pc: bool = False  # the question waits for the user at the PC: the phone list leaves it out
     answer: str = ''  # the user's words, relayed by the coordinator; read-only here, kept in `ask_answers`
     answered_at: str = ''
+    blocks: int | None = None  # the job it holds (`--job`, autonomous mode); None: the whole session. Never a turn's
 
 
 @dataclasses.dataclass(frozen=True)
@@ -159,7 +161,8 @@ def _status(item: object) -> Status | None:
     stuck = _text(item.get('stuck'))[:LINE_MAX]
     on = _text(item.get('stuckOn'))  # missing (an older file) or unknown: the user's
     status = Status(doing=_text(item.get('doing'))[:LINE_MAX], next=lines, stuck=stuck, at=_text(item.get('at')),
-                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) else 'user') if stuck else '')
+                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) else 'user') if stuck else '',
+                    stuck_job=_number(item.get('stuckJob')) if stuck else None)
     return status if status.doing or status.next or status.stuck else None
 
 
@@ -210,7 +213,8 @@ def ask_data(item: Ask) -> dict:
     """An ask as a payload holds it: job, turn, detail and atPc only when set. Never the answer: the store keeps it."""
     return {'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at,
             **({'job': item.job} if item.job is not None else {}), **({'turn': True} if item.turn else {}),
-            **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {})}
+            **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {}),
+            **({'blocks': item.blocks} if item.blocks is not None else {})}
 
 
 def _ask(item: object) -> Ask | None:
@@ -222,7 +226,8 @@ def _ask(item: object) -> Ask | None:
         return None
     return Ask(id=item['id'], run=item['run'], why=why, at=_text(item.get('at')), job=_number(item.get('job')),
                turn=item.get('turn') is True, detail=_lines(item.get('detail')), at_pc=item.get('atPc') is True,
-               answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')))
+               answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')),
+               blocks=_number(item.get('blocks')))
 
 
 def _session_file(data: object, path: Path) -> SessionFile | None:
@@ -631,7 +636,9 @@ def _payload(file: SessionFile | None, session_id: str) -> dict:
             'then': file.waiting.then, 'since': file.waiting.since},
         'status': None if file.status is None else {
             'doing': file.status.doing, 'next': list(file.status.next), 'stuck': file.status.stuck,
-            **({'stuckOn': file.status.stuck_on} if file.status.stuck else {}), 'at': file.status.at},
+            **({'stuckOn': file.status.stuck_on} if file.status.stuck else {}),
+            **({'stuckJob': file.status.stuck_job} if file.status.stuck and file.status.stuck_job is not None
+               else {}), 'at': file.status.at},
         'starts': [{'day': s.day, 'task': s.task, 'at': s.at, 'by': s.by,
                     **({'grant': s.grant} if s.by == 'grant' else {})} for s in file.starts],
         'formerIds': _former_ids(file, session_id),
