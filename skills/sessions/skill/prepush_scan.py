@@ -86,8 +86,10 @@ def scan(text: str, names: list[str]) -> list[str]:
 
 def _git(*args: str) -> str:
     """git's output; bytes that are not UTF-8 kept as surrogates (`_readings` recovers them). GIT_EXTERNAL_DIFF
-    dropped: an external diff would replace the text scanned."""
+    dropped: an external diff would replace the text scanned. Replace refs off: `git replace` would show a stand-in
+    commit in place of the one pushed."""
     env = {key: value for key, value in os.environ.items() if key.upper() != 'GIT_EXTERNAL_DIFF'}
+    env['GIT_NO_REPLACE_OBJECTS'] = '1'
     try:
         done = subprocess.run(['git', *args], capture_output=True, env=env)
     except OSError as error:
@@ -121,8 +123,9 @@ def added_lines(diff: str) -> list[tuple[str, int, str]]:
 
 # User config must not change the text scanned: no external diff, no textconv, every path, plain colourless text.
 # `-m --first-parent`: a merge shows all it brings against its first parent, its conflict resolution included.
+# `--root`: a root commit shows its files even under `log.showRoot=false`.
 SHOW = ['show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color', '--text', '--format=', '-m',
-        '--first-parent']
+        '--first-parent', '--root']
 
 
 def _content(label: str, text: str) -> list[tuple[str, int, str]]:

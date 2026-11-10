@@ -315,6 +315,29 @@ def test_an_external_diff_or_textconv_cannot_hide_a_key(repo, monkeypatch, hider
     push_fails_with(folder, branch, 'keys.txt: AWS access key at line 1')
 
 
+def test_log_show_root_off_cannot_hide_a_key_in_a_root_commit(repo):
+    _, folder = repo
+    auto.install_hook(folder)
+    git(folder, 'config', 'log.showRoot', 'false')
+    git(folder, 'checkout', '-q', '--orphan', 'rooted')
+    git(folder, 'rm', '-rq', '--cached', '.')
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    push_fails_with(folder, 'rooted', 'keys.txt: AWS access key at line 1')
+
+
+def test_a_replace_ref_cannot_hide_a_key_commit(repo):
+    _, folder = repo
+    auto.install_hook(folder)
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    keyed = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    parent = git(folder, 'rev-parse', 'HEAD~1').stdout.strip()
+    clean_tree = git(folder, 'rev-parse', 'HEAD~1^{tree}').stdout.strip()
+    stand_in = git(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', clean_tree, '-p', parent,
+                   '-m', 'stand-in').stdout.strip()
+    assert git(folder, 'replace', keyed, stand_in).returncode == 0
+    push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
+
+
 def test_an_annotated_tag_message_is_scanned(repo):
     _, folder = repo
     auto.install_hook(folder)
