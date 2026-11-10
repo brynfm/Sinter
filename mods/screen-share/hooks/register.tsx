@@ -1,6 +1,7 @@
 // Screen-share mode (design D4): while on, hides personal and secret text in what Claude Code draws; the model reads
-// everything as before. One switch per machine: a flag file every session polls (WSL and Windows: one each). Privacy rule: a row the user
-// believes hidden never draws unhidden, so an unknown or unreadable flag counts as on and nothing turns it off unasked.
+// everything as before. One switch per machine (WSL and Windows: one each): a flag file every session polls. Privacy
+// rule: a row the user believes hidden never draws unhidden, so an unknown or unreadable flag counts as on and nothing
+// turns it off unasked.
 
 import type { EngineInterface, Register } from 'claude-code'
 import { redact } from './redact.ts'
