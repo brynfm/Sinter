@@ -81,13 +81,18 @@ def hooks_dir(project: Path) -> Path | None:
     return (project / path).resolve() if done.returncode == 0 and path else None
 
 
+def _sh_quoted(path: Path) -> str:
+    """Single-quoted for sh: `$`, backticks and `"` stay literal; a `'` becomes `'\\''`."""
+    return "'" + path.as_posix().replace("'", "'\\''") + "'"
+
+
 def hook_text(scanner: Path) -> str:
     return (f'#!/bin/sh\n{HOOK_MARKER}\n# Installed by mode autonomous; the skill moved -> file not found -> every '
-            f'push refused: switch mode autonomous again.\nexec {PYTHON} "{scanner.as_posix()}" "$@"\n')
+            f'push refused: switch mode autonomous again.\nexec {PYTHON} {_sh_quoted(scanner)} "$@"\n')
 
 
 def chain_line(scanner: Path = SCANNER_PATH) -> str:
-    return f'{PYTHON} "{scanner.as_posix()}" "$@" || exit 1'
+    return f'{PYTHON} {_sh_quoted(scanner)} "$@" || exit 1'
 
 
 def _marked(hook: Path) -> bool | None:
@@ -127,9 +132,12 @@ def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
 
 
 def remove_hook(project: Path) -> str:
-    """`removed` when ours was there; else `none` (absent, foreign or git silent: nothing touched)."""
+    """`removed` when ours was there; `unknown` when git cannot say where hooks live; else `none` (absent or
+    foreign). Only `removed` touches anything."""
     folder = hooks_dir(project)
-    if folder is None or not _marked(folder / HOOK_NAME):
+    if folder is None:
+        return 'unknown'
+    if not _marked(folder / HOOK_NAME):
         return 'none'
     (folder / HOOK_NAME).unlink()
     return 'removed'
@@ -298,7 +306,10 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
             raise Refusal('mode attended takes no --share, --start or --rewrite.')
         if remove_section(project / CLAUDE_MD, template_text()) == 'edited-kept':
             print(EDITED_KEPT)
-        remove_hook(project)
+        if remove_hook(project) == 'unknown':
+            print(f'git cannot say where this project\'s hooks are: a pre-push scan hook (usually '
+                  f'{(project / ".git" / "hooks" / HOOK_NAME).as_posix()}) may remain and keep scanning pushes; '
+                  f'delete it by hand to stop it.')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', ATTENDED)
         print(f'mode: {ATTENDED}')

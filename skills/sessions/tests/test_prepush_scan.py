@@ -76,6 +76,9 @@ def setting(folder, key):
     f'{DASHES}BEGIN RSA PRIVATE KEY{DASHES}',
     f'{DASHES}BEGIN EC PRIVATE KEY{DASHES}',
     f'{DASHES}BEGIN OPENSSH PRIVATE KEY{DASHES}',
+    f'{DASHES}BEGIN DSA PRIVATE KEY{DASHES}',
+    f'{DASHES}BEGIN ENCRYPTED PRIVATE KEY{DASHES}',
+    f'{DASHES}BEGIN PGP PRIVATE KEY BLOCK{DASHES}',
 ])
 def test_scan_finds_common_keys(secret):
     findings = prepush_scan.scan(f'line one\nkey = "{secret}"\n', [])
@@ -211,7 +214,7 @@ def test_install_writes_the_marked_hook(repo):
     lines = hook.read_bytes().decode('utf-8').split('\n')
     assert lines[:2] == ['#!/bin/sh', '# cide prepush-scan']
     scanner = auto.SCANNER_PATH.as_posix()
-    assert f'exec {"python" if sys.platform == "win32" else "python3"} "{scanner}" "$@"' in lines
+    assert f'exec {"python" if sys.platform == "win32" else "python3"} \'{scanner}\' "$@"' in lines
     assert b'\r' not in hook.read_bytes() and auto.SCANNER_PATH.is_file()
     assert auto.hook_state(folder) == 'ours'
 
@@ -238,7 +241,7 @@ def test_a_foreign_hook_is_kept_and_the_chaining_shown(repo, capsys):
     assert cli(root, 'mode', 'autonomous') == 0
     out = capsys.readouterr().out
     assert hook.read_bytes() == foreign and setting(folder, 'mode') == 'autonomous'
-    assert f'"{auto.SCANNER_PATH.as_posix()}" "$@" || exit 1' in out
+    assert f'\'{auto.SCANNER_PATH.as_posix()}\' "$@" || exit 1' in out
     assert out.endswith('mode: autonomous (no push scan)\n')
     assert auto.hook_state(folder) == 'foreign' and auto.mode_label(folder) == 'autonomous (no push scan)'
     assert cli(root, 'mode', 'attended') == 0
@@ -257,3 +260,135 @@ def test_the_section_says_the_scan_is_not_every_secret():
     text = ' '.join(auto.template_text().split())
     assert 'after the pre-push secret scan passes' in text
     assert 'A pattern scan catches common keys, not every secret.' in text
+
+
+# -- fix round 1 (review of T3) --------------------------------------------------------------------------------------
+
+
+def push_fails_with(folder, branch, text):
+    pushed = git(folder, 'push', 'origin', branch)
+    assert pushed.returncode != 0 and text in pushed.stderr, pushed.stderr
+    return pushed
+
+
+def test_a_key_added_then_removed_in_one_push_is_refused(repo):
+    _, folder = repo
+    auto.install_hook(folder)
+    before = remote_head(folder)
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    assert git(folder, 'rm', '-q', 'keys.txt').returncode == 0
+    assert git(folder, *COMMIT, 'remove keys').returncode == 0
+    push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
+    assert remote_head(folder) == before
+
+
+def test_a_key_only_in_a_merge_resolution_is_refused(repo):
+    _, folder = repo
+    auto.install_hook(folder)
+    git(folder, 'checkout', '-q', '-b', 'side')
+    commit(folder, 'conf.txt', 'side\n')
+    git(folder, 'checkout', '-q', 'main')
+    commit(folder, 'conf.txt', 'main\n')
+    merged = git(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', 'side')
+    assert 'CONFLICT' in merged.stdout + merged.stderr
+    commit(folder, 'conf.txt', f'merged {AWS}\n')
+    assert len(git(folder, 'rev-list', '--parents', '-n', '1', 'HEAD').stdout.split()) == 3  # HEAD is the merge
+    push_fails_with(folder, 'main', 'conf.txt: AWS access key at line 1')
+
+
+@pytest.mark.parametrize('hider', ['diff.external', 'GIT_EXTERNAL_DIFF', 'textconv'])
+@pytest.mark.parametrize('branch', ['main', 'fresh'])
+def test_an_external_diff_or_textconv_cannot_hide_a_key(repo, monkeypatch, hider, branch):
+    _, folder = repo
+    auto.install_hook(folder)
+    if branch != 'main':
+        git(folder, 'checkout', '-q', '-b', branch)
+    if hider == 'diff.external':
+        git(folder, 'config', 'diff.external', 'true')
+    elif hider == 'GIT_EXTERNAL_DIFF':
+        monkeypatch.setenv('GIT_EXTERNAL_DIFF', 'true')
+    else:
+        (folder / '.git' / 'info').mkdir(exist_ok=True)
+        (folder / '.git' / 'info' / 'attributes').write_text('*.txt diff=hide\n', encoding='utf-8')
+        git(folder, 'config', 'diff.hide.textconv', 'true')
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    push_fails_with(folder, branch, 'keys.txt: AWS access key at line 1')
+
+
+def test_an_annotated_tag_message_is_scanned(repo):
+    _, folder = repo
+    auto.install_hook(folder)
+    assert git(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', 'v1', '-m',
+               f'release\n\nkey {AWS}').returncode == 0
+    push_fails_with(folder, 'v1', 'AWS access key')
+    assert git(folder, 'ls-remote', 'origin', 'refs/tags/v1').stdout == ''
+
+
+@pytest.mark.parametrize('kind', ['blob', 'tree'])
+def test_a_tag_on_a_blob_or_tree_is_scanned(repo, kind):
+    _, folder = repo
+    auto.install_hook(folder)
+    (folder / 'keys.txt').write_text(f'one\naws = {AWS}\n', encoding='utf-8', newline='\n')
+    if kind == 'blob':
+        sha = git(folder, 'hash-object', '-w', 'keys.txt').stdout.strip()
+    else:
+        git(folder, 'add', 'keys.txt')
+        sha = git(folder, 'write-tree').stdout.strip()
+    assert git(folder, 'tag', 'loose', sha).returncode == 0
+    push_fails_with(folder, 'loose', 'AWS access key at line 2')
+    assert git(folder, 'ls-remote', 'origin', 'refs/tags/loose').stdout == ''
+
+
+@pytest.mark.parametrize('bom, encoding', [(b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be')])
+def test_utf16_text_is_decoded(repo, bom, encoding):
+    _, folder = repo
+    auto.install_hook(folder)
+    (folder / 'wide.txt').write_bytes(bom + f'one\naws = {AWS}\nthree\n'.encode(encoding))
+    git(folder, 'add', 'wide.txt')
+    git(folder, *COMMIT, 'wide')
+    push_fails_with(folder, 'main', 'wide.txt: AWS access key at line 2')
+
+
+def test_private_names_reach_a_push_from_a_linked_worktree(repo):
+    root, folder = repo
+    auto.install_hook(folder)
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    linked = root / 'linked'
+    assert git(folder, 'worktree', 'add', '-q', '-b', 'side', str(linked)).returncode == 0
+    commit(linked, 'notes.md', 'Ask QUILLON about it.\n')
+    push_fails_with(linked, 'side', 'notes.md: private name at line 1')
+
+
+def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
+    _, folder = repo
+    odd = tmp_path / "it's $HOME `x`"
+    odd.mkdir()
+    scanner = odd / 'prepush_scan.py'
+    scanner.write_bytes(auto.SCANNER_PATH.read_bytes())
+    auto.install_hook(folder, scanner=scanner)
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
+    assert "'\\''" in auto.chain_line(scanner) and auto.chain_line(scanner).endswith(' "$@" || exit 1')
+
+
+def test_attended_says_when_git_cannot_find_the_hooks_folder(repo, monkeypatch, capsys):
+    root, folder = repo
+    assert cli(root, 'mode', 'autonomous') == 0
+    hook = folder / '.git' / 'hooks' / 'pre-push'
+    capsys.readouterr()
+    monkeypatch.setattr(auto, 'hooks_dir', lambda project: None)
+    assert cli(root, 'mode', 'attended') == 0
+    out = capsys.readouterr().out
+    assert 'pre-push' in out and out.endswith('mode: attended\n') and hook.exists()
+
+
+@pytest.mark.parametrize('failure', ['git fails', 'git missing'])
+def test_mode_label_reads_a_git_failure_as_no_push_scan(repo, monkeypatch, failure):
+    root, folder = repo
+    assert cli(root, 'mode', 'autonomous') == 0
+    assert auto.mode_label(folder) == 'autonomous'
+    if failure == 'git fails':
+        monkeypatch.setenv('GIT_DIR', str(folder / 'no-such-git-dir'))
+    else:
+        monkeypatch.setenv('PATH', str(folder / 'no-bin'))
+    assert auto.mode_label(folder) == 'autonomous (no push scan)'
