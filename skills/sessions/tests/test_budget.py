@@ -180,7 +180,7 @@ def test_grant_refuses_while_paused_but_still_takes_a_grant_back(tmp_path, capsy
 def test_the_board_shows_the_pause_and_today(tmp_path):
     paced(tmp_path, day=PAUSED)
     text = board_text(tmp_path)
-    assert (f'Day: open since {sessions._clock(DAY["id"])}, normal mode, 0 of 3 places held, tasks unlimited, paused '
+    assert (f'Day: open since {sessions._clock(DAY["id"])}, normal day, 0 of 3 places held, tasks unlimited, paused '
             f'until {sessions._clock(UNTIL)} (Robin is playing).') in text
     data = board_json(tmp_path)
     assert (data['day']['pausedUntil'], data['day']['pauseReason']) == (UNTIL, 'Robin is playing')
@@ -350,7 +350,7 @@ def test_a_new_day_opened_while_todays_share_is_spent_runs_with_a_warning(tmp_pa
     day(tmp_path, 'close', now=at)
     capsys.readouterr()
     day(tmp_path, 'open', unlimited=True, now=at)
-    assert capsys.readouterr().out == (f'Day open: normal mode, 3 working at once, unlimited tasks. {SPENT[0].upper()}'
+    assert capsys.readouterr().out == (f'Day open: normal day, 3 working at once, unlimited tasks. {SPENT[0].upper()}'
                                        f'{SPENT[1:]}; day pause stops new work.\n')
     assert not role(tmp_path).day.paused_at(at)
 
@@ -460,8 +460,8 @@ def test_a_request_sets_the_open_days_limit_and_total(tmp_path, capsys):
     ask(tmp_path, f'{NOW_MS - 5000}-a1b2', {'at': NOW_MS - 5000, 'atOnce': 4})
     ask(tmp_path, f'{NOW_MS - 4000}-c3d4', {'at': NOW_MS - 4000, 'total': 12})
     assert requests(tmp_path, capsys) == [
-        {'id': f'{NOW_MS - 5000}-a1b2', 'ok': True, 'said': 'Day set: normal mode, 4 working at once, unlimited tasks.'},
-        {'id': f'{NOW_MS - 4000}-c3d4', 'ok': True, 'said': 'Day set: normal mode, 4 working at once, at most 12 '
+        {'id': f'{NOW_MS - 5000}-a1b2', 'ok': True, 'said': 'Day set: normal day, 4 working at once, unlimited tasks.'},
+        {'id': f'{NOW_MS - 4000}-c3d4', 'ok': True, 'said': 'Day set: normal day, 4 working at once, at most 12 '
                                                            'tasks.'}]
     current = role(tmp_path)
     assert (current.day.at_once, current.day.total, current.day.id) == (4, 12, DAY['id'])
@@ -538,8 +538,8 @@ def test_a_request_sets_the_days_mode_with_a_total_and_back(tmp_path, capsys):
     ask(tmp_path, f'{NOW_MS - 2}-0000', {'at': NOW_MS - 2, 'mode': 'auto', 'total': 8})
     ask(tmp_path, f'{NOW_MS - 1}-0000', {'at': NOW_MS - 1, 'mode': 'normal'})
     assert [reply['said'] for reply in requests(tmp_path, capsys)] == [
-        'Day set: autonomous mode, 3 working at once, at most 8 tasks.',
-        'Day set: normal mode, 3 working at once, at most 8 tasks.']
+        'Day set: auto day, 3 working at once, at most 8 tasks.',
+        'Day set: normal day, 3 working at once, at most 8 tasks.']
     current = role(tmp_path)
     assert (current.day.auto, current.day.total) == (False, 8) and [g.session_id for g in current.grants] == [SID_A]
 

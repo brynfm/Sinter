@@ -35,7 +35,7 @@ class Day:
     """The coordinator's working day, opened and closed on the user's word."""
     id: str  # when it opened: the starts made in it carry this
     closed: str  # when it closed; '' while it is open
-    auto: bool  # autonomous mode: the coordinator clears work on its own judgment, within the total
+    auto: bool  # auto day: the coordinator clears work on its own judgment, within the total
     at_once: int  # the most sessions working at once
     total: int | None  # the most tasks the day may start; None: unlimited, chosen on purpose (day open needs one)
     paused_until: str = ''  # a stamp: before it, go and grant start nothing new; '' when never paused

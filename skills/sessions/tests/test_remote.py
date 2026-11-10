@@ -285,10 +285,10 @@ def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     write_record(crewed, 101, SID_B, status='busy')
     write_record(crewed, 102, SID_C, status='busy')  # the coordinator reading its own list is not "working"
     assert listed(crewed, capsys) == [
-        'Day: normal mode, 3 working at once, unlimited tasks; 1 of no limit started.', 'Working: guns, ships.',
+        'Day: normal day, 3 working at once, unlimited tasks; 1 of no limit started.', 'Working: guns, ships.',
         'Waiting on you: 0 (0 at the PC).']
     open_day(crewed, total=4)
-    assert listed(crewed, capsys)[0] == 'Day: normal mode, 3 working at once, at most 4 tasks; 1 of 4 started.'
+    assert listed(crewed, capsys)[0] == 'Day: normal day, 3 working at once, at most 4 tasks; 1 of 4 started.'
     open_day(crewed, pausedUntil='2026-10-07T00:00:00Z', pauseReason='the user sleeps')
     assert listed(crewed, capsys)[0] == f'Day: Paused until {_clock("2026-10-07T00:00:00Z")} (the user sleeps).'
 

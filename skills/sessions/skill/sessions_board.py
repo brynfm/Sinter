@@ -36,6 +36,7 @@ from sessions_project_commands import (
 from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
+from sessions_autonomous import ATTENDED, mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
 from sessions_pace import places_now
 from sessions_park import Park, park_of
@@ -137,7 +138,7 @@ def _day_line(coordinator: Coordinator, directory: Directory, holder: Record | N
     places, why = places_now(day, coordinator, project, now)
     held = (f'{len(holders)} of {places} places held' + (f' ({", ".join(holders)})' if holders else '')
             + (f', {why}' if why else ''))
-    return (f'Day: open since {_clock(day.id)}, {"autonomous" if day.auto else "normal"} mode, {held}, '
+    return (f'Day: open since {_clock(day.id)}, {"auto" if day.auto else "normal"} day, {held}, '
             f'{total}{paused}' + (f'; {spent}' if spent else '') + '.')
 
 
@@ -332,6 +333,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         who = (f'coordinator {_holder_name(root, coordinator, caller.records)} '
                f'({"running" if running else "not running"})')
     lines = [f'{caller.root.name or caller.root}: {who}. {now.astimezone().strftime("%Y-%m-%d %H:%M")}.']
+    mode = mode_label(caller.root)
+    if mode != ATTENDED:  # attended: the header as before (j68 D2)
+        day = coordinator.day if coordinator is not None else None
+        lines.append(f'mode: {mode} · day: {"auto" if day is not None and day.open and day.auto else "normal"}')
     if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
         lines.append(f'You are the coordinator: your instructions are {_coordinator_instructions()}')
         lines += [line for line in [notebook_line(caller.root)] if line]

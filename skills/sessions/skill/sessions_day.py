@@ -66,7 +66,8 @@ def _coordinating(root: Path, env: Mapping[str, str],
 
 
 def _day_text(day: Day) -> str:
-    return (f'{"autonomous" if day.auto else "normal"} mode, {day.at_once} working at once'
+    """Says `auto day` or `normal day`: `autonomous` names the project's mode (j68 D2), never the day's."""
+    return (f'{"auto" if day.auto else "normal"} day, {day.at_once} working at once'
             + (" (the week's pace moves it)" if day.pace else '') + ', '
             + ('unlimited tasks' if day.total is None else f'at most {day.total} tasks'))
 

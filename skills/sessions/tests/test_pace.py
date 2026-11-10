@@ -263,7 +263,7 @@ def test_the_side_bars_pace_switch_sets_the_day(tmp_path, capsys):
     ask(tmp_path, {'pace': True})
     assert requests(tmp_path, capsys)[0] == {
         'id': f'{NOW_MS}-a1b2', 'ok': True,
-        'said': "Day set: normal mode, 3 working at once (the week's pace moves it), unlimited tasks."}
+        'said': "Day set: normal day, 3 working at once (the week's pace moves it), unlimited tasks."}
     assert role(tmp_path).day.pace
     ask(tmp_path, {'pace': 'yes'})
     assert requests(tmp_path, capsys)[0]['said'] == 'refused: pace must be true or false'

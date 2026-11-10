@@ -48,7 +48,7 @@ def ui(root, **fields):
 def test_the_coordinator_opens_a_day_with_three_at_once_unlimited_and_no_grants(tmp_path, capsys):
     coordinated_crew(tmp_path, grants={SID_A: {'name': 'guns', 'count': 2, 'tasks': 'old', 'granted': 'x'}})
     assert day(tmp_path, 'open', unlimited=True) == 0
-    assert capsys.readouterr().out == 'Day open: normal mode, 3 working at once, unlimited tasks.\n'
+    assert capsys.readouterr().out == 'Day open: normal day, 3 working at once, unlimited tasks.\n'
     assert role(tmp_path).day == sessions.Day(id='2026-10-06T20:00:00Z', closed='', auto=False, at_once=3,
                                               total=None)
     assert role(tmp_path).grants == () and role(tmp_path).holder == SID_C
@@ -121,12 +121,12 @@ def test_day_set_changes_the_open_days_numbers_and_mode(tmp_path, capsys):
     day(tmp_path, 'open', total=12)
     capsys.readouterr()
     assert day(tmp_path, 'set', at_once=2, auto=True) == 0
-    assert capsys.readouterr().out == 'Day set: autonomous mode, 2 working at once, at most 12 tasks.\n'
+    assert capsys.readouterr().out == 'Day set: auto day, 2 working at once, at most 12 tasks.\n'
     with pytest.raises(sessions.Refusal, match='Autonomous mode needs --total'):
         day(tmp_path, 'set', unlimited=True)
     day(tmp_path, 'set', auto=False, unlimited=True)
     assert (role(tmp_path).day.auto, role(tmp_path).day.total) == (False, None)
-    assert capsys.readouterr().out.endswith('Day set: normal mode, 2 working at once, unlimited tasks.\n')
+    assert capsys.readouterr().out.endswith('Day set: normal day, 2 working at once, unlimited tasks.\n')
     with pytest.raises(sessions.Refusal, match='--total or --unlimited, not both'):
         day(tmp_path, 'set', total=5, unlimited=True)
 

@@ -257,7 +257,7 @@ def test_the_board_shows_the_day_and_each_sessions_clearance_beside_what_it_is_d
                       'by': 'grant', 'grant': '2026-10-06T19:30:00Z'}])
     text = board(tmp_path, sid=SID_C, pid=102)
     since = sessions._clock('2026-10-06T19:12:00Z')
-    assert f'Day: open since {since}, normal mode, 1 of 3 places held (guns: busy), 1 of 20 started.' in text
+    assert f'Day: open since {since}, normal day, 1 of 3 places held (guns: busy), 1 of 20 started.' in text
     assert '  next: j1 task 6\n  cleared: 2 of 3 left (attachments tasks 5-7)' in text
 
 

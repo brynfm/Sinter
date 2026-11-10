@@ -528,10 +528,10 @@ def build_parser() -> argparse.ArgumentParser:
         totals.add_argument('--total', type=int, help='the most tasks the day may start')
         totals.add_argument('--unlimited', '--no-total', dest='unlimited', action='store_true',
                             help='no total: the day may start any number of tasks')
-    opening.add_argument('--auto', action='store_true', help='autonomous mode, within --total')
+    opening.add_argument('--auto', action='store_true', help='auto day, within --total')
     modes = setting.add_mutually_exclusive_group()
-    modes.add_argument('--auto', dest='auto', action='store_const', const=True, help='autonomous mode')
-    modes.add_argument('--normal', dest='auto', action='store_const', const=False, help='normal mode')
+    modes.add_argument('--auto', dest='auto', action='store_const', const=True, help='auto day')
+    modes.add_argument('--normal', dest='auto', action='store_const', const=False, help='normal day')
     pausing = steps.add_parser('pause', help='go and grant start nothing new until a time; grants kept')
     pausing.add_argument('--until', required=True, help='tomorrow (the next local midnight), or a UTC stamp')
     pausing.add_argument('--reason', required=True, help='why, one line')
@@ -845,9 +845,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
-          sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
-          sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
-          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees, sessions_autonomous)  # lowest first: a part imports only from those before it
+          sessions_autonomous, sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands,
+          sessions_handover, sessions_work, sessions_day, sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
+          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
 
 
 def __getattr__(name: str) -> object:
