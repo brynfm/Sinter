@@ -157,7 +157,7 @@ from sessions_setup import kept_days, read_settings, run_backup, run_migrate, ru
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
-from sessions_autonomous import run_decided, run_digest, run_mode
+from sessions_autonomous import run_day_roll, run_decided, run_digest, run_mode
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
                           run_usage)
@@ -390,6 +390,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_grant(root, env, now, args.session, args.count, args.tasks)
     if args.command == 'park':
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
+    if args.command == 'day' and args.action == 'roll':
+        return run_day_roll(root, env, now, as_json=args.json)
     if args.command == 'day':
         return run_day(root, env, now, args.action, getattr(args, 'at_once', None), getattr(args, 'total', None),
                        getattr(args, 'unlimited', False), getattr(args, 'auto', None),
@@ -546,6 +548,9 @@ def build_parser() -> argparse.ArgumentParser:
     pausing.add_argument('--reason', required=True, help='why, one line')
     steps.add_parser('resume', help='lift a pause')
     steps.add_parser('close', help='no more go; grants cleared')
+    rolling = steps.add_parser('roll', help="the coordinator mod's tick, autonomous project: at the start hour, "
+                                           "today's day opens from the last one")
+    rolling.add_argument('--json', action='store_true', help='one JSON line: rolled, day, dropped')
     reading = commands.add_parser('budget', help="the coordinator mod reports a seven-day usage reading: today's "
                                                  'share, once spent, is a warning (the day runs on)')
     reading.add_argument('--percent', type=float, required=True, help='how much of the seven-day window is used')

@@ -5,22 +5,27 @@ hook (prepush_scan.py); off removes the section when unedited and the hook when 
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, RecordsUnavailable, Refusal, _stamp)
-from sessions_coordination import _project_lock
+    FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, process_state, RecordsUnavailable, Refusal, _stamp,
+    State)
+from sessions_coordination import (
+    Coordinator, _day_data, plan_items, _plan_named, _project_lock, _save_coordinator)
+from sessions_day import _coordinating, _new_day
 from sessions_files import _reading, _writing
-from sessions_directory import build_directory, find_caller, _owner_name, _session_caller, _terminal_caller
+from sessions_directory import (build_directory, Caller, find_caller, _owner_name, _session_caller,
+                                _terminal_caller)
 from sessions_handover import _tied_job
 
 ATTENDED, AUTONOMOUS = 'attended', 'autonomous'
@@ -489,4 +494,82 @@ def run_digest(root: Path, env: Mapping[str, str], now: datetime, since: str | N
     path = _write_digest(folder, now, text)
     print(text, end='')
     print(f'Saved: {path.relative_to(project).as_posix()}')
+    return 0
+
+
+# -- the day roll (j68 T7, spec D6) --------------------------------------------------------------------------------
+
+# The zone for the start hour and day dates; None = the machine's. Tests set one (no tzset on Windows).
+LOCAL_ZONE: tzinfo | None = None
+NO_ROLL = 'no roll'
+
+
+def _local_moment(moment: datetime) -> datetime:
+    return moment.astimezone(LOCAL_ZONE)
+
+
+def _carried_grants(project: Path, grants: object) -> dict:
+    """The grants whose session still has a current, open job: its work goes on across the roll; the rest drop."""
+    if not isinstance(grants, dict):
+        return {}
+    kept = {}
+    with _reading(project) as conn:
+        if conn is None:
+            return {}
+        for session_id, grant in grants.items():
+            key = store.key_of(conn, session_id)
+            job = store.current_job(conn, key) if key is not None else None
+            if job is not None and job['closed_at'] is None:
+                kept[session_id] = grant
+    return kept
+
+
+def _dropped(data: Mapping) -> list[str]:
+    """The pending plan items a roll drops: the jobs each names (`j1`), else its plan id (`p2`)."""
+    dropped: list[str] = []
+    for item in plan_items(data):
+        if item['state'] == 'pending':
+            dropped += [f'j{number}' for number in _plan_named(item['tasks'])] or [item['id']]
+    return list(dict.fromkeys(dropped))
+
+
+def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | None:
+    """Today's day from the last one, in one write: (its id, grants carried, items dropped); None when a day (open or
+    closed) already carries today's local date: a day closed today stays closed."""
+    last = coordinator.day
+    opened = _parse_stamp(last.id) if last is not None else None
+    if opened is not None and _local_moment(opened).date() == _local_moment(now).date():
+        return None
+    # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
+    day = _new_day(None, now, 'open', at_once=last.at_once if last else None, total=last.total if last else None,
+                   unlimited=last is None or last.total is None, auto=last.auto if last else True,
+                   pace=last.pace if last else None, roll=True)
+    data = {**coordinator.data, 'day': _day_data(day),
+            'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
+    dropped = _dropped(coordinator.data)
+    data.pop('plan', None)  # as day close: the plan goes, its ids start again (j549 D1)
+    data.pop('planLast', None)
+    _save_coordinator(caller, data, 'roll the day', now)
+    return day.id, len(data['grants']), dropped
+
+
+def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: bool = False,
+                 state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`day roll` (j68 D6): the coordinator mod's every tick. In an autonomous project, at or after its start hour
+    (local), with no day carrying today's local date: today's day opens with the last day's settings (at once, total,
+    pace, auto; unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
+    plan. Else `no roll`, nothing changed. Lives here, not in sessions_day: sessions_day cannot import this module
+    (sessions_autonomous -> sessions_handover -> sessions_day)."""
+    project = find_caller(root, env, need_records=False).root
+    rolled = None
+    if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
+        with _coordinating(root, env, state_of) as (caller, coordinator):
+            rolled = _roll(caller, coordinator, now)
+    if as_json:
+        print(json.dumps({'rolled': rolled is not None, 'day': rolled[0] if rolled else None,
+                          'dropped': rolled[2] if rolled else []}))
+    elif rolled is None:
+        print(NO_ROLL)
+    else:
+        print(f'rolled: {rolled[1]} dropped: {" ".join(rolled[2]) or "none"}')
     return 0

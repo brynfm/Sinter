@@ -188,6 +188,8 @@ export type Board = {
   spaces?: BoardSpace[]
   // The local date and when it ends (the next local midnight, UTC), as sessions.py reckons them.
   today?: { date: string; endsAt: string }
+  // The project's mode (sessions.py settings, j68): the mod rolls the day only in `autonomous`. Absent in older data.
+  projectMode?: { mode: string; dayStart: string; label: string }
   // The daily usage budget's ledger (sessions.py `budget`), with defaults before any reading; null with no coordinator.
   budget?: BoardBudget | null
   usage?: { at: string; fiveHour: Usage | null; sevenDay: Usage | null } | null // newest any session saved (sessions.py usage)

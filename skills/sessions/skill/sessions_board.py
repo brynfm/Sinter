@@ -36,7 +36,7 @@ from sessions_project_commands import (
 from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
-from sessions_autonomous import ATTENDED, mode_label
+from sessions_autonomous import ATTENDED, mode_label, read_day_start, read_mode
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
 from sessions_pace import places_now
 from sessions_park import Park, park_of
@@ -778,7 +778,10 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'usage': None, 'accounts': [], 'jobs': [], 'projects': [], 'contextCap': _context_cap(root),
         'warmMinutes': WARM_MINUTES,
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
-        'remote': read_remote(caller.root).on}  # the switch (j631); in force only while the coordinator runs
+        'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
+        # j68 D6: the mod rolls the day only in mode autonomous; `project` stays the path
+        'projectMode': {'mode': read_mode(caller.root), 'dayStart': read_day_start(caller.root),
+                        'label': mode_label(caller.root)}}
     spaces = project_spaces(caller.root)
     data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
