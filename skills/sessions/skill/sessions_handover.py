@@ -3,6 +3,7 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
+from typing import Any
 import contextlib
 import io
 import json
@@ -285,7 +286,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
         print(_close_current(caller, mine, now, named))
         return 0
     old = mine.status if mine is not None else None
-    fields = {
+    fields: dict[str, Any] = {  # status record: text, lists and the tied job number
         'doing': _one_line(doing) if doing is not None else (old.doing if old else ''),
         'next': ([line for line in map(_one_line, upcoming) if line] if upcoming is not None
                  else list(old.next) if old else []),

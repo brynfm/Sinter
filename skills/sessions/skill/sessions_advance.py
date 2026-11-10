@@ -191,11 +191,11 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             file = directory.files.get(row.session_id) if row is not None else None
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
             status = file.status if file is not None else None
-            named = set(_named(entry['tasks']))
+            entry_jobs = set(_named(entry['tasks']))
             asks = [item for item in (file.asks if file is not None else ())
-                    if not per_job or item.turn or item.blocks is None or item.blocks in named]
+                    if not per_job or item.turn or item.blocks is None or item.blocks in entry_jobs]
             stuck = status is not None and bool(status.stuck) and (
-                not per_job or status.stuck_job is None or status.stuck_job in named)
+                not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
             waiting_on = [after for n in open_jobs if n in held for after in _holds(caller.root, n)
                           if after not in open_jobs]
             blocker = ('not running' if row is None or row.record is None else
