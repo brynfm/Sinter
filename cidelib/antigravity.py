@@ -16,7 +16,8 @@ HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
-STORE_STUB_FOLDER = 'windowsapps'  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe there opens the Store
+STORE_STUB_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe
+# there is an alias that opens the Store; a real Store install lives in C:\Program Files\WindowsApps and passes
 
 
 def find_interpreter(command: str, which=shutil.which) -> str | None:
@@ -26,11 +27,21 @@ def find_interpreter(command: str, which=shutil.which) -> str | None:
     if not found:
         return None
     path = posix(Path(found).absolute())
-    if STORE_STUB_FOLDER in path.casefold().split('/'):
-        raise Refusal(f'Python "{command}" here is the Microsoft Store stub ({path}), and the guard hook needs a real '
-                      'interpreter: install Python, or set "python" in the machine list to its full path. Nothing was '
-                      'written.')
+    if _holds_run(path.casefold().split('/'), STORE_STUB_PARTS):
+        raise Refusal(f'Python "{command}" here is the Microsoft Store alias ({path}), and the guard hook needs a real '
+                      'interpreter: set "python" in the machine list to the full path of the real interpreter (not the '
+                      'WindowsApps alias), or install Python from python.org. Nothing was written.')
     return path
+
+
+def _holds_run(parts: list, run: tuple) -> bool:
+    return any(tuple(parts[at:at + len(run)]) == run for at in range(len(parts)))
+
+
+def hook_command(interpreter: str, guard: str) -> str:
+    """The hook's command line: each path quoted only when it holds whitespace (a bare `cmd /c` strips the outer
+    pair of a line with more than two quotes, so the common case carries none)."""
+    return ' '.join(f'"{path}"' if any(char.isspace() for char in path) else path for path in (interpreter, guard))
 
 
 def short_commit(version: str) -> str:
@@ -86,7 +97,8 @@ def _hooks(ctx) -> Want:
     except ValueError as error:
         raise Refusal(f'{source} is not valid JSON ({error}). Nothing was written.') from None
     # The guard by absolute path: a workspace cwd must never run a repo's own scripts/guard.py (plan deviation).
-    hooks = config.expand(template, {'python': interpreter, 'claude': ctx.values['claude']})
+    command = hook_command(interpreter, f"{ctx.values['claude']}/{GUARD}")
+    hooks = config.expand(template, {'command': command})
     return Want((json.dumps(hooks, indent=2) + '\n').encode('utf-8'), source)
 
 

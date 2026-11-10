@@ -294,13 +294,35 @@ def test_plugin_json_fields(tmp_path):
 def test_hooks_json_shape(tmp_path):
     world = World(tmp_path)
     ag(world)
+    guard = f'{plugin(world).as_posix()}/scripts/guard.py'
+    if ' ' in guard:
+        pytest.skip('the temp folder has a space: the quoting tests below cover it')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert json.loads(installed(world, 'hooks.json')) == {'cide-guard': {'enabled': True, 'PreToolUse': [
         {'matcher': '^run_command$', 'hooks': [
-            {'type': 'command', 'command': f'"{INTERPRETER}" "{plugin(world).as_posix()}/scripts/guard.py"',
-             'timeout': 5}]}]}}
+            {'type': 'command', 'command': f'{INTERPRETER} {guard}', 'timeout': 5}]}]}}  # no space: no quote at all
     assert installed(world, 'hooks.json').endswith(b'}\n') and b'\r' not in installed(world, 'hooks.json')
     assert installed(world, 'scripts/guard.py') == (ROOT / 'harness' / 'antigravity' / 'guard.py').read_bytes()
+
+
+@pytest.mark.parametrize('interpreter, guard, command', [
+    ('C:/Py/python.exe', 'C:/Users/b/.gemini/config/plugins/cide/scripts/guard.py',
+     'C:/Py/python.exe C:/Users/b/.gemini/config/plugins/cide/scripts/guard.py'),
+    ('C:/Program Files/Py/python.exe', 'C:/Users/b/g.py', '"C:/Program Files/Py/python.exe" C:/Users/b/g.py'),
+    ('C:/Py/python.exe', 'C:/Users/B C/g.py', 'C:/Py/python.exe "C:/Users/B C/g.py"'),
+    ('C:/P P/python.exe', 'C:/B C/g.py', '"C:/P P/python.exe" "C:/B C/g.py"')])
+def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, command):
+    assert antigravity.hook_command(interpreter, guard) == command
+
+
+def test_hooks_json_quotes_an_interpreter_path_with_a_space(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    ag(world)
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: 'C:/Program Files/Py/python.exe')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    command = json.loads(installed(world, 'hooks.json'))['cide-guard']['PreToolUse'][0]['hooks'][0]['command']
+    assert command.startswith('"C:/Program Files/Py/python.exe" ') and command.count('"') == 2 + 2 * (
+        ' ' in plugin(world).as_posix()), command
 
 
 def test_missing_interpreter_refuses(tmp_path, monkeypatch):
@@ -330,7 +352,14 @@ def test_find_interpreter_store_stub_refused(tmp_path):
     stub = tmp_path / 'AppData' / 'Local' / 'Microsoft' / 'WindowsApps' / 'python.exe'
     with pytest.raises(config.Refusal) as refused:
         REAL_FIND_INTERPRETER('python', which=lambda name: str(stub))
-    assert stub.absolute().as_posix() in str(refused.value) and 'Nothing was written.' in str(refused.value)
+    message = str(refused.value)
+    assert stub.absolute().as_posix() in message and 'Nothing was written.' in message
+    assert 'full path' in message and 'not the WindowsApps alias' in message
+
+
+def test_find_interpreter_store_install_real_path_accepted(tmp_path):
+    real = tmp_path / 'Program Files' / 'WindowsApps' / 'PythonSoftwareFoundation.Python.3.13' / 'python.exe'
+    assert REAL_FIND_INTERPRETER('python', which=lambda name: str(real)) == real.absolute().as_posix()
 
 
 def test_find_interpreter_venv_accepted(tmp_path):
@@ -497,6 +526,37 @@ def test_adopt_of_a_file_holding_antigravity_paths_refuses(tmp_path, text, new_f
     assert code == 1 and f'skills/s/{name} holds an Antigravity path' in out and 'Nothing was written.' in out, out
     assert not (world.cide / 'skills/s/skill/new.py').exists()
     assert (world.cide / 'skills/s/skill/b.py').read_bytes() == b'A\n'
+
+
+NATIVE_SCRIPT = b'"""Data: ~/.gemini/cide/x."""\nA = 1\n'
+
+
+def native_gemini_install(world):
+    """Skill `s` whose non-.md script holds a `.gemini` path in CIDE's own source (docstring), installed unrewritten."""
+    ag(world)
+    world.cide_file('skills/s/skill/g.py', NATIVE_SCRIPT.decode())
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert (plugin(world) / 'skills' / 's' / 'g.py').read_bytes() == NATIVE_SCRIPT
+
+
+def test_adopt_of_an_edit_of_a_script_holding_gemini_natively_adopts(tmp_path):
+    world = World(tmp_path)
+    native_gemini_install(world)
+    edited = NATIVE_SCRIPT.replace(b'A = 1', b'A = 2')
+    (plugin(world) / 'skills' / 's' / 'g.py').write_bytes(edited)
+    code, out = world.run('adopt', 'skills/s/g.py', '--harness', 'antigravity')
+    assert code == 0 and 'Adopted into CIDE: skills/s/g.py' in out, out
+    assert (world.cide / 'skills/s/skill/g.py').read_bytes() == edited
+
+
+def test_adopt_of_an_edit_adding_a_mark_the_source_lacks_refuses(tmp_path):
+    world = World(tmp_path)
+    native_gemini_install(world)  # source holds ~/.gemini/cide/ but not the plugin folder
+    (plugin(world) / 'skills' / 's' / 'g.py').write_bytes(
+        NATIVE_SCRIPT.replace(b'A = 1', b'A = "~/.gemini/config/plugins/cide/skills/x"'))
+    code, out = world.run('adopt', 'skills/s/g.py', '--harness', 'antigravity')
+    assert code == 1 and 'skills/s/g.py holds an Antigravity path (.gemini/config/plugins/cide)' in out, out
+    assert (world.cide / 'skills/s/skill/g.py').read_bytes() == NATIVE_SCRIPT
 
 
 def test_adopt_of_a_plain_edit_still_adopts_under_antigravity(tmp_path):

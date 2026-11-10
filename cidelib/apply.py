@@ -269,7 +269,9 @@ def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
         data = path.read_bytes()
         if source is not None and data == want.data:
             continue  # as installed: nothing of this machine's to carry back
-        found = next((mark for mark in marks if mark.encode('utf-8') in data), None)
+        held = source.read_bytes() if source is not None else b''  # a mark the source holds natively is not carried back
+        found = next((mark for mark in marks
+                      if mark.encode('utf-8') in data and mark.encode('utf-8') not in held), None)
         if found is not None:
             raise Refusal(f'{rel} holds an Antigravity path ({found}): CIDE keeps Claude paths in its source and '
                           'install rewrites them; edit the file in CIDE instead. Nothing was written.')
