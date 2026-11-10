@@ -319,3 +319,14 @@ def test_lookback_json_has_the_documented_shape_and_writes_nothing(tmp_path, cap
     assert report['skills'] == [{'name': 'idle', 'uses': 0, 'last': None}] and report['unused'] == ['idle']
     assert report['not_installed'] == [{'name': 'built-in', 'uses': 1}] and report['repeats'] == []
     assert sorted(str(path) for path in tmp_path.rglob('*') if path.is_file()) == before
+
+
+def test_lookback_prints_a_prompt_the_console_encoding_cannot_hold(tmp_path, monkeypatch):
+    claude, _ = world(tmp_path)
+    text = '﻿check the → arrows in job 1'
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [typed(1, text), typed(2, text), typed(3, text)])
+    out = io.TextIOWrapper(io.BytesIO(), encoding='cp1252')
+    monkeypatch.setattr(sys, 'stdout', out)
+    assert audit.main(['lookback'], env={'CLAUDE_CONFIG_DIR': str(claude)}, now=NOW) == 0
+    out.flush()
+    assert b'check the' in out.buffer.getvalue()

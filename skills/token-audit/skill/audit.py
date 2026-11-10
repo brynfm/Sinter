@@ -507,6 +507,7 @@ def main(argv=None, env=None, now=None) -> int:
     args = parser.parse_args(argv)
     claude = config_dir(env)
     if args.command == 'lookback':
+        getattr(sys.stdout, 'reconfigure', lambda **_: None)(errors='replace')  # typed text: a cp1252 pipe must not crash
         report = lookback(claude, now, args.days)
         print(json.dumps(report, indent=1) if args.json else show_lookback(report, args.days))
         return 0
