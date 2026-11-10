@@ -151,7 +151,7 @@ const live = {
   heldChain: Promise.resolve() as Promise<unknown>, // the held Dones' reads and writes, one at a time
   heldMoved: false, // this load moved an older load's $.state list to the store
   mode: null as string | null, // the last board's project mode (j68): `autonomous` rolls the day each tick
-  roll: null as DayRoll | null, // a roll that opened a day, kept until think gives it to decide (a failed board waits)
+  roll: null as DayRoll | null, // a roll that opened a day, kept until remember stores decide's memory (a failed tick waits)
 }
 
 // Every session of a set-up project: its running agents, saved through `sessions.py agents` AGENTS_SETTLE_MS after a
@@ -739,7 +739,6 @@ const think: Step = async ($, tick) => {
     held: heldDones.length === 0 ? null : { count: heldDones.length, oldestAt: Math.min(...heldDones.map(h => h.at)) },
     roll: live.roll,
   })
-  live.roll = null // decide's memory keeps it until a wake tells it
   live.usageSuspect = false
   live.nudgeRefused = []
   tick.memoryKey = key
@@ -749,7 +748,10 @@ const think: Step = async ($, tick) => {
 // Memory is kept only after the notifications and the wake have gone: a step that fails before this leaves the
 // last memory, so the next tick decides the same again (Fable review I4).
 const remember: Step = async ($, tick) => {
-  if (tick.decision && tick.memoryKey) await $.store.set(tick.memoryKey, tick.decision.memory)
+  if (tick.decision && tick.memoryKey) {
+    await $.store.set(tick.memoryKey, tick.decision.memory)
+    live.roll = null // j68: the stored memory holds the roll now; a tick that failed before here gives it decide again
+  }
   return undefined
 }
 
