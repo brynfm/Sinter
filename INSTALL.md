@@ -73,6 +73,52 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    CIDE #18; 2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
 
+## Google Antigravity
+
+CIDE can install into Google Antigravity (CLI and IDE) as a plugin. One command, read the plan first:
+
+```
+python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json"
+python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json" --apply
+```
+
+The apply writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. With another
+machine list, add `--harness antigravity` (or put `"harness": "antigravity"` in the list). `python3 "<cide>/cide.py"
+status --harness antigravity` checks the install. `python3 "<cide>/cide.py" doctor --json` has an `antigravity` block.
+
+What works: CIDE's skills; CIDE's rules, all in one `rules/AGENTS.md`; the guard for bare `python` and whole-drive
+searches (macOS and Linux only, not yet checked live); `testing.py`.
+
+What does not: mods (side bar, coordinator, screen share), the statusline, Claude Code's own hooks, the sessions
+skill, token-audit, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and `.agents/rules`),
+knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps are Claude's
+layout).
+
+The rules share Antigravity's always-on budget with your other rule files. Over it, Antigravity swaps the largest for a
+pointer.
+
+A hand-built Antigravity setup from before: move the old plugin folder aside and remove the `~/.claude/skills` link
+first. The install refuses to write through a link.
+
+Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
+instead of printing an error without end.
+
+Windows is untested. PowerShell does not expand `~` in the commands the agent runs, and the guard lets everything
+through there.
+
+`agy plugin validate --strict` runs after `--apply` when `agy` is on PATH. Its result is shown and never blocks the
+install.
+
+The example list is copied to `~/.gemini/cide/machine.json` (list name `local`) when you apply. That copy is a snapshot
+and does not follow the repository: after the example changes, run `install --machine-file ...` again.
+
+To see what the guard receives from Antigravity, create the file `~/.gemini/cide/guard-log`. The guard then records each
+call in `~/.gemini/cide/guard-stdin.jsonl`. The file grows without limit: delete both files when you are done.
+
+Uninstall: delete `~/.gemini/config/plugins/cide` and `~/.gemini/cide`.
+
+Problems: open an issue on the repository, and leave out work details.
+
 ## Coder workspaces
 
 Each time a Coder workspace starts, `scripts/coder-start.sh` fetches CIDE at one commit into `~/cide` and runs

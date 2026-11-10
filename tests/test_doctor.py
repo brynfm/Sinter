@@ -515,4 +515,79 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
     assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
-                          'claude_dir', 'folders'}
+                          'claude_dir', 'folders', 'antigravity'}
+
+
+# antigravity block (j56 D5)
+
+def gemini_plugin(home: Path) -> Path:
+    return home / '.gemini' / 'config' / 'plugins' / 'cide'
+
+
+def installed_antigravity(tmp_path, monkeypatch):
+    """A World with one real Antigravity apply under it (interpreter and agy stubbed); returns the World."""
+    from cidelib import antigravity
+    from helpers import ROOT
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
+    monkeypatch.setattr(antigravity, 'validate', lambda root: [])
+    world = World(tmp_path)
+    for name in ('guard.py', 'hooks.json'):
+        world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0, out
+    return world
+
+
+def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    before = doctor.survey(a_zip(tmp_path), made)
+    assert list(before)[-1] == 'antigravity'
+    assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
+                           'claude_dir', 'folders', 'antigravity'}
+    (made.home / '.gemini' / 'config' / 'plugins' / 'cide').mkdir(parents=True)
+    (made.home / '.gemini' / 'cide').mkdir(parents=True)
+    (made.home / '.gemini' / 'cide' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
+    after = doctor.survey(a_zip(tmp_path), made)
+    assert after['claude_dir'] == before['claude_dir']
+    assert {key: after[key] for key in before if key != 'antigravity'} ==         {key: before[key] for key in before if key != 'antigravity'}
+
+
+def test_doctor_antigravity_bad_record_json(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    (made.home / '.gemini' / 'cide').mkdir(parents=True)
+    (made.home / '.gemini' / 'cide' / 'installed.json').write_text('not json', encoding='utf-8')
+    found = doctor.survey(a_zip(tmp_path), made)['antigravity']
+    assert found['record'] is None and found['plugin'] == 'missing' and found['plugin_differing'] == 0
+
+
+def test_doctor_antigravity_block_missing(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch, which={'agy': '/opt/agy'})
+    found = doctor.survey(a_zip(tmp_path), made)['antigravity']
+    assert found == {'config_dir': {'path': (made.home / '.gemini' / 'config').as_posix(), 'exists': False},
+                     'agy': '/opt/agy', 'record': None, 'plugin': 'missing', 'plugin_differing': 0,
+                     'rules_bytes': None, 'rules_limit': 23000, 'guard': None}
+    assert doctor.survey(a_zip(tmp_path), probes(tmp_path, monkeypatch)[0])['antigravity']['agy'] is None
+
+
+def test_doctor_antigravity_block_installed(tmp_path, monkeypatch):
+    world = installed_antigravity(tmp_path, monkeypatch)
+    made, _ = probes(tmp_path, monkeypatch)
+    found = doctor.survey(a_zip(tmp_path), made)['antigravity']
+    root = gemini_plugin(world.home)
+    assert found['config_dir']['exists'] is True
+    assert found['plugin'] == 'installed' and found['plugin_differing'] == 0
+    assert found['record'] == {'machine': 'home', 'commit': found['record']['commit']}
+    assert found['guard'] == 'configured, unverified live'
+    assert found['rules_bytes'] == len((root / 'rules' / 'AGENTS.md').read_bytes())
+    (root / 'skills' / 's' / 'SKILL.md').write_bytes(b'edited')
+    assert doctor.survey(a_zip(tmp_path), made)['antigravity']['plugin_differing'] == 1
+    (root / 'skills' / 's' / 'SKILL.md').unlink()
+    assert doctor.survey(a_zip(tmp_path), made)['antigravity']['plugin_differing'] == 1
+
+
+def test_doctor_json_carries_the_antigravity_block(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    code, out = run_doctor(world, monkeypatch)
+    assert code == 0 and json.loads(out)['antigravity']['plugin'] == 'missing'

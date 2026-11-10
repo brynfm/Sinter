@@ -622,3 +622,74 @@ def test_apply_prints_validate_lines(tmp_path, monkeypatch):
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0 and 'V' in out.splitlines(), out
     assert seen == [plugin(world)]
+
+
+# doctor / status / example list / INSTALL.md (T5)
+
+def test_status_antigravity_header(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    code, out = world.run('status', '--harness', 'antigravity')
+    lines = out.splitlines()
+    assert code == 0 and lines[0] == f'Harness: antigravity ({plugin(world).as_posix()}), plugin cide unknown', out
+    assert lines[1:] == ['This machine matches CIDE.']
+
+
+def test_status_selected_by_record(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    (world.claude / 'cide' / 'installed.json').unlink(missing_ok=True)
+    code, out = world.run('status')
+    assert code == 0 and out.startswith('Harness: antigravity ('), out
+    assert 'plugin cide unknown' in out.splitlines()[0]
+
+
+def test_status_claude_has_no_harness_line(tmp_path):
+    world = World(tmp_path)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert 'Harness:' not in world.run('status')[1]
+
+
+def test_status_header_names_a_recorded_commit(tmp_path):
+    from cidelib.plan import Record
+    from cidelib.status import header
+    world = World(tmp_path)
+    ag(world)
+    context = ag_context(world)
+    record = Record(machine='home', commit='0123456789abcdef0123456789abcdef01234567', harness='antigravity')
+    assert header(context, record)[0] == f'Harness: antigravity ({plugin(world).as_posix()}), plugin cide 0123456'
+
+
+def test_example_list_plans_clean_against_the_real_repo(tmp_path):
+    world = World(tmp_path)
+    example = ROOT / 'harness' / 'antigravity' / 'machine-example.json'
+    context = config.load(ROOT, world.env, 'local', machine_file=example,
+                          harness=config.HarnessChoice(config.ANTIGRAVITY, False))
+    wants = config.desired(context)  # a leftover Claude path or a rules file over the cap refuses here
+    assert len(wants['rules/AGENTS.md'].data) <= antigravity.RULES_LIMIT_BYTES
+    assert not any(rel.startswith(('skills/sessions/', 'skills/token-audit/')) for rel in wants)
+    assert 'skills/testing/SKILL.md' in wants and 'scripts/guard.py' in wants
+
+
+def test_example_list_exact():
+    data = json.loads((ROOT / 'harness' / 'antigravity' / 'machine-example.json').read_text(encoding='utf-8'))
+    assert data == {
+        'harness': 'antigravity', 'system': 'macos', 'python': 'python3',
+        'skills': ['knowledge', 'backup', 'testing', 'new-project', 'stacks', 'project-analysis', 'project-design',
+                   'production-change', 'project-report', 'project-tracker', 'redesign-page', 'toolbox', 'website'],
+        'third_party': ['mattpocock', 'cloudflare', 'humanizer'],
+        'rules': ['python', 'writing', 'values', 'budget', 'attribution', 'languages', 'heavy-work', 'testing',
+                  'working-with-the-user']}
+
+
+def test_install_md_antigravity_section():
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    section = text.split('## Google Antigravity', 1)[1].split('\n## ', 1)[0]
+    for needed in ('--harness antigravity', 'machine-example.json', '~/.gemini/cide', 'PYTHON_BASIC_REPL',
+                   'guard-log', 'guard-stdin.jsonl'):
+        assert needed in section, needed
+    assert text.index('## Google Antigravity') < text.index('## Coder workspaces')
+    assert 'C:/Users' not in text and '/Users/' not in text
+    assert chr(0x2014) not in section

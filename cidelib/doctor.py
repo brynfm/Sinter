@@ -14,9 +14,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from cidelib import config
+from cidelib import antigravity, config
 from cidelib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
-from cidelib.plan import record_path
+from cidelib.plan import record_path, sha
 from cidelib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
 
 TOOL_TIMEOUT_S = 10
@@ -350,6 +350,32 @@ def _folders(probes: Probes, cide: Path, claude: Path, record: dict) -> list[dic
     return out
 
 
+def _antigravity(probes: Probes) -> dict:
+    """The Antigravity install, read only. The record is read tolerantly (bad JSON -> None, never a Refusal)."""
+    gemini = probes.home / '.gemini'
+    root = gemini / 'config' / 'plugins' / 'cide'
+    record = _record(gemini)
+    files = record.get('files') if isinstance(record.get('files'), dict) else {}
+
+    def differs(rel: str, digest) -> bool:
+        try:
+            return sha((root / rel).read_bytes()) != digest
+        except OSError:
+            return True
+
+    try:
+        rules_bytes = (root / antigravity.RULES).stat().st_size if (root / antigravity.RULES).is_file() else None
+    except OSError:
+        rules_bytes = None
+    return {'config_dir': {'path': posix(gemini / 'config'), 'exists': (gemini / 'config').is_dir()},
+            'agy': probes.which('agy') or None,
+            'record': {'machine': record.get('machine'), 'commit': record.get('commit')} if record else None,
+            'plugin': 'installed' if (root / antigravity.PLUGIN).is_file() else 'missing',
+            'plugin_differing': sum(1 for rel, digest in files.items() if differs(rel, digest)),
+            'rules_bytes': rules_bytes, 'rules_limit': antigravity.RULES_LIMIT_BYTES,
+            'guard': 'configured, unverified live' if (root / antigravity.HOOKS).is_file() else None}
+
+
 def survey(cide: Path, probes: Probes) -> dict:
     claude = config.config_dir(probes.env)
     record = _record(claude)
@@ -365,4 +391,5 @@ def survey(cide: Path, probes: Probes) -> dict:
         'cide': _cide(probes, cide),
         'claude_dir': _claude_dir(claude, record),
         'folders': _folders(probes, cide, claude, record),
+        'antigravity': _antigravity(probes),
     }
