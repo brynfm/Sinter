@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """token-audit: measures a setup for token waste. Reads settings and transcripts' usage numbers; prints; the one write is
-`mark`'s own state. Never prints an environment value, never reads a login file, keeps no message text."""
+`mark`'s own state. Never prints an environment value, never reads a login file, keeps no message text. `lookback` alone
+reads typed prompts and prints 80 chars of each repeated one: owner-only output, nothing stored."""
 import argparse
 import json
 import os
@@ -30,6 +31,11 @@ FRONT_MODEL = re.compile(r'^model:\s*(\S+)', re.MULTILINE)
 EVERY_MINUTES = re.compile(r'^\*/(\d+)\s')
 SCHEDULED_WORDS = re.compile(r'claude|cide', re.IGNORECASE)
 TIMEOUT_S = 30
+LOOKBACK_DAYS = 30
+REPEAT_COUNT, REPEAT_DAYS, REPEAT_TOP, REPEAT_WORDS, EXAMPLE_CHARS = 3, 2, 15, 6, 80  # a repeat: count on distinct days
+IDLE_PROMPTS = ('go', 'continue', 'yes', 'ok', 'carry on')  # never worth automating
+DIGITS = re.compile(r'\d+')
+SLASH_COMMAND = re.compile(r'<command-name>/?([^<\s]+)</command-name>')
 # Cache read against the model's own input price: pricing page, 2026-11-02; fable-5-2 from 2.1.321 changelog ($8 in, $0.20 read). Others 0.1.
 READ_WEIGHTS = (('opus-5-5', .05), ('sonnet-5-5', .05), ('fable-5-1', .025), ('fable-5-2', .025))
 
@@ -373,19 +379,138 @@ def show(report: dict) -> str:
     return '\n'.join(lines)
 
 
+def installed_skills(claude: Path) -> list[str]:
+    """Folder names under skills/, plus plugin skills as `<plugin>:<folder>` from installed_plugins.json."""
+    names = {path.parent.name for path in (claude / 'skills').glob('*/SKILL.md')}
+    plugins = read_json(claude / 'plugins' / 'installed_plugins.json').get('plugins')
+    for plugin, installs in (plugins.items() if isinstance(plugins, dict) else []):
+        for install in installs if isinstance(installs, list) else []:
+            root = install.get('installPath') if isinstance(install, dict) else None
+            if isinstance(root, str):
+                names |= {f"{plugin.partition('@')[0]}:{path.parent.name}" for path in Path(root).glob('skills/*/SKILL.md')}
+    return sorted(names)
+
+
+def _typed_text(entry: dict) -> str | None:
+    """What the person typed: a plain user message, no meta entry, tool result, summary or <wrapper>; else None."""
+    message = entry.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if isinstance(content, list):
+        if any(not isinstance(part, dict) or part.get('type') == 'tool_result' for part in content):
+            return None
+        content = '\n'.join(str(part.get('text', '')) for part in content if part.get('type') == 'text')
+    if not isinstance(content, str) or entry.get('isMeta') or entry.get('isCompactSummary'):
+        return None
+    content = content.strip()
+    return content if content and not content.startswith('<') else None
+
+
+def repeat_key(text: str) -> str:
+    return ' '.join(DIGITS.sub('#', text.lower()).split()[:REPEAT_WORDS])
+
+
+def _skill_names(entry: dict) -> list[str]:
+    """Skills this entry uses: Skill tool calls of an assistant entry, or the slash commands a user typed."""
+    message = entry.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if entry.get('type') == 'user':
+        text = content if isinstance(content, str) else ' '.join(
+            str(part.get('text', '')) for part in content or [] if isinstance(part, dict)) if isinstance(content, list) else ''
+        return [] if entry.get('isMeta') else SLASH_COMMAND.findall(text)
+    return [part['input']['skill'] for part in content or [] if isinstance(part, dict) and part.get('type') == 'tool_use'
+            and part.get('name') == 'Skill' and isinstance(part.get('input'), dict) and isinstance(part['input'].get('skill'), str)] \
+        if isinstance(content, list) else []
+
+
+def lookback_events(path: Path, since: datetime):
+    """(time, kind, text) per skill use ('skill') or typed prompt ('prompt') since `since`; bad lines skipped."""
+    with open(path, encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            if '"user"' not in line and '"Skill"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+                when = datetime.fromisoformat(entry['timestamp'].replace('Z', '+00:00'))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if not isinstance(entry, dict) or when < since:
+                continue
+            for name in _skill_names(entry):
+                yield when, 'skill', name
+            text = _typed_text(entry) if entry.get('type') == 'user' else None
+            if text is not None:
+                yield when, 'prompt', text
+
+
+def lookback(claude: Path, now: datetime, days: int) -> dict:
+    """Skill use counts (retire candidates = installed, 0 uses) and prompts typed again and again; main transcripts only."""
+    since = now - timedelta(days=days)
+    uses: dict[str, list] = {}
+    prompts = []
+    root = claude / 'projects'
+    for path in sorted(root.glob('*/*.jsonl')) if root.is_dir() else []:  # one level: skips <session>/subagents/
+        try:
+            if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < since:
+                continue
+            for when, kind, text in lookback_events(path, since):
+                if kind == 'skill':
+                    uses.setdefault(text, []).append(when)
+                else:
+                    prompts.append((when, path.parent.name, text))
+        except OSError:
+            continue
+    installed = installed_skills(claude)
+    last = {name: max(times).strftime('%Y-%m-%d') for name, times in uses.items()}
+    skills = sorted(({'name': name, 'uses': len(uses.get(name, [])), 'last': last.get(name)} for name in installed),
+                    key=lambda row: (-row['uses'], row['name']))
+    groups: dict[str, list] = defaultdict(list)
+    for when, project, text in sorted(prompts, key=lambda prompt: prompt[0]):
+        groups[repeat_key(text)].append((when, project, text))
+    repeats = []
+    for key, items in groups.items():
+        if len(key.split()) < 2 or key.strip(' .!?,;:') in IDLE_PROMPTS:
+            continue
+        spread = {when.strftime('%Y-%m-%d') for when, _, _ in items}
+        if len(items) >= REPEAT_COUNT and len(spread) >= REPEAT_DAYS:
+            repeats.append({'key': key, 'count': len(items), 'days': len(spread), 'projects': len({p for _, p, _ in items}),
+                            'example': ' '.join(items[0][2].split())[:EXAMPLE_CHARS]})
+    repeats.sort(key=lambda row: (-row['count'], row['key']))
+    return {'skills': skills, 'unused': sorted(row['name'] for row in skills if not row['uses']),
+            'not_installed': [{'name': name, 'uses': len(times)} for name, times in
+                              sorted(uses.items(), key=lambda item: (-len(item[1]), item[0])) if name not in installed],
+            'repeats': repeats[:REPEAT_TOP]}
+
+
+def show_lookback(report: dict, days: int) -> str:
+    lines = [f'SKILLS ({days} days)', 'SKILL | USES | LAST']
+    lines += [f"{row['name']} | {row['uses']} | {row['last'] or 'never'}" for row in report['skills']]
+    if report['not_installed']:
+        lines.append('USED, NOT INSTALLED (built-in): ' + ', '.join(f"{row['name']} {row['uses']}" for row in report['not_installed']))
+    lines.append(f"RETIRE CANDIDATES (0 uses in {days} days): {', '.join(report['unused']) or 'none'}")
+    lines += ['REPEATS', 'COUNT | DAYS | PROJECTS | EXAMPLE']
+    lines += [f"{row['count']} | {row['days']} | {row['projects']} | {row['example']}" for row in report['repeats']]
+    return '\n'.join(lines)
+
+
 def main(argv=None, env=None, now=None) -> int:
     env = os.environ if env is None else env
     now = now or datetime.now(timezone.utc)
     parser = argparse.ArgumentParser(description='Measure a setup for token waste. Reports only.')
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('report', 'due', 'mark'):
+    for name in ('report', 'due', 'mark', 'lookback'):
         command = sub.add_parser(name)
-        command.add_argument('--project', default='.')
-        if name == 'report':
-            command.add_argument('--days', type=int, default=7)
+        if name != 'lookback':
+            command.add_argument('--project', default='.')
+        if name in ('report', 'lookback'):
+            command.add_argument('--days', type=int, default=LOOKBACK_DAYS if name == 'lookback' else 7)
             command.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
-    project, claude = Path(args.project).resolve(), config_dir(env)
+    claude = config_dir(env)
+    if args.command == 'lookback':
+        report = lookback(claude, now, args.days)
+        print(json.dumps(report, indent=1) if args.json else show_lookback(report, args.days))
+        return 0
+    project = Path(args.project).resolve()
     if args.command == 'due':
         print(due(project, claude, now)[1])
     elif args.command == 'mark':

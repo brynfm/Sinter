@@ -179,3 +179,143 @@ def test_a_read_only_state_folder_says_so(tmp_path):
     claude, project = world(tmp_path)
     (claude / 'cide').write_text('a file where the folder goes', encoding='utf-8')
     assert audit.mark(project, claude, NOW).startswith('Not recorded')
+
+
+# --- lookback: skill use counts and repeated requests, over planted transcripts ---
+
+
+def ts(days_ago, hour=0):
+    return (NOW - timedelta(days=days_ago)).replace(hour=hour).isoformat().replace('+00:00', 'Z')
+
+
+def typed(days_ago, text, hour=0, **extra):
+    return {'type': 'user', 'timestamp': ts(days_ago, hour), 'message': {'role': 'user', 'content': text}, **extra}
+
+
+def skill_call(days_ago, name):
+    return {'type': 'assistant', 'timestamp': ts(days_ago), 'message': {'role': 'assistant', 'content': [
+        {'type': 'tool_use', 'id': 't1', 'name': 'Skill', 'input': {'skill': name}}]}}
+
+
+def slash(days_ago, name):
+    return typed(days_ago, f'<command-message>{name}</command-message>\n<command-name>/{name}</command-name>')
+
+
+def install_skill(claude, name):
+    (claude / 'skills' / name).mkdir(parents=True)
+    (claude / 'skills' / name / 'SKILL.md').write_text('---\nname: x\n---\n', encoding='utf-8')
+
+
+def by_name(report):
+    return {row['name']: row for row in report['skills']}
+
+
+def day(days_ago):
+    return (NOW - timedelta(days=days_ago)).strftime('%Y-%m-%d')
+
+
+def test_lookback_counts_skill_tool_uses_and_slash_commands(tmp_path):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'alpha')
+    install_skill(claude, 'beta')
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [skill_call(3, 'alpha'), skill_call(1, 'alpha'), slash(2, 'beta')])
+    report = audit.lookback(claude, NOW, 30)
+    rows = by_name(report)
+    assert (rows['alpha']['uses'], rows['alpha']['last']) == (2, day(1))
+    assert (rows['beta']['uses'], rows['beta']['last']) == (1, day(2))
+    assert report['unused'] == []
+
+
+def test_lookback_skips_subagent_transcripts(tmp_path):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'alpha')
+    lines(claude / 'projects' / 'p1' / 's1' / 'subagents' / 'agent-1.jsonl', [skill_call(1, 'alpha')])
+    assert by_name(audit.lookback(claude, NOW, 30))['alpha']['uses'] == 0
+
+
+def test_lookback_skips_entries_older_than_the_window(tmp_path):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'alpha')
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [skill_call(40, 'alpha'), skill_call(5, 'alpha')])
+    assert by_name(audit.lookback(claude, NOW, 30))['alpha']['uses'] == 1
+    assert by_name(audit.lookback(claude, NOW, 3))['alpha']['uses'] == 0
+
+
+def test_lookback_lists_an_installed_skill_never_used_as_a_retire_candidate(tmp_path):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'alpha')
+    install_skill(claude, 'idle')
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [skill_call(1, 'alpha'), skill_call(1, 'built-in')])
+    report = audit.lookback(claude, NOW, 30)
+    assert report['unused'] == ['idle'] and by_name(report)['idle']['last'] is None
+    assert report['not_installed'] == [{'name': 'built-in', 'uses': 1}]
+    text = audit.show_lookback(report, 30)
+    assert 'SKILLS (30 days)' in text and 'RETIRE CANDIDATES (0 uses in 30 days): idle' in text and 'never' in text
+
+
+def test_lookback_names_a_plugin_skill_with_its_plugin(tmp_path):
+    claude, _ = world(tmp_path)
+    install = tmp_path / 'plug' / 'superpowers' / '1.0'
+    (install / 'skills' / 'brainstorming').mkdir(parents=True)
+    (install / 'skills' / 'brainstorming' / 'SKILL.md').write_text('---\nname: x\n---\n', encoding='utf-8')
+    (claude / 'plugins').mkdir()
+    (claude / 'plugins' / 'installed_plugins.json').write_text(json.dumps({'version': 2, 'plugins': {
+        'superpowers@market': [{'installPath': str(install)}]}}), encoding='utf-8')
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [skill_call(1, 'superpowers:brainstorming')])
+    rows = by_name(audit.lookback(claude, NOW, 30))
+    assert rows['superpowers:brainstorming']['uses'] == 1
+    assert audit.lookback(claude, NOW, 30)['not_installed'] == []
+
+
+def test_lookback_repeats_need_three_uses_on_two_days(tmp_path):
+    claude, _ = world(tmp_path)
+    first = [typed(1, 'Run the tests for job 12 please'), typed(1, 'run the  tests for job 7 please', hour=5),
+             typed(2, 'Run the tests for job 99 please'),  # 3 on 2 days: candidate
+             typed(3, 'tidy the scratch folder now'), typed(3, 'tidy the scratch folder now', hour=2),
+             typed(3, 'tidy the scratch folder now', hour=3)]  # 3 on 1 day: no
+    second = [typed(1, 'continue'), typed(2, 'continue'), typed(3, 'Continue'), typed(4, 'continue'),
+              typed(1, 'carry on'), typed(2, 'carry on'), typed(3, 'carry on')]
+    lines(claude / 'projects' / 'secretname' / 's1.jsonl', first)
+    lines(claude / 'projects' / 'p2' / 's2.jsonl', second)
+    report = audit.lookback(claude, NOW, 30)
+    assert len(report['repeats']) == 1
+    row = report['repeats'][0]
+    assert (row['key'], row['count'], row['days'], row['projects']) == ('run the tests for job #', 3, 2, 1)
+    assert row['example'] == 'Run the tests for job 99 please'
+    text = audit.show_lookback(report, 30)
+    assert 'COUNT | DAYS | PROJECTS | EXAMPLE' in text and 'secretname' not in text
+
+
+def test_lookback_repeats_ignore_what_the_person_did_not_type(tmp_path):
+    claude, _ = world(tmp_path)
+    entries = []
+    for ago in (1, 2, 3):
+        entries.append(typed(ago, 'same meta text every time', isMeta=True))
+        entries.append(typed(ago, '<system-reminder>same reminder every time</system-reminder>'))
+        entries.append({'type': 'user', 'timestamp': ts(ago), 'message': {'role': 'user', 'content': [
+            {'type': 'tool_result', 'tool_use_id': 't1', 'content': 'same output every time'}]}})
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', entries)
+    assert audit.lookback(claude, NOW, 30)['repeats'] == []
+
+
+def test_lookback_skips_a_malformed_line(tmp_path):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'alpha')
+    path = claude / 'projects' / 'p1' / 's1.jsonl'
+    good = [json.dumps(skill_call(ago, 'alpha')).encode() for ago in (1, 2)]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(good[0] + b'\n{"type": "user", broken "Skill"\n\xff\xfe not json "Skill"\n' + good[1] + b'\n')
+    assert by_name(audit.lookback(claude, NOW, 30))['alpha']['uses'] == 2
+
+
+def test_lookback_json_has_the_documented_shape_and_writes_nothing(tmp_path, capsys):
+    claude, _ = world(tmp_path)
+    install_skill(claude, 'idle')
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', [skill_call(1, 'built-in')])
+    before = sorted(str(path) for path in tmp_path.rglob('*') if path.is_file())
+    assert audit.main(['lookback', '--json'], env={'CLAUDE_CONFIG_DIR': str(claude)}, now=NOW) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report) == {'skills', 'unused', 'not_installed', 'repeats'}
+    assert report['skills'] == [{'name': 'idle', 'uses': 0, 'last': None}] and report['unused'] == ['idle']
+    assert report['not_installed'] == [{'name': 'built-in', 'uses': 1}] and report['repeats'] == []
+    assert sorted(str(path) for path in tmp_path.rglob('*') if path.is_file()) == before
