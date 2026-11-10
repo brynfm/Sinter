@@ -75,14 +75,14 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
 
 ## Google Antigravity
 
-CIDE can install into Google Antigravity (CLI and IDE) as a plugin. One command, read the plan first:
+CIDE can install into Google Antigravity (CLI and IDE) as a plugin. Run the command once to see the plan, then again with `--apply`:
 
 ```
 python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json"
 python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json" --apply
 ```
 
-The apply writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. With another
+Applying writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. With another
 machine list, add `--harness antigravity` (or put `"harness": "antigravity"` in the list). `python3 "<cide>/cide.py"
 status --harness antigravity` checks the install. `python3 "<cide>/cide.py" doctor --json` has an `antigravity` block.
 
@@ -94,11 +94,11 @@ skill, token-audit, a project's `CLAUDE.md` and `.claude/rules` (Antigravity rea
 knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps are Claude's
 layout).
 
-The rules share Antigravity's always-on budget with your other rule files. Over it, Antigravity swaps the largest for a
-pointer.
+The rules share Antigravity's always-on budget with your other rule files. When they go over it, Antigravity
+replaces the largest file with a pointer.
 
-A hand-built Antigravity setup from before: move the old plugin folder aside and remove the `~/.claude/skills` link
-first. The install refuses to write through a link.
+If you set CIDE up in Antigravity by hand before, move the old plugin folder aside and remove the `~/.claude/skills`
+link first. The install refuses to write through a link.
 
 Set `PYTHON_BASIC_REPL=1` in your shell profile. It is a backstop to the guard: a bare `python` then exits at once
 instead of printing an error without end.
