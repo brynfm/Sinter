@@ -29,6 +29,23 @@ NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit
 CLAUDE, ANTIGRAVITY = 'claude', 'antigravity'  # harness: what CIDE installs into (j56)
 HARNESSES = (CLAUDE, ANTIGRAVITY)
 CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
+# CIDE's own .md copied for Antigravity (spec D3): Claude paths to CIDE files -> the plugin's and its data dir's. In
+# order, literal. `$HOME/...` keeps `$HOME`: `~` does not expand inside quotes. Claude's own files (settings.json,
+# hooks, CLAUDE.md) stay: the text describes Claude there.
+ANTIGRAVITY_REWRITES: tuple[tuple[str, str], ...] = (
+    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
+    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
+    ('~/.claude/cide/', '~/.gemini/cide/'),
+    ('{claude}/cide/', '~/.gemini/cide/'),
+    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
+    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
+)
+# After the rewrite: a pointer at a CIDE file under a Claude path left -> the install refuses (a form the table lacks).
+CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/cide/|\$HOME/\.claude/|<home>/\.claude/|\{claude\}/|'
+                                  r'\$CLAUDE_CONFIG_DIR/skills')
 
 
 class Refusal(Exception):
@@ -450,15 +467,34 @@ def split_parts(text: str) -> list[tuple[str, str]]:
     return parts
 
 
-def assemble_rules(ctx: Context) -> bytes:
-    chunks = []
+def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
+    """(rule name, its bytes with CRLF -> LF), in the list's order."""
+    parts = []
     for name in ctx.machine.get('rules', []):
         path = ctx.cide / 'rules' / f'{name}.md'
         try:
-            chunks.append(path.read_bytes().replace(b'\r\n', b'\n'))
+            parts.append((name, path.read_bytes().replace(b'\r\n', b'\n')))
         except OSError:
             raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
-    return b''.join(chunks)
+    return parts
+
+
+def assemble_rules(ctx: Context) -> bytes:
+    return b''.join(data for _, data in rule_parts(ctx))
+
+
+def rewrite_for_antigravity(data: bytes) -> bytes:
+    """ANTIGRAVITY_REWRITES on bytes: no decode, so any encoding passes through."""
+    for old, new in ANTIGRAVITY_REWRITES:
+        data = data.replace(old.encode('utf-8'), new.encode('utf-8'))
+    return data
+
+
+def leftover_lines(data: bytes) -> list[tuple[int, str]]:
+    """(1-based line, matched text) for each CLAUDE_PATH_LEFTOVER hit."""
+    return [(number, match.group(0))
+            for number, line in enumerate(data.decode('utf-8', 'replace').splitlines(), start=1)
+            for match in CLAUDE_PATH_LEFTOVER.finditer(line)]
 
 
 def ignored(relative: Path) -> bool:

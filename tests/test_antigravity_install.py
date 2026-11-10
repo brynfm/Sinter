@@ -1,5 +1,5 @@
 """install --harness antigravity: harness selection, the ~/.gemini/cide data dir, the record, link refusal, Claude-only
-commands (j56 T1)."""
+commands (j56 T1); the plugin's files, rewrite + scan + rules cap, agy validate, adopt guard (j56 T2)."""
 import json
 import os
 import shutil
@@ -9,10 +9,25 @@ from datetime import datetime
 
 import pytest
 
-from helpers import World
-from cidelib import config
+from helpers import ROOT, World
+from cidelib import antigravity, config
 
 NOW = datetime(2026, 11, 10, 9, 30, 0)
+INTERPRETER = '/usr/bin/python3'
+REAL_VALIDATE = getattr(antigravity, 'validate', None)  # the unit tests' copy: the autouse fixture stubs the module's
+
+
+@pytest.fixture(autouse=True)
+def machine_tools(monkeypatch):
+    """No PATH lookups: a fixed interpreter; agy never run by an install here (a machine with agy stays hermetic)."""
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: INTERPRETER, raising=False)
+    monkeypatch.setattr(antigravity, 'validate', lambda root: [], raising=False)
+
+
+def harness_files(world):
+    """The repo's guard and hooks template: a World has neither, and an Antigravity install ships both."""
+    for name in ('guard.py', 'hooks.json'):
+        world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
 
 
 def gemini(world):
@@ -32,6 +47,7 @@ def skills_list(world, **extra):
 def ag(world, **extra):
     """A list keyed for Antigravity."""
     skills_list(world, harness='antigravity', **extra)
+    harness_files(world)
     return gemini(world)
 
 
@@ -134,6 +150,7 @@ def test_claude_record_has_no_harness_key(tmp_path):
 def test_machine_file_copied_to_gemini_data(tmp_path):
     world = World(tmp_path)
     world.cide_file('skills/s/skill/SKILL.md', 'S')
+    harness_files(world)
     own = tmp_path / 'mine.json'
     own.write_text(json.dumps({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}), encoding='utf-8')
     code, out = world.run('install', '--machine-file', str(own), '--harness', 'antigravity', '--apply', now=NOW)
@@ -217,3 +234,245 @@ def test_antigravity_plan_has_no_settings_or_extensions(tmp_path):
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
     assert not (world.claude / 'settings.json').exists() and not (plugin(world) / 'settings.json').exists()
+
+
+# --- j56 T2: the plugin's files ---
+
+REWRITES = [
+    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
+    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
+    ('~/.claude/cide/', '~/.gemini/cide/'),
+    ('{claude}/cide/', '~/.gemini/cide/'),
+    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
+    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
+]
+
+
+def ag_context(world):
+    return config.load(world.cide, world.env, 'home', harness=config.HarnessChoice(config.ANTIGRAVITY, True))
+
+
+def installed(world, rel):
+    return (plugin(world) / rel).read_bytes()
+
+
+def test_antigravity_plan_exact_file_set(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/a.py', 'A')
+    world.cide_file('third-party/pk/t/SKILL.md', 'T')
+    world.cide_file('third-party/pk/t/b.txt', 'B')
+    ag(world, third_party=['pk'])
+    wants = config.desired(ag_context(world))
+    assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
+                          'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
+    assert list(wants)[-1] == 'plugin.json'
+    assert not any(rel.startswith(('cide/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
+
+
+def test_plugin_json_fields(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    data = json.loads(installed(world, 'plugin.json'))
+    assert list(data) == ['name', 'displayName', 'description', 'version']
+    assert (data['name'], data['displayName'], data['version']) == ('cide', 'CIDE', '0.0.0-unknown')
+    assert data['description'] == antigravity.PLUGIN_DESCRIPTION
+    assert antigravity.plugin_version('a' * 40) == '0.0.0-aaaaaaa'
+    assert antigravity.plugin_version('ABC 2026-11-10') == '0.0.0-unknown'
+
+
+def test_hooks_json_shape(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert json.loads(installed(world, 'hooks.json')) == {'cide-guard': {'enabled': True, 'PreToolUse': [
+        {'matcher': '^run_command$', 'hooks': [
+            {'type': 'command', 'command': f'"{INTERPRETER}" ./scripts/guard.py', 'timeout': 5}]}]}}
+    assert installed(world, 'hooks.json').endswith(b'}\n') and b'\r' not in installed(world, 'hooks.json')
+    assert installed(world, 'scripts/guard.py') == (ROOT / 'harness' / 'antigravity' / 'guard.py').read_bytes()
+
+
+def test_missing_interpreter_refuses(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    ag(world)
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: None)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and 'Python "python" is not on PATH here' in out, out
+
+
+def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('rules/one.md', 'A\r\n')
+    world.cide_file('rules/two.md', 'see ~/.claude/cide/x\n')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one', 'two'], 'harness': 'antigravity'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert installed(world, 'rules/AGENTS.md') == b'A\nsee ~/.gemini/cide/x\n'
+
+
+def test_rewrite_table_exact():
+    assert list(config.ANTIGRAVITY_REWRITES) == REWRITES
+
+
+@pytest.mark.parametrize('old,new', REWRITES)
+def test_each_rewrite_form(tmp_path, old, new):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('skills/s/skill/SKILL.md', f'x {old}y\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert installed(world, 'skills/s/SKILL.md') == f'x {new}y\n'.encode()
+
+
+def test_planted_leftover_refused_with_file_and_line(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('skills/s/skill/SKILL.md', 'a\nb\n`~/.claude/projects/`\n')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0, out
+    world.cide_file('skills/s/skill/SKILL.md', 'a\nb\n{claude}/settings.json\n')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and 'skills/s/skill/SKILL.md line 3 still points at a Claude path ({claude}/)' in out, out
+
+
+def test_third_party_copy_untouched(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('third-party/pk/t/SKILL.md', 'T ~/.claude/skills/x {claude}/y\n')
+    ag(world, third_party=['pk'])
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert installed(world, 'skills/t/SKILL.md') == b'T ~/.claude/skills/x {claude}/y\n'
+
+
+def test_rewrite_never_called_for_claude(tmp_path, monkeypatch):
+    def refuse(data):
+        raise AssertionError('rewrite called for a Claude install')
+    monkeypatch.setattr(config, 'rewrite_for_antigravity', refuse)
+    world = World(tmp_path)
+    skills_list(world)
+    world.cide_file('skills/s/skill/SKILL.md', 'S ~/.claude/skills/x\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert world.live_bytes('skills/s/SKILL.md') == b'S ~/.claude/skills/x\n'
+
+
+def test_rules_over_23000_refused(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('rules/one.md', b'x' * 23001)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and '23,001 bytes, 1 over the 23,000-byte limit' in out, out
+    world.cide_file('rules/one.md', b'x' * 23000)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0, out
+
+
+def test_second_run_writes_nothing(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    code, out = world.run('install', '--apply', now=NOW)
+    assert code == 0 and 'Nothing to write' in out, out
+
+
+def test_removed_skill_removed_through_record(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one'], 'harness': 'antigravity'})
+    code, out = world.run('install')
+    assert code == 0 and 'remove   skills/s/SKILL.md' in out, out
+    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert not (plugin(world) / 'skills' / 's' / 'SKILL.md').exists()
+
+
+def test_edited_plugin_file_blocks(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    (plugin(world) / 'rules' / 'AGENTS.md').write_bytes(b'mine\n')
+    code, out = world.run('install', '--apply', now=NOW)
+    assert code == 1 and 'edited here' in out, out
+
+
+def rewritten_install(world, extra_files=()):
+    """A named repo list for Antigravity, skill `s` whose SKILL.md the install rewrites; applied."""
+    ag(world)
+    world.cide_file('skills/s/skill/SKILL.md', 'S ~/.claude/skills/x\n')
+    for name in extra_files:
+        world.cide_file(f'skills/s/skill/{name}', 'A\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+
+
+def test_adopt_of_a_rewritten_file_refuses(tmp_path):
+    world = World(tmp_path)
+    rewritten_install(world)
+    (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'S ~/.gemini/config/plugins/cide/skills/x edit\n')
+    code, out = world.run('adopt', 'skills/s/SKILL.md', '--harness', 'antigravity')
+    assert code == 1 and 'skills/s/SKILL.md is rewritten for Antigravity' in out, out
+    assert 'skills/s/skill/SKILL.md' in out
+    assert (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'S ~/.claude/skills/x\n'
+
+
+def test_adopt_of_a_skill_folder_with_a_rewritten_file_refuses(tmp_path):
+    world = World(tmp_path)
+    rewritten_install(world, ['a.py'])
+    (plugin(world) / 'skills' / 's' / 'a.py').write_bytes(b'B\n')
+    (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'S edit\n')
+    code, out = world.run('adopt', 'skills/s', '--harness', 'antigravity')
+    assert code == 1 and 'rewritten for Antigravity' in out, out
+    assert (world.cide / 'skills/s/skill/a.py').read_bytes() == b'A\n'
+    assert (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'S ~/.claude/skills/x\n'
+
+
+def test_adopt_of_a_setting_refuses_under_antigravity(tmp_path):
+    world = World(tmp_path)
+    rewritten_install(world)
+    code, out = world.run('adopt', 'settings:env.A', '--harness', 'antigravity')
+    assert code == 1 and 'Claude Code only' in out, out
+
+
+class Done:
+    def __init__(self, code, stdout=b'', stderr=b''):
+        self.returncode, self.stdout, self.stderr = code, stdout, stderr
+
+
+def test_validate_runs_strict_and_never_refuses(tmp_path):
+    calls = []
+
+    def run(args, **options):
+        calls.append((args, options))
+        return Done(1, b'bad field\n\n', b'warn\n')
+    lines = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=run)
+    assert lines == ['agy plugin validate --strict: exit 1', '  bad field', '  warn']
+    args, options = calls[0]
+    assert args == ['/x/agy', 'plugin', 'validate', '--strict', str(tmp_path)]
+    assert options['stdin'] == subprocess.DEVNULL and options['timeout'] == 30 and options['capture_output']
+
+
+def test_validate_absent_skipped(tmp_path):
+    def run(args, **options):
+        raise AssertionError('agy run without agy')
+    assert REAL_VALIDATE(tmp_path, which=lambda name: None, run=run) == ['agy is not on PATH: plugin validate skipped.']
+
+
+def test_validate_timeout_line(tmp_path):
+    def run(args, **options):
+        raise subprocess.TimeoutExpired(args, 30)
+    lines = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=run)
+    assert len(lines) == 1 and lines[0].startswith('agy plugin validate did not finish: ')
+
+
+def test_apply_prints_validate_lines(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(antigravity, 'validate', lambda root: seen.append(root) or ['V'])
+    world = World(tmp_path)
+    ag(world)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and 'V' in out.splitlines(), out
+    assert seen == [plugin(world)]

@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from cidelib import admin_kit  # noqa: E402
+from cidelib import antigravity  # noqa: E402
 from cidelib import chat_pack  # noqa: E402
 from cidelib import apply as applying  # noqa: E402
 from cidelib import clear_allow  # noqa: E402
@@ -189,6 +190,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines = applying.run(context, record, items, args.discard, now)
                 if args.sandbox:  # after the apply: a refused one writes nothing, and a local list exists by now
                     applying.record_sandbox_rule(context, record)
+                if not claude:  # read-only check of the written plugin; never refuses
+                    lines += antigravity.validate(context.claude)
                 if claude:
                     lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
                 added, installed = extensions.apply(context, vscode, args.remove_extension)

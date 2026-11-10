@@ -11,9 +11,9 @@ from pathlib import Path
 
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
-from cidelib.config import (CLAUDE, CLAUDE_MD, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE, context_list_label,
-                            desired, desired_settings, ignored, list_path, local_list, machine_source, posix,
-                            read_json, split_parts, unexpand, worktree_text)
+from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
+                            context_list_label, desired, desired_settings, ignored, list_path, local_list,
+                            machine_source, posix, read_json, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -251,12 +251,28 @@ def _drop_skill(ctx, item_id: str) -> str:
             if parts[0] == 'skills' and len(parts) >= 2 and parts[1] in ctx.machine.get('skills', []) else '')
 
 
+def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
+    """Antigravity: a file CIDE rewrote or generated (its source missing, or unlike what was installed) would carry
+    ~/.gemini paths back into CIDE: refuse the whole item."""
+    for path in files:
+        rel = posix(path.relative_to(ctx.claude))
+        want = wants.get(rel)
+        if want is None:
+            continue
+        source = ctx.cide / want.source
+        if not source.is_file() or want.data != source.read_bytes():
+            raise Refusal(f'{item_id} is rewritten for Antigravity: edit its source in CIDE ({want.source}), then '
+                          f"install; install --apply --discard {item_id} takes CIDE's.")
+
+
 def adopt(ctx, record, item_id: str) -> list:
     if not item_id.startswith('settings:'):
         item_id = item_id.strip('/\\').replace('\\', '/')  # `skills\new` from a Windows habit
     if item_id.startswith('settings:hooks.'):
         raise Refusal('A hook entry is adopted by hand: edit settings/shared.json (or the machine list).')
     if item_id.startswith('settings:'):
+        if ctx.harness != CLAUDE:
+            raise Refusal(CLAUDE_ONLY.format(what='adopt of a setting'))
         entry_id = item_id[len('settings:'):]
         machine_entries = owned_settings.owned(ctx.machine.get('settings', {}))
         live_entry = owned_settings.owned(desired_settings(ctx)).get(entry_id) or (
@@ -302,6 +318,8 @@ def adopt(ctx, record, item_id: str) -> list:
     files = [live_path] if live_path.is_file() else \
         [path for path in sorted(live_path.rglob('*')) if path.is_file() and not ignored(path.relative_to(live_path))]
     parts = item_id.split('/')
+    if ctx.harness != CLAUDE:  # before any write: a folder never half-adopted
+        _refuse_generated(ctx, item_id, wants, files)
     for path in files:
         rel = posix(path.relative_to(ctx.claude))
         if rel in wants and wants[rel].source != 'rules':
