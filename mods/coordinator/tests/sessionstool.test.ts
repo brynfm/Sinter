@@ -51,6 +51,11 @@ test('sessions tool refuses --text with text', () => {
 test('what the mod and hooks run, or no list of words, is refused', () => {
   expect(sessionsCall({ args: ['usage'] })).toHaveProperty('refuse')
   expect(sessionsCall({ args: ['asked', 'Which?'] })).toHaveProperty('refuse')
+  // j68: the mod rolls an autonomous day; the coordinator's other day commands stay its own.
+  expect(sessionsCall({ args: ['day', 'roll', '--json'] })).toEqual({
+    refuse: 'sessions.py day roll is run by the coordinator mod and the hooks, never by a session.',
+  })
+  expect(sessionsCall({ args: ['day', 'close'] })).toEqual({ args: ['day', 'close'] })
   for (const args of ['status', [1], ['x\0'], Array(41).fill('a'), undefined]) expect(sessionsCall({ args })).toHaveProperty('refuse')
 })
 

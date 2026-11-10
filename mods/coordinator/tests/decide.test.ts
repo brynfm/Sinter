@@ -631,6 +631,52 @@ describe('day end', () => {
     const out = ticks(b, 10)
     expect(out[8].toasts.map(t => t.text)).toEqual(['2 started, 1 question waiting'])
   })
+
+  test('autonomous project: the wake says the roll opens tomorrow; attended: the day end text', () => {
+    const autonomous = ticks(withMode(quiet(), 'autonomous'), 10)
+    expect(autonomous[8].wake?.map(r => r.text)).toEqual(['day quiet: the roll opens tomorrow at 06:00'])
+    for (const b of [quiet(), withMode(quiet(), 'attended')]) {
+      expect(ticks(b, 10)[8].wake?.map(r => r.text)).toEqual(['day end: nothing running and no grant for 15 min'])
+    }
+  })
+})
+
+// j68: the board's project mode, as sessions.py board --json gives it.
+const withMode = (b: Board, mode: string): Board => ({ ...b, projectMode: { mode, dayStart: '06:00', label: mode } })
+
+describe('day roll (j68)', () => {
+  const calm = () => withMode(board([session('guns')]), 'autonomous')
+  const ROLLED = "day rolled; 2 pending items dropped: j1, j3; rebuild today's plan"
+
+  test('a new day wakes the coordinator with the plan text', () => {
+    const d = decide(inputs(calm(), { roll: { day: '2026-10-14T04:00:00Z', dropped: ['j1', 'j3'] } }))
+    expect(d.wake?.map(r => r.text)).toEqual([ROLLED])
+    expect(wakePrompt(d.wake!)).toBe(`Heartbeat (coordinator mod): ${ROLLED}. Act per coordinator.md §7.`)
+  })
+
+  test('nothing pending dropped: says none', () => {
+    const d = decide(inputs(calm(), { roll: { day: '2026-10-14T04:00:00Z', dropped: [] } }))
+    expect(d.wake?.map(r => r.text)).toEqual(["day rolled; 0 pending items dropped: none; rebuild today's plan"])
+  })
+
+  test('the same day id twice wakes once; a later day wakes again', () => {
+    const roll = { day: '2026-10-14T04:00:00Z', dropped: ['j1'] }
+    const out = ticks(calm(), 3, 2, { roll })
+    expect(out.map(d => keys(d.wake))).toEqual([['dayroll'], [], []])
+    const next = decide(inputs(calm(), { memory: out[2].memory, now: NOW + 10 * MIN, roll: { day: '2026-10-15T04:00:00Z', dropped: [] } }))
+    expect(keys(next.wake)).toEqual(['dayroll'])
+  })
+
+  test('a busy coordinator hears of the roll at its next wake, once', () => {
+    const first = decide(inputs(calm(), { roll: { day: '2026-10-14T04:00:00Z', dropped: [] }, coordinator: { busy: true, lastActiveMs: NOW } }))
+    expect(first.wake).toBe(null)
+    const later = ticks(calm(), 3, 2, { memory: first.memory, coordinator: { busy: false, lastActiveMs: NOW - 10 * MIN } })
+    expect(later.map(d => keys(d.wake))).toEqual([['dayroll'], [], []])
+  })
+
+  test('attended project: no roll comes in, no roll wake', () => {
+    expect(ticks(board([session('guns')]), 3).some(d => keys(d.wake).includes('dayroll'))).toBe(false)
+  })
 })
 
 describe('toasts', () => {

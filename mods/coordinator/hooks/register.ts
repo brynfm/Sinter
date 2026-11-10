@@ -12,7 +12,7 @@ import {
 import type { CoordinatorHeldDone } from '../types'
 import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
-import { decide, freshMemory, wakePrompt, type Decision, type Memory, type Toast } from './decide.ts'
+import { decide, freshMemory, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
 } from './pane.ts'
@@ -150,6 +150,8 @@ const live = {
   saidDoneShape: false,
   heldChain: Promise.resolve() as Promise<unknown>, // the held Dones' reads and writes, one at a time
   heldMoved: false, // this load moved an older load's $.state list to the store
+  mode: null as string | null, // the last board's project mode (j68): `autonomous` rolls the day each tick
+  roll: null as DayRoll | null, // a roll that opened a day, kept until think gives it to decide (a failed board waits)
 }
 
 // Every session of a set-up project: its running agents, saved through `sessions.py agents` AGENTS_SETTLE_MS after a
@@ -496,6 +498,36 @@ const budget: Step = async ($, tick) => {
   return undefined
 }
 
+// j68: in an autonomous project the mod rolls the day itself at the project's start hour, before it reads the board,
+// so the board shows the new day. The previous board says the mode: a first tick rolls nothing. A failed roll is
+// noted; the tick goes on.
+const rollTheDay: Step = async $ => {
+  if (!live.dashboard || live.mode !== 'autonomous') return undefined
+  try {
+    const ran = await runSessions($, ['day', 'roll', '--json'])
+    const said = (ran.stdout + ran.stderr).trim().split('\n').join(' ').slice(0, 160)
+    if (ran.exitCode !== 0) {
+      await note($, `day roll failed (exit ${ran.exitCode}): ${said}`)
+      return undefined
+    }
+    let reply: { rolled?: unknown; day?: unknown; dropped?: unknown }
+    try {
+      reply = JSON.parse(ran.stdout.trim().split('\n').pop() ?? '')
+    } catch {
+      await note($, `day roll failed: unreadable answer: ${said}`)
+      return undefined
+    }
+    if (reply.rolled === true && typeof reply.day === 'string') {
+      const dropped = Array.isArray(reply.dropped) ? reply.dropped.filter((d): d is string => typeof d === 'string') : []
+      live.roll = { day: reply.day, dropped }
+      await note($, `day rolled: ${reply.day}, dropped ${dropped.join(', ') || 'none'}`)
+    }
+  } catch (error) {
+    await note($, `day roll failed: ${String(error).slice(0, 160)}`)
+  }
+  return undefined
+}
+
 const readTheBoard: Step = async ($, tick) => {
   const ran = await runSessions($, ['board', '--json'])
   const got = readBoard(ran.exitCode, ran.stdout)
@@ -508,6 +540,7 @@ const readTheBoard: Step = async ($, tick) => {
   live.boardReadAt = await $.clock.now()
   live.jobs = got.board.jobs ?? []
   live.dayOpen = !!got.board.day?.open
+  live.mode = got.board.projectMode?.mode ?? null
   const { gates, bad } = compileGates(got.board.gates)
   live.gates = gates
   if (bad.join('\n') !== live.badGates) {
@@ -704,7 +737,9 @@ const think: Step = async ($, tick) => {
     nudgeRefused: live.nudgeRefused,
     advance: tick.advance ?? null,
     held: heldDones.length === 0 ? null : { count: heldDones.length, oldestAt: Math.min(...heldDones.map(h => h.at)) },
+    roll: live.roll,
   })
+  live.roll = null // decide's memory keeps it until a wake tells it
   live.usageSuspect = false
   live.nudgeRefused = []
   tick.memoryKey = key
@@ -840,7 +875,7 @@ const publish: Step = async ($, tick) => {
 }
 
 // The engine traces `$` only through direct calls to named functions, so the steps are called by name.
-const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'readTheBoard', 'budget', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
+const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'budget', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
 
 const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number | undefined> => {
   switch (index) {
@@ -853,22 +888,24 @@ const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number 
     case 3:
       return tokens($, tick)
     case 4:
-      return readTheBoard($, tick)
+      return rollTheDay($, tick)
     case 5:
-      return budget($, tick)
+      return readTheBoard($, tick)
     case 6:
-      return copyPage($, tick)
+      return budget($, tick)
     case 7:
-      return heavy($, tick)
+      return copyPage($, tick)
     case 8:
-      return think($, tick)
+      return heavy($, tick)
     case 9:
-      return notify($, tick)
+      return think($, tick)
     case 10:
-      return nudge($, tick)
+      return notify($, tick)
     case 11:
-      return wake($, tick)
+      return nudge($, tick)
     case 12:
+      return wake($, tick)
+    case 13:
       return remember($, tick)
     default:
       return publish($, tick)

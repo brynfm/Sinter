@@ -40,6 +40,9 @@ export const sessionsCall = (e: { args?: unknown; text?: unknown; agentId?: stri
   const command = words[0]
   if (command !== undefined && NOT_FOR_SESSIONS.includes(command))
     return { refuse: `sessions.py ${command} is run by the coordinator mod and the hooks, never by a session.` }
+  // j68: the mod rolls an autonomous day each tick; `day`'s other steps stay the coordinator's.
+  if (command === 'day' && words[1] === 'roll')
+    return { refuse: 'sessions.py day roll is run by the coordinator mod and the hooks, never by a session.' }
   if (e.agentId !== undefined) {
     const read = command === undefined || SUBAGENT_READS.includes(command) || (BARE_READS.includes(command) && words.length === 1)
     if (!read) return { refuse: `sessions.py ${command} from a subagent is refused: it carries the session's identity. Run it in the main conversation.` }

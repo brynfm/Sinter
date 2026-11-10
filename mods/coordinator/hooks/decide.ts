@@ -29,7 +29,11 @@ export type Memory = {
   news: Reason[] // what the mod did itself, told at the coordinator's next wake
   needsSeen: string[] // advance's needs a wake told, by sig (j549 D3); the free one is `freeSeen`'s
   remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
+  rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
 }
+
+// What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
+export type DayRoll = { day: string; dropped: string[] }
 
 export type Inputs = {
   board: Board
@@ -44,6 +48,7 @@ export type Inputs = {
   // j549 D3: this tick's `sessions.py advance --json`; absent or null: it did not run or failed, `free` as before.
   advance?: Advance | null
   held?: { count: number; oldestAt: number } | null // routine Dones the mod held for the digest
+  roll?: DayRoll | null // this tick's day roll, when it opened a day (j68)
 }
 
 export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]; memory: Memory }
@@ -86,6 +91,7 @@ export const freshMemory = (): Memory => ({
   news: [],
   needsSeen: [],
   remoteWas: false,
+  rolled: null,
 })
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
@@ -171,6 +177,15 @@ export const decide = (inputs: Inputs): Decision => {
       text: `today's usage share is spent (${worth}): a warning, the day runs on; pause only on the user's word or your own call`,
       sig: budget.date,
     })
+  }
+
+  // j68: an autonomous day rolled; the coordinator rebuilds its plan. Kept raised, sig the day id: one wake per day,
+  // told again after a refused wake.
+  if (inputs.roll) memory.rolled = inputs.roll
+  if (memory.rolled) {
+    const { day: rolledDay, dropped } = memory.rolled
+    const list = dropped.length === 0 ? 'none' : dropped.join(', ')
+    reasons.push({ key: 'dayroll', text: `day rolled; ${dropped.length} pending items dropped: ${list}; rebuild today's plan`, sig: rolledDay })
   }
 
   // A key no longer raised is forgotten, unless its session is absent from this board altogether: a record caught
@@ -506,7 +521,11 @@ export const decide = (inputs: Inputs): Decision => {
       sig: day.since,
       toast: { title: 'Day done', text: `${day.started} started, ${questions} question${questions === 1 ? '' : 's'} waiting` },
     })
-    if (day.mode === 'auto') reasons.push({ key: 'dayend', text: `day end: nothing running and no grant for ${DAY_END_MS / MIN} min`, sig: day.since })
+    // An autonomous project (j68) has no user to tell: the mod's roll opens the next day.
+    const endText = board.projectMode?.mode === 'autonomous'
+      ? `day quiet: the roll opens tomorrow at ${board.projectMode.dayStart}`
+      : `day end: nothing running and no grant for ${DAY_END_MS / MIN} min`
+    if (day.mode === 'auto') reasons.push({ key: 'dayend', text: endText, sig: day.since })
   }
 
   // Toasts: each once; held while a heavy program runs; at most three a tick.
