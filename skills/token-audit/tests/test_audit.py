@@ -298,6 +298,37 @@ def test_lookback_repeats_ignore_what_the_person_did_not_type(tmp_path):
     assert audit.lookback(claude, NOW, 30)['repeats'] == []
 
 
+def test_lookback_repeats_ignore_plugin_messages_headless_prompts_and_interrupts(tmp_path):
+    claude, _ = world(tmp_path)
+    entries = []
+    for ago in (1, 2, 3):
+        entries.append(typed(ago, 'The coordinator plugin sent a message: Heartbeat',
+                             promptSource='system', origin={'kind': 'plugin', 'name': 'coordinator'}))
+        entries.append(typed(ago, '﻿You are the automated nightly job', promptSource='sdk', entrypoint='sdk-cli'))
+        entries.append(typed(ago, '[Request interrupted by user for tool use]'))
+    lines(claude / 'projects' / 'p1' / 's1.jsonl', entries)
+    assert audit.lookback(claude, NOW, 30)['repeats'] == []
+
+
+def test_lookback_repeats_strip_a_leading_bom_from_typed_text(tmp_path):
+    claude, _ = world(tmp_path)
+    lines(claude / 'projects' / 'p1' / 's1.jsonl',
+          [typed(1, '﻿check the build log'), typed(2, 'check the build log'), typed(3, 'check the build log')])
+    assert [row['key'] for row in audit.lookback(claude, NOW, 30)['repeats']] == ['check the build log']
+
+
+def test_lookback_repeats_keep_a_prompt_marked_as_typed_by_a_human(tmp_path):
+    claude, _ = world(tmp_path)
+    lines(claude / 'projects' / 'p1' / 's1.jsonl',
+          [typed(ago, 'check the build log', origin={'kind': 'human'}, turnOrigin='human', promptSource='sdk',
+                 entrypoint='claude-vscode') for ago in (1, 2)]
+          + [{'type': 'user', 'timestamp': ts(3), 'origin': {'kind': 'human'}, 'message': {'role': 'user', 'content': [
+              {'type': 'text', 'text': '<ide_opened_file>a.py</ide_opened_file>'},
+              {'type': 'text', 'text': 'check the build log'}]}}]
+          + [typed(ago, 'message from a peer session', turnOrigin='peer') for ago in (1, 2, 3)])
+    assert [row['key'] for row in audit.lookback(claude, NOW, 30)['repeats']] == ['check the build log']
+
+
 def test_lookback_skips_a_malformed_line(tmp_path):
     claude, _ = world(tmp_path)
     install_skill(claude, 'alpha')

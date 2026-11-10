@@ -392,17 +392,27 @@ def installed_skills(claude: Path) -> list[str]:
 
 
 def _typed_text(entry: dict) -> str | None:
-    """What the person typed: a plain user message, no meta entry, tool result, summary or <wrapper>; else None."""
+    """What the person typed: a plain user message, no meta entry, tool result, summary or <wrapper>; else None.
+    Who sent it: `origin.kind`, else `turnOrigin` (plugin, peer, task notice = not typed); transcripts without either
+    (older versions): `entrypoint` sdk-cli = a headless run, `promptSource` system = a harness message.
+    `promptSource` sdk alone decides nothing: the VS Code panel marks typed prompts so."""
+    origin = entry.get('origin')
+    sender = origin.get('kind') if isinstance(origin, dict) else entry.get('turnOrigin')
+    if sender is not None and sender != 'human':
+        return None
+    if sender is None and (entry.get('entrypoint') == 'sdk-cli' or entry.get('promptSource') == 'system'):
+        return None
     message = entry.get('message')
     content = message.get('content') if isinstance(message, dict) else None
     if isinstance(content, list):
         if any(not isinstance(part, dict) or part.get('type') == 'tool_result' for part in content):
             return None
-        content = '\n'.join(str(part.get('text', '')) for part in content if part.get('type') == 'text')
+        parts = (str(part.get('text', '')).lstrip('﻿').strip() for part in content if part.get('type') == 'text')
+        content = '\n'.join(part for part in parts if part and not part.startswith('<'))  # editor context parts
     if not isinstance(content, str) or entry.get('isMeta') or entry.get('isCompactSummary'):
         return None
-    content = content.strip()
-    return content if content and not content.startswith('<') else None
+    content = content.lstrip('﻿').strip()
+    return content if content and not content.startswith(('<', '[Request interrupted')) else None
 
 
 def repeat_key(text: str) -> str:
