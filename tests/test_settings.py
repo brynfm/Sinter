@@ -69,6 +69,16 @@ def test_a_home_path_with_a_space_stays_inside_the_quotes(tmp_path):
     assert ' ' in config.posix(world.claude)
 
 
+def test_a_working_language_in_the_machine_list_becomes_the_language_setting(tmp_path):
+    # Claude Code's own `language` key: setup-cide writes it per machine; English = left out.
+    world = World(tmp_path)
+    world.shared({'env': {}})
+    world.machine({'root': 'C:/Dev', 'rules': [], 'settings': {'language': 'french'}})
+    context = config.load(world.cide, world.env, 'home')
+    owned = settings.owned(config.desired_settings(context))
+    assert [entry.value for key, entry in owned.items() if 'language' in str(key)] == ['french']
+
+
 SCRATCHPADS = ['/tmp/claude-1000/-home-robin-p/0b1c2d/scratchpad',
                'C:/Users/B/AppData/Local/Temp/claude/c--Dev-P/0b1c2d/scratchpad']
 

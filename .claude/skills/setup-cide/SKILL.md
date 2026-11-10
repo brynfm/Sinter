@@ -104,6 +104,9 @@ f. Fields the template fixes; name each and its answer in one message:
    - `settings_remove`: Copies path: `extraKnownMarketplaces.cide-mods` and `extraKnownMarketplaces.ponytail` (no
      marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
    - `skills`: as the template.
+g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
+   = its English name, lowercase (`"french"`), Claude Code's own setting: replies and text for them in it; code,
+   commits and CIDE's docs stay English; the humanizer pass is skipped on it.
 
 ## 5. Write and plan
 

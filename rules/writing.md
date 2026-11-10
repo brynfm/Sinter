@@ -23,3 +23,7 @@ skill on it (embedded mode in a task, file mode on a file; code, paths and data 
 ends with that pass, whether it says so or not; a new one says so in its last step. Never on text for Claude (above): it
 turns the fragments back into sentences.
 
+Working language: the `language` setting, when set, is the language of text for that person; code, comments, commit
+messages, CIDE doctrine, tracked shared files and text for Claude stay English. Humanizer patterns are English: on
+other text skip the humanizer and say so.
+

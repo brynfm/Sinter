@@ -36,7 +36,9 @@ unknown.
 3. **Write** to the shape. Done in the period: rows with a `done_on` in it. In progress: `doing` rows. Risks and
    blockers: `held` and `blocked` rows with their `note`, and the state's reason. Waiting on: from `note`. Decisions
    needed: from the notes and the user, each with a recommendation. Then the humanizer skill's pass on the prose
-   (embedded mode), where installed: numbers, labels and the template's sections stay.
+   (embedded mode), where installed: numbers, labels and the template's sections stay. Language: the one the user
+   writes in, the template's headings translated; humanizer only on English prose: another language skips it, and
+   the recap says so.
 4. **Recap**: the headline and the paste-ready text. Post it elsewhere (a tracker, a chat channel, an email) only on
    the user's word, the text shown first.
 

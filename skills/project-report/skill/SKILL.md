@@ -36,6 +36,8 @@ Read-only on every project: any session runs it, on request only; never `go`. Sp
    owner and stage. Risks: held tasks, blockers, parked design items, backed-out changes, the date check's reason,
    each with what is being done. Decisions needed: from the docs and the user, each with a recommendation.
    Then the humanizer skill on its prose (embedded mode): numbers, ids, labels and the template's sections stay.
+   Language: the `language` setting's (none = English), the template's headings translated; humanizer only on
+   English prose: another language skips it, and the recap says so.
 5. **Save**: `<project docs>/reports/<date>-status.md`; the portfolio: `docs/reports/<date>-portfolio.md` in the
    workspace root when it is a git repo, else ask once where. A second report the same day: suffix `-2`. No docs
    folder: propose one (`project p<id> --docs <folder>`, the lead's to set), or print only.

@@ -237,6 +237,16 @@ def test_text_for_people_goes_through_humanizer_and_text_for_claude_never_does()
         assert 'humanizer' in (ROOT / 'skills' / skill / 'skill' / 'SKILL.md').read_text(encoding='utf-8'), skill
 
 
+def test_a_working_language_other_than_english_is_asked_used_and_kept_from_the_humanizer():
+    # Humanizer patterns are English: on other text they miss its tells and "fix" sound prose, so the pass is skipped.
+    rule = ' '.join((ROOT / 'rules' / 'writing.md').read_text(encoding='utf-8').split('# Writing for people', 1)[1].split())
+    assert '`language`' in rule and 'stay English' in rule and 'skip the humanizer' in rule
+    report = ' '.join((ROOT / 'skills' / 'project-report' / 'skill' / 'SKILL.md').read_text(encoding='utf-8').split())
+    assert '`language` setting' in report and 'humanizer only on English' in report
+    setup = (ROOT / '.claude' / 'skills' / 'setup-cide' / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'settings.language' in setup and 'English = left out' in setup
+
+
 def test_claude_security_is_on_from_the_marketplace_and_off_where_none_is_reachable():
     # Its licence forbids copies, so CIDE holds none: a machine without the marketplace has only security-audit.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))

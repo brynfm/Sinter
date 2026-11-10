@@ -45,7 +45,7 @@ Two readers, two styles.
   every list item; chat leftovers ("Great question", "I hope this helps").
 - Finished text for anyone but the user in this conversation (a README, a PR description, page text): cut it to what
   its reader needs, then the humanizer skill's pass where installed (code, paths and data untouched). Never on text
-  for an agent: it turns fragments back into sentences.
+  for an agent: it turns fragments back into sentences. Its patterns are English: on other text skip it and say so.
 - No key, password or token in a file anyone else opens.
 
 ## Tests
