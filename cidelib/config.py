@@ -122,6 +122,12 @@ def select_harness(flag: str | None, env) -> HarnessChoice:
     return HarnessChoice(CLAUDE, False)
 
 
+def harness_flag(ctx) -> str:
+    """' --harness antigravity' under Antigravity, else '' (Claude's text as before): each command CIDE prints there
+    carries it, since a bare command picks Claude where both installs are recorded."""
+    return f' --harness {ANTIGRAVITY}' if ctx.harness == ANTIGRAVITY else ''
+
+
 def is_link(path: Path) -> bool:
     """A symbolic link or (Windows) a junction: is_symlink misses a junction, and os.path.isjunction is 3.12+."""
     try:
@@ -135,8 +141,8 @@ def is_link(path: Path) -> bool:
 def refuse_links(ctx, paths: Iterable[str]) -> None:
     """Antigravity: no write or removal through a link under the plugin root (a hand-built setup links into the clone:
     a --discard or a removal would change tracked files there). The root, skills/, each folder down to a path's
-    parent."""
-    folders = dict.fromkeys([ctx.claude, ctx.claude / 'skills'])
+    parent; the data dir's cide/ and its backup/ (apply prunes old backups there)."""
+    folders = dict.fromkeys([ctx.claude, ctx.claude / 'skills', ctx.data / 'cide', ctx.data / 'cide' / 'backup'])
     for item_id in paths:
         folder = ctx.claude
         for part in Path(item_id).parts[:-1]:
@@ -394,8 +400,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     path, machine_name = machine_source(record, cide, harness_dirs(env, choice.name)[1], machine_file, machine_name)
     what = 'The machine file' if machine_file is not None else f'The machine list "{machine_name}"'
     if machine_file is None and machine_name == LOCAL and not path.exists():  # review M5: the way back
-        raise Refusal(f'{what} is missing: {posix(path)}; restore it: install --machine-file PATH (your own list, '
-                      'copied there again on --apply).')
+        flag = f' --harness {ANTIGRAVITY}' if choice.name == ANTIGRAVITY else ''
+        raise Refusal(f'{what} is missing: {posix(path)}; restore it: install --machine-file PATH{flag} (your own '
+                      'list, copied there again on --apply).')
     machine = read_json(path, what)
     if not isinstance(machine, dict):
         raise Refusal(f'{what} is not a JSON object: {posix(path)}.')

@@ -12,7 +12,7 @@ from pathlib import Path
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
-                            context_list_label, desired, desired_settings, ignored, list_path, local_list,
+                            context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
                             machine_source, posix, read_json, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
@@ -240,9 +240,10 @@ def _local_file_refusal(ctx, record, item_id: str, wants: dict) -> str:
     judges it): --discard, or drop its skill from the list; the machine's own: keep-local."""
     managed = [each for each in set(wants) | set(record.files) if each == item_id or each.startswith(item_id + '/')]
     lead = "A local list adopts no files: CIDE's skills, hooks and agents are every list's."
+    flag = harness_flag(ctx)
     if not managed:
-        return f"{lead} keep-local {item_id} keeps it as this machine's own."
-    discard = f'--discard {item_id}' if item_id in managed else '--discard <id> (each file the plan lists)'
+        return f"{lead} keep-local {item_id}{flag} keeps it as this machine's own."
+    discard = f'--discard {item_id}{flag}' if item_id in managed else f'--discard <id>{flag} (each file the plan lists)'
     return f"{lead} install --apply {discard} takes CIDE's version{_drop_skill(ctx, item_id)}."
 
 
@@ -264,8 +265,9 @@ def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
         want = wants.get(rel)
         source = ctx.cide / want.source if want is not None else None
         if source is not None and (not source.is_file() or want.data != source.read_bytes()):
+            flag = harness_flag(ctx)
             raise Refusal(f'{rel} is rewritten for Antigravity: edit its source in CIDE ({want.source}), then '
-                          f"install; install --apply --discard {rel} takes CIDE's.{folder}")
+                          f"install{flag}; install --apply --discard {rel}{flag} takes CIDE's.{folder}")
         data = path.read_bytes()
         if source is not None and data == want.data:
             continue  # as installed: nothing of this machine's to carry back
@@ -315,8 +317,8 @@ def adopt(ctx, record, item_id: str) -> list:
     if item_id == CLAUDE_MD:
         if ctx.machine_name == LOCAL:  # rules/ is shared by every list; a local list only picks among them
             raise Refusal(f"A local list's rules are yours: drop or add them in {context_list_label(ctx)}. To take "
-                          "CIDE's CLAUDE.md: install --apply --discard CLAUDE.md (this one goes to the backup folder "
-                          "first); carry any text you keep into a project's CLAUDE.md.")
+                          f"CIDE's CLAUDE.md: install --apply --discard CLAUDE.md{harness_flag(ctx)} (this one goes to "
+                          "the backup folder first); carry any text you keep into a project's CLAUDE.md.")
         out = _adopt_claude_md(ctx, live_path.read_bytes())
         # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
         # LF form would read `edited` forever (plan review I2).
@@ -330,6 +332,10 @@ def adopt(ctx, record, item_id: str) -> list:
     files = [live_path] if live_path.is_file() else \
         [path for path in sorted(live_path.rglob('*')) if path.is_file() and not ignored(path.relative_to(live_path))]
     parts = item_id.split('/')
+    if ctx.harness != CLAUDE and parts[0] in ('hooks', 'agents'):  # CIDE's hooks/ and agents/ install into Claude
+        raise Refusal(f'CIDE has no place for {item_id}: its hooks/ and agents/ are Claude-only folders, installed on '
+                      f"every Claude machine. keep-local {item_id}{harness_flag(ctx)} keeps it as this machine's own. "
+                      'Nothing was written.')
     if ctx.harness != CLAUDE:  # before any write: a folder never half-adopted
         _refuse_generated(ctx, item_id, wants, files)
     for path in files:
@@ -362,8 +368,10 @@ def keep_local(ctx, record, path: str) -> list:
     managed = sorted(each for each in set(desired(ctx)) | set(record.files)
                      if each == path or each.startswith(path + '/'))
     if managed:  # keep-local only quietens what CIDE does not install; a managed file's edit stays a choice
-        route = (f"install --apply --discard <id> takes CIDE's{_drop_skill(ctx, path)}." if ctx.machine_name == LOCAL
-                 else "adopt <id> keeps this machine's version; install --apply --discard <id> takes CIDE's.")
+        flag = harness_flag(ctx)
+        discard = f'install --apply --discard <id>{flag}'
+        route = (f"{discard} takes CIDE's{_drop_skill(ctx, path)}." if ctx.machine_name == LOCAL
+                 else f"adopt <id>{flag} keeps this machine's version; {discard} takes CIDE's.")
         raise Refusal(f'{path} is installed by CIDE ({managed[0]}' + (f' and {len(managed) - 1} more' if
                       len(managed) > 1 else '') + f'): {route}')
     if path not in record.keep_local:

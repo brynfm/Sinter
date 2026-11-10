@@ -3,8 +3,8 @@ import re
 
 from cidelib import plan as planning
 from cidelib.antigravity import short_commit
-from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, UNMANAGED_SKILLS, context_list_label, ignored,
-                            list_line, posix)
+from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, UNMANAGED_SKILLS, context_list_label,
+                            harness_flag, ignored, list_line, posix)
 
 GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object name
 
@@ -23,7 +23,11 @@ HINTS = {EDITED_HERE: 'keep it: cide.py adopt <id>; drop it: cide.py install --a
 
 
 def hints(ctx) -> dict:
-    """A local list adopts a setting into itself and no file (T1a-L2): its hints name the route that works."""
+    """A local list adopts a setting into itself and no file (T1a-L2): its hints name the route that works. Under
+    Antigravity each command carries --harness antigravity, and no setting is adopted (CLAUDE_ONLY)."""
+    flag = harness_flag(ctx)
+    if flag:
+        return _antigravity_hints(ctx, flag)
     if ctx.machine_name != LOCAL:
         return HINTS
     label = context_list_label(ctx)
@@ -32,6 +36,23 @@ def hints(ctx) -> dict:
                          f'"skills" in {label}; drop it: cide.py install --apply --discard <id>',
             BOTH: f"a setting: adopt <id> keeps this machine's (into {label}); --discard <id> takes CIDE's",
             UNKNOWN: 'cide.py keep-local <path> (a local list adopts no files)'}
+
+
+def _antigravity_hints(ctx, flag: str) -> dict:
+    adopt, discard = f'cide.py adopt <id>{flag}', f'cide.py install --apply --discard <id>{flag}'
+    keep = f'cide.py keep-local <path>{flag}'
+    if ctx.machine_name != LOCAL:
+        return {EDITED_HERE: f'keep it: {adopt}; drop it: {discard}',
+                NEWER: f'cide.py install{flag}, then --apply',
+                BOTH: f"{adopt} overwrites CIDE's newer version (git shows it); {discard} drops this machine's",
+                MISSING_HERE: f'cide.py install{flag}, then --apply',
+                UNKNOWN: f'cide.py adopt <path>{flag}, or {keep}'}
+    label = context_list_label(ctx)
+    return {EDITED_HERE: f'keep it: drop the skill from "skills" in {label}; drop it: {discard}',
+            NEWER: f'cide.py install{flag}, then --apply',
+            BOTH: f"{discard} takes CIDE's",
+            MISSING_HERE: f'cide.py install{flag}, then --apply',
+            UNKNOWN: f'{keep} (a local list adopts no files)'}
 
 
 def _kept(record, rel: str) -> bool:
@@ -55,6 +76,8 @@ def unknown(ctx, record, items) -> list:
             if path.is_file() and not ignored(path.relative_to(folder)) and inner not in known \
                     and not _kept(record, inner):
                 found.append(inner)
+    if ctx.harness == ANTIGRAVITY:  # a plugin's hooks/ and agents/ are Antigravity's: CIDE's are Claude-only (adopt)
+        return found
     hooks = ctx.claude / 'hooks'
     for path in sorted(hooks.iterdir()) if hooks.is_dir() else []:
         rel = f'hooks/{path.name}'

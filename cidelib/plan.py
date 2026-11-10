@@ -8,9 +8,9 @@ from pathlib import Path
 
 from cidelib import extensions
 from cidelib import settings as owned_settings
-from cidelib import config
 from cidelib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
-                            expand, list_line, local_list, posix, read_json)
+                            expand, harness_flag, list_line, local_list, posix, read_json, refuse_into_plugin,
+                            refuse_links)
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
 CHANGES = (ADD, REPLACE, REMOVE, RETIRE, EDITED)
@@ -112,9 +112,9 @@ def build(ctx, record: Record) -> list:
     items = []
     wants = desired(ctx)
     if ctx.harness == ANTIGRAVITY:
-        config.refuse_links(ctx, [*wants, *record.files])
+        refuse_links(ctx, [*wants, *record.files])
     else:
-        config.refuse_into_plugin(ctx, wants)
+        refuse_into_plugin(ctx, wants)
     for item_id, want in wants.items():
         items.append(_judge(item_id, _live(ctx, item_id), want.data, record.files.get(item_id),
                             lambda a, b: a == b, sha))
@@ -190,7 +190,14 @@ def local_list_item(ctx):
 
 def edited_route(ctx) -> str:
     """How to settle an edited item, as the plan and the apply's refusal name it. A local list adopts a setting into
-    itself and refuses a file adopt (T1a-L2): its file route is --discard, or the skill dropped from its list."""
+    itself and refuses a file adopt (T1a-L2): its file route is --discard, or the skill dropped from its list. Under
+    Antigravity each command is whole, with --harness antigravity, and no setting is adopted."""
+    flag = harness_flag(ctx)
+    if flag:
+        discard = f"install --apply --discard <id>{flag} takes CIDE's version"
+        if ctx.machine_name != LOCAL:
+            return f"{discard}; adopt <id>{flag} keeps this machine's."
+        return f'''{discard}; to keep this machine's, drop the skill from "skills" in {context_list_label(ctx)}.'''
     if ctx.machine_name != LOCAL:
         return "--discard <id> takes CIDE's version; adopt <id> keeps this machine's."
     label = context_list_label(ctx)

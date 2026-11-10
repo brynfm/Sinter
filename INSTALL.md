@@ -75,16 +75,26 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
 
 ## Google Antigravity
 
-CIDE can install into Google Antigravity (CLI and IDE) as a plugin. Run the command once to see the plan, then again with `--apply`:
+CIDE can install into Google Antigravity (CLI and IDE) as a plugin. From the CIDE folder, run the command once to see
+the plan, then again with `--apply`:
 
 ```
-python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json"
-python3 "<cide>/cide.py" install --machine-file "<cide>/harness/antigravity/machine-example.json" --apply
+cd "<cide>"
+python3 cide.py install --harness antigravity --machine-file harness/antigravity/machine-example.json
+python3 cide.py install --harness antigravity --machine-file harness/antigravity/machine-example.json --apply
 ```
 
-Applying writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. With another
-machine list, add `--harness antigravity` (or put `"harness": "antigravity"` in the list). `python3 "<cide>/cide.py"
-status --harness antigravity` checks the install. `python3 "<cide>/cide.py" doctor --json` has an `antigravity` block.
+Applying writes the plugin to `~/.gemini/config/plugins/cide/` and CIDE's record to `~/.gemini/cide/`. Keep
+`--harness antigravity` on every command: on a machine that also has CIDE for Claude Code, a command without it works
+on the Claude install. Another machine list works the same way, and can say `"harness": "antigravity"` itself.
+
+To check the install:
+
+```
+python3 cide.py status --harness antigravity
+```
+
+`python3 cide.py doctor --json` has an `antigravity` block.
 
 What works: CIDE's skills; CIDE's rules, all in one `rules/AGENTS.md`; the guard for bare `python` and whole-drive
 searches (macOS and Linux only, not yet checked live); `testing.py`.
@@ -110,7 +120,8 @@ through there.
 install.
 
 The example list is copied to `~/.gemini/cide/machine.json` (list name `local`) when you apply. That copy is a snapshot
-and does not follow the repository: after the example changes, run `install --machine-file ...` again.
+and does not follow the repository: after the example changes, run
+`install --harness antigravity --machine-file ...` again.
 
 To see what the guard receives from Antigravity, create the file `~/.gemini/cide/guard-log`. The guard then records each
 call in `~/.gemini/cide/guard-stdin.jsonl`. The file grows without limit: delete both files when you are done.

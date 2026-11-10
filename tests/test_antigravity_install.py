@@ -3,6 +3,7 @@ commands (j56 T1); the plugin's files, rewrite + scan + rules cap, agy validate,
 import inspect
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -240,20 +241,6 @@ def test_antigravity_plan_has_no_settings_or_extensions(tmp_path):
 
 # --- j56 T2: the plugin's files ---
 
-REWRITES = [
-    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
-    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
-    ('~/.claude/cide/', '~/.gemini/cide/'),
-    ('{claude}/cide/', '~/.gemini/cide/'),
-    ('<claude>/cide/', '~/.gemini/cide/'),
-    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
-    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
-]
-
-
 def ag_context(world):
     return config.load(world.cide, world.env, 'home', harness=config.HarnessChoice(config.ANTIGRAVITY, True))
 
@@ -393,11 +380,13 @@ def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
     assert installed(world, 'rules/AGENTS.md') == b'A\nsee ~/.gemini/cide/x\n'
 
 
-def test_rewrite_table_exact():
-    assert list(config.ANTIGRAVITY_REWRITES) == REWRITES
+def test_every_rewrite_target_is_an_antigravity_path():
+    for old, new in config.ANTIGRAVITY_REWRITES:
+        assert not config.CLAUDE_PATH_LEFTOVER.search(new) and '.claude' not in new and 'CLAUDE' not in new, new
+        assert new == '(' or '.gemini/' in new, new
 
 
-@pytest.mark.parametrize('old,new', REWRITES)
+@pytest.mark.parametrize('old,new', config.ANTIGRAVITY_REWRITES)
 def test_each_rewrite_form(tmp_path, old, new):
     world = World(tmp_path)
     ag(world)
@@ -405,6 +394,17 @@ def test_each_rewrite_form(tmp_path, old, new):
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
     assert installed(world, 'skills/s/SKILL.md') == f'x {new}y\n'.encode()
+    assert config.leftover_lines(installed(world, 'skills/s/SKILL.md')) == []
+
+
+def test_every_rewrite_form_on_one_line_installs_clean(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('skills/s/skill/SKILL.md', ' '.join(f'{old}x' for old, _ in config.ANTIGRAVITY_REWRITES) + '\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    data = installed(world, 'skills/s/SKILL.md')
+    assert config.leftover_lines(data) == [] and b'.claude' not in data and b'CLAUDE_CONFIG_DIR' not in data
 
 
 def test_planted_leftover_refused_with_file_and_line(tmp_path):
@@ -479,6 +479,9 @@ def test_edited_plugin_file_blocks(tmp_path):
     (plugin(world) / 'rules' / 'AGENTS.md').write_bytes(b'mine\n')
     code, out = world.run('install', '--apply', now=NOW)
     assert code == 1 and 'edited here' in out, out
+    assert "install --apply --discard <id> --harness antigravity takes CIDE's" in out, out
+    code, out = world.run('install')
+    assert '--discard rules/AGENTS.md' in out and "--harness antigravity takes CIDE's version" in out, out
 
 
 def rewritten_install(world, extra_files=()):
@@ -497,7 +500,7 @@ def test_adopt_of_a_rewritten_file_refuses(tmp_path):
     (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'S ~/.gemini/config/plugins/cide/skills/x edit\n')
     code, out = world.run('adopt', 'skills/s/SKILL.md', '--harness', 'antigravity')
     assert code == 1 and 'skills/s/SKILL.md is rewritten for Antigravity' in out, out
-    assert 'skills/s/skill/SKILL.md' in out and '--discard skills/s/SKILL.md' in out
+    assert 'skills/s/skill/SKILL.md' in out and '--discard skills/s/SKILL.md --harness antigravity' in out
     assert (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'S ~/.claude/skills/x\n'
 
 
@@ -640,7 +643,7 @@ def test_status_selected_by_record(tmp_path):
     world = World(tmp_path)
     ag(world)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    (world.claude / 'cide' / 'installed.json').unlink(missing_ok=True)
+    assert not (world.claude / 'cide' / 'installed.json').exists()  # the Antigravity record alone selects
     code, out = world.run('status')
     assert code == 0 and out.startswith('Harness: antigravity ('), out
     assert 'plugin cide unknown' in out.splitlines()[0]
@@ -673,15 +676,14 @@ def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     assert 'skills/testing/SKILL.md' in wants and 'scripts/guard.py' in wants
 
 
-def test_example_list_exact():
+def test_example_list_names_only_what_antigravity_can_use():
     data = json.loads((ROOT / 'harness' / 'antigravity' / 'machine-example.json').read_text(encoding='utf-8'))
-    assert data == {
-        'harness': 'antigravity', 'system': 'macos', 'python': 'python3',
-        'skills': ['knowledge', 'backup', 'testing', 'new-project', 'stacks', 'project-analysis', 'project-design',
-                   'production-change', 'project-report', 'project-tracker', 'redesign-page', 'toolbox', 'website'],
-        'third_party': ['mattpocock', 'cloudflare', 'humanizer'],
-        'rules': ['python', 'writing', 'values', 'budget', 'attribution', 'languages', 'heavy-work', 'testing',
-                  'working-with-the-user']}
+    assert data['harness'] == 'antigravity'
+    assert all((ROOT / 'skills' / name / 'skill' / 'SKILL.md').is_file() for name in data['skills']), data['skills']
+    assert all((ROOT / 'third-party' / name).is_dir() for name in data['third_party']), data['third_party']
+    assert all((ROOT / 'rules' / f'{name}.md').is_file() for name in data['rules']), data['rules']
+    assert not {'sessions', 'token-audit'} & set(data['skills'])  # spec D6: Claude-only skills
+    assert not {'compacting', 'compact-instructions', 'sandbox', 'agents'} & set(data['rules'])
 
 
 def test_install_md_antigravity_section():
@@ -690,6 +692,148 @@ def test_install_md_antigravity_section():
     for needed in ('--harness antigravity', 'machine-example.json', '~/.gemini/cide', 'PYTHON_BASIC_REPL',
                    'guard-log', 'guard-stdin.jsonl'):
         assert needed in section, needed
+    commands = [line for line in section.splitlines() if re.search(r'(cide\.py"?|`) ?(install|status)\b', line)]
+    assert len(commands) >= 4, commands  # plan, apply, status, the snapshot's re-run
+    for line in commands:  # a bare command picks Claude where both installs are recorded (final review M1)
+        assert '--harness antigravity' in line, line
     assert text.index('## Google Antigravity') < text.index('## Coder workspaces')
     assert 'C:/Users' not in text and '/Users/' not in text
     assert chr(0x2014) not in section
+
+
+# --- j56 fix pass: printed commands carry --harness antigravity; Claude-only folders; links; Claude beside a plugin
+
+CLAUDE_EDITED_HINT = ('edited here, not in CIDE (1):  [keep it: cide.py adopt <id>; drop it: cide.py install --apply '
+                      '--discard <id>]')
+
+
+def test_write_it_repeats_the_harness_flag(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    code, out = world.run('install', '--machine', 'home', '--harness', 'antigravity')
+    assert code == 0 and 'Write it: cide.py install --machine home --harness antigravity --apply' in out, out
+
+
+def test_write_it_names_the_harness_a_list_chose(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and 'Write it: cide.py install --machine home --harness antigravity --apply' in out, out
+
+
+def test_write_it_names_the_harness_the_record_chose(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    code, out = world.run('install')
+    assert code == 0 and 'Write it: cide.py install --machine home --harness antigravity --apply' in out, out
+
+
+def test_both_records_note_is_the_first_line(tmp_path):
+    world = World(tmp_path)
+    skills_list(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'}, name='ag')
+    harness_files(world)
+    assert world.run('install', '--machine', 'ag', '--harness', 'antigravity', '--apply', now=NOW)[0] == 0
+    code, out = world.run('status')
+    first = out.splitlines()[0]
+    assert code == 0 and first.startswith('An Antigravity install is recorded here too'), out
+    assert '--harness antigravity' in first, out
+
+
+def test_status_with_no_antigravity_record_names_the_install(tmp_path):
+    world = World(tmp_path)
+    code, out = world.run('status', '--harness', 'antigravity')
+    assert (code, out) == (0, 'CIDE is not installed here: cide.py install --harness antigravity --machine NAME.\n')
+
+
+def test_status_hints_carry_the_harness_flag(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    (plugin(world) / 'rules' / 'AGENTS.md').write_bytes(b'mine\n')
+    (plugin(world) / 'skills' / 'new').mkdir()
+    (plugin(world) / 'skills' / 'new' / 'SKILL.md').write_bytes(b'N')
+    code, out = world.run('status')
+    assert code == 0, out
+    assert ('edited here, not in CIDE (1):  [keep it: cide.py adopt <id> --harness antigravity; drop it: cide.py '
+            'install --apply --discard <id> --harness antigravity]') in out, out
+    assert ('here but unknown to CIDE (1):  [cide.py adopt <path> --harness antigravity, or cide.py keep-local '
+            '<path> --harness antigravity]') in out, out
+
+
+def test_claude_status_hint_unchanged(tmp_path):
+    world = World(tmp_path)
+    skills_list(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/s/SKILL.md', 'mine')
+    code, out = world.run('status')
+    assert code == 0 and CLAUDE_EDITED_HINT in out.splitlines(), out
+
+
+def test_keep_local_route_carries_the_harness_flag(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    code, out = world.run('keep-local', 'skills/s')
+    assert code == 1 and "install --apply --discard <id> --harness antigravity takes CIDE's" in out, out
+
+
+def test_claude_command_beside_an_antigravity_record_names_harness_claude(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='work')
+    code, out = world.run('install', '--machine', 'work')
+    assert code == 1 and 'recorded as "home"' in out and '--harness claude' in out, out
+    code, out = world.run('install', '--machine', 'work', '--harness', 'claude')
+    assert code == 0 and world.claude.as_posix() in out.splitlines()[0], out
+
+
+def test_claude_record_refusal_names_no_harness(tmp_path):
+    world = World(tmp_path)
+    skills_list(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']}, name='work')
+    code, out = world.run('install', '--machine', 'work')
+    assert (code, out) == (1, 'This machine is recorded as "home"; pass that name, or none.\n')
+
+
+@pytest.mark.parametrize('rel', ['agents/x.md', 'hooks/x.py'])
+def test_plugin_agents_and_hooks_are_not_adopted(tmp_path, rel):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    (plugin(world) / rel).parent.mkdir()
+    (plugin(world) / rel).write_bytes(b'x\n')
+    code, out = world.run('status')
+    assert code == 0 and rel not in out and out.splitlines()[1:] == ['This machine matches CIDE.'], out
+    code, out = world.run('adopt', rel)
+    assert code == 1 and 'Claude-only' in out and 'Nothing was written' in out, out
+    assert not (world.cide / rel).exists()
+
+
+def test_linked_data_dir_refused_nothing_written(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    target = tmp_path / 'clone' / 'data'
+    target.mkdir(parents=True)
+    link(target, gemini(world) / 'cide')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and 'symbolic link or junction' in out and (gemini(world) / 'cide').as_posix() in out, out
+    assert not any(target.iterdir()) and not plugin(world).exists()
+
+
+def test_claude_install_beside_a_plugin_without_a_link_unchanged(tmp_path):
+    world = World(tmp_path)
+    skills_list(world)
+    before = world.run('install', '--machine', 'home', now=NOW)
+    (plugin(world) / 'skills' / 's').mkdir(parents=True)
+    (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'P')
+    assert world.run('install', '--machine', 'home', now=NOW) == before
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert world.live_bytes('skills/s/SKILL.md') == b'S' and installed(world, 'skills/s/SKILL.md') == b'P'
+    assert world.run('status') == (0, 'This machine matches CIDE.\n')

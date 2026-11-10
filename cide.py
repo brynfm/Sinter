@@ -64,25 +64,29 @@ def run_python(command: str) -> bool:
         return False
 
 
-def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None, harness=None):
+def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None, harness=None, harness_given=False):
     """The machine's context through the one list seam (config.machine_source); a list other than the recorded one,
-    --machine-file included, is refused before anything is read or written (review I2)."""
+    --machine-file included, is refused before anything is read or written (review I2). `harness_given`: --harness
+    was passed; without it, a refusal from an Antigravity record names --harness claude."""
     if machine and machine_file is not None:
         raise config.Refusal('--machine and --machine-file each name a machine list: pass one.')
     named = config.LOCAL if machine_file is not None else machine
     if named and record.machine and named != record.machine:
-        raise config.Refusal(f'This machine is recorded as "{record.machine}"; pass that name, or none.')
+        other = (' That is the Antigravity install; for Claude Code, add --harness claude.'
+                 if record.harness == config.ANTIGRAVITY and not harness_given else '')
+        raise config.Refusal(f'This machine is recorded as "{record.machine}"; pass that name, or none.{other}')
     name = named or record.machine
     if not name:
+        flag = f' --harness {config.ANTIGRAVITY}' if harness is not None and harness.name == config.ANTIGRAVITY else ''
         names = ', '.join(sorted(path.stem for path in (cide_dir / 'machines').glob('*.json')))
-        hint = (f' Or your own list: install --machine-file (reads {config.LOCAL_LIST_DEFAULT}).'
+        hint = (f' Or your own list: install --machine-file{flag} (reads {config.LOCAL_LIST_DEFAULT}).'
                 if (cide_dir / config.LOCAL_LIST_DEFAULT).is_file() else '')
-        raise config.Refusal(f'Name this machine the first time: install --machine NAME (one of: {names}).{hint}')
+        raise config.Refusal(f'Name this machine the first time: install --machine NAME{flag} (one of: {names}).{hint}')
     return config.load(cide_dir, env, name, record, machine_file, root, harness)
 
 
 def _install_flags(args, context) -> str:
-    """The flags `Write it:` repeats: the list (a local one already recorded needs none) and a new --root."""
+    """The flags `Write it:` repeats: the list (a local one already recorded needs none), a new --root, the harness."""
     if args.machine_file is not None:
         flags = [f'--machine-file "{config.posix(Path(args.machine_file).absolute())}"']
     else:
@@ -93,6 +97,8 @@ def _install_flags(args, context) -> str:
         flags.append('--sandbox')
     if args.harness:
         flags.append(f'--harness {args.harness}')
+    elif context.harness == config.ANTIGRAVITY:  # a record or the list chose it: bare, it would pick Claude beside one
+        flags.append(f'--harness {config.ANTIGRAVITY}')
     return ' '.join(flags)
 
 
@@ -175,7 +181,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 raise config.Refusal(f'Shipped files have uncommitted changes, and install copies the folder as it is: '
                                      f'commit them first, or pass --uncommitted to send them anyway '
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
-            context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root, choice)
+            context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root, choice,
+                               bool(args.harness))
             claude = context.harness == config.CLAUDE
             for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
                 if given and not claude:
