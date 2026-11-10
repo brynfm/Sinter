@@ -102,3 +102,39 @@ def test_switching_outside_a_set_up_project_is_refused(tmp_path, monkeypatch, ca
     monkeypatch.chdir(project(tmp_path, 'Loose', set_up=False))
     assert cli(tmp_path, 'mode', 'autonomous') == 2
     assert 'not set up for /sessions' in capsys.readouterr().out
+
+
+def test_a_present_but_empty_session_id_is_still_a_session(here, capsys):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous', CLAUDE_CODE_SESSION_ID='') == 2
+    assert capsys.readouterr().out == TERMINAL_ONLY
+    assert setting(folder, 'mode') is None
+
+
+@pytest.mark.parametrize('value', ['1', '100'])
+def test_share_boundaries_are_accepted(here, capsys, value):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous', '--share', value) == 0
+    assert setting(folder, 'share') == int(value)
+
+
+@pytest.mark.parametrize('value', ['00:00', '23:59'])
+def test_start_boundaries_are_accepted(here, capsys, value):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous', '--start', value) == 0
+    assert setting(folder, 'dayStart') == value
+
+
+@pytest.mark.parametrize('value', ['24:00', '7:5', '23:60'])
+def test_start_just_outside_is_refused(here, capsys, value):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous', '--start', value) == 2
+    assert '--start' in capsys.readouterr().out
+    assert setting(folder, 'mode') is None
+
+
+def test_rewrite_without_an_action_is_refused(here, capsys):
+    root, folder = here
+    assert cli(root, 'mode', '--rewrite') == 2
+    assert 'go with mode autonomous' in capsys.readouterr().out
+    assert setting(folder, 'mode') is None

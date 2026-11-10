@@ -502,9 +502,10 @@ TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessi
 
 def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
     """The project of a command only the user's terminal may run: a Claude Code session sets CLAUDE_CODE_SESSION_ID
-    (so does the coordinator mod's sessions tool), a terminal does not. Returns the project root, claimed for the
-    command's write; refuses in a session, and outside a project set up for /sessions."""
-    if env.get('CLAUDE_CODE_SESSION_ID'):
+    (so does the coordinator mod's sessions tool), a terminal does not. Present-but-empty counts as a session (a
+    stripped value is still a session's shell). Returns the project root, claimed for the command's write; refuses
+    in a session, and outside a project set up for /sessions."""
+    if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(TERMINAL_ONLY)
     project = find_caller(root, env, need_records=False).root
     if not (project / AGREEMENT).is_file():

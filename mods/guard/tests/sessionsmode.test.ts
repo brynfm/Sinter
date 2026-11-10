@@ -15,6 +15,35 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'CLAUDE_CODE_SESSION_ID= python sessions.py mode autonomous',
     'env -u CLAUDE_CODE_SESSION_ID python sessions.py mode autonomous',
     'python sessions.py\tmode attended',
+    // the carve-out's safety net: whatever can run, or follows the one ask, is read
+    "python sessions.py ask --run 'x'; python sessions.py mode autonomous",
+    'python sessions.py ask --run "x" && python sessions.py mode autonomous',
+    'python sessions.py ask --run "x" | python sessions.py mode autonomous',
+    'python sessions.py ask --run "x" & python sessions.py mode autonomous',
+    'python sessions.py ask --run "x"\npython sessions.py mode autonomous',
+    'python sessions.py ask --run "$(python sessions.py mode autonomous)" --why x',
+    "python sessions.py ask --run 'x' --why $(python sessions.py mode autonomous)",
+    "python sessions.py ask --run 'x' --why `python sessions.py mode autonomous`",
+    'python sessions.py ask --run python sessions.py mode autonomous',
+    'python sessions.py ask --run "python \\"sessions.py mode autonomous\\"" --why x',
+    // quote parity must not hide a real command (I1)
+    `echo '--run "'; python sessions.py mode autonomous; echo '"'`,
+    `python sessions.py ask --why "a --run '" ; python sessions.py mode autonomous; echo 'b'`,
+    `echo '--run '; python sessions.py mode autonomous; echo ' --run '`,
+    "python sessions.py ask --run 'x' --run 'y'; python sessions.py mode attended",
+    'python sessions.py ask --run "unterminated python sessions.py mode autonomous',
+    // quotes, continuations and case do not hide the words (I3)
+    'python "sessions.py" mode autonomous',
+    "python 'sessions.py' mode autonomous",
+    'python sessions.py "mode" autonomous',
+    "python 'sessions.py' 'mode' attended",
+    'python sessions.py m""ode autonomous',
+    'python SESSIONS.PY MODE autonomous',
+    String.raw`python C:\Users\X\.claude\skills\sessions\Sessions.py Mode attended`,
+    'python sessions.py \\\nmode autonomous',
+    'python sessions.py \\\r\nmode autonomous',
+    'python sessions.py `\nmode autonomous',
+    'python sessions.py `\r\nmode autonomous',
   ]
   for (const text of refused) {
     test(`refuses: ${JSON.stringify(text)}`, () => {
@@ -33,6 +62,12 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'python sessions.py modes',
     'python sessions.py status --doing "mode"',
     'echo mode',
+    "python sessions.py ask --run 'python sessions.py mode autonomous'",
+    "python sessions.py ask --why 'switch it' --run 'python sessions.py mode attended' --detail x",
+    String.raw`python sessions.py ask --run "python C:\Dev\sessions.py mode autonomous --share 40" --why x`,
+    'python sessions.py ask --why "the mode switch"',
+    'python "sessions.py" modes',
+    'python sessions.py "model"',
     'python sessions.py ask --run "python sessions.py mode autonomous --share 40" --why "switch the mode"', // the handover path
     "python sessions.py ask --run 'python x/sessions.py mode attended' --why x",
     'python sessions.py ask --run="python sessions.py mode attended" --why x',
