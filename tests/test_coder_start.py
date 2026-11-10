@@ -227,7 +227,12 @@ def test_head_mismatch_exits_3(workspace, origin):
                                         ('http.https://u:secret-x@example.invalid/.sslVerify', 'true'),
                                         # ledger SEC-N1: settings that run a command of the clone's choosing
                                         ('core.hooksPath', '/secret-x/hooks'), ('core.fsmonitor', 'secret-x'),
-                                        ('core.sshCommand', 'ssh -i /secret-x')])
+                                        ('core.sshCommand', 'ssh -i /secret-x'),
+                                        # SEC-N4: more settings that run a command of the clone's choosing
+                                        ('filter.x.clean', 'secret-x'), ('filter.x.process', 'secret-x'),
+                                        ('remote.origin.uploadpack', 'secret-x'),
+                                        ('remote.origin.receivepack', 'secret-x'),
+                                        ('core.gitProxy', 'secret-x'), ('core.askPass', 'secret-x')])
 def test_credential_helper_in_git_config_is_refused(workspace, origin, key, value):
     git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
     git('-C', workspace.clone, 'config', key, value)

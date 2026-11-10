@@ -114,9 +114,10 @@ esac
 
 newline='
 '
-# Config keys refused (security I2; ledger SEC-N1: the core ones make git run a command the clone names)
-refused_keys='^(http\.(.*\.)?extraheader|credential\..*|url\..*|include\..*|includeif\..*'\
-'|core\.(hookspath|fsmonitor|sshcommand))'
+# Config keys refused (security I2; SEC-N1, SEC-N4: filter, uploadpack, receivepack and the core ones make git run a
+# command the clone names)
+refused_keys='^(http\.(.*\.)?extraheader|credential\..*|url\..*|include\..*|includeif\..*|filter\..*'\
+'|remote\..*\.(uploadpack|receivepack)|core\.(hookspath|fsmonitor|sshcommand|gitproxy|askpass))'
 
 check_clone() {  # exit 3 unless each origin URL is CIDE_URL and the config holds no credential or command (security I2)
     origins=$(git -C "$dir" config --local --get-all remote.origin.url || true)
@@ -135,8 +136,8 @@ check_clone() {  # exit 3 unless each origin URL is CIDE_URL and the config hold
         exit 3
     fi
     if git -C "$dir" config --local --includes --get-regexp "$refused_keys" >/dev/null; then
-        log "The clone's git config holds an http extraheader, credential, url, include, hooksPath, fsmonitor or"\
-" sshCommand setting: remove it."
+        log "The clone's git config holds an http extraheader, credential, url, include, filter, uploadpack,"\
+" receivepack, hooksPath, fsmonitor, sshCommand, gitProxy or askPass setting: remove it."
         exit 3
     fi
     config=$(git -C "$dir" config --local --includes --list || true)
