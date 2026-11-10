@@ -352,15 +352,14 @@ def _folders(probes: Probes, cide: Path, claude: Path, record: dict) -> list[dic
 
 def _antigravity(probes: Probes) -> dict:
     """The Antigravity install, read only. The record is read tolerantly (bad JSON -> None, never a Refusal)."""
-    gemini = probes.home / '.gemini'
-    root = gemini / 'config' / 'plugins' / 'cide'
+    root, gemini = config.harness_dirs(probes.env, config.ANTIGRAVITY)
     record = _record(gemini)
     files = record.get('files') if isinstance(record.get('files'), dict) else {}
 
     def differs(rel: str, digest) -> bool:
         try:
             return sha((root / rel).read_bytes()) != digest
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a NUL in a recorded path
             return True
 
     try:

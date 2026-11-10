@@ -6,6 +6,8 @@ import json
 import contextlib
 from pathlib import Path
 
+import pytest
+
 from helpers import World
 from cidelib import config, doctor
 from cidelib.doctor import Probes, Ran
@@ -551,7 +553,8 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     (made.home / '.gemini' / 'cide' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
     after = doctor.survey(a_zip(tmp_path), made)
     assert after['claude_dir'] == before['claude_dir']
-    assert {key: after[key] for key in before if key != 'antigravity'} ==         {key: before[key] for key in before if key != 'antigravity'}
+    assert {key: after[key] for key in before if key != 'antigravity'} == \
+        {key: before[key] for key in before if key != 'antigravity'}
 
 
 def test_doctor_antigravity_bad_record_json(tmp_path, monkeypatch):
@@ -560,6 +563,9 @@ def test_doctor_antigravity_bad_record_json(tmp_path, monkeypatch):
     (made.home / '.gemini' / 'cide' / 'installed.json').write_text('not json', encoding='utf-8')
     found = doctor.survey(a_zip(tmp_path), made)['antigravity']
     assert found['record'] is None and found['plugin'] == 'missing' and found['plugin_differing'] == 0
+    write_json(made.home / '.gemini' / 'cide' / 'installed.json', {'machine': 'm', 'files': {'a\u0000b': 'x'}})
+    found = doctor.survey(a_zip(tmp_path), made)['antigravity']  # a NUL in a path: ValueError, never a failure
+    assert found['record'] == {'machine': 'm', 'commit': None} and found['plugin_differing'] == 1
 
 
 def test_doctor_antigravity_block_missing(tmp_path, monkeypatch):
@@ -591,3 +597,12 @@ def test_doctor_json_carries_the_antigravity_block(tmp_path, monkeypatch):
     world = World(tmp_path)
     code, out = run_doctor(world, monkeypatch)
     assert code == 0 and json.loads(out)['antigravity']['plugin'] == 'missing'
+
+
+@pytest.mark.parametrize('record', ['not json', json.dumps({'machine': 'm', 'files': {'a\u0000b': 'x'}})])
+def test_doctor_json_exits_0_with_a_bad_antigravity_record(tmp_path, monkeypatch, record):
+    world = World(tmp_path)
+    (world.home / '.gemini' / 'cide').mkdir(parents=True)
+    (world.home / '.gemini' / 'cide' / 'installed.json').write_text(record, encoding='utf-8')
+    code, out = run_doctor(world, monkeypatch)
+    assert code == 0 and 'plugin_differing' in json.loads(out)['antigravity'], out
