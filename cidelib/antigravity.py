@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from cidelib import apply as applying
-from cidelib import config
+from cidelib import config, process
 from cidelib.config import Refusal, Want, context_list_label, posix
 
 RULES_LIMIT_BYTES = 23000  # Antigravity cuts an always-on file at 24,000 bytes: headroom
@@ -16,12 +16,21 @@ HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
+STORE_STUB_FOLDER = 'windowsapps'  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe there opens the Store
 
 
-def find_interpreter(command: str) -> str | None:
-    """The machine's Python as an absolute path, for the hook's command line; None when not on PATH."""
-    found = shutil.which(command)
-    return posix(Path(found).absolute()) if found else None
+def find_interpreter(command: str, which=shutil.which) -> str | None:
+    """The machine's Python as an absolute path, for the hook's command line; None when not on PATH (a hit in the
+    starting folder does not count: it would run on every run_command). The Store stub refuses; a venv's is taken."""
+    found = process.which_outside_start(command, which=which)
+    if not found:
+        return None
+    path = posix(Path(found).absolute())
+    if STORE_STUB_FOLDER in path.casefold().split('/'):
+        raise Refusal(f'Python "{command}" here is the Microsoft Store stub ({path}), and the guard hook needs a real '
+                      'interpreter: install Python, or set "python" in the machine list to its full path. Nothing was '
+                      'written.')
+    return path
 
 
 def short_commit(version: str) -> str:
@@ -31,8 +40,10 @@ def short_commit(version: str) -> str:
 
 
 def plugin_version(version: str) -> str:
-    """Semver pre-release carrying the commit (validate may want semver)."""
-    return f'0.0.0-{short_commit(version)}'
+    """Semver pre-release carrying the commit, `g` first (git describe style): a numeric id with a leading zero is
+    not semver."""
+    commit = short_commit(version)
+    return '0.0.0-unknown' if commit == 'unknown' else f'0.0.0-g{commit}'
 
 
 def _rewritten(data: bytes, source: str) -> bytes:
@@ -49,7 +60,8 @@ def _harness_file(ctx, name: str) -> tuple[bytes, str]:
     try:
         return (ctx.cide / source).read_bytes(), source
     except OSError:
-        raise Refusal(f'{source} is missing in {posix(ctx.cide)}: the Antigravity install needs it.') from None
+        raise Refusal(f'{source} is missing in {posix(ctx.cide)}: the Antigravity install needs it. Nothing was '
+                      'written.') from None
 
 
 def _rules(ctx) -> bytes:
@@ -72,8 +84,9 @@ def _hooks(ctx) -> Want:
     try:
         template = json.loads(raw.decode('utf-8-sig'))
     except ValueError as error:
-        raise Refusal(f'{source} is not valid JSON ({error}).') from None
-    hooks = config.expand(template, {'python': interpreter})
+        raise Refusal(f'{source} is not valid JSON ({error}). Nothing was written.') from None
+    # The guard by absolute path: a workspace cwd must never run a repo's own scripts/guard.py (plan deviation).
+    hooks = config.expand(template, {'python': interpreter, 'claude': ctx.values['claude']})
     return Want((json.dumps(hooks, indent=2) + '\n').encode('utf-8'), source)
 
 
@@ -98,19 +111,19 @@ def desired(ctx) -> dict:
     return out
 
 
-def validate(root: Path, which=shutil.which, run=subprocess.run) -> list[str]:
-    """`agy plugin validate --strict <root>` when agy is on PATH: its result as lines, read-only; never refuses,
-    never raises."""
-    agy = which('agy')
+def validate(root: Path, which=shutil.which, run=process.run_bounded) -> list[str]:
+    """`agy plugin validate --strict <root>` when agy is on PATH (not the starting folder): its result as lines,
+    read-only; never refuses, never raises. run_bounded: the timeout holds on Windows (tree kill, no pipe wait)."""
+    agy = process.which_outside_start('agy', which=which)
     if agy is None:
         return ['agy is not on PATH: plugin validate skipped.']
     try:
-        done = run([agy, 'plugin', 'validate', '--strict', str(root)], stdin=subprocess.DEVNULL, capture_output=True,
-                   timeout=VALIDATE_TIMEOUT_S, creationflags=applying.NO_WINDOW)
-    except (subprocess.SubprocessError, OSError) as error:
-        return [f'agy plugin validate did not finish: {error}']
-    lines = [f'agy plugin validate --strict: exit {done.returncode}']
-    for stream in (done.stdout, done.stderr):
-        text = stream.decode('utf-8', 'replace') if isinstance(stream, bytes) else (stream or '')
+        done = run([agy, 'plugin', 'validate', '--strict', str(root)], timeout=VALIDATE_TIMEOUT_S)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        done = None
+    if done is None:
+        return [f'agy plugin validate did not finish within {VALIDATE_TIMEOUT_S} s, or did not start.']
+    lines = [f'agy plugin validate --strict: exit {done.code}']
+    for text in (done.out, done.err):
         lines += [f'  {line.rstrip()}' for line in text.splitlines() if line.strip()]
     return lines

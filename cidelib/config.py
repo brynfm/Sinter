@@ -40,12 +40,13 @@ ANTIGRAVITY_REWRITES: tuple[tuple[str, str], ...] = (
     ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
     ('~/.claude/cide/', '~/.gemini/cide/'),
     ('{claude}/cide/', '~/.gemini/cide/'),
+    ('<claude>/cide/', '~/.gemini/cide/'),  # skills/stacks/skill/contribute.md
     ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
     ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
 )
 # After the rewrite: a pointer at a CIDE file under a Claude path left -> the install refuses (a form the table lacks).
 CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/cide/|\$HOME/\.claude/|<home>/\.claude/|\{claude\}/|'
-                                  r'\$CLAUDE_CONFIG_DIR/skills')
+                                  r'<claude>/|\$CLAUDE_CONFIG_DIR/skills')
 
 
 class Refusal(Exception):

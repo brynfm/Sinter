@@ -1,5 +1,6 @@
 """install --harness antigravity: harness selection, the ~/.gemini/cide data dir, the record, link refusal, Claude-only
 commands (j56 T1); the plugin's files, rewrite + scan + rules cap, agy validate, adopt guard (j56 T2)."""
+import inspect
 import json
 import os
 import shutil
@@ -10,18 +11,19 @@ from datetime import datetime
 import pytest
 
 from helpers import ROOT, World
-from cidelib import antigravity, config
+from cidelib import antigravity, config, process
 
 NOW = datetime(2026, 11, 10, 9, 30, 0)
 INTERPRETER = '/usr/bin/python3'
-REAL_VALIDATE = getattr(antigravity, 'validate', None)  # the unit tests' copy: the autouse fixture stubs the module's
+REAL_VALIDATE = antigravity.validate  # the unit tests' copies: the autouse fixture stubs the module's
+REAL_FIND_INTERPRETER = antigravity.find_interpreter
 
 
 @pytest.fixture(autouse=True)
 def machine_tools(monkeypatch):
     """No PATH lookups: a fixed interpreter; agy never run by an install here (a machine with agy stays hermetic)."""
-    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: INTERPRETER, raising=False)
-    monkeypatch.setattr(antigravity, 'validate', lambda root: [], raising=False)
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: INTERPRETER)
+    monkeypatch.setattr(antigravity, 'validate', lambda root: [])
 
 
 def harness_files(world):
@@ -246,6 +248,7 @@ REWRITES = [
     ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
     ('~/.claude/cide/', '~/.gemini/cide/'),
     ('{claude}/cide/', '~/.gemini/cide/'),
+    ('<claude>/cide/', '~/.gemini/cide/'),
     ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
     ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
 ]
@@ -264,6 +267,8 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     world.cide_file('skills/s/skill/a.py', 'A')
     world.cide_file('third-party/pk/t/SKILL.md', 'T')
     world.cide_file('third-party/pk/t/b.txt', 'B')
+    for planted in ('cidelib/x.py', 'hooks/h.py', 'agents/a.md'):  # a Claude install ships each: not this one
+        world.cide_file(planted, 'P')
     ag(world, third_party=['pk'])
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
@@ -281,7 +286,8 @@ def test_plugin_json_fields(tmp_path):
     assert list(data) == ['name', 'displayName', 'description', 'version']
     assert (data['name'], data['displayName'], data['version']) == ('cide', 'CIDE', '0.0.0-unknown')
     assert data['description'] == antigravity.PLUGIN_DESCRIPTION
-    assert antigravity.plugin_version('a' * 40) == '0.0.0-aaaaaaa'
+    assert antigravity.plugin_version('a' * 40) == '0.0.0-gaaaaaaa'
+    assert antigravity.plugin_version('0123456789 2026-11-10') == '0.0.0-g0123456'  # never a leading-zero number
     assert antigravity.plugin_version('ABC 2026-11-10') == '0.0.0-unknown'
 
 
@@ -291,7 +297,8 @@ def test_hooks_json_shape(tmp_path):
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert json.loads(installed(world, 'hooks.json')) == {'cide-guard': {'enabled': True, 'PreToolUse': [
         {'matcher': '^run_command$', 'hooks': [
-            {'type': 'command', 'command': f'"{INTERPRETER}" ./scripts/guard.py', 'timeout': 5}]}]}}
+            {'type': 'command', 'command': f'"{INTERPRETER}" "{plugin(world).as_posix()}/scripts/guard.py"',
+             'timeout': 5}]}]}}
     assert installed(world, 'hooks.json').endswith(b'}\n') and b'\r' not in installed(world, 'hooks.json')
     assert installed(world, 'scripts/guard.py') == (ROOT / 'harness' / 'antigravity' / 'guard.py').read_bytes()
 
@@ -302,6 +309,49 @@ def test_missing_interpreter_refuses(tmp_path, monkeypatch):
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: None)
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and 'Python "python" is not on PATH here' in out, out
+
+
+def test_find_interpreter_found_absolute(tmp_path):
+    found = tmp_path / 'py' / 'python.exe'
+    assert REAL_FIND_INTERPRETER('python', which=lambda name: str(found)) == found.absolute().as_posix()
+
+
+def test_find_interpreter_not_found():
+    assert REAL_FIND_INTERPRETER('python', which=lambda name: None) is None
+
+
+def test_find_interpreter_in_start_folder_not_taken(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATH', str(tmp_path / 'elsewhere'))
+    assert REAL_FIND_INTERPRETER('python', which=lambda name: str(tmp_path / 'python.exe')) is None
+
+
+def test_find_interpreter_store_stub_refused(tmp_path):
+    stub = tmp_path / 'AppData' / 'Local' / 'Microsoft' / 'WindowsApps' / 'python.exe'
+    with pytest.raises(config.Refusal) as refused:
+        REAL_FIND_INTERPRETER('python', which=lambda name: str(stub))
+    assert stub.absolute().as_posix() in str(refused.value) and 'Nothing was written.' in str(refused.value)
+
+
+def test_find_interpreter_venv_accepted(tmp_path):
+    venv = tmp_path / 'project' / '.venv' / 'Scripts' / 'python.exe'
+    assert REAL_FIND_INTERPRETER('python', which=lambda name: str(venv)) == venv.absolute().as_posix()
+
+
+def test_missing_harness_file_refuses_nothing_written(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    (world.cide / 'harness' / 'antigravity' / 'guard.py').unlink()
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and 'harness/antigravity/guard.py is missing' in out and 'Nothing was written.' in out, out
+
+
+def test_bad_hooks_template_refuses_nothing_written(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    world.cide_file('harness/antigravity/hooks.json', '{')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and 'is not valid JSON' in out and 'Nothing was written.' in out, out
 
 
 def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
@@ -334,6 +384,9 @@ def test_planted_leftover_refused_with_file_and_line(tmp_path):
     world.cide_file('skills/s/skill/SKILL.md', 'a\nb\n`~/.claude/projects/`\n')
     code, out = world.run('install', '--machine', 'home')
     assert code == 0, out
+    world.cide_file('skills/s/skill/SKILL.md', 'a\nb\n<claude>/settings.json\n')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and 'skills/s/skill/SKILL.md line 3 still points at a Claude path (<claude>/)' in out, out
     world.cide_file('skills/s/skill/SKILL.md', 'a\nb\n{claude}/settings.json\n')
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and 'skills/s/skill/SKILL.md line 3 still points at a Claude path ({claude}/)' in out, out
@@ -415,19 +468,44 @@ def test_adopt_of_a_rewritten_file_refuses(tmp_path):
     (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'S ~/.gemini/config/plugins/cide/skills/x edit\n')
     code, out = world.run('adopt', 'skills/s/SKILL.md', '--harness', 'antigravity')
     assert code == 1 and 'skills/s/SKILL.md is rewritten for Antigravity' in out, out
-    assert 'skills/s/skill/SKILL.md' in out
+    assert 'skills/s/skill/SKILL.md' in out and '--discard skills/s/SKILL.md' in out
     assert (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'S ~/.claude/skills/x\n'
 
 
 def test_adopt_of_a_skill_folder_with_a_rewritten_file_refuses(tmp_path):
     world = World(tmp_path)
-    rewritten_install(world, ['a.py'])
-    (plugin(world) / 'skills' / 's' / 'a.py').write_bytes(b'B\n')
+    rewritten_install(world, ['A.py'])  # sorts before SKILL.md on every OS: the check runs before any write
+    (plugin(world) / 'skills' / 's' / 'A.py').write_bytes(b'B\n')
     (plugin(world) / 'skills' / 's' / 'SKILL.md').write_bytes(b'S edit\n')
     code, out = world.run('adopt', 'skills/s', '--harness', 'antigravity')
-    assert code == 1 and 'rewritten for Antigravity' in out, out
-    assert (world.cide / 'skills/s/skill/a.py').read_bytes() == b'A\n'
+    assert code == 1 and 'skills/s/SKILL.md is rewritten for Antigravity' in out, out
+    assert '--discard skills/s/SKILL.md' in out and '--discard skills/s ' not in out
+    assert (world.cide / 'skills/s/skill/A.py').read_bytes() == b'A\n'
     assert (world.cide / 'skills/s/skill/SKILL.md').read_bytes() == b'S ~/.claude/skills/x\n'
+
+
+@pytest.mark.parametrize('text', ['see ~/.gemini/config/plugins/cide/skills/x\n', 'data ~/.gemini/cide/y\n',
+                                  '{plugin}/skills/x\n'])
+@pytest.mark.parametrize('new_file', [True, False])
+def test_adopt_of_a_file_holding_antigravity_paths_refuses(tmp_path, text, new_file):
+    world = World(tmp_path)
+    rewritten_install(world, ['b.py'])
+    name = 'new.py' if new_file else 'b.py'  # b.py: installed byte for byte, edited here
+    data = text.replace('{plugin}', plugin(world).as_posix()).encode()
+    (plugin(world) / 'skills' / 's' / name).write_bytes(data)
+    code, out = world.run('adopt', f'skills/s/{name}', '--harness', 'antigravity')
+    assert code == 1 and f'skills/s/{name} holds an Antigravity path' in out and 'Nothing was written.' in out, out
+    assert not (world.cide / 'skills/s/skill/new.py').exists()
+    assert (world.cide / 'skills/s/skill/b.py').read_bytes() == b'A\n'
+
+
+def test_adopt_of_a_plain_edit_still_adopts_under_antigravity(tmp_path):
+    world = World(tmp_path)
+    rewritten_install(world, ['b.py'])
+    (plugin(world) / 'skills' / 's' / 'b.py').write_bytes(b'B\n')
+    code, out = world.run('adopt', 'skills/s/b.py', '--harness', 'antigravity')
+    assert code == 0 and 'Adopted into CIDE: skills/s/b.py' in out, out
+    assert (world.cide / 'skills/s/skill/b.py').read_bytes() == b'B\n'
 
 
 def test_adopt_of_a_setting_refuses_under_antigravity(tmp_path):
@@ -437,22 +515,22 @@ def test_adopt_of_a_setting_refuses_under_antigravity(tmp_path):
     assert code == 1 and 'Claude Code only' in out, out
 
 
-class Done:
-    def __init__(self, code, stdout=b'', stderr=b''):
-        self.returncode, self.stdout, self.stderr = code, stdout, stderr
-
-
 def test_validate_runs_strict_and_never_refuses(tmp_path):
     calls = []
 
     def run(args, **options):
         calls.append((args, options))
-        return Done(1, b'bad field\n\n', b'warn\n')
+        return process.Ran(1, 'bad field\n\n', 'warn\n')
     lines = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=run)
     assert lines == ['agy plugin validate --strict: exit 1', '  bad field', '  warn']
     args, options = calls[0]
     assert args == ['/x/agy', 'plugin', 'validate', '--strict', str(tmp_path)]
-    assert options['stdin'] == subprocess.DEVNULL and options['timeout'] == 30 and options['capture_output']
+    assert options == {'timeout': 30}  # run_bounded: stdin DEVNULL, no window, tree kill on timeout
+
+
+def test_validate_defaults_are_bounded():
+    parameters = inspect.signature(REAL_VALIDATE).parameters
+    assert parameters['run'].default is process.run_bounded
 
 
 def test_validate_absent_skipped(tmp_path):
@@ -461,11 +539,19 @@ def test_validate_absent_skipped(tmp_path):
     assert REAL_VALIDATE(tmp_path, which=lambda name: None, run=run) == ['agy is not on PATH: plugin validate skipped.']
 
 
-def test_validate_timeout_line(tmp_path):
+def test_validate_agy_in_start_folder_skipped(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATH', str(tmp_path / 'elsewhere'))
+
     def run(args, **options):
-        raise subprocess.TimeoutExpired(args, 30)
-    lines = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=run)
-    assert len(lines) == 1 and lines[0].startswith('agy plugin validate did not finish: ')
+        raise AssertionError('agy from the starting folder run')
+    assert REAL_VALIDATE(tmp_path, which=lambda name: str(tmp_path / 'agy.exe'), run=run) == [
+        'agy is not on PATH: plugin validate skipped.']
+
+
+def test_validate_timeout_line(tmp_path):
+    lines = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=lambda args, **options: None)
+    assert lines == ['agy plugin validate did not finish within 30 s, or did not start.']
 
 
 def test_apply_prints_validate_lines(tmp_path, monkeypatch):

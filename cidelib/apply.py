@@ -21,6 +21,8 @@ REPLACE_PAUSE_SECONDS = 0.05  # os.replace fails on Windows while another proces
 TEMP_MAX_AGE_SECONDS = 24 * 3600
 BACKUPS_KEPT = 20
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
+ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/cide', '.gemini/cide/')
 
 
 def _replace(source: str, target: Path):
@@ -252,17 +254,25 @@ def _drop_skill(ctx, item_id: str) -> str:
 
 
 def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
-    """Antigravity: a file CIDE rewrote or generated (its source missing, or unlike what was installed) would carry
-    ~/.gemini paths back into CIDE: refuse the whole item."""
+    """Antigravity, every file of the item before any write: one CIDE rewrote or generated (its source missing, or
+    unlike what was installed), or a new or edited one holding an Antigravity path, would carry ~/.gemini paths back
+    into CIDE, whose source keeps Claude paths: refuse the whole item."""
+    marks = (*ANTIGRAVITY_PATH_MARKS, posix(ctx.claude), str(ctx.claude))
+    folder = f' Adopt the other files in {item_id} one by one.' if len(files) > 1 else ''
     for path in files:
         rel = posix(path.relative_to(ctx.claude))
         want = wants.get(rel)
-        if want is None:
-            continue
-        source = ctx.cide / want.source
-        if not source.is_file() or want.data != source.read_bytes():
-            raise Refusal(f'{item_id} is rewritten for Antigravity: edit its source in CIDE ({want.source}), then '
-                          f"install; install --apply --discard {item_id} takes CIDE's.")
+        source = ctx.cide / want.source if want is not None else None
+        if source is not None and (not source.is_file() or want.data != source.read_bytes()):
+            raise Refusal(f'{rel} is rewritten for Antigravity: edit its source in CIDE ({want.source}), then '
+                          f"install; install --apply --discard {rel} takes CIDE's.{folder}")
+        data = path.read_bytes()
+        if source is not None and data == want.data:
+            continue  # as installed: nothing of this machine's to carry back
+        found = next((mark for mark in marks if mark.encode('utf-8') in data), None)
+        if found is not None:
+            raise Refusal(f'{rel} holds an Antigravity path ({found}): CIDE keeps Claude paths in its source and '
+                          'install rewrites them; edit the file in CIDE instead. Nothing was written.')
 
 
 def adopt(ctx, record, item_id: str) -> list:
