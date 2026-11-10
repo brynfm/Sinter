@@ -106,7 +106,7 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
 
 def accounts_path(env: Mapping[str, str] | None = None) -> Path:
     """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it.
-    `CIDE_ACCOUNTS` moves it (tests set it)."""
+    `CIDE_ACCOUNTS` moves it (tests set it); inside an Antigravity plugin: ~/.gemini/cide/accounts.json."""
     chosen = (env or {}).get('CIDE_ACCOUNTS') or os.environ.get('CIDE_ACCOUNTS')
     return Path(chosen) if chosen else (antigravity_data_dir() or Path.home() / '.claude' / 'cide') / 'accounts.json'
 
