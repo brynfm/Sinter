@@ -254,6 +254,19 @@ def fresh_repo(root, monkeypatch, name='Analysis'):
     return folder
 
 
+def git_project(root, monkeypatch, name='Acme'):
+    """A set-up project that is a git repo (`mode autonomous` needs one, j68 T3), made the current directory. No
+    machine or user git config reaches it: a global core.hooksPath would steer where the pre-push hook lands."""
+    empty = root / 'gitconfig'
+    empty.write_text('', encoding='utf-8')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    folder = project(root, name)
+    git(folder, 'init', '-q')
+    monkeypatch.chdir(folder)
+    return folder
+
+
 def setup(root, user=None, part=None, refresh=False, dry_run=False, env=None, coordinator=None):
     return sessions.run_setup(root, env or {'CLAUDE_CONFIG_DIR': str(root)}, user, str(part) if part else None,
                               refresh, dry_run, coordinator)

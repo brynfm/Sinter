@@ -9,7 +9,7 @@ import sessions
 import sessions_autonomous as auto
 import sessions_files
 import sessions_store as store
-from helpers import NOW, SID_C, START, cli, coordinated, coordinator_file, crew, me, project
+from helpers import NOW, SID_C, START, cli, coordinated, coordinator_file, crew, git_project, me, project
 
 HEADING = '## Decisions: autonomous project'
 TEMPLATE = f'{HEADING}\n\n- One rule.\n\n### Sub\n\n- Another rule.\n'
@@ -155,8 +155,7 @@ def test_a_file_appearing_between_read_and_write_is_refused(tmp_path):
 
 @pytest.fixture
 def here(tmp_path, monkeypatch):
-    folder = project(tmp_path)
-    monkeypatch.chdir(folder)
+    folder = git_project(tmp_path, monkeypatch)
     return tmp_path, folder
 
 
@@ -244,13 +243,15 @@ def set_mode(folder, value):
         store.set_setting(conn, 'mode', value)
 
 
-def test_the_board_header_shows_the_mode_and_the_day_only_when_autonomous(tmp_path):
+def test_the_board_header_shows_the_mode_and_the_day_only_when_autonomous(tmp_path, monkeypatch):
     coordinated_crew(tmp_path, auto_day=True)
-    folder = project(tmp_path)
+    folder = git_project(tmp_path, monkeypatch)
     assert 'mode: ' not in board(tmp_path)
     set_mode(folder, 'autonomous')
-    assert board(tmp_path).splitlines()[1] == 'mode: autonomous (section missing) · day: auto'
+    assert board(tmp_path).splitlines()[1] == 'mode: autonomous (section missing) (no push scan) · day: auto'
     auto.write_section(folder / 'CLAUDE.md', auto.template_text())
+    assert board(tmp_path).splitlines()[1] == 'mode: autonomous (no push scan) · day: auto'
+    auto.install_hook(folder)
     assert board(tmp_path).splitlines()[1] == 'mode: autonomous · day: auto'
 
 
@@ -259,7 +260,7 @@ def test_the_board_header_says_normal_for_a_normal_day(tmp_path):
     folder = project(tmp_path)
     set_mode(folder, 'autonomous')
     text = board(tmp_path)
-    assert text.splitlines()[1] == 'mode: autonomous (section missing) · day: normal'
+    assert text.splitlines()[1] == 'mode: autonomous (section missing) (no push scan) · day: normal'
     assert ', normal day, ' in text and 'normal mode' not in text
 
 

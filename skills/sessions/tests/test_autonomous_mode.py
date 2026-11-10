@@ -4,16 +4,15 @@ import pytest
 
 import sessions_files
 import sessions_store as store
-from helpers import cli, me, project
+from helpers import cli, git_project, me, project
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".\n'
 
 
 @pytest.fixture
 def here(tmp_path, monkeypatch):
-    """A project set up for /sessions, the working folder, as the user's terminal sees it (no session id)."""
-    folder = project(tmp_path)
-    monkeypatch.chdir(folder)
+    """A set-up project and git repo, the working folder, as the user's terminal sees it (no session id)."""
+    folder = git_project(tmp_path, monkeypatch)
     return tmp_path, folder
 
 

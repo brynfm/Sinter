@@ -1,11 +1,14 @@
 """`mode` (j68, spec 2026-11-10 D1, D2): autonomous project mode, switched from the user's own terminal only. The switch
 lives in the project's database (`settings` keys `mode`, `dayStart`, `share`); absent = attended, which changes nothing.
-Switching on writes the root CLAUDE.md's decision section from autonomous.md; off removes it when unedited.
+Switching on writes the root CLAUDE.md's decision section from autonomous.md and installs the pre-push secret scan
+hook (prepush_scan.py); off removes the section when unedited and the hook when it is ours.
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +30,13 @@ _BOM = b'\xef\xbb\xbf'
 CHANGED = 'CLAUDE.md changed under me: run again'
 EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
 EDITED_KEPT = 'edited by hand: remove it yourself'
+SCANNER_PATH = Path(__file__).with_name('prepush_scan.py')
+HOOK_NAME = 'pre-push'
+HOOK_MARKER = '# cide prepush-scan'  # line 2 of our hook: install overwrites and attended removes only a marked hook
+NO_PUSH_SCAN = ' (no push scan)'
+PYTHON = 'python' if sys.platform == 'win32' else 'python3'  # as the hook's sh finds it on PATH
+NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
+          'scan cannot be installed.')
 
 
 def read_mode(project: Path) -> str:
@@ -48,11 +58,81 @@ def template_text() -> str:
 
 
 def mode_label(root: Path) -> str:
-    """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity."""
+    """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity and
+    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say)."""
     if read_mode(root) == ATTENDED:
         return ATTENDED
     state = section_state(root / CLAUDE_MD, template_text())
-    return AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
+    label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
+    return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
+
+
+# -- the pre-push hook (j68 T3) ------------------------------------------------------------------------------------
+
+
+def hooks_dir(project: Path) -> Path | None:
+    """The folder git runs this project's hooks from (`git rev-parse --git-path hooks`: honours core.hooksPath and
+    worktrees); None when git is absent or says nothing usable."""
+    try:
+        done = subprocess.run(['git', 'rev-parse', '--git-path', 'hooks'], cwd=project, capture_output=True, text=True)
+    except OSError:
+        return None
+    path = done.stdout.strip()
+    return (project / path).resolve() if done.returncode == 0 and path else None
+
+
+def hook_text(scanner: Path) -> str:
+    return (f'#!/bin/sh\n{HOOK_MARKER}\n# Installed by mode autonomous; the skill moved -> file not found -> every '
+            f'push refused: switch mode autonomous again.\nexec {PYTHON} "{scanner.as_posix()}" "$@"\n')
+
+
+def chain_line(scanner: Path = SCANNER_PATH) -> str:
+    return f'{PYTHON} "{scanner.as_posix()}" "$@" || exit 1'
+
+
+def _marked(hook: Path) -> bool | None:
+    """True = our hook, False = another, None = none there."""
+    try:
+        lines = hook.read_bytes().decode('utf-8', 'replace').splitlines()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    return len(lines) > 1 and lines[1].strip() == HOOK_MARKER
+
+
+def hook_state(project: Path) -> str:
+    """`ours`, `foreign`, `absent` or `unknown` (git cannot say where hooks live)."""
+    folder = hooks_dir(project)
+    if folder is None:
+        return 'unknown'
+    marked = _marked(folder / HOOK_NAME)
+    return 'absent' if marked is None else 'ours' if marked else 'foreign'
+
+
+def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
+    """`installed` (new, or ours rewritten), or `foreign`: another hook is there and is never overwritten.
+    Refusal when git cannot say where hooks live."""
+    folder = hooks_dir(project)
+    if folder is None:
+        raise Refusal(NO_GIT)
+    hook = folder / HOOK_NAME
+    if _marked(hook) is False:
+        return 'foreign'
+    folder.mkdir(parents=True, exist_ok=True)
+    hook.write_bytes(hook_text(scanner).encode('utf-8'))
+    if sys.platform != 'win32':
+        hook.chmod(0o755)
+    return 'installed'
+
+
+def remove_hook(project: Path) -> str:
+    """`removed` when ours was there; else `none` (absent, foreign or git silent: nothing touched)."""
+    folder = hooks_dir(project)
+    if folder is None or not _marked(folder / HOOK_NAME):
+        return 'none'
+    (folder / HOOK_NAME).unlink()
+    return 'removed'
 
 
 def _normal(text: str) -> list[str]:
@@ -218,6 +298,7 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
             raise Refusal('mode attended takes no --share, --start or --rewrite.')
         if remove_section(project / CLAUDE_MD, template_text()) == 'edited-kept':
             print(EDITED_KEPT)
+        remove_hook(project)
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', ATTENDED)
         print(f'mode: {ATTENDED}')
@@ -226,13 +307,19 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
         raise Refusal(f'--start is a time of day, HH:MM from 00:00 to 23:59 (got {start}).')
     if share is not None and not 1 <= share <= 100:
         raise Refusal(f'--share is a percent of the account\'s week, 1 to 100 (got {share}).')
+    hooks = hooks_dir(project)
+    if hooks is None:  # checked before anything changes
+        raise Refusal(NO_GIT)
     if write_section(project / CLAUDE_MD, template_text(), rewrite=rewrite) == 'refused-edited':
         raise Refusal(EDITED_REFUSED)
+    if install_hook(project) == 'foreign':
+        print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, add this line '
+              f'to it before its own work:\n  {chain_line()}')
     with _writing(project) as conn:
         store.set_setting(conn, 'mode', AUTONOMOUS)
         if start is not None:
             store.set_setting(conn, 'dayStart', start)
         if share is not None:
             store.set_setting(conn, 'share', share)
-    print(f'mode: {AUTONOMOUS}')
+    print(f'mode: {mode_label(project)}')
     return 0
