@@ -489,6 +489,15 @@ test('on Windows: USERPROFILE is the home folder, a HOME beside it aside', async
   expect(w.seen.map(s => s.props.text)).toEqual(['look in C:\\Users\\[user]\\proj'])
 })
 
+for (const env of [{ HOME: LINUX_HOME, CLAUDE_CONFIG_DIR: 'cfg' }, { HOME: 'samq' }]) {
+  test(`a relative folder (${JSON.stringify(env)}) gives no flag location, so it counts as on (review M2)`, async ($, on) => {
+    const w = world(on, undefined, LINUX_HOME, env)
+    await drawnText($, 'desktop', 'AssistantMessage', MESSAGES[1].props)
+    expect(w.seen.map(s => s.props.text)).toEqual(['[name] owns it'])
+    expect(w.statuses).toContain('screen share on')
+  })
+}
+
 test('no home folder and no CLAUDE_CONFIG_DIR: the flag cannot be found, so it counts as on; off holds here only',
   async ($, on) => {
     const w = world(on, undefined, LINUX_HOME, {})

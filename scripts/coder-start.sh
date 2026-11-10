@@ -172,7 +172,9 @@ if [ ! -e "$dir/.git" ]; then
     fi
 fi
 check_clone
-if git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$dir" fetch origin "$fetch_ref"; then
+# No auto gc or maintenance after the fetch: a local gc setting can name a command (j63 review M4).
+if git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false -C "$dir" \
+    fetch origin "$fetch_ref"; then
     check_out "$target"
 elif [ -n "$follow" ]; then
     log 'Could not fetch CIDE: installing the copy already here.'

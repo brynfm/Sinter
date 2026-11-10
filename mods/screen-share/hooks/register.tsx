@@ -1,5 +1,5 @@
 // Screen-share mode (design D4): while on, hides personal and secret text in what Claude Code draws; the model reads
-// everything as before. One switch per machine: a flag file every session polls. Privacy rule: a row the user
+// everything as before. One switch per machine: a flag file every session polls (WSL and Windows: one each). Privacy rule: a row the user
 // believes hidden never draws unhidden, so an unknown or unreadable flag counts as on and nothing turns it off unasked.
 
 import type { EngineInterface, Register } from 'claude-code'
@@ -36,12 +36,16 @@ const homeFolder = async ($: EngineInterface): Promise<string | undefined> => {
   return home || undefined
 }
 
-// `<config dir>/cide/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`.
+// A folder named from the root (`/x`, `C:/x`, `\\server`); anything else resolves per working folder.
+const absolute = (path: string) => /^(\/|[A-Za-z]:\/)/.test(slashes(path))
+
+// `<config dir>/cide/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`. A relative folder gives
+// no location (fails closed): its flag would land per project, unseen by the other sessions.
 const flagPath = async ($: EngineInterface): Promise<string | null> => {
   const config = await $.env.get('CLAUDE_CONFIG_DIR')
   const home = await homeFolder($)
   const dir = config || (home ? `${home}/.claude` : '')
-  return dir ? `${slashes(dir).replace(/\/$/, '')}/cide/screen-share.json` : null
+  return dir && absolute(dir) ? `${slashes(dir).replace(/\/$/, '')}/cide/screen-share.json` : null
 }
 
 // The file's text; null when missing; undefined when it cannot be read, or no folder says where it is (fails closed).
