@@ -11,9 +11,9 @@ from pathlib import Path
 
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
-from cidelib.config import (CLAUDE_MD, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE, context_list_label, desired,
-                            desired_settings, ignored, list_path, local_list, machine_source, posix, read_json,
-                            split_parts, unexpand, worktree_text)
+from cidelib.config import (CLAUDE, CLAUDE_MD, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE, context_list_label,
+                            desired, desired_settings, ignored, list_path, local_list, machine_source, posix,
+                            read_json, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -93,7 +93,7 @@ def cide_version(cide: Path) -> str:
 
 
 def _backup(ctx, items, now) -> Path:
-    folder = ctx.claude / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
+    folder = ctx.data / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
     folder.mkdir(parents=True, exist_ok=True)  # made even when nothing is replaced: one folder per apply
     for item in items:
         if item.entry is None and item.old is not None:
@@ -129,7 +129,7 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     if written:
         folder = _backup(ctx, changing, now)
         if listed is not None and listed.old is not None:
-            kept = folder / posix(local_list(ctx.claude).relative_to(ctx.claude))
+            kept = folder / posix(local_list(ctx.data).relative_to(ctx.data))
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_bytes(listed.old)
         out.append(f'Backup: {posix(folder)}')
@@ -153,14 +153,15 @@ def run(ctx, record, items: list, discard: list, now) -> list:
         if item.id == CLAUDE_MD:
             write_bytes(ctx.claude / CLAUDE_MD, item.new)
     if listed is not None:  # this machine's own copy of the list, which every later install reads
-        write_bytes(local_list(ctx.claude), listed.new)
+        write_bytes(local_list(ctx.data), listed.new)
     record.machine, record.cide, record.commit = ctx.machine_name, posix(ctx.cide), cide_version(ctx.cide)
     if ctx.root_from_flag:
         record.root = ctx.values['root']
+    record.harness = ctx.harness if ctx.harness != CLAUDE else ''
     record.files = {item.id: planning.sha(item.new) for item in items if item.entry is None and item.new is not None}
     record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
                        for item in items if item.entry is not None and item.new is not None}
-    write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+    write_bytes(planning.record_path(ctx.data), planning.record_json(record))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)
                if written else 'Nothing to write; the record is up to date.')
@@ -178,7 +179,7 @@ def _save_json(path: Path, data):
 def record_sandbox_rule(ctx, record) -> None:
     """`install --sandbox --apply`, after the apply: the machine's list names rules/sandbox.md from now on (CIDE #21).
     A local machine's is its own copy (machine_source), never a repo list named local."""
-    path, name = machine_source(record, ctx.cide, ctx.claude)
+    path, name = machine_source(record, ctx.cide, ctx.data)
     listed = read_json(path, f'The machine list "{name}"')
     rules = list(listed.get('rules', []))
     if SANDBOX_RULE not in rules:
@@ -276,7 +277,7 @@ def adopt(ctx, record, item_id: str) -> list:
         owned_settings.write(holder, live_entry, unexpand(value, ctx.values))
         _save_json(target, data)
         record.settings[entry_id] = {'path': list(live_entry.path), 'hook': False, 'value': value}
-        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+        write_bytes(planning.record_path(ctx.data), planning.record_json(record))
         return [f'Adopted {entry_id} into {label}.']
 
     planning.inside(ctx, item_id, 'adopt')
@@ -292,7 +293,7 @@ def adopt(ctx, record, item_id: str) -> list:
         # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
         # LF form would read `edited` forever (plan review I2).
         record.files[CLAUDE_MD] = planning.sha(live_path.read_bytes())
-        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+        write_bytes(planning.record_path(ctx.data), planning.record_json(record))
         return out or ['CLAUDE.md already matches CIDE.']
     wants = desired(ctx)
     if ctx.machine_name == LOCAL:
@@ -322,7 +323,7 @@ def adopt(ctx, record, item_id: str) -> list:
         write_bytes(source, data)
         record.files[rel] = planning.sha(data)
         adopted.append(rel)
-    write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+    write_bytes(planning.record_path(ctx.data), planning.record_json(record))
     return [f'Adopted into CIDE: {", ".join(adopted)}.'] if adopted else ['Nothing to adopt.']
 
 
@@ -337,5 +338,5 @@ def keep_local(ctx, record, path: str) -> list:
                       len(managed) > 1 else '') + f'): {route}')
     if path not in record.keep_local:
         record.keep_local.append(path)
-        write_bytes(planning.record_path(ctx.claude), planning.record_json(record))
+        write_bytes(planning.record_path(ctx.data), planning.record_json(record))
     return [f'Kept as this machine\'s own: {path}.']

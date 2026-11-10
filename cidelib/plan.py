@@ -8,8 +8,9 @@ from pathlib import Path
 
 from cidelib import extensions
 from cidelib import settings as owned_settings
-from cidelib.config import (CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings, expand,
-                            list_line, local_list, posix, read_json)
+from cidelib import config
+from cidelib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
+                            expand, list_line, local_list, posix, read_json)
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
 CHANGES = (ADD, REPLACE, REMOVE, RETIRE, EDITED)
@@ -30,6 +31,7 @@ class Record:
     settings: dict = field(default_factory=dict)    # entry id -> {'path': [...], 'hook': bool, 'value': ...}
     keep_local: list = field(default_factory=list)  # installed paths (or folders) this machine keeps as its own
     root: str = ''  # install --root: {root} until a new --root (j786)
+    harness: str = ''  # antigravity; '' = claude (j56)
 
 
 def record_path(claude: Path) -> Path:
@@ -48,6 +50,8 @@ def record_json(record: Record) -> bytes:
     data = asdict(record)
     if not data['root']:
         del data['root']  # no --root: the record an install always wrote, byte for byte
+    if not data['harness']:
+        del data['harness']  # claude: the record as before j56
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 
@@ -107,6 +111,10 @@ def _judge(item_id, live, new, recorded, same, digest):
 def build(ctx, record: Record) -> list:
     items = []
     wants = desired(ctx)
+    if ctx.harness == ANTIGRAVITY:
+        config.refuse_links(ctx, [*wants, *record.files])
+    else:
+        config.refuse_into_plugin(ctx, wants)
     for item_id, want in wants.items():
         items.append(_judge(item_id, _live(ctx, item_id), want.data, record.files.get(item_id),
                             lambda a, b: a == b, sha))
@@ -117,6 +125,8 @@ def build(ctx, record: Record) -> list:
         if live is not None:
             items.append(Item(item_id, REMOVE, live) if sha(live) == record.files[item_id]
                          else Item(item_id, EDITED, live, None, 'edited here'))
+    if ctx.harness == ANTIGRAVITY:  # no retired Claude files, no settings.json in a plugin
+        return items
     for raw in ctx.retire['files']:
         item_id = _inside(ctx, expand(raw, ctx.values))
         live = _live(ctx, item_id)
@@ -168,7 +178,7 @@ def local_list_item(ctx):
     """install --machine-file: the copy to <claude>/cide/machine.json as a plan line (review M4), add or replace (what
     adopt or --sandbox wrote there is lost, so the apply backs it up); None when the copy holds those bytes or no file is
     given. Never an Item of the plan's list: the record would own it and a later install would remove it."""
-    target = local_list(ctx.claude)
+    target = local_list(ctx.data)
     if ctx.machine_name != LOCAL or ctx.machine_path is None or ctx.machine_path.resolve() == target.resolve():
         return None
     new = ctx.machine_path.read_bytes()
@@ -231,5 +241,5 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
         out.append(f'Edited on this machine: for each, {edited_route(ctx)} ' +
                    ' '.join(f'--discard {each}' for each in edited))
     out.append(f'Write it: {" ".join(filter(None, ("cide.py install", command, "--apply")))} (a backup of everything '
-               f'replaced or removed goes to {posix(ctx.claude)}/cide/backup/ first).')
+               f'replaced or removed goes to {posix(ctx.data)}/cide/backup/ first).')
     return out

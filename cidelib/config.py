@@ -2,9 +2,11 @@
 import json
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
@@ -24,6 +26,9 @@ LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where th
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
 NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit nor VERSION
+CLAUDE, ANTIGRAVITY = 'claude', 'antigravity'  # harness: what CIDE installs into (j56)
+HARNESSES = (CLAUDE, ANTIGRAVITY)
+CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
 
 
 class Refusal(Exception):
@@ -49,6 +54,15 @@ class Context:
     machine_path: Path | None = None  # the list's file (machine_source); None: machines/<machine_name>.json
     root_source: str = ''  # what named {root}, as the plan shows it: --root, the record, the list, or the default
     root_from_flag: bool = False  # install --root named it: --apply records it
+    harness: str = CLAUDE
+    data: Path | None = None  # folder holding cide/ (record, local list, backups); load always sets it
+
+
+@dataclass(frozen=True)
+class HarnessChoice:
+    name: str
+    fixed: bool  # --harness or a record chose it: a list naming another harness refuses
+    note: str | None = None  # a line for the user: both records here
 
 
 def posix(path) -> str:
@@ -63,6 +77,79 @@ def home_dir(env) -> Path:
 def config_dir(env) -> Path:
     value = env.get('CLAUDE_CONFIG_DIR')
     return Path(value) if value else home_dir(env) / '.claude'
+
+
+def harness_dirs(env, harness: str) -> tuple[Path, Path]:
+    """(write root, data parent): the planner writes under the first; the second holds cide/ (record, local list,
+    backups), so record_path, load_record and local_list take it unchanged."""
+    if harness == ANTIGRAVITY:
+        gemini = home_dir(env) / '.gemini'
+        return gemini / 'config' / 'plugins' / 'cide', gemini
+    return config_dir(env), config_dir(env)
+
+
+def select_harness(flag: str | None, env) -> HarnessChoice:
+    """--harness, else the one install recorded here (both: claude, with a line naming the other), else claude, which
+    a list's `harness` key may still change (load)."""
+    if flag:
+        return HarnessChoice(flag, True)
+    recorded = [(name, harness_dirs(env, name)[1] / 'cide' / 'installed.json') for name in HARNESSES]
+    present = [(name, path) for name, path in recorded if path.is_file()]
+    if len(present) == 1:
+        return HarnessChoice(present[0][0], True)
+    if present:
+        other = posix(present[1][1])
+        return HarnessChoice(CLAUDE, True, f'An Antigravity install is recorded here too ({other}): pass --harness '
+                                           'antigravity for it.')
+    return HarnessChoice(CLAUDE, False)
+
+
+def is_link(path: Path) -> bool:
+    """A symbolic link or (Windows) a junction: is_symlink misses a junction, and os.path.isjunction is 3.12+."""
+    try:
+        if path.is_symlink():
+            return True
+        return getattr(os.lstat(path), 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)
+    except OSError:
+        return False
+
+
+def refuse_links(ctx, paths: Iterable[str]) -> None:
+    """Antigravity: no write or removal through a link under the plugin root (a hand-built setup links into the clone:
+    a --discard or a removal would change tracked files there). The root, skills/, each folder down to a path's
+    parent."""
+    folders = dict.fromkeys([ctx.claude, ctx.claude / 'skills'])
+    for item_id in paths:
+        folder = ctx.claude
+        for part in Path(item_id).parts[:-1]:
+            folder = folder / part
+            folders.setdefault(folder)
+    for folder in folders:
+        if is_link(folder):
+            raise Refusal(f'{posix(folder)} is a symbolic link or junction: CIDE does not write through one. Move it '
+                          'aside, then install.')
+
+
+def refuse_into_plugin(ctx, paths: Iterable[str]) -> None:
+    """Claude: no write a link (a hand-built ~/.claude/skills -> the plugin's skills) carries into the Antigravity
+    plugin: the two installs would overwrite each other. Each path's nearest existing folder, resolved."""
+    plugin = Path(ctx.values['home']) / '.gemini' / 'config' / 'plugins' / 'cide'
+    if not plugin.exists():
+        return
+    plugin = plugin.resolve()
+    parents = {}
+    for item_id in paths:
+        parents.setdefault((ctx.claude / item_id).parent, item_id)
+    for parent, item_id in parents.items():
+        folder = parent
+        while not folder.is_dir() and ctx.claude in folder.parents:
+            folder = folder.parent
+        if not folder.is_dir():
+            continue
+        resolved = folder.resolve()
+        if resolved == plugin or plugin in resolved.parents:
+            raise Refusal(f'{posix(ctx.claude / item_id)} leads into the Antigravity plugin {posix(plugin)} through a '
+                          'link: remove the link, then install.')
 
 
 def read_json(path: Path, what: str):
@@ -279,13 +366,14 @@ def _root(machine: dict, values: dict, record, root, label: str) -> tuple[str, s
     return expand(ROOT_DEFAULT, values), f'the default {ROOT_DEFAULT}'
 
 
-def load(cide: Path, env, machine_name: str, record=None, machine_file=None, root=None) -> Context:
+def load(cide: Path, env, machine_name: str, record=None, machine_file=None, root=None,
+         harness: HarnessChoice | None = None) -> Context:
     """`record`: the install record (its `local` and `root`); `machine_file`: install --machine-file; `root`: install
-    --root."""
+    --root; `harness`: select_harness's choice (None: claude), which the list's `harness` key changes when not fixed."""
     if machine_file is None and not NAME.fullmatch(machine_name or ''):
         raise Refusal(f'"{machine_name}" is not a machine name: letters, digits, "-", "_" and ".".')
-    claude = config_dir(env)
-    path, machine_name = machine_source(record, cide, claude, machine_file, machine_name)
+    choice = harness or HarnessChoice(CLAUDE, True)
+    path, machine_name = machine_source(record, cide, harness_dirs(env, choice.name)[1], machine_file, machine_name)
     what = 'The machine file' if machine_file is not None else f'The machine list "{machine_name}"'
     if machine_file is None and machine_name == LOCAL and not path.exists():  # review M5: the way back
         raise Refusal(f'{what} is missing: {posix(path)}; restore it: install --machine-file PATH (your own list, '
@@ -293,15 +381,28 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     machine = read_json(path, what)
     if not isinstance(machine, dict):
         raise Refusal(f'{what} is not a JSON object: {posix(path)}.')
-    machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
+    label = list_label(path, machine_name, cide)
+    selected = choice.name
+    if 'harness' in machine:
+        listed = machine['harness']
+        if listed not in HARNESSES:
+            raise Refusal(f'"harness" in {label} must be "claude" or "antigravity".')
+        if listed != choice.name and choice.fixed:
+            raise Refusal(f'The machine list {label} says "harness": "{listed}", but this install is for '
+                          f'{choice.name}: pass the matching --harness, or another list. Nothing was written.')
+        selected = listed
+    claude, data = harness_dirs(env, selected)
+    sandbox = None
+    if selected == CLAUDE:  # rules/sandbox.md is about Claude Code's sandboxed Bash
+        machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
     shared = read_json(cide / 'settings' / 'shared.json', 'The shared settings')
     retire = shared.pop(RETIRE_KEY, {})
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
               'cide': posix(cide)}
-    values['root'], root_source = _root(machine, values, record, root, list_label(path, machine_name, cide))
+    values['root'], root_source = _root(machine, values, record, root, label)
     return Context(cide, claude, machine_name, machine, shared,
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', []))}, values, sandbox,
-                   path, root_source, root is not None)
+                   path, root_source, root is not None, selected, data)
 
 
 def _without(node: dict, dotted: str) -> dict:
@@ -393,8 +494,8 @@ def _includes(cide: Path, name: str) -> dict:
     return out
 
 
-def desired(ctx: Context) -> dict:
-    """Installed path (relative to {claude}, `/`) -> Want, in write order."""
+def skills_wanted(ctx: Context) -> dict:
+    """The list's skills and third-party packs' skills: installed path -> Want, in write order (SKILL.md last)."""
     out, origins = {}, {}
 
     def add_skill(name: str, source: Path, origin: str):
@@ -417,6 +518,15 @@ def desired(ctx: Context) -> dict:
             raise Refusal(f'Third-party pack "{pack}" is missing: {posix(folder)}.')
         for skill in sorted(path for path in folder.iterdir() if path.is_dir()):
             add_skill(skill.name, skill, f'third-party pack "{pack}"')
+    return out
+
+
+def desired(ctx: Context) -> dict:
+    """Installed path (relative to {claude}, `/`) -> Want, in write order."""
+    if ctx.harness == ANTIGRAVITY:
+        from cidelib import antigravity  # here: antigravity imports config (a cycle at the top)
+        return antigravity.desired(ctx)
+    out = skills_wanted(ctx)
     # Before the hooks: cide-notice.py runs this copy, never <cide>'s (sandboxed Bash may write <cide>; hooks run
     # outside the sandbox).
     for module in sorted((ctx.cide / 'cidelib').glob('*.py')):

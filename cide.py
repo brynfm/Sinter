@@ -5,6 +5,7 @@
     python cide.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
     python cide.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
     python cide.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
+    python cide.py install --harness antigravity ...   CIDE as a Google Antigravity plugin (~/.gemini)
     python cide.py status [--brief]           how this machine differs from CIDE
     python cide.py adopt ID                   keep this machine's edit: copy it into CIDE
     python cide.py keep-local PATH            this machine's own: status stops listing it
@@ -62,7 +63,7 @@ def run_python(command: str) -> bool:
         return False
 
 
-def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None):
+def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None, harness=None):
     """The machine's context through the one list seam (config.machine_source); a list other than the recorded one,
     --machine-file included, is refused before anything is read or written (review I2)."""
     if machine and machine_file is not None:
@@ -76,7 +77,7 @@ def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None)
         hint = (f' Or your own list: install --machine-file (reads {config.LOCAL_LIST_DEFAULT}).'
                 if (cide_dir / config.LOCAL_LIST_DEFAULT).is_file() else '')
         raise config.Refusal(f'Name this machine the first time: install --machine NAME (one of: {names}).{hint}')
-    return config.load(cide_dir, env, name, record, machine_file, root)
+    return config.load(cide_dir, env, name, record, machine_file, root, harness)
 
 
 def _install_flags(args, context) -> str:
@@ -89,6 +90,8 @@ def _install_flags(args, context) -> str:
         flags.append(f'--root "{context.values["root"]}"')
     if args.sandbox:
         flags.append('--sandbox')
+    if args.harness:
+        flags.append(f'--harness {args.harness}')
     return ' '.join(flags)
 
 
@@ -117,10 +120,15 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                               'CLAUDE.md takes rules/sandbox.md; with --apply, its machine list names it from now on')
     status = sub.add_parser('status', help='how this machine differs from CIDE')
     status.add_argument('--brief', action='store_true', help='one line, or nothing')
-    sub.add_parser('adopt', help="keep this machine's edit").add_argument('id')
+    adopt = sub.add_parser('adopt', help="keep this machine's edit")
+    adopt.add_argument('id')
     sub.add_parser('clear-allow', help='remove allow rules the machine list does not name; plan first').add_argument(
         '--apply', action='store_true', help='remove them, after a backup')
-    sub.add_parser('keep-local', help="this machine's own").add_argument('path')
+    keep = sub.add_parser('keep-local', help="this machine's own")
+    keep.add_argument('path')
+    for harnessed in (install, status, adopt, keep):
+        harnessed.add_argument('--harness', choices=config.HARNESSES,
+                               help="claude (default) or antigravity; else the install recorded here, else the list's")
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
     sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve CIDE's mods").add_argument(
@@ -150,7 +158,10 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         return 0
 
     try:
-        record = planning.load_record(config.config_dir(env))
+        choice = config.select_harness(getattr(args, 'harness', None), env)
+        if args.command in ('clear-allow', 'copy-plugins', 'packs') and choice.name == config.ANTIGRAVITY:
+            raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
+        record = planning.load_record(config.harness_dirs(env, choice.name)[1])
         if args.command == 'install':
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
@@ -163,27 +174,33 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 raise config.Refusal(f'Shipped files have uncommitted changes, and install copies the folder as it is: '
                                      f'commit them first, or pass --uncommitted to send them anyway '
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
-            context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root)
+            context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root, choice)
+            claude = context.harness == config.CLAUDE
+            for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
+                if given and not claude:
+                    raise config.Refusal(config.CLAUDE_ONLY.format(what=flag))
             if args.sandbox:
                 machine, added = config.with_sandbox_rule(context.machine, 'install --sandbox')
                 context = dataclasses.replace(context, machine=machine, sandbox=context.sandbox or added)
             items = planning.build(context, record)
-            vscode = extensions.plan(context)
+            vscode = extensions.plan(context) if claude else None
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
                 lines = applying.run(context, record, items, args.discard, now)
                 if args.sandbox:  # after the apply: a refused one writes nothing, and a local list exists by now
                     applying.record_sandbox_rule(context, record)
-                lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
+                if claude:
+                    lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
                 added, installed = extensions.apply(context, vscode, args.remove_extension)
                 lines += added
                 if not installed:
                     print('\n'.join(lines))
                     return 1
             else:
-                lines = (planning.format_plan(context, items, vscode, _install_flags(args, context))
-                         + packs.reminder(config.config_dir(env), now))
-            policy = config.marketplace_policy(context)
+                lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
+                if claude:
+                    lines += packs.reminder(config.config_dir(env), now)
+            policy = config.marketplace_policy(context) if claude else None
             if policy:
                 lines.insert(0, policy)
             if context.sandbox:
@@ -195,9 +212,10 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, worktree)
         elif args.command == 'status':
             if not record.machine:
-                lines = ['CIDE is not installed here: cide.py install --machine NAME.']
+                lines = [f'CIDE is not installed here: cide.py install '
+                         f'{"--harness antigravity " if choice.name == config.ANTIGRAVITY else ""}--machine NAME.']
             else:
-                context = config.load(cide_dir, env, record.machine, record)
+                context = config.load(cide_dir, env, record.machine, record, harness=choice)
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
@@ -218,11 +236,13 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         elif args.command == 'clear-allow':
             lines = clear_allow.clear(_context(cide_dir, env, record, None), args.apply, now)
         elif args.command == 'adopt':
-            context = _context(cide_dir, env, record, None)
+            context = _context(cide_dir, env, record, None, harness=choice)
             lines = applying.adopt(context, record, args.id)
         else:
-            context = _context(cide_dir, env, record, None)
+            context = _context(cide_dir, env, record, None, harness=choice)
             lines = applying.keep_local(context, record, args.path)
+        if choice.note and args.command in ('install', 'status', 'adopt', 'keep-local'):
+            lines.insert(0, choice.note)
     except (config.Refusal, OSError) as error:
         print(error)
         return 1
