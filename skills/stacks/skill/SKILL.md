@@ -25,7 +25,7 @@ Read the mode file for the job, only that one:
 
 Entry rules (contributions and integration follow them; CIDE's `skills/stacks/tests/test_stacks.py` checks them):
 - Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
-  `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
+  `media` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).
 - Piece sections: Pick it when, Pros, Cons, Lessons (trap -> fix, each with a generic project description and
   month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Sessions, Tools (skills, plugins,

@@ -34,6 +34,7 @@
 - [modelling-loop](pieces/modelling-loop.md) piece, tried: Complex 3D assets by Blender recipes in capped rounds: independent critic, automatic checks, one profile per asset kind.
 - [server-authority-register](pieces/server-authority-register.md) piece, proven: Unreal server RPCs: written register of network entry points, recorded server checks, census test that notices a new one.
 - [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md) piece, proven: Unreal 5 game code in C++, one plugin per system; Blueprint only for materials, Niagara, data subclasses.
+- [unreal-shot-capture](pieces/unreal-shot-capture.md) piece, suggested: Trailer and still shots as data (level, camera, length, resolution) rendered by Movie Render Queue through an editor Python recipe.
 
 ## tools
 
@@ -41,6 +42,14 @@
 - [electron-node-tests](pieces/electron-node-tests.md) piece, proven: JS/TS tests run on VS Code's own Electron as Node, so no Node install is needed.
 - [python-stdlib-cli](pieces/python-stdlib-cli.md) piece, proven: CLI tools in Python standard library only, SQLite via sqlite3, pytest: run on any machine.
 - [typescript-committed-js](pieces/typescript-committed-js.md) piece, proven: VS Code extensions and Claude Code plugins in TypeScript, JS output committed so install needs no build.
+
+## media
+
+- [media-production](stacks/media-production.md) stack, suggested: Trailers, stills and carousels for a project's audience: shots as data, ffmpeg cut lists, one review page; the user posts.
+- [ffmpeg-cut-list](pieces/ffmpeg-cut-list.md) piece, suggested: The edit as a JSON cut list (clips, in and out, titles, music, fades, size) rendered by a Python script calling ffmpeg.
+- [reference-sets](pieces/reference-sets.md) piece, suggested: Per output kind (titles, thumbnails, trailer style) a folder of examples the user likes and a note; most drafts follow them, a few are fresh.
+- [review-queue-page](pieces/review-queue-page.md) piece, suggested: One private Claude artifact page per media project where drafts wait; the user approves or comments, Claude copies approved files, never posts.
+- [token-stills](pieces/token-stills.md) piece, suggested: Thumbnails and slides as HTML or SVG from the project's design tokens, rendered to PNG by Playwright at platform sizes kept as data.
 
 ## any
 

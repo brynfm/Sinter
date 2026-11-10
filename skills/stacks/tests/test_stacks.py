@@ -5,7 +5,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 FOLDERS = {'stack': 'stacks', 'piece': 'pieces'}
-REALMS = {'web', 'desktop', 'game', 'tools', 'any'}
+REALMS = {'web', 'desktop', 'game', 'tools', 'media', 'any'}
 STATUSES = {'proven', 'tried', 'suggested', 'gap'}
 KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
 SECTIONS = {

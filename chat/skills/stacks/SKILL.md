@@ -58,6 +58,11 @@ missing here = not packed; say so, never guess its content.
      [playwright-python](pieces/playwright-python.md) (needs a machine with a browser; not in chat).
    - A choice worth keeping a record of: [decision-records](pieces/decision-records.md).
    - Work judged by looking at images (renders, screenshots, review sheets): [visual-review](pieces/visual-review.md).
+   - Trailers, stills, thumbnails or carousels for a project's audience:
+     [media-production](stacks/media-production.md): shots [unreal-shot-capture](pieces/unreal-shot-capture.md),
+     the edit [ffmpeg-cut-list](pieces/ffmpeg-cut-list.md), images [token-stills](pieces/token-stills.md), drafts
+     [review-queue-page](pieces/review-queue-page.md), taste [reference-sets](pieces/reference-sets.md) (ffmpeg, Unreal
+     and Playwright need a machine; not in chat).
    - A desktop app for one user: [local-desktop-app](stacks/local-desktop-app.md) (status `gap`: read its Gaps and
      say so); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with
      [rust](pieces/rust.md); background jobs in a local GUI: [daemon-thread-jobs](pieces/daemon-thread-jobs.md);

@@ -34,7 +34,7 @@ DESCRIPTION_LIMIT = 200  # claude.ai skill upload
 INSTRUCTIONS_LIMIT = 3000  # chars, to fit a Project's instructions
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)  # fixed: two packs of one commit are byte-equal
 ZIP_MODE = 0o100644 << 16
-REALMS = ('web', 'desktop', 'game', 'tools', 'any')  # stacks INDEX.md section order
+REALMS = ('web', 'desktop', 'game', 'tools', 'media', 'any')  # stacks INDEX.md section order
 VALIDATE_TIMEOUT_S = 120
 # Words no packed file carries (HOW-TO.md aside): CIDE's own machinery, on no surface of the account pack.
 UNIVERSAL_TERMS = ('${CLAUDE_SKILL_DIR}', 'sessions.py', '/sessions', '~/.claude', '$HOME/.claude', '.claude/skills',
