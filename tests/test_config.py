@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 
@@ -173,3 +174,10 @@ def test_every_skills_includes_name_files_that_exist():
     for includes in (cide / 'skills').glob('*/includes.json'):
         for source in json.loads(includes.read_text(encoding='utf-8')).values():
             assert (cide / source).is_file(), (includes.parent.name, source)
+
+
+def test_the_global_rule_names_the_autonomous_project_override():
+    # j68 D3 (wording approved by the user): a project's decision section overrides "ask the user only real decisions".
+    text = (Path(__file__).resolve().parent.parent / 'rules' / 'working-with-the-user.md').read_text(encoding='utf-8')
+    assert ('A project whose CLAUDE.md has `Decisions: autonomous project`: its lead and coordinator answer design '
+            'choices, taste calls and spec/plan approval; the user keeps what that section lists.') in ' '.join(text.split())

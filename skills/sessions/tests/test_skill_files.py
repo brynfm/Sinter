@@ -326,3 +326,13 @@ def test_a_subagent_never_parks():
     # j55 final F6: through Bash a subagent's park acts as its parent session; the bare listing writes nothing.
     line = next(line for line in text('SKILL.md').splitlines() if line.startswith('- Never run `register`'))
     assert '`park` (bare: fine)' in line
+
+
+def test_the_agreement_routes_autonomous_decisions_and_keeps_answers_the_users_words():
+    # j68 D2: in an autonomous project the lead's and coordinator's answers stand for the user, never on what the
+    # user keeps; `ask --answer` stays the user's relayed words only.
+    words = ' '.join(text('agreement.md').split())
+    assert '`## Decisions: autonomous project`' in words
+    assert "the lead's and the coordinator's answers stand for <user>" in words
+    assert 'never on what <user> keeps there' in words
+    assert "`ask --answer` records <user>'s own relayed words only, never a decision taken for <user>" in words

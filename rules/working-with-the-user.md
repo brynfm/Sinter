@@ -6,7 +6,8 @@ Defaults for every project; a project's CLAUDE.md or memory may override one.
   (tests, build, gates); anything else is reported as unverified. Never ask the user to review code, a spec or a plan.
 - A spec or plan written -> launch its independent review unasked (agents table). Spot-check each finding (model output,
   not evidence), fold it in, tell the user in plain words what it found and what changed. Ask the user only real
-  decisions: a design choice, a taste call.
+  decisions: a design choice, a taste call. A project whose CLAUDE.md has `Decisions: autonomous project`: its lead
+  and coordinator answer design choices, taste calls and spec/plan approval; the user keeps what that section lists.
 - Review findings: agents rule, Review rounds. Nothing open when the job closes.
 - Deliver usable steps: size work as something the user can try (play, click, run), not a list of features.
 - Feedback comes from using it: a question about feel or look goes in the project's notes or playtest queue, not to the
