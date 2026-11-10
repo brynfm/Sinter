@@ -28,7 +28,13 @@ const live = {
 
 const slashes = (path: string) => path.replace(/\\/g, '/')
 
-const homeFolder = async ($: EngineInterface) => (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
+// Where Claude Code keeps `.claude`: USERPROFILE on Windows (OS names it), HOME elsewhere. A USERPROFILE passed into
+// Linux or WSL is not this host's home: as a Windows path it is relative here, and the flag would land per project.
+const homeFolder = async ($: EngineInterface): Promise<string | undefined> => {
+  const windows = (await $.env.get('OS')) === 'Windows_NT'
+  const home = windows ? (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) : await $.env.get('HOME')
+  return home || undefined
+}
 
 // `<config dir>/cide/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`.
 const flagPath = async ($: EngineInterface): Promise<string | null> => {
@@ -38,10 +44,10 @@ const flagPath = async ($: EngineInterface): Promise<string | null> => {
   return dir ? `${slashes(dir).replace(/\/$/, '')}/cide/screen-share.json` : null
 }
 
-// The file's text; null when missing; undefined when it cannot be read.
+// The file's text; null when missing; undefined when it cannot be read, or no folder says where it is (fails closed).
 const readText = async ($: EngineInterface): Promise<string | null | undefined> => {
   const path = await flagPath($)
-  if (!path) return null
+  if (!path) return undefined
   try {
     return await $.fs.read(path) as string
   } catch {
@@ -64,7 +70,7 @@ const apply = ($: EngineInterface, on: boolean) => {
   $.ui.invalidate('ui.render')
 }
 
-// At load: missing = off (the default); unreadable or broken = on (fails closed).
+// At load: missing = off (the default); unreadable, unlocated or broken = on (fails closed).
 const isOn = ($: EngineInterface): Promise<boolean> => {
   if (live.flag !== undefined) return Promise.resolve(live.flag)
   live.loading ??= (async () => {

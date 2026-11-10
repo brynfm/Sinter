@@ -2,13 +2,29 @@ import type { On, RenderComponent, RenderSurface } from 'claude-code'
 import { type Engine, expect, mock, test } from 'claude-code/testing'
 import { redactQuestions } from '../hooks/rows.ts'
 
-// Invented: home folder samq, git user Robin Vale. The flag file sits under USERPROFILE's .claude.
+// Invented: home folder samq, git user Robin Vale. The flag file sits under the home folder's .claude: USERPROFILE on
+// Windows (OS names it), HOME elsewhere.
 const PROFILE = 'C:\\Users\\samq'
 const HOME = `${PROFILE}\\proj`
+const LINUX_HOME = '/home/samq'
 const SURFACES = ['terminal', 'desktop', 'vscode'] as const
 const slashes = (path: string) => path.replace(/\\/g, '/')
-const flagOf = (profile: string) => `${slashes(profile)}/.claude/cide/screen-share.json`
+const flagOf = (home: string) => `${slashes(home)}/.claude/cide/screen-share.json`
 const FLAG = flagOf(PROFILE)
+const LINUX_FLAG = flagOf(LINUX_HOME)
+
+// The machine the mod runs on: Windows unless its home folder is a POSIX path.
+const isPosix = (home: string) => home.startsWith('/')
+const machineEnv = (home: string): Record<string, string> =>
+  isPosix(home) ? { HOME: home } : { OS: 'Windows_NT', USERPROFILE: home }
+
+// $.fs resolves a path by the host's rules before an fs hook sees it: on Windows `/home/samq/f` arrives as
+// `C:\home\samq\f`; on a POSIX host `C:/Users/samq/f` is relative and arrives under the working directory. Undone
+// here, so either machine's world runs on either host.
+const onDisk = (path: string, posix: boolean) => {
+  const slashed = slashes(path)
+  return posix ? slashed.replace(/^[A-Za-z]:(?=\/)/, '') : (slashed.match(/[A-Za-z]:\/.*$/)?.[0] ?? slashed)
+}
 
 // Holds the next disk call open: `reached` once it is under way, `release` lets it finish.
 type Hold = { entered: () => void; until: Promise<unknown> }
@@ -21,18 +37,20 @@ const newHold = () => {
 }
 
 // The engine beneath the mod: disk (`files`, shared as another process's writes would be), git, clock, status.
-const world = (on: On, flag?: string, profile = PROFILE) => {
-  const files = new Map<string, string>(flag === undefined ? [] : [[flagOf(profile), flag]])
+// `env` replaces the machine's variables (none set: `{}`).
+const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home)) => {
+  const posix = isPosix(home)
+  const files = new Map<string, string>(flag === undefined ? [] : [[flagOf(home), flag]])
   const statuses: (string | undefined)[] = []
   const specs: Record<string, unknown>[] = []
   const seen: { component: string; props: Record<string, unknown> }[] = []
   let invalidations = 0
   const clock = mock.clock(on, { now: 1_000 })
-  mock.env(on, { USERPROFILE: profile })
+  mock.env(on, env)
   let heldRead: Hold | null = null
   let heldWrite: Hold | null = null
   on('fs.read', async ($, e) => {
-    const text = files.get(slashes(e.path)) // the disk answered: a hold delays only the reader's seeing it
+    const text = files.get(onDisk(e.path, posix)) // the disk answered: a hold delays only the reader's seeing it
     const hold = heldRead
     heldRead = null
     if (hold) {
@@ -41,7 +59,7 @@ const world = (on: On, flag?: string, profile = PROFILE) => {
     }
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
   })
-  on('fs.exists', ($, e) => ({ value: files.has(slashes(e.path)) }))
+  on('fs.exists', ($, e) => ({ value: files.has(onDisk(e.path, posix)) }))
   on('fs.write', async ($, e) => {
     const hold = heldWrite
     heldWrite = null
@@ -49,7 +67,7 @@ const world = (on: On, flag?: string, profile = PROFILE) => {
       hold.entered()
       await hold.until
     }
-    files.set(slashes(e.path), e.text)
+    files.set(onDisk(e.path, posix), e.text)
     return { value: undefined }
   })
   on('process.run', ($, e) => {
@@ -429,3 +447,57 @@ test('the poll: turns under 2 s apart never starve it (final M12)', async ($, on
   }
   expect(w.statuses.at(-1)).toBe('screen share on')
 })
+
+// Linux (j63): the home folder from HOME, the flag under its .claude; the rows hide `/home/<user>` as `C:\Users`.
+const linuxRow = { ...MESSAGES[0].props, text: `look in ${LINUX_HOME}/proj` }
+
+test('on Linux: the flag is read under HOME; a /home row and an ls -l line hide the user', async ($, on) => {
+  const w = world(on, '{"on":true}', LINUX_HOME)
+  await drawnText($, 'desktop', 'UserMessage', linuxRow)
+  expect(w.seen.map(s => s.props.text)).toEqual(['look in /home/[user]/proj'])
+  expect(await drawnText($, 'terminal', 'ToolResult', bash('-rw-r--r-- 1 samq staff 1234 Oct 30 a.txt')))
+    .toBe('-rw-r--r-- 1 [user] staff 1234 Oct 30 a.txt')
+  expect(w.statuses).toContain('screen share on')
+})
+
+test('on Linux: the command writes the flag under HOME', async ($, on) => {
+  const w = world(on, undefined, LINUX_HOME)
+  await commandOn($)
+  expect(JSON.parse(w.files.get(LINUX_FLAG)!)).toEqual({ on: true })
+})
+
+test('on Linux with CLAUDE_CONFIG_DIR set: the flag is read and written there, not under HOME', async ($, on) => {
+  const w = world(on, undefined, LINUX_HOME, { HOME: LINUX_HOME, CLAUDE_CONFIG_DIR: '/srv/cc/' })
+  w.files.set('/srv/cc/cide/screen-share.json', '{"on":true}')
+  await drawnText($, 'desktop', 'UserMessage', linuxRow)
+  expect(w.seen.map(s => s.props.text)).toEqual(['look in /home/[user]/proj'])
+  await $.command.run({ command: 'screen-share', args: 'off' } as never)
+  expect(JSON.parse(w.files.get('/srv/cc/cide/screen-share.json')!)).toEqual({ on: false })
+  expect(w.files.has(LINUX_FLAG)).toBe(false)
+})
+
+// Fails closed (j63): a home folder that is not this machine's would put the flag where no other session looks.
+test('on Linux: a USERPROFILE passed in from Windows is not the home folder; HOME is', async ($, on) => {
+  const w = world(on, '{"on":true}', LINUX_HOME, { HOME: LINUX_HOME, USERPROFILE: PROFILE })
+  await drawnText($, 'desktop', 'UserMessage', linuxRow)
+  expect(w.seen.map(s => s.props.text)).toEqual(['look in /home/[user]/proj'])
+})
+
+test('on Windows: USERPROFILE is the home folder, a HOME beside it aside', async ($, on) => {
+  const w = world(on, '{"on":true}', PROFILE, { OS: 'Windows_NT', USERPROFILE: PROFILE, HOME: '/c/Users/other' })
+  await drawnText($, 'desktop', 'UserMessage', MESSAGES[0].props)
+  expect(w.seen.map(s => s.props.text)).toEqual(['look in C:\\Users\\[user]\\proj'])
+})
+
+test('no home folder and no CLAUDE_CONFIG_DIR: the flag cannot be found, so it counts as on; off holds here only',
+  async ($, on) => {
+    const w = world(on, undefined, LINUX_HOME, {})
+    await drawnText($, 'desktop', 'AssistantMessage', MESSAGES[1].props)
+    expect(w.seen.map(s => s.props.text)).toEqual(['[name] owns it'])
+    expect(w.statuses).toContain('screen share on')
+    const answer = await $.command.run({ command: 'screen-share', args: 'off' } as never)
+    expect(String((answer as { text: string }).text)).toContain('in this session only')
+    await drawnText($, 'desktop', 'AssistantMessage', MESSAGES[1].props)
+    expect(w.seen.at(-1)?.props.text).toBe('Robin Vale owns it')
+    expect(w.files.size).toBe(0)
+  })
