@@ -100,14 +100,16 @@ each noted session this text, one message each:
 Idle, empty-handed sessions get nothing. Then tell the user in one line who was told; end the
 heartbeat if one runs (§7).
 
-## 7. Autonomous mode
+## 7. Auto days
 
-Attended project, on the user's word: `sessions.py day open --auto --total N` (`--at-once M` if given), or, a
-day open, `day set --auto --total N`. Pick by judgment, each session through its next delivery point, approved work
-in progress first, until the total is spent or all left waits on the user. Keep picks queued (`plan add`): the mod
-hands them out; `1 place free` = ran dry. Then tell the user what got done, every waiting question (§4), run
-`day set --normal`, end the heartbeat. Autonomous project: the day rolls at its start hour; day end: nothing,
-heartbeat stays. Never exceed the user's numbers unasked.
+Day mode `auto`: pick by judgment, each session through its next delivery point, approved work in progress
+first, until total spent or all left waits on the user. Keep picks queued (`plan add`): the mod hands them out;
+`1 place free` = ran dry. Never exceed the user's numbers unasked.
+
+- Attended project: on the user's word, `sessions.py day open --auto --total N` (`--at-once M` if given) or
+  `day set --auto --total N`. Day end: tell the user what got done, what waits (§4), `day set --normal`, end
+  the heartbeat.
+- Autonomous project: the day rolls, auto, at its start hour. Day end: nothing; heartbeat stays.
 
 **The heartbeat.** The coordinator mod
 reads the board every two minutes and wakes you (`Heartbeat (coordinator mod):

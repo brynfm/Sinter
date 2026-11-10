@@ -18,8 +18,8 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, process_state, RecordsUnavailable, Refusal, _stamp,
-    State)
+    FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_stamp, process_state, RecordsUnavailable,
+    Refusal, _stamp, State)
 from sessions_coordination import (
     Coordinator, _day_data, plan_items, _plan_named, _project_lock, _save_coordinator)
 from sessions_day import _coordinating, _new_day
@@ -502,6 +502,7 @@ def run_digest(root: Path, env: Mapping[str, str], now: datetime, since: str | N
 # The zone for the start hour and day dates; None = the machine's. Tests set one (no tzset on Windows).
 LOCAL_ZONE: tzinfo | None = None
 NO_ROLL = 'no roll'
+NO_FIRST_DAY = 'no roll: no earlier day to carry; open the first day with day open'
 
 
 def _local_moment(moment: datetime) -> datetime:
@@ -533,17 +534,19 @@ def _dropped(data: Mapping) -> list[str]:
     return list(dict.fromkeys(dropped))
 
 
-def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | None:
-    """Today's day from the last one, in one write: (its id, grants carried, items dropped); None when a day (open or
-    closed) already carries today's local date: a day closed today stays closed."""
+def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | str:
+    """Today's auto day from the last one, in one write: (its id, grants carried, items dropped). Else why not:
+    a day (open or closed) already carries today's local date (a day closed today stays closed), or no day to carry
+    (none ever opened, or its record unreadable: the first day's numbers are the user's, j364)."""
     last = coordinator.day
-    opened = _parse_stamp(last.id) if last is not None else None
+    if last is None:
+        return NO_FIRST_DAY
+    opened = _parse_stamp(last.id)
     if opened is not None and _local_moment(opened).date() == _local_moment(now).date():
-        return None
+        return NO_ROLL
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
-    day = _new_day(None, now, 'open', at_once=last.at_once if last else None, total=last.total if last else None,
-                   unlimited=last is None or last.total is None, auto=last.auto if last else True,
-                   pace=last.pace if last else None, roll=True)
+    day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
+                   auto=True, pace=last.pace, roll=True)  # D6: always auto, even after a `day set --normal`
     data = {**coordinator.data, 'day': _day_data(day),
             'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
     dropped = _dropped(coordinator.data)
@@ -556,20 +559,24 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
 def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: bool = False,
                  state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`day roll` (j68 D6): the coordinator mod's every tick. In an autonomous project, at or after its start hour
-    (local), with no day carrying today's local date: today's day opens with the last day's settings (at once, total,
-    pace, auto; unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
-    plan. Else `no roll`, nothing changed. Lives here, not in sessions_day: sessions_day cannot import this module
+    (local), with no day carrying today's local date: today's auto day opens with the last day's at once, total and
+    pace (unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
+    plan. Else `no roll`, nothing changed. Text mode ends with day close's notebook prune hint; json stays one line.
+    Lives here, not in sessions_day: sessions_day cannot import this module
     (sessions_autonomous -> sessions_handover -> sessions_day)."""
     project = find_caller(root, env, need_records=False).root
-    rolled = None
+    rolled: tuple[str, int, list[str]] | str = NO_ROLL
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
     if as_json:
-        print(json.dumps({'rolled': rolled is not None, 'day': rolled[0] if rolled else None,
-                          'dropped': rolled[2] if rolled else []}))
-    elif rolled is None:
-        print(NO_ROLL)
+        done = not isinstance(rolled, str)
+        print(json.dumps({'rolled': done, 'day': rolled[0] if done else None, 'dropped': rolled[2] if done else []}))
+    elif isinstance(rolled, str):
+        print(rolled)
     else:
         print(f'rolled: {rolled[1]} dropped: {" ".join(rolled[2]) or "none"}')
+        prune = notebook_line(project, at_close=True)
+        if prune:
+            print(prune)
     return 0

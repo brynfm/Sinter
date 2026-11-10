@@ -57,7 +57,7 @@ def test_skill_md_says_how_to_run_go_and_names_it_among_the_writing_commands():
 def test_the_coordinators_instructions_cover_the_day_the_grants_and_autonomous_mode():
     coordinator = text('coordinator.md')
     assert '`sessions.py day open --total N` or `--unlimited`' in coordinator and 'sessions.py grant SESSION' in coordinator
-    assert '## 7. Autonomous mode' in coordinator and 'suggest.md' in coordinator
+    assert '## 7. Auto days' in coordinator and 'suggest.md' in coordinator
 
 
 def test_the_coordinator_never_hands_the_user_a_clear_but_copes_after_one():
@@ -87,7 +87,7 @@ def test_a_stuck_session_gives_up_its_place_and_a_day_left_running_has_a_heartbe
     coordinator = text('coordinator.md')
     cheap, during, winding, autonomous = (' '.join(coordinator.split(heading)[1].split('\n## ')[0].split())
                                           for heading in ('## 2. Staying cheap', '## 4. During the day',
-                                                          '## 6. Winding down', '## 7. Autonomous mode'))
+                                                          '## 6. Winding down', '## 7. Auto days'))
     assert '- A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user.' in during
     assert 'give them every one of these on the board, by session, in one message' in during
     # j441: a decision a Done or Stuck line hands the user, unrecorded by its session, still reaches Needs you; j533: on

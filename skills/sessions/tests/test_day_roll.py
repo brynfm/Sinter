@@ -3,6 +3,7 @@ project's start hour, with the last day's settings; grants of sessions still on 
 the pending plan items dropped are reported. Local time = sessions_autonomous.LOCAL_ZONE (no tzset on Windows)."""
 import json
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,6 +19,7 @@ MINUS_FIVE = timezone(timedelta(hours=-5))
 YESTERDAY = datetime(2026, 10, 6, 6, 0, tzinfo=timezone.utc)  # 08:00 local (+2), 6 October
 ROLL = datetime(2026, 10, 7, 6, 30, tzinfo=timezone.utc)  # 08:30 local (+2), 7 October
 BEFORE_START = datetime(2026, 10, 7, 5, 0, tzinfo=timezone.utc)  # 07:00 local (+2)
+NO_FIRST_DAY = 'no roll: no earlier day to carry; open the first day with day open'
 
 
 @pytest.fixture(autouse=True)
@@ -36,7 +38,7 @@ def coordinator(root):
 def setting(root, mode='autonomous', opened=YESTERDAY, close=True, plan=True):
     """guns (100) j1 recoil, j2 spread; ships (101) j3 hull; terrain (102) the coordinator. A day opened at `opened`
     (auto, 3 at once, total 5, pace on), guns and ships granted, a plan p1 guns j1, p2 ships j3, p3 guns j2; closed
-    when `close`."""
+    when `close`. `opened` None: no day ever opened."""
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102)
@@ -46,6 +48,8 @@ def setting(root, mode='autonomous', opened=YESTERDAY, close=True, plan=True):
         with sessions._writing(project(root)) as conn:
             store.set_setting(conn, 'mode', mode)
     env = coordinator(root)
+    if opened is None:
+        return
     assert sessions.run_day(root, env, opened, 'open', at_once=3, total=5, auto=True, pace=True,
                             state_of=alive) == 0
     if plan:
@@ -73,6 +77,11 @@ def test_a_closed_yesterday_rolls_at_the_start_hour(tmp_path, capsys):
     setting(tmp_path)
     got = roll(tmp_path, capsys)
     assert got['rolled'] is True and got['day'] == sessions._stamp(ROLL)
+
+
+def test_a_roll_writes_todays_open_day(tmp_path, capsys):
+    setting(tmp_path)
+    roll(tmp_path, capsys)
     day = data(tmp_path)['day']
     assert day['id'] == sessions._stamp(ROLL) and day['closed'] is None
 
@@ -131,7 +140,45 @@ def test_today_keeps_the_last_days_settings(tmp_path, capsys):
     setting(tmp_path)
     roll(tmp_path, capsys)
     day = data(tmp_path)['day']
-    assert (day['mode'], day['atOnce'], day['total'], day.get('pace')) == ('auto', 3, 5, True)
+    assert (day['atOnce'], day['total'], day.get('pace')) == (3, 5, True)
+
+
+def test_a_normal_last_day_rolls_to_an_auto_day(tmp_path, capsys):
+    setting(tmp_path, close=False)
+    assert sessions.run_day(tmp_path, coordinator(tmp_path), YESTERDAY, 'set', auto=False, state_of=alive) == 0
+    roll(tmp_path, capsys)
+    assert data(tmp_path)['day']['mode'] == 'auto'
+
+
+def test_no_earlier_day_opens_nothing(tmp_path, capsys):
+    setting(tmp_path, opened=None)
+    before = data(tmp_path)
+    assert roll(tmp_path, capsys, as_json=False) == NO_FIRST_DAY
+    assert data(tmp_path) == before
+
+
+def test_an_unreadable_day_record_opens_nothing(tmp_path, capsys):
+    setting(tmp_path, close=False)
+    record = data(tmp_path)
+    record['day'] = {**record['day'], 'id': 'not a stamp'}
+    sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
+    assert roll(tmp_path, capsys) == {'rolled': False, 'day': None, 'dropped': []}
+    assert data(tmp_path)['day']['id'] == 'not a stamp'
+
+
+def test_a_session_not_the_coordinator_is_refused_after_start(tmp_path):
+    setting(tmp_path)
+    with pytest.raises(sessions.Refusal, match="the coordinator's"):
+        sessions.run_day_roll(tmp_path, me(tmp_path), ROLL, as_json=True, state_of=alive)
+
+
+def test_a_start_hour_the_clock_change_skips_rolls_at_the_first_moment_after(tmp_path, capsys, monkeypatch):
+    # Europe/London, 29 March 2026: 01:00 GMT jumps to 02:00 BST, so a 01:30 start never shows on the clock.
+    monkeypatch.setattr(sessions_autonomous, 'LOCAL_ZONE', ZoneInfo('Europe/London'))
+    setting(tmp_path, opened=datetime(2026, 3, 28, 8, 0, tzinfo=timezone.utc))
+    with sessions._writing(project(tmp_path)) as conn:
+        store.set_setting(conn, 'dayStart', '01:30')
+    assert roll(tmp_path, capsys, now=datetime(2026, 3, 29, 1, 0, tzinfo=timezone.utc))['rolled'] is True
 
 
 def test_an_unlimited_auto_day_rolls_unlimited(tmp_path, capsys):
@@ -150,12 +197,41 @@ def test_the_dropped_list_names_jobs_and_the_plan_id_of_an_item_naming_none(tmp_
     sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
     got = roll(tmp_path, capsys)
     assert got['dropped'] == ['j1', 'j3', 'p3']
-    assert 'plan' not in data(tmp_path) and 'planLast' not in data(tmp_path)
+
+
+def test_a_roll_drops_the_plan_and_its_last_id(tmp_path, capsys):
+    setting(tmp_path, close=False)
+    record = data(tmp_path)
+    record['planLast'] = 3
+    sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
+    roll(tmp_path, capsys)
+    assert not {'plan', 'planLast'} & set(data(tmp_path))
 
 
 def test_the_text_says_what_carried_and_what_dropped(tmp_path, capsys):
     setting(tmp_path, close=False)
     assert roll(tmp_path, capsys, as_json=False) == 'rolled: 0 dropped: j1 j3 j2'
+
+
+def notebook(root):
+    path = project(root) / sessions.NOTEBOOK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('Notes on the crew.', encoding='utf-8')
+
+
+def test_the_text_roll_ends_with_the_notebook_prune_hint(tmp_path, capsys):
+    setting(tmp_path, plan=False)
+    notebook(tmp_path)
+    assert roll(tmp_path, capsys, as_json=False).splitlines() == [
+        'rolled: 0 dropped: none', sessions.notebook_line(project(tmp_path), at_close=True)]
+
+
+def test_the_json_roll_stays_one_line_beside_a_notebook(tmp_path, capsys):
+    setting(tmp_path)
+    notebook(tmp_path)
+    capsys.readouterr()
+    sessions.run_day_roll(tmp_path, coordinator(tmp_path), ROLL, as_json=True, state_of=alive)
+    assert len(capsys.readouterr().out.splitlines()) == 1
 
 
 def test_nothing_dropped_says_none(tmp_path, capsys):
