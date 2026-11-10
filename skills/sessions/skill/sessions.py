@@ -38,6 +38,7 @@ Design: docs/ in the source folder.
     sessions.py grants                                the standing grants, the parks and the recent take-backs
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
     sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
+    sessions.py mode                                  autonomous or attended; switching it is the user's terminal only
     sessions.py account [list]                        the Claude accounts the board tracks
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
@@ -72,6 +73,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_project_commands   project, projects, gates
     sessions_handover           backlog, wait, status, asked, ask
     sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
+    sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
     sessions_work               adopt, forget, queue, job, jobs
@@ -123,6 +125,7 @@ import sessions_board
 import sessions_publish
 import sessions_roadmap
 import sessions_go
+import sessions_autonomous
 import sessions_advance
 import sessions_spaces
 import sessions_busy
@@ -152,6 +155,7 @@ from sessions_setup import kept_days, read_settings, run_backup, run_migrate, ru
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
+from sessions_autonomous import run_mode
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
                           run_usage)
@@ -367,6 +371,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_roadmap(root, env, now)
     if args.command == 'go':
         return run_go(root, env, now, args.task, args.entry)
+    if args.command == 'mode':
+        return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
     if args.command == 'plan':
         return run_plan(root, env, now, args.action or 'list', session=getattr(args, 'session', None),
                         count=getattr(args, 'count', None), tasks=getattr(args, 'tasks', None),
@@ -589,6 +595,13 @@ def build_parser() -> argparse.ArgumentParser:
     work = go.add_mutually_exclusive_group(required=True)
     work.add_argument('--task', help='the task, one line, as your status line names it')
     work.add_argument('--entry', help='one of your jobs by its handle, j7 (sessions.py jobs)')
+    moding = commands.add_parser('mode', help="show the project mode; switching it is the user's own terminal only "
+                                              '(a session: sessions.py ask --run "<command>")')
+    moding.add_argument('action', nargs='?', choices=('autonomous', 'attended'), help='switch to it (terminal only)')
+    moding.add_argument('--share', type=int, metavar='PERCENT',
+                        help="with autonomous: this project's share of the account's week, 1 to 100")
+    moding.add_argument('--start', metavar='HH:MM', help='with autonomous: when the day starts (default 08:00)')
+    moding.add_argument('--rewrite', action='store_true', help='with autonomous: replace an edited CLAUDE.md section')
     queue = commands.add_parser('queue', help='record work for a session without a message, so nothing wakes it: any '
                                               'session files it with --job; listing and --drop are the coordinator\'s')
     queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')
@@ -834,7 +847,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
           sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands, sessions_handover, sessions_work, sessions_day,
           sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
-          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
+          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees, sessions_autonomous)  # lowest first: a part imports only from those before it
 
 
 def __getattr__(name: str) -> object:

@@ -8,6 +8,7 @@ import { gitDirs, judge, type KindOf } from './rules.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
+import { sessionsMode } from './sessionsmode.ts'
 import { registerLeftovers } from './leftovers.ts'
 
 const CACHE_MS = 60_000
@@ -65,6 +66,8 @@ const log = async ($: EngineInterface, command: string, error: unknown) => {
 
 // Each piece fails open on its own: no directory or no disk turns the git rules off, never the python rule.
 const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null> => {
+  const switched = sessionsMode(command) // G6: raw text, needs no parse or disk
+  if (switched) return switched
   try {
     let cwd: string | null = null
     try {

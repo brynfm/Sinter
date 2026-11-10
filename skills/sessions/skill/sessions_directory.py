@@ -497,6 +497,22 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
     return caller
 
 
+TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".'
+
+
+def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
+    """The project of a command only the user's terminal may run: a Claude Code session sets CLAUDE_CODE_SESSION_ID
+    (so does the coordinator mod's sessions tool), a terminal does not. Returns the project root, claimed for the
+    command's write; refuses in a session, and outside a project set up for /sessions."""
+    if env.get('CLAUDE_CODE_SESSION_ID'):
+        raise Refusal(TERMINAL_ONLY)
+    project = find_caller(root, env, need_records=False).root
+    if not (project / AGREEMENT).is_file():
+        raise Refusal(NOT_SET_UP)
+    _claim(project)
+    return project
+
+
 def _holder_name(root: Path, coordinator: Coordinator, records: Iterable[Record]) -> str:
     """The coordinator's name as the listing shows it: its process's current conversation title, else the title
     of the conversation that took the role, else the first eight characters of that id."""
