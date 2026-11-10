@@ -57,6 +57,7 @@ missing here = not packed; say so, never guess its content.
    - CI and tests: [ci-pipelines](pieces/ci-pipelines.md); browser tests
      [playwright-python](pieces/playwright-python.md) (needs a machine with a browser; not in chat).
    - A choice worth keeping a record of: [decision-records](pieces/decision-records.md).
+   - Work judged by looking at images (renders, screenshots, review sheets): [visual-review](pieces/visual-review.md).
    - A desktop app for one user: [local-desktop-app](stacks/local-desktop-app.md) (status `gap`: read its Gaps and
      say so); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with
      [rust](pieces/rust.md); background jobs in a local GUI: [daemon-thread-jobs](pieces/daemon-thread-jobs.md);

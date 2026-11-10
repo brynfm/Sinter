@@ -389,6 +389,11 @@
           ]
         },
         {
+          "path": "pieces/visual-review.md",
+          "source": "skills/stacks/skill/pieces/visual-review.md",
+          "action": "copy"
+        },
+        {
           "source": "skills/stacks/skill/pieces/thin-callbacks-pure-core.md",
           "action": "drop",
           "why": "Dash-only: GUI callbacks wired to a pure core"
