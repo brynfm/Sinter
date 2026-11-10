@@ -427,7 +427,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const accounts = (board && board.accounts) || []
     const { week: weekPace, counted, rows: accountRows } = weekView(accounts, usage && usage.sevenDay, now, weekDays)
     const advised = accounts.some(a => a.advice?.kind === 'switch') // j497 D6: the Week line carries the hint
-    const items = usageItems(usage && usage.fiveHour, budget, weekPace, counted, advised)
+    const five = fiveHourShown(accounts, usage && usage.fiveHour)
+    const items = usageItems(five, budget, weekPace, counted, advised)
     if (items.length > 0)
       rows.push(h('dd.usage', {}, items.map(i => h(`span.use${i.warn ? '.warn' : ''}`, { title: i.title }, h('span.use-name', {}, i.label),
         meter(i.fraction, i.warn, i.mark, true), `${i.value}%`)),
@@ -438,7 +439,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     for (const r of recentResults(data && data.mod && data.mod.requests, now))
       rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
     fill(byId('gauges'), rows)
-    renderUsage(budget, usage && usage.fiveHour, weekPace, counted, advised)
+    renderUsage(budget, five, weekPace, counted, advised)
     renderAccounts(accounts, accountRows, now, weekDays)
     renderTokens(board)
     renderWorkWeek(budget, weekDays)
@@ -609,9 +610,19 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // ---- Accounts (j276): each tracked account's week, and the week across them (spec D5, D8) -------------------------
 
-  const PLAN_LABELS: Record<NonNullable<AccountRequest['plan']>, string> = { pro: 'Pro', max5x: 'Max 5x', max20x: 'Max 20x',
+  const PLAN_LABELS: Record<NonNullable<AccountRequest['plan']>, string> = { pro: 'Pro', max: 'Max', ultra: 'Ultra',
     'teams-standard': 'Teams Standard', 'teams-premium': 'Teams Premium' }
-  const PLAN_KEYS = ['pro', 'max5x', 'max20x', 'teams-standard', 'teams-premium'] as const
+  const PLAN_KEYS = ['pro', 'max', 'ultra', 'teams-standard', 'teams-premium'] as const
+  // j74: an older sessions.py's board may carry the old keys (sessions_base.py OLD_PLANS).
+  const OLD_PLANS: Record<string, string> = { max5x: 'max', max20x: 'ultra' }
+  const planOf = (a: BoardAccount): string | null => (a.plan ? OLD_PLANS[a.plan] ?? a.plan : null)
+  // Ultra has weekly limits only (sessions_base.py FIVE_HOUR_PLANS): no five-hour figure for it.
+  const hasFiveHour = (a: BoardAccount): boolean => planOf(a) !== 'ultra'
+  // The top's five-hour reading, unless the account in use has no five-hour limit.
+  const fiveHourShown = (accounts: BoardAccount[], five: Usage | null | undefined): Usage | null => {
+    const using = accounts.find(a => a.inUse && a.state === 'tracked')
+    return five && !(using && !hasFiveHour(using)) ? five : null
+  }
 
   // The top's one line about accounts (the user, 2026-10-22: the top shows usage; accounts and plans sit below, with
   // the settings): an account the board does not track waits there.
@@ -881,7 +892,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const reset = ms(week && week.resetsAt)
     if (Number.isFinite(reset)) parts.push(`resets ${dayClockOf(reset)}`)
     const five = account.fiveHour
-    if (five) parts.push(`5 h ${percent(ms(five.resetsAt) <= now ? 0 : five.percentUsed)}`)
+    if (five && hasFiveHour(account)) parts.push(`5 h ${percent(ms(five.resetsAt) <= now ? 0 : five.percentUsed)}`)
     const at = ms(account.at)
     if (account.inUse) parts.push('in use')
     else if (Number.isFinite(at))
@@ -898,9 +909,9 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     if (account.state === 'tracked')
       return PLAN_KEYS.map(plan => ({
         label: `[${PLAN_LABELS[plan]}]`, title: `Its plan is ${PLAN_LABELS[plan]}: sets its size unless set by hand`,
-        payload: account.plan === plan ? null : asking({ action: 'set', anchor, plan }), pressed: account.plan === plan }))
+        payload: planOf(account) === plan ? null : asking({ action: 'set', anchor, plan }), pressed: planOf(account) === plan }))
     const nameOfAccount = (a: BoardAccount): string => {
-      const plan = PLAN_KEYS.find(key => key === a.plan)
+      const plan = PLAN_KEYS.find(key => key === planOf(a))
       return a.name || (plan ? PLAN_LABELS[plan] : a.key)
     }
     return [
@@ -2231,7 +2242,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, accountsTotalText, accountChoices, accountsNote, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
+      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,

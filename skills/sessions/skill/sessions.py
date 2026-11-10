@@ -573,7 +573,8 @@ def build_parser() -> argparse.ArgumentParser:
     tracking.add_argument('words', nargs='*', help='nothing or list; or track | set | moved | not-now | never | '
                                                     'reset | retire, then the account: its key (thu-1000), name '
                                                     'or anchor number')
-    tracking.add_argument('--plan', help='pro, max5x, max20x, teams-standard or teams-premium')
+    tracking.add_argument('--plan', help='pro, max, ultra, teams-standard or teams-premium (old max5x, max20x read '
+                          'as max, ultra)')
     tracking.add_argument('--size', type=float, help="the account's weekly allowance, relative (default: its plan's)")
     tracking.add_argument('--name', help='what to call it')
     tracking.add_argument('--into', help='moved: the tracked account whose weekly reset moved to this one')

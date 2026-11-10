@@ -65,8 +65,8 @@ def test_tracked_and_prompted_accounts_on_the_board(tmp_path):
     record(BIG, 40, 30, five_hour=10)
     record(SMALL, 55, 20)
     record(THIRD, 5, 10)
-    request(BIG, action='track', plan='max20x', name='Work')
-    request(SMALL, action='track', plan='max5x')
+    request(BIG, action='track', plan='ultra', name='Work')
+    request(SMALL, action='track', plan='max')
     listed = board(tmp_path)['accounts']
     assert [item['key'] for item in listed] == [accounts.account_key(accounts.anchor_of(SMALL)),
                                                 accounts.account_key(accounts.anchor_of(BIG)),
@@ -75,12 +75,12 @@ def test_tracked_and_prompted_accounts_on_the_board(tmp_path):
     small, big, third = listed
     assert big == {
         'key': accounts.account_key(accounts.anchor_of(BIG)), 'anchor': accounts.anchor_of(BIG), 'state': 'tracked',
-        'name': 'Work', 'plan': 'max20x', 'size': 20.0,
+        'name': 'Work', 'plan': 'ultra', 'size': 20.0,
         'sevenDay': {'percentUsed': 40, 'resetsAt': BIG}, 'fiveHour': {'percentUsed': 10,
                                                                          'resetsAt': '2026-10-06T23:00:00Z'},
         'at': stamp(NOW - timedelta(minutes=30)), 'active': True, 'inUse': False, 'advice': None,
         'prompt': False, 'promptSince': None}
-    assert (small['name'], small['plan'], small['size'], small['fiveHour']) == ('Max 5x', 'max5x', 5.0, None)
+    assert (small['name'], small['plan'], small['size'], small['fiveHour']) == ('Max', 'max', 5.0, None)
     assert (third['state'], third['name'], third['plan'], third['size']) == ('seen', None, None, None)
     assert third['prompt'] is True and third['promptSince'] == stamp(NOW - timedelta(minutes=10))
     assert (third['inUse'], third['advice']) == (False, None)
@@ -91,8 +91,8 @@ def test_retired_and_ignored_accounts_are_left_off(tmp_path):
     record(BIG, 40, 30)
     record(SMALL, 55, 20)
     record(THIRD, 5, 10)
-    request(BIG, action='track', plan='max20x')
-    request(SMALL, action='track', plan='max5x')
+    request(BIG, action='track', plan='ultra')
+    request(SMALL, action='track', plan='max')
     request(SMALL, action='retire')
     request(THIRD, action='never')
     assert [item['anchor'] for item in board(tmp_path)['accounts']] == [accounts.anchor_of(BIG)]
@@ -103,14 +103,14 @@ def test_an_account_unheard_from_for_weeks_is_inactive_and_not_prompted(tmp_path
     accounts.record_reading(accounts.accounts_path(), {'percentUsed': 40, 'resetsAt': BIG}, None,
                             stamp(NOW - timedelta(days=accounts.ACTIVE_ACCOUNT_DAYS + 1)), None)
     record(SMALL, 55, 20)
-    request(BIG, action='track', plan='max20x')
-    request(SMALL, action='track', plan='max5x')
+    request(BIG, action='track', plan='ultra')
+    request(SMALL, action='track', plan='max')
     old = by_anchor(board(tmp_path))[accounts.anchor_of(BIG)]
     assert (old['active'], old['inUse']) == (False, False)
     # Idle, its window still read: a candidate, and worth a switch by its own allowance, pool or not (j497 D5, final
     # review: no pool once read as never worth it, and the idle week was lost).
     assert old['advice']['kind'] == 'switch'
-    assert old['advice']['text'].startswith('switch to Max 20x: it resets first (')
+    assert old['advice']['text'].startswith('switch to Ultra: it resets first (')
     assert old['advice']['text'].endswith(') with 60% left')
 
 
@@ -118,21 +118,21 @@ def test_advice_on_the_board(tmp_path):
     crew(tmp_path)
     record(SOON, 30, 40)  # resets in 14 h with 70% left, but the user has moved on
     record(BIG, 40, 5)  # the newest reading
-    request(SOON, action='track', plan='max5x')
-    request(BIG, action='track', plan='max20x')
+    request(SOON, action='track', plan='max')
+    request(BIG, action='track', plan='ultra')
     listed = by_anchor(board(tmp_path))
     soon, big = listed[accounts.anchor_of(SOON)], listed[accounts.anchor_of(BIG)]
-    assert (big['inUse'], big['advice']) == (True, {'kind': 'next', 'text': 'next, once Max 5x is used up'})
+    assert (big['inUse'], big['advice']) == (True, {'kind': 'next', 'text': 'next, once Max is used up'})
     assert soon['inUse'] is False
     resets = accounts._day_time(_parse_moment(SOON))
-    assert soon['advice'] == {'kind': 'switch', 'text': f'switch to Max 5x: it resets first ({resets}) with 70% left'}
+    assert soon['advice'] == {'kind': 'switch', 'text': f'switch to Max: it resets first ({resets}) with 70% left'}
 
 
 def test_no_advice_with_one_tracked_account(tmp_path):
     crew(tmp_path)
     record(SOON, 30, 40)  # resets in 14 h with 70% unused
     record(BIG, 40, 5)  # the user is on an account the board does not track
-    request(SOON, action='track', plan='max5x')
+    request(SOON, action='track', plan='max')
     request(BIG, action='notNow')
     soon = by_anchor(board(tmp_path))[accounts.anchor_of(SOON)]
     assert (soon['inUse'], soon['advice']) == (False, None)
@@ -142,8 +142,8 @@ def test_a_stray_reading_at_the_limit_does_not_take_in_use(tmp_path):
     crew(tmp_path)
     record(SOON, 99.5, 40)  # the exhausted account
     record(BIG, 40, 30)  # the user switched to it
-    request(SOON, action='track', plan='max5x')
-    request(BIG, action='track', plan='max20x')
+    request(SOON, action='track', plan='max')
+    request(BIG, action='track', plan='ultra')
     record(SOON, 99.5, 1)  # a session left on the exhausted account keeps writing
     listed = by_anchor(board(tmp_path))
     assert listed[accounts.anchor_of(BIG)]['inUse'] is True
@@ -153,7 +153,7 @@ def test_a_stray_reading_at_the_limit_does_not_take_in_use(tmp_path):
 def test_an_untracked_newest_account_leaves_none_in_use(tmp_path):
     crew(tmp_path)
     record(BIG, 40, 30)
-    request(BIG, action='track', plan='max20x')
+    request(BIG, action='track', plan='ultra')
     record(THIRD, 5, 1)
     assert [item['inUse'] for item in board(tmp_path)['accounts']] == [False, False]
 
@@ -161,7 +161,7 @@ def test_an_untracked_newest_account_leaves_none_in_use(tmp_path):
 def test_accounts_reach_a_board_without_a_coordinator(tmp_path):
     crew(tmp_path)
     record(BIG, 40, 5)
-    request(BIG, action='track', plan='max20x')
+    request(BIG, action='track', plan='ultra')
     assert board(tmp_path)['coordinator'] is None
     assert len(board(tmp_path)['accounts']) == 1
 
@@ -179,8 +179,8 @@ def test_board_accounts_match_the_board_ts_contract(tmp_path, left):
     record(BIG, 40, 30, five_hour=10)
     record(SMALL, 55, 5)
     record(THIRD, 5, 1)
-    request(BIG, action='track', plan='max20x')
-    request(SMALL, action='track', plan='max5x')
+    request(BIG, action='track', plan='ultra')
+    request(SMALL, action='track', plan='max')
     data = board(tmp_path)
     assert len(data['accounts']) == 3
     assert ('left' in data['budget']) is bool(left)

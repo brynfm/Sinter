@@ -17,7 +17,7 @@ import sessions_projects  # beside this script: holds between jobs (spec 2026-10
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import (
     account_key, account_label, accounts_path, Account, active, anchor_of, anchors_match, apply_request, _checked,
-    in_use, load as load_accounts, record_reading, Registry, _resets)
+    in_use, load as load_accounts, plan_key, record_reading, Registry, _resets)
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
     _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW,
@@ -569,7 +569,7 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
     account = _account_named(registry.accounts, words[1])
     if word == 'moved' and into is None:
         raise Refusal('account moved needs --into: the tracked account whose weekly reset moved to this one.')
-    body = {'action': ACCOUNT_WORDS[word], 'anchor': account.anchor, 'plan': plan, 'size': size, 'name': name,
+    body = {'action': ACCOUNT_WORDS[word], 'anchor': account.anchor, 'plan': plan_key(plan), 'size': size, 'name': name,
             'into': None if into is None else _account_named(registry.accounts, into).anchor}
     body = {key: value for key, value in body.items() if value is not None}
     _, refusal = _checked(body)

@@ -85,8 +85,8 @@ def both_tracked(root, capsys, big=30, small=50):
     paced(root)
     record(SMALL, small, local(2026, 10, 5, 8))
     record(BIG, big, local(2026, 10, 5, 8))
-    track(BIG, 'max20x', 20, local(2026, 10, 5, 8))
-    track(SMALL, 'max5x', 5, local(2026, 10, 5, 8))
+    track(BIG, 'ultra', 20, local(2026, 10, 5, 8))
+    track(SMALL, 'max', 5, local(2026, 10, 5, 8))
     return budget(root, capsys, BIG, big, local(2026, 10, 5, 8), recorded=False)
 
 
@@ -108,7 +108,7 @@ def seen_only(moment):
 
 def retired(moment):
     record(BIG, 5, moment)
-    track(BIG, 'max20x', 20, moment)
+    track(BIG, 'ultra', 20, moment)
     account_request(moment, action='retire', anchor=accounts.anchor_of(BIG))
 
 
@@ -183,7 +183,7 @@ def test_untracked_reading_counts_nothing_in_tracking_mode(tmp_path, capsys):
     """One account tracked: another account's readings count nothing until the user answers its prompt (D3)."""
     paced(tmp_path)
     record(BIG, 30, local(2026, 10, 5, 8))
-    track(BIG, 'max20x', 20, local(2026, 10, 5, 8))
+    track(BIG, 'ultra', 20, local(2026, 10, 5, 8))
     assert budget(tmp_path, capsys, BIG, 30, local(2026, 10, 5, 8))['used'] == 0.0
     assert budget(tmp_path, capsys, SMALL, 50, local(2026, 10, 5, 9))['used'] == 0.0
     assert budget(tmp_path, capsys, SMALL, 80, local(2026, 10, 5, 10))['used'] == 0.0
@@ -215,7 +215,7 @@ def test_moved_account_keeps_todays_moves(tmp_path, capsys):
     reading moves the day onto the new anchor, today's moves kept."""
     paced(tmp_path)
     record(BIG, 30, local(2026, 10, 5, 8))
-    track(BIG, 'max20x', 20, local(2026, 10, 5, 8))
+    track(BIG, 'ultra', 20, local(2026, 10, 5, 8))
     budget(tmp_path, capsys, BIG, 30, local(2026, 10, 5, 8))
     assert budget(tmp_path, capsys, BIG, 40, local(2026, 10, 5, 9))['used'] == 10.0
     moved = '2026-10-09T19:00:00Z'  # four hours later: another anchor
@@ -252,8 +252,8 @@ def test_tracking_starts_mid_day_seeding_the_used_so_far(tmp_path, capsys):
     record(SMALL, 50, local(2026, 10, 5, 8))
     assert budget(tmp_path, capsys, BIG, 30, local(2026, 10, 5, 8))['used'] == 0.0
     assert budget(tmp_path, capsys, BIG, 38, local(2026, 10, 5, 9))['used'] == 8.0
-    track(BIG, 'max20x', 20, local(2026, 10, 5, 9, 30))
-    track(SMALL, 'max5x', 5, local(2026, 10, 5, 9, 30))
+    track(BIG, 'ultra', 20, local(2026, 10, 5, 9, 30))
+    track(SMALL, 'max', 5, local(2026, 10, 5, 9, 30))
     out = budget(tmp_path, capsys, BIG, 41, local(2026, 10, 5, 10))
     assert out['used'] == 8.8  # (20 x (8 + 3) + 5 x 0) / 25
     assert day_of(tmp_path, BIG)['moved'] == 11.0 and day_of(tmp_path, SMALL)['moved'] == 0.0

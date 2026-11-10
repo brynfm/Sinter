@@ -11,15 +11,15 @@
       }
     },
     "coordinator/dashboard/app.js": {
-      "sha256": "38c438f5d738926a6fcd71e6181f0b907640d017883c6886ee4500aadbeb9124",
+      "sha256": "6d8d2dc1554e0dfef3bbfbf8305a04e5a0b7628d6c79844ce52d45735ee48d93",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/dashboard/app.ts": "f6c82a1893febc8a339c23a4d0a1ed2bab8dbbd9f1d6930c91216ebab47aa7da",
+        "coordinator/dashboard/app.ts": "ee00b065134fd37c2d35414e6f6b9dfa5ae10375c16248b196c3c26710994d19",
         "coordinator/dashboard/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7",
         "coordinator/hooks/board.ts": "e5463e8cb8fcfb25cce453e1d46763bde956d8e7a52b4dea2f5285730fcc2245",
-        "vscode-board/messages.ts": "bf122a133e7f6b269fb6e853e8122fd2503169c8daaf5a4298ff0e6a1f7e49b2"
+        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b"
       }
     },
     "coordinator/roadmap/app.js": {
@@ -33,15 +33,15 @@
       }
     },
     "vscode-board/board.js": {
-      "sha256": "85b421e5261d1810c1c853bec573a9eb1a7a85fc42a876d07de72853a286ba8e",
+      "sha256": "79682be76b8a26258e802bf78ae58b168d60e4a80dd1d36efb06d7b0a8bf59b1",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "e5463e8cb8fcfb25cce453e1d46763bde956d8e7a52b4dea2f5285730fcc2245",
-        "vscode-board/board.ts": "6d463fb957b65b04ab58e08d8300f27c597ecd9735dfd882aefa758e6319661e",
+        "vscode-board/board.ts": "b476bb30df1c48e37fccc2587fc9ce2d30e9a328014433ddfbe9628bcb221f25",
         "vscode-board/extension.ts": "4fa029c1fbf964437b4762d2f99de070646bad30827652d7c17dae8d16e9c66e",
-        "vscode-board/messages.ts": "bf122a133e7f6b269fb6e853e8122fd2503169c8daaf5a4298ff0e6a1f7e49b2",
+        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b",
         "vscode-board/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
       }
     },
@@ -52,9 +52,9 @@
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "e5463e8cb8fcfb25cce453e1d46763bde956d8e7a52b4dea2f5285730fcc2245",
-        "vscode-board/board.ts": "6d463fb957b65b04ab58e08d8300f27c597ecd9735dfd882aefa758e6319661e",
+        "vscode-board/board.ts": "b476bb30df1c48e37fccc2587fc9ce2d30e9a328014433ddfbe9628bcb221f25",
         "vscode-board/extension.ts": "4fa029c1fbf964437b4762d2f99de070646bad30827652d7c17dae8d16e9c66e",
-        "vscode-board/messages.ts": "bf122a133e7f6b269fb6e853e8122fd2503169c8daaf5a4298ff0e6a1f7e49b2",
+        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b",
         "vscode-board/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
       }
     }

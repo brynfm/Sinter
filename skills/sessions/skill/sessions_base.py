@@ -106,10 +106,13 @@ WEEK_DAYS = (5, 7, 0)  # its choices: a five- or seven-day week, or off
 WINDOW_SLACK = timedelta(hours=1)  # reset times this close name one seven-day window
 # An account's default size (relative weekly allowance) by plan. Anthropic publishes no current weekly limit per plan
 # (searched 2026-10-20; its July 2025 hour estimates are no longer current), so the plan multipliers stand in. The user's
-# week to 2026-10-18 suggested nearer 2:1 than 4:1 for Max 20x against Max 5x (one observation; usage accounts
-# design D4): correct a size per account. Team seats (the user, 2026-10-22): Anthropic's "What is the Team plan?" (read
-# 2026-10-22) gives Standard 1.25x and Premium 6.25x Pro's per-session allowance.
-PLAN_SIZES = {'pro': 1, 'max5x': 5, 'max20x': 20, 'teams-standard': 1.25, 'teams-premium': 6.25}
+# week to 2026-10-18 suggested nearer 2:1 than 4:1 for Ultra against Max (then named Max 20x, Max 5x; one
+# observation; usage accounts design D4): correct a size per account. Team seats (the user, 2026-10-22): Anthropic's
+# "What is the Team plan?" (read 2026-10-22) gives Standard 1.25x and Premium 6.25x Pro's per-session allowance.
+PLAN_SIZES = {'pro': 1, 'max': 5, 'ultra': 20, 'teams-standard': 1.25, 'teams-premium': 6.25}
+# j74: Anthropic renamed Max 5x -> Max, Max 20x -> Ultra; an old key, stored or typed, reads as its new one.
+OLD_PLANS = {'max5x': 'max', 'max20x': 'ultra'}
+FIVE_HOUR_PLANS = tuple(plan for plan in PLAN_SIZES if plan != 'ultra')  # Ultra: weekly limits only, no five-hour
 AT_ONCE_MAX = 20  # the side bar's limits on what a click may ask for
 TOTAL_MAX = 200
 REQUEST_MAX_AGE = timedelta(minutes=10)  # a side-bar request older than this is deleted unapplied: never late

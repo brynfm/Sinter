@@ -12,16 +12,17 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sessions_base import LIMIT_PERCENT, PLAN_SIZES, _parse_moment, _stamp, WINDOW_SLACK
+from sessions_base import FIVE_HOUR_PLANS, LIMIT_PERCENT, OLD_PLANS, PLAN_SIZES, _parse_moment, _stamp, WINDOW_SLACK
 from sessions_coordination import file_lock
 from sessions_files import write_atomic
 
 WEEK_SECONDS = 604800  # seven days: an anchor is a reset's seconds into the week
 ACTIVE_ACCOUNT_DAYS = 14  # no reading this long: out of the combined week and prompts until its next reading (D5)
 LIMIT = LIMIT_PERCENT  # a window this full is at its limit (D7)
-PLANS = tuple(PLAN_SIZES)  # 'pro', 'max5x', 'max20x', 'teams-standard', 'teams-premium'
-PLAN_LABELS = {'pro': 'Pro', 'max5x': 'Max 5x', 'max20x': 'Max 20x', 'teams-standard': 'Teams Standard',
+PLANS = tuple(PLAN_SIZES)  # 'pro', 'max', 'ultra', 'teams-standard', 'teams-premium'
+PLAN_LABELS = {'pro': 'Pro', 'max': 'Max', 'ultra': 'Ultra', 'teams-standard': 'Teams Standard',
                'teams-premium': 'Teams Premium'}
+OLD_PLAN_LABELS = {'max5x': 'Max 5x', 'max20x': 'Max 20x'}  # an old plan's default name, read as the new label
 STATES = ('seen', 'tracked', 'ignored')
 ACTIONS = ('track', 'set', 'moved', 'notNow', 'never', 'reset', 'retire')
 NAME_MAX = 40
@@ -85,6 +86,11 @@ def account_key(anchor: int) -> str:
     """The anchor as weekday and time in UTC, like `thu-1000` (the epoch's week began on a Thursday)."""
     moment = datetime.fromtimestamp(anchor % WEEK_SECONDS, timezone.utc)
     return f'{DAY_NAMES[moment.weekday()].lower()}-{moment:%H%M}'
+
+
+def plan_key(value: object) -> object:
+    """`value` with an old plan key (max5x, max20x) read as its new one (j74); anything else unchanged."""
+    return OLD_PLANS.get(value, value) if isinstance(value, str) else value
 
 
 def account_label(account: Account) -> str:
@@ -160,8 +166,11 @@ def _account(item: object) -> Account | None:
     first_seen, last_seen, at = (_string(item.get(key)) for key in ('firstSeen', 'lastSeen', 'at'))
     if anchor is None or state not in STATES or first_seen is None or last_seen is None or at is None:
         return None
-    plan, size = item.get('plan'), _size(item.get('size'))
-    return Account(anchor=anchor, state=state, name=_string(item.get('name')), plan=plan if plan in PLANS else None,
+    stored_plan, name, size = item.get('plan'), _string(item.get('name')), _size(item.get('size'))
+    plan = plan_key(stored_plan)
+    if isinstance(stored_plan, str) and stored_plan in OLD_PLAN_LABELS and name == OLD_PLAN_LABELS[stored_plan]:
+        name = PLAN_LABELS[OLD_PLANS[stored_plan]]  # the old plan's default name follows the rename
+    return Account(anchor=anchor, state=state, name=name, plan=plan if isinstance(plan, str) and plan in PLANS else None,
                    size=None if size is None else float(size), kind=_string(item.get('kind')) or 'subscription',
                    first_seen=first_seen, last_seen=last_seen, history=_history(item.get('history')),
                    seven_day=_window(item.get('sevenDay')), five_hour=_window(item.get('fiveHour')), at=at,
@@ -248,14 +257,23 @@ def _window_at_limit(window: dict | None, now: datetime) -> bool:
     return resets is not None and resets > now
 
 
+def has_five_hour_limit(plan: str | None) -> bool:
+    """Ultra has weekly limits only (j74); an unknown plan keeps the five-hour window."""
+    return plan not in PLANS or plan in FIVE_HOUR_PLANS
+
+
+def _limit_windows(account: Account) -> tuple[dict | None, ...]:
+    return (account.seven_day, account.five_hour) if has_five_hour_limit(account.plan) else (account.seven_day,)
+
+
 def at_limit(account: Account, now: datetime) -> bool:
     """A window at its limit with its reset still ahead; a passed reset counts as under (D7)."""
-    return _window_at_limit(account.seven_day, now) or _window_at_limit(account.five_hour, now)
+    return any(_window_at_limit(window, now) for window in _limit_windows(account))
 
 
 def _frees_at(account: Account, now: datetime) -> datetime | None:
     """When an account at its limit is free again: the latest reset among its windows at their limit."""
-    resets = [_parse_moment(window['resetsAt']) for window in (account.seven_day, account.five_hour)
+    resets = [_parse_moment(window['resetsAt']) for window in _limit_windows(account)
               if window is not None and _window_at_limit(window, now)]
     return max((reset for reset in resets if reset is not None), default=None)
 
@@ -406,7 +424,7 @@ def _checked(body: object) -> tuple[dict | None, str]:
     """The request's fields, or None and the one-sentence refusal."""
     if not isinstance(body, Mapping):
         return None, 'An account request must be a JSON object.'
-    action, plan, size, name = body.get('action'), body.get('plan'), body.get('size'), body.get('name')
+    action, plan, size, name = body.get('action'), plan_key(body.get('plan')), body.get('size'), body.get('name')
     if action not in ACTIONS:
         return None, f'Unknown account action: use {", ".join(ACTIONS[:-1])} or {ACTIONS[-1]}.'
     if _anchor(body.get('anchor')) is None:

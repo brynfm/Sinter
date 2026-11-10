@@ -133,8 +133,10 @@ const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const dayClock = (ms: number) => `${DAY_NAMES[new Date(ms).getDay()]} ${clock(ms)}`
 // The latest reset among an account's windows at their limit; null: under its limits (a reset passed counts as under).
+// j74: Ultra has weekly limits only: its five-hour window holds nothing (sessions_base.py FIVE_HOUR_PLANS; old key max20x).
+const NO_FIVE_HOUR_PLANS = ['ultra', 'max20x']
 const limitResetOf = (account: BoardAccount, now: number): number | null => {
-  const resets = [account.fiveHour, account.sevenDay]
+  const resets = [NO_FIVE_HOUR_PLANS.includes(account.plan ?? '') ? null : account.fiveHour, account.sevenDay]
     .filter((window): window is Usage => window !== null && window.percentUsed >= LIMIT_PERCENT)
     .map(window => (window.resetsAt ? Date.parse(window.resetsAt) : NaN))
     .filter(reset => reset > now)
@@ -265,8 +267,8 @@ export const decide = (inputs: Inputs): Decision => {
       key: `account:${a.key}`,
       text: `the user is on an account the board does not track (key ${a.key}` +
         `${Number.isFinite(reset) ? `, week resets ${dayClock(reset)} local` : ''}): ask whether to track it and its plan ` +
-        `(Pro, Max 5x, Max 20x, Teams Standard or Teams Premium), then sessions.py account track ${a.key} ` +
-        `--plan pro|max5x|max20x|teams-standard|teams-premium${moved}; ` +
+        `(Pro, Max, Ultra, Teams Standard or Teams Premium), then sessions.py account track ${a.key} ` +
+        `--plan pro|max|ultra|teams-standard|teams-premium${moved}; ` +
         `or sessions.py account not-now|never ${a.key}`,
       sig: a.promptSince ?? '',
     })

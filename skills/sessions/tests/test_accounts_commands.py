@@ -117,11 +117,11 @@ def test_requests_apply_an_account_request(tmp_path, capsys):
     coordinate(tmp_path)
     anchor = seed(tmp_path).anchor
     ask(tmp_path, f'{NOW_MS}-a1b2', {'at': NOW_MS, 'account': {'action': 'track', 'anchor': anchor,
-                                                                'plan': 'max5x'}})
+                                                                'plan': 'max'}})
     [reply] = requests(tmp_path, capsys)
     assert reply['id'] == f'{NOW_MS}-a1b2' and reply['ok'] is True and reply['said'].startswith('Tracking ')
     [account] = registry(tmp_path).accounts
-    assert (account.state, account.plan, account.size) == ('tracked', 'max5x', 5.0)
+    assert (account.state, account.plan, account.size) == ('tracked', 'max', 5.0)
     assert list(requests_folder(tmp_path).iterdir()) == []
 
 
@@ -179,7 +179,7 @@ def test_an_account_request_with_an_unwritable_registry_is_refused_not_a_crash(t
 
 def tracked_pair(root):
     first, second = seed(root, RESETS), seed(root, OTHER_RESETS, percent=10.0, at='2026-10-06T19:30:00Z')
-    for anchor, plan in ((first.anchor, 'max5x'), (second.anchor, 'pro')):
+    for anchor, plan in ((first.anchor, 'max'), (second.anchor, 'pro')):
         assert accounts.apply_request(registry_path(root), {'action': 'track', 'anchor': anchor, 'plan': plan},
                                       NOW)[0]
     return first, second
@@ -195,7 +195,7 @@ def test_account_list_prints_each(tmp_path, capsys):
     by_key = {line.split()[0]: line for line in lines}
     assert set(by_key) == {accounts.account_key(first.anchor), accounts.account_key(second.anchor)}
     line = by_key[accounts.account_key(first.anchor)]
-    for part in ('tracked', 'Max 5x', 'plan max5x', 'size 5', 'used 40%', 'resets'):
+    for part in ('tracked', 'Max', 'plan max', 'size 5', 'used 40%', 'resets'):
         assert part in line
     in_use = [line for line in lines if line.endswith('in use')]
     assert in_use == [by_key[accounts.account_key(second.anchor)]]  # the newer reading
@@ -220,9 +220,9 @@ def test_account_track_writes_a_request(tmp_path, capsys):
     crew(tmp_path)
     account = seed(tmp_path)
     capsys.readouterr()
-    assert account_run(tmp_path, 'track', accounts.account_key(account.anchor), plan='max20x', name='Work') == 0
+    assert account_run(tmp_path, 'track', accounts.account_key(account.anchor), plan='ultra', name='Work') == 0
     body, path = written(tmp_path)
-    assert body == {'at': NOW_MS, 'account': {'action': 'track', 'anchor': account.anchor, 'plan': 'max20x',
+    assert body == {'at': NOW_MS, 'account': {'action': 'track', 'anchor': account.anchor, 'plan': 'ultra',
                                               'name': 'Work'}}
     assert path.name.startswith(f'{NOW_MS}-')
     out = capsys.readouterr().out
@@ -278,7 +278,7 @@ def test_a_request_the_mod_applies_is_the_one_the_command_wrote(tmp_path, capsys
 def test_an_account_is_found_by_key_name_or_anchor_number(tmp_path):
     crew(tmp_path)
     first, _ = tracked_pair(tmp_path)
-    for which in (accounts.account_key(first.anchor), 'max 5x', str(first.anchor)):
+    for which in (accounts.account_key(first.anchor), 'max', str(first.anchor)):
         for stale in requests_folder(tmp_path).glob('*.json') if requests_folder(tmp_path).is_dir() else ():
             stale.unlink()
         assert account_run(tmp_path, 'set', which, size=7.0) == 0
@@ -333,8 +333,17 @@ def test_the_command_line_reaches_account(tmp_path, capsys):
     anchor = seed(tmp_path).anchor
     key = accounts.account_key(anchor)
     session = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
-    assert cli(tmp_path, 'account', 'track', key, '--plan', 'max5x', '--name', 'Work', **session) == 0
-    assert written(tmp_path)[0]['account'] == {'action': 'track', 'anchor': anchor, 'plan': 'max5x', 'name': 'Work'}
+    assert cli(tmp_path, 'account', 'track', key, '--plan', 'max', '--name', 'Work', **session) == 0
+    assert written(tmp_path)[0]['account'] == {'action': 'track', 'anchor': anchor, 'plan': 'max', 'name': 'Work'}
     capsys.readouterr()
     assert cli(tmp_path, 'account', **session) == 0
     assert key in capsys.readouterr().out
+
+
+def test_an_old_plan_key_on_the_command_line_requests_its_new_plan(tmp_path):
+    # j74: Max 5x and Max 20x became Max and Ultra; an old command still works and asks for the new key.
+    crew(tmp_path)
+    anchor = seed(tmp_path).anchor
+    session = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    assert cli(tmp_path, 'account', 'track', accounts.account_key(anchor), '--plan', 'max20x', **session) == 0
+    assert written(tmp_path)[0]['account'] == {'action': 'track', 'anchor': anchor, 'plan': 'ultra'}

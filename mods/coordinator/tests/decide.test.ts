@@ -381,7 +381,7 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
   const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
   const week = (percentUsed: number, resetsAt = '2026-10-16T10:00:00Z'): Usage => ({ percentUsed, resetsAt })
   const account = (key: string, over: Partial<BoardAccount> = {}): BoardAccount => ({
-    key, anchor: 0, state: 'tracked', name: key, plan: 'max5x', size: 5, sevenDay: week(40), fiveHour: under,
+    key, anchor: 0, state: 'tracked', name: key, plan: 'max', size: 5, sevenDay: week(40), fiveHour: under,
     at: '2026-10-13T19:58:00Z', active: true, inUse: false, advice: null, prompt: false, promptSince: null, ...over,
   })
   const seen = (key: string, over: Partial<BoardAccount> = {}) => account(key, { state: 'seen', name: null, plan: null, size: null, ...over })
@@ -396,6 +396,17 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     })
   }
   const changed = (name: string) => `the account in use changed to ${name}, under its limits: carry on from where you stopped`
+
+  // j74: Ultra has no five-hour limit: its five-hour window, full, holds nothing; its week still does.
+  test('an Ultra account in use: no five-hour hold; a Max one still holds', () => {
+    const ultra = decide(inputs(on([account(A, { plan: 'ultra', size: 20, inUse: true, fiveHour: full })])))
+    expect(ultra.memory.holdUntil).toBeNull()
+    expect(keys(ultra.wake)).toEqual(['stalled:guns-0000'])
+    const weekly = decide(inputs(on([account(A, { plan: 'ultra', inUse: true, fiveHour: full, sevenDay: week(100, '2026-10-15T10:00:00Z') })])))
+    expect(weekly.memory.holdUntil).toBe(Date.parse('2026-10-15T10:00:00Z'))
+    const max = decide(inputs(on([account(A, { plan: 'max', inUse: true, fiveHour: full })])))
+    expect(max.memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+  })
 
   test('tracked: hold follows the in-use account', () => {
     const held = decide(inputs(on([account(A, { inUse: true, fiveHour: full })])))
@@ -436,29 +447,29 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
   })
 
   test('tracked: the hold ends when the user switches to an account under its limits, saying the account changed', () => {
-    const held = decide(inputs(on([account(A, { name: 'Max 5x', inUse: true, sevenDay: week(100) })])))
+    const held = decide(inputs(on([account(A, { name: 'Max', inUse: true, sevenDay: week(100) })])))
     expect(held.memory.holdUntil).toBe(Date.parse('2026-10-16T10:00:00Z'))
-    const switched = on([account(A, { name: 'Max 5x', sevenDay: week(100) }), account(B, { name: 'Max 20x', inUse: true })])
+    const switched = on([account(A, { name: 'Max', sevenDay: week(100) }), account(B, { name: 'Ultra', inUse: true })])
     const d = decide(inputs(switched, { memory: held.memory, now: NOW + 2 * MIN }))
     expect(keys(d.wake)).toEqual(['usage', 'stalled:guns-0000'])
-    expect(d.wake?.[0].text).toBe(changed('Max 20x'))
+    expect(d.wake?.[0].text).toBe(changed('Ultra'))
     expect(d.memory.holdUntil).toBeNull()
     expect(d.memory.holdAccount).toBeNull()
     // A hold an older mod stored, with no account, ends the same way.
     const old = { ...freshMemory(), holdUntil: NOW + 30 * MIN } as Partial<Memory>
     delete old.holdAccount
     const fromOld = decide(inputs(switched, { memory: old as Memory }))
-    expect(fromOld.wake?.[0].text).toBe(changed('Max 20x'))
+    expect(fromOld.wake?.[0].text).toBe(changed('Ultra'))
     expect(fromOld.memory.holdAccount).toBeNull()
   })
 
   test('tracked: the held account under its limits again before its reset ends the hold', () => {
-    const held = decide(inputs(on([account(A, { name: 'Max 5x', inUse: true, fiveHour: full })])))
+    const held = decide(inputs(on([account(A, { name: 'Max', inUse: true, fiveHour: full })])))
     expect(held.memory.holdAccount).toBe(A)
-    const lifted = on([account(A, { name: 'Max 5x', inUse: true, fiveHour: { percentUsed: 20, resetsAt: '2026-10-14T01:00:00Z' } })])
+    const lifted = on([account(A, { name: 'Max', inUse: true, fiveHour: { percentUsed: 20, resetsAt: '2026-10-14T01:00:00Z' } })])
     const d = decide(inputs(lifted, { memory: held.memory, now: NOW + 2 * MIN }))
     expect(keys(d.wake)).toEqual(['usage', 'stalled:guns-0000'])
-    expect(d.wake?.[0].text).toBe('Max 5x is under its limits again: carry on from where you stopped')
+    expect(d.wake?.[0].text).toBe('Max is under its limits again: carry on from where you stopped')
     expect(d.memory.holdUntil).toBeNull()
     expect(d.memory.holdAccount).toBeNull()
   })
@@ -529,16 +540,16 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     expect(held.memory.holdUntil).toBe(Date.parse(own.resetsAt!))
     expect(held.memory.holdAccount).toBeNull()
     // Then a tracked account under its limits comes into use: the hold ends, saying so.
-    const back = decide(inputs(on([account(A, { fiveHour: full }), account(B, { name: 'Max 20x', inUse: true })]), {
+    const back = decide(inputs(on([account(A, { fiveHour: full }), account(B, { name: 'Ultra', inUse: true })]), {
       usage: own, memory: held.memory, now: NOW + 2 * MIN,
     }))
-    expect(back.wake?.[0].text).toBe(changed('Max 20x'))
+    expect(back.wake?.[0].text).toBe(changed('Ultra'))
   })
 
   test('switch advice toasts once per target change', () => {
-    const text = 'switch to Max 5x: Max 20x is used up until Thu 10:00'
-    const advised = account(A, { name: 'Max 5x', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
-    const home = account(B, { name: 'Max 20x', inUse: true })
+    const text = 'switch to Max: Ultra is used up until Thu 10:00'
+    const advised = account(A, { name: 'Max', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
+    const home = account(B, { name: 'Ultra', inUse: true })
     const away = on([{ ...advised, inUse: true, advice: null }, { ...home, inUse: false }], board([]))
     const there = on([advised, home], board([]))
     const out = run([there, there, away, away, there])
@@ -555,9 +566,9 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
   test('switch advice is told once while the user moves between other accounts', () => {
     // Final review j497: the signature held the in-use account, so a move from one non-target account to another
     // told the same target again.
-    const text = 'switch to Max 5x: it resets first (Thu 10:00) with 60% left'
-    const advised = account(A, { name: 'Max 5x', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
-    const one = account(B, { name: 'Max 20x', inUse: true })
+    const text = 'switch to Max: it resets first (Thu 10:00) with 60% left'
+    const advised = account(A, { name: 'Max', sevenDay: week(40, '2026-10-14T10:00:00Z'), advice: { kind: 'switch', text } })
+    const one = account(B, { name: 'Ultra', inUse: true })
     const two = account('tue-1800', { name: 'Pro' })
     const out = run([on([advised, one, two], board([])), on([advised, { ...one, inUse: false }, { ...two, inUse: true }], board([]))])
     expect(out[0].toasts).toEqual([{ title: 'Switch advised', text }])
@@ -566,7 +577,7 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
   })
 
   test('a next advice toasts nothing', () => {
-    const next = account(A, { advice: { kind: 'next', text: 'next, once Max 20x is used up' } })
+    const next = account(A, { advice: { kind: 'next', text: 'next, once Ultra is used up' } })
     const d = decide(inputs(on([next, account(B, { inUse: true })], board([]))))
     expect(d.toasts).toEqual([])
     expect(d.wake).toBeNull()
@@ -575,14 +586,14 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
   test('prompted account raises one reason per switch', () => {
     const reset = '2026-10-17T09:00:00Z'
     const asked = (since: string) => seen('sat-0900', { sevenDay: week(10, reset), prompt: true, promptSince: since })
-    const tracked = account(A, { name: 'Max 5x', inUse: false })
+    const tracked = account(A, { name: 'Max', inUse: false })
     const first = on([tracked, asked('2026-10-13T19:58:00Z')], board([]))
     const out = run([first, first, first, on([tracked], board([])), on([tracked, asked('2026-10-13T20:07:00Z')], board([]))])
     expect(out[0].wake).toEqual([{
       key: 'account:sat-0900',
       text: `the user is on an account the board does not track (key sat-0900, week resets ${dayClock(Date.parse(reset))} local): ` +
-        'ask whether to track it and its plan (Pro, Max 5x, Max 20x, Teams Standard or Teams Premium), then sessions.py ' +
-        'account track sat-0900 --plan pro|max5x|max20x|teams-standard|teams-premium; or, if it is a tracked account ' +
+        'ask whether to track it and its plan (Pro, Max, Ultra, Teams Standard or Teams Premium), then sessions.py ' +
+        'account track sat-0900 --plan pro|max|ultra|teams-standard|teams-premium; or, if it is a tracked account ' +
         'whose weekly reset moved, sessions.py account moved sat-0900 ' +
         '--into <that account>; or sessions.py account not-now|never sat-0900',
     }])
@@ -592,7 +603,7 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     // With no account tracked yet, nothing can have moved: no moved choice.
     const untracked = decide(inputs(on([asked('2026-10-13T19:58:00Z')], board([]))))
     expect(untracked.wake?.[0].text).not.toContain('moved')
-    expect(untracked.wake?.[0].text).toContain('sessions.py account track sat-0900 --plan pro|max5x|max20x')
+    expect(untracked.wake?.[0].text).toContain('sessions.py account track sat-0900 --plan pro|max|ultra')
   })
 })
 

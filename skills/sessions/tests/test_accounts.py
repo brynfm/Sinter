@@ -41,7 +41,7 @@ def request(path, action, resets, **extra):
     return accounts.apply_request(path, {'action': action, 'anchor': accounts.anchor_of(resets), **extra}, NOW)
 
 
-def track(path, resets, plan='max5x', **extra):
+def track(path, resets, plan='max', **extra):
     done, said = request(path, 'track', resets, plan=plan, **extra)
     assert done, said
 
@@ -175,7 +175,7 @@ def test_a_stray_at_limit_reading_keeps_the_new_account_in_use(path):
     read(path, RESET_A, percent=100, at=stamp(hours=-2))
     read(path, RESET_B, percent=20, at=stamp(hours=-1))
     track(path, RESET_A)
-    track(path, RESET_B, plan='max20x')
+    track(path, RESET_B, plan='ultra')
     read(path, RESET_A, percent=100, at=stamp())  # a session left on the exhausted account
     registry = accounts.load(path)
     assert registry.newest_anchor == accounts.anchor_of(RESET_B)
@@ -281,23 +281,82 @@ def test_an_inactive_seen_account_is_not_prompted(path):
     assert accounts.prompted(accounts.load(path), NOW) == ()
 
 
+def test_plans_are_pro_max_ultra_and_the_teams_seats():
+    # j74: Anthropic renamed Max 5x and Max 20x to Max and Ultra; sizes unchanged.
+    assert accounts.PLANS == ('pro', 'max', 'ultra', 'teams-standard', 'teams-premium')
+    assert [accounts.PLAN_LABELS[plan] for plan in accounts.PLANS] == ['Pro', 'Max', 'Ultra', 'Teams Standard',
+                                                                       'Teams Premium']
+    assert [accounts.PLAN_SIZES[plan] for plan in accounts.PLANS] == [1, 5, 20, 1.25, 6.25]
+    assert accounts.FIVE_HOUR_PLANS == ('pro', 'max', 'teams-standard', 'teams-premium')  # Ultra: weekly limits only
+
+
+def test_a_stored_old_plan_key_reads_as_its_new_plan_and_is_stored_so_on_the_next_write(path):
+    read(path, RESET_A, at=stamp(hours=-2))
+    read(path, RESET_B, at=stamp(hours=-1))
+    document = json.loads(path.read_text(encoding='utf-8'))
+    first, second = document['accounts']
+    first.update(state='tracked', plan='max20x', name='Max 20x', size=20)  # its default name
+    second.update(state='tracked', plan='max5x', name='Home', size=5)  # a name set by hand
+    path.write_text(json.dumps(document), encoding='utf-8')
+    a, b = account(path, RESET_A), account(path, RESET_B)
+    assert (a.plan, a.name, a.size) == ('ultra', 'Ultra', 20)
+    assert (b.plan, b.name, b.size) == ('max', 'Home', 5)
+    read(path, RESET_B, at=stamp())
+    stored = {item['anchor']: item for item in json.loads(path.read_text(encoding='utf-8'))['accounts']}
+    assert (stored[a.anchor]['plan'], stored[a.anchor]['name']) == ('ultra', 'Ultra')
+    assert (stored[b.anchor]['plan'], stored[b.anchor]['name']) == ('max', 'Home')
+
+
+def test_a_request_with_an_old_plan_key_applies_its_new_plan(path):
+    read(path, RESET_A, at=stamp(hours=-2))
+    read(path, RESET_B, at=stamp(hours=-1))
+    track(path, RESET_A, plan='max20x')
+    assert (account(path, RESET_A).plan, account(path, RESET_A).name, account(path, RESET_A).size) == ('ultra',
+                                                                                                    'Ultra', 20)
+    track(path, RESET_B, plan='pro')
+    assert request(path, 'set', RESET_B, plan='max5x')[0]
+    assert (account(path, RESET_B).plan, account(path, RESET_B).name) == ('max', 'Max')
+    assert request(path, 'set', RESET_B, plan='max10x') == (False, 'A plan is one of pro, max, ultra, teams-standard, '
+                                                                   'teams-premium.')
+
+
+def test_an_ultra_account_has_no_five_hour_limit(path):
+    def limited(plan, seven=None, five=None):
+        return accounts.Account(anchor=0, state='tracked', name=None, plan=plan, size=None, first_seen=stamp(),
+                                last_seen=stamp(), history=(), seven_day=seven, five_hour=five, at=stamp(),
+                                switched_in_at=None, snoozed_at=None)
+
+    full = window(100, stamp(hours=1))
+    assert not accounts.at_limit(limited('ultra', five=full), NOW)
+    assert accounts.at_limit(limited('ultra', seven=full, five=full), NOW)  # its week still limits it
+    assert accounts.at_limit(limited('max', five=full), NOW)
+    assert accounts.at_limit(limited(None, five=full), NOW)  # no plan known: as before
+    # An Ultra account's full five-hour reading never keeps the newest from it.
+    read(path, RESET_B, percent=40, at=stamp(hours=-2))
+    track(path, RESET_B, plan='ultra')
+    read(path, RESET_A, percent=40, at=stamp(hours=-1))
+    track(path, RESET_A, plan='max')
+    read(path, RESET_B, percent=40, at=stamp(), five_hour=full)
+    assert accounts.load(path).newest_anchor == accounts.anchor_of(RESET_B)
+
+
 def test_requests(path):
     read(path, RESET_A, percent=20, at=stamp(hours=-2))
     read(path, RESET_B, percent=30, at=stamp(hours=-1))
     track(path, RESET_A)
     tracked = account(path, RESET_A)
-    assert (tracked.state, tracked.plan, tracked.size, tracked.name) == ('tracked', 'max5x', 5, 'Max 5x')
+    assert (tracked.state, tracked.plan, tracked.size, tracked.name) == ('tracked', 'max', 5, 'Max')
     assert accounts.load(path).tracking
     track(path, RESET_B, plan='pro', size=2.5, name='Work')
     assert (account(path, RESET_B).size, account(path, RESET_B).name) == (2.5, 'Work')
 
     assert request(path, 'set', RESET_A, size=8)[0]
     assert account(path, RESET_A).size == 8
-    assert request(path, 'set', RESET_A, plan='max20x')[0]
-    assert (account(path, RESET_A).plan, account(path, RESET_A).size) == ('max20x', 8)  # a set size is kept
-    assert request(path, 'set', RESET_B, plan='max5x')[0]
+    assert request(path, 'set', RESET_A, plan='ultra')[0]
+    assert (account(path, RESET_A).plan, account(path, RESET_A).size) == ('ultra', 8)  # a set size is kept
+    assert request(path, 'set', RESET_B, plan='max')[0]
     assert (account(path, RESET_B).size, account(path, RESET_B).name) == (2.5, 'Work')
-    assert request(path, 'set', RESET_A, name='Home', size=accounts.PLAN_SIZES['max20x'])[0]
+    assert request(path, 'set', RESET_A, name='Home', size=accounts.PLAN_SIZES['ultra'])[0]
     assert request(path, 'set', RESET_A, plan='pro')[0]
     assert account(path, RESET_A).size == accounts.PLAN_SIZES['pro']  # a default size follows the plan
 
