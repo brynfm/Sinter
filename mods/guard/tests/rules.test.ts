@@ -200,14 +200,41 @@ describe('where a command runs', () => {
     blocked('G2', ['cd /c/Dev/ClaudeSessions && cd ../Acme && git add -A'], { sessions: acmeOnly })
   })
 
-  test('an unknown directory or an unknown project leaves the git rules off', () => {
-    allowed(['cd $X && git add -A'])
-    allowed(['git add -A'], { sessions: () => undefined })
+  // D-F1: a directory the command does not spell out (a variable, `cd -`, `popd` on an empty stack) is judged as the
+  // session's own; only literal sweeps judge there, since paths under an unknown folder cannot be read.
+  const atCwd = (dir: string) => dir === CWD
+  const unreadable = {
+    G2: ['cd $X && git add -A', 'cd "$(git rev-parse --show-toplevel)" && git add -A', 'cd -; git add .', 'popd; git add -A'],
+    G3: ['git -C "$R" commit -am x', 'cd $X && git commit -m x'],
+    G4: ['cd -; git reset --hard', 'git -C $R stash'],
+  }
+  test("a directory the command hides is judged as the session's project: the git rules stay on", () => {
+    for (const [rule, texts] of Object.entries(unreadable)) blocked(rule, texts, { sessions: atCwd })
+    blocked('G2', ['Set-Location $repo; git add .', 'Pop-Location; git add -A'], { shell: 'powershell', sessions: atCwd })
+    expect(verdict('cd $X && git add -A', { sessions: atCwd })).toContain("judged as this session's project")
+    expect(verdict('git add -A', { sessions: atCwd })).not.toContain("judged as this session's project")
   })
 
-  test('gitDirs lists each directory a git command runs in', () => {
+  test('there, files named by path still pass', () => {
+    allowed(['cd $X && git add src/a.ts', 'git -C "$R" commit -m x -- src/a.ts', 'cd $X && git status', 'cd - && git log'], {
+      sessions: atCwd,
+    })
+  })
+
+  test("the session's own folder outside a /sessions project, or not known, leaves them off", () => {
+    for (const texts of Object.values(unreadable)) allowed(texts, { sessions: (dir: string) => dir === 'C:/Dev/Other' })
+    allowed(['cd $X && git add -A'], { sessions: () => undefined })
+    allowed(['git add -A'], { sessions: () => undefined })
+    expect(judge(parse('cd $X && git add -A', 'bash', { cwd: null, home: HOME }), () => true)).toBeNull()
+  })
+
+  test('gitDirs lists each directory a git command runs in, the session folder for one it cannot read', () => {
     const parsed = parse('git status; git -C /c/Dev/x add a; cd $Y && git add b', 'bash', { cwd: CWD, home: HOME })
     expect(gitDirs(parsed)).toEqual([CWD, 'C:/Dev/x'])
+    expect(gitDirs(parse('git -C /c/Dev/x status; cd $Y && git add b', 'bash', { cwd: CWD, home: HOME }))).toEqual([
+      'C:/Dev/x',
+      CWD,
+    ])
   })
 })
 
@@ -228,6 +255,9 @@ describe('hookSkippingPushes: the directories of pushes that skip the hooks', ()
     'git -c user.name=x -c core.hooksPath=nul push',
     'cd /c/Dev/Acme && git push --no-verify',
     'git status; git push --no-verify',
+    'cd $X && git push --no-verify', // D-F1: a folder the command hides is the session's own
+    'git -C "$R" push --no-ver',
+    'git push --no-verify && cat <<EOF\nnever closed', // an uncertain parse is judged on what it read
   ]
   for (const text of skipping) test(`skips: ${JSON.stringify(text)}`, () => expect(dirs(text)).toEqual([CWD]))
   test('PowerShell too', () => expect(dirs('git push --no-verify origin main', 'powershell')).toEqual([CWD]))
@@ -257,8 +287,87 @@ describe('text that is not a command', () => {
     ])
   })
 
-  test('an uncertain parse is allowed', () => {
-    allowed(['git add -A "'])
+  // Bash runs the lines before a parse error and a command whose heredoc never closes (warning only), so an uncertain
+  // parse is judged on the commands it read; text a quote or heredoc swallowed is never read as commands.
+  test('an uncertain parse is judged on the commands it read', () => {
+    blocked('G2', ['git add -A\necho "unclosed', 'git add -A && cat <<EOF\nnever closed', 'git add . && git commit -F - <<EOF\nmsg'])
+    blocked('G1', ['python\necho "unclosed'])
+    allowed(['echo "git add -A', "echo 'git add -A", 'cat <<EOF\ngit add -A\npython', 'git commit -F - -- a.ts <<EOF\nmsg'])
+  })
+})
+
+// D-F8: a heredoc word with a dash or dot, and a PowerShell here-string right after `=`, parse for certain.
+describe('heredoc and here-string spellings', () => {
+  test('a heredoc word with a dash closes, so the sweep before it is read', () => {
+    blocked('G2', ['git add -A && git commit -F - <<END-MSG\nfix: x\nEND-MSG'])
+    blocked('G3', ['git commit -F - <<END-MSG\nfix: x\nEND-MSG'])
+    allowed(['git add a.ts && git commit -F - -- a.ts <<END-MSG\ngit add -A was wrong\nEND-MSG\necho done'])
+  })
+
+  test('a here-string after = keeps its body out of the commands', () => {
+    allowed(['$m=@"\nsay "it" and git add -A\n"@\ngit commit -m $m -- a.ts'], { shell: 'powershell' })
+    blocked('G2', ['$m=@"\nmsg\n"@\ngit add -A'], { shell: 'powershell' })
+  })
+})
+
+// D-F6: launch prefixes the guard unwraps.
+describe('launch prefixes', () => {
+  test('a runner or sudo before python with no program is G1', () => {
+    blocked('G1', [
+      'uv run python', 'uv run --with rich python', 'uv run --python 3.12 python', 'poetry run python', 'pipenv run python',
+      'pdm run python', 'hatch run python', 'rye run python', 'conda run -n x python', 'conda run --prefix ./env python',
+      'mamba run -n x python', 'sudo python', 'sudo -u bob python3', 'doas python',
+    ])
+    blocked('G1', ['uv run python', 'conda run -n x python', 'sudo python'], { shell: 'powershell' })
+  })
+
+  test('a runner with a program passes', () => {
+    allowed([
+      'uv run python -c "x"', 'uv run python f.py', 'uv run pytest -q', 'uv pip install x', 'uv sync', 'poetry install',
+      'poetry run pytest', 'conda run -n x python f.py', 'pipenv run python -m pytest', 'sudo apt-get install -y git',
+      'uv run', 'sudo -i',
+    ])
+  })
+
+  test('eval and sudo before git are read', () => {
+    blocked('G2', ['eval "git add -A"', "eval 'git add .'", 'eval git add -A', 'sudo git add -A'])
+    blocked('G3', ['sudo git commit -am x', 'sudo -u bob git commit -am x', 'doas git commit -am x'])
+    blocked('G3', ['sudo git commit -am x'], { shell: 'powershell' })
+    allowed(['eval "git add a.ts"', 'eval "$(ssh-agent -s)"', 'sudo git status'])
+  })
+})
+
+// D-F7: git forms that sweep or discard.
+describe('more git forms that sweep or discard', () => {
+  test('git rm of the tree or recursive is G4', () => {
+    blocked('G4', ['git rm -r .', 'git rm -rf src', 'git rm -r --cached build', 'git rm .', 'git rm --cached ./*', 'git rm -r :/'])
+    allowed(['git rm a.txt', 'git rm --cached a.txt', 'git rm -n -r .', 'git rm --dry-run -r src'])
+  })
+
+  test('checkout-index forced or of the whole index is G4; an export elsewhere passes', () => {
+    blocked('G4', [
+      'git checkout-index -f -a', 'git checkout-index -a', 'git checkout-index --all --force', 'git checkout-index -fa',
+      'git checkout-index -f -- a.txt', 'git checkout-index -a -f --prefix=./', 'git checkout-index -a --prefix=$X/',
+    ])
+    allowed(['git checkout-index -- a.txt', 'git checkout-index -u -- a.txt', 'git checkout-index -a -f --prefix=export/'])
+  })
+
+  test('bisect moves HEAD: G4; reading its log passes', () => {
+    blocked('G4', ['git bisect start', 'git bisect good', 'git bisect bad HEAD~3', 'git bisect reset', 'git bisect run make'])
+    allowed(['git bisect log', 'git bisect view', 'git bisect visualize', 'git bisect help', 'git bisect terms', 'git bisect'])
+  })
+
+  test('the tree spelled with a trailing wildcard sweeps', () => {
+    blocked('G2', ['git add ./*', 'git add .\\\\*', 'git add "./*"', 'git add **', 'git add "**/*"', "git add '*.*'", 'git add ../*'], {})
+    blocked('G2', ['git add .\\*', 'git add ./**'], { shell: 'powershell' })
+    blocked('G4', ['git stash push -- ./*', 'git reset -- "**/*"'])
+    allowed(['git add src/*', 'git add "src/*.ts"', 'git add ./src/a.ts'])
+  })
+
+  test('a wildcard pathspec in a commit is refused like a folder', () => {
+    blocked('G3', ["git commit -m x -- 'src/*'", 'git commit -m x -- "*.ts"', "git commit -m x -- 'a?.txt'", "git commit -m x -- 'f[12].ts'"])
+    allowed(['git commit -m "fix [x]? *now*" -- a.ts'])
+    expect(verdict("git commit -m x -- 'src/*'")).toContain('wildcard')
   })
 })
 

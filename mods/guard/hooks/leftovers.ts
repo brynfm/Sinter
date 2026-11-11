@@ -9,6 +9,7 @@
 // hand-back) and the main loop's own: `sessions.py strays`. Fails open: a failed stop changes nothing the agent reads.
 
 import type { EngineInterface, On } from 'claude-code'
+import { SHELL_TOOLS } from './shell.ts'
 
 const KEPT_OWNERS = 200
 
@@ -24,10 +25,11 @@ const stopOwner = async ($: EngineInterface, tasks: Tasks, owner: string) => {
 export const registerLeftovers = (on: On) => {
   const tasks: Tasks = new Map()
 
-  for (const tool of ['Bash', 'PowerShell'] as const) {
+  for (const { tool } of SHELL_TOOLS) {
     on('tool.call', { tool }, async ($, e, next) => {
       const ran = await next(e)
-      const task = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId
+      const result = ran.result as { backgroundTaskId?: string; taskId?: string } | undefined
+      const task = result?.backgroundTaskId ?? (tool === 'Monitor' ? result?.taskId : undefined) // Monitor: its watch
       if (task === undefined || e.agentId === undefined) return ran
       const held = tasks.get(e.agentId) ?? new Set<string>()
       held.add(task)

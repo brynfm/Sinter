@@ -19,7 +19,7 @@
 // quotes no `$` or backtick; no backslash before a quote; the value one quoted token (`--run "x"`, `--run='x'`).
 // Anything else: no cut, the words stay in the text, refused.
 
-const SESSIONS_MODE = /sessions\.py\s+(mode|restore)(\s|$)/i
+const SESSIONS_MODE = /sessions\.py[\s,]+(mode|restore)(\s|,|$)/i // `,`: a Start-Process argument list (D-F10)
 const SESSIONS_PY = /sessions\.py/i
 const ASK_VERB = /sessions\.py\s+ask(\s|$)/gi
 const CONTINUATION = /(?:\\|`)\r?\n/g
@@ -34,6 +34,8 @@ const ENV_TRICKS = [
   new RegExp(String.raw`(?<!\w)env:${NAME}(?!\w)`, 'i'),
   new RegExp(String.raw`SetEnvironmentVariable\s*\(\s*${NAME}(?!\w)`, 'i'),
   /(?<![\w-])env\s+(?:(?:-\S*|\w+=\S*)\s+)*?(?:-i|-|--ignore-environment)(?=\s|$)/i,
+  /-UseNewEnvironment\b/i, // D-F10: Start-Process with a fresh env
+  /(?<!\w)env:\\?CLAUDE\w*[*?]/i, // D-F10: `Remove-Item env:CLAUDE*`
 ]
 
 export const TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".'

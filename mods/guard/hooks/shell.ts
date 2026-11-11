@@ -1,11 +1,21 @@
 // The guard's shell parser (design §4.1): splits a Bash or PowerShell command line into the simple commands it
 // runs, each with its words, whether its stdin is redirected, and the directory it runs in. Pure, no `$`.
 // Anything it cannot read for certain (an unbalanced quote or bracket, an unterminated heredoc) sets
-// `uncertain`, and the guard then allows the call: such a command fails in the shell anyway.
+// `uncertain`; the guard still judges the commands read (D-F8: Bash runs the lines before a parse error, and a
+// command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
 export type Shell = 'bash' | 'powershell'
 export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell }
-export type Parsed = { commands: Command[]; uncertain: boolean; home?: string }
+// fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
+export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
+
+// The engine's tools that run a shell command, with the shells each may use (D-F11: claude-code.d.ts
+// BuiltinToolInputs; Monitor's `command` is a "Shell command or script", its shell not stated: read as both).
+export const SHELL_TOOLS: readonly { tool: 'Bash' | 'PowerShell' | 'Monitor'; shells: readonly Shell[] }[] = [
+  { tool: 'Bash', shells: ['bash'] },
+  { tool: 'PowerShell', shells: ['powershell'] },
+  { tool: 'Monitor', shells: ['bash', 'powershell'] },
+]
 export type Where = { cwd: string | null; home?: string }
 
 type Word = { v: string; subs: string[] }
@@ -19,7 +29,7 @@ const HEREDOC_MARK = '<< \u0001'
 export const parse = (text: string, shell: Shell, where: Where): Parsed => {
   const st: State = { uncertain: false, depth: 0 }
   const commands = run(text, shell, where.cwd, where.home, false, st)
-  return { commands, uncertain: st.uncertain, home: where.home }
+  return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
 }
 
 // The command word as the rules compare it: basename, lower case, `.exe` dropped.
@@ -100,20 +110,28 @@ const run = (
 
 // ---- Bash heredocs: bodies out first, over the whole text, so no later pass reads them (design §4.1 step 1).
 
-const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))/g
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"\\\u0001]+))/g // unquoted word: what bash reads as one (`END-MSG`, D-F8), never HEREDOC_MARK
 
 type HeredocOp = { start: number; end: number; strip: boolean; word: string }
 
 const heredocOps = (line: string): HeredocOp[] => {
   // A `<<` inside single quotes is text; one inside double quotes may sit in a `$(...)`, so it counts.
+  // A `<<` inside `$((...))` or `((...))` is a shift, not a heredoc.
   const quoted: boolean[] = []
   let single = false
   let double = false
+  let arithmetic = 0
   for (let i = 0; i < line.length; i++) {
-    quoted[i] = single
+    quoted[i] = single || arithmetic > 0
     const c = line[i]
     if (c === '\\' && !single) {
       quoted[i + 1] = single
+      i++
+    } else if (!single && c === '(' && line[i + 1] === '(') {
+      arithmetic++
+      i++
+    } else if (!single && arithmetic > 0 && c === ')' && line[i + 1] === ')') {
+      arithmetic--
       i++
     } else if (c === "'" && !double) single = !single
     else if (c === '"' && !single) double = !double
@@ -459,7 +477,7 @@ const tokenizePs = (s: string, st: State): Tok[] => {
     } else if (c === '#' && word === null) {
       const nl = s.indexOf('\n', i)
       i = nl < 0 ? s.length : nl
-    } else if (c === '@' && (n === "'" || n === '"') && word === null && /^[ \t]*\n/.test(s.slice(i + 2))) {
+    } else if (c === '@' && (n === "'" || n === '"') && (word === null || /[=(,]$/.test(word)) && /^[ \t]*\n/.test(s.slice(i + 2))) {
       const open = s.indexOf('\n', i + 2)
       const close = s.indexOf('\n' + n + '@', open)
       if (close < 0) st.uncertain = true
@@ -644,12 +662,45 @@ const pastOptions = (a: string[], values: RegExp): number => {
   return i
 }
 
+// `<runner> run [options] <command>`: the options that take the next word, by runner.
+const RUNNERS: Record<string, RegExp> = {
+  uv: /^(-[pCfP]|--(with|with-editable|with-requirements|python|env-file|extra|no-extra|group|no-group|only-group|package|directory|project|index|default-index|index-url|extra-index-url|find-links|config-file|config-setting|cache-dir|color|resolution|prerelease|exclude-newer|index-strategy|keyring-provider|link-mode|python-preference|refresh-package|reinstall-package|upgrade-package|no-binary-package|no-build-package|allow-insecure-host))$/,
+  poetry: /^(-[CP]|--(directory|project))$/,
+  pipenv: /^$/,
+  pdm: /^(-p|--(project|venv))$/,
+  hatch: /^$/,
+  rye: /^--pyproject$/,
+  conda: /^(-[np]|--(name|prefix|cwd))$/,
+  mamba: /^(-[np]|--(name|prefix|cwd))$/,
+  micromamba: /^(-[np]|--(name|prefix|cwd))$/,
+}
+const SUDO_VALUES = /^(-[ugChpDrtUT]|--(user|group|close-from|host|prompt|chdir|role|type|other-user|command-timeout))$/
+
+// The words a launch prefix runs, or null when `a` starts with none.
+const launcher = (a: string[]): string[] | null => {
+  const name = cmdName(a[0])
+  if (name === 'sudo' || name === 'doas') {
+    const rest = a.slice(pastOptions(a, SUDO_VALUES))
+    let i = 0
+    while (i < rest.length && ASSIGN.test(rest[i])) i++
+    return rest.slice(i)
+  }
+  const values = Object.hasOwn(RUNNERS, name) ? RUNNERS[name] : undefined
+  if (values === undefined || a[1] !== 'run') return null
+  return a.slice(1).slice(pastOptions(a.slice(1), values))
+}
+
 const normalize = (argv: string[], shell: Shell): string[] => {
   // PowerShell's stop-parsing `--%` hands the rest of the line to the program as it stands: drop the marker so the
   // rules see the arguments (Fable review C2).
   let a = shell === 'powershell' ? argv.filter(word => word !== '--%') : argv.slice()
   while (a.length > 0) {
     const first = a[0]
+    const launched = launcher(a) // D-F6: sudo and the Python runners, real programs in either shell
+    if (launched !== null) {
+      a = launched
+      continue
+    }
     if (shell === 'powershell') {
       if (first === '&' || first === '.') a = a.slice(1)
       else if (/^\$[\w:]+$/.test(first) && /^[-+*/%]?=$/.test(a[1] ?? '')) a = a.slice(2)
@@ -704,9 +755,11 @@ const nested = (
     return k > 0 && k + 1 < argv.length ? run(argv[k + 1], 'bash', dir, home, stdin, st) : []
   }
   if (name === 'cmd') {
+    // cmd has no backslash escape: doubled, the Bash reading keeps each one (`C:\*.py`, D-F9).
     const k = argv.findIndex((a, i) => i > 0 && /^\/\/?[ck]$/i.test(a))
-    return k > 0 ? run(argv.slice(k + 1).join(' '), 'bash', dir, home, stdin, st) : []
+    return k > 0 ? run(argv.slice(k + 1).join(' ').replace(/\\/g, '\\\\'), 'bash', dir, home, stdin, st) : []
   }
+  if (name === 'eval' && shell === 'bash') return run(argv.slice(1).join(' '), 'bash', dir, home, stdin, st) // D-F6
   if (name === 'powershell' || name === 'pwsh') {
     for (let i = 1; i < argv.length; i++) {
       const a = argv[i]

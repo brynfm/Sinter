@@ -66,6 +66,9 @@ describe('G5 a search over a whole drive or home folder', () => {
     'Set-Location C:\\; gci -Recurse',
     'cmd /c dir /s /b C:\\',
     'bash -c "find / -name x"',
+    'Get-ChildItem C:\\*.sln -Recurse', // D-F9: a wildcard in the root
+    'gci -r C:\\Users\\*\\x',
+    'cmd /c dir /s C:\\*.py',
   ]
   for (const text of refusedPowerShell) {
     test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
@@ -114,6 +117,8 @@ describe('G5 a search over a whole drive or home folder', () => {
     'find /c "text" notes.txt', // Windows find: a text search of one file, /c = count
     'where python',
     'where.exe python',
+    'Get-ChildItem src\\*.ts -Recurse',
+    'gci -r *.ts',
   ]
   for (const text of allowedPowerShell) {
     test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())
@@ -132,8 +137,9 @@ describe('G5 a search over a whole drive or home folder', () => {
     expect(said).toContain('bundled-skills')
   })
 
-  test('an unreadable command is left to the shell', () => {
-    expect(verdict('find / -name "x')).toBeNull()
+  test('an uncertain parse is judged on what it read; text a quote swallowed is not a command', () => {
+    expect(verdict('find / -name x\necho "unclosed')).toContain('guard G5')
+    expect(verdict('echo "find / -name x')).toBeNull()
   })
 })
 

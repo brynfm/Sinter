@@ -11,7 +11,7 @@ export type SessionsAt = (dir: string) => boolean | undefined
 export type KindOf = (path: string) => 'file' | 'dir' | 'other' | undefined
 
 export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = () => undefined): string | null => {
-  if (parsed.uncertain) return null
+  // An uncertain parse is judged too: what was read is what the shell runs (shell.ts header).
   for (const cmd of parsed.commands) {
     const tooWide = driveSearch(cmd, parsed.home)
     if (tooWide) return tooWide
@@ -23,19 +23,25 @@ export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = (
     }
     if (name !== 'git') continue
     const git = splitGit(cmd, parsed.home)
-    if (git === null || git.dir === null || sessionsAt(git.dir) !== true) continue
+    // D-F1: a folder the command hides is judged as the session's; path questions keep it unknown, so only literal
+    // sweeps (`-A`, `.`, no paths, `--hard`) refuse there.
+    const project = git?.dir ?? parsed.fallbackDir
+    if (git === null || project === null || sessionsAt(project) !== true) continue
     const refused = gitRule(git.sub, git.args, git.dir, kindOf)
-    if (refused) return `${refused} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
+    if (!refused) continue
+    const hidden = git.dir === null ? " (Directory not readable from the command: judged as this session's project.)" : ''
+    return `${refused}${hidden} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
   }
   return null
 }
 
-// The directories the call's git commands run in, each once; a git command whose directory is unknown is left out.
+// The directories the call's git commands run in, each once; one the command hides is the session's (D-F1).
 export const gitDirs = (parsed: Parsed): string[] => {
   const dirs: string[] = []
   for (const cmd of parsed.commands) {
     if (cmdName(cmd.argv[0]) !== 'git') continue
-    const dir = splitGit(cmd, parsed.home)?.dir
+    const git = splitGit(cmd, parsed.home)
+    const dir = git === null ? null : (git.dir ?? parsed.fallbackDir)
     if (dir && !dirs.includes(dir)) dirs.push(dir)
   }
   return dirs
@@ -143,16 +149,16 @@ const splitGit = (cmd: Command, home?: string): Git | null => {
 const NO_VERIFY = '--no-verify'
 const HOOKS_PATH = /^core\.hookspath(=|$)/i
 
-// The directories of the call's pushes that skip the hooks, each once; one whose directory is unknown is left out.
+// The directories of the call's pushes that skip the hooks, each once; one the command hides is the session's (D-F1).
 export const hookSkippingPushes = (parsed: Parsed): string[] => {
-  if (parsed.uncertain) return []
   const dirs: string[] = []
   for (const cmd of parsed.commands) {
     if (cmdName(cmd.argv[0]) !== 'git') continue
     const git = splitGit(cmd, parsed.home)
-    if (git === null || git.sub !== 'push' || git.dir === null) continue
+    const dir = git?.dir ?? parsed.fallbackDir
+    if (git === null || git.sub !== 'push' || dir === null) continue
     const skips = git.args.some(x => x.length >= 8 && NO_VERIFY.startsWith(x)) || git.configs.some(c => HOOKS_PATH.test(c))
-    if (skips && !dirs.includes(git.dir)) dirs.push(git.dir)
+    if (skips && !dirs.includes(dir)) dirs.push(dir)
   }
   return dirs
 }
@@ -189,7 +195,9 @@ const options = (args: string[], shortValues: string, longValues: string[]): Opt
 }
 
 const has = (o: Opts, ...names: string[]) => names.some(n => o.flags.has(n))
-const SWEEP = new Set(['.', './', '.\\', '*', ':', ':/', ':/*', ':/.', ':(top)', ':(top).', ':(top)*'])
+const SWEEP = new Set(['.', './', '.\\', '*', '**', '**/*', '*.*', ':', ':/', ':/*', ':/.', ':(top)', ':(top).', ':(top)*'])
+// A trailing `/*`, `/**` or `\*` names what is in the folder before it: `./*` is `.` (D-F7).
+const bare = (path: string) => path.replace(/(?:[\\/]\*\*?)+$/, '') || path
 
 // A path naming the working folder or a folder above it (`..`, `../MyProject`, its absolute path) takes in the
 // whole folder, like `.`.
@@ -201,7 +209,7 @@ const climbs = (path: string, dir: string | null): boolean => {
   return here === target || here.startsWith(target + '/')
 }
 
-const sweeping = (o: Opts, dir: string | null) => o.paths.find(p => SWEEP.has(p) || climbs(p, dir))
+const sweeping = (o: Opts, dir: string | null) => o.paths.find(p => SWEEP.has(bare(p)) || climbs(bare(p), dir))
 
 const kindAt = (kindOf: KindOf, dir: string | null, path: string) => {
   const to = resolvePath(dir, path)
@@ -238,6 +246,23 @@ const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf
     case 'rebase':
     case 'pull':
       return g4(sub, args)
+    case 'rm': {
+      // D-F7: deletes and stages; recursive or the whole tree takes other sessions' files.
+      const o = options(args, '', ['--pathspec-from-file'])
+      if (has(o, '-n', '--dry-run')) return null
+      return has(o, '-r') || sweeping(o, dir) ? g4('rm', args) : null
+    }
+    case 'checkout-index': {
+      // D-F7: `-f` overwrites unstaged edits, `-a` writes every file. An export to another folder leaves the tree alone.
+      const o = options(args, '', [])
+      if (!has(o, '-f', '--force', '-a', '--all')) return null
+      const prefix = args.find(x => x.startsWith('--prefix='))?.slice('--prefix='.length)
+      if (prefix && resolvePath(dir, prefix) !== null && !climbs(prefix, dir)) return null
+      return g4('checkout-index', args)
+    }
+    case 'bisect':
+      // D-F7: every step moves HEAD under the other sessions; reading the log does not.
+      return args.length === 0 || ['log', 'view', 'visualize', 'help', 'terms'].includes(args[0]) ? null : g4('bisect', args)
     default:
       return null
   }
@@ -269,7 +294,8 @@ const COMMIT_LONG_VALUES = [
 const commit = (args: string[], dir: string | null, kindOf: KindOf): string | null => {
   const o = options(args, 'mFCct', COMMIT_LONG_VALUES)
   if (has(o, '--dry-run')) return null
-  const folder = o.paths.find(p => kindAt(kindOf, dir, p) === 'dir')
+  const wildcard = o.paths.find(p => /[*?[]/.test(p)) // D-F7: matches files in any folder, unknown on disk
+  const folder = wildcard ?? o.paths.find(p => kindAt(kindOf, dir, p) === 'dir')
   let why: string | null = null
   if (has(o, '-a', '--all')) why = 'takes every tracked change in the shared tree (`-a`)'
   else if (has(o, '--amend')) why = "rewrites the last commit, which may be another session's (`--amend`)"
@@ -278,7 +304,7 @@ const commit = (args: string[], dir: string | null, kindOf: KindOf): string | nu
   else if (o.paths.length === 0 && !has(o, '--pathspec-from-file'))
     why = "names no paths, so it takes the whole shared index, other sessions' staged files included"
   else if (folder !== undefined)
-    why = `names a folder (\`${folder}\`), which takes every change under it, other sessions' edits included; name your files`
+    why = `names a ${folder === wildcard ? 'wildcard' : 'folder'} (\`${folder}\`), which takes every change ${folder === wildcard ? 'it matches' : 'under it'}, other sessions' edits included; name your files`
   if (why === null) return null
   return `guard G3: this \`git commit\` ${why}. Commit by pathspec: \`git commit -m "..." -- <your paths>\` (or \`-F <file> -- <paths>\`).`
 }

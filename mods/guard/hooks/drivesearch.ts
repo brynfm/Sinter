@@ -11,7 +11,8 @@ const VARIABLE = /^(\$\{?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|\$env:(HOME
 // Whether `path` names a drive, the filesystem's root, a home folder or the folder holding the homes.
 export const drivePath = (path: string, dir: string | null, home?: string): boolean => {
   if (path === '') return false
-  const text = path.replace(/\\/g, '/').replace(/(\/\*+)+$/, '/')
+  // Cut from the first segment holding a wildcard: `C:\*.sln`, `C:\Users\*\x` search from `C:/`, `C:/Users/` (D-F9).
+  const text = path.replace(/\\/g, '/').replace(/\/[^/]*[*?].*$/, '/')
   if (VARIABLE.test(text.replace(/\/+$/, ''))) return true
   if (/^\/+$/.test(text) || /^\/mnt\/[a-zA-Z]\/*$/.test(text)) return true
   const posix = dir?.startsWith('/') ?? false

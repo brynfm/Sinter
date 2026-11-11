@@ -3,7 +3,7 @@
 // up for /sessions. It fails open: any error lets the command through and leaves a line in the error log.
 
 import type { EngineInterface, Register } from 'claude-code'
-import { parse, resolvePath, type Shell } from './shell.ts'
+import { parse, resolvePath, SHELL_TOOLS, type Shell } from './shell.ts'
 import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
@@ -162,13 +162,16 @@ export const register: Register = (on, options) => {
     return deny ? { deny } : next(e)
   }).catch(($, e, next) => next(e))
 
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const deny = await verdict($, e.command, 'bash')
-    return deny ? { deny } : next(e)
-  }).catch(($, e, next) => next(e))
-
-  on('tool.call', { tool: 'PowerShell' }, async ($, e, next) => {
-    const deny = await verdict($, e.command, 'powershell')
-    return deny ? { deny } : next(e)
-  }).catch(($, e, next) => next(e))
+  // Every tool that runs a shell command (SHELL_TOOLS, D-F11); one whose shell is not stated is read as each.
+  for (const { tool, shells } of SHELL_TOOLS) {
+    on('tool.call', { tool }, async ($, e, next) => {
+      const command = (e as { command?: unknown }).command
+      if (typeof command !== 'string') return next(e)
+      for (const shell of shells) {
+        const deny = await verdict($, command, shell)
+        if (deny) return { deny }
+      }
+      return next(e)
+    }).catch(($, e, next) => next(e))
+  }
 }

@@ -59,14 +59,30 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
     writes.push({ path: slashes(e.path), text: e.text })
     return { value: undefined }
   })
-  for (const tool of ['Bash', 'PowerShell'] as const) {
+  for (const tool of ['Bash', 'PowerShell', 'Monitor'] as const) {
     on('tool.call', { tool }, ($, e) => {
-      seen.push((e as { command: string }).command)
+      seen.push((e as { command?: string }).command ?? '(no command)')
       return { deny: 'reached the tool' }
     })
   }
   return { seen, writes }
 }
+
+// D-F11: the engine's Monitor tool runs a shell command too (claude-code.d.ts BuiltinToolInputs.Monitor.command).
+test('a Monitor command meets the same rules, read as Bash and as PowerShell', async ($, on) => {
+  const { seen } = world(on)
+  const call = (command?: string) =>
+    $.tool.call({ tool: 'Monitor', description: 'watch', timeout_ms: 1000, ...(command === undefined ? {} : { command }) } as never)
+  const swept = (await call('git add -A')) as { deny?: string }
+  const python = (await call('until python; do sleep 1; done')) as { deny?: string }
+  const powershell = (await call('Set-Location $repo; git add .')) as { deny?: string }
+  await call('until [ -f done.txt ]; do sleep 5; done')
+  await call()
+  expect(swept.deny).toContain('guard G2')
+  expect(python.deny).toContain('guard G1')
+  expect(powershell.deny).toContain('guard G2')
+  expect(seen).toEqual(['until [ -f done.txt ]; do sleep 5; done', '(no command)'])
+})
 
 test('refuses python with no program in a Bash call, naming the rule', async ($, on) => {
   const { seen } = world(on)

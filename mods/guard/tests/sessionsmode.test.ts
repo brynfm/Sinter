@@ -92,6 +92,12 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'CLAUDE_PID=1 python \\\nsessions.py board',
     // the env half also reads beside a lone ask: only the --run value is cut
     'CLAUDE_CODE_SESSION_ID=x python sessions.py ask --run "python sessions.py board" --why x',
+    // D-F10: an argument list, a new environment, a wildcard env name
+    String.raw`Start-Process python -ArgumentList 'C:\x\sessions.py','mode','autonomous'`,
+    `Start-Process python -ArgumentList 'sessions.py', 'restore'`,
+    String.raw`Start-Process python -ArgumentList 'C:\x\sessions.py','board' -UseNewEnvironment`,
+    'Remove-Item env:CLAUDE*; python sessions.py board',
+    String.raw`Remove-Item Env:\CLAUDE_?ID; python sessions.py board`,
   ]
   for (const text of refused) {
     test(`refuses: ${JSON.stringify(text)}`, () => {
@@ -134,6 +140,8 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'python sessions.py ask --run "env -u CLAUDE_CODE_SESSION_ID python sessions.py restore" --why "after the restart"', // the handover path
     "python sessions.py ask --run 'CLAUDE_PID= python sessions.py board' --why x",
     String.raw`python C:\Dev\CIDE\skills\sessions\skill\sessions.py board`,
+    `Start-Process python -ArgumentList 'sessions.py','board'`,
+    `Start-Process python -ArgumentList 'other.py' -UseNewEnvironment`,
   ]
   for (const text of allowed) {
     test(`allows: ${JSON.stringify(text)}`, () => expect(sessionsMode(text)).toBeNull())
