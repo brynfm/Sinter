@@ -15,6 +15,9 @@
     python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
     python cide.py chat-pack [--out DIR]      CIDE's skills for Claude chat: a plugin zip, skill zips, instructions
     python cide.py doctor --json              read-only survey of this machine before any install
+    python cide.py clear-allow [--apply]      remove allow rules the machine list does not name; plan first
+    python cide.py admin-kit [--out DIR]      a zip an organization's admin reads to approve CIDE's mods
+    python cide.py account-window --name NAME the shortcut line for a second Claude account (INSTALL.md)
 """
 import sys
 

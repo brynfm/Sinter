@@ -97,6 +97,11 @@ def private_pattern(names: list[str]) -> re.Pattern:
     return re.compile('|'.join(part(name) for name in names))
 
 
+def unchecked_note(cide: Path) -> list[str]:
+    """A missing list turns the private-name guard off: say so (not a refusal: a colleague's clone has no list)."""
+    return [] if _names(cide) else [f'Private names not checked: no {PRIVATE_NAMES}.']
+
+
 def private_hits(cide: Path) -> list[str]:
     """`path: name` for each tracked file holding a listed name (j7): a clone holds them all, so export-ignore is no
     shelter. Binaries skipped."""
@@ -165,4 +170,6 @@ def pack(cide: Path, out_dir: Path, now: datetime) -> list[str]:
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)  # gone after the replace; after a failure no .part is left
-    return [f'Packed {posix(path)}: {path.stat().st_size} bytes, {count} files.']
+    lines = [f'Packed {posix(path)}: {path.stat().st_size} bytes, {count} files.']
+    lines += unchecked_note(cide)
+    return lines

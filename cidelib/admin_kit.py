@@ -48,7 +48,10 @@ def _permissions(cide: Path, system: str) -> dict:
     done = pack._git(cide, 'show', f'HEAD:{DENY_SOURCE}')
     if done.returncode != 0:
         raise Refusal(f'HEAD holds no {DENY_SOURCE}: {done.stderr.strip()}')
-    deny = json.loads(done.stdout)['settings']['permissions']['deny']
+    try:
+        deny = json.loads(done.stdout)['settings']['permissions']['deny']
+    except (ValueError, KeyError, TypeError) as error:
+        raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
                                       f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}
@@ -188,4 +191,5 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None) -> list[
     digest = hashlib.sha256(buffer.getvalue()).hexdigest()
     checked = ('NOT validated: the kit says how' if files['VALIDATE.txt'].startswith(b'Not run')
                else 'validated by Claude Code')
-    return [f'Admin kit {posix(path)}: {len(files)} files, {checked}.', f'SHA-256 {digest}']
+    return [f'Admin kit {posix(path)}: {len(files)} files, {checked}.', f'SHA-256 {digest}',
+            *pack.unchecked_note(cide)]

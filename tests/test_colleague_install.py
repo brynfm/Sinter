@@ -712,6 +712,15 @@ def test_cide_py_usage_names_the_colleague_flags():
     assert 'install --machine-file [PATH]' in cide.__doc__ and '--root FOLDER' in cide.__doc__
 
 
+def test_cide_py_usage_names_every_command():
+    import re
+    import cide
+    source = (ROOT / 'cide.py').read_text(encoding='utf-8')
+    commands = re.findall(r"sub\.add_parser\('([a-z-]+)'", source)
+    assert 'clear-allow' in commands and 'admin-kit' in commands and 'account-window' in commands
+    assert [name for name in commands if f'cide.py {name}' not in cide.__doc__] == []
+
+
 def test_an_old_python_gets_one_plain_line_before_cidelib_loads(monkeypatch, capsys):
     """Final review: on 3.9 (Apple's python3) cidelib died at import with a TypeError (a `str | None` field). The guard
     sits above the first cidelib import; what runs before it parses on old Pythons."""

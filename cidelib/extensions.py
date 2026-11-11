@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from cidelib.config import Refusal, posix, read_json
+from cidelib.config import Refusal, context_list_label, posix, read_json
 from cidelib.process import run_bounded, which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
@@ -167,7 +167,7 @@ def plan(ctx) -> Extensions | None:
     if needed is None:
         return None
     if not isinstance(needed, list) or not all(isinstance(name, str) and name for name in needed):
-        raise Refusal(f'"vscode_extensions" in machines/{ctx.machine_name}.json must be a list of extension ids.')
+        raise Refusal(f'"vscode_extensions" in {context_list_label(ctx)} must be a list of extension ids.')
     home = Path(ctx.values['home'])
     editors, vscode_counted = [], False
     for editor in EDITORS:

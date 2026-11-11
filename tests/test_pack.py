@@ -99,7 +99,7 @@ def test_version_is_the_commit_and_the_date(tmp_path):
 def test_it_prints_the_zips_path_size_and_file_count(tmp_path):
     folder = repo(tmp_path)
     sha = git(folder, 'rev-parse', 'HEAD')
-    [line] = pack.pack(folder, tmp_path, NOW)
+    line, *_ = pack.pack(folder, tmp_path, NOW)
     path = tmp_path / f'CIDE-2026-10-30-{sha[:7]}.zip'
     assert line == f'Packed {path.as_posix()}: {path.stat().st_size} bytes, {len(SHIPPED) + 2} files.'
 
@@ -329,3 +329,13 @@ def test_a_name_marked_with_a_tilde_counts_inside_a_longer_word(tmp_path):
 
 def test_no_list_means_nothing_to_check(tmp_path):
     assert pack.private_hits(repo(tmp_path)) == []
+
+
+NOT_CHECKED = f'Private names not checked: no {pack.PRIVATE_NAMES}.'
+
+
+def test_no_list_adds_a_line_saying_names_were_not_checked_and_a_list_adds_none(tmp_path):
+    folder = repo(tmp_path)
+    assert NOT_CHECKED in pack.pack(folder, tmp_path / 'one', NOW)
+    names_file(folder, 'secret-game\n')
+    assert NOT_CHECKED not in pack.pack(folder, tmp_path / 'two', NOW)

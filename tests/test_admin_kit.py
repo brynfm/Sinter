@@ -256,3 +256,26 @@ def test_the_command_runs_through_cide_py(tmp_path, capsys, monkeypatch):
     assert code == 0
     assert list((tmp_path / 'given').glob('cide-admin-kit-*.zip'))
     assert 'NOT validated' in capsys.readouterr().out
+
+
+def test_no_list_adds_a_line_saying_names_were_not_checked_and_a_list_adds_none(tmp_path):
+    folder = repo(tmp_path)
+    line = f'Private names not checked: no {admin_kit.pack.PRIVATE_NAMES}.'
+    assert line in admin_kit.build(folder, tmp_path / 'one', NOW, None)
+    (folder / admin_kit.pack.PRIVATE_NAMES).write_text('secret-game\n', encoding='utf-8')
+    (folder / '.gitignore').write_text(f'{admin_kit.pack.PRIVATE_NAMES}\n', encoding='utf-8')
+    git(folder, 'add', '.gitignore')
+    git(folder, 'commit', '-q', '-m', 'ignore')
+    assert line not in admin_kit.build(folder, tmp_path / 'two', NOW, None)
+
+
+def test_a_list_without_deny_rules_refuses_with_a_plain_line(tmp_path):
+    folder = repo(tmp_path)
+    source = folder / admin_kit.DENY_SOURCE
+    data = json.loads(source.read_text(encoding='utf-8'))
+    del data['settings']['permissions']['deny']
+    source.write_text(json.dumps(data), encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'no deny')
+    with pytest.raises(Refusal, match='deny'):
+        admin_kit.build(folder, tmp_path / 'out', NOW, None)

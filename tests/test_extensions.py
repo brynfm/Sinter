@@ -3,8 +3,21 @@ machines/<name>.json) against VS Code's list, installs what is missing, updates 
 one only when the user names it (`--remove-extension`)."""
 import json
 
+import pytest
+
 from helpers import ROOT, World
 from cidelib import extensions, process
+
+
+def test_a_local_list_with_a_bad_vscode_extensions_names_its_own_file(tmp_path):
+    from types import SimpleNamespace
+    from cidelib import config
+    path = tmp_path / 'machine.local.json'
+    ctx = SimpleNamespace(machine={'vscode_extensions': 'oops'}, machine_name=config.LOCAL, machine_path=path,
+                          cide=tmp_path / 'cide', values={'home': str(tmp_path)})
+    with pytest.raises(config.Refusal) as refused:
+        extensions.plan(ctx)
+    assert path.as_posix() in str(refused.value) and 'machines/' not in str(refused.value)
 
 
 def machine(world, needed=('anthropic.claude-code', 'mechatroner.rainbow-csv')):
