@@ -34,7 +34,15 @@ def get(url):
 
 def cide_here(tmp_path):
     (tmp_path / 'cide').mkdir(exist_ok=True)
+    agreement(tmp_path)
     return tmp_path
+
+
+def agreement(cide):
+    """CIDE's own project set up for /sessions: where its board, which shows raised reports, is read."""
+    rules = cide / '.claude' / 'rules'
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / 'sessions.md').write_text('# Working with the other sessions\n', encoding='utf-8')
 
 
 def test_only_announced_changes_that_touch_cide():
@@ -103,6 +111,49 @@ def test_a_page_with_no_table_is_a_failure_not_silence(tmp_path, capsys):
 
 def test_no_cide_folder_never_reads_the_network(tmp_path, monkeypatch):
     monkeypatch.setattr(updates, 'cide_folder', lambda claude: None)
+    def forbidden(url):
+        raise AssertionError('read the network')
+    assert updates.run_updates(tmp_path, NOW, weekly=True, get=forbidden, installed=lambda: None) == 0
+
+
+def down(url):
+    raise OSError('no network')
+
+
+def test_three_failed_weekly_runs_raise_one_report_and_a_fourth_none(tmp_path, monkeypatch):
+    # F13: a failure printed to the detached scan's DEVNULL ended the feature with no notice
+    raised = []
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
+    claude = cide_here(tmp_path)
+    for day in range(2):
+        assert updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=down, installed=lambda: None) == 1
+    assert raised == []
+    assert updates.run_updates(claude, NOW + timedelta(days=2), weekly=True, get=down, installed=lambda: None) == 1
+    assert len(raised) == 1 and raised[0][2] == 'updates check cannot read its sources: no network'
+    assert updates.run_updates(claude, NOW + timedelta(days=3), weekly=True, get=down, installed=lambda: None) == 1
+    assert len(raised) == 1  # once per streak
+
+
+def test_a_good_run_ends_the_failure_streak(tmp_path, monkeypatch):
+    raised = []
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
+    claude = cide_here(tmp_path)
+    for day in range(2):
+        updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=down, installed=lambda: None)
+    assert updates.run_updates(claude, NOW + timedelta(days=2), weekly=True, get=get, installed=lambda: None) == 0
+    raised.clear()
+    for day in range(9, 11):
+        updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=down, installed=lambda: None)
+    assert raised == []  # two failures since the good run: no streak of three yet
+
+
+def test_a_machine_whose_cide_folder_is_not_set_up_for_sessions_fetches_nothing(tmp_path, monkeypatch):
+    # F13: CIDE's raised reports show only on CIDE's own board, which needs its project set up for /sessions
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path / 'cide-clone')
+    (tmp_path / 'cide-clone').mkdir()
+
     def forbidden(url):
         raise AssertionError('read the network')
     assert updates.run_updates(tmp_path, NOW, weekly=True, get=forbidden, installed=lambda: None) == 0
