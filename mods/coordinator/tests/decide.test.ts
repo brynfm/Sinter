@@ -416,11 +416,24 @@ describe('usage', () => {
     expect(after.wake?.[0].text).toContain('usage window reset')
   })
 
-  test('an API error after a wake holds until the reset, or fifteen minutes when none is known', () => {
-    const toReset = decide(inputs(stalled, { usageSuspect: true, usage: { percentUsed: 40, resetsAt: '2026-10-13T20:30:00Z' } }))
-    expect(toReset.memory.holdUntil).toBe(Date.parse('2026-10-13T20:30:00Z'))
-    const unknown = decide(inputs(stalled, { usageSuspect: true }))
-    expect(unknown.memory.holdUntil).toBe(NOW + 15 * MIN)
+  // F3: an error is a limit only near one; else a short back-off, doubling while wakes keep failing.
+  test('an API error after a wake: to the reset at 90% or more, else a back-off doubling per error running', () => {
+    const resetsAt = '2026-10-13T20:30:00Z'
+    const low = decide(inputs(stalled, { usageSuspect: true, usage: { percentUsed: 40, resetsAt } }))
+    expect(low.memory.holdUntil).toBe(NOW + 5 * MIN)
+    expect(decide(inputs(stalled, { usageSuspect: true, usage: { percentUsed: 95, resetsAt } })).memory.holdUntil).toBe(Date.parse(resetsAt))
+    expect(decide(inputs(stalled, { usageSuspect: true })).memory.holdUntil).toBe(NOW + 5 * MIN)
+    // The back-off ends; its wake errs again: twice as long.
+    const ended = decide(inputs(stalled, { memory: low.memory, now: NOW + 6 * MIN }))
+    expect(keys(ended.wake)).toContain('usage')
+    const second = decide(inputs(stalled, { memory: ended.memory, now: NOW + 8 * MIN, usageSuspect: true }))
+    expect(second.memory.holdUntil).toBe(NOW + 18 * MIN)
+    // Capped at two hours; a wake turn that ends without error starts it over.
+    const many = decide(inputs(stalled, { memory: { ...freshMemory(), errorHolds: 9 }, usageSuspect: true }))
+    expect(many.memory.holdUntil).toBe(NOW + 120 * MIN)
+    const answered = decide(inputs(stalled, { memory: ended.memory, now: NOW + 8 * MIN, wakeOk: true }))
+    const again = decide(inputs(stalled, { memory: answered.memory, now: NOW + 10 * MIN, usageSuspect: true }))
+    expect(again.memory.holdUntil).toBe(NOW + 15 * MIN)
   })
 
   test('a stale reading whose reset has passed does not hold', () => {
@@ -557,12 +570,16 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     const inUse = on([account(A, { inUse: true })])
     const err = decide(inputs(inUse, { usageSuspect: true }))
     expect(err.wake).toBeNull()
-    expect(err.memory.holdUntil).toBe(NOW + 15 * MIN)
+    expect(err.memory.holdUntil).toBe(NOW + 5 * MIN)
     expect(decide(inputs(inUse, { usageSuspect: true, usage: full })).memory.holdUntil).toBe(Date.parse(full.resetsAt!))
+    // F3: the in-use account's own window at 90% or more holds to its reset too.
+    const near: Usage = { percentUsed: 92, resetsAt: '2026-10-13T21:30:00Z' }
+    expect(decide(inputs(on([account(A, { inUse: true, fiveHour: near })]), { usageSuspect: true })).memory.holdUntil)
+      .toBe(Date.parse(near.resetsAt!))
     const switched = on([account(A), account(B, { inUse: true })])
     const later = run([inUse, switched, on([account(A), seen(B)])], { memory: err.memory })
-    expect(later.every(d => d.wake === null && d.memory.holdUntil === NOW + 15 * MIN)).toBe(true)
-    const after = decide(inputs(switched, { memory: err.memory, now: NOW + 16 * MIN }))
+    expect(later.every(d => d.wake === null && d.memory.holdUntil === NOW + 5 * MIN)).toBe(true)
+    const after = decide(inputs(switched, { memory: err.memory, now: NOW + 6 * MIN }))
     expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
     expect(after.memory.holdUntil).toBeNull()
     // An account at its limit replaces the back-off with its own hold.
@@ -581,7 +598,7 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
       const after = decide(inputs(on(accounts), { usage: full, memory: held.memory, now: NOW + 61 * MIN }))
       expect(keys(after.wake)).toEqual(['usage', 'stalled:guns-0000'])
       expect(after.wake?.[0].text).toContain('usage window reset')
-      expect(decide(inputs(on(accounts), { usageSuspect: true })).memory.holdUntil).toBe(NOW + 15 * MIN)
+      expect(decide(inputs(on(accounts), { usageSuspect: true })).memory.holdUntil).toBe(NOW + 5 * MIN)
     }
   })
 

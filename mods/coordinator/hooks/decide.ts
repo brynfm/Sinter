@@ -31,6 +31,7 @@ export type Memory = {
   remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
   rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
+  errorHolds: number // F3: API-error back-offs running since a wake turn last ended without one
 }
 
 // What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
@@ -42,6 +43,7 @@ export type Inputs = {
   now: number
   usage: Usage | null // the five-hour window, from the coordinator's last API response
   usageSuspect: boolean // a turn the mod woke ended in an API error
+  wakeOk?: boolean // F3: a turn the mod woke ended without one since the last tick: the back-off starts over
   quiet: boolean // a heavy program runs: hold the toasts
   coordinator: { busy: boolean; lastActiveMs: number | null }
   nudge: boolean // the `nudge` option: the mod sends a stalled session Carry on itself
@@ -67,7 +69,11 @@ const WARM_LEAD_MS = 10 * MIN // a warm reminder this long before warmUntil: a t
 const REPEAT_MS = 30 * MIN
 const DAY_END_MS = 15 * MIN
 const SETTLE_MS = 2 * MIN
-const UNKNOWN_HOLD_MS = 15 * MIN
+// F3: an API error after a wake: a back-off from ERROR_BACKOFF_MS, doubling per error running, at most ERROR_BACKOFF_MAX_MS
+// (a failed wake costs nothing; the five-hour reset is far). To a reset only with a window at SUSPECT_PERCENT or more.
+const ERROR_BACKOFF_MS = 5 * MIN
+const ERROR_BACKOFF_MAX_MS = 2 * 60 * MIN
+const SUSPECT_PERCENT = 90
 const ERROR_HOLD = 'error' // holdAccount for an API error's back-off: account keys are day-hhmm, never this
 const LIMIT_PERCENT = 99 // a usage window this full is at its limit (as sessions.py's registry, D7)
 const WEEK_SECONDS = 7 * 24 * 3600
@@ -99,6 +105,7 @@ export const freshMemory = (): Memory => ({
   remoteWas: false,
   rolled: null,
   placeHeld: {},
+  errorHolds: 0,
 })
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
@@ -252,13 +259,21 @@ export const decide = (inputs: Inputs): Decision => {
   if (memory.holdUntil === null) {
     const reset = usage?.resetsAt ? Date.parse(usage.resetsAt) : NaN
     if (inputs.usageSuspect) {
-      memory.holdUntil = reset > now ? reset : now + UNKNOWN_HOLD_MS
+      // The soonest reset of a window near its limit: the coordinator's own five-hour, the in-use account's.
+      const near = [usage, ...(inUse ? [NO_FIVE_HOUR_PLANS.includes(inUse.plan ?? '') ? null : inUse.fiveHour, inUse.sevenDay] : [])]
+        .filter((window): window is Usage => window != null && window.percentUsed >= SUSPECT_PERCENT)
+        .map(window => (window.resetsAt ? Date.parse(window.resetsAt) : NaN))
+        .filter(at => at > now)
+      const backoff = Math.min(ERROR_BACKOFF_MS * 2 ** Math.min(memory.errorHolds, 10), ERROR_BACKOFF_MAX_MS)
+      memory.holdUntil = near.length > 0 ? Math.min(...near) : now + backoff
       memory.holdAccount = ERROR_HOLD
+      memory.errorHolds += 1
     } else if (!inUse && usage !== null && usage.percentUsed >= LIMIT_PERCENT && reset > now) {
       memory.holdUntil = reset
       memory.holdAccount = null
     }
   }
+  if (inputs.wakeOk) memory.errorHolds = 0
   const held = memory.holdUntil !== null && now < memory.holdUntil
   if (memory.holdUntil !== null && !held) {
     reasons.push({ key: 'usage', text: `usage window reset at ${clock(memory.holdUntil)}: carry on from where you stopped`, sig: String(memory.holdUntil) })

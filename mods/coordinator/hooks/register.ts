@@ -111,6 +111,7 @@ const live = {
   busySince: null as number | null,
   lastActiveMs: null as number | null,
   usageSuspect: false,
+  wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
   lastWakeAt: null as number | null,
   lastWake: null as { at: string; reasons: string[] } | null,
   refusedWake: null as string[] | null, // reason keys of a wake the engine refused: told again next tick
@@ -862,6 +863,7 @@ const think: Step = async ($, tick) => {
     now,
     usage: tick.usage.fiveHour,
     usageSuspect: live.usageSuspect,
+    wakeOk: live.wakeOk,
     quiet: tick.heavy ?? false,
     coordinator: { busy, lastActiveMs: live.lastActiveMs },
     nudge: live.nudge,
@@ -871,6 +873,7 @@ const think: Step = async ($, tick) => {
     roll: live.roll,
   })
   live.usageSuspect = false
+  live.wakeOk = false
   live.nudgeRefused = []
   tick.memoryKey = key
   return undefined
@@ -1662,7 +1665,10 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       live.busySince = null
       live.lastActiveMs = now
-      if (e.reason === 'error' && live.lastWakeAt !== null && now - live.lastWakeAt < SUSPECT_WINDOW_MS) live.usageSuspect = true
+      if (live.lastWakeAt !== null && now - live.lastWakeAt < SUSPECT_WINDOW_MS) {
+        if (e.reason === 'error') live.usageSuspect = true
+        live.wakeOk = e.reason !== 'error'
+      }
       const question = e.reason === 'answer' ? questionOf(e.answer) : null
       if (question !== null) questionAsked($, question)
       refreshStatusLine($)
