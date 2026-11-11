@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import sessions
-import sessions_autonomous
+import sessions_restore
 import sessions_store as store
 from sessions_base import Refusal, State
 from helpers import NOW, SID_A, SID_B, SID_C, alive, cli, me, project, write_record
@@ -219,9 +219,9 @@ PYTHON_EXE = 'C:\\Py\\python.exe'
 @pytest.fixture
 def windows(monkeypatch):
     """`--task` as on Windows, with short python and sessions.py paths (the /TR text has a 261-character cap)."""
-    monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: True)
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', SCRIPT)
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_PYTHON', PYTHON_EXE)
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
+    monkeypatch.setattr(sessions_restore, 'RESTORE_SCRIPT', SCRIPT)
+    monkeypatch.setattr(sessions_restore, 'RESTORE_PYTHON', PYTHON_EXE)
 
 
 def test_task_on_prints_the_windows_logon_task(here, capsys, windows):
@@ -258,10 +258,10 @@ def test_task_on_of_exactly_261_characters_is_taken_and_262_refused(here, capsys
     """Re-review N4: the boundary."""
     root, folder = here
     fixed = len(f'cmd /c cd /d "{folder}" && "{PYTHON_EXE}" "C:\\\\s.py" restore --at-logon')  # the script, x-less
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (261 - fixed) + '\\s.py')
+    monkeypatch.setattr(sessions_restore, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (261 - fixed) + '\\s.py')
     assert restore(root, Calls(), task='on') == 0
     assert capsys.readouterr().out.startswith('Run in cmd.exe (not PowerShell):\n')
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (262 - fixed) + '\\s.py')
+    monkeypatch.setattr(sessions_restore, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (262 - fixed) + '\\s.py')
     assert restore(root, Calls(), task='on') == 1
     assert 'is 262 characters, over the 261' in capsys.readouterr().out
 
@@ -269,7 +269,7 @@ def test_task_on_of_exactly_261_characters_is_taken_and_262_refused(here, capsys
 def test_task_on_over_261_characters_is_refused(here, capsys, monkeypatch, windows):
     """Review M1: schtasks caps /TR at 261 characters."""
     root, _ = here
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * 250 + '\\sessions.py')
+    monkeypatch.setattr(sessions_restore, 'RESTORE_SCRIPT', 'C:\\' + 'x' * 250 + '\\sessions.py')
     assert restore(root, Calls(), task='on') == 1
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 1 and 'over the 261 schtasks allows' in out[0]
@@ -279,7 +279,7 @@ def test_task_on_over_261_characters_is_refused(here, capsys, monkeypatch, windo
 def test_task_on_with_a_path_cmd_would_break_is_refused(here, capsys, monkeypatch, windows, char):
     """Review M1: cmd.exe reads & ^ % " in a path as its own."""
     root, _ = here
-    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', f'C:\\A{char}B\\sessions.py')
+    monkeypatch.setattr(sessions_restore, 'RESTORE_SCRIPT', f'C:\\A{char}B\\sessions.py')
     assert restore(root, Calls(), task='on') == 1
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 1 and f'C:\\A{char}B\\sessions.py' in out[0] and 'cmd.exe' in out[0]
@@ -319,8 +319,8 @@ def test_an_opener_timeout_is_a_failure_and_the_rest_open(here, capsys, monkeypa
             raise subprocess.TimeoutExpired(command, timeout)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(sessions_autonomous.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
-    monkeypatch.setattr(sessions_autonomous.subprocess, 'run', blocking)
+    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_restore.subprocess, 'run', blocking)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
                                 state_of=alive) == 1
     assert [timeout for _, timeout in ran] == [30, 30]
@@ -354,21 +354,21 @@ def test_an_unverified_session_counts_as_running(here, capsys):
 def test_task_off_elsewhere_is_not_built(here, capsys, monkeypatch):
     """Review M4."""
     root, _ = here
-    monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: False)
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: False)
     assert restore(root, Calls(), task='off') == 1
     assert capsys.readouterr().out == 'restore --task: not built on this system\n'
 
 
 def test_task_off_prints_the_delete(here, capsys, monkeypatch):
     root, _ = here
-    monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: True)
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: True)
     assert cli(root, 'restore', '--task', 'off') == 0
     assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "CIDE restore Acme" /F'
 
 
 def test_task_elsewhere_is_not_built(here, capsys, monkeypatch):
     root, _ = here
-    monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: False)
+    monkeypatch.setattr(sessions_restore, '_is_windows', lambda: False)
     assert restore(root, Calls(), task='on') == 1
     assert capsys.readouterr().out == 'restore --task: not built on this system\n'
 
@@ -428,8 +428,8 @@ def test_the_logon_window_waits_120_s_and_each_session_30(here, capsys, monkeypa
         timeouts.append(timeout)
         raise subprocess.TimeoutExpired(command, timeout)
 
-    monkeypatch.setattr(sessions_autonomous.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
-    monkeypatch.setattr(sessions_autonomous.subprocess, 'run', slow)
+    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_restore.subprocess, 'run', slow)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
                                 state_of=alive, at_logon=True) == 1
     assert timeouts == [120, 30]

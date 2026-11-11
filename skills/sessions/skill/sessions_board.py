@@ -36,7 +36,8 @@ from sessions_project_commands import (
 from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
-from sessions_autonomous import ATTENDED, mode_label, read_day_start, read_mode
+from sessions_mode import ATTENDED, read_day_start, read_mode
+from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
 from sessions_pace import places_now
 from sessions_park import Park, park_of

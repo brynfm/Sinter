@@ -8,7 +8,7 @@ import sys
 import pytest
 
 import prepush_scan
-import sessions_autonomous as auto
+import sessions_claude_md as auto
 import sessions_files
 import sessions_store as store
 from helpers import cli, project

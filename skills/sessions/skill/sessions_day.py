@@ -1,4 +1,4 @@
-"""The coordinator's commands: day, budget, usage, requests, grant, grants, park.
+"""The coordinator's commands: day, budget, usage, requests, grant, grants, park; the autonomous day roll.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import json
 import math
 import secrets
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +30,10 @@ from sessions_coordination import (
     AccountDay, Budget, _budget, _budget_data, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record,
     _pause_text, plan_items, _plan_named, project_coordinator, _same_window, _save_coordinator, _spent_text, _tomorrow,
     _window_ended)
-from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, resolve_session, Row,
-                                _session_caller)
+from sessions_directory import (build_directory, Caller, Directory, find_caller, _holder_name, _mine,
+                                resolve_session, Row, _session_caller)
 from sessions_park import park_found, park_key, park_of, parks, parks_data
-from sessions_mode import read_share, SHARE_SPENT
+from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
 
 
 def _is_coordinator(caller: Caller, coordinator: Coordinator,
@@ -1027,4 +1027,90 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
             name = directory.display.get(directory.aliases.get(session_id, session_id)) or session_id[:8]
             lines.append(f'taken back: {name} at {_clock(_stamp(moment))}')
     print('\n'.join(lines) if lines else 'No grants, parks or recent take-backs.')
+    return 0
+
+
+# -- the day roll (j68 T7, spec D6) --------------------------------------------------------------------------------
+
+# The zone for the start hour and day dates; None = the machine's. Tests set one (no tzset on Windows).
+LOCAL_ZONE: tzinfo | None = None
+NO_ROLL = 'no roll'
+NO_FIRST_DAY = 'no roll: no earlier day to carry; open the first day with day open'
+
+
+def _local_moment(moment: datetime) -> datetime:
+    return moment.astimezone(LOCAL_ZONE)
+
+
+def _carried_grants(project: Path, grants: object) -> dict:
+    """The grants whose session still has a current, open job: its work goes on across the roll; the rest drop."""
+    if not isinstance(grants, dict):
+        return {}
+    kept = {}
+    with _reading(project) as conn:
+        if conn is None:
+            return {}
+        for session_id, grant in grants.items():
+            key = store.key_of(conn, session_id)
+            job = store.current_job(conn, key) if key is not None else None
+            if job is not None and job['closed_at'] is None:
+                kept[session_id] = grant
+    return kept
+
+
+def _dropped(data: Mapping) -> list[str]:
+    """The pending plan items a roll drops: the jobs each names (`j1`), else its plan id (`p2`)."""
+    dropped: list[str] = []
+    for item in plan_items(data):
+        if item['state'] == 'pending':
+            dropped += [f'j{number}' for number in _plan_named(item['tasks'])] or [item['id']]
+    return list(dict.fromkeys(dropped))
+
+
+def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | str:
+    """Today's auto day from the last one, in one write: (its id, grants carried, items dropped). Else why not:
+    a day (open or closed) already carries today's local date (a day closed today stays closed), or no day to carry
+    (none ever opened, or its record unreadable: the first day's numbers are the user's, j364)."""
+    last = coordinator.day
+    if last is None:
+        return NO_FIRST_DAY
+    opened = _parse_stamp(last.id)
+    if opened is not None and _local_moment(opened).date() == _local_moment(now).date():
+        return NO_ROLL
+    # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
+    day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
+                   auto=True, pace=last.pace, roll=True)  # D6: always auto, even after a `day set --normal`
+    until = _parse_stamp(last.paused_until)
+    if until is not None and until > now:  # final review I3: a pause past the start hour (away till Monday) holds
+        day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)
+    data = {**coordinator.data, 'day': _day_data(day),
+            'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
+    dropped = _dropped(coordinator.data)
+    data.pop('plan', None)  # as day close: the plan goes, its ids start again (j549 D1)
+    data.pop('planLast', None)
+    _save_coordinator(caller, data, 'roll the day', now)
+    return day.id, len(data['grants']), dropped
+
+
+def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: bool = False,
+                 state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`day roll` (j68 D6): the coordinator mod's every tick. In an autonomous project, at or after its start hour
+    (local), with no day carrying today's local date: today's auto day opens with the last day's at once, total and
+    pace (unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
+    plan. Else `no roll`, nothing changed. Text mode ends with day close's notebook prune hint; json stays one line."""
+    project = find_caller(root, env, need_records=False).root
+    rolled: tuple[str, int, list[str]] | str = NO_ROLL
+    if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
+        with _coordinating(root, env, state_of) as (caller, coordinator):
+            rolled = _roll(caller, coordinator, now)
+    if as_json:
+        done = not isinstance(rolled, str)
+        print(json.dumps({'rolled': done, 'day': rolled[0] if done else None, 'dropped': rolled[2] if done else []}))
+    elif isinstance(rolled, str):
+        print(rolled)
+    else:
+        print(f'rolled: {rolled[1]} dropped: {" ".join(rolled[2]) or "none"}')
+        prune = notebook_line(project, at_close=True)
+        if prune:
+            print(prune)
     return 0

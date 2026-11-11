@@ -1,6 +1,6 @@
 """Day roll (j68 T7, spec D6): in an autonomous project `day roll` closes yesterday's day and opens today's at the
 project's start hour, with the last day's settings; grants of sessions still on a current job carry, the rest drop;
-the pending plan items dropped are reported. Local time = sessions_autonomous.LOCAL_ZONE (no tzset on Windows)."""
+the pending plan items dropped are reported. Local time = sessions_day.LOCAL_ZONE (no tzset on Windows)."""
 import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import sessions
-import sessions_autonomous
+import sessions_day
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file)
@@ -24,7 +24,7 @@ NO_FIRST_DAY = 'no roll: no earlier day to carry; open the first day with day op
 
 @pytest.fixture(autouse=True)
 def zone(monkeypatch):
-    monkeypatch.setattr(sessions_autonomous, 'LOCAL_ZONE', PLUS_TWO)
+    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', PLUS_TWO)
 
 
 def status(*next_lines):
@@ -174,7 +174,7 @@ def test_a_session_not_the_coordinator_is_refused_after_start(tmp_path):
 
 def test_a_start_hour_the_clock_change_skips_rolls_at_the_first_moment_after(tmp_path, capsys, monkeypatch):
     # Europe/London, 29 March 2026: 01:00 GMT jumps to 02:00 BST, so a 01:30 start never shows on the clock.
-    monkeypatch.setattr(sessions_autonomous, 'LOCAL_ZONE', ZoneInfo('Europe/London'))
+    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', ZoneInfo('Europe/London'))
     setting(tmp_path, opened=datetime(2026, 3, 28, 8, 0, tzinfo=timezone.utc))
     with sessions._writing(project(tmp_path)) as conn:
         store.set_setting(conn, 'dayStart', '01:30')
@@ -241,7 +241,7 @@ def test_nothing_dropped_says_none(tmp_path, capsys):
 
 def test_a_utc_stamp_late_on_the_previous_local_day_still_rolls(tmp_path, capsys, monkeypatch):
     # 04:30Z on 7 October = 23:30 on 6 October at -5: by UTC date it is today's, by local date yesterday's.
-    monkeypatch.setattr(sessions_autonomous, 'LOCAL_ZONE', MINUS_FIVE)
+    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', MINUS_FIVE)
     setting(tmp_path, opened=datetime(2026, 10, 7, 4, 30, tzinfo=timezone.utc))
     now = datetime(2026, 10, 7, 13, 30, tzinfo=timezone.utc)  # 08:30 local, 7 October
     assert roll(tmp_path, capsys, now=now)['rolled'] is True

@@ -9,7 +9,7 @@ import pytest
 
 import sessions
 import sessions_accounts
-import sessions_autonomous
+import sessions_digest
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, alive, cli, crew, me, project
 from sessions_base import State
@@ -267,7 +267,7 @@ def test_digest_refuses_a_project_not_set_up(jobs, capsys):  # T6-M5
 
 
 def test_digest_reads_set_up_from_the_one_agreement_path(jobs, capsys, monkeypatch):  # T6-M3
-    monkeypatch.setattr(sessions_autonomous, 'AGREEMENT', Path('.claude') / 'rules' / 'elsewhere.md')
+    monkeypatch.setattr(sessions_digest, 'AGREEMENT', Path('.claude') / 'rules' / 'elsewhere.md')
     with pytest.raises(sessions.Refusal, match='not set up'):
         sessions.run_digest(jobs, me(jobs), NOW, None, state_of=alive)
 

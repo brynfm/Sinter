@@ -76,11 +76,14 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_project_commands   project, projects, gates
     sessions_handover           backlog, wait, status, asked, ask
     sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
+    sessions_claude_md          autonomous mode's files: the CLAUDE.md decision section, the pre-push hook (j68)
     sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
+    sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
+    sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
     sessions_work               adopt, forget, queue, job, jobs
-    sessions_day                day, budget, usage, requests, grant, park
+    sessions_day                day, budget, usage, requests, grant, park; day roll (j68)
     sessions_board              board, here, state, reach
     sessions_publish            board --publish
     sessions_roadmap            roadmap: the page's data and files
@@ -120,6 +123,7 @@ import sessions_coordination
 import sessions_directory
 import sessions_park
 import sessions_mode
+import sessions_claude_md
 import sessions_state_dir
 import sessions_setup
 import sessions_project_commands
@@ -131,6 +135,8 @@ import sessions_publish
 import sessions_roadmap
 import sessions_go
 import sessions_autonomous
+import sessions_digest
+import sessions_restore
 import sessions_advance
 import sessions_spaces
 import sessions_busy
@@ -160,10 +166,12 @@ from sessions_setup import kept_days, read_settings, run_backup, run_migrate, ru
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
-from sessions_autonomous import run_day_roll, run_decided, run_digest, run_mode, run_restore
+from sessions_autonomous import run_mode
+from sessions_digest import run_decided, run_digest
+from sessions_restore import run_restore
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
-from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
-                          run_usage, run_usage_fable)
+from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
+                          run_requests, run_usage, run_usage_fable)
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -893,9 +901,11 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
-          sessions_autonomous, sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands,
-          sessions_handover, sessions_work, sessions_day, sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
-          sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
+          sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_state_dir, sessions_setup,
+          sessions_project_commands, sessions_day, sessions_handover, sessions_digest, sessions_work, sessions_busy,
+          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_advance, sessions_board, sessions_publish,
+          sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
+# Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
 def __getattr__(name: str) -> object:

@@ -1,0 +1,351 @@
+"""The autonomous mode's files in the project (j68, spec 2026-11-10 D2, D3; T3): the root CLAUDE.md's decision section,
+written from autonomous.md and removed only when unedited, and the pre-push secret scan hook (prepush_scan.py),
+installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
+switch is sessions_autonomous. Part of sessions.py, one module per area (j207)."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import Refusal
+from sessions_coordination import _project_lock
+from sessions_files import _reading
+from sessions_mode import ATTENDED, AUTONOMOUS, read_mode
+
+TEMPLATE_PATH = Path(__file__).with_name('autonomous.md')
+HEADING = '## Decisions: autonomous project'
+CLAUDE_MD = 'CLAUDE.md'
+CLAUDE_MD_LOCK = 'claude-md.lock'
+_BOM = b'\xef\xbb\xbf'
+CHANGED = 'CLAUDE.md changed under me: run again'
+EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
+EDITED_KEPT = 'edited by hand: remove it yourself'
+SCANNER_PATH = Path(__file__).with_name('prepush_scan.py')
+HOOK_NAME = 'pre-push'
+HOOK_MARKER = '# cide prepush-scan'  # line 2 of our hook: install overwrites and attended removes only a marked hook
+NO_PUSH_SCAN = ' (no push scan)'
+PYTHON = 'python' if sys.platform == 'win32' else 'python3'  # as the hook's sh finds it on PATH
+NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
+          'scan cannot be installed.')
+
+
+def template_text() -> str:
+    """The section `mode autonomous` writes (autonomous.md, beside this script)."""
+    return TEMPLATE_PATH.read_text(encoding='utf-8')
+
+
+def mode_label(root: Path) -> str:
+    """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity and
+    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say). Attended with a
+    section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
+    if read_mode(root) == ATTENDED:
+        return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
+    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root))
+    label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
+    return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
+
+
+# -- the pre-push hook (j68 T3) ------------------------------------------------------------------------------------
+
+
+def hooks_dir(project: Path) -> Path | None:
+    """The folder git runs this project's hooks from (`git rev-parse --git-path hooks`: honours core.hooksPath and
+    worktrees); None when git is absent or says nothing usable."""
+    try:
+        done = subprocess.run(['git', 'rev-parse', '--git-path', 'hooks'], cwd=project, capture_output=True, text=True)
+    except OSError:
+        return None
+    path = done.stdout.strip()
+    return (project / path).resolve() if done.returncode == 0 and path else None
+
+
+def _sh_quoted(path: Path) -> str:
+    """Single-quoted for sh: `$`, backticks and `"` stay literal; a `'` becomes `'\\''`."""
+    return "'" + path.as_posix().replace("'", "'\\''") + "'"
+
+
+# The scan runs one `git show` per pushed commit with no timeout (T3-M3): slow on a long push, never skipped.
+def hook_text(scanner: Path) -> str:
+    return (f'#!/bin/sh\n{HOOK_MARKER}\n# Installed by mode autonomous; the skill moved -> file not found -> every '
+            f'push refused: switch mode autonomous again.\nexec {PYTHON} {_sh_quoted(scanner)} "$@"\n')
+
+
+def chain_line(scanner: Path = SCANNER_PATH) -> str:
+    """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): the
+    ref lines are saved, fed to the scan, then replayed as the hook's stdin (heredoc), so its own work (git-lfs
+    reads them) still gets them. Unindented: the heredoc's closing word must start its line."""
+    return ('cide_refs=$(cat)\n'
+            f'printf \'%s\\n\' "$cide_refs" | {PYTHON} {_sh_quoted(scanner)} "$@" || exit 1\n'
+            'exec 0<<CIDE_REFS\n'
+            '$cide_refs\n'
+            'CIDE_REFS')
+
+
+def _marked(hook: Path) -> bool | None:
+    """True = our hook, False = another, None = none there."""
+    try:
+        lines = hook.read_bytes().decode('utf-8', 'replace').splitlines()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    return len(lines) > 1 and lines[1].strip() == HOOK_MARKER
+
+
+def hook_state(project: Path) -> str:
+    """`ours`, `foreign`, `absent` or `unknown` (git cannot say where hooks live)."""
+    folder = hooks_dir(project)
+    if folder is None:
+        return 'unknown'
+    marked = _marked(folder / HOOK_NAME)
+    return 'absent' if marked is None else 'ours' if marked else 'foreign'
+
+
+def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
+    """`installed` (new, or ours rewritten), or `foreign`: another hook is there and is never overwritten.
+    Refusal when git cannot say where hooks live."""
+    folder = hooks_dir(project)
+    if folder is None:
+        raise Refusal(NO_GIT)
+    hook = folder / HOOK_NAME
+    if _marked(hook) is False:
+        return 'foreign'
+    folder.mkdir(parents=True, exist_ok=True)
+    hook.write_bytes(hook_text(scanner).encode('utf-8'))
+    if sys.platform != 'win32':
+        hook.chmod(0o755)
+    return 'installed'
+
+
+def remove_hook(project: Path) -> str:
+    """`removed` when ours was there; `unknown` when git cannot say where hooks live; else `none` (absent or
+    foreign). Only `removed` touches anything."""
+    folder = hooks_dir(project)
+    if folder is None:
+        return 'unknown'
+    if not _marked(folder / HOOK_NAME):
+        return 'none'
+    (folder / HOOK_NAME).unlink()
+    return 'removed'
+
+
+def _normal(text: str) -> list[str]:
+    """Lines as compared: CRLF as LF, each line's trailing spaces cut, blank lines at the end dropped."""
+    lines = [line.rstrip() for line in text.replace('\r\n', '\n').split('\n')]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def _split(data: bytes) -> tuple[bytes, bytes, bytes]:
+    """(BOM or b'', the rest, the file's line ending: CRLF when any line has it, else LF)."""
+    bom = _BOM if data.startswith(_BOM) else b''
+    body = data[len(bom):]
+    return bom, body, b'\r\n' if b'\r\n' in body else b'\n'
+
+
+_TOP_HEADING = re.compile(rb'##?(?:[ \t]|$)')  # `# ` or `## ` ends the section; `### ` stays inside
+
+
+def _locate(body: bytes) -> tuple[tuple[int, int, bool] | None, int]:
+    """The first section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to
+    EOF), None when absent; and how many heading lines the file holds (2+ = a copy: `edited`, T2-M2). Lines inside a
+    ``` or ~~~ fence are text, never a heading (T2-M1). Blank lines after it stay outside: bytes outside the section
+    are never touched."""
+    heading = HEADING.encode('utf-8')
+    offset, end, copies = 0, 0, 0
+    start: int | None = None
+    found: tuple[int, int, bool] | None = None
+    fence: bytes | None = None
+    for line in body.splitlines(keepends=True):
+        bare = line.rstrip(b'\r\n')
+        unindented = bare.lstrip(b' ')
+        marker = unindented[:3] if len(bare) - len(unindented) <= 3 else b''
+        inside = start is not None and found is None
+        if fence is not None or marker in (b'```', b'~~~'):
+            fence = None if fence is not None and marker == fence else fence or marker
+            if inside:
+                end = offset + len(line)
+        elif bare.rstrip() == heading:
+            copies += 1
+            if start is None:
+                start, end = offset, offset + len(line)
+            elif inside:
+                found = (start, end, False)
+        elif start is not None and inside and _TOP_HEADING.match(bare):
+            found = (start, end, False)
+        elif inside and bare.strip():
+            end = offset + len(line)
+        offset += len(line)
+    if start is not None and found is None:
+        found = (start, end, True)
+    return found, copies
+
+
+def _find(body: bytes) -> tuple[int, int, bool] | None:
+    return _locate(body)[0]
+
+
+def section_hash(template: str) -> str:
+    """sha256 of the section as compared (_normal): stored as `sectionWritten` when `mode autonomous` writes it, so a
+    section from an older template is told from one edited by hand (N3)."""
+    return hashlib.sha256('\n'.join(_normal(template)).encode('utf-8')).hexdigest()
+
+
+def _written_hash(project: Path) -> str | None:
+    with _reading(project) as conn:
+        value = store.get_setting(conn, 'sectionWritten') if conn is not None else None
+    return value if isinstance(value, str) else None
+
+
+def _state(body: bytes, template: str, written: str | None) -> tuple[str, tuple[int, int, bool] | None]:
+    """(`same`, `older template` (equal to `written`, the hash of what was written), `edited` or `missing`; where)."""
+    found, copies = _locate(body)
+    if found is None:
+        return 'missing', None
+    if copies > 1:
+        return 'edited', found
+    lines = _section_of(body, found)
+    if lines == _normal(template):
+        return 'same', found
+    if written and section_hash('\n'.join(lines)) == written:
+        return 'older template', found
+    return 'edited', found
+
+
+def _section_of(body: bytes, found: tuple[int, int, bool]) -> list[str]:
+    return _normal(body[found[0]:found[1]].decode('utf-8', errors='replace'))
+
+
+def _ending_length(data: bytes) -> int:
+    return 2 if data.endswith(b'\r\n') else 1 if data.endswith((b'\n', b'\r')) else 0
+
+
+def _separator(prefix: bytes, at_eof: bool) -> int:
+    """How many bytes before the heading go with the section: the one line ending write_section put there (a blank
+    line, or the end of a last line that had none); in the middle of a file only a blank line's."""
+    first = _ending_length(prefix)
+    if not first or at_eof:
+        return first
+    rest = prefix[:-first]
+    return first if not rest or _ending_length(rest) else 0
+
+
+def section_state(path: Path, template: str, written: str | None = None) -> str:
+    """`same` (equal to the template), `older template` (equal to `written`: what `mode` last wrote), `edited`, or
+    `missing` (no file, or no section in it)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return 'missing'
+    _, body, _ = _split(data)
+    return _state(body, template, written)[0]
+
+
+def _seen(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, bytes | None]],
+                    before_write: Callable[[], None] | None) -> str:
+    """Read-modify-write `path` under the project's own CLAUDE.md lock. `change(bytes, or None: no file)` gives
+    (result, the new bytes; None: leave the file; b'': delete it), computed whole before anything is written; a
+    file changed since it was read is refused untouched. `before_write`: the tests' change in between."""
+    linked = path.is_symlink()
+    target = path.resolve() if linked else path  # T2-M4: through a link to its target; os.replace keeps the link
+    with _project_lock(path.parent, CLAUDE_MD_LOCK,
+                       'CLAUDE.md is busy (another write holds it): try again in a moment.'):
+        seen = _seen(target)
+        try:
+            data: bytes | None = target.read_bytes()
+        except FileNotFoundError:
+            data = None
+        result, new = change(data)
+        if new is None:
+            return result
+        if before_write is not None:
+            before_write()
+        if _seen(target) != seen:
+            raise Refusal(CHANGED)
+        if not new and not linked:  # a linked target is emptied, never deleted: it was not made for the section
+            path.unlink()
+            return result
+        temporary = target.with_name(f'{target.name}.{os.getpid()}.tmp')
+        try:
+            temporary.write_bytes(new)
+            os.replace(temporary, target)
+        except OSError as error:
+            raise Refusal(f'CLAUDE.md could not be written ({error.strerror or error}): run again.') from None
+        finally:
+            temporary.unlink(missing_ok=True)
+    return result
+
+
+def write_section(path: Path, template: str, rewrite: bool = False,
+                  before_write: Callable[[], None] | None = None, written: str | None = None) -> str:
+    """Put the template's section in CLAUDE.md: appended when absent (a new file holds it alone), in the file's line
+    ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
+    `replaced` (an older template's, `written` = its hash; an edited one only with `rewrite`), or `refused-edited`
+    (file untouched)."""
+    lines = _normal(template)
+
+    def change(data: bytes | None) -> tuple[str, bytes | None]:
+        bom, body, ending = _split(data or b'')
+        section = ending.join(line.encode('utf-8') for line in lines) + ending
+        state, found = _state(body, template, written)
+        if found is None:
+            return 'written', bom + (body + ending if body else b'') + section
+        if state == 'same':
+            return 'same', None
+        if state == 'edited' and not rewrite:
+            return 'refused-edited', None
+        return 'replaced', bom + body[:found[0]] + section + body[found[1]:]
+
+    return _edit_claude_md(path, change, before_write)
+
+
+def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None,
+                   written: str | None = None) -> str:
+    """Take a template-equal section (or an older template's, `written` = its hash) out with its separator,
+    restoring the bytes it was written over (a file left empty is deleted: it was made for the section). `removed`,
+    `edited-kept` (file untouched), or `absent`."""
+    def change(data: bytes | None) -> tuple[str, bytes | None]:
+        if data is None:
+            return 'absent', None
+        bom, body, _ = _split(data)
+        state, found = _state(body, template, written)
+        if found is None:
+            return 'absent', None
+        if state == 'edited':
+            return 'edited-kept', None
+        start, end, at_eof = found
+        return 'removed', bom + body[:start - _separator(body[:start], at_eof)] + body[end:]
+
+    return _edit_claude_md(path, change, before_write)
+
+
+def _read_or_none(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _put_back(path: Path, wrote: bytes | None, original: bytes | None) -> None:
+    """N1: a failed switch puts CLAUDE.md back as it was, unless changed since this run wrote `wrote`."""
+    def change(data: bytes | None) -> tuple[str, bytes | None]:
+        return ('put back', b'' if original is None else original) if data == wrote else ('left', None)
+
+    with contextlib.suppress(Refusal, OSError):
+        _edit_claude_md(path, change, None)

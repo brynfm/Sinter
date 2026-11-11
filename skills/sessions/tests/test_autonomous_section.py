@@ -6,7 +6,7 @@ import os
 import pytest
 
 import sessions
-import sessions_autonomous as auto
+import sessions_claude_md as auto
 import sessions_files
 import sessions_store as store
 from helpers import NOW, SID_C, START, cli, coordinated, coordinator_file, crew, git_project, me, project
