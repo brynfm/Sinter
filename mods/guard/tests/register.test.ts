@@ -25,14 +25,14 @@ const DISK = new Map<string, 'file' | 'dir'>([
   ['/home/robin/proj/.claude/rules/sessions.md', 'file'],
 ])
 
-type World = { cwd?: string; diskFails?: boolean; linux?: boolean }
+type World = { cwd?: string; diskFails?: boolean; linux?: boolean; texts?: Record<string, string> } // texts: files fs.read finds, by path
 
 // The engine hands these hooks Windows paths (backslashes); the fake disk compares forward-slash ones.
 const slashes = (path: string) => path.split(BACKSLASH).join('/')
 
 // The test's hooks sit beneath the guard: the engine's nouns it reads, and the tool itself. Reaching the tool
 // means the guard let the call through; `seen` lists those calls, `writes` what the guard wrote to disk.
-const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false }: World = {}) => {
+const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false, texts }: World = {}) => {
   const seen: string[] = []
   const writes: { path: string; text: string }[] = []
   mock.env(on, linux ? { HOME: '/home/robin' } : { USERPROFILE: ROBIN_HOME.split('/').join(SEP) })
@@ -49,6 +49,12 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
     if (diskFails || kind === undefined) return { deny: 'ENOENT' }
     return { value: { kind, size: 0, mtimeMs: 0, isLink: false } }
   })
+  if (texts) {
+    on('fs.read', ($, e) => {
+      const text = texts[onDisk(e.path)]
+      return text === undefined ? { deny: 'ENOENT' } : { value: text }
+    })
+  }
   on('fs.write', ($, e) => {
     writes.push({ path: slashes(e.path), text: e.text })
     return { value: undefined }
@@ -144,3 +150,62 @@ test('on Linux, the engine reporting a / rooted folder: the git rules apply in a
   expect(result.deny).toContain('guard G2')
   expect(seen).toEqual(['cd /tmp && git add -A'])
 })
+
+// Final N4: in a project whose CLAUDE.md holds the autonomous section, pushes run unattended and the pre-push scan is
+// their only secret check (D11): a push that skips the hooks is refused, in any repository.
+const AUTONOMOUS = '# Acme\n\n## Decisions: autonomous project\n\nThe lead decides.\n'
+
+test('an autonomous project refuses a push that skips the hooks; a plain push goes through', async ($, on) => {
+  const { seen } = world(on, { texts: { [`${ACME}/CLAUDE.md`]: AUTONOMOUS } })
+  const skipped = await $.tool.call({ tool: 'Bash', command: 'git push --no-verify origin main' })
+  const pathed = await $.tool.call({ tool: 'PowerShell', command: 'git -c core.hooksPath=nul push' })
+  await $.tool.call({ tool: 'Bash', command: 'git push origin main' })
+  expect(skipped.deny).toContain('guard G7')
+  expect(pathed.deny).toContain('guard G7')
+  expect(seen).toEqual(['git push origin main'])
+})
+
+test('the section is read at the root of the repository the push runs in, from a folder inside it or by -C', async ($, on) => {
+  const { seen } = world(on, { cwd: `${ACME}/Plugins`, texts: { [`${ACME}/CLAUDE.md`]: AUTONOMOUS } })
+  const inside = await $.tool.call({ tool: 'Bash', command: 'git push --no-verify' })
+  const other = `git -C ${IS_POSIX_HOST ? OTHER : '/c/Dev/ClaudeSessions'} push --no-verify`
+  await $.tool.call({ tool: 'Bash', command: other })
+  expect(inside.deny).toContain('guard G7')
+  expect(seen).toEqual([other]) // ClaudeSessions has no CLAUDE.md here: unreadable = allowed
+})
+
+test('in a repository not set up for /sessions, or a linked worktree, the section still refuses it', async ($, on) => {
+  const { seen } = world(on, { texts: { [`${OTHER}/CLAUDE.md`]: AUTONOMOUS, [`${ACME}/.worktrees/agent/CLAUDE.md`]: AUTONOMOUS } })
+  const other = await $.tool.call({ tool: 'Bash', command: `git -C ${IS_POSIX_HOST ? OTHER : '/c/Dev/ClaudeSessions'} push --no-verify` })
+  const worktree = await $.tool.call({ tool: 'Bash', command: `cd ${ACME}/.worktrees/agent && git push --no-verify` })
+  expect(other.deny).toContain('guard G7')
+  expect(worktree.deny).toContain('guard G7')
+  expect(seen).toEqual([])
+})
+
+const attended = [
+  ['no section', '# Acme\n\n## Decisions\n\nThe user decides.\n'],
+  ['the heading only quoted in a fence', '# Acme\n\n```\n## Decisions: autonomous project\n```\n'],
+  ['the words inside a line', 'See `## Decisions: autonomous project` in the docs.\n'],
+] as const
+for (const [how, text] of attended) {
+  test(`a CLAUDE.md with ${how}: the push skipping hooks goes through`, async ($, on) => {
+    const { seen } = world(on, { texts: { [`${ACME}/CLAUDE.md`]: text } })
+    await $.tool.call({ tool: 'Bash', command: 'git push --no-verify' })
+    expect(seen).toEqual(['git push --no-verify'])
+  })
+}
+
+test('no CLAUDE.md, or none readable: the push skipping hooks goes through', async ($, on) => {
+  const { seen } = world(on, { texts: {} })
+  await $.tool.call({ tool: 'Bash', command: 'git push --no-verify' })
+  expect(seen).toEqual(['git push --no-verify'])
+})
+
+test('a CRLF CLAUDE.md with trailing spaces on the heading still counts', async ($, on) => {
+  const { seen } = world(on, { texts: { [`${ACME}/CLAUDE.md`]: '# Acme\r\n\r\n## Decisions: autonomous project  \r\n\r\nx\r\n' } })
+  const result = await $.tool.call({ tool: 'Bash', command: 'git push --no-verify' })
+  expect(result.deny).toContain('guard G7')
+  expect(seen).toEqual([])
+})
+

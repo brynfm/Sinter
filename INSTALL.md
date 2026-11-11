@@ -223,11 +223,14 @@ account keeps its own login, settings, sessions database, board and coordinator.
 1. Print the shortcut line: `python "<cide>/cide.py" account-window --name b --print`. `b` becomes the end of both
    folder names (`.claude-b`, `Code-b`); use lowercase letters or digits. The line looks like
    `cmd /c "set CLAUDE_CONFIG_DIR=C:\Users\you\.claude-b&& code --user-data-dir "C:\Users\you\AppData\Roaming\Code-b""`.
-2. Make a Windows shortcut with that line as its target. It starts a separate VS Code with its own settings and stored
-   secrets. Extensions are shared, so Claude Code is already there.
+2. Make a Windows shortcut with that line as its target. In the shortcut's properties, set **Run** to **Minimized** so
+   the Command Prompt window it starts stays out of sight. It starts a separate VS Code with its own settings and
+   stored secrets. Extensions are shared, so Claude Code is already there.
 3. Install CIDE for that account once. In a Command Prompt, run `set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-b`, then
-   `python "<cide>/cide.py" install --machine <name>` to see the plan, and the same command with `--apply`.
-4. Open the shortcut and sign in to Claude Code with the second account.
+   `python "<cide>/cide.py" install --machine <name> --root "<folder>"` to see the plan, and the same command with
+   `--apply`. Use the same `--root` as for the first account.
+4. Open the shortcut and sign in to Claude Code with the second account. Then open your project in that window with
+   **File > Open Folder**.
 
 Claude Code's extension reads `CLAUDE_CONFIG_DIR` only from the environment VS Code started with. The
 `claudeCode.environmentVariables` setting reaches the command-line process and not the extension's login, which is why

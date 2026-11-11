@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { parse } from '../hooks/shell.ts'
-import { gitDirs, judge } from '../hooks/rules.ts'
+import { gitDirs, hookSkippingPushes, judge } from '../hooks/rules.ts'
 
 const CWD = 'C:/Dev/Acme'
 const HOME = 'C:/Users/Robin'
@@ -209,6 +209,44 @@ describe('where a command runs', () => {
     const parsed = parse('git status; git -C /c/Dev/x add a; cd $Y && git add b', 'bash', { cwd: CWD, home: HOME })
     expect(gitDirs(parsed)).toEqual([CWD, 'C:/Dev/x'])
   })
+})
+
+// Final N4: a push that skips the hooks (the pre-push scan, an autonomous project's only secret check, D11).
+describe('hookSkippingPushes: the directories of pushes that skip the hooks', () => {
+  const dirs = (text: string, shell: 'bash' | 'powershell' = 'bash') => hookSkippingPushes(parse(text, shell, { cwd: CWD, home: HOME }))
+  const skipping = [
+    'git push --no-verify',
+    'git push origin main --no-verify',
+    'git push --no-verif origin main', // git takes a long option's unique prefix
+    'git push --no-ver',
+    'git -c core.hooksPath=/dev/null push',
+    'git -c core.hookspath= push origin main',
+    'git -c CORE.HOOKSPATH=x push',
+    'git -c core.hooksPath push', // bare key = true: no hooks folder
+    'git --config-env core.hooksPath=EMPTY push',
+    'git --config-env=core.hooksPath=EMPTY push',
+    'git -c user.name=x -c core.hooksPath=nul push',
+    'cd /c/Dev/Acme && git push --no-verify',
+    'git status; git push --no-verify',
+  ]
+  for (const text of skipping) test(`skips: ${JSON.stringify(text)}`, () => expect(dirs(text)).toEqual([CWD]))
+  test('PowerShell too', () => expect(dirs('git push --no-verify origin main', 'powershell')).toEqual([CWD]))
+  test('the directory is the one the push runs in', () => {
+    expect(dirs('git -C /c/Dev/x push --no-verify')).toEqual(['C:/Dev/x'])
+  })
+  const kept = [
+    'git push',
+    'git push origin main',
+    'git push --verify',
+    'git push --no-thin',
+    'git -c user.name=x push',
+    'git -c core.hooksPathX=1 push',
+    'git commit --no-verify -m x', // a commit's hooks are not the push scan
+    'git -c core.hooksPath=x commit -m y',
+    'echo git push --no-verify',
+    'git log --grep=--no-verify',
+  ]
+  for (const text of kept) test(`keeps the hooks: ${JSON.stringify(text)}`, () => expect(dirs(text)).toEqual([]))
 })
 
 describe('text that is not a command', () => {

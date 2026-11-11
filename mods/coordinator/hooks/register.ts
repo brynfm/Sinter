@@ -35,6 +35,9 @@ const ROLE_RECHECK_MS = 10 * MIN
 const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
 const LIVE_KEEP_MS = 24 * 60 * MIN // a kept row no older than this (restore's RESTORE_STALE): a weekend-old row never looks fresh
 const LIVE_LIST_MS = 10 * MIN // live.json re-stamped this often unchanged: an older stamp = the coordinator stopped
+const LIVE_AHEAD_MS = 5 * MIN // a kept row stamped further ahead is dropped: a future `at` would stay fresh (final I2)
+// A full session id: restore hands kept ids to code.cmd, and cmd.exe runs `&` `|` `^` `%` in one (final I2).
+const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const AGREEMENT_RECHECK_MS = 30 * MIN
 const STEP_MS = 50
 const SUSPECT_WINDOW_MS = 10 * MIN // an API error this soon after a wake: a usage limit, likely
@@ -617,11 +620,13 @@ const writeLiveList: Step = async ($, tick) => {
       old = []
     }
     // Review I1: rows missing from the board stay, with their own `at`, while this load is young (a reboot revives tabs lazily).
-    // Re-review N1: only a row whose own `at` is under LIVE_KEEP_MS old.
+    // Re-review N1: only a row whose own `at` is under LIVE_KEEP_MS old. Final I2: no further ahead than LIVE_AHEAD_MS, a full session id.
     if (live.firstTickAt !== null && now - live.firstTickAt < LIVE_GRACE_MS) {
       const seen = new Set([...rows.map(row => row.id), coordinatorId])
       for (const row of old) {
-        if (!seen.has(row.id) && now - Date.parse(String(row.at)) < LIVE_KEEP_MS) rows.push({ id: row.id, name: typeof row.name === 'string' ? row.name : null, coordinator: false, at: String(row.at) })
+        const stamp = Date.parse(String(row.at))
+        const fresh = now - stamp < LIVE_KEEP_MS && stamp - now <= LIVE_AHEAD_MS
+        if (!seen.has(row.id) && SESSION_ID.test(row.id) && fresh) rows.push({ id: row.id, name: typeof row.name === 'string' ? row.name : null, coordinator: false, at: String(row.at) })
       }
     }
     if (coordinatorId) rows.push({ id: coordinatorId, name: board.coordinator?.name ?? board.caller.name, coordinator: true, at })

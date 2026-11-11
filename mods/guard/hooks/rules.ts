@@ -101,7 +101,7 @@ const python = (name: string, cmd: Command): string | null => {
 
 // ---- Git: global options before the subcommand, then the subcommand's own options.
 
-type Git = { dir: string | null; sub: string; args: string[] }
+type Git = { dir: string | null; sub: string; args: string[]; configs: string[] } // configs: `-c` and `--config-env` values
 
 const GIT_FLAGS = new Set([
   '--no-pager', '-p', '--paginate', '-P', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs',
@@ -112,6 +112,7 @@ const GIT_FLAGS = new Set([
 const splitGit = (cmd: Command, home?: string): Git | null => {
   const a = cmd.argv
   let dir = cmd.dir
+  const configs: string[] = []
   let i = 1
   while (i < a.length) {
     const x = a[i]
@@ -122,12 +123,38 @@ const splitGit = (cmd: Command, home?: string): Git | null => {
     } else if (attached) {
       dir = resolvePath(dir, attached[2], home)
       i++
-    } else if (x === '-c' || x === '--namespace' || x === '--config-env') i += 2
-    else if (/^--(namespace|config-env|exec-path|super-prefix)=/.test(x) || GIT_FLAGS.has(x)) i++
+    } else if (x === '-c' || x === '--config-env') {
+      configs.push(a[i + 1] ?? '')
+      i += 2
+    } else if (x === '--namespace') i += 2
+    else if (x.startsWith('--config-env=')) {
+      configs.push(x.slice('--config-env='.length))
+      i++
+    } else if (/^--(namespace|exec-path|super-prefix)=/.test(x) || GIT_FLAGS.has(x)) i++
     else break
   }
   if (i >= a.length || a[i].startsWith('-')) return null
-  return { dir, sub: a[i], args: a.slice(i + 1) }
+  return { dir, sub: a[i], args: a.slice(i + 1), configs }
+}
+
+// ---- G7 (final N4): a push that skips the hooks: `--no-verify` (or a prefix git takes for it, from `--no-ver`), or
+// `core.hooksPath` set by `-c` or `--config-env`. Pure: the caller reads each directory's CLAUDE.md (register.ts).
+
+const NO_VERIFY = '--no-verify'
+const HOOKS_PATH = /^core\.hookspath(=|$)/i
+
+// The directories of the call's pushes that skip the hooks, each once; one whose directory is unknown is left out.
+export const hookSkippingPushes = (parsed: Parsed): string[] => {
+  if (parsed.uncertain) return []
+  const dirs: string[] = []
+  for (const cmd of parsed.commands) {
+    if (cmdName(cmd.argv[0]) !== 'git') continue
+    const git = splitGit(cmd, parsed.home)
+    if (git === null || git.sub !== 'push' || git.dir === null) continue
+    const skips = git.args.some(x => x.length >= 8 && NO_VERIFY.startsWith(x)) || git.configs.some(c => HOOKS_PATH.test(c))
+    if (skips && !dirs.includes(git.dir)) dirs.push(git.dir)
+  }
+  return dirs
 }
 
 type Opts = { flags: Set<string>; paths: string[]; dashDash: boolean }

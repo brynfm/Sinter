@@ -4,7 +4,7 @@
 
 import type { EngineInterface, Register } from 'claude-code'
 import { parse, resolvePath, type Shell } from './shell.ts'
-import { gitDirs, judge, type KindOf } from './rules.ts'
+import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
@@ -36,6 +36,36 @@ const sessionsProject = async ($: EngineInterface, dir: string): Promise<boolean
   }
   known.set(dir, { at: Date.now(), value })
   return value
+}
+
+// G7 (final N4): the autonomous section's heading (sessions skill `HEADING`), a line of its own outside a ``` or ~~~
+// fence, in CLAUDE.md at the root of the repository holding `dir` (the first folder up holding `.git`, a linked
+// worktree's own too). No repository or no readable file: false, the push goes through.
+const AUTONOMOUS_HEADING = '## Decisions: autonomous project'
+const AUTONOMOUS_PUSH =
+  'guard G7: this project is autonomous (its CLAUDE.md holds `## Decisions: autonomous project`): its pushes run ' +
+  "unattended and the pre-push scan is their only secret check. Push without --no-verify or core.hooksPath."
+
+const autonomousProject = async ($: EngineInterface, dir: string): Promise<boolean> => {
+  try {
+    for (let d = dir; ; ) {
+      if (await $.fs.exists(join(d, '.git'))) {
+        let fence = ''
+        for (const line of (await $.fs.read(join(d, 'CLAUDE.md'))).split('\n')) {
+          const bare = line.replace(/\s+$/, '')
+          const marker = /^ {0,3}(```|~~~)/.exec(bare)?.[1] ?? ''
+          if (fence !== '' || marker !== '') fence = fence === '' ? marker : marker === fence ? '' : fence
+          else if (bare === AUTONOMOUS_HEADING) return true
+        }
+        return false
+      }
+      const up = d.replace(/\/[^/]*$/, '')
+      if (up === d || up === '') return false
+      d = up
+    }
+  } catch {
+    return false
+  }
 }
 
 // A folder the engine reports: Windows gives a drive path, Linux and macOS a `/` rooted one.
@@ -76,6 +106,7 @@ const verdict = async ($: EngineInterface, command: string, shell: Shell): Promi
       await log($, command, error)
     }
     const parsed = parse(command, shell, { cwd, home: await home($).catch(() => undefined) })
+    for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject($, dir)) return AUTONOMOUS_PUSH
     const projects = new Map<string, boolean>()
     for (const dir of gitDirs(parsed)) {
       try {

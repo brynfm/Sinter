@@ -51,3 +51,16 @@ def test_install_md_has_the_second_account_section():
     section = text.split('## A second Claude account', 1)[1].split('\n## ', 1)[0]
     for needed in ('CLAUDE_CONFIG_DIR', '--user-data-dir', 'account-window', 'auto-logon'):
         assert needed in section
+
+
+def test_install_md_second_account_steps_name_root_minimized_and_the_project():
+    # final T10-M1..M3: same --root as the first account; the shortcut runs minimized (no cmd window left); step 4
+    # opens the project from the new window.
+    text = (HERE / 'INSTALL.md').read_text(encoding='utf-8')
+    section = text.split('## A second Claude account', 1)[1].split('\n## ', 1)[0]
+    steps = section.split('\n2. ', 1)[1]
+    shortcut, rest = steps.split('\n3. ', 1)
+    install, opening = rest.split('\n4. ', 1)
+    assert '**Run**' in shortcut and '**Minimized**' in shortcut
+    assert '--root "<folder>"' in install and 'same `--root`' in install
+    assert 'File > Open Folder' in opening and 'project' in opening

@@ -44,6 +44,54 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'python sessions.py \\\r\nmode autonomous',
     'python sessions.py `\nmode autonomous',
     'python sessions.py `\r\nmode autonomous',
+    // final I1: a backslash inside a word does not hide it (bash drops it: `mo\de` = `mode`)
+    String.raw`env -u CLAUDE_CODE_SESSION_ID python sessions.py mo\de autonomous`,
+    String.raw`python sessions.py mo\de autonomous`,
+    String.raw`python sessions.py \mode attended`,
+    String.raw`python sessions\.py mode attended`,
+    'python sessions.py mo`de autonomous', // PowerShell drops a backtick the same way
+    // final I1: restore is the terminal's too (D8)
+    'python sessions.py restore',
+    'python sessions.py restore --at-logon',
+    'env -u CLAUDE_CODE_SESSION_ID python sessions.py restore',
+    String.raw`python sessions.py res\tore`,
+    'python sessions.py "restore"',
+    // final I1, spec D1's env half: CLAUDE_CODE_SESSION_ID or CLAUDE_PID set or unset beside sessions.py, or env -i
+    'CLAUDE_CODE_SESSION_ID=0a1b2c3d-0000-4000-8000-00000000c0de python sessions.py ask --answer 3 --text yes',
+    'CLAUDE_CODE_SESSION_ID= python sessions.py board',
+    'CLAUDE_CODE_SESSION_ID="" python sessions.py board',
+    'CLAUDE_PID=1 python sessions.py status --doing x',
+    'export CLAUDE_CODE_SESSION_ID=x; python sessions.py board',
+    'set CLAUDE_PID=1 && python sessions.py board',
+    'CLAUDE_PID+=1 python sessions.py board',
+    'env CLAUDE_PID=1 python sessions.py board',
+    'env -u CLAUDE_CODE_SESSION_ID python sessions.py board',
+    'env -u CLAUDE_PID python sessions.py board',
+    'env -uCLAUDE_PID python sessions.py board',
+    'env --unset=CLAUDE_PID python sessions.py board',
+    'env --unset CLAUDE_CODE_SESSION_ID python sessions.py board',
+    'unset CLAUDE_CODE_SESSION_ID && python sessions.py board',
+    'unset -v CLAUDE_PID; python sessions.py board',
+    'unset FOO CLAUDE_PID; python sessions.py board',
+    "$env:CLAUDE_CODE_SESSION_ID = 'x'; python sessions.py ask --answer 3",
+    '$env:CLAUDE_PID=$null; python sessions.py board',
+    '$Env:claude_pid = 1; python sessions.py board',
+    '${env:CLAUDE_PID} = 1; python sessions.py board',
+    'Remove-Item Env:CLAUDE_CODE_SESSION_ID; python sessions.py board',
+    String.raw`Remove-Item Env:\CLAUDE_PID; python sessions.py board`,
+    'Remove-Item -Path env:CLAUDE_PID; python sessions.py board',
+    "[Environment]::SetEnvironmentVariable('CLAUDE_CODE_SESSION_ID', 'x'); python sessions.py board",
+    `[System.Environment]::SetEnvironmentVariable("CLAUDE_PID", $null, 'Process'); python sessions.py board`,
+    'env -i python sessions.py board',
+    'env -i PATH=/usr/bin python3 sessions.py board',
+    'env - python sessions.py board',
+    'env --ignore-environment python sessions.py board',
+    'env -0 -i python sessions.py board',
+    'bash -c "CLAUDE_PID=1 python sessions.py board"',
+    String.raw`CLAUDE_P\ID=1 python sessions.py board`,
+    'CLAUDE_PID=1 python \\\nsessions.py board',
+    // the env half also reads beside a lone ask: only the --run value is cut
+    'CLAUDE_CODE_SESSION_ID=x python sessions.py ask --run "python sessions.py board" --why x',
   ]
   for (const text of refused) {
     test(`refuses: ${JSON.stringify(text)}`, () => {
@@ -73,6 +121,19 @@ describe('G6 sessions.py mode is the terminal\'s', () => {
     'python sessions.py ask --run="python sessions.py mode attended" --why x',
     'cat sessions.py',
     'rg "mode" sessions.py',
+    // final I1: the env names alone, or beside no sessions.py, or read without a change, pass
+    'python sessions.py restores',
+    'python sessions.py board --restore',
+    'rg CLAUDE_PID skills/sessions/skill/sessions.py',
+    'echo $CLAUDE_CODE_SESSION_ID && python sessions.py board',
+    'CLAUDE_PID=1 python other.py',
+    'env -u CLAUDE_PID python other.py',
+    'MY_CLAUDE_PID=1 python sessions.py board',
+    'env -u PATH python sessions.py board',
+    'env -iffy python sessions.py board',
+    'python sessions.py ask --run "env -u CLAUDE_CODE_SESSION_ID python sessions.py restore" --why "after the restart"', // the handover path
+    "python sessions.py ask --run 'CLAUDE_PID= python sessions.py board' --why x",
+    String.raw`python C:\Dev\CIDE\skills\sessions\skill\sessions.py board`,
   ]
   for (const text of allowed) {
     test(`allows: ${JSON.stringify(text)}`, () => expect(sessionsMode(text)).toBeNull())
