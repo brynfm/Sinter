@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
-import { DIGEST_WAIT_MS, decide, freshMemory, wakePrompt, type Inputs, type Memory } from '../hooks/decide.ts'
+import { DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, wakePrompt, type Inputs, type Memory } from '../hooks/decide.ts'
 
 const MIN = 60_000
 const NOW = Date.parse('2026-10-13T20:00:00Z')
@@ -1542,9 +1542,9 @@ describe('advance and held Dones (j549 D3)', () => {
   })
 
   // A turn since the hold does not stop it: the list is cleared exactly when a digest entered (register.ts), so one
-  // still held an hour on was carried by none (a /compact, a prompt whose context did not enter).
-  test('digest: held Dones, the oldest an hour old, wake once, whatever turns came since', () => {
-    const oldestAt = NOW - DIGEST_WAIT_MS
+  // still held at the wait was carried by none (a /compact, a prompt whose context did not enter).
+  test('digest: held Dones, the oldest at the wait, wake once, whatever turns came since', () => {
+    const oldestAt = NOW - digestWaitMs(undefined)
     const turnSince = { busy: false, lastActiveMs: oldestAt + MIN }
     const working = board([session('guns', { isBusy: true, idleMinutes: null })]) // no day end in the hour after
     const out = ticks(working, 3, 2, { held: { count: 2, oldestAt }, coordinator: turnSince })
@@ -1558,8 +1558,8 @@ describe('advance and held Dones (j549 D3)', () => {
     expect(keys(newer.wake)).toEqual(['digest'])
   })
 
-  test('digest: not before the hour, while paused, closed or on a usage hold, or with none held', () => {
-    const oldestAt = NOW - DIGEST_WAIT_MS
+  test('digest: not before the wait, while paused, closed or on a usage hold, or with none held', () => {
+    const oldestAt = NOW - digestWaitMs(undefined)
     const none = { busy: false, lastActiveMs: NOW - 10 * MIN }
     expect(keys(decide(inputs(board([]), { held: { count: 1, oldestAt }, coordinator: none })).wake)).toEqual(['digest'])
     expect(decide(inputs(board([]), { held: { count: 1, oldestAt: oldestAt + MIN }, coordinator: none })).wake).toBeNull()
@@ -1568,6 +1568,24 @@ describe('advance and held Dones (j549 D3)', () => {
     const hold = { ...freshMemory(), holdUntil: NOW + 30 * MIN }
     expect(decide(inputs(board([]), { memory: hold, held: { count: 1, oldestAt }, coordinator: none })).wake).toBeNull()
     expect(decide(inputs(board([]), { held: { count: 0, oldestAt }, coordinator: none })).wake).toBeNull()
+  })
+
+  // F2: the digest wake lands while the coordinator's cache is warm; cold, the Dones ride the next wake or prompt.
+  test('digest: due as the coordinator\'s warm window ends, never on a cold cache before the long bound', () => {
+    const warm = (warmUntil: string | null, cold = false): Board => ({
+      ...board([]), warmMinutes: 55, coordinator: { ...board([]).coordinator!, warmUntil, cold },
+    })
+    const at = (minutes: number) => new Date(NOW + minutes * MIN).toISOString()
+    const held = (minutes: number) => ({ held: { count: 1, oldestAt: NOW - minutes * MIN } })
+    expect(keys(decide(inputs(warm(at(5)), held(50))).wake)).toEqual(['digest'])
+    expect(decide(inputs(warm(at(20)), held(30))).wake).toBeNull()
+    expect(decide(inputs(warm(at(-10), true), held(70))).wake).toBeNull()
+    expect(decide(inputs(warm(at(-10)), held(70))).wake).toBeNull() // warmUntil past: cold, whatever the flag
+    expect(keys(decide(inputs(warm(at(-200), true), held(DIGEST_COLD_MS / MIN))).wake)).toEqual(['digest'])
+    // warmUntil not known: the warm window less a tick's lead, from the board's warmMinutes.
+    expect(digestWaitMs(55)).toBe(45 * MIN)
+    expect(keys(decide(inputs(warm(null), held(45))).wake)).toEqual(['digest'])
+    expect(decide(inputs(warm(null), held(44))).wake).toBeNull()
   })
 })
 

@@ -74,8 +74,13 @@ const WEEK_SECONDS = 7 * 24 * 3600
 const MAX_TOASTS = 3
 // A prompt toasts only once it has waited this long: a user at the keyboard answers most at once (Fable review I5).
 const PROMPT_TOAST_MS = 5 * MIN
-// Held Dones wait this long for a turn to carry their digest before one is woken for it (j549 D3).
-export const DIGEST_WAIT_MS = 60 * MIN
+// The cache's own hour, for a board from before `warmMinutes` (as the page's WARM_FALLBACK_MIN).
+const WARM_FALLBACK_MINUTES = 60
+// Held Dones wait for a turn to carry their digest before one is woken for it (j549 D3). F2: the coordinator's
+// warmUntil not known: the warm window (sessions.py WARM_MINUTES, on the board) less a tick's lead, so the wake lands warm.
+export const digestWaitMs = (warmMinutes: number | undefined) => (warmMinutes ?? WARM_FALLBACK_MINUTES) * MIN - WARM_LEAD_MS
+// F2: the coordinator cold already: held Dones ride its next wake or prompt, woken for only once this old.
+export const DIGEST_COLD_MS = 4 * 60 * MIN
 
 export const freshMemory = (): Memory => ({
   delivered: {},
@@ -535,11 +540,17 @@ export const decide = (inputs: Inputs): Decision => {
   if (advance !== null) memory.needsSeen = memory.needsSeen.filter(sig => needs.some(need => need.sig === sig))
   if (!paused) for (const need of needs) if (!memory.needsSeen.includes(need.sig)) reasons.push({ key: `needs:${need.sig}`, text: need.text })
 
-  // Held Dones (j549 D3): the oldest DIGEST_WAIT_MS old: one wake, which carries the digest. No test of turns since: the
-  // list is cleared exactly when a digest entered, so one still held was carried by none (a /compact, a prompt whose
-  // context did not enter). Once per oldest.
+  // Held Dones (j549 D3): one wake, which carries the digest. No test of turns since: the list is cleared exactly when a
+  // digest entered, so one still held was carried by none (a /compact, a prompt whose context did not enter). Once per
+  // oldest. F2: due while the coordinator's cache is warm, its warmUntil within WARM_LEAD_MS (or not known: the oldest
+  // digestWaitMs old); cold (flagged, or warmUntil past): only at DIGEST_COLD_MS, else the next wake or prompt carries it.
   const heldDones = inputs.held ?? null
-  if (!paused && heldDones && heldDones.count > 0 && now - heldDones.oldestAt >= DIGEST_WAIT_MS) {
+  const leadWarmUntil = board.coordinator?.warmUntil ? Date.parse(board.coordinator.warmUntil) : NaN
+  const leadCold = board.coordinator?.cold === true || leadWarmUntil <= now
+  const heldFor = heldDones ? now - heldDones.oldestAt : 0
+  const digestDue = leadCold ? heldFor >= DIGEST_COLD_MS
+    : heldFor >= digestWaitMs(board.warmMinutes) || leadWarmUntil - now <= WARM_LEAD_MS
+  if (!paused && heldDones && heldDones.count > 0 && digestDue) {
     const plural = heldDones.count === 1 ? '' : 's'
     reasons.push({ key: 'digest', text: `${heldDones.count} routine Done${plural} held since ${clock(heldDones.oldestAt)}: their digest is attached`, sig: String(heldDones.oldestAt) })
   }
