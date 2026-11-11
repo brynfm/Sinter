@@ -278,6 +278,7 @@ const ABOUT = '_about';
 const ABOUT_LINE = 'Every value in this workbook is made up.';
 const DATE_FORMAT = 'yyyy-mm-dd';
 const MAX_DECIMALS = 4;
+const MAX_FINE_DECIMALS = 300;  // narrow bounds: finer steps up to here (10^300 stays finite)
 const SHEET_NAME_LENGTH = 31;
 const BAD_SHEET_NAME = /[:\\/?*[\]]/;
 const HIDE_MORE_HIGH = 1000;  // Hide more numbers: 1..1,000
@@ -355,7 +356,7 @@ function decimalsOf(value) {
   return Math.min(written.length - written.indexOf('.') - 1, MAX_DECIMALS);
 }
 
-/** Commonest decimal count among number cells, capped at 4; a tie goes to the one seen first. */
+/** Commonest decimal count among number cells, capped at 4; a tie goes to the larger count (row order is no fact). */
 function commonDecimals(filled) {
   const counts = new Map();
   for (const entry of filled) {
@@ -366,7 +367,7 @@ function commonDecimals(filled) {
   let best = 0;
   let bestCount = 0;
   for (const [decimals, count] of counts) {
-    if (count > bestCount) { best = decimals; bestCount = count; }
+    if (count > bestCount || (count === bestCount && decimals > best)) { best = decimals; bestCount = count; }
   }
   return best;
 }
@@ -380,10 +381,16 @@ function sortedness(filled) {
   return 'none';
 }
 
+/** count values in low..high, steps of 10^-decimals; bounds narrower than one step -> finer steps, from the bounds. */
 function randomSteps(random, count, low, high, decimals) {
-  const scale = Math.pow(10, decimals);
-  const lowStep = Math.ceil(low * scale - 1e-9);
-  const highStep = Math.floor(high * scale + 1e-9);
+  const stepsAt = scale => [Math.ceil(low * scale - 1e-9), Math.floor(high * scale + 1e-9)];
+  let scale = Math.pow(10, decimals);
+  let [lowStep, highStep] = stepsAt(scale);
+  for (let places = decimals + 1; lowStep > highStep && places <= MAX_FINE_DECIMALS; places++) {
+    scale = Math.pow(10, places);
+    [lowStep, highStep] = stepsAt(scale);
+  }
+  if (lowStep > highStep) return new Array(count).fill(low);  // no step fits: low is inside the bounds
   return Array.from({length: count}, () => randomInteger(random, lowStep, highStep) / scale);
 }
 
@@ -429,12 +436,19 @@ function madeUpValues(random, column, filled, count, outputName, hideMore, today
   return {rule: hideMore ? 'hidden-dates' : 'dates', values: values.map(daysToSerial)};
 }
 
-/** name, or name (2), (3)... not yet in used (lower case); the base cut so the whole fits limit. */
+/** First `units` UTF-16 units of text, one fewer when the cut would split a surrogate pair. */
+function cutUnits(text, units) {
+  if (units <= 0) return '';
+  const last = text.charCodeAt(units - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? units - 1 : units);
+}
+
+/** name, or name (2), (3)... not yet in used (lower case); the base cut so the whole fits limit (UTF-16 units). */
 function uniqueName(name, used, limit) {
   let candidate = name;
   for (let k = 2; used.has(candidate.toLowerCase()); k++) {
     const suffix = ' (' + k + ')';
-    candidate = name.slice(0, limit - suffix.length) + suffix;
+    candidate = cutUnits(name, limit - suffix.length) + suffix;
   }
   used.add(candidate.toLowerCase());
   return candidate;
@@ -454,8 +468,11 @@ function standInSheet(XLSX, facts, choice, outputName, random, hideMore, today) 
   for (let r = 0; r < rows; r++) grid.push(new Array(sheet.columns.length).fill(null));
   const about = [];
   const dateCells = [];
+  // Ticks stand only for the columns they were made on: same count, same position; else no heading kept (I1).
+  const ticks = Array.isArray(choice.columns) && choice.columns.length === sheet.columns.length ? choice.columns : [];
   sheet.columns.forEach((column, c) => {
-    const kept = !hideMore && choice.columns && choice.columns[c] && choice.columns[c].keepName === true
+    const tick = ticks[c];
+    const kept = !hideMore && Boolean(tick) && tick.keepName === true && tick.position === column.position
       && column.heading.trim() !== '';
     const name = uniqueName(kept ? column.heading : 'Column ' + (c + 1), used, Infinity);
     grid[0].push(name);
@@ -477,7 +494,7 @@ function standInSheet(XLSX, facts, choice, outputName, random, hideMore, today) 
   if (sheet.columns.length > 0) {
     written['!ref'] = XLSX.utils.encode_range({s: {r: top, c: left}, e: {r: top + rows, c: left + sheet.columns.length - 1}});
   }
-  return {written, about: [['Sheet', outputName, sheet.headingRow, rows], ...about]};
+  return {written, about: [['Sheet', outputName, sheet.headingRow, sheet.firstColumn, rows], ...about]};
 }
 
 /**
@@ -530,13 +547,13 @@ function previewRows(XLSX, standIn) {
 /**
  * The confirm screen's ticks -> makeStandIn's choices. Visible sheet: always in, tick = keep its name. Hidden
  * sheet: tick = in with its name, else left out everywhere. Empty sheet: out. Column tick = keep its heading.
- * Anything the screen does not say -> describe's default.
+ * Anything the screen does not say -> describe's default. Heading row = the one `sheets` were described at; the
+ * screen's headingRows are not read: a new row means describe again (column ticks belong to one row, I1).
  */
 function choicesFrom(sheets, screen) {
   const given = screen || {};
   const sheetTicks = given.sheetTicks || {};
   const columnTicks = given.columnTicks || {};
-  const headingRows = given.headingRows || {};
   return {
     hideMore: given.hideMore === true,
     sheets: sheets.map(sheet => {
@@ -545,8 +562,10 @@ function choicesFrom(sheets, screen) {
       const ticks = columnTicks[sheet.index] || [];
       return {
         index: sheet.index, include, keepName: include && tick,
-        headingRow: validHeadingRow(headingRows[sheet.index] !== undefined ? headingRows[sheet.index] : sheet.headingRow),
-        columns: sheet.columns.map((column, c) => ({keepName: typeof ticks[c] === 'boolean' ? ticks[c] : column.ticked})),
+        headingRow: validHeadingRow(sheet.headingRow),
+        columns: sheet.columns.map((column, c) => ({
+          keepName: typeof ticks[c] === 'boolean' ? ticks[c] : column.ticked, position: column.position,
+        })),
       };
     }),
   };

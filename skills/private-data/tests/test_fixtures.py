@@ -146,7 +146,7 @@ def facts(cells: list, date1904: bool) -> dict:
         values = [float(value) for kind, value in kept if kind == 'number']
         decimals = Counter(min(len(value.partition('.')[2]), 4) for kind, value in kept if kind == 'number')
         found.update(bounds=(outward(min(values), False), outward(max(values), True)),
-                     decimals=decimals.most_common(1)[0][0])
+                     decimals=max(decimals, key=lambda places: (decimals[places], places)))  # tie -> larger, as maker.js
     if found['type'] == 'date':
         values = [number(cell) for cell in cells if cell is not None and cell[0] == 'date']
         found.update(months=(month(min(values), date1904), month(max(values), date1904)),

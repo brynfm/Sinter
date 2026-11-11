@@ -24,7 +24,10 @@ function crc32(bytes) {
   return (value ^ 0xffffffff) >>> 0;
 }
 
-/** Entries of a zip: [{name, method, data: Buffer}] in central-directory order. Throws on anything else. */
+/**
+ * Entries of a zip: [{name, method, data: Buffer, times}] in central-directory order; times = [local time, local
+ * date, central time, central date] (MS-DOS fields). Throws on anything else.
+ */
 function entries(input) {
   const bytes = Buffer.from(input.buffer ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : input);
   let end = -1;
@@ -51,7 +54,9 @@ function entries(input) {
     if (method === STORED) data = Buffer.from(raw);
     else if (method === DEFLATED) data = zlib.inflateRawSync(raw);
     else throw new Error('unsupported method ' + method + ': ' + name);
-    found.push({name, method, data});
+    const times = [bytes.readUInt16LE(localOffset + 10), bytes.readUInt16LE(localOffset + 12),
+      bytes.readUInt16LE(at + 12), bytes.readUInt16LE(at + 14)];
+    found.push({name, method, data, times});
     at += 46 + nameLength + extraLength + commentLength;
   }
   return found;

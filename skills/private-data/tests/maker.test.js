@@ -533,6 +533,31 @@ test('choicesFrom: column ticks keep headings; hide more and heading rows pass t
   assert.equal(choices.sheets[SALES].headingRow, 3);
 });
 
+const HEADING_MARKERS = ['TITLE', 'EMAIL', 'LONGHEAD'];  // unticked by default at the row that shows each
+
+test('choicesFrom: stale sheets plus a new heading row -> the row they were described at, no unticked heading kept (I1)', () => {
+  const workbook = readOk(fixture('planted.xlsx'));
+  const stale = plantedSheets();  // described at row 3; the screen now says row 1, whose title starts unticked
+  const choices = maker.choicesFrom(stale, {headingRows: {[SALES]: 1}});
+  assert.equal(choices.sheets[SALES].headingRow, 3);
+  const bytes = maker.makeStandIn(XLSX, workbook, choices, seeded());
+  assert.deepEqual(leaksIn(bytes, HEADING_MARKERS.map(markerOf)), []);
+});
+
+test('makeStandIn: column ticks for another row or out of position keep no heading (I1)', () => {
+  const workbook = readOk(fixture('planted.xlsx'));
+  const choices = plantedChoices();
+  const withSales = sales => ({hideMore: false, sheets: choices.sheets.map(sheet => sheet.index === SALES ? sales : sheet)});
+  const otherRow = withSales(Object.assign({}, choices.sheets[SALES], {headingRow: 1}));  // 14 ticks, 1 column there
+  const otherRowOut = maker.makeStandIn(XLSX, workbook, otherRow, seeded());
+  assert.deepEqual(leaksIn(otherRowOut, HEADING_MARKERS.map(markerOf)), []);
+  assert.equal(outputSheets(otherRowOut)[1].cells.B1.value, 'Column 1');
+  const shifted = choices.sheets[SALES].columns.map((column, c) => ({keepName: true, position: column.position + (c === 0 ? 0 : 1)}));
+  const shiftedOut = outputSheets(maker.makeStandIn(XLSX, workbook,
+    withSales(Object.assign({}, choices.sheets[SALES], {columns: shifted})), seeded()));
+  assert.deepEqual(['B3', 'C3', 'J3'].map(address => shiftedOut[1].cells[address].value), ['Customer', 'Column 2', 'Column 9']);
+});
+
 // --- roundOutward ------------------------------------------------------------------------------------------------
 
 test('roundOutward: one significant figure, away from the inside; 0 stays 0', () => {
@@ -580,6 +605,24 @@ test('range numbers: decimals capped at 4; negative bounds round outward', () =>
   const out = oneColumnOut(Array.from({length: 30}, (_, i) => number(-340 + i * 1.1234567)));
   assert.ok(out.every(cell => cell.value >= -400 && cell.value <= -300 && decimalsIn(cell.value) <= 4));
   assert.ok(out.some(cell => decimalsIn(cell.value) === 4));
+});
+
+test('range numbers: a tie in decimals goes to the larger count, whatever the row order (M1)', () => {
+  const one = Array.from({length: 15}, (_, i) => number(10.5 + i));
+  const three = Array.from({length: 15}, (_, i) => number(50.125 + i));
+  for (const source of [[...one, ...three], [...three, ...one]]) {
+    const out = oneColumnOut(source);
+    assert.ok(out.every(cell => decimalsIn(cell.value) <= 3) && out.some(cell => decimalsIn(cell.value) === 3));
+  }
+});
+
+test('range numbers: bounds narrower than one step -> values inside the bounds (M2)', () => {
+  for (const [low, high] of [[1e-7, 3e-7], [-3e-5, -1e-5]]) {
+    const out = oneColumnOut(Array.from({length: 25}, (_, i) => number(low + (high - low) * i / 24)));
+    assert.ok(out.every(cell => cell.kind === 'number' && cell.value >= low && cell.value <= high),
+      out.map(cell => cell.value).join());
+    assert.ok(distinctOf(out.map(cell => cell.value)) > 1);
+  }
 });
 
 const DAY_JAN_20 = serialOf('2026-01-20');
@@ -676,7 +719,7 @@ test('names: unticked -> Column n / Sheet n; kept headings and names as they wer
   assert.ok(labels.length > 0 && labels.every(cell => /^Column 9 \d+$/.test(cell.value)));
 });
 
-test('_about: first sheet, A1-A3 exact, a Sheet row then its Column rows', () => {
+test('_about: first sheet, A1-A3 exact, a Sheet row (name, heading row, first column, rows) then its Column rows', () => {
   const sheets = outputSheets(plantedStandIn());
   const about = sheets[0];
   assert.equal(about.name, '_about');
@@ -689,14 +732,14 @@ test('_about: first sheet, A1-A3 exact, a Sheet row then its Column rows', () =>
   [SALES, TARGETS].forEach((index, position) => {
     const sheet = described[index];
     const output = sheets[position + 1];
-    expected.push(['Sheet', output.name, sheet.headingRow, sheet.rowsWritten]);
+    expected.push(['Sheet', output.name, sheet.headingRow, sheet.firstColumn, sheet.rowsWritten]);
     sheet.columns.forEach((column, c) => {
       const letter = XLSX.utils.encode_col(sheet.firstColumn - 1 + c);
       expected.push(['Column', output.cells[letter + sheet.headingRow].value, column.type, column.rule]);
     });
   });
-  const rows = expected.map((_, k) => ['A', 'B', 'C', 'D'].map(letter => (about.cells[letter + (5 + k)] || {}).value));
-  assert.deepEqual(rows, expected);
+  const rows = expected.map((_, k) => 'ABCDE'.split('').map(letter => (about.cells[letter + (5 + k)] || {}).value));
+  assert.deepEqual(rows, expected.map(row => [...row, ...new Array(5 - row.length).fill(undefined)]));
   assert.equal(about.cells['A' + (5 + expected.length)], undefined);
 });
 
@@ -706,7 +749,7 @@ test('_about: no unticked original name, no number beyond the counts describe re
   for (const place of ['EMAIL', 'LONGHEAD', 'SHEETNAME', 'TITLE']) {
     assert.ok(!values.some(value => value.includes(markerOf(place))), place);
   }
-  const allowed = new Set(plantedSheets().flatMap(sheet => [sheet.headingRow, sheet.rowsWritten]));
+  const allowed = new Set(plantedSheets().flatMap(sheet => [sheet.headingRow, sheet.firstColumn, sheet.rowsWritten]));
   const numbers = Object.values(about.cells).filter(cell => cell.kind === 'number').map(cell => cell.value);
   assert.ok(numbers.length > 0 && numbers.every(value => allowed.has(value)), numbers.join());
 });
@@ -750,6 +793,18 @@ test('Review Focus 2: a kept Sheet 2 beside a sheet renamed Sheet 2 -> unique', 
   const clashChoices = maker.choicesFrom(maker.describe(XLSX, clash, {}), {sheetTicks: {1: false}});
   assert.deepEqual(outputSheets(maker.makeStandIn(XLSX, clash, clashChoices, seeded())).map(sheet => sheet.name),
     ['_about', 'Sheet 2', 'Sheet 2 (2)']);
+});
+
+test('names: a 31-unit kept name clashing in another case is cut to fit its suffix, never inside a surrogate pair (M8)', () => {
+  const smile = '\u{1F600}';
+  const plain = 'q'.repeat(31);
+  const paired = 'x'.repeat(26) + smile + 'yyy';  // 31 UTF-16 units; a 27-unit cut would split the pair
+  const book = {SheetNames: [plain, plain.toUpperCase(), paired, paired.toUpperCase()], Sheets: {}};
+  for (const name of book.SheetNames) book.Sheets[name] = bookOf([[text('a')], [number(1)]], name).Sheets[name];
+  const names = outputSheets(maker.makeStandIn(XLSX, book, maker.choicesFrom(maker.describe(XLSX, book, {}), {}), seeded()))
+    .map(sheet => sheet.name);
+  assert.deepEqual(names, ['_about', plain, 'Q'.repeat(27) + ' (2)', paired, 'X'.repeat(26) + ' (2)']);
+  assert.ok(names.every(name => name.length <= 31 && name.isWellFormed()));
 });
 
 test('Review Focus 1: a headings-only sheet and an empty heading row write without a throw', () => {
@@ -825,6 +880,35 @@ test('a workbook read earlier leaves no number format in a later stand-in (Sheet
   assert.deepEqual([...styles.matchAll(/formatCode="([^"]*)"/g)].map(found => found[1]), ['yyyy-mm-dd']);
 });
 
+const DATED_ROWS = [[text('Day'), text('Amount')], [date(DAY_JAN_20), number(1234.5)], [date(DAY_JAN_20 + 40), number(17.25)]];
+
+test('a workbook read earlier: the stand-in is byte-equal to one made in a fresh process, date format id pinned (M3)', () => {
+  const tests = JSON.stringify(__dirname);
+  const script = [
+    "'use strict';",
+    'const path = require("path"); const dir = ' + tests + ';',
+    'const XLSX = require(path.join(dir, "../../../third-party/sheetjs/xlsx.mini.min.js"));',
+    'const maker = require(path.join(dir, "../page/maker.js"));',
+    'const mulberry32 = ' + mulberry32.toString() + ';',
+    'const rows = ' + JSON.stringify(DATED_ROWS) + ';',
+    'const sheet = {"!ref": "A1:B3"};',
+    'rows.forEach((row, r) => row.forEach((cell, c) => { sheet[XLSX.utils.encode_cell({r, c})] = cell; }));',
+    'const book = {SheetNames: ["Data"], Sheets: {Data: sheet}};',
+    'const choices = maker.choicesFrom(maker.describe(XLSX, book, {}), {});',
+    'const bytes = maker.makeStandIn(XLSX, book, choices, {random: mulberry32(1), today: {year: 2026, month: 11, day: 11}});',
+    'process.stdout.write(Buffer.from(bytes).toString("base64"));',
+  ].join('\n');
+  const {execFileSync} = require('node:child_process');
+  const fresh = Buffer.from(execFileSync(process.execPath, ['-e', script], {encoding: 'utf8'}), 'base64');
+  readOk(fixture('planted.xlsx'));
+  const later = Buffer.from(standInOf(bookOf(DATED_ROWS)));
+  assert.ok(later.equals(fresh), 'stand-in bytes differ after a read');
+  const styles = String(unzip(later)['xl/styles.xml']);
+  // SheetJS gives the one custom format id 60 (first free in its table); pinned so a shift by an earlier read shows.
+  assert.deepEqual([...styles.matchAll(/<numFmt numFmtId="(\d+)"/g)].map(found => found[1]), ['60']);
+  assert.ok(/<xf numFmtId="60"/.test(styles));
+});
+
 // --- twins and golden --------------------------------------------------------------------------------------------
 
 const TWIN_SETS = [['defaults', {}], ['Hide more', {hideMore: true}], ['hidden sheet ticked', {sheetTicks: {1: true}}]];
@@ -841,7 +925,10 @@ for (const [label, screen] of TWIN_SETS) {
 test('golden: the planted stand-in with seed 1 and today 2026-11-11 equals stand-in-golden.xlsx', () => {
   const bytes = plantedStandIn();
   const golden = path.join(FIXTURES, 'stand-in-golden.xlsx');
-  if (process.env.UPDATE_GOLDEN === '1') fs.writeFileSync(golden, bytes);
+  if (process.env.UPDATE_GOLDEN === '1') {
+    fs.writeFileSync(golden, bytes);
+    assert.fail('stand-in-golden.xlsx regenerated; run again without UPDATE_GOLDEN');
+  }
   const made = unzip(bytes);
   const kept = unzip(new Uint8Array(fs.readFileSync(golden)));
   assert.deepEqual(Object.keys(made), Object.keys(kept));
@@ -896,9 +983,22 @@ test('no clock in the stand-in: properties carry no created or modified time', (
   assert.ok(properties.every(xml => !/created|modified|\d{4}-\d{2}-\d{2}T/.test(xml)));
 });
 
+test('no clock in the zip: every local and central header time and date is 0 (M4)', () => {
+  for (const [, screen] of CHOICE_SETS) {
+    const found = entries(plantedStandIn(screen));
+    assert.ok(found.length > 0);
+    for (const entry of found) assert.deepEqual(entry.times, [0, 0, 0, 0], entry.name);
+  }
+});
+
+test('no clock in maker.js: no Date.now, new Date(, Date.UTC or Date.parse; today is passed in (M5)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../page/maker.js'), 'utf8');
+  assert.deepEqual(source.match(/Date\.now|new\s+Date\s*\(|Date\.UTC|Date\.parse/g) || [], []);
+});
+
 test('Hide more on a headings-only sheet writes its headings and no rows', () => {
   const sheets = outputSheets(plantedStandIn({hideMore: true}));
   assert.deepEqual(Object.keys(sheets[2].cells).sort(), ['A1', 'B1']);
   const sheetRow = Object.keys(sheets[0].cells).find(address => sheets[0].cells[address].value === 'Sheet 2');
-  assert.equal(sheets[0].cells['D' + /\d+/.exec(sheetRow)[0]].value, 0);
+  assert.equal(sheets[0].cells['E' + /\d+/.exec(sheetRow)[0]].value, 0);
 });
