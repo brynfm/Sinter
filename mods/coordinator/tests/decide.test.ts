@@ -563,6 +563,27 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     expect(out[4].wake).toEqual([{ key: `switch:${A}`, text: told }])
   })
 
+  test('the account in use at its weekly limit toasts once that a free reset may be left', () => {
+    const full = on([account(A, { name: 'Ultra', inUse: true, sevenDay: week(100, '2026-10-14T10:00:00Z') })], board([]))
+    const out = run([full, full])
+    expect(out[0].toasts).toHaveLength(1)
+    expect(out[0].toasts[0].title).toBe('Weekly limit')
+    expect(out[0].toasts[0].text).toMatch(/^Ultra is at its weekly limit until .+: a free reset may be left \(\/limit-reset in a session\)$/)
+    expect(out[1].toasts).toEqual([])
+  })
+
+  test('the account in use at its Fable weekly limit says so', () => {
+    const full = on([account(A, { name: 'Ultra', inUse: true, sevenDay: week(40, '2026-10-14T10:00:00Z'),
+      fable: week(100, '2026-10-14T10:00:00Z') })], board([]))
+    expect(run([full])[0].toasts[0]?.text).toMatch(/^Ultra is at its Fable weekly limit until /)
+  })
+
+  test('an account under its weekly limit or not in use toasts no reset hint', () => {
+    const under = on([account(A, { name: 'Ultra', inUse: true, sevenDay: week(60, '2026-10-14T10:00:00Z') }),
+      account(B, { name: 'Max', sevenDay: week(100, '2026-10-14T10:00:00Z') })], board([]))
+    expect(run([under])[0].toasts).toEqual([])
+  })
+
   test('switch advice is told once while the user moves between other accounts', () => {
     // Final review j497: the signature held the in-use account, so a move from one non-target account to another
     // told the same target again.

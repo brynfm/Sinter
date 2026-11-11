@@ -258,6 +258,14 @@ export const decide = (inputs: Inputs): Decision => {
       raised.push({ who: accountName(a), key, sig, toast: { title: 'Switch advised', text: a.advice.text } })
       reasons.push({ key, text: `switch advised: ${a.advice.text}; tell the user once: the switch is their /login`, sig })
     }
+    // j74 C: free resets left are not readable without the user's login token; at a weekly limit, say one may be.
+    if (a.inUse && a.state === 'tracked') {
+      const full = ([['weekly', a.sevenDay], ['Fable weekly', a.fable ?? null]] as const)
+        .map(([what, window]) => ({ what, reset: window && window.percentUsed >= LIMIT_PERCENT && window.resetsAt ? Date.parse(window.resetsAt) : NaN }))
+        .find(limit => limit.reset > now)
+      if (full) raised.push({ who: accountName(a), key: `weeklimit:${a.key}`, sig: `${full.what}:${full.reset}`, toast: { title: 'Weekly limit',
+        text: `${accountName(a)} is at its ${full.what} limit until ${dayClock(full.reset)}: a free reset may be left (/limit-reset in a session)` } })
+    }
     if (!a.prompt) continue
     const reset = a.sevenDay?.resetsAt ? Date.parse(a.sevenDay.resetsAt) : NaN
     const moved = tracking
