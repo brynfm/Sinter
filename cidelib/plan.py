@@ -205,6 +205,15 @@ def edited_route(ctx) -> str:
             f'skill\'s file, drop the skill from "skills" in {label}.')
 
 
+def own_route(ctx, items: list) -> str:
+    """E-F2: a CLAUDE.md here with no record is the person's own: the way to keep its text, else ''."""
+    if ctx.harness == ANTIGRAVITY or not any(item.id == CLAUDE_MD and item.action == EDITED and item.why == 'no record'
+                                             for item in items):
+        return ''
+    return (f'To keep your own CLAUDE.md text: move it to {posix(ctx.data)}/cide/own.md (install adds it to the end '
+            'of CLAUDE.md), then --discard CLAUDE.md.')
+
+
 def heading(ctx) -> str:
     """The plan's first line: the machine (a local list: its file and base), CIDE -> the config dir, {root} and what
     named it."""
@@ -249,6 +258,7 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     if edited:
         out.append(f'Edited on this machine: for each, {edited_route(ctx)} ' +
                    ' '.join(f'--discard {each}' for each in edited))
+        out += [line for line in (own_route(ctx, items),) if line]
     out.append(f'Write it: {" ".join(filter(None, ("cide.py install", command, "--apply")))} (a backup of everything '
                f'replaced or removed goes to {posix(ctx.data)}/cide/backup/ first).')
     return out

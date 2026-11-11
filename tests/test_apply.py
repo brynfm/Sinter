@@ -372,3 +372,17 @@ def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugi
     assert code == 0, out
     assert 'A marketplace or plugin changed: in VS Code run "Developer: Reload Window"' in out
     assert '/reload-plugins can miss a newly installed mod' in out
+
+
+def test_own_md_installs_once_and_adopt_sends_its_sections_back_to_it(tmp_path):
+    world = World(tmp_path)
+    world.live_file('cide/own.md', '# Mine\n\nMy rules.\n')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert 'Nothing to write' in world.run('install', '--apply', now=NOW)[1]
+    world.live_file('CLAUDE.md', '# One\n\nText.\n# Mine\n\nMy rules, better.\n')
+    listed = (world.cide / 'machines/home.json').read_bytes()
+    assert world.run('adopt', 'CLAUDE.md')[0] == 0
+    assert world.live_bytes('cide/own.md') == b'# Mine\n\nMy rules, better.\n'
+    assert sorted(path.name for path in (world.cide / 'rules').iterdir()) == ['one.md']
+    assert (world.cide / 'machines/home.json').read_bytes() == listed
+    assert 'replace  CLAUDE.md' not in world.run('install')[1]

@@ -17,6 +17,8 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 PATH_PLACEHOLDERS = ('claude', 'home', 'root', 'cide')  # {cide}: the CIDE folder, wherever it is (j786)
 RETIRE_KEY = 'cide:retire'
 CLAUDE_MD = 'CLAUDE.md'
+OWN_RULES_FILE = 'own.md'  # <claude>/cide/own.md: the machine's own part of CLAUDE.md (E-F2)
+OWN_PART = 'own'  # its name among rule_parts
 SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed (CIDE #21)
 MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
                    'win32': ('C:/Program Files/ClaudeCode',)}  # Claude Code's managed settings, by system
@@ -507,7 +509,8 @@ def sessions_notes(ctx: Context) -> list[str]:
     skill, as `rule <name>` / `skill <name>`; the Claude plan shows each as a note."""
     if ctx.harness != CLAUDE or 'sessions' in skill_names(ctx):
         return []
-    found = [f'rule {name}' for name, data in rule_parts(ctx) if SESSIONS_SCRIPT in data]
+    found = [f'rule {name}' if name != OWN_PART else f'cide/{OWN_RULES_FILE}'
+             for name, data in rule_parts(ctx) if SESSIONS_SCRIPT in data]
     for path, want in skills_wanted(ctx).items():
         parts = path.split('/')
         if len(parts) == 3 and parts[2] == 'SKILL.md' and SESSIONS_SCRIPT in want.data:
@@ -541,7 +544,21 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
             parts.append((name, path.read_bytes().replace(b'\r\n', b'\n')))
         except OSError:
             raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
+    own = own_rules(ctx)
+    if own is not None:
+        if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
+            parts[-1] = (parts[-1][0], parts[-1][1] + b'\n')
+        parts.append((OWN_PART, own.read_bytes().replace(b'\r\n', b'\n')))
     return parts
+
+
+def own_rules(ctx: Context) -> Path | None:
+    """E-F2: <claude>/cide/own.md, the machine's own global instructions, ending its CLAUDE.md; Claude Code only. Never
+    in the record, never written or removed by install; None when absent (CLAUDE.md then as before, byte for byte)."""
+    if ctx.harness != CLAUDE or ctx.data is None:
+        return None
+    path = ctx.data / 'cide' / OWN_RULES_FILE
+    return path if path.is_file() else None
 
 
 def assemble_rules(ctx: Context) -> bytes:

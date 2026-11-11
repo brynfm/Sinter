@@ -13,7 +13,7 @@ from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
                             context_list_label, desired, desired_settings, harness_flag, ignored, is_link, list_path,
-                            local_list, machine_source, posix, read_json, split_parts, unexpand, worktree_text)
+                            local_list, machine_source, own_rules, posix, read_json, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -165,7 +165,8 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     if blocked:
         raise Refusal('Edited on this machine, so nothing was written: ' +
                       '; '.join(f'{item.id} ({item.why})' for item in blocked) +
-                      '. For each: ' + planning.edited_route(ctx))
+                      '. For each: ' + planning.edited_route(ctx) +
+                      (' ' + planning.own_route(ctx, blocked) if planning.own_route(ctx, blocked) else ''))
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
     written = changing + ([listed] if listed is not None else [])
@@ -241,6 +242,10 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     text = live.replace(b'\r\n', b'\n').decode('utf-8')
     rules = list(ctx.machine.get('rules', []))
     folder = ctx.cide / 'rules'
+    own = own_rules(ctx)  # E-F2: a section under one of own.md's headings goes back there, never to rules/
+    own_text = own.read_bytes().replace(b'\r\n', b'\n').decode('utf-8') if own is not None else ''
+    own_headings = {heading for heading, _ in split_parts(own_text) if heading}
+    own_chunks = []
     by_heading = {}
     # Every part's first heading; this machine's parts last, so they win a heading two parts share.
     others = sorted(path.stem for path in folder.glob('*.md') if path.stem not in rules) if folder.is_dir() else []
@@ -251,6 +256,9 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
             by_heading[parts[0][0]] = name
     out, order = [], []
     for heading, chunk in split_parts(text):
+        if heading in own_headings:
+            own_chunks.append(chunk)
+            continue
         name = by_heading.get(heading)
         if name is None or name in order:
             name = _slug(heading)
@@ -262,6 +270,9 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
         if not path.is_file() or path.read_text(encoding='utf-8') != chunk:
             write_bytes(path, chunk.encode('utf-8'))
             out.append(f'Updated: rules/{name}.md')
+    if own is not None and ''.join(own_chunks) != own_text:
+        write_bytes(own, ''.join(own_chunks).encode('utf-8'))
+        out.append(f'Updated: {posix(own)}')
     dropped = [name for name in rules if name not in order]
     if dropped:
         out.append(f'Dropped from this machine\'s rules (the files stay in CIDE): {", ".join(dropped)}')
@@ -361,7 +372,8 @@ def adopt(ctx, record, item_id: str) -> list:
         if ctx.machine_name == LOCAL:  # rules/ is shared by every list; a local list only picks among them
             raise Refusal(f"A local list's rules are yours: drop or add them in {context_list_label(ctx)}. To take "
                           f"CIDE's CLAUDE.md: install --apply --discard CLAUDE.md{harness_flag(ctx)} (this one goes to "
-                          "the backup folder first); carry any text you keep into a project's CLAUDE.md.")
+                          "the backup folder first); carry any text you keep into "
+                          f"{posix(ctx.data)}/cide/own.md (install adds it to CLAUDE.md) or a project's CLAUDE.md.")
         out = _adopt_claude_md(ctx, live_path.read_bytes())
         # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
         # LF form would read `edited` forever (plan review I2).

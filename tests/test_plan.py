@@ -182,3 +182,23 @@ def test_the_plan_notes_a_rule_or_skill_that_runs_sessions_py_without_the_sessio
     assert '  note: skill tracker needs the sessions skill' in text
     world.machine({'root': 'C:/Dev', 'skills': ['tracker', 'sessions'], 'rules': ['one']})
     assert 'needs the sessions skill' not in world.run('install', '--machine', 'home')[1]
+
+
+def test_the_machines_own_part_ends_claude_md_and_is_never_recorded(tmp_path):
+    world = World(tmp_path)
+    without = items_of(world)['CLAUDE.md'].new
+    assert without == b'# One\n\nText.\n'  # no own.md: as before, byte for byte
+    world.live_file('cide/own.md', b'# Mine\r\n\r\nMy rules.\r\n')
+    assert items_of(world)['CLAUDE.md'].new == b'# One\n\nText.\n# Mine\n\nMy rules.\n'
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    record = plan.load_record(world.claude)
+    assert not any('own' in each for each in record.files)
+    assert world.live_bytes('cide/own.md') == b'# Mine\r\n\r\nMy rules.\r\n'
+
+
+def test_a_claude_md_with_no_record_names_own_md_as_the_way_to_keep_it(tmp_path):
+    world = World(tmp_path)
+    world.live_file('CLAUDE.md', '# Mine\n')
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1 and 'cide/own.md' in out
+    assert 'cide/own.md' in world.run('install', '--machine', 'home')[1]
