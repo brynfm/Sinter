@@ -146,6 +146,9 @@ const live = {
   asked: null as string | null, // the question this mod last made the stuck line, for `asked --answered`
   askQueue: [] as string[][], // `asked` runs waiting, in order: a clear never overtakes its set
   asking: false,
+  // F14: `usage` runs off the measure hook's path, one at a time; a reading measured meanwhile waits, the newest kept.
+  usageNext: null as RateLimits | null,
+  usageRunning: false,
   speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
@@ -1196,16 +1199,34 @@ const poke = async ($: EngineInterface) => {
 
 // Every session, coordinator or not: its rate-limit reading, whenever a window moves a whole point, saved through
 // `sessions.py usage` for the coordinator's usage budget (spec B2, J6). Only in a project set up for /sessions.
-const writeUsage = async ($: EngineInterface, e: { rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]; changed: string[] }) => {
+// F14: off the hook's path (`$.clock.after`), as runAsked; one run at a time, bounded by EVENT_TIMEOUT_MS.
+type RateLimits = { kind: string; percentUsed: number; resetsAt?: string }[]
+const writeUsage = ($: EngineInterface, e: { rateLimits: RateLimits; changed: string[] }) => {
   if (!e.changed.includes('rateLimits') || e.rateLimits.length === 0) return
+  live.usageNext = e.rateLimits
+  if (live.usageRunning) return
+  live.usageRunning = true
+  $.clock.after(0, async () => {
+    try {
+      for (let limits = live.usageNext; limits !== null; limits = live.usageNext) {
+        live.usageNext = null
+        await saveUsage($, limits).catch(error => note($, `usage failed: ${String(error).slice(0, 160)}`).catch(() => {}))
+      }
+    } finally {
+      live.usageRunning = false
+    }
+  })
+}
+
+const saveUsage = async ($: EngineInterface, rateLimits: RateLimits) => {
   const root = await projectRoot($)
   if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
   await readPid($) // a measure can come before the first tick (R32)
-  const { fiveHour, sevenDay } = usagesOf(e.rateLimits)
+  const { fiveHour, sevenDay } = usagesOf(rateLimits)
   if (!fiveHour && !sevenDay) return
   const window = (flag: string, usage: Usage | null) =>
     usage ? [`--${flag}`, String(usage.percentUsed), ...(usage.resetsAt ? [`--${flag}-resets`, usage.resetsAt] : [])] : []
-  const ran = await runSessions($, ['usage', ...window('seven-day', sevenDay), ...window('five-hour', fiveHour)])
+  const ran = await runSessions($, ['usage', ...window('seven-day', sevenDay), ...window('five-hour', fiveHour)], EVENT_TIMEOUT_MS)
   if (ran.exitCode !== 0) await note($, `usage failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
 }
 
@@ -1578,7 +1599,11 @@ export const register: Register = (on, options) => {
 
   // Observe only, like session.receive below.
   on('session.measure', async ($, e, next) => {
-    await writeUsage($, e).catch(() => {})
+    try {
+      writeUsage($, e)
+    } catch {
+      // Observe only: a reading not saved never holds the measure.
+    }
     return next(e)
   })
 
