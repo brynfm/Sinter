@@ -129,6 +129,15 @@ describe('holding a place: cleared, idle, while another waits for one (j78)', ()
     expect(holding(regranted).length).toBe(1)
   })
 
+  test('a grant held past a day is not told again; a session gone from the board a day is forgotten', () => {
+    const first = decide(inputs(board([holder()])))
+    const off = decide(inputs(board([holder({ holdsPlace: false })]), { memory: first.memory, now: NOW + 2 * MIN }))
+    const later = decide(inputs(board([holder()]), { memory: off.memory, now: NOW + 25 * 60 * MIN }))
+    expect(holding(later).length).toBe(0)
+    const gone = decide(inputs(board([]), { memory: later.memory, now: NOW + 50 * 60 * MIN }))
+    expect(gone.memory.placeHeld).toEqual({})
+  })
+
   test('a session the board does not flag, or a paused day: no reason', () => {
     expect(holding(decide(inputs(board([holder({ holdsPlace: false })])))).length).toBe(0)
     expect(holding(decide(inputs(board([holder()], { pausedUntil: '2026-10-13T23:00:00Z' })))).length).toBe(0)

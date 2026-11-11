@@ -29,6 +29,13 @@ describe('advance --json', () => {
     expect(parseAdvance(0, JSON.stringify([ADVANCE]))).toBeNull()
   })
 
+  test('lapsed grants (j78), printed only when some lapsed, are read; a misshapen list is no answer', () => {
+    const lapsed = [{ sessionId: 'ships-0000', name: 'ships' }]
+    expect(parseAdvance(0, JSON.stringify({ ...ADVANCE, lapsed }))).toEqual({ ...ADVANCE, lapsed: [{ ...lapsed[0], address: null }] })
+    expect(parseAdvance(0, JSON.stringify(ADVANCE))).not.toHaveProperty('lapsed')
+    expect(parseAdvance(0, JSON.stringify({ ...ADVANCE, lapsed: [{ name: 'ships' }] }))).toBeNull()
+  })
+
   test('a session with no name is named by its id', () => {
     const got = parseAdvance(0, JSON.stringify({ ...ADVANCE, released: [{ sessionId: 'abcdef0123456789', name: null }] }))
     expect(got?.released).toEqual([{ sessionId: 'abcdef0123456789', name: 'abcdef01', address: null }])

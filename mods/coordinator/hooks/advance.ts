@@ -11,7 +11,10 @@ export type AdvanceSend = { sessionId: string; name: string; address: string | n
 export type AdvanceNeed = { sig: string; text: string }
 // A grant standing after the run: clearance `left`, its open jobs (`j<id>`).
 export type AdvanceCleared = { sessionId: string; name: string; address: string | null; left: number; open: string[] }
-export type Advance = { released: AdvanceRelease[]; sends: AdvanceSend[]; needs: AdvanceNeed[]; cleared: AdvanceCleared[] }
+// `lapsed` (j78): grants whose named jobs, another session's, all closed; printed only when some lapsed.
+export type Advance = {
+  released: AdvanceRelease[]; sends: AdvanceSend[]; needs: AdvanceNeed[]; cleared: AdvanceCleared[]; lapsed?: AdvanceRelease[]
+}
 
 type Raw = Record<string, unknown>
 
@@ -57,8 +60,9 @@ export const parseAdvance = (exitCode: number, stdout: string): Advance | null =
     const open = Array.isArray(raw.open) && raw.open.every(id => typeof id === 'string') ? (raw.open as string[]) : null
     return who && typeof raw.left === 'number' && open ? { ...who, left: raw.left, open } : null
   })
-  if (!released || !sends || !needs || !cleared) return null
-  return { released, sends, needs, cleared }
+  const lapsed = r.lapsed === undefined ? undefined : listOf(r.lapsed, named)
+  if (!released || !sends || !needs || !cleared || lapsed === null) return null
+  return { released, sends, needs, cleared, ...(lapsed === undefined ? {} : { lapsed }) }
 }
 
 // The free-place need (a place free, no pending item can take it, a session ready): sig kind `free`. It wakes as

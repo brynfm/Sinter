@@ -470,10 +470,12 @@ export const decide = (inputs: Inputs): Decision => {
   }
 
   // Holding a place (j78: one held a place 11 h): the board's `holdsPlace`. Once per grant (sig: session id + grant
-  // stamp), kept in `placeHeld` so a board that stops flagging it a while does not tell it again.
+  // stamp), kept in `placeHeld` so a board that stops flagging it a while does not tell it again: kept while the
+  // grant stands (`at` = last seen), dropped when it changes or the session is off the board a day.
   for (const [id, told] of Object.entries(memory.placeHeld)) {
     const s = sessions.find(x => x.id === id)
-    if ((s && told.sig !== `${s.id}@${s.cleared?.grantedAt}`) || now - told.at >= DAY_MS) delete memory.placeHeld[id]
+    if (s ? told.sig !== `${s.id}@${s.cleared?.grantedAt}` : now - told.at >= DAY_MS) delete memory.placeHeld[id]
+    else if (s) told.at = now
   }
   for (const s of paused ? [] : sessions) {
     if (!s.holdsPlace || !s.cleared) continue

@@ -68,8 +68,9 @@ const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wai
 const STATUS_LINE_TIMEOUT_MS = 20_000
 // One heartbeat (the user, 2026-10-23): while this mod beats for the coordinator (its board read this recent, coordinator.md
 // §7), a /loop tick ends its /loop: the mod deletes the job itself (CronList, CronDelete; only when the permission check
-// allows both, so no dialog) and the tick tells the model so. Where it cannot, the model is told to end it at most once
-// an hour; the ticks between are dropped with one short line, which the engine shows the user (j78: a long notice each
+// allows both, so no dialog) and the tick tells the model so. A tick finding no such job (queued or overlapping, its
+// loop already gone) is dropped with one short line, no turn. Where the mod cannot end it, the model is told to at most
+// once an hour; the ticks between are dropped with that line, which the engine shows the user (j78: a long notice each
 // tick flooded the panel). 47 ticks on 10-22 and 10-23 acted 3 times; one came back after a compaction. Where the mod is
 // not loaded (a sandbox), nothing here runs and the /loop is the heartbeat.
 // Only the bare tick: a scheduled prompt carrying more (a reset-time Carry on) goes on.
@@ -82,6 +83,7 @@ const LOOP_ENDED = "The coordinator mod ended this session's /loop heartbeat its
   'heartbeat (coordinator.md §7). Do nothing else this turn.'
 const LOOP_DROPPED = 'Heartbeat tick dropped.' // shown the user: the shortest that still says what it was
 const LOOP_TELL_MS = 60 * MIN
+const LOOP_CALL_TIMEOUT_MS = 10_000 // the cron calls given up after this (a dialog the check did not foresee): failed
 // Routine Done without a coordinator turn (j549 D3, docs/2026-10-23-routine-done-design.md).
 const ADVANCE_TIMEOUT_MS = 20_000 // a run past this counts as failed and frees the lock
 const DONE_SETTLE_MS = 5_000 // a Done's sender writes its status just after sending (POKE_MS): advance after that
@@ -162,6 +164,7 @@ const live = {
   deskProjectFolder: null as string | null, // Claude Code's folder for this project, once found (j22)
   holdDone: true, // the `holdDone` option: routine Dones held once advance sent the next work (j549 D3)
   advanceChain: Promise.resolve() as Promise<unknown>, // one `sessions.py advance` at a time
+  loopChain: Promise.resolve() as Promise<unknown>, // one /loop end at a time: an overlapping tick sees the first's result
   advanceSaid: '', // the last advance failure noted: told once per change
   addressNames: new Map<string, string>(), // session names by addressKey, from every advance answer: a Done's sender
   jobs: [] as BoardJob[], // the last board's jobs: a Done with no wrapper is its first job's owner's
@@ -676,6 +679,7 @@ const advancePlan = async ($: EngineInterface): Promise<Advance | null> => {
   for (const entry of [...advance.cleared, ...advance.sends, ...advance.released])
     if (entry.address) live.addressNames.set(addressKey(entry.address), entry.name)
   for (const r of advance.released) await note($, `released ${r.name}`)
+  for (const l of advance.lapsed ?? []) await note($, `grant lapsed: ${l.name}`)
   for (const s of advance.sends) {
     try {
       const sent = await $.session.send({ to: { sessionId: s.sessionId }, text: s.text })
@@ -691,26 +695,41 @@ const advancePlan = async ($: EngineInterface): Promise<Advance | null> => {
 const beatsForCoordinator = async ($: EngineInterface) =>
   live.dashboard !== null && live.boardReadAt !== null && (await $.clock.now()) - live.boardReadAt < BEAT_FRESH_MS
 
-// Deletes this session's bare /loop heartbeat jobs (j78): true once at least one went. Each call asked first, so a check
-// short of allow (a dialog would open) or any failure leaves them all and answers false.
-const endLoop = async ($: EngineInterface): Promise<boolean> => {
+// Deletes this session's bare /loop heartbeat jobs (j78): 'ended' once every one went; 'none': CronList holds none (the
+// loop is gone already); 'failed': a check short of allow (a dialog would open), an error or a throw. Each call asked
+// first.
+type LoopEnd = 'ended' | 'none' | 'failed'
+const endLoopOnce = async ($: EngineInterface): Promise<LoopEnd> => {
   try {
-    if ((await $.tool.check({ tool: 'CronList', input: {} })).decision !== 'allow') return false
+    if ((await $.tool.check({ tool: 'CronList', input: {} })).decision !== 'allow') return 'failed'
     const listed = await $.tool.call({ tool: 'CronList' })
-    if (listed.deny !== undefined || listed.isError) return false
+    if (listed.deny !== undefined || listed.isError) return 'failed'
     const jobs = (listed.result as { jobs?: { id?: unknown; prompt?: unknown }[] } | undefined)?.jobs ?? []
     const ids = jobs.filter(j => typeof j.id === 'string' && typeof j.prompt === 'string' && j.prompt.trim() === LOOP_TICK)
       .map(j => j.id as string)
-    if (ids.length === 0) return false
+    if (ids.length === 0) return 'none'
     for (const id of ids) {
-      if ((await $.tool.check({ tool: 'CronDelete', input: { id } })).decision !== 'allow') return false
+      if ((await $.tool.check({ tool: 'CronDelete', input: { id } })).decision !== 'allow') return 'failed'
       const deleted = await $.tool.call({ tool: 'CronDelete', id })
-      if (deleted.deny !== undefined || deleted.isError) return false
+      if (deleted.deny !== undefined || deleted.isError) return 'failed'
     }
-    return true
+    return 'ended'
   } catch {
-    return false
+    return 'failed'
   }
+}
+
+// One at a time (ticks may overlap), each given up as 'failed' after LOOP_CALL_TIMEOUT_MS: the hook never hangs.
+const endLoop = ($: EngineInterface): Promise<LoopEnd> => {
+  const run = live.loopChain.then(() => new Promise<LoopEnd>(resolve => {
+    const timer = $.clock.after(LOOP_CALL_TIMEOUT_MS, () => resolve('failed'))
+    void endLoopOnce($).then(result => {
+      timer.cancel()
+      resolve(result)
+    })
+  }))
+  live.loopChain = run
+  return run
 }
 
 // A routine Done from another session (spec D3): held, the reason, once advance after the settle answered and the
@@ -1570,7 +1589,9 @@ export const register: Register = (on, options) => {
     if (e.origin?.kind === 'scheduled-trigger' && e.text.trim() === LOOP_TICK && (await beatsForCoordinator($))) {
       const now = await $.clock.now()
       if (live.loopToldAt !== null && now - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
-      if (await endLoop($)) return next({ ...e, text: LOOP_ENDED })
+      const ended = await endLoop($)
+      if (ended === 'ended') return next({ ...e, text: LOOP_ENDED })
+      if (ended === 'none') return { drop: LOOP_DROPPED } // its loop gone already: no turn, no hold
       live.loopToldAt = now
       return next({ ...e, text: LOOP_END })
     }

@@ -208,20 +208,36 @@ def test_a_session_released_this_run_takes_its_next_item_with_the_open_jobs_only
     assert [(g.count, g.tasks) for g in role(tmp_path).grants] == [(2, 'j2')]
 
 
-def test_all_dropped_needs_you_and_a_grant_whose_jobs_are_all_closed_lapses(tmp_path, capsys):
-    # j78: a grant whose jobs all closed held a place 11 h (another session's job, or dropped): it lapses; the
-    # dropped need still tells the coordinator nothing was done.
+def test_all_dropped_needs_you_and_keeps_the_grant_and_another_sessions_job_or_none_is_left_alone(tmp_path, capsys):
     setting(tmp_path)
     plan(tmp_path, 'add', 'guns', 1, 'j1')
     advance(tmp_path, capsys)
     sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j1', state_of=alive)
     close(tmp_path, 1, 'dropped')
-    assert advance(tmp_path, capsys) == ["Needs you: guns's j1 was dropped, nothing done.",
-                                         'Needs you: 3 places free; ready: guns, ships',  # the places freed
-                                         'grant lapsed: guns: its jobs are closed',
-                                         'grant lapsed: ships: its jobs are closed']
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'] == [{'sig': f'dropped:{SID_A}:j1', 'text': "guns's j1 was dropped, nothing done."}]
+    assert {g.name for g in role(tmp_path).grants} == {'guns', 'ships'}
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == out['needs']  # the same sig: one wake
+
+
+@pytest.mark.parametrize('how', ['done', 'merged'])
+@pytest.mark.parametrize('as_json', [False, True])
+def test_a_grant_whose_jobs_all_closed_one_done_lapses_when_they_are_another_sessions(tmp_path, capsys, how, as_json):
+    # j78: a grant naming another session's job held a place 11 h after it closed: done (or merged) -> it lapses,
+    # in the mod's --json run too. All dropped stands (above): its need keeps telling the coordinator until it acts.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j1', state_of=alive)
+    close(tmp_path, 1, how)
+    out = advance(tmp_path, capsys, as_json=as_json)
+    if as_json:
+        assert [r['name'] for r in out['released']] == ['guns']
+        assert out['lapsed'] == [{'sessionId': SID_B, 'name': 'ships'}]
+    else:
+        assert out[0] == 'Released guns: j1 done.'
+        assert 'grant lapsed: ships: its jobs are closed' in out
     assert role(tmp_path).grants == ()
-    assert [n for n in advance(tmp_path, capsys, as_json=True)['needs'] if n['sig'].startswith('dropped')] == []
 
 
 def test_a_grant_naming_no_job_an_open_job_or_an_unknown_one_stands(tmp_path, capsys):

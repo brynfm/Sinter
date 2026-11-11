@@ -10,9 +10,9 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import ACTIVE_MINUTES, GRANT_MAX, _line, process_state, Refusal, _stamp, State, UNKNOWN_ADDRESS, Who
-from sessions_files import load_session_files, _reading
-from sessions_coordination import (_coordinator_from, Coordinator, _grant, grant_for, _pause_text, _plan_named as _named,
-                                   plan_items, _queued_of, _save_coordinator)
+from sessions_files import load_session_files, _reading, SessionFile
+from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
+                                   _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
                           _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
@@ -127,9 +127,10 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 return None
             return send_address(row, directory.sharing(row))
 
-        # 1. Finished: every named job of its own session closed, one at least done or merged (R2). Any other grant
-        # whose named jobs all closed (dropped, or another session's) lapses (j78: one held a place 11 h).
-        lapsed: list[str] = []
+        # 1. Finished: every named job closed, one at least done or merged (R2): its own session's -> released;
+        # another session's among them -> lapses (j78: one held a place 11 h). All dropped stands: its own raise the
+        # dropped need each run until the coordinator acts (the mod tells a need only when it can deliver it).
+        lapsed: list[dict] = []  # in --json only when some lapsed (the shape the mod reads stays)
         for key, value in list(grants.items()):
             grant = _grant(key, value)
             if grant is None:
@@ -140,14 +141,16 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             if not named or any(n not in jobs or not closed(n) for n in named):
                 continue  # names no job, an unknown one or an open one: it stands
             mine = all(jobs[n]['owner_id'] in ids for n in named)
-            if not mine or all(jobs[n]['closed_how'] == 'dropped' for n in named):
+            if all(jobs[n]['closed_how'] == 'dropped' for n in named):
                 if mine:
                     needs.append({'sig': _sig('dropped', [row.session_id if row else key], named),
                                   'text': f"{grant.name}'s {_handles(named)} {'was' if len(named) == 1 else 'were'} "
                                           'dropped, nothing done.'})
+                continue
+            if not mine:
                 del grants[key]
                 changed = True
-                lapsed.append(f'grant lapsed: {grant.name}: its jobs are closed')
+                lapsed.append({'sessionId': row.session_id if row is not None else key, 'name': grant.name})
                 continue
             del grants[key]
             sid = row.session_id if row is not None else key
@@ -196,29 +199,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             if entry['state'] != 'pending':
                 continue
             row = _item_row(entry, directory)
-            file = directory.files.get(row.session_id) if row is not None else None
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
-            status = file.status if file is not None else None
-            entry_jobs = set(_named(entry['tasks']))
-            asks = [item for item in (file.asks if file is not None else ())
-                    if not per_job or item.turn or item.blocks is None or item.blocks in entry_jobs]
-            stuck = status is not None and bool(status.stuck) and (
-                not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
-            waiting_on = [after for n in open_jobs if n in held for after in _holds(caller.root, n)
-                          if after not in open_jobs]
-            blocker = ('not running' if row is None or row.record is None else
-                       'parked' if park_of(current, row.session_id, file, now) is not None else
-                       'holds a grant' if grant_for(current, row.session_id, row.record) is not None else
-                       'stuck' if stuck else
-                       'waits on another session' if file is not None and file.waiting is not None else
-                       'asks the user' if asks or row.record.waiting_for else
-                       'released by hand' if row.session_id in hand else
-                       'the user is talking to it' if _spoken(file, now) is not None else
-                       f'held by {_handles(waiting_on)}' if waiting_on else None)
-            if blocker is None and row is not None:
-                holding = working(current)
-                if row.session_id not in {other.session_id for other in holding} and len(holding) >= places:
-                    blocker = 'no place free'
+            blocker = _blocker(entry, row, current, directory, closed, held, hand, caller.root, per_job, now,
+                               lambda: working(current), places)
             if blocker is not None or row is None or row.record is None:
                 blockers.append((entry, blocker or 'not running'))
                 continue
@@ -254,8 +237,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         # 4. Needs you: a place free that no pending item can take, while a running session is ready.
         if filling and day is not None:
             holding = working(current)
-            room = spent_share is None and (day.total is None or (_started_today(day, files.values()) + sum(
-                _grant_left(current, other, directory) for other in current.grants)) < day.total)
+            room = _room(day, current, directory, files, spent_share)
             ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
                                                                      per_job)]
             if len(holding) < places and room and ready:
@@ -279,16 +261,56 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                             'open': [f'j{n}' for n in _named(grant.tasks) if n in jobs and not closed(n)]})
         if as_json:
             print(json.dumps({'released': [{key: r[key] for key in ('sessionId', 'name', 'address')} for r in released],
-                              'sends': sends, 'needs': needs, 'cleared': cleared}))
+                              'sends': sends, 'needs': needs, 'cleared': cleared,
+                              **({'lapsed': lapsed} if lapsed else {})}))
             return 0
         lines = [r['text'] for r in released]
         lines += [f"Send {s['name']} ({s['address'] or UNKNOWN_ADDRESS.strip('()')}): {s['text']}" for s in sends]
         lines += [f"Needs you: {n['text']}" for n in needs]
-        lines += lapsed
+        lines += [f"grant lapsed: {g['name']}: its jobs are closed" for g in lapsed]
         if paused and day is not None:
             lines.append(f'{_pause_text(day)}: advance grants nothing until then; day resume lifts it.')
         print('\n'.join(lines) if lines else 'Nothing to advance.')
         return 0
+
+
+def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
+             closed: Callable[[int], bool], held: set[int], hand: Mapping[str, datetime], root: Path, per_job: bool,
+             now: datetime, holding: Callable[[], list[Row]], places: int) -> str | None:
+    """Step 3: why a pending plan item cannot be granted now, or None. 'no place free' = only the places stop it
+    (`place_holders` reads that). `holding`: the sessions holding a place, asked only when nothing else blocks."""
+    if row is None or row.record is None:
+        return 'not running'
+    file = directory.files.get(row.session_id)
+    open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
+    status = file.status if file is not None else None
+    entry_jobs = set(_named(entry['tasks']))
+    asks = [item for item in (file.asks if file is not None else ())
+            if not per_job or item.turn or item.blocks is None or item.blocks in entry_jobs]
+    stuck = status is not None and bool(status.stuck) and (
+        not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
+    waiting_on = [after for n in open_jobs if n in held for after in _holds(root, n) if after not in open_jobs]
+    blocker = ('parked' if park_of(coordinator, row.session_id, file, now) is not None else
+               'holds a grant' if grant_for(coordinator, row.session_id, row.record) is not None else
+               'stuck' if stuck else
+               'waits on another session' if file is not None and file.waiting is not None else
+               'asks the user' if asks or row.record.waiting_for else
+               'released by hand' if row.session_id in hand else
+               'the user is talking to it' if _spoken(file, now) is not None else
+               f'held by {_handles(waiting_on)}' if waiting_on else None)
+    if blocker is None:
+        taken = holding()
+        if row.session_id not in {other.session_id for other in taken} and len(taken) >= places:
+            blocker = 'no place free'
+    return blocker
+
+
+def _room(day: Day, coordinator: Coordinator, directory: Directory, files: Mapping[str, SessionFile],
+          spent_share: int | None, freed: int = 0) -> bool:
+    """Step 4: the day lets one more task start: the week's share not spent, under the total with every grant's
+    clearance left counted (`freed` of it taken back first)."""
+    return spent_share is None and (day.total is None or (_started_today(day, files.values()) + sum(
+        _grant_left(coordinator, other, directory) for other in coordinator.grants) - freed) < day.total)
 
 
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
@@ -329,12 +351,23 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     if day is None or not day.open or day.paused_at(now):
         return {}
     holding = _working(coordinator, directory, holder, now)
-    if len(holding) < places_now(day, coordinator, caller.root, now)[0]:
+    places = places_now(day, coordinator, caller.root, now)[0]
+    if len(holding) < places:
         return {}
-    held = _jobs(caller.root, ())[1]
+    pending = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
+    jobs, held = _jobs(caller.root, [n for entry in pending for n in _named(entry['tasks'])])
     per_job = read_mode(caller.root) == AUTONOMOUS
-    if not any(_ready(row, coordinator, directory, held, set(), caller, now, per_job) for row in directory.running):
+    hand = {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+
+    def closed(number: int) -> bool:
+        return number not in jobs or jobs[number]['closed_at'] is not None
+
+    ready = any(_ready(row, coordinator, directory, held, set(), caller, now, per_job) for row in directory.running)
+    if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,
+                                      caller.root, per_job, now, lambda: holding, places) == 'no place free'
+                             for entry in pending):
         return {}
+    files, spent_share = load_session_files(caller.root), past_share(caller.root, now)
     out = {}
     for row in holding:
         record, file = row.record, directory.files.get(row.session_id)
@@ -342,6 +375,10 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
                 ', unverified') or not _clearance_of(coordinator, row, file)[1] or park_of(
                 coordinator, row.session_id, file, now) is not None:
             continue
+        grant = grant_for(coordinator, row.session_id, record)
+        if not _room(day, coordinator, directory, files, spent_share,
+                     _grant_left(coordinator, grant, directory) if grant is not None else 0):
+            continue  # its place freed, the day's total or week's share still starts nothing
         if file is not None and (file.waiting is not None or file.asks or (file.status is not None
                                                                             and bool(file.status.stuck))):
             continue  # its wait, ask or stuck line explains the idle, and says so elsewhere

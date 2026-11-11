@@ -109,27 +109,31 @@ def test_brief_leaves_out_a_count_of_nothing(tmp_path):
 HOLDING = 'guns cleared and idle 360 min, holding a place: grant guns --count 0 frees it'
 
 
-def holding_setting(tmp_path, at_once=1, ships_next=('fit the guns',), idle_since=1791295200000, **guns):
+def holding_setting(tmp_path, at_once=1, ships_next=('fit the guns',), idle_since=1791295200000, total=None,
+                    plan=(), day=None, roles=None, ships_asks=(), **guns):
     """One place, guns cleared and idle since 14:00 (360 min at NOW), ships ready for the place (next tasks of its own)."""
     crew(tmp_path)
     coordinated(tmp_path)
     write_record(tmp_path, 100, SID_A, statusUpdatedAt=idle_since)
     coordinator_file(tmp_path, SID_C, 102, START + 102,
                      day={'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': at_once,
-                          'total': None},
+                          'total': total, **(day or {})},
                      grants={SID_A: {'name': 'guns', 'count': 2, 'tasks': 'j9', 'granted': '2026-10-06T15:00:00Z',
-                                     'pid': 100, 'procStart': str(START + 100)}})
+                                     'pid': 100, 'procStart': str(START + 100)}},
+                     plan=list(plan), **(roles or {}))
     put_file(tmp_path, SID_A, 'Weapons.', **guns)
     put_file(tmp_path, SID_B, 'Craft.', status={'doing': '', 'next': list(ships_next), 'stuck': '',
-                                                'at': '2026-10-06T19:00:00Z'})
+                                                'at': '2026-10-06T19:00:00Z'}, asks=list(ships_asks))
 
 
-def holds_place(tmp_path):
+def holds_place(tmp_path, states=None):
+    def state_of(p, start):
+        return (states or {}).get(p, State.RUNNING)
+
     env = me(tmp_path, sid=SID_C, pid=102)
     caller = sessions.find_caller(tmp_path, env)
-    directory = sessions.build_directory(tmp_path, env, NOW, lambda p, start: State.RUNNING, caller=caller)
-    data = sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(caller.root), NOW,
-                               lambda p, start: State.RUNNING)
+    directory = sessions.build_directory(tmp_path, env, NOW, state_of, caller=caller)
+    data = sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(caller.root), NOW, state_of)
     return next(row for row in data['sessions'] if row['name'] == 'guns').get('holdsPlace')
 
 
@@ -139,7 +143,18 @@ def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(
     assert holds_place(tmp_path) is True
 
 
-@pytest.mark.parametrize('case', ['a place free', 'nobody ready', 'idle under 30 min', 'a wait', 'an ask', 'stuck'])
+SHIPS_ITEM = {'id': 'p1', 'sessionId': SID_B, 'name': 'ships', 'count': 1, 'tasks': 'the hull', 'state': 'pending'}
+
+
+def test_a_pending_plan_item_blocked_only_by_no_place_free_waits_for_the_place(tmp_path):
+    # j78 I-3: step 3's own test (`_blocker`): ships has no next jobs of its own, only a plan item.
+    holding_setting(tmp_path, ships_next=(), plan=[SHIPS_ITEM])
+    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
+    assert holds_place(tmp_path) is True
+
+
+@pytest.mark.parametrize('case', ['a place free', 'nobody ready', 'idle under 30 min', 'a wait', 'an ask', 'stuck',
+                                  'parked', 'unverified', 'paused day', 'total spent', 'plan item held otherwise'])
 def test_no_holding_flag_with_a_place_free_nobody_waiting_or_its_idle_explained(tmp_path, case):
     holding_setting(tmp_path, **{
         'a place free': {'at_once': 2}, 'nobody ready': {'ships_next': ()},
@@ -147,9 +162,22 @@ def test_no_holding_flag_with_a_place_free_nobody_waiting_or_its_idle_explained(
         'a wait': {'waiting': wait_on(SID_B, 'ships', job='the craft')},
         'an ask': {'asks': [{'id': 1, 'run': 'git push', 'why': 'push', 'at': '2026-10-06T15:00:00Z'}]},
         'stuck': {'status': {'doing': 'guns', 'next': [], 'stuck': 'needs Robin', 'at': '2026-10-06T15:00:00Z'}},
+        'parked': {'roles': {'parks': {SID_A: {'by': 'coordinator', 'since': '2026-10-06T15:00:00Z', 'until': None,
+                                               'reason': 'waits for review'}}}},
+        'unverified': {},
+        'paused day': {'day': {'pausedUntil': '2026-10-07T09:00:00Z'}},
+        # 3 of 3 started today: freeing guns's place starts nothing (guns's own 2 left aside)
+        'total spent': {'total': 3, 'starts': [{'day': '2026-10-06T09:00:00Z', 'task': 'a task',
+                                                'at': '2026-10-06T15:00:00Z', 'by': 'wait'}] * 3},
+        # ships's plan item blocked by its own ask, not by the place
+        'plan item held otherwise': {'ships_next': (), 'plan': [SHIPS_ITEM],
+                                     'ships_asks': [{'id': 1, 'run': 'git push', 'why': 'push',
+                                                     'at': '2026-10-06T15:00:00Z'}]},
     }[case])
-    assert not any('holding a place' in line for line in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines())
-    assert not holds_place(tmp_path)
+    states = {100: State.UNVERIFIED} if case == 'unverified' else None
+    assert not any('holding a place' in line
+                   for line in board(tmp_path, sid=SID_C, pid=102, states=states, brief=True).splitlines())
+    assert not holds_place(tmp_path, states)
 
 
 def test_the_header_names_the_coordinator_and_only_it_is_pointed_to_its_instructions(tmp_path):
