@@ -409,7 +409,8 @@ def _probe_usage(env: Mapping[str, str]) -> dict:
 def run_usage_fable(root: Path, env: Mapping[str, str], now: datetime,
                     read: Callable[[Mapping[str, str]], dict] | None = None) -> int:
     """`usage --fable` (j74): the Fable weekly window, read headless (no model call), recorded on the probed account
-    for the board. 0 on a reading, 1 when none (the reason printed). The coordinator mod runs it every 30 minutes."""
+    for the board. 0 on a recorded reading or a plan with no Fable window; 1 on a failure or no account to record
+    on (the reason printed). The coordinator mod runs it every 30 minutes."""
     try:
         reply = (read or _probe_usage)(env)
     except usage_probe.ProbeFailed as failure:
@@ -417,8 +418,8 @@ def run_usage_fable(root: Path, env: Mapping[str, str], now: datetime,
         return 1
     window = usage_probe.fable_window(reply)
     if window is None:
-        print('Fable week: no reading (the reply holds no Fable window: a plan without one, or an older claude)')
-        return 1
+        print('Fable week: none (the reply holds no Fable window: a plan without one, or an older claude)')
+        return 0  # no failure: the mod notes nothing
     recorded = None
     # The registry locked or unwritable costs only the record; the reading still prints.
     with contextlib.suppress(OSError, Refusal):
@@ -426,7 +427,7 @@ def run_usage_fable(root: Path, env: Mapping[str, str], now: datetime,
     reset = _parse_moment(window.get('resetsAt'))
     line = f"Fable week: {window['percentUsed']:.0f}% used" + (f', resets {_day_time(reset)}' if reset else '')
     print(line + ('' if recorded else ' (no account to record it on)'))
-    return 0
+    return 0 if recorded else 1  # unrecorded: the mod notes it
 
 
 AGENTS_MOST = 999  # a count past this is no mod's

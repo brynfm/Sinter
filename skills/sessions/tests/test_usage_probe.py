@@ -107,7 +107,20 @@ def test_the_probe_asks_get_usage_once_and_returns_the_reply(tmp_path):
     assert process.argv == [str(tmp_path / 'claude.exe'), '-p', '--input-format', 'stream-json', '--output-format',
                             'stream-json', '--verbose', '--no-session-persistence']
     assert process.stdin.written == [REQUEST]  # one request line, never a user message
-    assert process.open_at_reply is True and process.stdin.closed  # kept open until the reply, then closed
+
+
+def test_stdin_stays_open_until_the_reply_then_closes(tmp_path):
+    run, made = runner(lines=[HOOK, answer()])
+    probe.probe(tmp_path / 'claude.exe', tmp_path / 'probe', {}, timeout=5, run=run)
+    assert made[0].open_at_reply is True and made[0].stdin.closed
+
+
+def test_the_probe_runs_in_its_own_folder_as_no_session_of_the_caller(tmp_path):
+    run, made = runner(lines=[answer()])
+    folder = tmp_path / 'probe'
+    probe.probe(tmp_path / 'claude.exe', folder, {'PATH': 'x', 'CLAUDE_PID': '7', 'CLAUDE_CODE_SESSION_ID': 's'},
+                timeout=5, run=run)
+    process = made[0]
     assert folder.is_dir() and process.options['cwd'] == str(folder)
     env = process.options['env']
     assert env['CIDE_USAGE_PROBE'] == '1' and env['PATH'] == 'x'
@@ -120,11 +133,22 @@ def test_lines_before_the_reply_and_other_requests_answers_are_skipped(tmp_path)
     assert probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=5, run=run) == REPLY
 
 
-def test_no_reply_in_time_fails_and_kills_the_process(tmp_path):
+def test_no_reply_in_time_fails_and_kills_the_process_tree(tmp_path):
     run, made = runner(hang=True)
+    killed = []
     with pytest.raises(probe.ProbeFailed, match='no answer'):
-        probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=0.2, run=run)
-    assert made[0].killed
+        probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=0.2, run=run, kill=killed.append)
+    assert killed == [made[0]]
+
+
+def test_the_tree_kill_on_windows_is_taskkill_with_children(monkeypatch):
+    ran = []
+    monkeypatch.setattr(probe.sys, 'platform', 'win32')
+    monkeypatch.setattr(probe.subprocess, 'run', lambda argv, **options: ran.append(argv))
+    process = FakeProcess(['claude'])
+    process.pid = 4321
+    probe.kill_tree(process)
+    assert ran == [['taskkill', '/T', '/F', '/PID', '4321']] and process.killed
 
 
 def test_an_error_reply_fails_with_its_message(tmp_path):
@@ -140,10 +164,9 @@ def test_an_exit_before_the_reply_fails(tmp_path):
         probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=5, run=run)
 
 
-def test_a_line_that_is_not_json_fails(tmp_path):
-    run, _ = runner(lines=['not json\n'])
-    with pytest.raises(probe.ProbeFailed, match='JSON'):
-        probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=5, run=run)
+def test_a_plain_line_before_the_reply_is_skipped(tmp_path):
+    run, _ = runner(lines=['a hook printed this' + chr(10), answer()])
+    assert probe.probe(tmp_path / 'claude', tmp_path / 'p', {}, timeout=5, run=run) == REPLY
 
 
 def test_a_program_that_will_not_start_fails(tmp_path):
@@ -275,10 +298,15 @@ def test_an_old_account_record_without_fable_reads_none(tmp_path):
     assert account.fable is None
 
 
-def test_usage_fable_with_no_fable_window_says_so_and_fails(tmp_path, capsys):
+def test_usage_fable_with_no_fable_window_says_so_and_is_no_failure(tmp_path, capsys):
     seed()
     code, said = fable(tmp_path, capsys, reply={'limits': [], 'rate_limits': {'seven_day': REPLY['rate_limits']['seven_day']}})
-    assert code == 1 and said.startswith('Fable week: no reading (')
+    assert code == 0 and said.startswith('Fable week: none (')
+
+
+def test_usage_fable_with_no_account_to_record_on_fails(tmp_path, capsys):
+    code, said = fable(tmp_path, capsys)
+    assert code == 1 and said.endswith('(no account to record it on)')
 
 
 def test_usage_fable_when_the_probe_fails_says_why(tmp_path, capsys):

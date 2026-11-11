@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -65,11 +67,12 @@ def _reader(stream: Any, lines: queue.Queue) -> None:
 
 
 def _answer(line: str) -> dict | None:
-    """The inner reply when `line` is this request's control_response; None for any other line."""
+    """The inner reply when `line` is this request's control_response; None for any other line (a hook's plain
+    output included)."""
     try:
         message = json.loads(line)
     except ValueError:
-        raise ProbeFailed(f'claude printed a line that is not JSON: {line.strip()[:80]}') from None
+        return None
     if not isinstance(message, dict) or message.get('type') != 'control_response':
         return None
     response = message.get('response')
@@ -83,20 +86,34 @@ def _answer(line: str) -> dict | None:
     return reply
 
 
-def _stop(process: Any, wait: float) -> None:
+def kill_tree(process: Any) -> None:
+    """The program and every process it started (MCP servers, hooks): a hung probe left behind them would pile up,
+    one set per retry. Windows: taskkill /T; else its own process group (started with start_new_session)."""
+    if sys.platform == 'win32':
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=EXIT_WAIT_SECONDS,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    else:
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        process.kill()  # taskkill or killpg missed it: the program itself at least
+
+
+def _stop(process: Any, wait: float, kill: Callable[[Any], None]) -> None:
     with contextlib.suppress(OSError, ValueError):
         process.stdin.close()
     try:
         process.wait(timeout=wait)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(OSError):
-            process.kill()
+        kill(process)
         with contextlib.suppress(subprocess.TimeoutExpired, OSError):
             process.wait(timeout=EXIT_WAIT_SECONDS)
 
 
 def probe(program: Path, folder: Path, env: Mapping[str, str], timeout: float = 60,
-          run: Callable[..., Any] = subprocess.Popen) -> dict:
+          run: Callable[..., Any] = subprocess.Popen, kill: Callable[[Any], None] = kill_tree) -> dict:
     """`get_usage`'s reply (`response.response`). `folder` is CIDE's own (never a project's: a project's hooks would
     register a session there). Stdin stays open until the reply comes: closed at once, the program may exit first.
     Raises ProbeFailed on no start, no reply in `timeout` seconds (the process killed), an exit, an error or bad JSON."""
@@ -106,7 +123,7 @@ def probe(program: Path, folder: Path, env: Mapping[str, str], timeout: float = 
     try:
         process = run([str(program), *ARGUMENTS], cwd=str(folder), env=child_env, stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding='utf-8', errors='replace',
-                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), start_new_session=sys.platform != 'win32')
     except OSError as error:
         raise ProbeFailed(f'claude did not start: {error}') from None
     lines: queue.Queue = queue.Queue()
@@ -132,7 +149,7 @@ def probe(program: Path, folder: Path, env: Mapping[str, str], timeout: float = 
     except OSError as error:
         raise ProbeFailed(f'claude stopped reading its input: {error}') from None
     finally:
-        _stop(process, wait)
+        _stop(process, wait, kill)
 
 
 def _number(value: object) -> float | None:

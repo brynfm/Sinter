@@ -307,6 +307,15 @@ def test_a_stored_old_plan_key_reads_as_its_new_plan_and_is_stored_so_on_the_nex
     assert (stored[b.anchor]['plan'], stored[b.anchor]['name']) == ('max', 'Home')
 
 
+def test_a_stored_unknown_plan_reads_as_none_and_keeps_its_name(path):
+    read(path, RESET_A, at=stamp())
+    document = json.loads(path.read_text(encoding='utf-8'))
+    document['accounts'][0].update(state='tracked', plan='enterprise', name='Work', size=3)
+    path.write_text(json.dumps(document), encoding='utf-8')
+    a = account(path, RESET_A)
+    assert (a.plan, a.name, a.size) == (None, 'Work', 3)
+
+
 def test_a_request_with_an_old_plan_key_applies_its_new_plan(path):
     read(path, RESET_A, at=stamp(hours=-2))
     read(path, RESET_B, at=stamp(hours=-1))

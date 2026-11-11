@@ -317,7 +317,8 @@ def file_lock(path: Path, busy: str) -> Iterator[None]:
             time.sleep(0.05)
         except PermissionError:
             # Windows: the last holder's file is still being deleted (delete pending) -> held a moment longer.
-            if os.name != 'nt':
+            # No file there: a real permission fault, raised.
+            if os.name != 'nt' or not os.path.lexists(path):
                 raise
             if time.monotonic() >= deadline:
                 raise Refusal(busy) from None
