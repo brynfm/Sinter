@@ -72,6 +72,14 @@ provides when Claude Code opens here. It changes nothing until the user answers,
 - An update first backs up everything it replaces, to `<claude>/cide/backup/`. A changed mod needs `/reload-plugins` in each
   open session; a newly installed one, VS Code's "Developer: Reload Window" (or a restart of the session).
 
+## Removing CIDE
+
+`cide.py uninstall` shows what would come out and changes nothing. `cide.py uninstall --apply` removes the files
+and settings CIDE installed and puts back your own `CLAUDE.md` and the settings values it replaced, from the backup
+taken before the first install (kept for good). A file or setting you changed since the install stays, and the list
+names it. Your backups stay in `<claude>/cide/`. The plan also lists what you remove by hand: plugins, marketplaces,
+VS Code extensions.
+
 ## Problems
 
 A CIDE step fails (install, a skill, a mod, a hook), or a session in any project notices work for CIDE: write it up,

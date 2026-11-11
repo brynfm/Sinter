@@ -130,6 +130,33 @@ def test_only_twenty_backups_are_kept(tmp_path):
     assert len(kept) == 20 and kept[-1] == '2026-10-15_093000'
 
 
+def test_twenty_five_applies_keep_the_first_backup_the_one_from_before_cide(tmp_path):
+    world = World(tmp_path)
+    world.live_file('CLAUDE.md', '# Mine\n')
+    for count in range(25):
+        world.shared({'env': {'A': str(count)}})
+        flags = ['--machine', 'home', '--discard', 'CLAUDE.md'] if count == 0 else []
+        assert world.run('install', '--apply', *flags, now=datetime(2026, 10, 1, 0, count, 0))[0] == 0
+    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    assert len(kept) == 21 and kept[0] == '2026-10-01_000000' and kept[-1] == '2026-10-01_002400'
+    assert (world.claude / 'cide' / 'backup' / kept[0] / 'CLAUDE.md').read_bytes() == b'# Mine\n'
+
+
+def test_a_machine_installed_before_the_mark_keeps_its_oldest_backup(tmp_path):
+    world = World(tmp_path)
+    world.shared({'env': {'A': '0'}})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    for day in range(25):
+        (world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000').mkdir(parents=True)
+    for folder in (world.claude / 'cide' / 'backup').iterdir():
+        for mark in folder.glob('BEFORE-CIDE*'):
+            mark.unlink()  # an install from before this version marked nothing
+    world.shared({'env': {'A': '1'}})
+    world.run('install', '--apply', now=datetime(2026, 10, 16, 0, 0, 0))
+    kept = sorted(path.name for path in (world.claude / 'cide' / 'backup').iterdir())
+    assert len(kept) == 21 and kept[0] == '2026-09-01_000000'
+
+
 def test_adopt_copies_an_edit_back_into_cide_and_the_record(tmp_path):
     world = World(tmp_path)
     skill(world, {'SKILL.md': 'S'})

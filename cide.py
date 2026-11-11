@@ -9,6 +9,7 @@
     python cide.py status [--brief]           how this machine differs from CIDE
     python cide.py adopt ID                   keep this machine's edit: copy it into CIDE
     python cide.py keep-local PATH            this machine's own: status stops listing it
+    python cide.py uninstall [--apply]        remove what CIDE installed, put back what it replaced; plan first
     python cide.py copy-plugins               refresh third-party/ from the installed marketplace plugins
     python cide.py packs                      is each third-party/ copy still its source's current text?
     python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
@@ -53,6 +54,7 @@ from cidelib import packs  # noqa: E402
 from cidelib import plan as planning  # noqa: E402
 from cidelib import plugin_copies  # noqa: E402
 from cidelib import status as statusing  # noqa: E402
+from cidelib import uninstall as uninstalling  # noqa: E402
 
 
 def run_python(command: str) -> bool:
@@ -137,6 +139,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     for harnessed in (install, status, adopt, keep):
         harnessed.add_argument('--harness', choices=config.HARNESSES,
                                help="claude (default) or antigravity; else the install recorded here, else the list's")
+    sub.add_parser('uninstall', help='remove what CIDE installed here and put back what it replaced; plan first'
+                   ).add_argument('--apply', action='store_true', help='do it, after a backup')
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
     sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve CIDE's mods").add_argument(
@@ -178,7 +182,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
 
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
-        if args.command in ('clear-allow', 'copy-plugins', 'packs') and choice.name == config.ANTIGRAVITY:
+        if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
         record = planning.load_record(config.harness_dirs(env, choice.name)[1])
         if args.command == 'install':
@@ -241,6 +245,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
+        elif args.command == 'uninstall':  # the record alone: the list may be gone
+            claude_dir, data = config.harness_dirs(env, choice.name)
+            lines = uninstalling.main(claude_dir, data, record, args.apply, now)
         elif args.command == 'copy-plugins':
             lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())
         elif args.command == 'pack':

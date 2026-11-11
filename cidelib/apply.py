@@ -12,14 +12,17 @@ from pathlib import Path
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
-                            context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
-                            machine_source, posix, read_json, split_parts, unexpand, worktree_text)
+                            context_list_label, desired, desired_settings, harness_flag, ignored, is_link, list_path,
+                            local_list, machine_source, posix, read_json, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
 REPLACE_PAUSE_SECONDS = 0.05  # os.replace fails on Windows while another process has the old file open
 TEMP_MAX_AGE_SECONDS = 24 * 3600
-BACKUPS_KEPT = 20
+BACKUPS_KEPT = 20  # newest; the before-CIDE ones (FIRST_BACKUP_MARK) stay as well
+FIRST_BACKUP_MARK = 'BEFORE-CIDE.txt'
+FIRST_BACKUP_TEXT = ('This machine before CIDE was first installed: its files and settings.json as they were. Kept for '
+                     'good; cide.py uninstall restores from here.\n')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
 ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/cide', '.gemini/cide/')
@@ -94,8 +97,18 @@ def cide_version(cide: Path) -> str:
     return lines[0].strip() if lines and lines[0].strip() else NO_GIT
 
 
-def _backup(ctx, items, now) -> Path:
+def marked_backups(data: Path) -> list:
+    """Backup folders holding FIRST_BACKUP_MARK, oldest first: each the machine as it was before an install began."""
+    root = data / 'cide' / 'backup'
+    return sorted(path for path in root.iterdir() if (path / FIRST_BACKUP_MARK).is_file()) if root.is_dir() else []
+
+
+def _backup(ctx, items, now, first=False) -> Path:
+    """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
+    settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
     folder = ctx.data / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
+    while (folder / FIRST_BACKUP_MARK).exists():  # never write into a before-CIDE copy (two runs in one second)
+        folder = folder.with_name(folder.name + '_2')
     folder.mkdir(parents=True, exist_ok=True)  # made even when nothing is replaced: one folder per apply
     for item in items:
         if item.entry is None and item.old is not None:
@@ -103,12 +116,41 @@ def _backup(ctx, items, now) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(item.old)
     settings_file = ctx.claude / 'settings.json'
-    if any(item.entry is not None for item in items) and settings_file.is_file():
+    if (first or any(item.entry is not None for item in items)) and settings_file.is_file():
         shutil.copyfile(settings_file, folder / 'settings.json')
+    if first:
+        (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
     backups = sorted(path for path in folder.parent.iterdir() if path.is_dir())
+    marked = set(marked_backups(ctx.data)) or set(backups[:1])  # none marked: installed before the mark, oldest kept
     for old in backups[:-BACKUPS_KEPT]:
-        shutil.rmtree(old, ignore_errors=True)
+        if old not in marked:
+            shutil.rmtree(old, ignore_errors=True)
     return folder
+
+
+def _only_caches(folder: Path) -> bool:
+    """`folder` holds no file but IGNORED_DIRS/IGNORED_SUFFIXES ones, and no link (a link's target is not ours)."""
+    if not folder.is_dir() or is_link(folder):
+        return False
+    inside = list(folder.rglob('*'))
+    return not any(is_link(path) or (path.is_file() and not ignored(path.relative_to(folder))) for path in inside)
+
+
+def prune_folders(claude: Path, removed: list, whole: bool = False) -> None:
+    """After removals (E-F4): each folder a removed file leaves holding only caches goes, walking up. Install: inside
+    skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it."""
+    top = claude.resolve()
+    for item_id in sorted(set(removed), key=lambda each: -len(Path(each).parts)):
+        parts = Path(item_id).parts
+        skill = top / parts[0] / parts[1] if len(parts) >= 3 and parts[0] == 'skills' else None
+        folder = (claude / item_id).parent.resolve()
+        while folder != top and top in folder.parents:
+            if not whole and (skill is None or not (folder == skill or skill in folder.parents)):
+                break
+            if not _only_caches(folder):
+                break
+            shutil.rmtree(folder)
+            folder = folder.parent
 
 
 def run(ctx, record, items: list, discard: list, now) -> list:
@@ -127,9 +169,10 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
     written = changing + ([listed] if listed is not None else [])
+    first = not planning.record_path(ctx.data).exists()
     out = []
-    if written:
-        folder = _backup(ctx, changing, now)
+    if written or first:
+        folder = _backup(ctx, items if first else changing, now, first)
         if listed is not None and listed.old is not None:
             kept = folder / posix(local_list(ctx.data).relative_to(ctx.data))
             kept.parent.mkdir(parents=True, exist_ok=True)
