@@ -1,0 +1,10 @@
+{
+  "name": "stand-in-maker.html",
+  "version": "1.0.0",
+  "bytes": 311093,
+  "sha256": "da8eb672f6497ab8ca07c51af1668d1bdd1a1681ca37b4c18096f276c4c65a1e",
+  "sheetjs": {
+    "version": "0.20.3",
+    "sha256": "0cb353f830d7288385492c83d277b058ddeac664ca51cf1393aa1fd3e2b70939"
+  }
+}
