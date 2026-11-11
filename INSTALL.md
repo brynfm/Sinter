@@ -240,5 +240,17 @@ A terminal opened in the second window has the variable set, so `sessions.py` th
 database. Run from a terminal of the first window, it reads the first account's database, even on a project the second
 account works on.
 
+## Sessions back after a restart
+
+In a project switched to autonomous, `sessions.py restore` reopens the sessions that were running before the PC
+restarted, with the coordinator last. It reads the list the coordinator keeps in `.claude/session-roles/live.json`, skips
+sessions that are already running and leaves out any not seen for 24 hours. Run it from your own terminal in the project
+folder; add `--dry-run` to see what it would open. In a project that is not autonomous it only prints the list.
+
+To have Windows do it at every logon, run `python "%USERPROFILE%\.claude\skills\sessions\sessions.py" restore --task on` in
+the project folder. It prints a `schtasks` command; run that command in Command Prompt (not PowerShell). `--task off` prints
+the command that removes the task. The first time a session opens this way, VS Code asks whether the extension may open
+the link; allow it.
+
 Sessions that come back by themselves after a restart need you to be logged on to Windows. Windows auto-logon makes
 that unattended, but anyone at the PC then gets your desktop. Turning it on is your security choice; CIDE never sets it.

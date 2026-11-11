@@ -49,8 +49,11 @@ def test_the_command_refuses_a_bad_name_in_one_line(capsys, monkeypatch):
 def test_install_md_has_the_second_account_section():
     text = (HERE / 'INSTALL.md').read_text(encoding='utf-8')
     section = text.split('## A second Claude account', 1)[1].split('\n## ', 1)[0]
-    for needed in ('CLAUDE_CONFIG_DIR', '--user-data-dir', 'account-window', 'auto-logon'):
+    for needed in ('CLAUDE_CONFIG_DIR', '--user-data-dir', 'account-window'):
         assert needed in section
+    restore = text.split('## Sessions back after a restart', 1)[1].split('\n## ', 1)[0]
+    for needed in ('restore --task on', 'auto-logon', 'not PowerShell'):
+        assert needed in restore  # sessions.py restore, D8: the how-to names auto-logon as the user's choice
 
 
 def test_install_md_second_account_steps_name_root_minimized_and_the_project():
