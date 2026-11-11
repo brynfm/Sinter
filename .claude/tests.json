@@ -114,6 +114,13 @@
       "junit": true
     },
     {
+      "name": "private-data-page",
+      "budget_seconds": 30,
+      "paths": ["skills/private-data/**"],
+      "inputs": ["third-party/sheetjs/**"],
+      "command": ["{node}", "--test", "skills/private-data/tests/maker.test.js"]
+    },
+    {
       "name": "website",
       "budget_seconds": 10,
       "paths": ["skills/website/**"],
