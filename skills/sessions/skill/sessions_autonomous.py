@@ -24,13 +24,13 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_moment, _parse_stamp,
+    AGREEMENT, config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_moment, _parse_stamp,
     process_state, record_state, RecordsUnavailable, Refusal, _stamp, State)
 from sessions_coordination import (
     Coordinator, _day_data, file_lock, plan_items, _plan_named, _project_lock, _save_coordinator)
 from sessions_day import _coordinating, _new_day, week_used
 from sessions_files import _reading, _writing, write_atomic
-from sessions_directory import (build_directory, Caller, find_caller, _owner_name, _session_caller,
+from sessions_directory import (build_directory, Caller, Directory, find_caller, _owner_name, _session_caller,
                                 _terminal_caller)
 from sessions_handover import _tied_job
 
@@ -107,20 +107,24 @@ def _read_shares(path: Path) -> dict[str, int]:
 
 def set_share_entry(env: Mapping[str, str], project: Path, percent: int | None) -> int | None:
     """Register the project's share in shares.json (`percent`), or delete its entry (None); refused when the shares
-    would sum past 100. Read-modify-write under a file lock; nothing written when nothing changes. Returns the
-    entry it replaced."""
+    would sum past 100. Entries whose folder is gone drop (T9-M4). Read-modify-write under a file lock; nothing
+    written when nothing changes. Returns the entry it replaced."""
     path = shares_path(env)
     if percent is None and not path.exists():
         return None  # nothing to delete: no folder, lock or file made
     key = share_key(project)
     with file_lock(path.with_name(SHARES_LOCK), f'{path.as_posix()} is busy: run again in a moment.'):
         shares = _read_shares(path)
-        others = {name: value for name, value in shares.items() if name != key}
+        # T9-M4: a project whose folder is gone holds nothing; its database keeps the share should it come back
+        others = {name: value for name, value in shares.items() if name != key and Path(name).is_dir()}
         taken = sum(others.values())
         if percent is not None and taken + percent > 100:
+            left = 100 - taken
+            ways = (f'Lower a share, switch a project to attended, or run mode autonomous --share {left} or less'
+                    if left >= 1 else 'Lower a share, or switch a project to attended')
             raise Refusal(f"A share of {percent}% would put this account's week past 100%: other projects hold "
                           + ', '.join(f'{name} {value}%' for name, value in sorted(others.items()))
-                          + f' ({taken}% taken, {100 - taken}% left). Lower a share, or switch a project to attended.')
+                          + f' ({taken}% taken, {left}% left). {ways}.')
         changed = others if percent is None else {**others, key: percent}
         if changed != shares:
             write_atomic(path, json.dumps(changed, indent=2, sort_keys=True) + '\n')
@@ -548,18 +552,26 @@ DIGEST_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}-\d{4})(?:-\d+)?\.md')  # local tim
 TRY_PREFIX = 'Try:'  # an ask so worded is for the user to try, not to answer
 
 
-def _namer(root: Path, env: Mapping[str, str], now: datetime) -> Callable[[str], str]:
-    """A session's name by its conversation id, as `jobs --all` names owners; the id's start when records cannot
-    be read."""
+def _directory_or_none(root: Path, env: Mapping[str, str], now: datetime,
+                       state_of: Callable[[int, int | None], State] = process_state) -> Directory | None:
+    """The directory; None when the records cannot be read."""
     try:
-        directory = build_directory(root, env, now, caller=find_caller(root, env, need_records=False))
+        return build_directory(root, env, now, state_of, caller=find_caller(root, env, need_records=False))
     except RecordsUnavailable:
+        return None
+
+
+def _namer(root: Path, directory: Directory | None) -> Callable[[str], str]:
+    """A session's name by its conversation id, as `jobs --all` names owners; the id's start when records cannot
+    be read (no directory)."""
+    if directory is None:
         return lambda owner_id: owner_id[:8]
+    known: Directory = directory  # narrowed for the closure
     names: dict[str, str] = {}
 
     def name(owner_id: str) -> str:
         if owner_id not in names:
-            names[owner_id] = _owner_name(root, directory, owner_id)
+            names[owner_id] = _owner_name(root, known, owner_id)
         return names[owner_id]
     return name
 
@@ -588,7 +600,7 @@ def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | N
         if not rows:
             print(f'No decisions in the last {DECIDED_DAYS} days.')
             return 0
-        name = _namer(root, env, now)
+        name = _namer(root, _directory_or_none(root, env, now))
         print('\n'.join(f'{_local(row["at"])}  {_decision_text(row, name(row["session"]))}' for row in rows))
         return 0
     line, place = _one_line(text), _one_line(where or '')
@@ -599,6 +611,9 @@ def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | N
     if not place:
         raise Refusal('decided needs --where: the file or commit that holds the decision, so the user can find and '
                       'reverse it.')
+    if len(place) > LINE_MAX:
+        raise Refusal(f'Keep --where to one line of {LINE_MAX} characters: the file or commit that holds the '
+                      'decision.')
     caller = _session_caller(root, env, need_records=False)
     tied = _tied_job(caller.root, job) if job is not None else None
     with _writing(caller.root) as conn:
@@ -634,13 +649,18 @@ def _wait_line(row: sqlite3.Row, name: str) -> str:
     return f'- {name}: run `{row["run"]}`' + (f' ({row["why"]})' if row['why'] else '')
 
 
-def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Path, start: datetime) -> str:
+def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Path, start: datetime,
+                 state_of: Callable[[int, int | None], State] = process_state) -> str:
     since = _stamp(start)
     with _reading(project) as conn:
         done = store.done_jobs_since(conn, since) if conn is not None else []
         decided = store.decisions_since(conn, since) if conn is not None else []
         asks = store.open_asks(conn) if conn is not None else []
-    name = _namer(root, env, now)
+    directory = _directory_or_none(root, env, now, state_of)
+    name = _namer(root, directory)
+    if directory is not None:  # T6-M1: as the board, only running sessions' asks; a closed one's would mislead
+        running = {row.session_id for row in directory.running}
+        asks = [row for row in asks if directory.aliases.get(row['owner_id'], row['owner_id']) in running]
     by_owner: dict[str, list[str]] = {}
     for row in done:
         by_owner.setdefault(row['owner_id'], []).append(f'j{row["id"]} {row["title"]}')
@@ -678,14 +698,15 @@ def _write_digest(folder: Path, now: datetime, text: str) -> Path:
             number += 1
 
 
-def run_digest(root: Path, env: Mapping[str, str], now: datetime, since: str | None = None) -> int:
+def run_digest(root: Path, env: Mapping[str, str], now: datetime, since: str | None = None,
+               state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`digest`: what the sessions did and decided for the user since `since` (a local date, or `last`: the
     newest digest; the default), printed and written to DIGEST_FOLDER. Any caller, any mode."""
     project = find_caller(root, env, need_records=False).root
-    if not (project / '.claude' / 'rules' / 'sessions.md').is_file():
+    if not (project / AGREEMENT).is_file():
         raise Refusal(NOT_SET_UP)
     folder = project / DIGEST_FOLDER
-    text = _digest_text(root, env, now, project, _digest_start(folder, now, since))
+    text = _digest_text(root, env, now, project, _digest_start(folder, now, since), state_of)
     path = _write_digest(folder, now, text)
     print(text, end='')
     print(f'Saved: {path.relative_to(project).as_posix()}')

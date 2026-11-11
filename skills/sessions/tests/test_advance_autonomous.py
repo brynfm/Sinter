@@ -177,3 +177,90 @@ def test_a_record_written_before_the_fields_reads_as_untied(tmp_path, capsys):
     file = sessions.load_session_files(project(tmp_path))[SID_A]  # the read upgrades first
     assert [item.blocks for item in file.asks] == [None] and file.status.stuck_job is None
     assert advance(tmp_path, capsys) == BOTH_WAIT
+
+
+def needs_of(root, capsys):
+    capsys.readouterr()
+    assert sessions.run_advance(root, me(root, sid=SID_C, pid=102), NOW, as_json=True, state_of=alive) == 0
+    return [item['text'] for item in json.loads(capsys.readouterr().out)['needs']]
+
+
+def free_setting(root, mode='autonomous'):
+    """setting's sessions and day, no plan: a free place offers whoever is ready."""
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    put_file(root, SID_A, 'Weapons.', status=status('recoil', 'spread'))
+    if mode is not None:
+        with sessions._writing(project(root)) as conn:
+            store.set_setting(conn, 'mode', mode)
+    sessions.run_day(root, me(root, sid=SID_C, pid=102), NOW, 'open', at_once=3, total=None, unlimited=True,
+                     state_of=alive)
+
+
+def test_a_session_whose_tied_ask_holds_one_job_is_ready_for_its_other(tmp_path, capsys):  # T5-M1
+    free_setting(tmp_path)
+    ask(tmp_path, job='j1')
+    assert any('ready: guns' in text for text in needs_of(tmp_path, capsys))
+
+
+def test_a_session_whose_tied_lines_hold_all_its_jobs_is_not_ready(tmp_path, capsys):  # T5-M1
+    free_setting(tmp_path)
+    ask(tmp_path, job='j1')
+    stuck(tmp_path, 'The shared tree is busy', 'blocked', job='j2')
+    assert not any('guns' in text for text in needs_of(tmp_path, capsys))
+
+
+@pytest.mark.parametrize('mode', [None, 'attended'])
+def test_attended_a_tied_ask_keeps_the_session_from_ready(tmp_path, capsys, mode):  # T5-M1
+    free_setting(tmp_path, mode=mode)
+    ask(tmp_path, job='j1')
+    assert not any('guns' in text for text in needs_of(tmp_path, capsys))
+
+
+def test_an_untied_ask_keeps_the_session_from_ready(tmp_path, capsys):  # T5-M1
+    free_setting(tmp_path)
+    ask(tmp_path)
+    assert not any('guns' in text for text in needs_of(tmp_path, capsys))
+
+
+def test_job_must_be_the_askers_own(tmp_path):  # T5-M3
+    setting(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', status=status('hull'))
+    with sessions._reading(project(tmp_path)) as conn:
+        theirs = store.open_jobs(conn, store.key_of(conn, SID_B))[0]['id']
+    with pytest.raises(sessions.Refusal, match=f'j{theirs} is not a job of yours'):
+        ask(tmp_path, job=f'j{theirs}')
+    with pytest.raises(sessions.Refusal, match=f'j{theirs} is not a job of yours'):
+        stuck(tmp_path, 'The shared tree is busy', 'blocked', job=f'j{theirs}')
+    assert read_file(tmp_path)['asks'] == []
+
+
+def test_a_tied_ask_beside_an_untied_one_still_holds_the_whole_session(tmp_path, capsys):  # T5-M5
+    setting(tmp_path)
+    ask(tmp_path, job='j1')
+    ask(tmp_path, why='Which spread pattern?')
+    assert advance(tmp_path, capsys) == BOTH_WAIT
+
+
+def test_an_item_naming_two_jobs_waits_while_either_is_held(tmp_path, capsys):  # T5-M5
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    put_file(tmp_path, SID_A, 'Weapons.', status=status('recoil', 'spread'))
+    with sessions._writing(project(tmp_path)) as conn:
+        store.set_setting(conn, 'mode', 'autonomous')
+    coordinator = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_day(tmp_path, coordinator, NOW, 'open', at_once=3, total=None, unlimited=True, state_of=alive)
+    sessions.run_plan(tmp_path, coordinator, NOW, 'add', session='guns', count=2, tasks='j1 j2', state_of=alive)
+    ask(tmp_path, job='j2')
+    assert advance(tmp_path, capsys) == [('p1', 'pending')]
+
+
+def test_a_tied_stuck_line_naming_an_untied_ask_holds_the_whole_session(tmp_path, capsys):  # T5-M5
+    setting(tmp_path)
+    ask(tmp_path)
+    stuck(tmp_path, 'Waits on a1', 'user', job='j1')
+    [item] = read_file(tmp_path)['asks']
+    assert 'blocks' not in item  # the line names the ask: no second, tied one
+    assert advance(tmp_path, capsys) == BOTH_WAIT

@@ -3,13 +3,16 @@
 digest: done by session, decided for you (taste first), to try, waits on you, week usage, the mode line (D2)."""
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 import sessions
 import sessions_accounts
+import sessions_autonomous
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, alive, cli, crew, me, project
+from sessions_base import State
 
 DIGESTS = ('.claude', 'session-roles', 'digest')
 
@@ -104,9 +107,9 @@ def test_decided_alone_with_nothing_says_so(jobs, capsys):
 
 # -- digest -----------------------------------------------------------------------------------------
 
-def digest(root, capsys, *flags, now=NOW, env=None):
+def digest(root, capsys, *flags, now=NOW, env=None, state_of=alive):
     capsys.readouterr()
-    assert sessions.run_digest(root, env if env is not None else me(root), now, *flags) == 0
+    assert sessions.run_digest(root, env if env is not None else me(root), now, *flags, state_of=state_of) == 0
     out = capsys.readouterr().out
     text, saved = out.rstrip('\n').rsplit('\n', 1)
     assert saved.startswith('Saved: .claude/session-roles/digest/')
@@ -244,6 +247,59 @@ def test_since_refuses_what_is_neither_a_date_nor_last(jobs, capsys):
 def test_digest_runs_from_the_terminal(jobs, capsys):
     assert cli(jobs, 'digest') == 0
     assert '## Done by session' in capsys.readouterr().out
+
+
+def test_digest_waits_on_you_leaves_out_a_closed_sessions_asks(jobs, capsys):  # T6-M1
+    sessions.run_ask(jobs, me(jobs), NOW, None, 'Which recoil curve?', None, state_of=alive)
+    sessions.run_ask(jobs, me(jobs, sid=SID_B, pid=101), NOW, None, 'Which hull?', None, state_of=alive)
+
+    def guns_closed(pid, start):
+        return State.RUNNING if pid != 100 else State.GONE
+
+    waits = section(digest(jobs, capsys, None, state_of=guns_closed), 'Waits on you')
+    assert waits == ['- ships asks: Which hull?']
+
+
+def test_digest_refuses_a_project_not_set_up(jobs, capsys):  # T6-M5
+    (project(jobs) / '.claude' / 'rules' / 'sessions.md').unlink()
+    with pytest.raises(sessions.Refusal, match='not set up'):
+        sessions.run_digest(jobs, me(jobs), NOW, None, state_of=alive)
+
+
+def test_digest_reads_set_up_from_the_one_agreement_path(jobs, capsys, monkeypatch):  # T6-M3
+    monkeypatch.setattr(sessions_autonomous, 'AGREEMENT', Path('.claude') / 'rules' / 'elsewhere.md')
+    with pytest.raises(sessions.Refusal, match='not set up'):
+        sessions.run_digest(jobs, me(jobs), NOW, None, state_of=alive)
+
+
+def test_decided_refuses_a_job_that_is_none(jobs, capsys):  # T6-M5
+    assert cli(jobs, 'decided', 'Picked Postgres', '--where', 'docs/x.md', '--job', 'j99', **me(jobs)) != 0
+    assert 'j99 is no job' in capsys.readouterr().out
+    assert decision_rows(jobs) == []
+
+
+def test_decided_where_without_a_decision_is_refused(jobs, capsys):  # T6-M5
+    assert cli(jobs, 'decided', '--where', 'docs/x.md', **me(jobs)) != 0
+    assert '--where, --taste and --job go with the decision' in capsys.readouterr().out
+
+
+def test_decided_refuses_a_where_past_the_line_cap(jobs, capsys):  # T6-M6
+    where = 'docs/' + 'x' * sessions.LINE_MAX
+    assert cli(jobs, 'decided', 'Picked Postgres', '--where', where, **me(jobs)) != 0
+    assert f'{sessions.LINE_MAX} characters' in capsys.readouterr().out
+    assert decision_rows(jobs) == []
+
+
+def test_a_non_ascii_decision_round_trips_to_the_list_and_the_digest(jobs, capsys):  # T6-M5
+    what, where = 'Größe 12 gewählt: café ✓', 'docs/größe.md'
+    assert cli(jobs, 'decided', what, '--where', where, **me(jobs)) == 0
+    assert decision_rows(jobs)[0][2:4] == (what, where)
+    capsys.readouterr()
+    assert cli(jobs, 'decided', **me(jobs)) == 0
+    assert f'{what} (where: {where};' in capsys.readouterr().out
+    text = digest(jobs, capsys, None)
+    assert any(what in line and where in line for line in section(text, 'Decided for you'))
+    assert what in project(jobs).joinpath(*DIGESTS, local_name(NOW)).read_text(encoding='utf-8')
 
 
 # -- the store --------------------------------------------------------------------------------------

@@ -251,7 +251,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             holding = working(current)
             room = spent_share is None and (day.total is None or (_started_today(day, files.values()) + sum(
                 _grant_left(current, other, directory) for other in current.grants)) < day.total)
-            ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now)]
+            ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
+                                                                     per_job)]
             if len(holding) < places and room and ready:
                 free = places - len(holding)
                 text = (f'{free} place{"s" if free > 1 else ""} free; ready: '
@@ -285,19 +286,27 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
 
 
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
-           now: datetime) -> bool:
+           now: datetime, per_job: bool = False) -> bool:
     """decide.ts's `ready`, simply: next jobs of its own or queued work not held, no clearance left, not busy (its
-    ending Done turn apart), not waiting on anyone, not released by hand, no wait, not parked."""
+    ending Done turn apart), not waiting on anyone, not released by hand, no wait, not parked. `per_job` (autonomous,
+    j68 T5): an ask or stuck line tied to a job holds only that job, so the session is ready for its others."""
     record, file = row.record, directory.files.get(row.session_id)
     if record is None or row.empty or file is None or row.coordinator or (
             caller.own is not None and record.pid == caller.own.pid) or (
             park_of(coordinator, row.session_id, file, now) is not None):
         return False
     status = file.status
-    own_next = (any(n not in held for n in file.next_jobs) if file.next_jobs
+    stuck = status is not None and bool(status.stuck)
+    stuck_job = status.stuck_job if stuck and status is not None else None
+    tied = ({item.blocks for item in file.asks if not item.turn and item.blocks is not None}
+            | ({stuck_job} if stuck_job is not None else set())) if per_job else set()
+    untied_asks = [item for item in file.asks if item.turn or item.blocks is None or not per_job]
+    own_next = (any(n not in held and n not in tied for n in file.next_jobs) if file.next_jobs
                 else bool(status is not None and status.next))
-    queued = any(item.id not in held for item in _queued_of(coordinator, row.session_id, file))
+    queued = any(item.id not in held and item.id not in tied
+                 for item in _queued_of(coordinator, row.session_id, file))
     busy = record.status == 'busy' and row.session_id not in ending
-    on_someone = bool(status is not None and status.stuck) or bool(file.asks) or record.status == 'waiting'
+    on_someone = ((stuck and (stuck_job is None or not per_job)) or bool(untied_asks)
+                  or record.status == 'waiting')
     return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
             and row.session_id not in _releases(coordinator) and file.waiting is None)

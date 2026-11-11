@@ -65,7 +65,7 @@ def test_shares_past_100_are_refused_and_name_the_others(two, monkeypatch, capsy
     capsys.readouterr()
     assert switch(root, bolt, monkeypatch, 'autonomous', '--share', '50') == 2
     out = capsys.readouterr().out
-    assert f'{key(acme)} 60%' in out and '40% left' in out
+    assert f'{key(acme)} 60%' in out and '40% left' in out and 'mode autonomous --share 40 or less' in out  # T9-M1
     assert stored(bolt, 'mode') is None and stored(bolt, 'share') is None
     assert not (bolt / 'CLAUDE.md').exists()  # refused before anything changed
     assert shares(root) == {key(acme): 60}
@@ -105,6 +105,15 @@ def test_attended_deletes_the_entry_and_autonomous_without_share_keeps_the_store
     assert switch(root, acme, monkeypatch, 'autonomous') == 2  # its stored 60 no longer fits beside Bolt's 50
     assert stored(acme, 'mode') == 'attended'
     assert shares(root) == {key(bolt): 50}
+
+
+def test_a_gone_projects_share_is_dropped_and_counts_nothing(two, monkeypatch):  # T9-M4
+    root, acme, bolt = two
+    gone = root / 'work' / 'Gone'
+    shares_file(root).parent.mkdir(parents=True)
+    shares_file(root).write_text(json.dumps({key(bolt): 20, str(gone): 70}), encoding='utf-8')
+    assert switch(root, acme, monkeypatch, 'autonomous', '--share', '50') == 0
+    assert shares(root) == {key(acme): 50, key(bolt): 20}
 
 
 def test_no_share_writes_no_file(two, monkeypatch):
@@ -168,11 +177,33 @@ def test_the_ledger_keeps_the_week_by_day(tmp_path, mode):
         'resetsAt': RESETS, 'days': {local_date(DAY_1[0]): 30.0, local_date(DAY_2[0]): 30.0}}
 
 
-def test_a_new_window_starts_the_week_empty(tmp_path):
+AFTER_RESET = '2026-10-10T08:00:00Z'  # past RESETS: the week turned
+
+
+def test_a_week_turn_starts_the_week_empty(tmp_path):
     autonomous_setting(tmp_path)
     two_days_of_30(tmp_path)
-    reading(tmp_path, 5, '2026-10-05T13:00:00Z', NEXT_RESETS)
-    assert stored(project(tmp_path), 'weekUsed') == {'resetsAt': NEXT_RESETS, 'days': {local_date(DAY_2[0]): 0.0}}
+    reading(tmp_path, 5, AFTER_RESET, NEXT_RESETS)
+    assert stored(project(tmp_path), 'weekUsed') == {'resetsAt': NEXT_RESETS, 'days': {local_date(AFTER_RESET): 0.0}}
+
+
+def test_another_accounts_window_keeps_the_week_so_far(tmp_path):  # T9-M3: the ledger's j202 branch
+    autonomous_setting(tmp_path)
+    two_days_of_30(tmp_path)
+    reading(tmp_path, 5, '2026-10-05T13:00:00Z', NEXT_RESETS)  # RESETS still ahead: another account's meter
+    assert stored(project(tmp_path), 'weekUsed') == {
+        'resetsAt': RESETS, 'days': {local_date(DAY_1[0]): 30.0, local_date(DAY_2[0]): 30.0}}
+    reading(tmp_path, 15, '2026-10-05T14:00:00Z', NEXT_RESETS)  # its meter moves 10 today: the larger day stands
+    assert stored(project(tmp_path), 'weekUsed')['days'][local_date(DAY_2[0])] == 30.0
+
+
+def test_without_a_reset_time_days_past_a_week_drop(tmp_path):  # T9-M2
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'weekUsed', {'resetsAt': '', 'days': {'2026-09-26': 50.0, '2026-09-29': 20.0}})
+    reading(tmp_path, 10, DAY_1[0], None)
+    reading(tmp_path, 40, DAY_1[1], None)
+    assert stored(project(tmp_path), 'weekUsed') == {
+        'resetsAt': '', 'days': {'2026-09-29': 20.0, local_date(DAY_1[0]): 30.0}}
 
 
 # -- advance: nothing starts past the share --------------------------------------------------------------------------
@@ -194,13 +225,30 @@ def test_past_the_share_nothing_fills_and_the_user_hears_it(tmp_path, capsys):
     assert SPENT in needs
 
 
-def test_a_new_window_lets_it_fill(tmp_path, capsys):
+def test_a_week_turn_lets_it_fill(tmp_path, capsys):
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 50)
+    two_days_of_30(tmp_path)
+    reading(tmp_path, 5, AFTER_RESET, NEXT_RESETS)
+    plan, needs = advance(tmp_path, capsys)
+    assert plan == ALL_FILL and SPENT not in needs
+
+
+def test_another_accounts_window_still_holds_a_spent_share(tmp_path, capsys):  # T9-M3: fails closed
     autonomous_setting(tmp_path)
     put(project(tmp_path), 'share', 50)
     two_days_of_30(tmp_path)
     reading(tmp_path, 5, '2026-10-05T13:00:00Z', NEXT_RESETS)
     plan, needs = advance(tmp_path, capsys)
-    assert plan == ALL_FILL and SPENT not in needs
+    assert plan == NONE_FILL and SPENT in needs
+
+
+@pytest.mark.parametrize('day, plan', [('2026-09-29', ALL_FILL), ('2026-09-30', NONE_FILL)])
+def test_without_a_reset_time_a_week_old_day_counts_nothing(tmp_path, capsys, day, plan):  # T9-M2
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 50)
+    put(project(tmp_path), 'weekUsed', {'resetsAt': '', 'days': {day: 60.0}})
+    assert advance(tmp_path, capsys)[0] == plan  # NOW 2026-10-06: 09-29 is 7 local days back, 09-30 is 6
 
 
 def test_a_week_past_its_reset_counts_nothing(tmp_path, capsys):

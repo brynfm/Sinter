@@ -3,7 +3,6 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
-from typing import Any
 import contextlib
 import io
 import json
@@ -13,6 +12,7 @@ import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
@@ -240,9 +240,10 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
 ASK_NAME = re.compile(r'(?<!\w)a(\d+)(?!\w)')  # `a3` in a stuck line: that ask
 
 
-def _tied_job(root: Path, raw: str) -> int:
-    """`--job jN` (or N) of ask or status (j68 T5): the open job an ask or stuck line holds, in autonomous mode only
-    that job's plan items; Refusal when it names none or a closed one."""
+def _tied_job(root: Path, raw: str, caller: Caller | None = None, mine: SessionFile | None = None) -> int:
+    """`--job jN` (or N) of ask, status or decided (j68 T5): the open job an ask or stuck line holds, in autonomous
+    mode only that job's plan items; Refusal when it names none or a closed one. `caller` given (ask, status): also
+    when it is another session's (T5-M3: that tie would hold nothing of the caller's own work)."""
     text = raw.strip()
     match = JOB_HANDLE.fullmatch(text if text[:1] in ('j', 'J') else f'j{text}')
     if match is None:
@@ -250,10 +251,14 @@ def _tied_job(root: Path, raw: str) -> int:
     number = int(match.group(1))
     with _reading(root) as conn:
         row = store.job(conn, number) if conn is not None else None
+        key = _own_key(conn, caller, mine, make=False) if conn is not None and caller is not None else None
     if row is None:
         raise Refusal(f'j{number} is no job here: --job names the open job the line holds.')
     if row['closed_at'] is not None:
         raise Refusal(f'j{number} is closed: --job names the open job the line holds.')
+    if caller is not None and row['owner'] != key:
+        raise Refusal(f'j{number} is not a job of yours (sessions.py jobs lists them): --job names your open job the '
+                      'line holds.')
     return number
 
 
@@ -280,8 +285,8 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     word = (on or '').casefold()
     named = _job_done_handle(job_done)
     caller = _session_caller(root, env, need_records=on is not None and word not in STUCK_ON_WORDS)
-    tied = _tied_job(caller.root, job) if job is not None else None
     mine, previous = _mine(caller, load_session_files(caller.root))
+    tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     if doing is None and upcoming is None and stuck is None:  # --job-done alone: the job closes, the line stays
         print(_close_current(caller, mine, now, named))
         return 0
@@ -903,7 +908,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
                               'it everywhere.')
         else:
             taken = [(file, item) for file, item in copies if _holds_role(file.session_id, file, coordinator)]
-    tied = _tied_job(caller.root, job) if job is not None else None
+    tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied)
     if number is None:
         raise Refusal(f'At most {ASKS_MAX} things wait for the user: you have {_ask_ids(asks)}. Mark the ones '

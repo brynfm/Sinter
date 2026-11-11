@@ -234,7 +234,6 @@ _JOB_FACTS = (
 )
 
 
-
 def _per_job_blocks(conn: Connection) -> None:
     """Schema 13 (j68 T5): the job an ask or stuck line holds (`--job`, autonomous mode); NULL: the whole session.
     Added only where missing: a test's hand-made older table may lack or hold them."""

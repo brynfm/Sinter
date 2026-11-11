@@ -241,28 +241,47 @@ def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float
 
 
 WEEK_USED = 'weekUsed'  # settings key (j68 T9, spec D10): {"resetsAt": <window end>, "days": {<local date>: used%}}
+WINDOW_DAYS = 7  # T9-M2: no reset time ever read -> a day this many local days back no longer counts
+
+
+def _week_days(days: Mapping[str, object], today: date) -> dict[str, object]:
+    """`days` within the last WINDOW_DAYS local dates to `today` (T9-M2: with no reset time a week still ends)."""
+    first = (today - timedelta(days=WINDOW_DAYS - 1)).isoformat()
+    return {day: value for day, value in days.items() if isinstance(day, str) and day >= first}
 
 
 def _note_week_used(project: Path, ledger: Budget, used: float) -> None:
-    """The project's week-to-date use for its usage share (D10): today's `used` under the ledger's date; a new
-    window (its reset moved past WINDOW_SLACK) starts the week empty. Every project keeps it, so one switched to
-    autonomous mid-week has its week so far. No write when nothing moved."""
+    """The project's week-to-date use for its usage share (D10): today's `used` under the ledger's date. A week turn
+    (the stored window ended by the reading) starts the week empty; another window while the stored one still runs
+    is another account's meter (the ledger's j202 branch zeroes today): the week so far stays, today the larger
+    (T9-M3: fails closed). No reset time ever read: days past WINDOW_DAYS drop (T9-M2). Every project keeps it, so one
+    switched to autonomous mid-week has its week so far. No write when nothing moved."""
     if not ledger.date:
         return
     with _writing(project) as conn:
         stored = store.get_setting(conn, WEEK_USED)
         kept = stored if (isinstance(stored, dict) and isinstance(stored.get('days'), dict)
                           and isinstance(stored.get('resetsAt'), str)) else None
-        days = dict(kept['days']) if kept is not None and _same_window(kept['resetsAt'], ledger.resets_at) else {}
-        days[ledger.date] = used
-        value = {'resetsAt': ledger.resets_at, 'days': days}
+        moment = _parse_moment(ledger.at)
+        resets_at, days, today = ledger.resets_at, {}, used
+        if kept is not None and _same_window(kept['resetsAt'], ledger.resets_at):
+            days = dict(kept['days'])
+        elif kept is not None and moment is not None and not _window_ended(kept['resetsAt'], moment):
+            resets_at, days = kept['resetsAt'], dict(kept['days'])
+            earlier = days.get(ledger.date)
+            if isinstance(earlier, (int, float)) and not isinstance(earlier, bool):
+                today = max(earlier, used)
+        days[ledger.date] = today
+        if not resets_at:
+            days = _week_days(days, date.fromisoformat(ledger.date))
+        value = {'resetsAt': resets_at, 'days': days}
         if value != stored:
             store.set_setting(conn, WEEK_USED, value)
 
 
 def week_used(project: Path, now: datetime) -> float:
     """Week-to-date used percent (D10): the sum of `weekUsed`'s days; 0 once its window has reset, before the
-    new week's first reading."""
+    new week's first reading; no reset time: the last WINDOW_DAYS local dates only (T9-M2)."""
     with _reading(project) as conn:
         stored = store.get_setting(conn, WEEK_USED) if conn is not None else None
     if not isinstance(stored, dict) or not isinstance(stored.get('days'), dict):
@@ -270,7 +289,8 @@ def week_used(project: Path, now: datetime) -> float:
     ends = _parse_moment(stored.get('resetsAt'))
     if ends is not None and now >= ends:
         return 0.0
-    return round(sum(value for value in stored['days'].values()
+    days = stored['days'] if ends is not None else _week_days(stored['days'], now.astimezone().date())
+    return round(sum(value for value in days.values()
                      if isinstance(value, (int, float)) and not isinstance(value, bool)), 1)
 
 
