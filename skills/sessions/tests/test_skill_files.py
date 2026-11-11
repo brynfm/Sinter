@@ -100,6 +100,9 @@ def test_a_stuck_session_gives_up_its_place_and_a_day_left_running_has_a_heartbe
     assert 'outlasts a usage limit' in autonomous
     assert '`cleared: 0 of N left`' in autonomous and 'No `cleared:` line' in autonomous
     assert 'CronDelete' in autonomous and 'end the heartbeat' in winding and 'CronList' in cheap
+    # j78: after a restart a coordinator re-made the /loop the mod then dropped tick by tick: the CronList check is the
+    # no-mod case's alone.
+    assert "Heartbeat: the mod's (§7); only without the mod: CronList still shows the /loop?" in cheap
 
 
 def test_queued_work_reaches_the_owning_session_and_the_notebook_holds_no_rules():

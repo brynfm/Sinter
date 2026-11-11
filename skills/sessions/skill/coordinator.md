@@ -29,9 +29,9 @@ unblocks others first.
   ownership) edited in place; a dated part (decisions, checkpoints) newest first; the day's list: `sessions.py
   plan`. Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives
   you to the /sessions skill's maintainer (its owning session, else the user).
-- After `/clear` or a compaction, read the notebook and the board first. After `/clear`, run
-  `register --coordinator` again: it keeps the day and the grants. Heartbeat running (§7): CronList still shows
-  it? Else ask the user to restart it.
+- After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
+  `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
+  shows the /loop? Else ask the user to restart it.
 
 ## 3. Starting the day (on the user's word)
 
@@ -114,8 +114,8 @@ first, until total spent or all left waits on the user. Keep picks queued (`plan
 **The heartbeat.** The coordinator mod
 reads the board every two minutes and wakes you (`Heartbeat (coordinator mod):
 <reasons>`) only when something needs you. It runs when
-`.claude/session-roles/dashboard/board-data.js` is under five minutes old: then start no `/loop`, and end one
-running (CronList, CronDelete). **Without the mod**, before the user leaves a day running, give them
+`.claude/session-roles/dashboard/board-data.js` is under five minutes old: then start no `/loop`; the mod ends
+one (CronDelete). **Without the mod**, before the user leaves a day running, give them
 `/loop 30m Heartbeat: coordinator.md §7.` (it outlasts a usage limit).
 Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --brief`, then:
 

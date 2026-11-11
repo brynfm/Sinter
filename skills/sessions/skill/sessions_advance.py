@@ -127,7 +127,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 return None
             return send_address(row, directory.sharing(row))
 
-        # 1. Finished: every named job of its own session closed, one at least done or merged (R2).
+        # 1. Finished: every named job of its own session closed, one at least done or merged (R2). Any other grant
+        # whose named jobs all closed (dropped, or another session's) lapses (j78: one held a place 11 h).
+        lapsed: list[str] = []
         for key, value in list(grants.items()):
             grant = _grant(key, value)
             if grant is None:
@@ -135,14 +137,17 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             row = _grant_row(coordinator, grant, directory)
             ids = _ids_of(directory, row.session_id if row is not None else key)
             named = _named(grant.tasks)
-            if not named or any(n not in jobs or jobs[n]['owner_id'] not in ids for n in named):
-                continue  # names no job, or another session's: the coordinator's
-            if not all(closed(n) for n in named):
-                continue
-            if all(jobs[n]['closed_how'] == 'dropped' for n in named):
-                needs.append({'sig': _sig('dropped', [row.session_id if row else key], named),
-                              'text': f"{grant.name}'s {_handles(named)} {'was' if len(named) == 1 else 'were'} "
-                                      'dropped, nothing done.'})
+            if not named or any(n not in jobs or not closed(n) for n in named):
+                continue  # names no job, an unknown one or an open one: it stands
+            mine = all(jobs[n]['owner_id'] in ids for n in named)
+            if not mine or all(jobs[n]['closed_how'] == 'dropped' for n in named):
+                if mine:
+                    needs.append({'sig': _sig('dropped', [row.session_id if row else key], named),
+                                  'text': f"{grant.name}'s {_handles(named)} {'was' if len(named) == 1 else 'were'} "
+                                          'dropped, nothing done.'})
+                del grants[key]
+                changed = True
+                lapsed.append(f'grant lapsed: {grant.name}: its jobs are closed')
                 continue
             del grants[key]
             sid = row.session_id if row is not None else key
@@ -279,6 +284,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         lines = [r['text'] for r in released]
         lines += [f"Send {s['name']} ({s['address'] or UNKNOWN_ADDRESS.strip('()')}): {s['text']}" for s in sends]
         lines += [f"Needs you: {n['text']}" for n in needs]
+        lines += lapsed
         if paused and day is not None:
             lines.append(f'{_pause_text(day)}: advance grants nothing until then; day resume lifts it.')
         print('\n'.join(lines) if lines else 'Nothing to advance.')

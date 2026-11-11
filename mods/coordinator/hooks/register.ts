@@ -67,16 +67,21 @@ const EVENT_RETRY_MS = 2_000
 const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wait is no failure (R29)
 const STATUS_LINE_TIMEOUT_MS = 20_000
 // One heartbeat (the user, 2026-10-23): while this mod beats for the coordinator (its board read this recent, coordinator.md
-// §7), a /loop tick is told once to end the /loop, then dropped. 47 ticks on 10-22 and 10-23 acted 3 times; one came
-// back after a compaction. Where the mod is not loaded (a sandbox), nothing here runs and the /loop is the heartbeat.
+// §7), a /loop tick ends its /loop: the mod deletes the job itself (CronList, CronDelete; only when the permission check
+// allows both, so no dialog) and the tick tells the model so. Where it cannot, the model is told to end it at most once
+// an hour; the ticks between are dropped with one short line, which the engine shows the user (j78: a long notice each
+// tick flooded the panel). 47 ticks on 10-22 and 10-23 acted 3 times; one came back after a compaction. Where the mod is
+// not loaded (a sandbox), nothing here runs and the /loop is the heartbeat.
 // Only the bare tick: a scheduled prompt carrying more (a reset-time Carry on) goes on.
 const LOOP_TICK = 'Heartbeat: coordinator.md §7.'
 const BEAT_FRESH_MS = 5 * MIN
 const LOOP_END = 'The coordinator mod is this session\'s heartbeat: it reads the board every two minutes and wakes you ' +
   'when something needs you, so a /loop only doubles the cost (the user, 2026-10-23: one heartbeat). End this /loop ' +
   'now (CronList, then CronDelete on its "Heartbeat: coordinator.md §7." job) and do nothing else this turn.'
-const LOOP_DROPPED = 'A /loop heartbeat tick was dropped: the coordinator mod is the heartbeat. End the /loop ' +
-  '(CronList, then CronDelete).'
+const LOOP_ENDED = "The coordinator mod ended this session's /loop heartbeat itself (CronDelete): the mod is the " +
+  'heartbeat (coordinator.md §7). Do nothing else this turn.'
+const LOOP_DROPPED = 'Heartbeat tick dropped.' // shown the user: the shortest that still says what it was
+const LOOP_TELL_MS = 60 * MIN
 // Routine Done without a coordinator turn (j549 D3, docs/2026-10-23-routine-done-design.md).
 const ADVANCE_TIMEOUT_MS = 20_000 // a run past this counts as failed and frees the lock
 const DONE_SETTLE_MS = 5_000 // a Done's sender writes its status just after sending (POKE_MS): advance after that
@@ -110,7 +115,7 @@ const live = {
   firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
   boardReadAt: null as number | null, // the last board read that worked: the mod is the heartbeat while it is recent
-  loopTold: false, // a /loop tick was told to end its /loop: later ones are dropped
+  loopToldAt: null as number | null, // a tick told the model to end its /loop: ticks within LOOP_TELL_MS are dropped
   gates: [] as RegExp[], // the board's gate patterns (R15)
   badGates: '', // the patterns last named as unreadable
   pageCopied: false,
@@ -685,6 +690,28 @@ const advancePlan = async ($: EngineInterface): Promise<Advance | null> => {
 // While this session beats for the coordinator (its board read this recent): the /loop guard's test (j546).
 const beatsForCoordinator = async ($: EngineInterface) =>
   live.dashboard !== null && live.boardReadAt !== null && (await $.clock.now()) - live.boardReadAt < BEAT_FRESH_MS
+
+// Deletes this session's bare /loop heartbeat jobs (j78): true once at least one went. Each call asked first, so a check
+// short of allow (a dialog would open) or any failure leaves them all and answers false.
+const endLoop = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    if ((await $.tool.check({ tool: 'CronList', input: {} })).decision !== 'allow') return false
+    const listed = await $.tool.call({ tool: 'CronList' })
+    if (listed.deny !== undefined || listed.isError) return false
+    const jobs = (listed.result as { jobs?: { id?: unknown; prompt?: unknown }[] } | undefined)?.jobs ?? []
+    const ids = jobs.filter(j => typeof j.id === 'string' && typeof j.prompt === 'string' && j.prompt.trim() === LOOP_TICK)
+      .map(j => j.id as string)
+    if (ids.length === 0) return false
+    for (const id of ids) {
+      if ((await $.tool.check({ tool: 'CronDelete', input: { id } })).decision !== 'allow') return false
+      const deleted = await $.tool.call({ tool: 'CronDelete', id })
+      if (deleted.deny !== undefined || deleted.isError) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 // A routine Done from another session (spec D3): held, the reason, once advance after the settle answered and the
 // sender's place does not leak; else null, and it is delivered. Needs are no reason to deliver: decide's deduped
@@ -1541,8 +1568,10 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.origin?.kind === 'scheduled-trigger' && e.text.trim() === LOOP_TICK && (await beatsForCoordinator($))) {
-      if (live.loopTold) return { drop: LOOP_DROPPED }
-      live.loopTold = true
+      const now = await $.clock.now()
+      if (live.loopToldAt !== null && now - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
+      if (await endLoop($)) return next({ ...e, text: LOOP_ENDED })
+      live.loopToldAt = now
       return next({ ...e, text: LOOP_END })
     }
     if (fromThePerson(e)) {
