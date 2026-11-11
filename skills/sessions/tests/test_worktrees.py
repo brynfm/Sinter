@@ -30,7 +30,7 @@ def repo(tmp_path):
     git(root, 'config', 'user.email', 'test@example.com')
     git(root, 'config', 'user.name', 'test')
     git(root, 'config', 'core.autocrlf', 'false')
-    (root / '.gitignore').write_text('target/\n.claude/\n', encoding='utf-8')
+    (root / '.gitignore').write_text('target/\n.claude/\nnotes/\n',encoding='utf-8')
     (root / 'base.txt').write_text('base\n', encoding='utf-8')
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'base')
@@ -303,6 +303,53 @@ def test_a_git_that_cannot_start_keeps_that_one_and_the_rest_still_run(repo, cap
     out = capsys.readouterr().out
     assert held.exists() and 'git merge-base failed' in out
     assert not merged.exists()
+
+
+def test_a_commit_landing_after_the_scan_keeps_the_branch_when_the_tree_goes(repo, capsys, monkeypatch):
+    # F6: the verdict comes from the scan; an agent still finishing commits before its tree's turn in the loop
+    path = agent(repo, 'agent-p6', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p6')
+    real = sessions_worktrees._git
+
+    def late_commit(cwd, *args):
+        if args[:2] == ('worktree', 'remove') and Path(args[2]).name == path.name:
+            (path / 'late.txt').write_text('late\n', encoding='utf-8')
+            git(path, 'add', '.')
+            git(path, 'commit', '-q', '-m', 'late work')
+        return real(cwd, *args)
+
+    monkeypatch.setattr(sessions_worktrees, '_git', late_commit)
+    assert run(repo, clean=True, names=['agent-p6']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-p6' in branches(repo)
+    assert 'removed; branch kept: 1 commit not on main' in out
+
+
+def test_an_ignored_build_folder_is_named_in_the_listing_and_the_outcome(repo, capsys):
+    path = agent(repo, 'agent-i1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-i1')
+    (path / 'target').mkdir()
+    (path / 'target' / 'big.bin').write_bytes(b'0' * 1024)
+    assert run(repo, now=LATER) == 0
+    assert 'removable (ignored content goes with it: target/)' in capsys.readouterr().out
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'removed (ignored content deleted: target/)' in out
+
+
+def test_ignored_files_that_are_not_build_output_keep_it_and_are_named(repo, capsys):
+    # F7: a report or evidence under an ignored folder (CIDE: docs/, temp/) would go with the tree unseen
+    path = agent(repo, 'agent-i2', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-i2')
+    (path / 'notes').mkdir()
+    (path / 'notes' / 'x.md').write_text('evidence\n', encoding='utf-8')
+    (path / 'target').mkdir()
+    assert run(repo, now=LATER) == 0
+    assert 'notes/' in capsys.readouterr().out
+    assert run(repo, now=LATER, clean=True, names=['agent-i2']) == 0
+    out = capsys.readouterr().out
+    assert (path / 'notes' / 'x.md').exists() and 'worktree-agent-i2' in branches(repo)
+    assert 'kept: ignored files that are not build output, deleted with it: notes/' in out
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows refuses to delete a file a program holds open')
