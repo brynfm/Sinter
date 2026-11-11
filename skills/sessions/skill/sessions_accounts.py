@@ -34,7 +34,8 @@ DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Account:
     """One weekly reset anchor's entry (D2). `seven_day` and `five_hour` are the newest reading's windows
-    ({'percentUsed', 'resetsAt'}), read at `at`."""
+    ({'percentUsed', 'resetsAt'}), read at `at`; `fable` the Fable weekly window, same shape, read apart
+    (`usage --fable`, j74); an older record has none."""
     anchor: int
     state: str  # seen | tracked | ignored
     name: str | None
@@ -50,6 +51,7 @@ class Account:
     switched_in_at: str | None  # when it last became the registry's newest account (D7)
     snoozed_at: str | None  # "not now": not prompted again until switched in after it (D3)
     retired: bool = False
+    fable: dict | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -175,7 +177,7 @@ def _account(item: object) -> Account | None:
                    first_seen=first_seen, last_seen=last_seen, history=_history(item.get('history')),
                    seven_day=_window(item.get('sevenDay')), five_hour=_window(item.get('fiveHour')), at=at,
                    switched_in_at=_string(item.get('switchedInAt')), snoozed_at=_string(item.get('snoozedAt')),
-                   retired=item.get('retired') is True)
+                   retired=item.get('retired') is True, fable=_window(item.get('fable')))
 
 
 def load(path: Path) -> Registry:
@@ -201,7 +203,7 @@ def _entry(account: Account) -> dict:
             'size': account.size, 'kind': account.kind, 'firstSeen': account.first_seen,
             'lastSeen': account.last_seen, 'history': list(account.history), 'sevenDay': account.seven_day,
             'fiveHour': account.five_hour, 'at': account.at, 'switchedInAt': account.switched_in_at,
-            'snoozedAt': account.snoozed_at, 'retired': account.retired}
+            'snoozedAt': account.snoozed_at, 'retired': account.retired, 'fable': account.fable}
 
 
 def _save(path: Path, registry: Registry) -> None:
@@ -325,6 +327,26 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
         return accounts[index]
 
 
+def record_fable(path: Path, fable: dict | None, week_resets: str | None) -> Account | None:
+    """Put the Fable weekly window on the probed account (`usage --fable`, j74): the one whose anchor matches the
+    reply's seven-day reset, else the registry's newest. Never names the account in use: the reading is not the
+    session's. None when no account matches or `fable` is malformed. Raises Refusal when the registry stays locked,
+    OSError when it cannot be written."""
+    window, anchor = _window(fable), anchor_of(week_resets)
+    if window is None:
+        return None
+    with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
+        registry = load(path)
+        accounts = list(registry.accounts)
+        index = _find(accounts, anchor) if anchor is not None else next(
+            (place for place, item in enumerate(accounts) if item.anchor == registry.newest_anchor), None)
+        if index is None:
+            return None
+        accounts[index] = dataclasses.replace(accounts[index], fable=window)
+        _save(path, Registry(tuple(accounts), registry.newest_anchor, registry.newest_at))
+        return accounts[index]
+
+
 def active(account: Account, now: datetime) -> bool:
     seen = _parse_moment(account.last_seen)
     return not account.retired and seen is not None and now - seen <= timedelta(days=ACTIVE_ACCOUNT_DAYS)
@@ -383,8 +405,8 @@ def board_entries(registry: Registry, now: datetime,
         given = advised.get(account.anchor) if tracked else None
         return {'key': account_key(account.anchor), 'anchor': account.anchor, 'state': account.state,
                 'name': account.name, 'plan': account.plan, 'size': account.size,
-                'sevenDay': account.seven_day, 'fiveHour': account.five_hour, 'at': account.at,
-                'active': active(account, now), 'inUse': using is not None and using.anchor == account.anchor,
+                'sevenDay': account.seven_day, 'fiveHour': account.five_hour, 'fable': account.fable,
+                'at': account.at, 'active': active(account, now), 'inUse': using is not None and using.anchor == account.anchor,
                 'advice': None if given is None else {'kind': given['kind'], 'text': given['text']},
                 'prompt': not tracked,
                 'promptSince': None if tracked else account.switched_in_at or account.first_seen}
@@ -415,6 +437,7 @@ def _merged(into: Account, seen: Account, now: datetime) -> Account:
     return dataclasses.replace(
         into, anchor=seen.anchor, history=into.history + ({'anchor': into.anchor, 'until': _stamp(now)},),
         seven_day=newer.seven_day, five_hour=newer.five_hour, at=newer.at,
+        fable=newer.fable or (into if newer is seen else seen).fable,
         first_seen=_earliest(into.first_seen, seen.first_seen),
         last_seen=seen.last_seen if _later(seen.last_seen, into.last_seen) else into.last_seen,
         switched_in_at=_latest(into.switched_in_at, seen.switched_in_at))

@@ -255,6 +255,15 @@ def test_the_hook_nudges_after_the_notice_line(tmp_path):
     assert lines[0].startswith('CIDE: 1 here but unknown to CIDE') and lines[1:] == [NUDGE]
 
 
+def test_in_the_usage_probe_the_hook_prints_nothing(tmp_path):
+    # j74: `sessions.py usage --fable` starts a headless Claude Code with CIDE_USAGE_PROBE=1; its hooks stay silent.
+    world = World(tmp_path)
+    installed(world)
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
+                          env={**hook_env(world), 'CIDE_USAGE_PROBE': '1'}, cwd=git_tree(tmp_path), timeout=30)
+    assert (done.returncode, done.stdout) == (0, b'')
+
+
 def test_the_hook_nudges_without_an_installed_copy(tmp_path):
     world = World(tmp_path)
     installed(world)

@@ -15,9 +15,10 @@ from typing import Any
 
 import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_usage_probe as usage_probe  # beside this script: the Fable weekly window, read headless (j74)
 from sessions_accounts import (
     account_key, account_label, accounts_path, Account, active, anchor_of, anchors_match, apply_request, _checked,
-    in_use, load as load_accounts, plan_key, record_reading, Registry, _resets)
+    _day_time, in_use, load as load_accounts, plan_key, record_fable, record_reading, Registry, _resets)
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
     _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW,
@@ -394,6 +395,37 @@ def run_usage(root: Path, env: Mapping[str, str], now: datetime, seven_day: floa
         record_reading(accounts_path(env), windows.get('seven-day'), windows.get('five-hour'), stamp,
                        previous_resets)
     print('Usage saved.')
+    return 0
+
+
+def _probe_usage(env: Mapping[str, str]) -> dict:
+    """The newest Claude Code's `get_usage` reply, asked in CIDE's own folder beside the accounts registry."""
+    program = usage_probe.claude_program(env)
+    if program is None:
+        raise usage_probe.ProbeFailed('no claude program found (VS Code extension or PATH)')
+    return usage_probe.probe(program, accounts_path(env).parent / 'probe', env)
+
+
+def run_usage_fable(root: Path, env: Mapping[str, str], now: datetime,
+                    read: Callable[[Mapping[str, str]], dict] | None = None) -> int:
+    """`usage --fable` (j74): the Fable weekly window, read headless (no model call), recorded on the probed account
+    for the board. 0 on a reading, 1 when none (the reason printed). The coordinator mod runs it every 30 minutes."""
+    try:
+        reply = (read or _probe_usage)(env)
+    except usage_probe.ProbeFailed as failure:
+        print(f'Fable week: no reading ({failure})')
+        return 1
+    window = usage_probe.fable_window(reply)
+    if window is None:
+        print('Fable week: no reading (the reply holds no Fable window: a plan without one, or an older claude)')
+        return 1
+    recorded = None
+    # The registry locked or unwritable costs only the record; the reading still prints.
+    with contextlib.suppress(OSError, Refusal):
+        recorded = record_fable(accounts_path(env), window, usage_probe.week_resets(reply))
+    reset = _parse_moment(window.get('resetsAt'))
+    line = f"Fable week: {window['percentUsed']:.0f}% used" + (f', resets {_day_time(reset)}' if reset else '')
+    print(line + ('' if recorded else ' (no account to record it on)'))
     return 0
 
 

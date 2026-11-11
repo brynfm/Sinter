@@ -891,6 +891,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     }
     const reset = ms(week && week.resetsAt)
     if (Number.isFinite(reset)) parts.push(`resets ${dayClockOf(reset)}`)
+    const fable = account.fable // j74: the Fable weekly window beside the week, once read
+    if (fable) parts.push(`Fable ${percent(ms(fable.resetsAt) <= now ? 0 : fable.percentUsed)}`)
     const five = account.fiveHour
     if (five && hasFiveHour(account)) parts.push(`5 h ${percent(ms(five.resetsAt) <= now ? 0 : five.percentUsed)}`)
     const at = ms(account.at)

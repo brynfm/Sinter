@@ -85,6 +85,8 @@ def emit(line: str) -> None:
 
 
 def main() -> int:
+    if os.environ.get('CIDE_USAGE_PROBE') == '1':
+        return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to say
     try:
         record = None
         claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')

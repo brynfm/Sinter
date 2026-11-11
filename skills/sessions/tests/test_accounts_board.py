@@ -13,7 +13,7 @@ BIG = '2026-10-09T15:00:00Z'  # the 20x account's week resets on Friday
 SMALL = '2026-10-12T08:00:00Z'  # the 5x account's on Monday
 SOON = '2026-10-07T10:00:00Z'  # an account resetting 14 hours after NOW
 THIRD = '2026-10-10T03:00:00Z'  # an account nobody added
-FIELDS = ['key', 'anchor', 'state', 'name', 'plan', 'size', 'sevenDay', 'fiveHour', 'at', 'active', 'inUse',
+FIELDS = ['key', 'anchor', 'state', 'name', 'plan', 'size', 'sevenDay', 'fiveHour', 'fable', 'at', 'active', 'inUse',
           'advice', 'prompt', 'promptSince']
 
 
@@ -78,7 +78,7 @@ def test_tracked_and_prompted_accounts_on_the_board(tmp_path):
         'name': 'Work', 'plan': 'ultra', 'size': 20.0,
         'sevenDay': {'percentUsed': 40, 'resetsAt': BIG}, 'fiveHour': {'percentUsed': 10,
                                                                          'resetsAt': '2026-10-06T23:00:00Z'},
-        'at': stamp(NOW - timedelta(minutes=30)), 'active': True, 'inUse': False, 'advice': None,
+        'fable': None, 'at': stamp(NOW - timedelta(minutes=30)), 'active': True, 'inUse': False, 'advice': None,
         'prompt': False, 'promptSince': None}
     assert (small['name'], small['plan'], small['size'], small['fiveHour']) == ('Max', 'max', 5.0, None)
     assert (third['state'], third['name'], third['plan'], third['size']) == ('seen', None, None, None)

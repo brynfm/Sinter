@@ -93,6 +93,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
+    sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
 """
 
 from __future__ import annotations
@@ -160,7 +161,7 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_day_roll, run_decided, run_digest, run_mode
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
-                          run_usage)
+                          run_usage, run_usage_fable)
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -399,6 +400,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                        pace={'on': True, 'off': False}.get(getattr(args, 'pace', None) or ''))
     if args.command == 'budget':
         return run_budget(root, env, now, args.percent, args.resets_at, args.at)
+    if args.command == 'usage' and args.fable:
+        return run_usage_fable(root, env, now)
     if args.command == 'usage':
         return run_usage(root, env, now, args.seven_day, args.seven_day_resets, args.five_hour, args.five_hour_resets)
     if args.command == 'agents':
@@ -562,6 +565,8 @@ def build_parser() -> argparse.ArgumentParser:
     saving.add_argument('--seven-day-resets', help='when that window resets (ISO 8601)')
     saving.add_argument('--five-hour', type=float, help='percent of the five-hour window used')
     saving.add_argument('--five-hour-resets', help='when that window resets (ISO 8601)')
+    saving.add_argument('--fable', action='store_true', help='read the Fable weekly window from a headless claude (no '
+                                                             'model call) and record it on its account')
     counting = commands.add_parser('agents', help="a session's mod saves how many of its agents run now (the board "
                                                   'draws one box per agent under its bar)')
     counting.add_argument('--running', type=int, required=True, help='agents running in this session now')

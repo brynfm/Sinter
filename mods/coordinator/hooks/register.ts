@@ -49,6 +49,11 @@ const TIDY_KEY = 'tidy' // in $.store, shared by every session on this machine: 
 const DB_FILE = 'sessions.db'
 const BACKUP_KEY = 'backup:' // + the project root, in $.store: one backup a day per project, between its sessions
 const TOKENS_EVERY_MS = 60 * MIN
+// j74: the Fable weekly window (`sessions.py usage --fable`: one headless claude start, no model call), the coordinator's
+// alone; a failure noted at most once an hour. The run's own timeout covers the probe's (60 s) and its exit wait.
+const FABLE_READ_MS = 30 * MIN
+const FABLE_NOTE_MS = 60 * MIN
+const FABLE_TIMEOUT_MS = 120_000
 const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: one scan start an hour between sessions
 const REQUESTS_KEPT = 5
 const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
@@ -113,6 +118,8 @@ const live = {
   signature: null as string | null, // the session files' names, times and sizes at the last beat
   saidHeadless: false,
   budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
+  fableReadAt: null as number | null, // the last `usage --fable` start
+  fableNotedAt: null as number | null, // the last failed Fable reading noted
   requests: [] as RequestResult[], // the last side-bar requests, as `sessions.py requests` answered them
   requesting: false,
   requestsRetryAt: 0,
@@ -498,6 +505,27 @@ const budget: Step = async ($, tick) => {
   return undefined
 }
 
+// j74: every FABLE_READ_MS the coordinator starts `sessions.py usage --fable`, which records the Fable weekly window
+// on its account; the next board carries it. Not awaited: the probe takes seconds, the tick never waits on it.
+const fableFailed = async ($: EngineInterface, why: string) => {
+  const now = await $.clock.now()
+  if (live.fableNotedAt !== null && now - live.fableNotedAt < FABLE_NOTE_MS) return
+  live.fableNotedAt = now
+  await note($, `Fable reading failed ${why.slice(0, 160)}`)
+}
+
+const readFable: Step = async $ => {
+  if (!live.dashboard) return undefined
+  const now = await $.clock.now()
+  if (live.fableReadAt !== null && now - live.fableReadAt < FABLE_READ_MS) return undefined
+  live.fableReadAt = now
+  runSessions($, ['usage', '--fable'], FABLE_TIMEOUT_MS).then(
+    ran => ran.exitCode === 0 ? undefined : fableFailed($, `(exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim()}`),
+    error => fableFailed($, `: ${String(error)}`),
+  ).catch(() => {})
+  return undefined
+}
+
 // j68: in an autonomous project the mod rolls the day itself at the project's start hour, before it reads the board,
 // so the board shows the new day. The previous board says the mode: a first tick rolls nothing. A failed roll is
 // noted; the tick goes on.
@@ -877,7 +905,7 @@ const publish: Step = async ($, tick) => {
 }
 
 // The engine traces `$` only through direct calls to named functions, so the steps are called by name.
-const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'budget', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
+const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'budget', 'readFable', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
 
 const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number | undefined> => {
   switch (index) {
@@ -896,18 +924,20 @@ const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number 
     case 6:
       return budget($, tick)
     case 7:
-      return copyPage($, tick)
+      return readFable($, tick)
     case 8:
-      return heavy($, tick)
+      return copyPage($, tick)
     case 9:
-      return think($, tick)
+      return heavy($, tick)
     case 10:
-      return notify($, tick)
+      return think($, tick)
     case 11:
-      return nudge($, tick)
+      return notify($, tick)
     case 12:
-      return wake($, tick)
+      return nudge($, tick)
     case 13:
+      return wake($, tick)
+    case 14:
       return remember($, tick)
     default:
       return publish($, tick)
@@ -1329,7 +1359,9 @@ export const register: Register = (on, options) => {
   live.nudge = options.nudge !== false
   live.paneOption = options.pane !== false
   live.holdDone = options.holdDone !== false
-  on('session.start', ($, e, next) => {
+  on('session.start', async ($, e, next) => {
+    // j74: `usage --fable`'s headless claude is no session of the user's: no tick, status line or tool there.
+    if ((await $.env.get('CIDE_USAGE_PROBE')) === '1') return next(e)
     ensureStarted($)
     refreshStatusLine($)
     registerSessionsTool($)

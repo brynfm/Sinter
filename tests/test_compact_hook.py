@@ -52,6 +52,13 @@ def test_the_note_is_fed_back_as_utf8_and_marked_used(tmp_path):
         (hooks / 'compact-handoff.log').read_text(encoding='utf-8')
 
 
+def test_in_the_usage_probe_the_hook_does_nothing(tmp_path):
+    # j74: `sessions.py usage --fable` starts a headless Claude Code with CIDE_USAGE_PROBE=1; its hooks stay silent.
+    done, note, hooks = run_py(tmp_path, payload(), env_extra={'CIDE_USAGE_PROBE': '1'})
+    assert (done.returncode, done.stdout) == (0, b'')
+    assert note.exists() and not (hooks / 'compact-handoff.log').exists()
+
+
 def test_an_old_note_is_called_not_fresh(tmp_path):
     done, _, _ = run_py(tmp_path, payload(), minutes_old=180)
     assert 'wrote it 3 hour(s) before' in done.stdout.decode('utf-8') and 'NOT FRESH' in done.stdout.decode('utf-8')

@@ -137,6 +137,8 @@ def age_text(minutes: float) -> str:
 
 
 def main() -> int:
+    if os.environ.get('CIDE_USAGE_PROBE') == '1':
+        return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
         session = str(payload.get('session_id') or '')
