@@ -758,3 +758,133 @@ test('Review Focus 1: a headings-only sheet and an empty heading row write witho
   const bytes = standInOf(bookOf([[null], [text('a')]]), {headingRows: {0: 1}});
   assert.deepEqual(outputSheets(bytes).map(sheet => sheet.name), ['_about', 'Data']);
 });
+
+// --- stand-in leaks ----------------------------------------------------------------------------------------------
+
+const escapeBasic = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeXml = value => escapeBasic(value).replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+/** Needles found in any part or the zip itself: UTF-8 and UTF-16LE, each plain and XML-escaped. */
+function leaksIn(bytes, needles) {
+  const parts = Object.entries(unzip(bytes)).concat([['(zip)', Buffer.from(bytes)]]);
+  const found = [];
+  for (const needle of needles) {
+    const forms = [...new Set([needle, escapeXml(needle), escapeBasic(needle)])];
+    for (const [name, data] of parts) {
+      if (forms.some(form => data.includes(Buffer.from(form, 'utf8')) || data.includes(Buffer.from(form, 'utf16le')))) {
+        found.push(needle + ' in ' + name);
+      }
+    }
+  }
+  return found;
+}
+
+test('leak search finds a needle in each form it looks for', () => {
+  const needle = MARKERS.texts.find(value => value.startsWith('<img'));
+  for (const form of [needle, escapeXml(needle)]) {
+    for (const encoding of ['utf8', 'utf16le']) {
+      const bytes = zip({'a.xml': Buffer.from('<x>' + form + '</x>', encoding)});
+      assert.equal(leaksIn(bytes, [needle]).length, 1, form + ' ' + encoding);
+    }
+  }
+});
+
+const CHOICE_SETS = [['defaults', {}], ['Hide more', {hideMore: true}], ['hidden sheet ticked', {sheetTicks: {[HIDDEN]: true}}]];
+
+for (const [label, screen] of CHOICE_SETS) {
+  test('planted, ' + label + ': no marker and no data text in any output part', () => {
+    const bytes = plantedStandIn(screen);
+    const hiddenKept = label === 'hidden sheet ticked';
+    const needles = MARKERS.markers.filter(marker => !(hiddenKept && marker === markerOf('SHEETNAME')));
+    assert.deepEqual(leaksIn(bytes, [...needles, ...MARKERS.texts]), []);
+    const names = outputSheets(bytes).map(sheet => sheet.name);
+    assert.equal(names.includes(markerOf('SHEETNAME')), hiddenKept);
+    assert.equal(names.length, hiddenKept ? 4 : 3);
+  });
+}
+
+test('planted: the output holds no properties, comments, names, links, validation, merges, widths, hidden rows', () => {
+  for (const [, screen] of CHOICE_SETS) {
+    const parts = unzip(plantedStandIn(screen));
+    const names = Object.keys(parts);
+    assert.deepEqual(names.filter(name => /custom\.xml|comment|vml|externalLink|drawing|vbaProject/i.test(name)), []);
+    const xml = names.filter(name => /\.(xml|rels)$/.test(name)).map(name => String(parts[name])).join('\n');
+    for (const banned of ['<definedName', '<hyperlink', '<dataValidation', '<mergeCell', '<cols', '<col ', 'hidden="1"',
+      'state="hidden"', '<f>', '<f ', 'customHeight', 'date1904']) {
+      assert.ok(!xml.includes(banned), banned);
+    }
+  }
+});
+
+test('a workbook read earlier leaves no number format in a later stand-in (SheetJS keeps one format table)', () => {
+  readOk(fixture('planted.xlsx'));
+  const bytes = standInOf(bookOf([[text('Day'), text('Amount')], [date(DAY_JAN_20), number(1234.5)],
+    [date(DAY_JAN_20 + 40), number(17.25)]]));
+  const styles = String(unzip(bytes)['xl/styles.xml']);
+  assert.ok(!styles.includes(markerOf('NUMFMT')));
+  assert.deepEqual([...styles.matchAll(/formatCode="([^"]*)"/g)].map(found => found[1]), ['yyyy-mm-dd']);
+});
+
+// --- twins and golden --------------------------------------------------------------------------------------------
+
+const TWIN_SETS = [['defaults', {}], ['Hide more', {hideMore: true}], ['hidden sheet ticked', {sheetTicks: {1: true}}]];
+
+for (const [label, screen] of TWIN_SETS) {
+  test('twins, ' + label + ': same seed and today -> every unzipped part byte-equal', () => {
+    const [a, b] = ['twin-a.xlsx', 'twin-b.xlsx'].map(name => unzip(standInOf(readOk(fixture(name)), screen)));
+    assert.deepEqual(Object.keys(a), Object.keys(b));
+    for (const name of Object.keys(a)) assert.ok(a[name].equals(b[name]), name);
+    assert.equal(String(a['xl/workbook.xml']).includes('Archive'), label === 'hidden sheet ticked');
+  });
+}
+
+test('golden: the planted stand-in with seed 1 and today 2026-11-11 equals stand-in-golden.xlsx', () => {
+  const bytes = plantedStandIn();
+  const golden = path.join(FIXTURES, 'stand-in-golden.xlsx');
+  if (process.env.UPDATE_GOLDEN === '1') fs.writeFileSync(golden, bytes);
+  const made = unzip(bytes);
+  const kept = unzip(new Uint8Array(fs.readFileSync(golden)));
+  assert.deepEqual(Object.keys(made), Object.keys(kept));
+  for (const name of Object.keys(made)) assert.ok(made[name].equals(kept[name]), name);
+});
+
+// --- time zones (I4) ---------------------------------------------------------------------------------------------
+
+test('dates: the same serials under Kiritimati, Los Angeles and UTC, each child checking its zone', () => {
+  const tests = JSON.stringify(__dirname);
+  const script = [
+    "'use strict';",
+    'const path = require("path"); const fs = require("fs"); const dir = ' + tests + ';',
+    'const XLSX = require(path.join(dir, "../../../third-party/sheetjs/xlsx.mini.min.js"));',
+    'const maker = require(path.join(dir, "../page/maker.js")); const {unzip} = require(path.join(dir, "unzip.js"));',
+    'const offset = new Date(2026, 0, 1).getTimezoneOffset();',
+    'if (offset !== Number(process.env.EXPECTED_OFFSET)) { process.stdout.write("offset " + offset); process.exit(3); }',
+    'const mulberry32 = ' + mulberry32.toString() + ';',
+    'const out = [];',
+    'for (const [name, rows] of [["planted.xlsx", {0: 3}], ["dates1904.xlsx", {}]]) {',
+    '  const book = maker.readWorkbook(XLSX, new Uint8Array(fs.readFileSync(path.join(dir, "fixtures", name)))).workbook;',
+    '  const choices = maker.choicesFrom(maker.describe(XLSX, book, rows), {headingRows: rows});',
+    '  const bytes = maker.makeStandIn(XLSX, book, choices, {random: mulberry32(1), today: {year: 2026, month: 11, day: 11}});',
+    '  out.push(String(unzip(bytes)["xl/worksheets/sheet2.xml"]));',
+    '}',
+    // Month edges: 2026-02-01 00:00 .. 2026-02-28 18:00. A zone-bound day count moves a month bound by a day.
+    'const edge = {"!ref": "A1:A29", A1: {t: "s", v: "Day"}};',
+    'for (let i = 0; i < 28; i++) edge["A" + (i + 2)] = {t: "n", v: 46054 + i + (i === 27 ? 0.75 : 0), z: "yyyy-mm-dd"};',
+    'const edgeBook = {SheetNames: ["Edge"], Sheets: {Edge: edge}};',
+    'const edgeChoices = maker.choicesFrom(maker.describe(XLSX, edgeBook, {}), {});',
+    'const edgeBytes = maker.makeStandIn(XLSX, edgeBook, edgeChoices, {random: mulberry32(1), today: {year: 2026, month: 11, day: 11}});',
+    'out.push(String(unzip(edgeBytes)["xl/worksheets/sheet2.xml"]));',
+    'process.stdout.write(JSON.stringify(out));',
+  ].join('\n');
+  const { execFileSync } = require('node:child_process');
+  const run = (zone, offset) => execFileSync(process.execPath, ['-e', script],
+    {env: Object.assign({}, process.env, {TZ: zone, EXPECTED_OFFSET: String(offset)}), encoding: 'utf8'});
+  const utc = run('UTC', 0);
+  assert.equal(run('Pacific/Kiritimati', -840), utc);
+  assert.equal(run('America/Los_Angeles', 480), utc);
+  const [sales, , edge] = JSON.parse(utc);
+  assert.ok(/<c r="E\d+" s="1"><v>\d+<\/v>/.test(sales));  // Order date cells were made
+  const edgeDays = [...edge.matchAll(/<v>(\d+)<\/v>/g)].map(found => Number(found[1]));
+  assert.equal(edgeDays.length, 28);
+  assert.ok(edgeDays.every(serial => serial >= 46054 && serial <= 46081), edgeDays.join());  // February only
+});
