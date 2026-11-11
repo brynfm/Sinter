@@ -220,8 +220,8 @@ def test_git_never_asks_for_a_login(monkeypatch):
 
     def record(command, **kwargs):
         seen.update(command=command, env=kwargs['env'])
-        return subprocess.CompletedProcess(command, 0, '', '')
-    monkeypatch.setattr(packs.subprocess, 'run', record)
+        return packs.process.Ran(0, '', '')
+    monkeypatch.setattr(packs.process, 'run_bounded', record)
     packs._git('ls-remote', 'https://github.com/o/r', 'HEAD')
     assert seen['command'][:3] == ['git', '-c', 'credential.helper=']
     assert seen['env']['GIT_TERMINAL_PROMPT'] == '0' and seen['env']['GCM_INTERACTIVE'] == 'never'
@@ -293,3 +293,29 @@ def test_install_shows_the_reminder_in_its_plan(tmp_path):
     world = World(tmp_path)
     code, out = world.run('install', '--machine', 'home', now=NOW)
     assert code == 0 and 'Third-party copies never checked against their sources here' in out
+
+
+HOLDER = ('import subprocess, sys, time\n'
+          "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'], stdout=sys.stdout, stderr=sys.stderr)\n"
+          'time.sleep(20)\n')
+
+
+def test_git_behind_a_blocked_proxy_stops_at_its_timeout(tmp_path, monkeypatch):
+    # E-F5: a grandchild (git-remote-https) holding the output pipe kept subprocess.run waiting past its timeout.
+    import sys
+    import time
+    holder = tmp_path / 'holder.py'
+    holder.write_text(HOLDER, encoding='utf-8')
+    monkeypatch.setattr(packs, 'GIT_COMMAND', (sys.executable, str(holder)))
+    monkeypatch.setattr(packs, 'GIT_TIMEOUT_S', 1)
+    started = time.monotonic()
+    done = packs._git('ls-remote', '--', 'https://github.com/o/r', 'HEAD')
+    assert time.monotonic() - started < 10 and done.returncode != 0
+
+
+def test_the_origin_goes_to_git_after_a_double_dash(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(packs, '_git', lambda *args, cwd=None: (seen.append(args),
+                                                                subprocess.CompletedProcess(args, 1, '', 'no'))[1])
+    packs.check_git_pack('p', packs.Source('-uhttps://x', 'c' * 40, ['a']))
+    assert seen[0] == ('ls-remote', '--', '-uhttps://x', 'HEAD')

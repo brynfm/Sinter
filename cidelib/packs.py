@@ -20,11 +20,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from cidelib import plugin_copies
+from cidelib import plugin_copies, process
 
 STALE_DAYS = 7
 GIT_TIMEOUT_S = 300
-NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+GIT_COMMAND = ('git',)  # a test puts a stand-in here
 COMMIT = re.compile(r'[Uu]pstream commit ([0-9a-f]{40})')
 ORIGIN = re.compile(r'^Origin: (\S+)', re.MULTILINE)
 FIELD = re.compile(r'^[A-Z][A-Za-z ]*: ')
@@ -57,13 +57,14 @@ def parse_source(text: str) -> Source | None:
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     # A private or moved repo fails at once: no credential helper (Git Credential Manager opens a login window), no
     # terminal prompt. Upstreams here are public.
-    env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
-    try:
-        return subprocess.run(['git', '-c', 'credential.helper=', *args], cwd=cwd, capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL, env=env,
-                              timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return subprocess.CompletedProcess(['git', *args], -1, '', str(error))
+    # process.run_bounded (E-F5): git-remote-https, a grandchild, can hold the pipe past subprocess.run's timeout.
+    env = {**os.environ, **process.NO_PROMPT_ENV}
+    command = [*GIT_COMMAND, '-c', 'credential.helper=', *args]
+    done = process.run_bounded(command, timeout=GIT_TIMEOUT_S, env=env, cwd=cwd)
+    if done is None:
+        return subprocess.CompletedProcess(['git', *args], -1, '',
+                                           f'git did not start, or did not finish within {GIT_TIMEOUT_S} s')
+    return subprocess.CompletedProcess(['git', *args], done.code, done.out, done.err)
 
 
 def _first_line(text: str) -> str:
@@ -82,7 +83,7 @@ def _remove(path: Path) -> None:
 
 
 def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
-    listed = _git('ls-remote', source.url, 'HEAD')
+    listed = _git('ls-remote', '--', source.url, 'HEAD')
     if listed.returncode != 0 or not listed.stdout.strip():
         return False, f'{name}: could not reach upstream {source.url}: {_first_line(listed.stderr)}'
     head = listed.stdout.split()[0]
@@ -91,7 +92,7 @@ def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
     work = Path(tempfile.mkdtemp(prefix='cide-packs-'))
     try:
         clone = work / 'upstream'
-        cloned = _git('clone', '--quiet', '--filter=blob:none', '--no-checkout', source.url, str(clone))
+        cloned = _git('clone', '--quiet', '--filter=blob:none', '--no-checkout', '--', source.url, str(clone))
         if cloned.returncode != 0:
             return False, f'{name}: could not fetch upstream {source.url}: {_first_line(cloned.stderr)}'
         head = _git('rev-parse', 'HEAD', cwd=clone).stdout.strip()

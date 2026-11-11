@@ -4,7 +4,7 @@ one only when the user names it (`--remove-extension`)."""
 import json
 
 from helpers import ROOT, World
-from cidelib import extensions
+from cidelib import extensions, process
 
 
 def machine(world, needed=('anthropic.claude-code', 'mechatroner.rainbow-csv')):
@@ -174,8 +174,8 @@ def test_marketplace_installs_use_the_short_timeout(tmp_path, monkeypatch):
     assert calls.timeouts == [extensions.MARKETPLACE_TIMEOUT_SECONDS, extensions.INSTALL_TIMEOUT_SECONDS]
     assert extensions.MARKETPLACE_TIMEOUT_SECONDS == 120
     seen = []
-    monkeypatch.setattr(extensions.subprocess, 'run',
-                        lambda command, **kwargs: seen.append(kwargs['timeout']) or type('Done', (), {'returncode': 0}))
+    monkeypatch.setattr(extensions, 'run_bounded',
+                        lambda command, **kwargs: seen.append(kwargs['timeout']) or process.Ran(0, '', ''))
     assert real(['code'], 120) == 0 and seen == [120]
 
 
@@ -536,3 +536,24 @@ def test_a_code_server_only_host_says_nothing_of_the_look_elsewhere(tmp_path, mo
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0 and 'Installed code-server cide.claude-board' in out
     assert extensions.LOOK_ELSEWHERE not in out
+
+
+HOLDER = ('import subprocess, sys, time\n'
+          "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'], stdout=sys.stdout, stderr=sys.stderr)\n"
+          'time.sleep(20)\n')
+
+
+def test_an_extension_install_behind_a_blocked_proxy_stops_at_its_timeout(tmp_path):
+    # E-F5: code.cmd's child holding the output pipe kept subprocess.run waiting past its timeout.
+    import sys
+    import time
+    holder = tmp_path / 'holder.py'
+    holder.write_text(HOLDER, encoding='utf-8')
+    started = time.monotonic()
+    code = extensions.run_command([sys.executable, str(holder)], timeout=1)
+    assert time.monotonic() - started < 10 and code != 0
+
+
+def test_run_command_returns_the_exit_code(tmp_path):
+    import sys
+    assert extensions.run_command([sys.executable, '-c', 'raise SystemExit(3)'], timeout=30) == 3

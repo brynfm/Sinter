@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cidelib.config import Refusal, posix, read_json
-from cidelib.process import which_outside_start
+from cidelib.process import run_bounded, which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/vscode-board/install.py'
@@ -235,11 +235,10 @@ def check_removals(extensions: Extensions | None, remove: list):
 
 
 def run_command(command: list, timeout: int = INSTALL_TIMEOUT_SECONDS) -> int:
-    try:
-        return subprocess.run(command, capture_output=True, timeout=timeout,
-                              creationflags=NO_WINDOW).returncode
-    except (OSError, subprocess.SubprocessError):
-        return -1
+    """The exit code; -1 when it cannot start or outlasts `timeout`. process.run_bounded (E-F5): code.cmd's own child
+    can hold the pipe past subprocess.run's timeout."""
+    done = run_bounded(command, timeout=timeout)
+    return -1 if done is None else done.code
 
 
 def code_command(ctx) -> str | None:
