@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sessions_base import is_scratch_file, Refusal
+from sessions_base import is_scratch_file, read_text_file, Refusal
 
 ISSUES = 'issues'
 CACHE = '.github-open.json'
@@ -90,7 +90,7 @@ def run_raise(claude: Path, now: datetime, title: str, text_file: str, project: 
     if not title:
         raise Refusal('A raise needs a title: one line.')
     source = Path(text_file)
-    body = source.read_text(encoding='utf-8', errors='replace').strip()
+    body = read_text_file(source).strip()
     folder = cide / ISSUES
     folder.mkdir(parents=True, exist_ok=True)
     path = _new_path(folder, now, title)

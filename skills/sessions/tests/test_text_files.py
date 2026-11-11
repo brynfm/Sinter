@@ -1,6 +1,9 @@
 """--text-file: a file a command reads and then deletes only when it is a scratch file (system temp folder or the
 project's .claude/session-roles/); any other file is the user's and stays (review B-F1, C-F12). Text in UTF-16 with
 its mark is read whole; text in no Unicode encoding is a one-line refusal (B-F6)."""
+import os
+import subprocess
+
 import pytest
 
 import sessions
@@ -112,3 +115,61 @@ def test_a_cp1252_text_file_is_refused_in_one_line_and_kept(tmp_path):
     with pytest.raises(sessions.Refusal, match='is not UTF-8 text'):
         queue(tmp_path, path)
     assert jobs_of(tmp_path) == []
+
+
+def folder_link(link, target, monkeypatch):
+    """A directory link `link` -> `target`: a symlink, else a junction; else (no right to make either) os.path.realpath
+    patched to resolve the link as the OS would. Returns how it was made."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return 'symlink'
+    except (OSError, NotImplementedError):
+        pass
+    if os.name == 'nt':
+        made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], capture_output=True)
+        if made.returncode == 0:
+            return 'junction'
+    real = os.path.realpath
+    prefix = os.path.normcase(str(link))
+
+    def resolve(path, *args, **kwargs):
+        text = os.path.normcase(os.path.abspath(path))
+        if text == prefix or text.startswith(prefix + os.sep):
+            return real(str(target) + text[len(prefix):], *args, **kwargs)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, 'realpath', resolve)
+    return 'patched realpath'
+
+
+def test_a_text_file_reached_through_a_folder_link_in_temp_to_outside_it_is_kept(tmp_path, temp_root, monkeypatch,
+                                                                                capsys):
+    """review M1: the real file is outside temp; the name under temp is only a link."""
+    crew(tmp_path)
+    spec = written(tmp_path / 'proj' / 'docs' / 'spec.md')
+    link = temp_root / 'proj'
+    folder_link(link, tmp_path / 'proj', monkeypatch)
+    through = link / 'docs' / 'spec.md'
+    assert add(tmp_path, through) == 0
+    assert spec.exists()
+    assert f'Kept {through}: not a scratch file.' in capsys.readouterr().out
+    inside = written(temp_root / 'real' / 'message.md')
+    folder_link(temp_root / 'alias', temp_root / 'real', monkeypatch)
+    assert add(tmp_path, temp_root / 'alias' / 'message.md') == 0  # the real file is in temp: deleted
+    assert not inside.exists()
+
+
+def test_raise_reads_a_utf16_body_whole_and_refuses_a_cp1252_one_keeping_it(tmp_path, temp_root):
+    """review M5: no mojibake in the issue, and no delete of a body that was not read."""
+    claude, cide = tmp_path / 'claude', tmp_path / 'CIDE'
+    (claude / 'cide').mkdir(parents=True)
+    (claude / 'cide' / 'installed.json').write_text(f'{{"cide": "{cide.as_posix()}"}}', encoding='utf-8')
+    cide.mkdir()
+    body = written(temp_root / 'body.md', '﻿What failed: café.', 'utf-16-le')
+    assert raised.run_raise(claude, NOW, 'Board: utf16', str(body), 'Acme') == 0
+    issue = next((cide / 'issues').glob('*.md'))
+    assert 'What failed: café.' in issue.read_text(encoding='utf-8')
+    bad = written(temp_root / 'bad.md', 'What failed: café.', 'cp1252')
+    with pytest.raises(sessions.Refusal, match='is not UTF-8 text'):
+        raised.run_raise(claude, NOW, 'Board: cp1252', str(bad), 'Acme')
+    assert bad.exists()

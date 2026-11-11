@@ -29,11 +29,11 @@ ACTIONS = ('track', 'set', 'moved', 'notNow', 'never', 'reset', 'retire')
 NAME_MAX = 40
 REGISTRY_VERSION = 1
 REGISTRY_BUSY = 'The accounts registry is busy (another write holds it): try again in a moment.'
+DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime's %a follows the locale
 
 
 class RegistryUnreadable(Refusal):
     """The registry exists but does not parse whole: a writer refuses rather than save over it (load_for_write)."""
-DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime's %a follows the locale
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

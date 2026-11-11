@@ -151,6 +151,44 @@ def test_a_copy_that_fails_part_way_leaves_no_backup_and_the_next_one_is_whole(t
         f'pre-v{store.SCHEMA_VERSION}-2026-10-15.db', 'sessions-2026-10-15.db']
 
 
+def test_a_whole_copy_that_fails_the_check_is_never_kept_as_a_backup(tmp_path, monkeypatch):
+    """Review M3: quick_check on the copy not 'ok' -> StoreDamaged, nothing in backup/. Intended: a source whose damage
+    quick_check sees blocks backup_before_upgrade too (the damage path then shows the newest backup)."""
+    conn = made(tmp_path)
+    folder = db(tmp_path).parent
+    real_connect = sqlite3.connect
+
+    class Failing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            return super().execute("SELECT 'row 3 missing from index'" if sql == 'PRAGMA quick_check' else sql, *args)
+
+    monkeypatch.setattr(sqlite3, 'connect', lambda path, **kw: real_connect(path, factory=Failing, **kw)
+                        if str(path).endswith('.partial') else real_connect(path, **kw))
+    for make in (store.backup_before_upgrade, store.backup):
+        with pytest.raises(store.StoreDamaged, match='its copy failed the check: row 3 missing'):
+            make(conn, folder, '2026-10-15')
+    assert list((folder / 'backup').iterdir()) == []
+
+
+def test_a_backup_whose_target_is_held_open_is_renamed_after_a_short_wait(tmp_path, monkeypatch):
+    """Review M6: Windows refuses os.replace onto a file a reader holds; write_atomic retries, so does the copy."""
+    conn = made(tmp_path)
+    folder = db(tmp_path).parent
+    real_replace, calls = os.replace, []
+
+    def flaky(source, target):
+        calls.append(target)
+        if len(calls) < 3:
+            raise PermissionError(5, 'Access is denied')
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', flaky)
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
+    target = store.backup(conn, folder, '2026-10-15')
+    assert len(calls) == 3 and target.is_file()
+    assert [path.name for path in (folder / 'backup').iterdir()] == ['sessions-2026-10-15.db']
+
+
 def test_write_atomic_puts_the_file_on_disk_before_it_replaces_the_old_one(tmp_path, monkeypatch):
     """Review B-F9: a crash after the replace never leaves settings.json empty. POSIX also syncs the folder."""
     import sessions_files

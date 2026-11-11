@@ -169,8 +169,8 @@ STILL_ACTIVE = 259
 ERROR_INVALID_PARAMETER = 87
 FILETIME_PER_SECOND = 10_000_000
 
-REPLACE_TRIES = 10
-REPLACE_PAUSE_SECONDS = 0.05
+REPLACE_TRIES = store.REPLACE_TRIES  # defined in sessions_store (the lowest module), which os.replace retries need
+REPLACE_PAUSE_SECONDS = store.REPLACE_PAUSE_SECONDS
 
 FALLBACK = ("Could not read Claude Code's session records (an update may have changed them). "
             'Use ListAgents instead; it shows addresses but not roles.')
@@ -974,15 +974,15 @@ def scratch_roots() -> list[str]:
 
 
 def is_scratch_file(path: Path) -> bool:
-    """A --text-file written for the call, so deleted after (review B-F1, C-F12): under scratch_roots() (path as
-    named or real) or in a project's .claude/session-roles/ (path as named: a state-dir link's target folder is
-    not matched). Any other file is the user's: kept."""
+    """A --text-file written for the call, so deleted after (review B-F1, C-F12, M1): its real path (links
+    followed) under a scratch_roots() folder's real path, or its path as named in a project's
+    .claude/session-roles/ (a state-dir link's target folder is not matched). The named path never counts for
+    temp: a link inside temp to a folder outside it would delete a real file. Any other file is the user's: kept."""
     named, real = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))
-    for candidate in (named, real):
-        for root in scratch_roots():
-            folder = os.path.normcase(os.path.normpath(root)).rstrip(os.sep) + os.sep
-            if candidate.startswith(folder):
-                return True
+    for root in scratch_roots():
+        folder = os.path.normcase(os.path.realpath(root)).rstrip(os.sep) + os.sep
+        if real.startswith(folder):
+            return True
     parts = [os.path.normcase(part) for part in Path(named).parts]
     return any(parts[index:index + 2] == ['.claude', 'session-roles'] for index in range(len(parts) - 1))
 

@@ -1,5 +1,6 @@
 """`--text-file -` (j105): the text on standard input, as the coordinator mod's sessions tool passes it; no file to
 read or delete."""
+import codecs
 import io
 
 import pytest
@@ -23,6 +24,27 @@ def test_a_handover_on_standard_input_is_recorded_whole_in_utf8(tmp_path, monkey
     assert read_file(tmp_path)['backlog'][0]['text'] == text
     assert (tmp_path / '-').read_text(encoding='utf-8') == 'not this'
     assert 'Recorded as j1' in capsys.readouterr().out
+
+
+def stdin_bytes(monkeypatch, data):
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(data), encoding='cp1252'))
+
+
+def test_cp1252_bytes_on_standard_input_are_a_one_line_refusal(tmp_path, monkeypatch):
+    crew(tmp_path)
+    stdin_bytes(monkeypatch, 'Fit the gun: café.'.encode('cp1252'))
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit the gun', text_file='-',
+                             state_of=alive)
+    assert str(refused.value) == 'standard input is not UTF-8 text: write it with the Write tool, in UTF-8.'
+
+
+def test_a_utf8_mark_on_standard_input_is_dropped(tmp_path, monkeypatch):
+    crew(tmp_path)
+    stdin_bytes(monkeypatch, codecs.BOM_UTF8 + b'Fit the gun.')
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit the gun', text_file='-',
+                                state_of=alive) == 0
+    assert read_file(tmp_path)['backlog'][0]['text'] == 'Fit the gun.'
 
 
 def test_backlog_add_job_over_200_is_trimmed(tmp_path, capsys):

@@ -21,7 +21,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
     is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
-    read_text_file, _real, Record, Refusal, REPLACE_PAUSE_SECONDS, REPLACE_TRIES, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
+    read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -302,15 +302,7 @@ def load_session_files(project: Path) -> dict[str, SessionFile]:
     return {file.session_id: file for file in files if file is not None}
 
 
-def _replace_with_retries(source: str, target: Path) -> None:
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if attempt == REPLACE_TRIES - 1:
-                raise
-            time.sleep(REPLACE_PAUSE_SECONDS)
+_replace_with_retries = store.replace_with_retries
 
 
 def write_atomic(target: Path, text: str) -> Path:

@@ -13,6 +13,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 
@@ -424,6 +425,23 @@ def backup(conn: Connection, folder: Path, today: str) -> Path:
     return target
 
 
+REPLACE_TRIES = 10
+REPLACE_PAUSE_SECONDS = 0.05
+
+
+def replace_with_retries(source: str | Path, target: Path) -> None:
+    """os.replace, retried briefly on PermissionError (Windows: the target is open in a reader; review M6). Here, not
+    in sessions_files: that imports this module."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(REPLACE_PAUSE_SECONDS)
+
+
 def _copy(conn: Connection, target: Path) -> None:
     """Copy to `<target>.partial` (no backup glob matches it), check it, then rename onto `target`: a copy cut short
     never stands as a backup (review B-F7). On any failure the partial goes."""
@@ -438,7 +456,7 @@ def _copy(conn: Connection, target: Path) -> None:
                 copy.close()
         if verdict != 'ok':
             raise StoreDamaged(conn.path, f'its copy failed the check: {verdict}')
-        os.replace(partial, target)
+        replace_with_retries(partial, target)
     finally:
         with contextlib.suppress(OSError):
             partial.unlink()

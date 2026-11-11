@@ -59,6 +59,7 @@ const TOKENS_EVERY_MS = 60 * MIN
 // alone; a failure noted at most once an hour. The run's own timeout covers the probe's (60 s) and its exit wait.
 const FABLE_READ_MS = 30 * MIN
 const FABLE_NOTE_MS = 60 * MIN
+const BUDGET_NOTE_MS = 60 * MIN // a failed budget run (a damaged registry exits 2) retries each tick; its note does not
 const FABLE_TIMEOUT_MS = 120_000
 const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: one scan start an hour between sessions
 const REQUESTS_KEPT = 5
@@ -134,6 +135,7 @@ const live = {
   budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
   fableReadAt: null as number | null, // the last `usage --fable` start
   fableNotedAt: null as number | null, // the last failed Fable reading noted
+  budgetNotedAt: null as number | null, // the last failed budget run noted
   requests: [] as RequestResult[], // the last side-bar requests, as `sessions.py requests` answered them
   requesting: false,
   requestsRetryAt: 0,
@@ -500,7 +502,11 @@ const budget: Step = async ($, tick) => {
     'budget', '--percent', String(seven.percentUsed), ...(seven.resetsAt ? ['--resets-at', seven.resetsAt] : []), '--at', reading.at,
   ])
   if (ran.exitCode !== 0) {
-    await note($, `budget failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+    const now = await $.clock.now()
+    if (live.budgetNotedAt === null || now - live.budgetNotedAt >= BUDGET_NOTE_MS) {
+      live.budgetNotedAt = now
+      await note($, `budget failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+    }
     return undefined
   }
   live.budgetAt = at
