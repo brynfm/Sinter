@@ -315,6 +315,13 @@ def file_lock(path: Path, busy: str) -> Iterator[None]:
             if time.monotonic() >= deadline:
                 raise Refusal(busy) from None
             time.sleep(0.05)
+        except PermissionError:
+            # Windows: the last holder's file is still being deleted (delete pending) -> held a moment longer.
+            if os.name != 'nt':
+                raise
+            if time.monotonic() >= deadline:
+                raise Refusal(busy) from None
+            time.sleep(0.05)
     try:
         os.write(handle, str(os.getpid()).encode('ascii'))
         os.close(handle)

@@ -428,3 +428,34 @@ def test_register_says_nothing_of_spaces_without_any_or_to_the_coordinator(tmp_p
     lines = registered(tmp_path, capsys, 'rifles', [GAME], coordinator=True)
     assert any('coordinator' in line for line in lines)
     assert not any(line.startswith(('Space:', 'No space')) for line in lines)
+
+
+def _open_refusing(times):
+    """os.open that raises PermissionError `times` times (Windows: the last holder's lock file is still being
+    deleted), then opens."""
+    real, left = os.open, [times]
+
+    def opener(path, flags, *rest):
+        if left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, 'Access is denied')
+        return real(path, flags, *rest)
+    return opener
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='delete pending is Windows only')
+def test_a_lock_file_still_being_deleted_is_waited_for(tmp_path, monkeypatch):
+    import sessions_coordination
+    monkeypatch.setattr(sessions_coordination.os, 'open', _open_refusing(3))
+    with sessions_coordination.file_lock(tmp_path / 'x.lock', 'busy'):
+        assert (tmp_path / 'x.lock').exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='delete pending is Windows only')
+def test_a_lock_that_stays_refused_past_the_wait_is_busy(tmp_path, monkeypatch):
+    import sessions_coordination
+    monkeypatch.setattr(sessions_coordination, 'LOCK_WAIT_SECONDS', 0.2)
+    monkeypatch.setattr(sessions_coordination.os, 'open', _open_refusing(10_000))
+    with pytest.raises(sessions.Refusal, match='busy'):
+        with sessions_coordination.file_lock(tmp_path / 'x.lock', 'busy'):
+            pass
