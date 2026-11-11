@@ -1862,6 +1862,9 @@
     "frontend-design": {
       "why": "packed as design-direction: Anthropic ships an example skill named frontend-design",
       "for": "design-direction"
+    },
+    "private-data": {
+      "why": "being built (j77 stage 1): packed by the task that wires it into the pack"
     }
   },
   "project_files": {

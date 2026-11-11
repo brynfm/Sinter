@@ -105,6 +105,15 @@
       "junit": true
     },
     {
+      "name": "private-data",
+      "budget_seconds": 20,
+      "paths": ["skills/private-data/**"],
+      "inputs": ["third-party/sheetjs/**"],
+      "command": ["{python}", "-m", "pytest", "skills/private-data/tests", "-q", "-p", "no:cacheprovider",
+                  "--ignore=skills/private-data/tests/test_browser.py", "--junitxml={junit}"],
+      "junit": true
+    },
+    {
       "name": "website",
       "budget_seconds": 10,
       "paths": ["skills/website/**"],
