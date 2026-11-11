@@ -13,6 +13,8 @@ a project with `.claude/tests.json`.
 - Long run: `run --plan` first; foreground, tool timeout covering its expected time; never backgrounded and polled.
   In a background agent a command past 3 min moves to the background by itself (2.1.318): wait for its notice.
 - A test: one behaviour, least cost: injected clock, small input, whole-system tests in the full tier only.
+- A test of a bug that deletes, overwrites or writes outside the test: confine it (temp working folder, every root
+  redirected, a guard) before its first failing run.
 - Exit 3 CANNOT RUN = unverified, report it, never "fix the tests". Exit 75 PAUSED = hold (heavy-work rule).
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).
 - Precedence: overrides every skill's or prompt's demand for the whole suite between key gates: superpowers

@@ -55,6 +55,8 @@ Two readers, two styles.
   when the user asks. Cannot tell what a change affects -> the whole suite. Docs-only change -> none, unless a test
   reads the doc.
 - A test checks one behaviour at the least cost: small input, an injected clock; whole-system tests in the full tier.
+- A test of a bug that deletes, overwrites or writes outside the test: confine it (a temp folder, every path
+  redirected) before its first failing run.
 - Never run the same code's tests twice: a green result for unchanged code stands.
 - The testing skill, where installed, gives a project its test map and a runner that picks the targeted tests.
 
