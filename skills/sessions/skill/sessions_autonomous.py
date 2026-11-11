@@ -679,6 +679,7 @@ RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)
 RESTORE_TASK_WAIT_SECONDS = 60  # restore --at-logon: VS Code starts, the extension loads, then restore
 RESTORE_OPEN_TIMEOUT_SECONDS = 30  # a `code` that blocks (first-run dialog, broken wrapper) never hangs restore
+RESTORE_LOGON_OPEN_TIMEOUT_SECONDS = 120  # --at-logon's `code .`: a cold start at logon (disk, AV busy) is slow
 RESTORE_TASK_LIMIT = 261  # schtasks' cap on the /TR text
 RESTORE_SCRIPT = str(Path(__file__).with_name('sessions.py').resolve())  # the logon task's script
 RESTORE_PYTHON = sys.executable or PYTHON  # the logon task's python: the task's PATH may not find ours
@@ -735,13 +736,13 @@ def _account_window(env: Mapping[str, str]) -> list[str]:
     return ['--user-data-dir', f'{appdata.rstrip(chr(92))}\\Code-{name}']
 
 
-def _open_in_code(command: list[str], cwd: Path) -> int:
+def _open_in_code(command: list[str], cwd: Path, timeout: float = RESTORE_OPEN_TIMEOUT_SECONDS) -> int:
     """Runs `code ...` in `cwd`: shutil.which finds code.cmd on Windows, so no shell. Review M2: a `code` that blocks
-    raises subprocess.TimeoutExpired after RESTORE_OPEN_TIMEOUT_SECONDS."""
+    raises subprocess.TimeoutExpired after `timeout` seconds."""
     found = shutil.which(command[0])
     if found is None:
         raise OSError(f'{command[0]} is not on PATH')
-    return subprocess.run([found, *command[1:]], check=False, timeout=RESTORE_OPEN_TIMEOUT_SECONDS,
+    return subprocess.run([found, *command[1:]], check=False, timeout=timeout,
                           cwd=cwd).returncode
 
 
@@ -749,8 +750,8 @@ def _open_failure(open_one: Callable[[list[str], Path], int], command: list[str]
     """Why `command` did not open; '' when it did."""
     try:
         exit_code = open_one(command, cwd)
-    except subprocess.TimeoutExpired:  # a SubprocessError, not an OSError
-        return f'timed out after {RESTORE_OPEN_TIMEOUT_SECONDS} s'
+    except subprocess.TimeoutExpired as error:  # a SubprocessError, not an OSError
+        return f'timed out after {error.timeout:g} s'
     except OSError as error:
         return str(error)
     return '' if exit_code == 0 else f'code exited {exit_code}'
@@ -801,10 +802,11 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
                 state_of: Callable[[int, int | None], State] = process_state, at_logon: bool = False) -> int:
     """`restore` (j68 D8), the user's terminal or the logon task only: reopens the sessions on the coordinator mod's
     live list that are not running, each by `code --open-url vscode://anthropic.claude-code/open?session=<id>`,
-    coordinator last, RESTORE_GAP_SECONDS apart. Attended: prints the list, opens nothing. A list older than
-    RESTORE_STALE (the coordinator stopped long ago): dry run only. `task`: prints the logon task's commands.
+    coordinator last, RESTORE_GAP_SECONDS apart. Attended: prints the list, opens nothing. A row older than
+    RESTORE_STALE (re-review N1: each row's own `at`) is listed, not opened; none younger: dry run only. `task`: prints the logon task's commands.
     `at_logon` (the task's own run): first `code .` in the project (its account's window), RESTORE_TASK_WAIT_SECONDS
-    for the extension to load, then as above. Each `code` is stopped after RESTORE_OPEN_TIMEOUT_SECONDS.
+    for the extension to load, then as above. `code` is stopped after RESTORE_LOGON_OPEN_TIMEOUT_SECONDS for that
+    window, RESTORE_OPEN_TIMEOUT_SECONDS for each session.
     A reopened session is idle: nothing here wakes it. The coordinator, opened last, wakes work as it does each day
     (the cold guard files a peer's model send; the coordinator mod's send goes). Exit 1 when any open failed."""
     project = _terminal_caller(root, env)
@@ -817,12 +819,28 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
         if dry_run:
             print(f'would open VS Code: {_shown(window)}')
         else:
-            why = _open_failure(open_one, window, project)
+            why = _open_failure(opener or _open_window, window, project)
             if why:
                 window_failed = 1
                 print(f'VS Code did not open: {why}')
             sleeper(RESTORE_TASK_WAIT_SECONDS)
     return max(window_failed, _reopen(root, env, project, now, dry_run, open_one, sleeper, state_of))
+
+
+def _open_window(command: list[str], cwd: Path) -> int:
+    return _open_in_code(command, cwd, RESTORE_LOGON_OPEN_TIMEOUT_SECONDS)
+
+
+def _within_a_day(row: Mapping[str, object], now: datetime) -> bool:
+    at = row.get('at')
+    stamp = _parse_moment(at) if isinstance(at, str) else None
+    return stamp is not None and now - stamp <= RESTORE_STALE
+
+
+def _name_and_short_id(row: Mapping[str, object]) -> str:
+    name = row.get('name')
+    short = str(row['id'])[:8]
+    return f'{name} {short}' if isinstance(name, str) and name else short
 
 
 def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dry_run: bool,
@@ -851,12 +869,17 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
             print(_restore_label(row))
         print(ATTENDED_RESTORE)
         return 0
-    # The newest row's stamp (review I1): the mod keeps rows not yet back after a reboot with their old `at`.
-    stamps = [_parse_moment(at) for at in (row.get('at') for row in rows) if isinstance(at, str)]
-    stamped = max((stamp for stamp in stamps if stamp is not None), default=None)
-    if stamped is None or now - stamped > RESTORE_STALE:
+    # Each row's own stamp (re-review N1): the mod keeps rows not yet back after a reboot with their old `at`, so a
+    # fresh coordinator row never makes a weekend-old session's row fresh.
+    young = [row for row in waiting if _within_a_day(row, now)]
+    if not young:
         print('list older than 24 h: dry run only')
         dry_run = True
+    else:
+        for row in waiting:
+            if row not in young:
+                print(f'older than 24 h: not opened: {_name_and_short_id(row)}')
+        waiting = young
     extra = _account_window(env)
     failed = False
     for index, row in enumerate(waiting):

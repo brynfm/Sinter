@@ -33,6 +33,7 @@ const MIN = 60_000
 const TICK_MS = 2 * MIN
 const ROLE_RECHECK_MS = 10 * MIN
 const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
+const LIVE_KEEP_MS = 24 * 60 * MIN // a kept row no older than this (restore's RESTORE_STALE): a weekend-old row never looks fresh
 const LIVE_LIST_MS = 10 * MIN // live.json re-stamped this often unchanged: an older stamp = the coordinator stopped
 const AGREEMENT_RECHECK_MS = 30 * MIN
 const STEP_MS = 50
@@ -616,10 +617,11 @@ const writeLiveList: Step = async ($, tick) => {
       old = []
     }
     // Review I1: rows missing from the board stay, with their own `at`, while this load is young (a reboot revives tabs lazily).
+    // Re-review N1: only a row whose own `at` is under LIVE_KEEP_MS old.
     if (live.firstTickAt !== null && now - live.firstTickAt < LIVE_GRACE_MS) {
       const seen = new Set([...rows.map(row => row.id), coordinatorId])
       for (const row of old) {
-        if (!seen.has(row.id)) rows.push({ id: row.id, name: typeof row.name === 'string' ? row.name : null, coordinator: false, at: String(row.at) })
+        if (!seen.has(row.id) && now - Date.parse(String(row.at)) < LIVE_KEEP_MS) rows.push({ id: row.id, name: typeof row.name === 'string' ? row.name : null, coordinator: false, at: String(row.at) })
       }
     }
     if (coordinatorId) rows.push({ id: coordinatorId, name: board.coordinator?.name ?? board.caller.name, coordinator: true, at })

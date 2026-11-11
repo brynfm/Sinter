@@ -254,6 +254,18 @@ def test_task_off_for_a_second_account_deletes_its_own_task(here, capsys, window
     assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "CIDE restore Acme (b)" /F'
 
 
+def test_task_on_of_exactly_261_characters_is_taken_and_262_refused(here, capsys, monkeypatch, windows):
+    """Re-review N4: the boundary."""
+    root, folder = here
+    fixed = len(f'cmd /c cd /d "{folder}" && "{PYTHON_EXE}" "C:\\\\s.py" restore --at-logon')  # the script, x-less
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (261 - fixed) + '\\s.py')
+    assert restore(root, Calls(), task='on') == 0
+    assert capsys.readouterr().out.startswith('Run in cmd.exe (not PowerShell):\n')
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * (262 - fixed) + '\\s.py')
+    assert restore(root, Calls(), task='on') == 1
+    assert 'is 262 characters, over the 261' in capsys.readouterr().out
+
+
 def test_task_on_over_261_characters_is_refused(here, capsys, monkeypatch, windows):
     """Review M1: schtasks caps /TR at 261 characters."""
     root, _ = here
@@ -378,16 +390,51 @@ def test_the_list_is_fresh_just_under_a_day(here, capsys):
     assert calls.seen == [['code', '--open-url', URI + SID_A]]
 
 
-def test_freshness_is_the_newest_rows_stamp(here, capsys):
-    """Review I1: rows not yet back after a reboot keep their old `at`; the coordinator's fresh one decides."""
+def test_a_row_over_a_day_old_is_not_opened_beside_a_fresh_coordinator(here, capsys):
+    """Re-review N1: each row's own `at` decides; a weekend-old row is listed, not opened, though the coordinator's
+    row is fresh."""
     root, folder = here
     set_mode(folder, 'autonomous')
     path = folder / '.claude' / 'session-roles' / 'live.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps([{**LIST[1], 'at': '2026-10-04T00:00:00Z'}, {**LIST[0], 'at': FRESH}]), encoding='utf-8')
+    path.write_text(json.dumps([{**LIST[1], 'at': '2026-10-03T20:00:00Z'}, {**LIST[0], 'at': FRESH}]), encoding='utf-8')
     calls = Calls()
     assert restore(root, calls) == 0
-    assert calls.seen == [['code', '--open-url', URI + SID_A], ('sleep', 3), ['code', '--open-url', URI + SID_C]]
+    assert calls.seen == [['code', '--open-url', URI + SID_C]]
+    assert capsys.readouterr().out == ('older than 24 h: not opened: guns fe81d7a0\n'
+                                       'opened terrain (2a9d8f32), coordinator\n')
+
+
+def test_a_failed_vs_code_window_at_logon_is_reported_and_restore_still_runs(here, capsys):
+    """Re-review N4."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls(fail=('.',))
+    assert restore(root, calls, at_logon=True) == 1
+    assert calls.seen == [['code', '.'], ('sleep', 60), ['code', '--open-url', URI + SID_A]]
+    assert capsys.readouterr().out == ('VS Code did not open: code is not on PATH\n'
+                                       'opened guns (fe81d7a0)\n')
+
+
+def test_the_logon_window_waits_120_s_and_each_session_30(here, capsys, monkeypatch):
+    """Re-review N2: a cold `code .` at logon may take more than 30 s."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    timeouts = []
+
+    def slow(command, check, timeout, cwd):
+        timeouts.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(sessions_autonomous.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_autonomous.subprocess, 'run', slow)
+    assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
+                                state_of=alive, at_logon=True) == 1
+    assert timeouts == [120, 30]
+    assert capsys.readouterr().out == ('VS Code did not open: timed out after 120 s\n'
+                                       'guns (fe81d7a0) did not open: timed out after 30 s\n')
 
 
 def test_cli_at_logon_dry_run_names_the_window_then_the_sessions(here, capsys):
