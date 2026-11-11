@@ -3,6 +3,7 @@ autonomous project's sessions from the coordinator mod's `.claude/session-roles/
 coordinator last, 3 s apart. Attended: the list only. A stale list: dry run only. The opener and sleeper are
 injected: no test runs `code` or `schtasks`."""
 import json
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 import sessions
 import sessions_autonomous
 import sessions_store as store
+from sessions_base import Refusal, State
 from helpers import NOW, SID_A, SID_B, SID_C, alive, cli, me, project, write_record
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".\n'
@@ -49,10 +51,12 @@ class Calls:
 
     def __init__(self, fail=()):
         self.seen: list[object] = []
+        self.cwds: list[object] = []
         self.fail = fail
 
-    def opener(self, command):
+    def opener(self, command, cwd):
         self.seen.append(command)
+        self.cwds.append(cwd)
         for sid in self.fail:
             if command[-1].endswith(sid):
                 raise OSError('code is not on PATH')
@@ -62,9 +66,9 @@ class Calls:
         self.seen.append(('sleep', seconds))
 
 
-def restore(root, calls, env=None, dry_run=False, task=None):
+def restore(root, calls, env=None, dry_run=False, task=None, at_logon=False, state_of=alive):
     return sessions.run_restore(root, env or terminal(root), NOW, dry_run, task, opener=calls.opener,
-                                sleeper=calls.sleeper, state_of=alive)
+                                sleeper=calls.sleeper, state_of=state_of, at_logon=at_logon)
 
 
 def test_a_session_is_refused(here, capsys):
@@ -203,22 +207,144 @@ def test_an_opener_exit_code_counts_as_a_failure(here, capsys):
     root, folder = here
     set_mode(folder, 'autonomous')
     put_list(folder, rows=LIST[1:2])
-    assert sessions.run_restore(root, terminal(root), NOW, False, None, opener=lambda command: 4,
+    assert sessions.run_restore(root, terminal(root), NOW, False, None, opener=lambda command, cwd: 4,
                                 sleeper=lambda seconds: None, state_of=alive) == 1
     assert capsys.readouterr().out == 'guns (fe81d7a0) did not open: code exited 4\n'
 
 
-def test_task_on_prints_the_windows_logon_task(here, capsys, monkeypatch):
-    root, folder = here
+SCRIPT = 'C:\\CIDE\\sessions.py'
+PYTHON_EXE = 'C:\\Py\\python.exe'
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    """`--task` as on Windows, with short python and sessions.py paths (the /TR text has a 261-character cap)."""
     monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: True)
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', SCRIPT)
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_PYTHON', PYTHON_EXE)
+
+
+def test_task_on_prints_the_windows_logon_task(here, capsys, windows):
+    """Review I3: the task runs `restore --at-logon` (it opens VS Code, waits, restores); cmd.exe only, said so."""
+    root, folder = here
     calls = Calls()
     assert restore(root, calls, task='on') == 0
-    script = Path(sessions_autonomous.__file__).with_name('sessions.py').resolve()
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == (f'schtasks /Create /TN "CIDE restore Acme" /SC ONLOGON /RL LIMITED /F /TR "cmd /c cd /d '
-                      f'\\"{folder}\\" && code . && timeout /t 60 /nobreak && python \\"{script}\\" restore"')
+    assert out[0] == 'Run in cmd.exe (not PowerShell):'
+    assert out[1] == (f'schtasks /Create /TN "CIDE restore Acme" /SC ONLOGON /RL LIMITED /F /TR "cmd /c cd /d '
+                      f'\\"{folder}\\" && \\"{PYTHON_EXE}\\" \\"{SCRIPT}\\" restore --at-logon"')
     assert 'auto-logon' in out[-1] and 'your own security choice' in out[-1]
     assert calls.seen == []
+
+
+def test_task_on_for_a_second_account_sets_its_config_dir_and_names_it(here, capsys, windows):
+    """Review I2: the task's process has no CLAUDE_CONFIG_DIR; the account's own is set inside the cmd /c."""
+    root, folder = here
+    env = terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b', APPDATA='C:\\U\\AppData\\Roaming')
+    assert restore(root, Calls(), env=env, task='on') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == (f'schtasks /Create /TN "CIDE restore Acme (b)" /SC ONLOGON /RL LIMITED /F /TR "cmd /c '
+                      f'set CLAUDE_CONFIG_DIR=C:\\U\\.claude-b&& cd /d \\"{folder}\\" && \\"{PYTHON_EXE}\\" '
+                      f'\\"{SCRIPT}\\" restore --at-logon"')
+
+
+def test_task_off_for_a_second_account_deletes_its_own_task(here, capsys, windows):
+    root, _ = here
+    assert restore(root, Calls(), env=terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b'), task='off') == 0
+    assert capsys.readouterr().out.splitlines()[0] == 'schtasks /Delete /TN "CIDE restore Acme (b)" /F'
+
+
+def test_task_on_over_261_characters_is_refused(here, capsys, monkeypatch, windows):
+    """Review M1: schtasks caps /TR at 261 characters."""
+    root, _ = here
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', 'C:\\' + 'x' * 250 + '\\sessions.py')
+    assert restore(root, Calls(), task='on') == 1
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and 'over the 261 schtasks allows' in out[0]
+
+
+@pytest.mark.parametrize('char', ['&', '^', '%', '"'])
+def test_task_on_with_a_path_cmd_would_break_is_refused(here, capsys, monkeypatch, windows, char):
+    """Review M1: cmd.exe reads & ^ % " in a path as its own."""
+    root, _ = here
+    monkeypatch.setattr(sessions_autonomous, 'RESTORE_SCRIPT', f'C:\\A{char}B\\sessions.py')
+    assert restore(root, Calls(), task='on') == 1
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and f'C:\\A{char}B\\sessions.py' in out[0] and 'cmd.exe' in out[0]
+
+
+def test_at_logon_opens_vs_code_on_the_project_waits_then_restores(here, capsys):
+    """Review I3: the logon task's one step: `code .` in the project, 60 s for the extension, then restore."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[:2])
+    calls = Calls()
+    assert restore(root, calls, at_logon=True) == 0
+    assert calls.seen == [['code', '.'], ('sleep', 60), ['code', '--open-url', URI + SID_A], ('sleep', 3),
+                          ['code', '--open-url', URI + SID_C]]
+    assert calls.cwds[0] == folder
+
+
+def test_at_logon_for_a_second_account_opens_its_own_window(here, capsys):
+    root, folder = here
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    env = terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b', APPDATA='C:\\U\\AppData\\Roaming')
+    assert restore(root, calls, env=env, at_logon=True) == 0
+    assert calls.seen[0] == ['code', '--user-data-dir', 'C:\\U\\AppData\\Roaming\\Code-b', '.']
+
+
+def test_an_opener_timeout_is_a_failure_and_the_rest_open(here, capsys, monkeypatch):
+    """Review M2: a `code` that blocks is stopped after 30 s, reported, and restore carries on."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[:2])
+    ran = []
+
+    def blocking(command, check, timeout, cwd):
+        ran.append((command[1:], timeout))
+        if command[-1].endswith(SID_A):
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(sessions_autonomous.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_autonomous.subprocess, 'run', blocking)
+    assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
+                                state_of=alive) == 1
+    assert [timeout for _, timeout in ran] == [30, 30]
+    assert capsys.readouterr().out == ('guns (fe81d7a0) did not open: timed out after 30 s\n'
+                                       'opened terrain (2a9d8f32), coordinator\n')
+
+
+def test_a_second_account_with_no_appdata_is_refused(here, capsys):
+    """Review M4: its VS Code window cannot be named."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    calls = Calls()
+    with pytest.raises(Refusal, match='APPDATA is not set'):
+        restore(root, calls, env=terminal(root, CLAUDE_CONFIG_DIR='C:\\U\\.claude-b', APPDATA=''))
+    assert calls.seen == []
+
+
+def test_an_unverified_session_counts_as_running(here, capsys):
+    """Review M4: a process whose start could not be checked may be that session: never opened twice."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    write_record(root, 100, SID_A)
+    calls = Calls()
+    assert restore(root, calls, state_of=lambda pid, start: State.UNVERIFIED) == 0
+    assert calls.seen == []
+    assert capsys.readouterr().out.startswith('guns (fe81d7a0): running already, skipped\n')
+
+
+def test_task_off_elsewhere_is_not_built(here, capsys, monkeypatch):
+    """Review M4."""
+    root, _ = here
+    monkeypatch.setattr(sessions_autonomous, '_is_windows', lambda: False)
+    assert restore(root, Calls(), task='off') == 1
+    assert capsys.readouterr().out == 'restore --task: not built on this system\n'
 
 
 def test_task_off_prints_the_delete(here, capsys, monkeypatch):
@@ -262,3 +388,12 @@ def test_freshness_is_the_newest_rows_stamp(here, capsys):
     calls = Calls()
     assert restore(root, calls) == 0
     assert calls.seen == [['code', '--open-url', URI + SID_A], ('sleep', 3), ['code', '--open-url', URI + SID_C]]
+
+
+def test_cli_at_logon_dry_run_names_the_window_then_the_sessions(here, capsys):
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=LIST[1:2])
+    assert cli(root, 'restore', '--at-logon', '--dry-run') == 0
+    assert capsys.readouterr().out == ('would open VS Code: code .\n'
+                                       f'would open guns (fe81d7a0): code --open-url {URI}{SID_A}\n')

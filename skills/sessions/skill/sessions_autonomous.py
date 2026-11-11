@@ -677,7 +677,12 @@ LIVE_LIST = FILES_DIR / 'live.json'  # the coordinator mod's list of the project
 RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
 RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)
-RESTORE_TASK_WAIT_SECONDS = 60  # the logon task: VS Code starts, the extension loads, then restore
+RESTORE_TASK_WAIT_SECONDS = 60  # restore --at-logon: VS Code starts, the extension loads, then restore
+RESTORE_OPEN_TIMEOUT_SECONDS = 30  # a `code` that blocks (first-run dialog, broken wrapper) never hangs restore
+RESTORE_TASK_LIMIT = 261  # schtasks' cap on the /TR text
+RESTORE_SCRIPT = str(Path(__file__).with_name('sessions.py').resolve())  # the logon task's script
+RESTORE_PYTHON = sys.executable or PYTHON  # the logon task's python: the task's PATH may not find ours
+_CMD_SPECIAL = '&^%"'  # cmd.exe reads these in a path as its own: the task's command would break
 _ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # cidelib/account_window.py's rule, D9 (no import: standalone)
 NOTHING_LISTED = f'restore: no live list ({LIVE_LIST.as_posix()}): nothing to open'
 ATTENDED_RESTORE = 'attended: opens nothing; open them from the list or switch the project to autonomous'
@@ -710,63 +715,120 @@ def _restore_label(row: Mapping[str, object]) -> str:
     return f'{label}, coordinator' if row.get('coordinator') is True else label
 
 
-def _account_window(env: Mapping[str, str]) -> list[str]:
-    """`--user-data-dir <APPDATA>\\Code-<name>` when CLAUDE_CONFIG_DIR is a second account's `.claude-<name>` (D9):
-    its sessions live in that VS Code instance. Else nothing."""
+def _account_name(env: Mapping[str, str]) -> str | None:
+    """The second account's name when CLAUDE_CONFIG_DIR is its `.claude-<name>` (D9), else None."""
     last = re.split(r'[\\/]', env.get('CLAUDE_CONFIG_DIR', '').rstrip('\\/'))[-1]
     named = _ACCOUNT_DIR.fullmatch(last)
-    if named is None:
+    return None if named is None else named.group(1)
+
+
+def _account_window(env: Mapping[str, str]) -> list[str]:
+    """`--user-data-dir <APPDATA>\\Code-<name>` for a second account (_account_name): its sessions live in that VS Code
+    instance. Else nothing."""
+    name = _account_name(env)
+    if name is None:
         return []
     appdata = env.get('APPDATA', '')
     if not appdata:
-        raise Refusal(f'CLAUDE_CONFIG_DIR names account {named.group(1)}, and APPDATA is not set: its VS Code '
-                      f'window (--user-data-dir <APPDATA>\\Code-{named.group(1)}) cannot be named.')
-    return ['--user-data-dir', f'{appdata.rstrip(chr(92))}\\Code-{named.group(1)}']
+        raise Refusal(f'CLAUDE_CONFIG_DIR names account {name}, and APPDATA is not set: its VS Code '
+                      f'window (--user-data-dir <APPDATA>\\Code-{name}) cannot be named.')
+    return ['--user-data-dir', f'{appdata.rstrip(chr(92))}\\Code-{name}']
 
 
-def _open_in_code(command: list[str]) -> int:
-    """Runs `code ...`: shutil.which finds code.cmd on Windows, so no shell."""
+def _open_in_code(command: list[str], cwd: Path) -> int:
+    """Runs `code ...` in `cwd`: shutil.which finds code.cmd on Windows, so no shell. Review M2: a `code` that blocks
+    raises subprocess.TimeoutExpired after RESTORE_OPEN_TIMEOUT_SECONDS."""
     found = shutil.which(command[0])
     if found is None:
         raise OSError(f'{command[0]} is not on PATH')
-    return subprocess.run([found, *command[1:]], check=False).returncode
+    return subprocess.run([found, *command[1:]], check=False, timeout=RESTORE_OPEN_TIMEOUT_SECONDS,
+                          cwd=cwd).returncode
+
+
+def _open_failure(open_one: Callable[[list[str], Path], int], command: list[str], cwd: Path) -> str:
+    """Why `command` did not open; '' when it did."""
+    try:
+        exit_code = open_one(command, cwd)
+    except subprocess.TimeoutExpired:  # a SubprocessError, not an OSError
+        return f'timed out after {RESTORE_OPEN_TIMEOUT_SECONDS} s'
+    except OSError as error:
+        return str(error)
+    return '' if exit_code == 0 else f'code exited {exit_code}'
 
 
 def _shown(command: list[str]) -> str:
     return ' '.join(f'"{part}"' if ' ' in part else part for part in command)
 
 
-def _restore_task(project: Path, task: str) -> int:
-    """Prints the Windows logon task's command (on) or its delete (off); runs neither."""
+def _restore_task(project: Path, env: Mapping[str, str], task: str) -> int:
+    """Prints the Windows logon task's command (on) or its delete (off); runs neither. The task runs
+    `restore --at-logon` (review I3: one quoted python call, no cmd.exe wait). A second account (review I2): its
+    CLAUDE_CONFIG_DIR set inside the cmd /c (the task's process has none), its own task name. Refuses a command
+    schtasks would cap or cmd.exe would break (review M1)."""
     if not _is_windows():
         print(TASK_NOT_BUILT)
         return 1
-    name = f'CIDE restore {project.name}'
+    account = _account_name(env)
+    name = f'CIDE restore {project.name}' + (f' ({account})' if account else '')
     if task == 'off':
         print(f'schtasks /Delete /TN "{name}" /F')
         print(TASK_PRINTED)
         return 0
-    script = Path(__file__).with_name('sessions.py').resolve()
-    run = (f'cmd /c cd /d \\"{project}\\" && code . && timeout /t {RESTORE_TASK_WAIT_SECONDS} /nobreak && '
-           f'{PYTHON} \\"{script}\\" restore')
-    print(f'schtasks /Create /TN "{name}" /SC ONLOGON /RL LIMITED /F /TR "{run}"')
+    config = env.get('CLAUDE_CONFIG_DIR', '').rstrip('\\/') if account else ''
+    paths = [path for path in (config, str(project), RESTORE_PYTHON, RESTORE_SCRIPT) if path]
+    bad = next((path for path in paths if any(char in path for char in _CMD_SPECIAL)), None)
+    if bad is not None:
+        print(f'restore --task: {bad} holds one of & ^ % " which cmd.exe reads as its own, so the task would break: '
+              f'move it to a path without them')
+        return 1
+    setting = f'set CLAUDE_CONFIG_DIR={config}&& ' if account else ''
+    run = f'cmd /c {setting}cd /d "{project}" && "{RESTORE_PYTHON}" "{RESTORE_SCRIPT}" restore --at-logon'
+    if len(run) > RESTORE_TASK_LIMIT:
+        print(f"restore --task: the task's command is {len(run)} characters, over the {RESTORE_TASK_LIMIT} schtasks "
+              f'allows: move the project or CIDE to a shorter path')
+        return 1
+    print('Run in cmd.exe (not PowerShell):')
+    escaped = run.replace('"', '\\"')
+    print(f'schtasks /Create /TN "{name}" /SC ONLOGON /RL LIMITED /F /TR "{escaped}"')
     print(TASK_PRINTED)
     print(AUTO_LOGON)
     return 0
 
 
 def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool, task: str | None,
-                opener: Callable[[list[str]], int] | None = None, sleeper: Callable[[float], None] = time.sleep,
-                state_of: Callable[[int, int | None], State] = process_state) -> int:
+                opener: Callable[[list[str], Path], int] | None = None,
+                sleeper: Callable[[float], None] = time.sleep,
+                state_of: Callable[[int, int | None], State] = process_state, at_logon: bool = False) -> int:
     """`restore` (j68 D8), the user's terminal or the logon task only: reopens the sessions on the coordinator mod's
     live list that are not running, each by `code --open-url vscode://anthropic.claude-code/open?session=<id>`,
     coordinator last, RESTORE_GAP_SECONDS apart. Attended: prints the list, opens nothing. A list older than
     RESTORE_STALE (the coordinator stopped long ago): dry run only. `task`: prints the logon task's commands.
+    `at_logon` (the task's own run): first `code .` in the project (its account's window), RESTORE_TASK_WAIT_SECONDS
+    for the extension to load, then as above. Each `code` is stopped after RESTORE_OPEN_TIMEOUT_SECONDS.
     A reopened session is idle: nothing here wakes it. The coordinator, opened last, wakes work as it does each day
     (the cold guard files a peer's model send; the coordinator mod's send goes). Exit 1 when any open failed."""
     project = _terminal_caller(root, env)
     if task is not None:
-        return _restore_task(project, task)
+        return _restore_task(project, env, task)
+    open_one = opener or _open_in_code
+    window_failed = 0
+    if at_logon:
+        window = ['code', *_account_window(env), '.']
+        if dry_run:
+            print(f'would open VS Code: {_shown(window)}')
+        else:
+            why = _open_failure(open_one, window, project)
+            if why:
+                window_failed = 1
+                print(f'VS Code did not open: {why}')
+            sleeper(RESTORE_TASK_WAIT_SECONDS)
+    return max(window_failed, _reopen(root, env, project, now, dry_run, open_one, sleeper, state_of))
+
+
+def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dry_run: bool,
+            open_one: Callable[[list[str], Path], int], sleeper: Callable[[float], None],
+            state_of: Callable[[int, int | None], State]) -> int:
+    """run_restore's reopening of the live list's sessions; 1 when any open failed."""
     rows = _live_list(project)
     if rows is None:
         print(NOTHING_LISTED)
@@ -796,7 +858,6 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
         print('list older than 24 h: dry run only')
         dry_run = True
     extra = _account_window(env)
-    open_one = opener or _open_in_code
     failed = False
     for index, row in enumerate(waiting):
         command = ['code', *extra, '--open-url', f'{RESTORE_URI}{row["id"]}']
@@ -805,11 +866,7 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
             continue
         if index:
             sleeper(RESTORE_GAP_SECONDS)
-        try:
-            exit_code = open_one(command)
-            why = '' if exit_code == 0 else f'code exited {exit_code}'
-        except OSError as error:
-            why = str(error)
+        why = _open_failure(open_one, command, project)
         if why:
             failed = True
             print(f'{_restore_label(row)} did not open: {why}')

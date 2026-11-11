@@ -392,7 +392,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'park':
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
     if args.command == 'restore':
-        return run_restore(root, env, now, args.dry_run, args.task)
+        return run_restore(root, env, now, args.dry_run, args.task, at_logon=args.at_logon)
     if args.command == 'day' and args.action == 'roll':
         return run_day_roll(root, env, now, as_json=args.json)
     if args.command == 'day':
@@ -636,6 +636,9 @@ def build_parser() -> argparse.ArgumentParser:
     restoring.add_argument('--dry-run', action='store_true', help='print each command, open nothing')
     restoring.add_argument('--task', choices=('on', 'off'),
                            help='print the Windows logon task that runs restore (on) or its delete (off); runs neither')
+    restoring.add_argument('--at-logon', action='store_true',
+                           help="the logon task's own run: open VS Code on the project, wait for its "
+                                'extension, then restore')
     digesting = commands.add_parser('digest', help='what was done and decided for the user and what waits on them; '
                                                    'printed and saved under .claude/session-roles/digest')
     digesting.add_argument('--since', metavar='DATE|last',
