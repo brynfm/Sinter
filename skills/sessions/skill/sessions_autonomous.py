@@ -10,9 +10,11 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
@@ -20,8 +22,8 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_stamp, process_state,
-    RecordsUnavailable, Refusal, _stamp, State)
+    config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_moment, _parse_stamp,
+    process_state, record_state, RecordsUnavailable, Refusal, _stamp, State)
 from sessions_coordination import (
     Coordinator, _day_data, file_lock, plan_items, _plan_named, _project_lock, _save_coordinator)
 from sessions_day import _coordinating, _new_day, week_used
@@ -667,3 +669,149 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
         if prune:
             print(prune)
     return 0
+
+
+# -- restore (j68 D8) -----------------------------------------------------------------------------------------------
+
+LIVE_LIST = FILES_DIR / 'live.json'  # the coordinator mod's list of the project's running sessions (register.ts)
+RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
+RESTORE_GAP_SECONDS = 3
+RESTORE_STALE = timedelta(hours=24)
+RESTORE_TASK_WAIT_SECONDS = 60  # the logon task: VS Code starts, the extension loads, then restore
+_ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # cidelib/account_window.py's rule, D9 (no import: standalone)
+NOTHING_LISTED = f'restore: no live list ({LIVE_LIST.as_posix()}): nothing to open'
+ATTENDED_RESTORE = 'attended: opens nothing; open them from the list or switch the project to autonomous'
+TASK_NOT_BUILT = 'restore --task: not built on this system'
+TASK_PRINTED = 'Run that in your own terminal: restore printed it and ran nothing.'
+AUTO_LOGON = ('The task runs at your logon: after a restart nothing opens until you log on; auto-logon is your own '
+              'security choice.')
+
+
+def _is_windows() -> bool:
+    return sys.platform == 'win32'
+
+
+def _live_list(project: Path) -> list[dict[str, object]] | None:
+    """live.json's rows with a string id, in its order; None when missing, unreadable or holding none."""
+    try:
+        parsed = json.loads((project / LIVE_LIST).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(parsed, list):
+        return None
+    rows = [row for row in parsed if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id']]
+    return rows or None
+
+
+def _restore_label(row: Mapping[str, object]) -> str:
+    short = str(row['id'])[:8]
+    name = row.get('name')
+    label = f'{name} ({short})' if isinstance(name, str) and name else short
+    return f'{label}, coordinator' if row.get('coordinator') is True else label
+
+
+def _account_window(env: Mapping[str, str]) -> list[str]:
+    """`--user-data-dir <APPDATA>\\Code-<name>` when CLAUDE_CONFIG_DIR is a second account's `.claude-<name>` (D9):
+    its sessions live in that VS Code instance. Else nothing."""
+    last = re.split(r'[\\/]', env.get('CLAUDE_CONFIG_DIR', '').rstrip('\\/'))[-1]
+    named = _ACCOUNT_DIR.fullmatch(last)
+    if named is None:
+        return []
+    appdata = env.get('APPDATA', '')
+    if not appdata:
+        raise Refusal(f'CLAUDE_CONFIG_DIR names account {named.group(1)}, and APPDATA is not set: its VS Code '
+                      f'window (--user-data-dir <APPDATA>\\Code-{named.group(1)}) cannot be named.')
+    return ['--user-data-dir', f'{appdata.rstrip(chr(92))}\\Code-{named.group(1)}']
+
+
+def _open_in_code(command: list[str]) -> int:
+    """Runs `code ...`: shutil.which finds code.cmd on Windows, so no shell."""
+    found = shutil.which(command[0])
+    if found is None:
+        raise OSError(f'{command[0]} is not on PATH')
+    return subprocess.run([found, *command[1:]], check=False).returncode
+
+
+def _shown(command: list[str]) -> str:
+    return ' '.join(f'"{part}"' if ' ' in part else part for part in command)
+
+
+def _restore_task(project: Path, task: str) -> int:
+    """Prints the Windows logon task's command (on) or its delete (off); runs neither."""
+    if not _is_windows():
+        print(TASK_NOT_BUILT)
+        return 1
+    name = f'CIDE restore {project.name}'
+    if task == 'off':
+        print(f'schtasks /Delete /TN "{name}" /F')
+        print(TASK_PRINTED)
+        return 0
+    script = Path(__file__).with_name('sessions.py').resolve()
+    run = (f'cmd /c cd /d \\"{project}\\" && code . && timeout /t {RESTORE_TASK_WAIT_SECONDS} /nobreak && '
+           f'{PYTHON} \\"{script}\\" restore')
+    print(f'schtasks /Create /TN "{name}" /SC ONLOGON /RL LIMITED /F /TR "{run}"')
+    print(TASK_PRINTED)
+    print(AUTO_LOGON)
+    return 0
+
+
+def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool, task: str | None,
+                opener: Callable[[list[str]], int] | None = None, sleeper: Callable[[float], None] = time.sleep,
+                state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`restore` (j68 D8), the user's terminal or the logon task only: reopens the sessions on the coordinator mod's
+    live list that are not running, each by `code --open-url vscode://anthropic.claude-code/open?session=<id>`,
+    coordinator last, RESTORE_GAP_SECONDS apart. Attended: prints the list, opens nothing. A list older than
+    RESTORE_STALE (the coordinator stopped long ago): dry run only. `task`: prints the logon task's commands.
+    A reopened session is idle: nothing here wakes it. The coordinator, opened last, wakes work as it does each day
+    (the cold guard files a peer's model send; the coordinator mod's send goes). Exit 1 when any open failed."""
+    project = _terminal_caller(root, env)
+    if task is not None:
+        return _restore_task(project, task)
+    rows = _live_list(project)
+    if rows is None:
+        print(NOTHING_LISTED)
+        return 0
+    records = find_caller(root, env, need_records=False).records
+    running = {record.session_id for record in records if record_state(record, state_of) != State.GONE}
+    waiting = []
+    for row in rows:
+        if row['id'] in running:
+            print(f'{_restore_label(row)}: running already, skipped')
+        else:
+            waiting.append(row)
+    waiting = ([row for row in waiting if row.get('coordinator') is not True]
+               + [row for row in waiting if row.get('coordinator') is True])
+    if not waiting:
+        print('restore: nothing to open')
+        return 0
+    if read_mode(project) != AUTONOMOUS:
+        for row in waiting:
+            print(_restore_label(row))
+        print(ATTENDED_RESTORE)
+        return 0
+    at = rows[0].get('at')
+    stamped = _parse_moment(at if isinstance(at, str) else None)
+    if stamped is None or now - stamped > RESTORE_STALE:
+        print('list older than 24 h: dry run only')
+        dry_run = True
+    extra = _account_window(env)
+    open_one = opener or _open_in_code
+    failed = False
+    for index, row in enumerate(waiting):
+        command = ['code', *extra, '--open-url', f'{RESTORE_URI}{row["id"]}']
+        if dry_run:
+            print(f'would open {_restore_label(row)}: {_shown(command)}')
+            continue
+        if index:
+            sleeper(RESTORE_GAP_SECONDS)
+        try:
+            exit_code = open_one(command)
+            why = '' if exit_code == 0 else f'code exited {exit_code}'
+        except OSError as error:
+            why = str(error)
+        if why:
+            failed = True
+            print(f'{_restore_label(row)} did not open: {why}')
+        else:
+            print(f'opened {_restore_label(row)}')
+    return 1 if failed else 0

@@ -32,6 +32,7 @@ import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Pl
 const MIN = 60_000
 const TICK_MS = 2 * MIN
 const ROLE_RECHECK_MS = 10 * MIN
+const LIVE_LIST_MS = 10 * MIN // live.json re-stamped this often unchanged: an older stamp = the coordinator stopped
 const AGREEMENT_RECHECK_MS = 30 * MIN
 const STEP_MS = 50
 const SUSPECT_WINDOW_MS = 10 * MIN // an API error this soon after a wake: a usage limit, likely
@@ -590,6 +591,37 @@ const readTheBoard: Step = async ($, tick) => {
   return live.dashboard ? undefined : ROLE_RECHECK_MS
 }
 
+// j68 D8: the coordinator keeps the project's running sessions in `session-roles/live.json` for `sessions.py restore`
+// after a restart: `[{id, name, coordinator, at}]`, full ids, coordinator last. Written when the set changes or its
+// stamp is LIVE_LIST_MS old, not every tick. A failed write is noted; the tick goes on.
+const writeLiveList: Step = async ($, tick) => {
+  if (!live.roles || !tick.board) return undefined
+  try {
+    const board = tick.board
+    const rows = board.sessions.map(row => ({ id: row.id, name: row.name, coordinator: false }))
+    const coordinatorId = board.coordinator?.id ?? board.caller.id
+    if (coordinatorId) rows.push({ id: coordinatorId, name: board.coordinator?.name ?? board.caller.name, coordinator: true })
+    const path = `${live.roles}/live.json`
+    const now = await $.clock.now()
+    let old: { id?: unknown; name?: unknown; coordinator?: unknown; at?: unknown }[] | null = null
+    try {
+      const parsed = JSON.parse(await $.fs.read(path))
+      if (Array.isArray(parsed)) old = parsed
+    } catch {
+      old = null
+    }
+    const same = old !== null && JSON.stringify(old.map(row => ({ id: row.id, name: row.name, coordinator: row.coordinator }))) === JSON.stringify(rows)
+    const stampedAt = old !== null && old.length > 0 ? Date.parse(String(old[0].at)) : NaN
+    const fresh = Number.isFinite(stampedAt) && now - stampedAt < LIVE_LIST_MS
+    if (same && fresh) return undefined
+    const at = iso(now)
+    await $.fs.write(path, JSON.stringify(rows.map(row => ({ ...row, at }))))
+  } catch (error) {
+    await note($, `live list not written: ${String(error).slice(0, 160)}`).catch(() => {})
+  }
+  return undefined
+}
+
 // The day open and not paused: advance's fill runs only then (spec D2 step 3), so the mod runs it only then.
 const planOpen = (day: Board['day'] | null, now: number) =>
   !!day?.open && !(day.pausedUntil && Date.parse(day.pausedUntil) > now)
@@ -905,7 +937,7 @@ const publish: Step = async ($, tick) => {
 }
 
 // The engine traces `$` only through direct calls to named functions, so the steps are called by name.
-const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'budget', 'readFable', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
+const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'writeLiveList', 'budget', 'readFable', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
 
 const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number | undefined> => {
   switch (index) {
@@ -922,22 +954,24 @@ const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number 
     case 5:
       return readTheBoard($, tick)
     case 6:
-      return budget($, tick)
+      return writeLiveList($, tick)
     case 7:
-      return readFable($, tick)
+      return budget($, tick)
     case 8:
-      return copyPage($, tick)
+      return readFable($, tick)
     case 9:
-      return heavy($, tick)
+      return copyPage($, tick)
     case 10:
-      return think($, tick)
+      return heavy($, tick)
     case 11:
-      return notify($, tick)
+      return think($, tick)
     case 12:
-      return nudge($, tick)
+      return notify($, tick)
     case 13:
-      return wake($, tick)
+      return nudge($, tick)
     case 14:
+      return wake($, tick)
+    case 15:
       return remember($, tick)
     default:
       return publish($, tick)

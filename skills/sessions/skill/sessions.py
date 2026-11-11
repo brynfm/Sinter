@@ -158,7 +158,7 @@ from sessions_setup import kept_days, read_settings, run_backup, run_migrate, ru
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
-from sessions_autonomous import run_day_roll, run_decided, run_digest, run_mode
+from sessions_autonomous import run_day_roll, run_decided, run_digest, run_mode, run_restore
 from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_grant, run_grants, run_park, run_requests,
                           run_usage, run_usage_fable)
@@ -391,6 +391,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_grant(root, env, now, args.session, args.count, args.tasks)
     if args.command == 'park':
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
+    if args.command == 'restore':
+        return run_restore(root, env, now, args.dry_run, args.task)
     if args.command == 'day' and args.action == 'roll':
         return run_day_roll(root, env, now, as_json=args.json)
     if args.command == 'day':
@@ -628,6 +630,12 @@ def build_parser() -> argparse.ArgumentParser:
     deciding.add_argument('--where', metavar='FILE|COMMIT', help='the file or commit that holds it')
     deciding.add_argument('--taste', action='store_true', help='a taste call the user would want to see')
     deciding.add_argument('--job', metavar='J<ID>', help='the open job it was taken in')
+    restoring = commands.add_parser('restore', help="the user's terminal or logon task only: after a restart, reopen "
+                                                   "an autonomous project's sessions from the coordinator's live list, "
+                                                   'coordinator last (attended: the list only)')
+    restoring.add_argument('--dry-run', action='store_true', help='print each command, open nothing')
+    restoring.add_argument('--task', choices=('on', 'off'),
+                           help='print the Windows logon task that runs restore (on) or its delete (off); runs neither')
     digesting = commands.add_parser('digest', help='what was done and decided for the user and what waits on them; '
                                                    'printed and saved under .claude/session-roles/digest')
     digesting.add_argument('--since', metavar='DATE|last',
