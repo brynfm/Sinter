@@ -50,6 +50,8 @@ def _permissions(cide: Path, system: str) -> dict:
         raise Refusal(f'HEAD holds no {DENY_SOURCE}: {done.stderr.strip()}')
     try:
         deny = json.loads(done.stdout)['settings']['permissions']['deny']
+        if not isinstance(deny, list):  # review M7: a string would pass into the kit
+            raise TypeError(f'deny is {type(deny).__name__}')
     except (ValueError, KeyError, TypeError) as error:
         raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
     python = 'python' if system == 'windows' else 'python3'

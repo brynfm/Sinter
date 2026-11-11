@@ -1,9 +1,12 @@
 """cide.py uninstall: each file and settings entry the install record names comes out, unless changed since (kept,
 named); what the before-CIDE backup holds for it goes back. Nothing the record does not name is touched (A-F1)."""
+import re
+import sys
 import types
 from dataclasses import dataclass
 from pathlib import Path
 
+from cidelib import account_window
 from cidelib import apply as applying
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
@@ -11,6 +14,8 @@ from cidelib.config import Refusal, posix
 
 REMOVE, RESTORE, KEPT = 'remove', 'restore', 'kept'
 RESTORED_MARK = 'RESTORED.txt'  # uninstall used this before-CIDE copy; a later install's own copy is the next one
+WINDOWS = sys.platform == 'win32'  # the logon task (sessions.py restore --task on) is Windows only
+TASK_PREFIX = 'CIDE restore '  # sessions_restore._restore_task's name: 'CIDE restore <project>[ (<account>)]'
 
 
 @dataclass(frozen=True)
@@ -23,23 +28,31 @@ class Step:
     entry: object = None
 
 
-def before_cide(data: Path):
-    """(folder, note): the oldest before-CIDE backup no uninstall has used; an install from before the mark has none,
-    so its oldest backup, with a note (a machine past BACKUPS_KEPT applies lost its first)."""
+def before_cide(data: Path, record):
+    """(folder, note): the first apply's backup the record names (review M2); else the oldest marked one no uninstall
+    has used. An install from before the mark has neither: its oldest backup is the first apply's only while fewer
+    than BACKUPS_KEPT folders exist (no prune ran); else nothing is restored (review I1: a CIDE-era copy would put
+    CIDE's hooks back)."""
+    root = data / 'cide' / 'backup'
+    named = root / record.before_cide if record.before_cide else None
+    if named is not None and (named / applying.FIRST_BACKUP_MARK).is_file():
+        return named, ''
     marked = [path for path in applying.marked_backups(data) if not (path / RESTORED_MARK).exists()]
     if marked:
         return marked[0], ''
-    root = data / 'cide' / 'backup'
     folders = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
     if not folders:
         return None, 'No backup from before CIDE here: nothing is restored, only removed.'
-    return folders[0], (f'No backup is marked as from before CIDE (installed by an older CIDE): restoring from the '
-                        f'oldest, {folders[0].name}; it is from before CIDE only if this machine had '
-                        f'{applying.BACKUPS_KEPT} or fewer applies.')
+    if len(folders) < applying.BACKUPS_KEPT:
+        return folders[0], (f'No backup is marked as from before CIDE (installed by an older CIDE): restoring from '
+                            f'the oldest, {folders[0].name}, the first install\'s, as none was ever pruned here.')
+    return None, (f'No backup is marked as from before CIDE (installed by an older CIDE), and older backups were '
+                  f'pruned: nothing is restored, only removed. The oldest left, {posix(folders[0])}, may still hold '
+                  f'files of yours from before CIDE: look in it by hand.')
 
 
 def steps(claude: Path, data: Path, record) -> tuple[list, Path | None, str]:
-    folder, note = before_cide(data)
+    folder, note = before_cide(data, record)
     out = []
     ctx = types.SimpleNamespace(claude=claude)
     for item_id in sorted(record.files):
@@ -50,7 +63,7 @@ def steps(claude: Path, data: Path, record) -> tuple[list, Path | None, str]:
         live = path.read_bytes()
         saved = folder / item_id if folder is not None else None
         if planning.sha(live) != record.files[item_id]:
-            out.append(Step(item_id, KEPT, live, why='changed since install: yours now'))
+            out.append(Step(item_id, KEPT, live, why=_kept_why(data, saved)))
         elif saved is not None and saved.is_file():
             out.append(Step(item_id, RESTORE, live, saved.read_bytes(), f'from {folder.name}'))
         else:
@@ -66,7 +79,8 @@ def steps(claude: Path, data: Path, record) -> tuple[list, Path | None, str]:
             continue
         before = owned_settings.read(saved_settings, entry)
         if not planning.same_setting(live, kept['value']):
-            out.append(Step('settings:' + entry_id, KEPT, live, why='changed since install: yours now', entry=entry))
+            out.append(Step('settings:' + entry_id, KEPT, live, entry=entry,
+                            why=_kept_why(data, saved_file if before is not owned_settings.MISSING else None)))
         elif before is not owned_settings.MISSING:
             out.append(Step('settings:' + entry_id, RESTORE, live, before, f'from {folder.name}', entry))
         else:
@@ -74,12 +88,26 @@ def steps(claude: Path, data: Path, record) -> tuple[list, Path | None, str]:
     return out, folder, note
 
 
+def _kept_why(data: Path, saved: Path | None) -> str:
+    """Review M4: where the person's own copy from before CIDE is, when the backup holds one."""
+    if saved is None or not saved.is_file():
+        return 'changed since install: yours now'
+    return f'changed since install: yours now; before CIDE: {posix(saved.relative_to(data))}'
+
+
+def _task_name(claude: Path) -> str:
+    """The logon task's name; a second account's config dir `.claude-<name>` adds ` (<name>)` (D9)."""
+    account = re.fullmatch(r'\.claude-(' + account_window.NAME.pattern + ')', claude.name)
+    return TASK_PREFIX + '<project>' + (f' ({account.group(1)})' if account else '')
+
+
 def _by_hand(claude: Path, record) -> list:
-    """What uninstall leaves to the person: Claude Code's plugins and marketplaces, VS Code extensions, a logon task."""
+    """What uninstall leaves to the person: Claude Code's plugins and marketplaces, VS Code extensions, a logon task.
+    The task's delete itself, never a sessions.py line: apply removes that script (review I3)."""
     lines = []
-    if 'skills/sessions/sessions.py' in record.files:
-        lines.append(f'  first, if you set Windows to restore sessions at logon: python '
-                     f'"{posix(claude)}/skills/sessions/sessions.py" restore --task off (prints a schtasks command)')
+    if WINDOWS and 'skills/sessions/sessions.py' in record.files:
+        lines.append(f'  the logon task, if you set Windows to restore sessions at logon: schtasks /Query /FO LIST | '
+                     f'findstr /C:"{TASK_PREFIX}" shows its name, then schtasks /Delete /TN "{_task_name(claude)}" /F')
     plugins = sorted({kept['path'][1] for kept in record.settings.values()
                       if len(kept['path']) > 1 and kept['path'][0] == 'enabledPlugins'})
     markets = sorted({kept['path'][1] for kept in record.settings.values()
@@ -118,7 +146,7 @@ def run(claude: Path, data: Path, record, now) -> list:
     removed = [step.id for step in files if step.action == REMOVE]
     for item_id in removed:
         (claude / item_id).unlink(missing_ok=True)
-    applying.prune_folders(claude, removed, whole=True)
+    stuck = applying.prune_folders(claude, removed, whole=True)
     entries = [step for step in changing if step.entry is not None]
     settings_file = claude / 'settings.json'
     marked = folder is not None and (folder / applying.FIRST_BACKUP_MARK).is_file()
@@ -138,6 +166,7 @@ def run(claude: Path, data: Path, record, now) -> list:
         (folder / RESTORED_MARK).write_text(f'cide.py uninstall restored from here, {now.isoformat()}.\n',
                                             encoding='utf-8')
     out += _lines(found)
+    out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.' for folder in stuck]
     out.append(f'Uninstalled. Kept: {posix(data)}/cide/ (backups, your machine list copy, own.md).')
     out += _by_hand(claude, record)
     return out

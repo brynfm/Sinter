@@ -548,8 +548,17 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
     if own is not None:
         if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
             parts[-1] = (parts[-1][0], parts[-1][1] + b'\n')
-        parts.append((OWN_PART, own.read_bytes().replace(b'\r\n', b'\n')))
+        data = own.read_bytes().replace(b'\r\n', b'\n')
+        check_own_rules(own, data.decode('utf-8'))
+        parts.append((OWN_PART, data))
     return parts
+
+
+def check_own_rules(own: Path, text: str) -> None:
+    """Review I2: text above own.md's first heading would join the last rule's section in CLAUDE.md, so adopt would
+    send it into CIDE's shared rules/ and drop it from own.md: refused where own.md is read."""
+    if text.strip() and split_parts(text)[0][0] == '':
+        raise Refusal(f'{posix(own)} has text before its first heading: start it with a "# " heading.')
 
 
 def own_rules(ctx: Context) -> Path | None:

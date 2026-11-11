@@ -279,3 +279,13 @@ def test_a_list_without_deny_rules_refuses_with_a_plain_line(tmp_path):
     git(folder, 'commit', '-q', '-m', 'no deny')
     with pytest.raises(Refusal, match='deny'):
         admin_kit.build(folder, tmp_path / 'out', NOW, None)
+
+
+def test_a_deny_that_is_not_a_list_refuses_the_kit(tmp_path):
+    folder = repo(tmp_path)
+    (folder / admin_kit.DENY_SOURCE).write_text(json.dumps({'settings': {'permissions': {'deny': 'x'}}}),
+                                                encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    with pytest.raises(Refusal, match='deny list'):
+        admin_kit._permissions(folder, 'windows')

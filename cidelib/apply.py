@@ -12,7 +12,7 @@ from pathlib import Path
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
-                            context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
+                            check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
                             machine_source, only_caches, own_rules, posix, read_json, split_parts, unexpand,
                             worktree_text)
 
@@ -108,7 +108,9 @@ def _backup(ctx, items, now, first=False) -> Path:
     """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
     settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
     folder = ctx.data / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
-    while (folder / FIRST_BACKUP_MARK).exists():  # never write into a before-CIDE copy (two runs in one second)
+    # Never write into a before-CIDE copy (two runs in one second); a first apply never marks a folder already there,
+    # which may hold CIDE's own files (an uninstall's backup in the same second, review M3).
+    while (folder / FIRST_BACKUP_MARK).exists() or (first and folder.exists()):
         folder = folder.with_name(folder.name + '_2')
     folder.mkdir(parents=True, exist_ok=True)  # made even when nothing is replaced: one folder per apply
     for item in items:
@@ -129,10 +131,12 @@ def _backup(ctx, items, now, first=False) -> Path:
     return folder
 
 
-def prune_folders(claude: Path, removed: list, whole: bool = False) -> None:
+def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
     """After removals (E-F4): each folder a removed file leaves holding only caches goes, walking up. Install: inside
-    skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it."""
+    skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it. Returns the
+    folders that could not go (a locked file: review M6); the walk above each stops there."""
     top = claude.resolve()
+    failed = []
     for item_id in sorted(set(removed), key=lambda each: -len(Path(each).parts)):
         parts = Path(item_id).parts
         skill = top / parts[0] / parts[1] if len(parts) >= 3 and parts[0] == 'skills' else None
@@ -142,8 +146,13 @@ def prune_folders(claude: Path, removed: list, whole: bool = False) -> None:
                 break
             if not only_caches(folder):
                 break
-            shutil.rmtree(folder)
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                failed.append(folder)
+                break
             folder = folder.parent
+    return failed
 
 
 def run(ctx, record, items: list, discard: list, now) -> list:
@@ -167,6 +176,8 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     out = []
     if written or first:
         folder = _backup(ctx, items if first else changing, now, first)
+        if first:  # uninstall restores from this one (review M2), never another marked folder
+            record.before_cide = folder.name
         if listed is not None and listed.old is not None:
             kept = folder / posix(local_list(ctx.data).relative_to(ctx.data))
             kept.parent.mkdir(parents=True, exist_ok=True)
@@ -179,7 +190,8 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     for item in files:
         if item.new is None:
             (ctx.claude / item.id).unlink(missing_ok=True)
-    prune_folders(ctx.claude, [item.id for item in files if item.new is None])
+    out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
+            for folder in prune_folders(ctx.claude, [item.id for item in files if item.new is None])]
     entries = [item for item in changing if item.entry is not None]
     if entries:
         live = owned_settings.load(ctx.claude / 'settings.json')
@@ -238,6 +250,8 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     folder = ctx.cide / 'rules'
     own = own_rules(ctx)  # E-F2: a section under one of own.md's headings goes back there, never to rules/
     own_text = own.read_bytes().replace(b'\r\n', b'\n').decode('utf-8') if own is not None else ''
+    if own is not None:
+        check_own_rules(own, own_text)
     own_headings = {heading for heading, _ in split_parts(own_text) if heading}
     own_chunks = []
     by_heading = {}
@@ -248,6 +262,10 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
         parts = split_parts(path.read_text(encoding='utf-8')) if path.is_file() else []
         if parts:
             by_heading[parts[0][0]] = name
+        shared = sorted({heading for heading, _ in parts if heading in own_headings}) if name in rules else []
+        if shared:  # review M1: that section would leave the rule for own.md, and the rule this machine's list
+            raise Refusal(f'{posix(own)} and rule {name} share the heading "{shared[0]}": rename it in own.md, '
+                          f'then adopt again. Nothing was written.')
     out, order = [], []
     for heading, chunk in split_parts(text):
         if heading in own_headings:

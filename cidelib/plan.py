@@ -32,6 +32,7 @@ class Record:
     keep_local: list = field(default_factory=list)  # installed paths (or folders) this machine keeps as its own
     root: str = ''  # install --root: {root} until a new --root (j786)
     harness: str = ''  # antigravity; '' = claude (j56)
+    before_cide: str = ''  # the first apply's backup folder name; uninstall restores from it (review M2)
 
 
 def record_path(claude: Path) -> Path:
@@ -52,6 +53,8 @@ def record_json(record: Record) -> bytes:
         del data['root']  # no --root: the record an install always wrote, byte for byte
     if not data['harness']:
         del data['harness']  # claude: the record as before j56
+    if not data['before_cide']:
+        del data['before_cide']  # installed before the mark: the record as it was
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 

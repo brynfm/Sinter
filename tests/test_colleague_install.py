@@ -230,11 +230,12 @@ def test_an_empty_root_is_refused(tmp_path):
 
 
 def test_a_record_without_a_root_keeps_its_old_shape(tmp_path):
-    """Owner-unchanged: an install with no --root writes the record it wrote before (no `root` key)."""
+    """Owner-unchanged: an install with no --root writes no `root` key. `before_cide`: the first apply's backup
+    folder, for uninstall (j83 review M2)."""
     world = World(tmp_path)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert list(json.loads((world.claude / 'cide' / 'installed.json').read_text(encoding='utf-8'))) == [
-        'machine', 'cide', 'commit', 'files', 'settings', 'keep_local']
+        'machine', 'cide', 'commit', 'files', 'settings', 'keep_local', 'before_cide']
 
 
 # --machine-file

@@ -105,3 +105,104 @@ def test_uninstall_restores_from_the_before_cide_backup_not_a_later_one(tmp_path
     assert world.run('uninstall', '--apply', now=LATER)[0] == 0
     assert world.live_bytes('CLAUDE.md') == b'# Mine\n\nMy own rules.\n'
     assert json.loads((world.claude / 'settings.json').read_text(encoding='utf-8'))['model'] == 'mine'
+
+
+def installed_before_the_mark(world):
+    """A machine an older CIDE installed: no backup marked as from before CIDE, no folder name in the record."""
+    for marked in (world.claude / 'cide' / 'backup').glob('*/BEFORE-CIDE.txt'):
+        marked.unlink()
+    path = plan.record_path(world.claude)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data.pop('before_cide', None)
+    path.write_text(json.dumps(data), encoding='utf-8')
+
+
+def test_an_install_from_before_the_mark_with_few_backups_restores_from_the_first(tmp_path):
+    world = World(tmp_path)
+    a_users_own_machine(world)
+    cide_with_a_skill(world)
+    assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
+                     'settings:model', now=FIRST)[0] == 0
+    installed_before_the_mark(world)
+    code, out = world.run('uninstall', '--apply', now=LATER)
+    assert code == 0, out
+    assert world.live_bytes('CLAUDE.md') == b'# Mine\n\nMy own rules.\n'
+    assert world.settings()['model'] == 'mine'
+
+
+def test_an_install_from_before_the_mark_with_pruned_backups_restores_nothing(tmp_path):
+    world = World(tmp_path)
+    a_users_own_machine(world)
+    cide_with_a_skill(world)
+    assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
+                     'settings:model', now=FIRST)[0] == 0
+    installed_before_the_mark(world)
+    for day in range(21):  # CIDE-era backups: an older CIDE pruned the first apply's
+        folder = world.claude / 'cide' / 'backup' / f'2026-09-{day + 1:02d}_000000'
+        folder.mkdir(parents=True)
+        (folder / 'settings.json').write_bytes((world.claude / 'settings.json').read_bytes())
+        (folder / 'CLAUDE.md').write_bytes(world.live_bytes('CLAUDE.md'))
+    code, out = world.run('uninstall', '--apply', now=LATER)
+    assert code == 0, out
+    assert world.live_bytes('CLAUDE.md') is None and world.live_bytes('hooks/h.py') is None
+    assert 'restore ' not in out and '2026-09-01_000000' in out
+    assert 'hooks' not in world.settings() and 'enabledPlugins' not in world.settings()
+
+
+def test_uninstall_prints_the_logon_task_delete_itself_not_a_script_it_removes(tmp_path, monkeypatch):
+    from cidelib import uninstall
+    monkeypatch.setattr(uninstall, 'WINDOWS', True)
+    world = World(tmp_path)
+    world.cide_file('skills/sessions/skill/SKILL.md', 'S')
+    world.cide_file('skills/sessions/skill/sessions.py', 'P')
+    world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']})
+    assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
+    for argv in (('uninstall',), ('uninstall', '--apply')):
+        code, out = world.run(*argv, now=LATER)
+        assert code == 0, out
+        assert 'schtasks /Delete /TN "CIDE restore ' in out and 'restore --task' not in out
+        assert 'sessions.py" ' not in out
+
+
+def test_uninstall_uses_the_before_cide_backup_the_record_names(tmp_path):
+    world = World(tmp_path)
+    a_users_own_machine(world)
+    cide_with_a_skill(world)
+    early = world.claude / 'cide' / 'backup' / '2026-09-01_000000'  # a failed first attempt's, marked
+    early.mkdir(parents=True)
+    (early / 'BEFORE-CIDE.txt').write_text('x', encoding='utf-8')
+    (early / 'CLAUDE.md').write_bytes(b'# Not mine\n')
+    assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
+                     'settings:model', now=FIRST)[0] == 0
+    record = json.loads(plan.record_path(world.claude).read_text(encoding='utf-8'))
+    assert record['before_cide'] == '2026-10-15_093000'
+    assert world.run('uninstall', '--apply', now=LATER)[0] == 0
+    assert world.live_bytes('CLAUDE.md') == b'# Mine\n\nMy own rules.\n'
+
+
+def test_a_kept_file_names_where_its_before_cide_copy_is(tmp_path):
+    world = World(tmp_path)
+    a_users_own_machine(world)
+    cide_with_a_skill(world)
+    assert world.run('install', '--machine', 'home', '--apply', '--discard', 'CLAUDE.md', '--discard',
+                     'settings:model', now=FIRST)[0] == 0
+    world.live_file('CLAUDE.md', '# Edited after install\n')
+    code, out = world.run('uninstall', now=LATER)
+    assert code == 0, out
+    assert ('kept     CLAUDE.md (changed since install: yours now; before CIDE: '
+            'cide/backup/2026-10-15_093000/CLAUDE.md)') in out
+
+
+def test_a_folder_that_cannot_go_is_named_and_uninstall_finishes(tmp_path, monkeypatch):
+    from cidelib import apply
+
+    def locked(folder):
+        raise PermissionError(f'locked: {folder}')
+    world = World(tmp_path)
+    cide_with_a_skill(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=FIRST)[0] == 0
+    monkeypatch.setattr(apply.shutil, 'rmtree', locked)
+    code, out = world.run('uninstall', '--apply', now=LATER)
+    assert code == 0, out
+    assert 'Not removed (in use?): ' in out and '/skills/s; delete it by hand' in out
+    assert not plan.record_path(world.claude).exists() and world.live_bytes('hooks/h.py') is None

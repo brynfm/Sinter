@@ -417,3 +417,43 @@ def test_status_passes_over_a_skill_folder_holding_only_caches(tmp_path):
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     world.live_file('skills/old/__pycache__/x.pyc', 'cache')
     assert world.run('status', '--brief')[1] == ''
+
+
+@pytest.mark.parametrize('own', ['mine\n# Mine\n\nMy rules.\n', 'just my notes, no heading\n'])
+def test_an_own_md_not_starting_with_a_heading_is_refused_by_install_and_adopt(tmp_path, own):
+    world = World(tmp_path)
+    world.live_file('cide/own.md', own)
+    for argv in (('install', '--machine', 'home'), ('install', '--machine', 'home', '--apply')):
+        code, out = world.run(*argv, now=NOW)
+        assert code == 1 and 'cide/own.md' in out and 'start it with a "# " heading' in out, out
+    assert world.live_bytes('CLAUDE.md') is None
+    world.live_file('cide/own.md', '# Mine\n\nMy rules.\n')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('cide/own.md', own)
+    world.live_file('CLAUDE.md', '# One\n\nText.\n' + own)
+    rules = {path.name: path.read_bytes() for path in (world.cide / 'rules').iterdir()}
+    code, out = world.run('adopt', 'CLAUDE.md')
+    assert code == 1 and 'start it with a "# " heading' in out, out
+    assert {path.name: path.read_bytes() for path in (world.cide / 'rules').iterdir()} == rules
+    assert world.live_bytes('cide/own.md') == own.encode('utf-8')
+
+
+def test_adopt_refuses_an_own_md_heading_a_rule_also_has(tmp_path):
+    world = World(tmp_path)
+    world.live_file('cide/own.md', '# One\n\nMy override.\n')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    listed = (world.cide / 'machines/home.json').read_bytes()
+    code, out = world.run('adopt', 'CLAUDE.md')
+    assert code == 1 and '"# One"' in out and 'rule one' in out, out
+    assert (world.cide / 'machines/home.json').read_bytes() == listed
+    assert world.live_bytes('cide/own.md') == b'# One\n\nMy override.\n'
+
+
+def test_a_first_apply_never_writes_into_a_backup_folder_already_there(tmp_path):
+    world = World(tmp_path)
+    taken = world.claude / 'cide' / 'backup' / NOW.strftime('%Y-%m-%d_%H%M%S')
+    taken.mkdir(parents=True)
+    (taken / 'CLAUDE.md').write_bytes(b'# CIDE, from an uninstall\n')
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert not (taken / 'BEFORE-CIDE.txt').exists()
+    assert (taken.with_name(taken.name + '_2') / 'BEFORE-CIDE.txt').is_file()
