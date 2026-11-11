@@ -30,6 +30,7 @@ export type Memory = {
   needsSeen: string[] // advance's needs a wake told, by sig (j549 D3); the free one is `freeSeen`'s
   remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
   rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
+  placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
 }
 
 // What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
@@ -92,6 +93,7 @@ export const freshMemory = (): Memory => ({
   needsSeen: [],
   remoteWas: false,
   rolled: null,
+  placeHeld: {},
 })
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
@@ -467,6 +469,20 @@ export const decide = (inputs: Inputs): Decision => {
       reasons.push({ key: `spent:${s.id}`, text: `${nameOf(s)} used its clearance without Done`, sig: s.cleared.grantedAt })
   }
 
+  // Holding a place (j78: one held a place 11 h): the board's `holdsPlace`. Once per grant (sig: session id + grant
+  // stamp), kept in `placeHeld` so a board that stops flagging it a while does not tell it again.
+  for (const [id, told] of Object.entries(memory.placeHeld)) {
+    const s = sessions.find(x => x.id === id)
+    if ((s && told.sig !== `${s.id}@${s.cleared?.grantedAt}`) || now - told.at >= DAY_MS) delete memory.placeHeld[id]
+  }
+  for (const s of paused ? [] : sessions) {
+    if (!s.holdsPlace || !s.cleared) continue
+    const sig = `${s.id}@${s.cleared.grantedAt}`
+    if (memory.placeHeld[s.id]?.sig === sig) continue
+    reasons.push({ key: `holding:${s.id}`, sig,
+      text: `${nameOf(s)} cleared and idle ${s.idleMinutes} min, holding a place: grant ${nameOf(s)} --count 0 frees it` })
+  }
+
   // Free place: told once per change: a session newly ready (next tasks of its own, or work the coordinator queued
   // for it), or fewer working than last told. A held task is not ready work (projects D3): it waits on another.
   // Items other sessions filed do not make a cold session ready alone: until it holds PEER_BATCH of them, the oldest is
@@ -606,6 +622,7 @@ export const decide = (inputs: Inputs): Decision => {
     memory.news = []
     for (const r of due) if (r.sig !== undefined) memory.delivered[r.key] = { sig: r.sig, at: now }
     for (const r of due) if (r.key.startsWith('needs:')) memory.needsSeen.push(r.key.slice('needs:'.length))
+    for (const r of due) if (r.key.startsWith('holding:')) memory.placeHeld[r.key.slice('holding:'.length)] = { sig: r.sig!, at: now }
     if (free) memory.freeSeen = free
   } else if (free === null && memory.freeSeen && day?.open && day.working < places) {
     memory.freeSeen = { ...memory.freeSeen, working: Math.max(memory.freeSeen.working, day.working) }

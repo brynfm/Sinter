@@ -316,3 +316,36 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
                   or record.status == 'waiting')
     return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
             and row.session_id not in _releases(coordinator) and file.waiting is None)
+
+
+HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
+
+
+def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime) -> dict[str, int]:
+    """Cleared sessions idle HOLD_IDLE_MINUTES+ with no wait, ask or stuck line, holding a place while another session
+    waits for one (every place held, another `_ready`, as step 4 reads it): session id -> idle minutes. An open day,
+    not paused, only. `holder`: the coordinator's record, which holds no place."""
+    day = coordinator.day
+    if day is None or not day.open or day.paused_at(now):
+        return {}
+    holding = _working(coordinator, directory, holder, now)
+    if len(holding) < places_now(day, coordinator, caller.root, now)[0]:
+        return {}
+    held = _jobs(caller.root, ())[1]
+    per_job = read_mode(caller.root) == AUTONOMOUS
+    if not any(_ready(row, coordinator, directory, held, set(), caller, now, per_job) for row in directory.running):
+        return {}
+    out = {}
+    for row in holding:
+        record, file = row.record, directory.files.get(row.session_id)
+        if record is None or record.status != 'idle' or record.status_updated_at is None or row.status.endswith(
+                ', unverified') or not _clearance_of(coordinator, row, file)[1] or park_of(
+                coordinator, row.session_id, file, now) is not None:
+            continue
+        if file is not None and (file.waiting is not None or file.asks or (file.status is not None
+                                                                            and bool(file.status.stuck))):
+            continue  # its wait, ask or stuck line explains the idle, and says so elsewhere
+        idle = int((now - record.status_updated_at).total_seconds() // 60)
+        if idle >= HOLD_IDLE_MINUTES:
+            out[row.session_id] = idle
+    return out

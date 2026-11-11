@@ -110,6 +110,31 @@ describe('stalled: a cleared session that stopped', () => {
   })
 })
 
+describe('holding a place: cleared, idle, while another waits for one (j78)', () => {
+  const holder = (over: Partial<BoardSession> = {}) => session('guns', { idleMinutes: 40, cleared: cleared(2), holdsPlace: true, ...over })
+  const holding = (d: { wake: { key: string; text: string }[] | null }) => (d.wake ?? []).filter(r => r.key.startsWith('holding:'))
+
+  test('wakes once per grant, naming the release that frees it', () => {
+    const out = ticks(board([holder()]), 40)
+    expect(holding(out[0]).map(r => r.text)).toEqual(['guns cleared and idle 40 min, holding a place: grant guns --count 0 frees it'])
+    expect(out.slice(1).some(d => holding(d).length > 0)).toBe(false)
+  })
+
+  test('a board that stops flagging it a while tells nothing new; a new grant tells it again', () => {
+    const first = decide(inputs(board([holder()])))
+    const off = decide(inputs(board([holder({ holdsPlace: false })]), { memory: first.memory, now: NOW + 2 * MIN }))
+    const back = decide(inputs(board([holder()]), { memory: off.memory, now: NOW + 4 * MIN }))
+    expect([holding(first).length, holding(off).length, holding(back).length]).toEqual([1, 0, 0])
+    const regranted = decide(inputs(board([holder({ cleared: cleared(2, '2026-10-13T19:50:00Z') })]), { memory: back.memory, now: NOW + 6 * MIN }))
+    expect(holding(regranted).length).toBe(1)
+  })
+
+  test('a session the board does not flag, or a paused day: no reason', () => {
+    expect(holding(decide(inputs(board([holder({ holdsPlace: false })])))).length).toBe(0)
+    expect(holding(decide(inputs(board([holder()], { pausedUntil: '2026-10-13T23:00:00Z' })))).length).toBe(0)
+  })
+})
+
 describe('spent: clearance used up with no Done', () => {
   test('wakes once per grant', () => {
     const b = board([session('guns', { idleMinutes: 12, cleared: cleared(0) })])

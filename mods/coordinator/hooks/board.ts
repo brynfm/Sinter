@@ -65,6 +65,9 @@ export type BoardSession = {
   spokenAt?: string | null
   space?: string | null
   park?: Park | null // absent (older sessions.py) or null: not parked; readers test `!= null`
+  // j78: cleared, idle 30+ min, no wait, ask or stuck line, holding a place while another waits for one
+  // (sessions_advance.place_holders); absent in older data: not flagged
+  holdsPlace?: boolean
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the

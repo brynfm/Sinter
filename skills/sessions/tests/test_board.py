@@ -106,6 +106,52 @@ def test_brief_leaves_out_a_count_of_nothing(tmp_path):
     assert 'Stuck work' not in text and 'Projects at risk' not in text
 
 
+HOLDING = 'guns cleared and idle 360 min, holding a place: grant guns --count 0 frees it'
+
+
+def holding_setting(tmp_path, at_once=1, ships_next=('fit the guns',), idle_since=1791295200000, **guns):
+    """One place, guns cleared and idle since 14:00 (360 min at NOW), ships ready for the place (next tasks of its own)."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    write_record(tmp_path, 100, SID_A, statusUpdatedAt=idle_since)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     day={'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': at_once,
+                          'total': None},
+                     grants={SID_A: {'name': 'guns', 'count': 2, 'tasks': 'j9', 'granted': '2026-10-06T15:00:00Z',
+                                     'pid': 100, 'procStart': str(START + 100)}})
+    put_file(tmp_path, SID_A, 'Weapons.', **guns)
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': '', 'next': list(ships_next), 'stuck': '',
+                                                'at': '2026-10-06T19:00:00Z'})
+
+
+def holds_place(tmp_path):
+    env = me(tmp_path, sid=SID_C, pid=102)
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, lambda p, start: State.RUNNING, caller=caller)
+    data = sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(caller.root), NOW,
+                               lambda p, start: State.RUNNING)
+    return next(row for row in data['sessions'] if row['name'] == 'guns').get('holdsPlace')
+
+
+def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(tmp_path):
+    holding_setting(tmp_path)
+    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
+    assert holds_place(tmp_path) is True
+
+
+@pytest.mark.parametrize('case', ['a place free', 'nobody ready', 'idle under 30 min', 'a wait', 'an ask', 'stuck'])
+def test_no_holding_flag_with_a_place_free_nobody_waiting_or_its_idle_explained(tmp_path, case):
+    holding_setting(tmp_path, **{
+        'a place free': {'at_once': 2}, 'nobody ready': {'ships_next': ()},
+        'idle under 30 min': {'idle_since': 1791316800000 - 29 * 60_000},
+        'a wait': {'waiting': wait_on(SID_B, 'ships', job='the craft')},
+        'an ask': {'asks': [{'id': 1, 'run': 'git push', 'why': 'push', 'at': '2026-10-06T15:00:00Z'}]},
+        'stuck': {'status': {'doing': 'guns', 'next': [], 'stuck': 'needs Robin', 'at': '2026-10-06T15:00:00Z'}},
+    }[case])
+    assert not any('holding a place' in line for line in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines())
+    assert not holds_place(tmp_path)
+
+
 def test_the_header_names_the_coordinator_and_only_it_is_pointed_to_its_instructions(tmp_path):
     crew(tmp_path)
     coordinated(tmp_path)

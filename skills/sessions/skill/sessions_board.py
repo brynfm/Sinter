@@ -46,6 +46,7 @@ from sessions_remote import read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_day import (_clearance_of, _place, _place_name, _releases, _spoken, _started_today, weighted_used,
                           _working)
+from sessions_advance import place_holders
 
 
 def _board_state(row: Row, now: datetime) -> str:
@@ -389,6 +390,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     if empty and not brief:  # nothing typed since opened or /clear: no row, one line (board truth §6)
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
+    if coordinator is not None:  # j78: a place held idle while another waits for one; the release that frees it
+        by_id = {row.session_id: row for row in directory.running}
+        for session_id, idle in place_holders(coordinator, directory, holder, caller, now).items():
+            name = by_id[session_id].name or by_id[session_id].short_id
+            lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -804,6 +810,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     start_refresh_when_due(root, caller.root, now)
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     working: set[str] = set()
+    holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
     if coordinator is not None:
         own = directory.files.get(holder.session_id) if holder is not None else None
@@ -818,6 +825,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             **_graph_facts(next((row for row in directory.running
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
+        holds_place = place_holders(coordinator, directory, holder, caller, now)
         releases = _releases(coordinator)
         day = coordinator.day
         if day is not None:
@@ -872,7 +880,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'queued': [_queued_data(item, directory) for item in _queued_of(coordinator, row.session_id, file)],
             'countsAsWorking': row.session_id in working, 'place': place if row.session_id in working else None,
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
-            'park': _park_data(park) if park is not None else None})
+            'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place})
     for entry in directory.dormant:
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
