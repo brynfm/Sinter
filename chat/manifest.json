@@ -1864,7 +1864,7 @@
       "for": "design-direction"
     },
     "private-data": {
-      "why": "being built (j77 stage 1): packed by the task that wires it into the pack"
+      "why": "being built; packed when wired into the pack"
     }
   },
   "project_files": {

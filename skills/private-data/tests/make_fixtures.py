@@ -3,7 +3,9 @@ make_fixtures.py` writes them to fixtures/; test_fixtures.py proves the committe
 
 planted.xlsx: a unique marker `PLANTED-<PLACE>-<8 hex>` in every place a stand-in must not copy (spec line 196).
 twin-a/twin-b.xlsx: same allowed facts, every data cell different, different row structure (C1).
-Deterministic: stored (uncompressed) parts in sorted order, fixed dates, no platform field."""
+Deterministic: stored (uncompressed) parts in sorted order, fixed dates, no platform field.
+The comment has no VML drawing part: readers take its text from the comments part; nothing opens a fixture in Excel
+(Excel may offer to repair it, which is no maker fault)."""
 import datetime
 import hashlib
 import io
@@ -308,6 +310,12 @@ def planted_sales() -> Sheet:
         for offset, value in enumerate(values):
             if value is not None:
                 sheet.cells[(row, FIRST_COLUMN + offset)] = value
+    # Leak proofs on cells a maker reads: a hyperlink on a Customer data cell, a formula (cached number, so the
+    # column keeps its type) in an Amount data cell. Same markers as B1 and Q7: a marker may sit in two parts.
+    sheet.hyperlinks.append((reference(HEADING_ROW + 5, FIRST_COLUMN),
+                             'https://example.invalid/customer/' + marker('HYPERLINK')))
+    amount = (HEADING_ROW + 11, FIRST_COLUMN + 10)
+    sheet.cells[amount] = ('f', (f"'..\\shared\\[{marker('EXTERNAL')}.xlsx]Data'!$A$2", sheet.cells[amount][1]))
     sheet.hidden_rows.add(HEADING_ROW + 1 + hidden_row_index)
     sheet.hidden_columns.add(last_column)
     # Outside the heading columns: left of the first, right of the last.
@@ -366,59 +374,68 @@ TWIN_NOTES = {'a': ('Fragile', 'Two boxes', 'Signed for', 'Left at door', 'Late 
               'b': ('Heavy', 'One pallet', 'No signature', 'Front desk', 'Early drop', 'Courier')}
 
 
-def twin_empty(side: str, i: int, column: int) -> bool:
+# Price repeats some values on each side (a different set of rows each), so the row grouping of Price, and of Total
+# (twice Price), differs on rows filled on both sides, not only through the empties.
+PRICE_CYCLE = {'a': 30, 'b': 29}
+REVIEW_CYCLE = {'a': 24, 'b': 25}
+
+
+def twin_empty(side: str, i: int, name: str, column: int) -> bool:
     """Same count per column on both sides, never the same row."""
+    if name == 'Notes':
+        return i % 5 == (1 if side == 'a' else 3)  # 20% empty
+    if name == 'Total':
+        return twin_empty(side, i, 'Price', 3)  # a formula on an empty price stays empty
     return (i + column) % 10 == (3 if side == 'a' else 7)
 
 
 def twin_orders(side: str) -> Sheet:
     a = side == 'a'
     sheet = Sheet('Orders')
-    names = ['Customer', 'Units', 'Price', 'Order date', 'Ship date', 'Paid', 'Check', 'Status', 'Total', 'Notes']
+    names = ['Customer', 'Units', 'Price', 'Order date', 'Ship date', 'Paid', 'Check', 'Status', 'Total', 'Notes',
+             'Review date']
     for column, name in enumerate(names, start=1):
         sheet.cells[(1, column)] = ('s', name)
-    order_day, ship_day = datetime.date(2026, 1, 10), datetime.date(2026, 4, 6)
+    order_day, ship_day, review_day = datetime.date(2026, 1, 10), datetime.date(2026, 4, 6), datetime.date(2026, 1, 20)
     for i in range(TWIN_ROWS):
         row = i + 2
         back = TWIN_ROWS - 1 - i
-        # Dates: a tie every two rows, offset by one row between the twins; 20 different days on both sides.
-        price = (round(10.03 + ((7 * i) % TWIN_ROWS) * 2.2, 2) if a
-                 else round(10.07 + ((11 * i + 5) % TWIN_ROWS) * 2.2, 2))
+        price = (round(10.03 + ((7 * i) % PRICE_CYCLE['a']) * 2.2, 2) if a
+                 else round(10.07 + ((11 * i + 5) % PRICE_CYCLE['b']) * 2.2, 2))
         if a:
             check = ('e', '#N/A') if (i + 7) % 10 == 5 else ('n', (100, 200, 300)[i % 3])
             phase = i % 4
             status = (('s', TWIN_STATUSES['a'][(i // 4) % 3]) if phase < 2 else
                       ('n', (7, 8)[(i // 4) % 2]) if phase == 2 else ('b', (i // 4) % 2 == 0))
+            # Paid: true/false with a text cell on some rows; the twins put the text on different rows
+            paid = ('s', 'Pending') if i % 8 == 5 else ('b', i % 3 == 0)
+            # Review date: unsorted, with repeats
+            review = serial(review_day + datetime.timedelta(2 * ((7 * i) % REVIEW_CYCLE['a'])))
         else:
             check = ('e', '#DIV/0!') if (i + 7) % 10 == 9 else ('n', (150, 250, 350)[(i // 5) % 3])
             phase = i % 4
             status = (('s', TWIN_STATUSES['b'][(i // 4 + 1) % 3]) if phase in (1, 2) else
                       ('b', (i // 4) % 2 == 1) if phase == 0 else ('n', (9, 12)[(i // 4) % 2]))
+            paid = ('s', 'Awaiting') if i % 8 == 1 else ('b', i % 3 != 0)
+            review = serial(review_day + datetime.timedelta(1 + 2 * min((9 * i + 3) % REVIEW_CYCLE['b'], 22)))
         values = [
             ('s', CUSTOMERS['a'][i % 12] if a else CUSTOMERS['b'][(i // 3) % 12]),
             ('n', (10, 20, 30, 40, 50)[i % 5] if a else (15, 25, 35, 45, 55)[(i // 4) % 5]),
             ('n', price),
+            # Dates: a tie every two rows, offset by one row between the twins; 20 different days on both sides.
             ('d', serial(order_day + datetime.timedelta(3 * (i // 2) if a else 3 * min((i + 1) // 2, 19) + 1))),
             ('d', serial(ship_day + datetime.timedelta(3 * (back // 2) if a else 3 * min((back + 1) // 2, 19) + 1))),
-            ('b', (i % 3 == 0) if a else (i % 3 != 0)),
+            paid,
             check,
             status,
             ('f', (f'ROUND(C{row}*2,2)', round(price * 2, 2))),
             ('s', TWIN_NOTES['a'][i % 6] if a else TWIN_NOTES['b'][(i // 2) % 6]),
+            ('d', review),
         ]
-        for column, value in enumerate(values, start=1):
-            empty = twin_empty(side, i, column)
-            if name_is(names, column, 'Total'):
-                empty = twin_empty(side, i, names.index('Price') + 1)  # a formula on an empty price stays empty
-            if name_is(names, column, 'Notes'):
-                empty = i % 5 == (1 if a else 3)  # 20% empty
-            if not empty:
+        for column, (name, value) in enumerate(zip(names, values), start=1):
+            if not twin_empty(side, i, name, column):
                 sheet.cells[(row, column)] = value
     return sheet
-
-
-def name_is(names: list, column: int, name: str) -> bool:
-    return names[column - 1] == name
 
 
 def twin_archive(side: str) -> Sheet:
