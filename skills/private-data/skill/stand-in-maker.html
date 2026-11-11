@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-QX0dxAX78S8P+e7UfJvXOLHQDlkca0ZFTCP0/uCLPng='; style-src 'sha256-jX1QArCYgoaQLiqiDLZvmSsSLznRAHDrCKbXuQdmnQY='; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-QoIISITBiZi8htmcHReRBdUEseFz/L6A8iHUgZ6aaiw='; style-src 'sha256-jX1QArCYgoaQLiqiDLZvmSsSLznRAHDrCKbXuQdmnQY='; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stand-in maker</title>
 <style>
@@ -555,12 +555,15 @@ function standInSheet(XLSX, facts, choice, outputName, random, hideMore, today) 
   for (let r = 0; r < rows; r++) grid.push(new Array(sheet.columns.length).fill(null));
   const about = [];
   const dateCells = [];
-  // Ticks stand only for the columns they were made on: same count, same position; else no heading kept (I1).
-  const ticks = Array.isArray(choice.columns) && choice.columns.length === sheet.columns.length ? choice.columns : [];
+  // Ticks stand only for the row and headings they were made on: same count, each tick's row and heading text equal
+  // to the re-read column's; any mismatch -> no heading kept on this sheet (I1).
+  const given = Array.isArray(choice.columns) ? choice.columns : [];
+  const matches = given.length === sheet.columns.length && given.every((tick, c) => Boolean(tick)
+    && tick.row === sheet.headingRow && tick.heading === sheet.columns[c].heading);
+  const ticks = matches ? given : [];
   sheet.columns.forEach((column, c) => {
     const tick = ticks[c];
-    const kept = !hideMore && Boolean(tick) && tick.keepName === true && tick.position === column.position
-      && column.heading.trim() !== '';
+    const kept = !hideMore && Boolean(tick) && tick.keepName === true && column.heading.trim() !== '';
     const name = uniqueName(kept ? column.heading : 'Column ' + (c + 1), used, Infinity);
     grid[0].push(name);
     const filled = byColumn[c];
@@ -634,24 +637,28 @@ function previewRows(XLSX, standIn) {
 /**
  * The confirm screen's ticks -> makeStandIn's choices. Visible sheet: always in, tick = keep its name. Hidden
  * sheet: tick = in with its name, else left out everywhere. Empty sheet: out. Column tick = keep its heading.
- * Anything the screen does not say -> describe's default. Heading row = the one `sheets` were described at; the
- * screen's headingRows are not read: a new row means describe again (column ticks belong to one row, I1).
+ * Anything the screen does not say -> describe's default. Heading row = the one `sheets` were described at: a new
+ * row means describe again. Column ticks belong to one row: screen headingRows naming another row for a sheet ->
+ * its columnTicks are ignored (defaults). Each tick carries its row and heading text; makeStandIn checks both (I1).
  */
 function choicesFrom(sheets, screen) {
   const given = screen || {};
   const sheetTicks = given.sheetTicks || {};
   const columnTicks = given.columnTicks || {};
+  const headingRows = given.headingRows || {};
   return {
     hideMore: given.hideMore === true,
     sheets: sheets.map(sheet => {
       const tick = typeof sheetTicks[sheet.index] === 'boolean' ? sheetTicks[sheet.index] : sheet.ticked;
       const include = sheet.state === 'visible' || (sheet.state === 'hidden' && tick);
-      const ticks = columnTicks[sheet.index] || [];
+      const screenRow = headingRows[sheet.index];
+      const otherRow = screenRow !== undefined && validHeadingRow(screenRow) !== sheet.headingRow;
+      const ticks = (!otherRow && columnTicks[sheet.index]) || [];
       return {
         index: sheet.index, include, keepName: include && tick,
         headingRow: validHeadingRow(sheet.headingRow),
         columns: sheet.columns.map((column, c) => ({
-          keepName: typeof ticks[c] === 'boolean' ? ticks[c] : column.ticked, position: column.position,
+          keepName: typeof ticks[c] === 'boolean' ? ticks[c] : column.ticked, row: sheet.headingRow, heading: column.heading,
         })),
       };
     }),

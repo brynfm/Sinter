@@ -544,7 +544,7 @@ test('choicesFrom: stale sheets plus a new heading row -> the row they were desc
   assert.deepEqual(leaksIn(bytes, HEADING_MARKERS.map(markerOf)), []);
 });
 
-test('makeStandIn: column ticks for another row or out of position keep no heading (I1)', () => {
+test('makeStandIn: column ticks for another row, or one tick for another heading, keep no heading (I1)', () => {
   const workbook = readOk(fixture('planted.xlsx'));
   const choices = plantedChoices();
   const withSales = sales => ({hideMore: false, sheets: choices.sheets.map(sheet => sheet.index === SALES ? sales : sheet)});
@@ -552,10 +552,40 @@ test('makeStandIn: column ticks for another row or out of position keep no headi
   const otherRowOut = maker.makeStandIn(XLSX, workbook, otherRow, seeded());
   assert.deepEqual(leaksIn(otherRowOut, HEADING_MARKERS.map(markerOf)), []);
   assert.equal(outputSheets(otherRowOut)[1].cells.B1.value, 'Column 1');
-  const shifted = choices.sheets[SALES].columns.map((column, c) => ({keepName: true, position: column.position + (c === 0 ? 0 : 1)}));
+  const shifted = choices.sheets[SALES].columns.map((tick, c) => Object.assign({}, tick, c === 1 ? {heading: 'Other'} : {}));
   const shiftedOut = outputSheets(maker.makeStandIn(XLSX, workbook,
     withSales(Object.assign({}, choices.sheets[SALES], {columns: shifted})), seeded()));
-  assert.deepEqual(['B3', 'C3', 'J3'].map(address => shiftedOut[1].cells[address].value), ['Customer', 'Column 2', 'Column 9']);
+  assert.deepEqual(['B3', 'C3', 'J3'].map(address => shiftedOut[1].cells[address].value), ['Column 1', 'Column 2', 'Column 9']);
+});
+
+// Two heading rows of equal width: row 1 at A..C (all ticked), row 3 at B..D holding the planted email and long headings.
+function equalWidthBook() {
+  const filler = [number(1), number(2), number(3), number(4)];
+  return bookOf([[text('Name'), text('Ref'), text('Team')], filler,
+    [null, text('Region'), text(markerOf('EMAIL') + '@example.com'), text(markerOf('LONGHEAD').padEnd(45, ' x'))],
+    filler, filler]);
+}
+const UNTICKED_AT_ROW_3 = [markerOf('EMAIL'), markerOf('LONGHEAD')];
+
+test('makeStandIn: equal-width rows A..C and B..D, choice moved to row 3 by hand -> no heading kept (I1)', () => {
+  const book = equalWidthBook();
+  const choices = maker.choicesFrom(maker.describe(XLSX, book, {}), {});
+  assert.deepEqual(choices.sheets[0].columns.map(tick => tick.keepName), [true, true, true]);
+  const moved = {hideMore: false, sheets: [Object.assign({}, choices.sheets[0], {headingRow: 3})]};
+  const bytes = maker.makeStandIn(XLSX, book, moved, seeded());
+  assert.deepEqual(leaksIn(bytes, UNTICKED_AT_ROW_3), []);
+  assert.deepEqual(['B3', 'C3', 'D3'].map(address => outputSheets(bytes)[1].cells[address].value),
+    ['Column 1', 'Column 2', 'Column 3']);
+});
+
+test('choicesFrom: column ticks from another heading row are ignored -> defaults (I1)', () => {
+  const book = equalWidthBook();
+  const sheets = maker.describe(XLSX, book, {0: 3});
+  const choices = maker.choicesFrom(sheets, {headingRows: {0: 1}, columnTicks: {0: [true, true, true]}});
+  assert.deepEqual(choices.sheets[0].columns.map(tick => tick.keepName), [true, false, false]);
+  assert.deepEqual(leaksIn(maker.makeStandIn(XLSX, book, choices, seeded()), UNTICKED_AT_ROW_3), []);
+  const same = maker.choicesFrom(sheets, {headingRows: {0: 3}, columnTicks: {0: [false, true]}});
+  assert.deepEqual(same.sheets[0].columns.map(tick => tick.keepName), [false, true, false]);
 });
 
 // --- roundOutward ------------------------------------------------------------------------------------------------
@@ -991,9 +1021,11 @@ test('no clock in the zip: every local and central header time and date is 0 (M4
   }
 });
 
-test('no clock in maker.js: no Date.now, new Date(, Date.UTC or Date.parse; today is passed in (M5)', () => {
+test('no clock or randomness in maker.js: Date calls, performance.now, Math.random; today and random passed in (M5)', () => {
   const source = fs.readFileSync(path.join(__dirname, '../page/maker.js'), 'utf8');
-  assert.deepEqual(source.match(/Date\.now|new\s+Date\s*\(|Date\.UTC|Date\.parse/g) || [], []);
+  const banned = /Date\.now|\bDate\s*\(|Date\.UTC|Date\.parse|performance\.now|Math\.random/g;
+  assert.deepEqual(source.match(banned) || [], []);
+  for (const call of ['Date()', 'new Date(0)', 'performance.now()', 'Math.random()']) assert.ok(call.match(banned), call);
 });
 
 test('Hide more on a headings-only sheet writes its headings and no rows', () => {
