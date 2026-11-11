@@ -4,6 +4,9 @@
 
 export const SESSIONS_TOOL = 'mcp__coordinator__sessions'
 
+// Tools whose `command` runs in a shell (the guard's SHELL_TOOLS): a check about commands that run counts all three (M8).
+export const isShellTool = (tool: string) => tool === 'Bash' || tool === 'PowerShell' || tool === 'Monitor'
+
 export const SESSIONS_TOOL_SPEC = {
   name: 'sessions',
   description:

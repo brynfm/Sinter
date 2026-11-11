@@ -21,3 +21,8 @@ test("the main loop's, a read of its own answer, another ask or another tool's c
   expect(shell(RECORD, 'a1', 'Read')).toBe(false)
   expect(shell(42, 'a1')).toBe(false)
 })
+
+test("a subagent's answer recorded through Monitor is caught too (M8)", () => {
+  expect(shell(RECORD, 'a1', 'Monitor')).toBe(true)
+  expect(shell(RECORD, undefined, 'Monitor')).toBe(false)
+})

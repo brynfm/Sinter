@@ -93,3 +93,12 @@ test("a fact command's event carries when the call started; another event none",
   expect(event.kind === 'shell' && event.startedAt).toBe(1_700_000_000_000)
   expect(withResult({ kind: 'shell', command: 'task-start p.md 3' }, '', 5)).toEqual({ kind: 'shell', command: 'task-start p.md 3' })
 })
+
+test("the Monitor tool's command counts as a shell command (M8)", () => {
+  const { gates } = compileGates(['Scripts[\\\\/]netcheck\\.ps1\\b'])
+  expect(toolEvent({ tool: 'Monitor', command: 'bash x/task-done p.md 3 b -- t' }, [])).toEqual({ kind: 'shell', command: 'bash x/task-done p.md 3 b -- t' })
+  expect(toolEvent({ tool: 'Monitor', command: 'git status' }, gates)).toBe(null)
+  expect(toolEvent({ tool: 'Monitor', command: 'Scripts\\netcheck.ps1' }, gates)).toEqual({ kind: 'shell', command: 'Scripts\\netcheck.ps1' })
+  expect(factEvent({ tool: 'Monitor', command: 'git commit -m x' }, {})).toEqual({ kind: 'shell', command: 'git commit -m x', factsOnly: true })
+  expect(factEvent({ tool: 'Monitor', command: 'git commit -m x' }, { deny: 'no' })).toBe(null)
+})

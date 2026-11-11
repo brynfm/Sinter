@@ -4,7 +4,7 @@
 // slip, not a determined caller (an argv built in `python -c`, a script file, or no mod at all get past); the rule
 // itself is remote.md's "never from an agent".
 
-import { SESSIONS_TOOL } from './sessionstool.ts'
+import { SESSIONS_TOOL, isShellTool } from './sessionstool.ts'
 
 export const AGENT_ANSWER_DENY = "Only the coordinator's own conversation records the user's answer: tell your caller."
 
@@ -17,7 +17,7 @@ const isOption = (word: string, option: string) => {
 export const answersByAgent = (e: { tool: string; agentId?: string; command?: unknown; args?: unknown }): boolean => {
   if (e.agentId === undefined) return false
   let words: string[]
-  if ((e.tool === 'Bash' || e.tool === 'PowerShell') && typeof e.command === 'string')
+  if (isShellTool(e.tool) && typeof e.command === 'string')
     words = e.command.split(/\s+/).map(word => word.replace(/^["']|["']$/g, ''))
   else if (e.tool === SESSIONS_TOOL && Array.isArray(e.args))
     words = e.args.filter((word): word is string => typeof word === 'string')

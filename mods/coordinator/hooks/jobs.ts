@@ -2,6 +2,8 @@
 // process: a workflow skill's name, a plan script's name anywhere in a shell command, or one of the project's gate
 // patterns (board --json `gates`). Pure; register.ts sends what passes.
 
+import { isShellTool } from './sessionstool.ts'
+
 // sessions_jobs.SKILL_STAGES's keys and SCRIPTS: tests/test_job_rules.py holds the lists equal.
 export const MAPPED_SKILLS = ['brainstorming', 'writing-plans', 'executing-plans', 'subagent-driven-development', 'requesting-code-review', 'code-review', 'security-review']
 export const PLAN_SCRIPTS = ['task-start', 'task-brief', 'task-done', 'review-package']
@@ -43,7 +45,7 @@ export const toolEvent = (e: ToolCall, gates: RegExp[]): JobEvent | null => {
   if (e.agentId !== undefined) return null
   if (e.tool === 'Skill' && typeof e.skill === 'string' && MAPPED_SKILLS.includes(skillName(e.skill)))
     return { kind: 'skill', skill: e.skill, args: typeof e.args === 'string' ? e.args : '' }
-  if ((e.tool === 'Bash' || e.tool === 'PowerShell') && typeof e.command === 'string') {
+  if (isShellTool(e.tool) && typeof e.command === 'string') {
     const command = e.command
     if (PLAN_SCRIPTS.some(name => command.includes(name)) || gates.some(gate => gate.test(command))) return { kind: 'shell', command }
   }
@@ -60,7 +62,7 @@ export const answered = (result: { deny?: unknown; isError?: unknown }) => resul
 // A shell call that may show a job fact, as a facts-only event (never a stage move): a subagent's too (its work is the
 // job's), a failed one too (a test run that failed exits 1); a refused one never ran: none.
 export const factEvent = (e: ToolCall, result: { deny?: unknown }): JobEvent | null =>
-  result.deny === undefined && (e.tool === 'Bash' || e.tool === 'PowerShell') && typeof e.command === 'string' && factCommand(e.command)
+  result.deny === undefined && isShellTool(e.tool) && typeof e.command === 'string' && factCommand(e.command)
     ? { kind: 'shell', command: e.command, factsOnly: true } : null
 
 const headAndTail = (text: string): string =>
