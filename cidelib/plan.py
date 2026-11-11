@@ -10,7 +10,7 @@ from cidelib import extensions
 from cidelib import settings as owned_settings
 from cidelib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
                             expand, harness_flag, list_line, local_list, posix, read_json, refuse_into_plugin,
-                            refuse_links)
+                            refuse_links, sessions_notes)
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
 CHANGES = (ADD, REPLACE, REMOVE, RETIRE, EDITED)
@@ -218,6 +218,8 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     flags that name this plan's list and root (default --machine <name>)."""
     command = f'--machine {ctx.machine_name}' if command is None else command
     out = [heading(ctx)]
+    out += [f'  note: {each} needs the sessions skill (it runs sessions.py; add "sessions" to "skills")'
+            for each in sessions_notes(ctx)]
     listed = local_list_item(ctx)
     if listed is not None:
         out.append(f'  {listed.action:<8} {listed.id} ({listed.why})')

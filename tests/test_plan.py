@@ -133,3 +133,52 @@ def test_the_plan_text_names_each_change_counts_the_same_and_shows_claude_md_lin
     assert '--discard CLAUDE.md' in text
     # The first apply has no record to name the machine: the printed command must carry it (acceptance, Task 9).
     assert 'cide.py install --machine home --apply' in text
+
+
+SESSIONS_HOOKS = {'hooks': {
+    'SessionEnd': [{'matcher': 'clear', 'hooks': [
+        {'type': 'command', 'command': '{python} "{claude}/hooks/compact-handoff.py"'},
+        {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" after-clear'}]}],
+    'PreToolUse': [{'matcher': 'AskUserQuestion', 'hooks': [
+        {'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" remote --hook'}]}]}}
+ASK = 'settings:hooks.PreToolUse.AskUserQuestion:'
+
+
+def sessions_world(tmp_path, skills):
+    world = World(tmp_path)
+    world.cide_file('skills/sessions/skill/SKILL.md', 'S')
+    world.shared(SESSIONS_HOOKS)
+    world.machine({'root': 'C:/Dev', 'skills': skills, 'rules': ['one']})
+    return world
+
+
+def test_a_list_without_sessions_gets_no_hook_that_runs_its_script(tmp_path):
+    items = items_of(sessions_world(tmp_path, []))
+    assert not any(each.startswith(ASK) for each in items)
+    assert not any('after-clear' in each for each in items)
+    assert any('compact-handoff' in each for each in items)  # a hook naming no skill stays
+
+
+def test_a_list_with_sessions_keeps_both_hooks(tmp_path):
+    items = items_of(sessions_world(tmp_path, ['sessions']))
+    assert any(each.startswith(ASK) for each in items) and any('after-clear' in each for each in items)
+
+
+def test_dropping_sessions_plans_its_recorded_hooks_as_removals(tmp_path):
+    world = sessions_world(tmp_path, ['sessions'])
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    actions = {item_id: item.action for item_id, item in items_of(world).items()}
+    assert [action for item_id, action in actions.items() if item_id.startswith(ASK)] == ['remove']
+    assert [action for item_id, action in actions.items() if 'after-clear' in item_id] == ['remove']
+
+
+def test_the_plan_notes_a_rule_or_skill_that_runs_sessions_py_without_the_sessions_skill(tmp_path):
+    world = sessions_world(tmp_path, ['tracker'])
+    world.cide_file('rules/one.md', '# One\n\nRun `sessions.py busy` first.\n')
+    world.cide_file('skills/tracker/skill/SKILL.md', 'Step: sessions.py project p1 --json')
+    text = world.run('install', '--machine', 'home')[1]
+    assert '  note: rule one needs the sessions skill' in text
+    assert '  note: skill tracker needs the sessions skill' in text
+    world.machine({'root': 'C:/Dev', 'skills': ['tracker', 'sessions'], 'rules': ['one']})
+    assert 'needs the sessions skill' not in world.run('install', '--machine', 'home')[1]

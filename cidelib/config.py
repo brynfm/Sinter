@@ -455,7 +455,64 @@ def desired_settings(ctx: Context) -> dict:
         raise Refusal(f'"settings_remove" in {context_list_label(ctx)} must be a list of dotted keys.')
     for key in remove:
         merged = _without(merged, key)
-    return merged
+    return _without_absent_skills(ctx, merged)
+
+
+def skill_names(ctx: Context) -> set:
+    """Skills the list installs: its `skills` and its third-party packs' skill folders (a listing, no file read)."""
+    names = set(ctx.machine.get('skills', []))
+    for pack in ctx.machine.get('third_party', []):
+        folder = ctx.cide / 'third-party' / str(pack)
+        names |= {path.name for path in folder.iterdir() if path.is_dir()} if folder.is_dir() else set()
+    return names
+
+
+def _without_absent_skills(ctx: Context, merged: dict) -> dict:
+    """E-F1: a hook whose command runs <claude>/skills/<name>/ goes when the list installs no <name>: its script is not
+    there, and Python's exit 2 for a missing script blocks a PreToolUse call. A recorded one then plans `remove`."""
+    hooks = merged.get('hooks')
+    if not isinstance(hooks, dict):
+        return merged
+    names = skill_names(ctx)
+    inside = re.compile(re.escape(ctx.values['claude'] + '/skills/') + r'([^/"\s]+)/')
+
+    def wanted(hook) -> bool:
+        command = hook.get('command') if isinstance(hook, dict) else None
+        return not isinstance(command, str) or all(name in names for name in inside.findall(command))
+
+    kept = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            kept[event] = groups
+            continue
+        out = []
+        for group in groups:
+            inner = group.get('hooks') if isinstance(group, dict) else None
+            if not isinstance(inner, list) or not inner:
+                out.append(group)
+                continue
+            chosen = [hook for hook in inner if wanted(hook)]
+            if chosen:
+                out.append({**group, 'hooks': chosen})
+        if out:
+            kept[event] = out
+    return {key: kept if key == 'hooks' else value for key, value in merged.items() if key != 'hooks' or kept}
+
+
+SESSIONS_SCRIPT = b'sessions.py'
+
+
+def sessions_notes(ctx: Context) -> list[str]:
+    """A-F2: each rule or skill (SKILL.md) of the list that names sessions.py while the list installs no sessions
+    skill, as `rule <name>` / `skill <name>`; the Claude plan shows each as a note."""
+    if ctx.harness != CLAUDE or 'sessions' in skill_names(ctx):
+        return []
+    found = [f'rule {name}' for name, data in rule_parts(ctx) if SESSIONS_SCRIPT in data]
+    for path, want in skills_wanted(ctx).items():
+        parts = path.split('/')
+        if len(parts) == 3 and parts[2] == 'SKILL.md' and SESSIONS_SCRIPT in want.data:
+            found.append(f'skill {parts[1]}')
+    return found
 
 
 def split_parts(text: str) -> list[tuple[str, str]]:
