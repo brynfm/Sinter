@@ -184,3 +184,44 @@ def test_the_command_line_takes_publish_and_loop_only_with_it(tmp_path, monkeypa
     assert read_data(tmp_path)['board'] is not None
     assert cli(tmp_path, 'board', '--loop', **TERRAIN) == 2
     assert '--loop goes with --publish' in capsys.readouterr().out
+
+
+def failing_ticks(monkeypatch, failing):
+    """`_publish` raising OSError at the calls numbered in `failing` (1 = the foreground write); the calls made."""
+    real = publish._publish
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(None)
+        if len(calls) in failing:
+            raise OSError('board-data.js is held by another program')
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(publish, '_publish', flaky)
+    return calls
+
+
+def test_an_unexpected_error_in_the_loop_is_said_and_the_loop_carries_on(tmp_path, monkeypatch, capsys):
+    # F10: one held file at one tick ended the background loop; the page went stale and nothing said why
+    coordinated_crew(tmp_path)
+    page(tmp_path, monkeypatch)
+    calls = failing_ticks(monkeypatch, {2})
+    waits = []
+    sleep = stop_after(3)
+    assert run(tmp_path, loop=True, sleep=lambda seconds: waits.append(seconds) or sleep(seconds), clock=ticking()) == 0
+    assert len(calls) == 4  # the foreground write, then three ticks
+    assert waits[:3] == [120, 240, 120]  # backed off after the failed tick, back to two minutes after a good one
+    said = [line for line in capsys.readouterr().out.splitlines() if 'board:' in line]
+    assert said == ['  board: board-data.js is held by another program', '  board: readable again.']
+
+
+def test_errors_running_back_off_to_a_cap_and_are_said_once(tmp_path, monkeypatch, capsys):
+    coordinated_crew(tmp_path)
+    page(tmp_path, monkeypatch)
+    failing_ticks(monkeypatch, set(range(2, 20)))
+    waits = []
+    sleep = stop_after(7)
+    assert run(tmp_path, loop=True, sleep=lambda seconds: waits.append(seconds) or sleep(seconds), clock=ticking()) == 0
+    cap = publish.BACKOFF_MOST.total_seconds()
+    assert waits[:7] == [120, 240, 480, 960, min(1920, cap), cap, cap]
+    assert sum('held by another program' in line for line in capsys.readouterr().out.splitlines()) == 1

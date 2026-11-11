@@ -20,6 +20,7 @@ from sessions_tokens import start_detached_update
 PAGE_FILES = ('index.html', 'style.css', 'app.js')  # as the mod's copyPage
 TICK = timedelta(minutes=2)  # as the mod's TICK_MS: the page calls data stale past two missed writes
 TOKENS_EVERY = timedelta(minutes=60)  # as the mod's TOKENS_EVERY_MS: the token scan started once an hour
+BACKOFF_MOST = timedelta(minutes=30)  # longest wait after unexpected errors running (a held file, unreadable records)
 
 
 def page_folder() -> Path:
@@ -86,7 +87,9 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> int:
     """`board --publish`: the page and board-data.js once; with `--loop`, again every two minutes until stopped (run
     it as a background command in the coordinator's session, so it ends with that session), and the token scan
-    started detached once an hour, as the mod's tick does (it returns at once; a start that fails is skipped)."""
+    started detached once an hour, as the mod's tick does (it returns at once; a start that fails is skipped). The
+    first write is strict; in the loop an unexpected error is one `board:` line and a longer wait, and only an
+    interrupt ends it."""
     source = page_folder()
     if not all((source / name).is_file() for name in PAGE_FILES):
         raise Refusal(f'The board page is not installed beside sessions.py ({source.as_posix()}): run '
@@ -96,12 +99,18 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
     if error:
         print(f'  board: {error}')
     tokens_at: datetime | None = None
+    failures = 0  # unexpected errors running: each doubles the wait, at most BACKOFF_MOST
     try:
         while loop:
-            sleep(TICK.total_seconds())
+            sleep(min(TICK * 2 ** failures, BACKOFF_MOST).total_seconds())
             said = error
             at = clock()
-            path, error = _publish(root, env, at, state_of, source)
+            try:
+                path, error = _publish(root, env, at, state_of, source)
+                failures = 0
+            except Exception as failure:  # noqa: BLE001 - a background loop nobody watches: say it, carry on
+                failures += 1
+                error = str(failure) or type(failure).__name__
             if error != said:
                 print(f'  board: {error}' if error else '  board: readable again.')
             if tokens_at is None or at - tokens_at >= TOKENS_EVERY:
