@@ -6,7 +6,8 @@ at a blob or tree. A pattern scan catches common keys, not every secret.
 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
-Stdlib only: runs outside the skill's imports, from the pushing repo's root."""
+One `git show` per pushed commit, no timeout: a push of many commits takes its time; a git that hangs hangs
+the push (Ctrl+C stops it, refused). Stdlib only: runs outside the skill's imports, from the pushing repo's root."""
 from __future__ import annotations
 
 import os
@@ -124,8 +125,9 @@ def added_lines(diff: str) -> list[tuple[str, int, str]]:
 # User config must not change the text scanned: no external diff, no textconv, every path, plain colourless text.
 # `-m --first-parent`: a merge shows all it brings against its first parent, its conflict resolution included.
 # `--root`: a root commit shows its files even under `log.showRoot=false`.
-SHOW = ['show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color', '--text', '--format=', '-m',
-        '--first-parent', '--root']
+# `core.quotePath=false`: a non-ASCII path is named as written, not in octal: the session needs it to remove the key.
+SHOW = ['-c', 'core.quotePath=false', 'show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color',
+        '--text', '--format=', '-m', '--first-parent', '--root']
 
 
 def _content(label: str, text: str) -> list[tuple[str, int, str]]:
@@ -160,7 +162,7 @@ def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str) -> lis
     elif kind == 'blob':
         found += _content(ref, _git('cat-file', 'blob', sha))
     elif kind == 'tree':
-        for entry in _git('ls-tree', '-r', '-z', sha).split('\0'):
+        for entry in _git('-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', sha).split('\0'):
             info, _, path = entry.partition('\t')
             fields = info.split(' ')
             if len(fields) == 3 and fields[1] == 'blob':

@@ -59,10 +59,10 @@ def test_the_coordinator_tools_call_is_refused(here, capsys):
 def test_the_terminal_switches_and_shows(here, capsys):
     root, folder = here
     assert cli(root, 'mode', 'autonomous', '--start', '07:30', '--share', '40') == 0
-    assert capsys.readouterr().out == 'mode: autonomous\n'
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 07:30, share 40%\n'
     assert (setting(folder, 'mode'), setting(folder, 'dayStart'), setting(folder, 'share')) == ('autonomous', '07:30', 40)
     assert cli(root, 'mode', **me(root)) == 0
-    assert capsys.readouterr().out == 'mode: autonomous\n'
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 07:30, share 40%\n'
     assert cli(root, 'mode', 'attended') == 0
     assert capsys.readouterr().out == 'mode: attended\n'
     assert setting(folder, 'mode') == 'attended'
@@ -137,3 +137,69 @@ def test_rewrite_without_an_action_is_refused(here, capsys):
     assert cli(root, 'mode', '--rewrite') == 2
     assert 'go with mode autonomous' in capsys.readouterr().out
     assert setting(folder, 'mode') is None
+
+
+# -- final review N1, N6 -------------------------------------------------------------------------------------------
+
+import sqlite3  # noqa: E402
+
+import sessions  # noqa: E402
+import sessions_autonomous as auto  # noqa: E402
+from helpers import NOW  # noqa: E402
+
+
+def test_show_and_switch_print_the_start_hour_and_share(here, capsys):
+    """N6: start hour and share visible; no share stored = no weekly gate, said so."""
+    root, _ = here
+    assert cli(root, 'mode', 'autonomous', '--start', '07:30', '--share', '40') == 0
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 07:30, share 40%\n'
+    assert cli(root, 'mode', **me(root)) == 0
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 07:30, share 40%\n'
+
+
+def test_no_share_says_the_week_is_not_gated(here, capsys):
+    root, _ = here
+    assert cli(root, 'mode', 'autonomous') == 0
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 08:00, no share: the week is not gated\n'
+
+
+def boom(*args, **kwargs):
+    raise sqlite3.OperationalError('database is locked')
+
+
+def terminal(root):
+    return {'CLAUDE_CONFIG_DIR': str(root)}
+
+
+def test_a_failed_switch_on_undoes_the_section_and_the_hook(here, capsys, monkeypatch):
+    """N1: the section and hook this run wrote go when the switch fails: CLAUDE.md never grants autonomy while
+    the mode says attended."""
+    root, folder = here
+    original = b'# Acme\n'
+    (folder / 'CLAUDE.md').write_bytes(original)
+    monkeypatch.setattr(store, 'set_setting', boom)
+    with pytest.raises(sqlite3.OperationalError):
+        sessions.run_mode(root, terminal(root), NOW, 'autonomous', None, None, False)
+    assert (folder / 'CLAUDE.md').read_bytes() == original
+    assert auto.hook_state(folder) == 'absent'
+
+
+def test_a_failed_hook_install_undoes_the_section(here, capsys, monkeypatch):
+    root, folder = here
+    def broken(project, scanner=auto.SCANNER_PATH):
+        raise PermissionError('hooks folder read-only')
+    monkeypatch.setattr(auto, 'install_hook', broken)
+    with pytest.raises(PermissionError):
+        sessions.run_mode(root, terminal(root), NOW, 'autonomous', None, None, False)
+    assert not (folder / 'CLAUDE.md').exists() and setting(folder, 'mode') is None
+
+
+def test_a_failed_switch_off_leaves_the_section_and_hook_with_the_mode(here, capsys, monkeypatch):
+    """N1: off writes the mode first; a database failure leaves all three autonomous, consistent."""
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous') == 0
+    monkeypatch.setattr(store, 'set_setting', boom)
+    with pytest.raises(sqlite3.OperationalError):
+        sessions.run_mode(root, terminal(root), NOW, 'attended', None, None, False)
+    assert auto.section_state(folder / 'CLAUDE.md', auto.template_text()) == 'same'
+    assert auto.hook_state(folder) == 'ours' and setting(folder, 'mode') == 'autonomous'

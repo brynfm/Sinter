@@ -102,7 +102,7 @@ def test_writing_over_the_same_section_changes_nothing(tmp_path):
     path = tmp_path / 'CLAUDE.md'
     auto.write_section(path, TEMPLATE)
     first = path.read_bytes()
-    assert auto.write_section(path, TEMPLATE) == 'written'
+    assert auto.write_section(path, TEMPLATE) == 'same'
     assert path.read_bytes() == first
 
 
@@ -169,7 +169,7 @@ def test_mode_writes_the_shipped_template_and_attended_removes_it(here, capsys):
     original = b'# Acme\r\n\r\nRules.\r\n'
     (folder / 'CLAUDE.md').write_bytes(original)
     assert cli(root, 'mode', 'autonomous') == 0
-    assert capsys.readouterr().out == 'mode: autonomous\n'
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 08:00, no share: the week is not gated\n'
     text = (folder / 'CLAUDE.md').read_bytes()
     assert HEADING.encode() in text and b'\n' not in text.replace(b'\r\n', b'')
     assert auto.section_state(folder / 'CLAUDE.md', auto.template_text()) == 'same'
@@ -191,7 +191,7 @@ def test_mode_over_an_edited_section_refuses_without_rewrite(here, capsys):
     assert capsys.readouterr().out == 'edited by hand: run with --rewrite to replace it\n'
     assert path.read_bytes() == original and setting(folder, 'mode') is None
     assert cli(root, 'mode', 'autonomous', '--rewrite') == 0
-    assert capsys.readouterr().out == 'mode: autonomous\n'
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 08:00, no share: the week is not gated\n'
     assert auto.section_state(path, auto.template_text()) == 'same'
 
 
@@ -203,7 +203,7 @@ def test_attended_keeps_an_edited_section_and_still_switches(here, capsys):
     edited_bytes = path.read_bytes()
     capsys.readouterr()
     assert cli(root, 'mode', 'attended') == 0
-    assert capsys.readouterr().out == 'edited by hand: remove it yourself\nmode: attended\n'
+    assert capsys.readouterr().out == 'edited by hand: remove it yourself\nmode: attended (section left)\n'
     assert path.read_bytes() == edited_bytes and setting(folder, 'mode') == 'attended'
 
 
@@ -219,7 +219,7 @@ def test_mode_shows_the_integrity_label(here, capsys):
     assert auto.mode_label(folder) == 'autonomous (section missing)'
     capsys.readouterr()
     assert cli(root, 'mode', **me(root)) == 0
-    assert capsys.readouterr().out == 'mode: autonomous (section missing)\n'
+    assert capsys.readouterr().out == 'mode: autonomous (section missing)\nstart 08:00, no share: the week is not gated\n'
 
 
 def board(root):
@@ -267,3 +267,128 @@ def test_the_board_header_says_normal_for_a_normal_day(tmp_path):
 def test_the_days_own_text_says_day_not_mode():
     day = sessions.Day(id='2026-10-06T19:12:00Z', closed='', auto=True, at_once=2, total=12)
     assert sessions._day_text(day) == 'auto day, 2 working at once, at most 12 tasks'
+
+
+# -- final review: fences, copies, links, endings, an older template --------------------------------------------
+
+
+def test_a_heading_inside_a_fence_neither_starts_nor_ends_the_section(tmp_path):
+    """T2-M1: a fenced `## ` line is text, not a heading; --rewrite never replaces the user's text after it."""
+    path = tmp_path / 'CLAUDE.md'
+    fenced = b'```\n## Decisions: autonomous project\n```\n'
+    path.write_bytes(b'# P\n\n' + fenced + b'\n## Mine\n\nKept.\n')
+    assert auto.section_state(path, TEMPLATE) == 'missing'
+    inside = b'~~~\n# not a heading\n~~~\n'
+    path.write_bytes(section_bytes() + inside + b'\n## Mine\n\nKept.\n')
+    assert auto.section_state(path, TEMPLATE) == 'edited'
+    assert auto.write_section(path, TEMPLATE, rewrite=True) == 'replaced'
+    assert path.read_bytes() == section_bytes() + b'\n## Mine\n\nKept.\n'
+
+
+def test_a_second_copy_reads_edited_and_is_never_removed(tmp_path):
+    """T2-M2: off would remove the first copy and leave a template-equal second granting autonomy."""
+    path = tmp_path / 'CLAUDE.md'
+    original = section_bytes() + b'\n' + section_bytes()
+    path.write_bytes(original)
+    assert auto.section_state(path, TEMPLATE) == 'edited'
+    assert auto.remove_section(path, TEMPLATE) == 'edited-kept'
+    assert auto.write_section(path, TEMPLATE) == 'refused-edited'
+    assert path.read_bytes() == original
+
+
+def test_a_linked_claude_md_is_written_through_to_its_target(tmp_path):
+    """T2-M4: the link stays a link; its target gets the section and loses it."""
+    target = tmp_path / 'shared' / 'CLAUDE.md'
+    target.parent.mkdir()
+    target.write_bytes(b'# Shared\n')
+    path = tmp_path / 'CLAUDE.md'
+    try:
+        path.symlink_to(target)
+    except OSError as error:
+        pytest.skip(f'no symlink here: {error}')
+    assert auto.write_section(path, TEMPLATE) == 'written'
+    assert path.is_symlink() and target.read_bytes() == b'# Shared\n\n' + section_bytes()
+    assert auto.remove_section(path, TEMPLATE) == 'removed'
+    assert path.is_symlink() and target.read_bytes() == b'# Shared\n'
+
+
+def test_mixed_line_endings_are_restored_byte_for_byte(tmp_path):
+    path = tmp_path / 'CLAUDE.md'
+    original = b'# P\r\nLF line.\nCRLF line.\r\n'
+    path.write_bytes(original)
+    assert auto.write_section(path, TEMPLATE) == 'written'
+    assert path.read_bytes() == original + b'\r\n' + section_bytes(b'\r\n')
+    assert auto.remove_section(path, TEMPLATE) == 'removed'
+    assert path.read_bytes() == original
+
+
+def test_an_empty_file_gets_the_section_alone(tmp_path):
+    path = tmp_path / 'CLAUDE.md'
+    path.write_bytes(b'')
+    assert auto.write_section(path, TEMPLATE) == 'written'
+    assert path.read_bytes() == section_bytes()
+
+
+def test_a_top_title_after_the_section_ends_it(tmp_path):
+    path = tmp_path / 'CLAUDE.md'
+    original = b'# P\n\n' + section_bytes() + b'# Title\n\nText.\n'
+    path.write_bytes(original)
+    assert auto.section_state(path, TEMPLATE) == 'same'
+    assert auto.remove_section(path, TEMPLATE) == 'removed'
+    assert path.read_bytes() == b'# P\n# Title\n\nText.\n'
+
+
+OLD = f'{HEADING}\n\n- An older rule.\n'
+
+
+def test_a_section_from_an_older_template_is_rewritten_and_removed_unasked(tmp_path):
+    """N3: the hash of what was written tells an older template from a hand edit."""
+    path = tmp_path / 'CLAUDE.md'
+    path.write_bytes(b'# P\n')
+    auto.write_section(path, OLD)
+    written = auto.section_hash(OLD)
+    assert auto.section_state(path, TEMPLATE, written) == 'older template'
+    assert auto.section_state(path, TEMPLATE) == 'edited'
+    assert auto.write_section(path, TEMPLATE, written=written) == 'replaced'
+    assert auto.section_state(path, TEMPLATE) == 'same'
+    auto.write_section(path, OLD, rewrite=True)
+    assert auto.remove_section(path, TEMPLATE, written=written) == 'removed'
+    assert path.read_bytes() == b'# P\n'
+
+
+def test_mode_rewrites_an_older_template_and_the_label_says_so(here, capsys, monkeypatch):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous') == 0
+    newer = folder / 'newer.md'
+    newer.write_text(auto.template_text() + '- One more rule.\n', encoding='utf-8')
+    monkeypatch.setattr(auto, 'TEMPLATE_PATH', newer)
+    assert auto.mode_label(folder).startswith('autonomous (section older template)')
+    capsys.readouterr()
+    assert cli(root, 'mode', 'autonomous') == 0
+    assert capsys.readouterr().out.startswith('mode: autonomous\n')
+    assert auto.section_state(folder / 'CLAUDE.md', auto.template_text()) == 'same'
+
+
+def test_mode_attended_removes_an_older_template(here, capsys, monkeypatch):
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous') == 0
+    newer = folder / 'newer.md'
+    newer.write_text(auto.template_text() + '- One more rule.\n', encoding='utf-8')
+    monkeypatch.setattr(auto, 'TEMPLATE_PATH', newer)
+    capsys.readouterr()
+    assert cli(root, 'mode', 'attended') == 0
+    assert capsys.readouterr().out == 'mode: attended\n'
+    assert not (folder / 'CLAUDE.md').exists()
+
+
+def test_attended_with_a_section_left_says_so(here, capsys):
+    """N2: an edited section kept after off still grants autonomy (D3): the label shows it."""
+    root, folder = here
+    assert cli(root, 'mode', 'autonomous') == 0
+    path = folder / 'CLAUDE.md'
+    path.write_bytes(path.read_bytes() + b'One more line by hand.\n')
+    assert cli(root, 'mode', 'attended') == 0
+    assert capsys.readouterr().out.endswith('edited by hand: remove it yourself\nmode: attended (section left)\n')
+    assert auto.mode_label(folder) == 'attended (section left)'
+    path.unlink()
+    assert auto.mode_label(folder) == 'attended'

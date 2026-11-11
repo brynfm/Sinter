@@ -7,6 +7,8 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -142,10 +144,11 @@ def template_text() -> str:
 
 def mode_label(root: Path) -> str:
     """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity and
-    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say)."""
+    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say). Attended with a
+    section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
     if read_mode(root) == ATTENDED:
-        return ATTENDED
-    state = section_state(root / CLAUDE_MD, template_text())
+        return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
+    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root))
     label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
     return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
 
@@ -169,13 +172,21 @@ def _sh_quoted(path: Path) -> str:
     return "'" + path.as_posix().replace("'", "'\\''") + "'"
 
 
+# The scan runs one `git show` per pushed commit with no timeout (T3-M3): slow on a long push, never skipped.
 def hook_text(scanner: Path) -> str:
     return (f'#!/bin/sh\n{HOOK_MARKER}\n# Installed by mode autonomous; the skill moved -> file not found -> every '
             f'push refused: switch mode autonomous again.\nexec {PYTHON} {_sh_quoted(scanner)} "$@"\n')
 
 
 def chain_line(scanner: Path = SCANNER_PATH) -> str:
-    return f'{PYTHON} {_sh_quoted(scanner)} "$@" || exit 1'
+    """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): the
+    ref lines are saved, fed to the scan, then replayed as the hook's stdin (heredoc), so its own work (git-lfs
+    reads them) still gets them. Unindented: the heredoc's closing word must start its line."""
+    return ('cide_refs=$(cat)\n'
+            f'printf \'%s\\n\' "$cide_refs" | {PYTHON} {_sh_quoted(scanner)} "$@" || exit 1\n'
+            'exec 0<<CIDE_REFS\n'
+            '$cide_refs\n'
+            'CIDE_REFS')
 
 
 def _marked(hook: Path) -> bool | None:
@@ -244,22 +255,70 @@ def _split(data: bytes) -> tuple[bytes, bytes, bytes]:
 _TOP_HEADING = re.compile(rb'##?(?:[ \t]|$)')  # `# ` or `## ` ends the section; `### ` stays inside
 
 
-def _find(body: bytes) -> tuple[int, int, bool] | None:
-    """The section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to EOF);
-    None when absent. Blank lines after it stay outside: bytes outside the section are never touched."""
+def _locate(body: bytes) -> tuple[tuple[int, int, bool] | None, int]:
+    """The first section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to
+    EOF), None when absent; and how many heading lines the file holds (2+ = a copy: `edited`, T2-M2). Lines inside a
+    ``` or ~~~ fence are text, never a heading (T2-M1). Blank lines after it stay outside: bytes outside the section
+    are never touched."""
     heading = HEADING.encode('utf-8')
-    offset, start, end = 0, None, 0
+    offset, end, copies = 0, 0, 0
+    start: int | None = None
+    found: tuple[int, int, bool] | None = None
+    fence: bytes | None = None
     for line in body.splitlines(keepends=True):
         bare = line.rstrip(b'\r\n')
-        if start is None:
-            if bare.rstrip() == heading:
+        unindented = bare.lstrip(b' ')
+        marker = unindented[:3] if len(bare) - len(unindented) <= 3 else b''
+        inside = start is not None and found is None
+        if fence is not None or marker in (b'```', b'~~~'):
+            fence = None if fence is not None and marker == fence else fence or marker
+            if inside:
+                end = offset + len(line)
+        elif bare.rstrip() == heading:
+            copies += 1
+            if start is None:
                 start, end = offset, offset + len(line)
-        elif _TOP_HEADING.match(bare):
-            return start, end, False
-        elif bare.strip():
+            elif inside:
+                found = (start, end, False)
+        elif start is not None and inside and _TOP_HEADING.match(bare):
+            found = (start, end, False)
+        elif inside and bare.strip():
             end = offset + len(line)
         offset += len(line)
-    return None if start is None else (start, end, True)
+    if start is not None and found is None:
+        found = (start, end, True)
+    return found, copies
+
+
+def _find(body: bytes) -> tuple[int, int, bool] | None:
+    return _locate(body)[0]
+
+
+def section_hash(template: str) -> str:
+    """sha256 of the section as compared (_normal): stored as `sectionWritten` when `mode autonomous` writes it, so a
+    section from an older template is told from one edited by hand (N3)."""
+    return hashlib.sha256('\n'.join(_normal(template)).encode('utf-8')).hexdigest()
+
+
+def _written_hash(project: Path) -> str | None:
+    with _reading(project) as conn:
+        value = store.get_setting(conn, 'sectionWritten') if conn is not None else None
+    return value if isinstance(value, str) else None
+
+
+def _state(body: bytes, template: str, written: str | None) -> tuple[str, tuple[int, int, bool] | None]:
+    """(`same`, `older template` (equal to `written`, the hash of what was written), `edited` or `missing`; where)."""
+    found, copies = _locate(body)
+    if found is None:
+        return 'missing', None
+    if copies > 1:
+        return 'edited', found
+    lines = _section_of(body, found)
+    if lines == _normal(template):
+        return 'same', found
+    if written and section_hash('\n'.join(lines)) == written:
+        return 'older template', found
+    return 'edited', found
 
 
 def _section_of(body: bytes, found: tuple[int, int, bool]) -> list[str]:
@@ -280,17 +339,15 @@ def _separator(prefix: bytes, at_eof: bool) -> int:
     return first if not rest or _ending_length(rest) else 0
 
 
-def section_state(path: Path, template: str) -> str:
-    """`same` (equal to the template), `edited`, or `missing` (no file, or no section in it)."""
+def section_state(path: Path, template: str, written: str | None = None) -> str:
+    """`same` (equal to the template), `older template` (equal to `written`: what `mode` last wrote), `edited`, or
+    `missing` (no file, or no section in it)."""
     try:
         data = path.read_bytes()
     except FileNotFoundError:
         return 'missing'
     _, body, _ = _split(data)
-    found = _find(body)
-    if found is None:
-        return 'missing'
-    return 'same' if _section_of(body, found) == _normal(template) else 'edited'
+    return _state(body, template, written)[0]
 
 
 def _seen(path: Path) -> tuple[int, int] | None:
@@ -306,11 +363,13 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
     """Read-modify-write `path` under the project's own CLAUDE.md lock. `change(bytes, or None: no file)` gives
     (result, the new bytes; None: leave the file; b'': delete it), computed whole before anything is written; a
     file changed since it was read is refused untouched. `before_write`: the tests' change in between."""
+    linked = path.is_symlink()
+    target = path.resolve() if linked else path  # T2-M4: through a link to its target; os.replace keeps the link
     with _project_lock(path.parent, CLAUDE_MD_LOCK,
                        'CLAUDE.md is busy (another write holds it): try again in a moment.'):
-        seen = _seen(path)
+        seen = _seen(target)
         try:
-            data: bytes | None = path.read_bytes()
+            data: bytes | None = target.read_bytes()
         except FileNotFoundError:
             data = None
         result, new = change(data)
@@ -318,15 +377,15 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
             return result
         if before_write is not None:
             before_write()
-        if _seen(path) != seen:
+        if _seen(target) != seen:
             raise Refusal(CHANGED)
-        if not new:
+        if not new and not linked:  # a linked target is emptied, never deleted: it was not made for the section
             path.unlink()
             return result
-        temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+        temporary = target.with_name(f'{target.name}.{os.getpid()}.tmp')
         try:
             temporary.write_bytes(new)
-            os.replace(temporary, path)
+            os.replace(temporary, target)
         except OSError as error:
             raise Refusal(f'CLAUDE.md could not be written ({error.strerror or error}): run again.') from None
         finally:
@@ -335,38 +394,41 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
 
 
 def write_section(path: Path, template: str, rewrite: bool = False,
-                  before_write: Callable[[], None] | None = None) -> str:
+                  before_write: Callable[[], None] | None = None, written: str | None = None) -> str:
     """Put the template's section in CLAUDE.md: appended when absent (a new file holds it alone), in the file's line
-    ending, after one separating line ending. `written` (also when already equal), `replaced` (an edited one, only
-    with `rewrite`), or `refused-edited` (file untouched)."""
+    ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
+    `replaced` (an older template's, `written` = its hash; an edited one only with `rewrite`), or `refused-edited`
+    (file untouched)."""
     lines = _normal(template)
 
     def change(data: bytes | None) -> tuple[str, bytes | None]:
         bom, body, ending = _split(data or b'')
         section = ending.join(line.encode('utf-8') for line in lines) + ending
-        found = _find(body)
+        state, found = _state(body, template, written)
         if found is None:
             return 'written', bom + (body + ending if body else b'') + section
-        if _section_of(body, found) == lines:
-            return 'written', None
-        if not rewrite:
+        if state == 'same':
+            return 'same', None
+        if state == 'edited' and not rewrite:
             return 'refused-edited', None
         return 'replaced', bom + body[:found[0]] + section + body[found[1]:]
 
     return _edit_claude_md(path, change, before_write)
 
 
-def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None) -> str:
-    """Take a template-equal section out with its separator, restoring the bytes it was written over (a file left
-    empty is deleted: it was made for the section). `removed`, `edited-kept` (file untouched), or `absent`."""
+def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None,
+                   written: str | None = None) -> str:
+    """Take a template-equal section (or an older template's, `written` = its hash) out with its separator,
+    restoring the bytes it was written over (a file left empty is deleted: it was made for the section). `removed`,
+    `edited-kept` (file untouched), or `absent`."""
     def change(data: bytes | None) -> tuple[str, bytes | None]:
         if data is None:
             return 'absent', None
         bom, body, _ = _split(data)
-        found = _find(body)
+        state, found = _state(body, template, written)
         if found is None:
             return 'absent', None
-        if _section_of(body, found) != _normal(template):
+        if state == 'edited':
             return 'edited-kept', None
         start, end, at_eof = found
         return 'removed', bom + body[:start - _separator(body[:start], at_eof)] + body[end:]
@@ -374,32 +436,63 @@ def remove_section(path: Path, template: str, before_write: Callable[[], None] |
     return _edit_claude_md(path, change, before_write)
 
 
+def _read_or_none(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _put_back(path: Path, wrote: bytes | None, original: bytes | None) -> None:
+    """N1: a failed switch puts CLAUDE.md back as it was, unless changed since this run wrote `wrote`."""
+    def change(data: bytes | None) -> tuple[str, bytes | None]:
+        return ('put back', b'' if original is None else original) if data == wrote else ('left', None)
+
+    with contextlib.suppress(Refusal, OSError):
+        _edit_claude_md(path, change, None)
+
+
+def _week_line(project: Path) -> str:
+    """N6: the start hour and the share, or that no share gates the week (it counts 0 toward the 100% sum)."""
+    with _reading(project) as conn:
+        share = store.get_setting(conn, 'share') if conn is not None else None
+    gate = f'share {share}%' if isinstance(share, int) and _valid_share(share) else 'no share: the week is not gated'
+    return f'start {read_day_start(project)}, {gate}'
+
+
 def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | None, share: int | None,
              start: str | None, rewrite: bool) -> int:
     """Show the mode with the CLAUDE.md section's integrity (any caller), or switch it (the terminal only): on writes
-    the section (`rewrite`: over an edited one), off removes it unless edited by hand."""
+    the section (`rewrite`: over an edited one), off removes it unless edited by hand. Autonomous shows its start
+    hour and share too (N6). A switch never stops half done (N1): on undoes what it wrote when a later step fails;
+    off writes the mode first, then cleans up (a cleanup failure shows as `attended (section left)`)."""
     if action is None:
         if share is not None or start is not None or rewrite:
             raise Refusal('--share, --start and --rewrite go with mode autonomous.')
-        print(f'mode: {mode_label(find_caller(root, env, need_records=False).root)}')
+        shown = find_caller(root, env, need_records=False).root
+        print(f'mode: {mode_label(shown)}')
+        if read_mode(shown) == AUTONOMOUS:
+            print(_week_line(shown))
         return 0
     project = _terminal_caller(root, env)
+    path = project / CLAUDE_MD
     if action == ATTENDED:
         if share is not None or start is not None or rewrite:
             raise Refusal('mode attended takes no --share, --start or --rewrite.')
-        if remove_section(project / CLAUDE_MD, template_text()) == 'edited-kept':
+        written = _written_hash(project)
+        with _writing(project) as conn:
+            store.set_setting(conn, 'mode', ATTENDED)
+        if remove_section(path, template_text(), written=written) == 'edited-kept':
             print(EDITED_KEPT)
         if remove_hook(project) == 'unknown':
             print(f'git cannot say where this project\'s hooks are: a pre-push scan hook (usually '
                   f'{(project / ".git" / "hooks" / HOOK_NAME).as_posix()}) may remain and keep scanning pushes; '
                   f'delete it by hand to stop it.')
-        with _writing(project) as conn:
-            store.set_setting(conn, 'mode', ATTENDED)
         try:
             set_share_entry(env, project, None)
         except Refusal as refusal:  # the switch is made; its share stays registered until the file is fixed
             print(refusal)
-        print(f'mode: {ATTENDED}')
+        print(f'mode: {mode_label(project)}')
         return 0
     if start is not None and not _CLOCK.fullmatch(start):
         raise Refusal(f'--start is a time of day, HH:MM from 00:00 to 23:59 (got {start}).')
@@ -413,24 +506,37 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
             kept = store.get_setting(conn, 'share') if conn is not None else None
         share = kept if isinstance(kept, int) and _valid_share(kept) else None
     replaced = set_share_entry(env, project, share) if share is not None else None  # may refuse: nothing changed yet
+    template = template_text()
+    original, wrote = _read_or_none(path), None
+    had_ours = _marked(hooks / HOOK_NAME) is True
     try:
-        if write_section(project / CLAUDE_MD, template_text(), rewrite=rewrite) == 'refused-edited':
+        section = write_section(path, template, rewrite=rewrite, written=_written_hash(project))
+        if section == 'refused-edited':
             raise Refusal(EDITED_REFUSED)
+        if section != 'same':
+            wrote = _read_or_none(path)
         if install_hook(project) == 'foreign':
             print(f'{(hooks / HOOK_NAME).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
-                  f'add this line to it before its own work:\n  {chain_line()}')
+                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are:\n{chain_line()}')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', AUTONOMOUS)
+            store.set_setting(conn, 'sectionWritten', section_hash(template))
             if start is not None:
                 store.set_setting(conn, 'dayStart', start)
             if share is not None:
                 store.set_setting(conn, 'share', share)
     except BaseException:
+        if wrote is not None:  # the section this run wrote goes; the bytes before it come back
+            _put_back(path, wrote, original)
+        if not had_ours:  # the hook this run installed goes (remove_hook takes only ours)
+            with contextlib.suppress(OSError):
+                remove_hook(project)
         if share is not None:  # the switch failed: its share goes back to what it was
             with contextlib.suppress(Refusal, OSError):
                 set_share_entry(env, project, replaced)
         raise
     print(f'mode: {mode_label(project)}')
+    print(_week_line(project))
     return 0
 
 
@@ -636,6 +742,9 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
     day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
                    auto=True, pace=last.pace, roll=True)  # D6: always auto, even after a `day set --normal`
+    until = _parse_stamp(last.paused_until)
+    if until is not None and until > now:  # final review I3: a pause past the start hour (away till Monday) holds
+        day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)
     data = {**coordinator.data, 'day': _day_data(day),
             'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
     dropped = _dropped(coordinator.data)
@@ -677,6 +786,8 @@ LIVE_LIST = FILES_DIR / 'live.json'  # the coordinator mod's list of the project
 RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
 RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)
+RESTORE_SKEW = timedelta(minutes=5)  # a row stamped later than this ahead of now is not fresh (final review I2)
+_SESSION_ID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 RESTORE_TASK_WAIT_SECONDS = 60  # restore --at-logon: VS Code starts, the extension loads, then restore
 RESTORE_OPEN_TIMEOUT_SECONDS = 30  # a `code` that blocks (first-run dialog, broken wrapper) never hangs restore
 RESTORE_LOGON_OPEN_TIMEOUT_SECONDS = 120  # --at-logon's `code .`: a cold start at logon (disk, AV busy) is slow
@@ -698,14 +809,23 @@ def _is_windows() -> bool:
 
 
 def _live_list(project: Path) -> list[dict[str, object]] | None:
-    """live.json's rows with a string id, in its order; None when missing, unreadable or holding none."""
+    """live.json's rows whose id is a session id, in its order; None when missing, unreadable or holding none.
+    Any other id is skipped (final review I2): `code` is a .cmd shim run through cmd.exe, where `&` in an argument
+    runs a command."""
     try:
         parsed = json.loads((project / LIVE_LIST).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
     if not isinstance(parsed, list):
         return None
-    rows = [row for row in parsed if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id']]
+    rows = []
+    for row in parsed:
+        if not isinstance(row, dict):
+            continue
+        if isinstance(row.get('id'), str) and _SESSION_ID.fullmatch(row['id']):
+            rows.append(row)
+        else:
+            print('not a session id: skipped')
     return rows or None
 
 
@@ -834,7 +954,7 @@ def _open_window(command: list[str], cwd: Path) -> int:
 def _within_a_day(row: Mapping[str, object], now: datetime) -> bool:
     at = row.get('at')
     stamp = _parse_moment(at) if isinstance(at, str) else None
-    return stamp is not None and now - stamp <= RESTORE_STALE
+    return stamp is not None and now - stamp <= RESTORE_STALE and stamp - now <= RESTORE_SKEW
 
 
 def _name_and_short_id(row: Mapping[str, object]) -> str:

@@ -223,7 +223,7 @@ def test_mode_autonomous_installs_and_attended_removes(repo, capsys):
     root, folder = repo
     hook = folder / '.git' / 'hooks' / 'pre-push'
     assert cli(root, 'mode', 'autonomous') == 0
-    assert capsys.readouterr().out == 'mode: autonomous\n'
+    assert capsys.readouterr().out == 'mode: autonomous\nstart 08:00, no share: the week is not gated\n'
     assert auto.hook_state(folder) == 'ours' and auto.mode_label(folder) == 'autonomous'
     hook.unlink()
     assert auto.mode_label(folder) == 'autonomous (no push scan)'
@@ -242,7 +242,7 @@ def test_a_foreign_hook_is_kept_and_the_chaining_shown(repo, capsys):
     out = capsys.readouterr().out
     assert hook.read_bytes() == foreign and setting(folder, 'mode') == 'autonomous'
     assert f'\'{auto.SCANNER_PATH.as_posix()}\' "$@" || exit 1' in out
-    assert out.endswith('mode: autonomous (no push scan)\n')
+    assert out.endswith('mode: autonomous (no push scan)\nstart 08:00, no share: the week is not gated\n')
     assert auto.hook_state(folder) == 'foreign' and auto.mode_label(folder) == 'autonomous (no push scan)'
     assert cli(root, 'mode', 'attended') == 0
     assert hook.read_bytes() == foreign
@@ -391,7 +391,7 @@ def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
     auto.install_hook(folder, scanner=scanner)
     commit(folder, 'keys.txt', f'aws = {AWS}\n')
     push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
-    assert "'\\''" in auto.chain_line(scanner) and auto.chain_line(scanner).endswith(' "$@" || exit 1')
+    assert "'\\''" in auto.chain_line(scanner) and f'{auto._sh_quoted(scanner)} "$@" || exit 1' in auto.chain_line(scanner)
 
 
 def test_attended_says_when_git_cannot_find_the_hooks_folder(repo, monkeypatch, capsys):
@@ -415,3 +415,38 @@ def test_mode_label_reads_a_git_failure_as_no_push_scan(repo, monkeypatch, failu
     else:
         monkeypatch.setenv('PATH', str(folder / 'no-bin'))
     assert auto.mode_label(folder) == 'autonomous (no push scan)'
+
+
+def test_the_printed_chain_keeps_the_foreign_hooks_stdin(repo, tmp_path, capsys):
+    """Final review I4: git-lfs's pre-push reads the ref lines on stdin after our scan; the printed chain replays
+    them. The chain is pasted right after the shebang, as printed; the hook then echoes its stdin to a file."""
+    root, folder = repo
+    hook = folder / '.git' / 'hooks' / 'pre-push'
+    received = tmp_path / 'received.txt'
+    hook.write_bytes(b'#!/bin/sh\necho mine\n')
+    assert cli(root, 'mode', 'autonomous') == 0
+    out = capsys.readouterr().out.split('\n')
+    start = next(index for index, line in enumerate(out) if 'right after its shebang line' in line) + 1
+    end = next(index for index, line in enumerate(out) if line.startswith('mode: '))
+    chain = '\n'.join(out[start:end])
+    hook.write_bytes(f'#!/bin/sh\n{chain}\ncat > {auto._sh_quoted(received)}\n'.encode('utf-8'))
+    commit(folder, 'clean.txt', 'clean\n')
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert git(folder, 'push', 'origin', 'main').returncode == 0
+    assert f'refs/heads/main {head} refs/heads/main ' in received.read_text(encoding='utf-8')
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
+
+
+def test_the_section_says_no_scan_means_push_only_on_the_users_word():
+    """N5: a foreign hook means no scan; the section must not read as cleared to push then."""
+    text = ' '.join(auto.template_text().split())
+    assert 'No scan installed (`mode` shows `no push scan`): push only on the user\'s word.' in text
+
+
+def test_a_non_ascii_path_is_named_as_written(repo):
+    """T3-M2: the session needs the path to remove the key; git's default quotes it in octal."""
+    _, folder = repo
+    auto.install_hook(folder)
+    commit(folder, 'café.txt', f'aws = {AWS}\n')
+    push_fails_with(folder, 'main', 'café.txt: AWS access key at line 1')

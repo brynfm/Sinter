@@ -444,3 +444,30 @@ def test_cli_at_logon_dry_run_names_the_window_then_the_sessions(here, capsys):
     assert cli(root, 'restore', '--at-logon', '--dry-run') == 0
     assert capsys.readouterr().out == ('would open VS Code: code .\n'
                                        f'would open guns (fe81d7a0): code --open-url {URI}{SID_A}\n')
+
+
+def test_an_id_that_is_not_a_session_id_never_reaches_the_opener(here, capsys):
+    """Final review I2: `code` is a .cmd shim run through cmd.exe, so `&` in an id would run a command."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    put_list(folder, rows=[{'id': 'x&calc', 'name': 'evil', 'coordinator': False}, LIST[1]])
+    calls = Calls()
+    assert restore(root, calls) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_A]]
+    out = capsys.readouterr().out
+    assert out == 'not a session id: skipped\nopened guns (fe81d7a0)\n'
+
+
+def test_a_row_stamped_in_the_future_is_not_opened(here, capsys):
+    """Final review I2: a future `at` never keeps a row fresh; five minutes' clock skew still counts."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    path = folder / '.claude' / 'session-roles' / 'live.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([{**LIST[1], 'at': '2026-10-06T20:06:00Z'},
+                                {**LIST[0], 'at': '2026-10-06T20:05:00Z'}]), encoding='utf-8')
+    calls = Calls()
+    assert restore(root, calls) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_C]]
+    assert capsys.readouterr().out == ('older than 24 h: not opened: guns fe81d7a0\n'
+                                       'opened terrain (2a9d8f32), coordinator\n')

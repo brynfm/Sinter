@@ -291,3 +291,25 @@ def test_the_board_carries_the_project_mode(tmp_path, capsys, mode, label):
     found = json.loads(capsys.readouterr().out)['projectMode']
     assert found['mode'] == (mode or 'attended') and found['dayStart'] == '08:00'
     assert found['label'].startswith(label)
+
+
+def paused(root, until):
+    """setting() with yesterday's day left open and paused until `until` (a UTC stamp), then rolled."""
+    setting(root, close=False)
+    assert sessions.run_day(root, coordinator(root), YESTERDAY, 'pause', until=until, reason='away till Monday',
+                            state_of=alive) == 0
+
+
+def test_a_pause_past_the_start_hour_carries_to_the_rolled_day(tmp_path, capsys):
+    """Final review I3: the user paused until Monday; Saturday's roll keeps the day paused."""
+    paused(tmp_path, '2026-10-09T06:00:00Z')
+    assert roll(tmp_path, capsys)['rolled'] is True
+    day = data(tmp_path)['day']
+    assert (day.get('pausedUntil'), day.get('pauseReason')) == ('2026-10-09T06:00:00Z', 'away till Monday')
+
+
+def test_a_pause_ended_before_the_roll_is_not_carried(tmp_path, capsys):
+    paused(tmp_path, '2026-10-07T06:00:00Z')  # ended 30 minutes before ROLL
+    assert roll(tmp_path, capsys)['rolled'] is True
+    day = data(tmp_path)['day']
+    assert 'pausedUntil' not in day and 'pauseReason' not in day
