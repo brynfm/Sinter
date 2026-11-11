@@ -1,7 +1,11 @@
 """project_backup.py: what goes in, a real archive restored, what pruning may delete, a session refused."""
+import hashlib
+import os
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -43,7 +47,77 @@ def test_a_real_archive_is_encrypted_and_restores_whole(tmp_path):
     (staged / 'project' / 'a.txt').write_text('hello', encoding='utf-8')
     archive = tmp_path / 'a.7z'
     backup.archive_and_prove(staged, archive, 'test-password', tmp_path)
-    assert backup.seven_zip('l', str(archive), '-pwrong').returncode != 0
+    assert backup.seven_zip('l', str(archive), password='test-passwordx').returncode != 0
+    assert backup.seven_zip('l', str(archive), password='test-password').returncode == 0
+
+
+@pytest.mark.skipif(not backup.SEVEN_ZIP.is_file(), reason='no 7-Zip here')
+def test_a_password_fed_on_stdin_writes_and_opens_an_archive_and_a_wrong_one_is_refused(tmp_path):
+    # pins the 7-Zip behaviour the no-argv password relies on: bare -p on write, no -p on read, password on stdin
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'a.txt').write_text('hello', encoding='utf-8')
+    archive = tmp_path / 'a.7z'
+    assert backup.seven_zip('a', '-t7z', '-mhe=on', str(archive), f'{tmp_path / "src"}{os.sep}*', password='dummy-pw').returncode == 0
+    assert backup.seven_zip('l', str(archive), password='dummy-pw').returncode == 0
+    assert backup.seven_zip('l', str(archive), password='dummy-pwx').returncode != 0
+    assert backup.seven_zip('x', f'-o{tmp_path / "out"}', str(archive), password='dummy-pw').returncode == 0
+    assert (tmp_path / 'out' / 'a.txt').read_text(encoding='utf-8') == 'hello'
+
+
+def test_the_password_is_never_in_a_7_zip_command_line(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(command, **options):
+        calls.append((command, options))
+        return subprocess.CompletedProcess(command, 2 if command[1] == 'l' else 0, b'', b'')
+
+    monkeypatch.setattr(backup.subprocess, 'run', fake_run)
+    staged = tmp_path / 'staged'
+    staged.mkdir()
+    (staged / 'a.txt').write_text('hello', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='differ'):  # the fake restores nothing; all four 7-Zip runs happened first
+        backup.archive_and_prove(staged, tmp_path / 'a.7z', 'dummy-pw', tmp_path)
+    assert [command[1] for command, _ in calls] == ['a', 't', 'l', 'x']
+    for command, options in calls:
+        assert not any('dummy-pw' in part for part in command)
+        assert b'dummy-pw' in options['input']
+    assert '-p' in calls[0][0] and not any(part.startswith('-p') for command, _ in calls[1:] for part in command)
+    assert calls[2][1]['input'].startswith(b'dummy-pwx\n')
+
+
+def test_a_non_ascii_password_is_refused_before_7_zip_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup.subprocess, 'run', lambda *a, **k: pytest.fail('7-Zip must not run'))
+    with pytest.raises(RuntimeError, match='ASCII'):
+        backup.archive_and_prove(tmp_path, tmp_path / 'a.7z', 'pässword', tmp_path)
+
+
+def test_a_db_that_is_not_sqlite_is_copied_as_bytes_and_the_backup_goes_on(tmp_path, capsys):
+    source = tmp_path / 'src'
+    source.mkdir()
+    (source / 'x.db').write_bytes(b'not a database')
+    good = source / 'good.db'
+    with sqlite3.connect(good) as database:
+        database.execute('create table t (a)')
+        database.execute('insert into t values (1)')
+    database.close()
+    (source / 'z.txt').write_text('after', encoding='utf-8')
+    target = tmp_path / 'staged'
+    backup.stage([(source / name, f'project/{name}') for name in ('x.db', 'good.db', 'z.txt')], target)
+    assert (target / 'project' / 'x.db').read_bytes() == b'not a database'
+    assert (target / 'project' / 'z.txt').read_text(encoding='utf-8') == 'after'
+    with closing(sqlite3.connect(target / 'project' / 'good.db')) as copy:
+        assert copy.execute('select a from t').fetchall() == [(1,)]
+    assert f'copied as bytes: {source / "x.db"}' in capsys.readouterr().out
+
+
+def test_the_archive_is_hashed_in_chunks_never_read_whole(tmp_path, monkeypatch):
+    destination = tmp_path / 'dest'
+    archive = tmp_path / 'CIDE-backup_1.7z'
+    archive.write_bytes(b'x' * (3 * backup.HASH_CHUNK_BYTES + 5))
+    monkeypatch.setattr(Path, 'read_bytes', lambda self: pytest.fail('whole-file read'))
+    backup.deliver(archive, destination, 2, 'log')
+    assert (destination / archive.name).stat().st_size == archive.stat().st_size
+    assert backup.file_digest(archive) == hashlib.sha256(b'x' * (3 * backup.HASH_CHUNK_BYTES + 5)).hexdigest()
 
 
 def test_a_restore_that_differs_is_a_failure(tmp_path, monkeypatch):

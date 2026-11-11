@@ -6,6 +6,7 @@ nothing."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import hashlib
 import os
@@ -24,6 +25,7 @@ SEVEN_ZIP = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '7-Zip' /
 DROP_FOLDERS = {'__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', 'node_modules'}
 ARCHIVE_PREFIX = 'CIDE-backup_'
 VERIFIED = 'VERIFIED'
+HASH_CHUNK_BYTES = 1 << 20
 
 
 def memory_folder(project: Path, home: Path) -> Path:
@@ -53,33 +55,52 @@ def stage(files: list[tuple[Path, str]], target: Path) -> None:
         copy = target / name
         copy.parent.mkdir(parents=True, exist_ok=True)
         if source.suffix == '.db':  # a live database: its own backup call, never a torn copy
-            with sqlite3.connect(f'file:{source}?mode=ro', uri=True) as database, sqlite3.connect(copy) as out:
-                database.backup(out)
-            out.close()
+            try:
+                with contextlib.closing(sqlite3.connect(f'file:{source}?mode=ro', uri=True)) as database, \
+                        contextlib.closing(sqlite3.connect(copy)) as out:
+                    database.backup(out)
+            except sqlite3.Error:  # not SQLite, or locked: one odd file never stops the backup
+                shutil.copy2(source, copy)
+                print(f'copied as bytes: {source}')
         else:
             shutil.copy2(source, copy)
 
 
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        while chunk := handle.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def tree(folder: Path) -> dict[str, str]:
-    return {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in folder.rglob('*') if path.is_file()}
+    return {path.relative_to(folder).as_posix(): file_digest(path) for path in folder.rglob('*') if path.is_file()}
 
 
-def seven_zip(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([str(SEVEN_ZIP), *args], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
+def seven_zip(*args: str, password: str | None = None) -> subprocess.CompletedProcess:
+    """The password goes on stdin, never argv (a command line is readable by every process of the user). 7-Zip prompts
+    for it: `a` needs a bare -p (asks twice: enter, verify), every other command prompts by itself and a bare -p there
+    means an empty password. Proven on 7-Zip 26.01 (tests pin it)."""
+    if password is None:
+        return subprocess.run([str(SEVEN_ZIP), *args], capture_output=True, errors='replace', stdin=subprocess.DEVNULL)
+    command = [str(SEVEN_ZIP), *args[:1], *(['-p'] if args[0] == 'a' else []), *args[1:]]
+    return subprocess.run(command, capture_output=True, input=f'{password}\n{password}\n'.encode('ascii'))
 
 
 def archive_and_prove(staged: Path, archive: Path, password: str, work: Path) -> None:
     """Raises on any failed check: wrong password accepted, or a restored file that differs. -mhe=on without -p writes
     plaintext, so a refused wrong password is the proof it applied."""
-    if seven_zip('a', '-t7z', '-mhe=on', f'-p{password}', str(archive), f'{staged}{os.sep}*').returncode != 0:
+    if not password.isascii():  # stdin carries the console code page; a restore by hand types it in the GUI
+        raise RuntimeError('the password must be ASCII')
+    if seven_zip('a', '-t7z', '-mhe=on', str(archive), f'{staged}{os.sep}*', password=password).returncode != 0:
         raise RuntimeError('7-Zip could not write the archive')
-    if seven_zip('t', f'-p{password}', str(archive)).returncode != 0:
+    if seven_zip('t', str(archive), password=password).returncode != 0:
         raise RuntimeError('the integrity test failed')
-    if seven_zip('l', f'-p{password}x', str(archive)).returncode == 0:
+    if seven_zip('l', str(archive), password=password + 'x').returncode == 0:
         raise RuntimeError('a wrong password listed the archive: it is not encrypted')
     restored = work / 'restored'
-    if seven_zip('x', f'-p{password}', f'-o{restored}', str(archive)).returncode != 0:
+    if seven_zip('x', f'-o{restored}', str(archive), password=password).returncode != 0:
         raise RuntimeError('the restore failed')
     if tree(restored) != tree(staged):
         raise RuntimeError('the restored files differ from what was staged')
@@ -104,7 +125,7 @@ def deliver(archive: Path, destination: Path, keep: int, log_text: str) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     copy = destination / archive.name
     shutil.copyfile(archive, copy)
-    if hashlib.sha256(copy.read_bytes()).hexdigest() != hashlib.sha256(archive.read_bytes()).hexdigest():
+    if file_digest(copy) != file_digest(archive):
         copy.unlink()
         raise RuntimeError('the copy at the destination differs')
     copy.with_name(copy.name + '.log').write_text(f'{VERIFIED}\n{log_text}', encoding='utf-8')
