@@ -24,19 +24,17 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import _resets, accounts_path, in_use, load as load_accounts
 from sessions_base import (
-    AGREEMENT, config_root, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_moment, _parse_stamp,
+    AGREEMENT, FILES_DIR, LINE_MAX, NOT_SET_UP, notebook_line, _one_line, _parse_moment, _parse_stamp,
     process_state, record_state, RecordsUnavailable, Refusal, _stamp, State)
 from sessions_coordination import (
-    Coordinator, _day_data, file_lock, plan_items, _plan_named, _project_lock, _save_coordinator)
-from sessions_day import _coordinating, _new_day, week_used
+    Coordinator, _day_data, plan_items, _plan_named, _project_lock, _save_coordinator)
+from sessions_day import _coordinating, _new_day
+from sessions_mode import _CLOCK, ATTENDED, AUTONOMOUS, read_day_start, read_mode, set_share_entry, _valid_share
 from sessions_files import _reading, _writing, write_atomic
 from sessions_directory import (build_directory, Caller, Directory, find_caller, _owner_name, _session_caller,
                                 _terminal_caller)
 from sessions_handover import _tied_job
 
-ATTENDED, AUTONOMOUS = 'attended', 'autonomous'
-DEFAULT_DAY_START = '08:00'
-_CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 TEMPLATE_PATH = Path(__file__).with_name('autonomous.md')
 HEADING = '## Decisions: autonomous project'
 CLAUDE_MD = 'CLAUDE.md'
@@ -52,93 +50,6 @@ NO_PUSH_SCAN = ' (no push scan)'
 PYTHON = 'python' if sys.platform == 'win32' else 'python3'  # as the hook's sh finds it on PATH
 NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
           'scan cannot be installed.')
-
-
-def read_mode(project: Path) -> str:
-    """`autonomous` when the project's switch says so; else `attended` (never set, or damaged)."""
-    with _reading(project) as conn:
-        value = store.get_setting(conn, 'mode') if conn is not None else None
-    return AUTONOMOUS if value == AUTONOMOUS else ATTENDED
-
-
-def read_day_start(project: Path) -> str:
-    with _reading(project) as conn:
-        value = store.get_setting(conn, 'dayStart') if conn is not None else None
-    return value if isinstance(value, str) and _CLOCK.fullmatch(value) else DEFAULT_DAY_START
-
-
-SHARES_LOCK = 'shares.json.lock'  # beside shares.json
-SHARE_SPENT = ('This project used its share of the week ({share}%): nothing starts until the week turns or the share '
-               'grows.')
-
-
-def shares_path(env: Mapping[str, str]) -> Path:
-    """{claude}/cide/shares.json: project -> percent of the account's week (D10); Claude's config folder is the
-    account's."""
-    return config_root(env) / 'cide' / 'shares.json'
-
-
-def share_key(project: Path) -> str:
-    """A project's key in shares.json: its resolved path, case-folded on Windows (one folder, any case)."""
-    key = str(project.resolve())
-    return key.casefold() if sys.platform == 'win32' else key
-
-
-def _valid_share(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 100
-
-
-def _read_shares(path: Path) -> dict[str, int]:
-    try:
-        text = path.read_text(encoding='utf-8')
-    except FileNotFoundError:
-        return {}
-    except OSError as error:
-        raise Refusal(f'{path.as_posix()} cannot be read ({error}); run again in a moment.') from error
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    if not isinstance(data, dict) or not all(_valid_share(value) for value in data.values()):
-        raise Refusal(f"{path.as_posix()} is damaged: fix or delete it (it holds each autonomous project's share "
-                      'of the week), then run again.')
-    return data
-
-
-def set_share_entry(env: Mapping[str, str], project: Path, percent: int | None) -> int | None:
-    """Register the project's share in shares.json (`percent`), or delete its entry (None); refused when the shares
-    would sum past 100. Entries whose folder is gone drop (T9-M4). Read-modify-write under a file lock; nothing
-    written when nothing changes. Returns the entry it replaced."""
-    path = shares_path(env)
-    if percent is None and not path.exists():
-        return None  # nothing to delete: no folder, lock or file made
-    key = share_key(project)
-    with file_lock(path.with_name(SHARES_LOCK), f'{path.as_posix()} is busy: run again in a moment.'):
-        shares = _read_shares(path)
-        # T9-M4: a project whose folder is gone holds nothing; its database keeps the share should it come back
-        others = {name: value for name, value in shares.items() if name != key and Path(name).is_dir()}
-        taken = sum(others.values())
-        if percent is not None and taken + percent > 100:
-            left = 100 - taken
-            ways = (f'Lower a share, switch a project to attended, or run mode autonomous --share {left} or less'
-                    if left >= 1 else 'Lower a share, or switch a project to attended')
-            raise Refusal(f"A share of {percent}% would put this account's week past 100%: other projects hold "
-                          + ', '.join(f'{name} {value}%' for name, value in sorted(others.items()))
-                          + f' ({taken}% taken, {left}% left). {ways}.')
-        changed = others if percent is None else {**others, key: percent}
-        if changed != shares:
-            write_atomic(path, json.dumps(changed, indent=2, sort_keys=True) + '\n')
-    return shares.get(key)
-
-
-def past_share(project: Path, now: datetime) -> int | None:
-    """The project's share when it is autonomous and its week-to-date use reached it (D10); else None."""
-    with _reading(project) as conn:
-        mode = store.get_setting(conn, 'mode') if conn is not None else None
-        share = store.get_setting(conn, 'share') if conn is not None else None
-    if mode != AUTONOMOUS or not isinstance(share, int) or not _valid_share(share):
-        return None
-    return share if week_used(project, now) >= share else None
 
 
 def template_text() -> str:

@@ -1,7 +1,7 @@
 """Usage share (j68 T9, spec 2026-11-10 D10): autonomous projects on one account share its week. `mode autonomous
 --share N` registers the project's percent in {claude}/cide/shares.json (sum <= 100); the budget reading keeps the
-project's week-to-date use (`weekUsed`); advance starts nothing in an autonomous project whose use reached its share.
-Attended projects take no part."""
+project's week-to-date use (`weekUsed`); advance and grant start nothing in an autonomous project whose use
+reached its share. Attended projects take no part."""
 import json
 import sys
 
@@ -278,3 +278,40 @@ def test_an_attended_project_ignores_its_share(tmp_path, capsys):
     two_days_of_30(tmp_path)
     plan, needs = advance(tmp_path, capsys)
     assert plan == ALL_FILL and SPENT not in needs
+
+
+# -- grant: the same share holds the coordinator's own clearing (review F3) ------------------------------------------
+
+def grant(root, count, tasks='j3'):
+    return sessions.run_grant(root, me(root, sid=SID_C, pid=102), NOW, 'ships', count, tasks, state_of=alive)
+
+
+def test_past_the_share_grant_is_refused_in_one_line(tmp_path):
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 50)
+    two_days_of_30(tmp_path)
+    with pytest.raises(sessions.Refusal) as refused:
+        grant(tmp_path, 1)
+    assert str(refused.value) == SPENT
+    assert 'grants' not in sessions.load_coordinator(project(tmp_path)).data or not any(
+        value.get('name') == 'ships' for value in sessions.load_coordinator(project(tmp_path)).data['grants'].values())
+
+
+def test_past_the_share_a_grant_can_still_be_taken_back(tmp_path, capsys):
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 50)
+    assert grant(tmp_path, 1) == 0
+    two_days_of_30(tmp_path)
+    capsys.readouterr()
+    assert grant(tmp_path, 0, tasks=None) == 0
+    assert 'ships' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('mode, share', [('autonomous', 70), (None, 50)])
+def test_under_the_share_or_attended_grant_clears(tmp_path, capsys, mode, share):
+    autonomous_setting(tmp_path, mode=mode)
+    put(project(tmp_path), 'share', share)
+    two_days_of_30(tmp_path)
+    capsys.readouterr()
+    assert grant(tmp_path, 1) == 0
+    assert 'ships is cleared for its next task' in capsys.readouterr().out

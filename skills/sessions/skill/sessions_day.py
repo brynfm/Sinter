@@ -33,6 +33,7 @@ from sessions_coordination import (
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, resolve_session, Row,
                                 _session_caller)
 from sessions_park import park_found, park_key, park_of, parks, parks_data
+from sessions_mode import read_share, SHARE_SPENT
 
 
 def _is_coordinator(caller: Caller, coordinator: Coordinator,
@@ -293,6 +294,13 @@ def week_used(project: Path, now: datetime) -> float:
     days = stored['days'] if ends is not None else _week_days(stored['days'], now.astimezone().date())
     return round(sum(value for value in days.values()
                      if isinstance(value, (int, float)) and not isinstance(value, bool)), 1)
+
+
+def past_share(project: Path, now: datetime) -> int | None:
+    """The project's share when it is autonomous and its week-to-date use reached it (D10); else None. Holds
+    advance's fill and grant (review F3)."""
+    share = read_share(project)
+    return share if share is not None and week_used(project, now) >= share else None
 
 
 def _local_date(stamp: str) -> str:
@@ -756,6 +764,9 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         raise Refusal('No day is open: open one first (day open).')
     if count > 0 and day.paused_at(now):
         raise Refusal(f'{_pause_text(day)}: no grants until then, or the user lifts it (day resume).')
+    spent_share = past_share(caller.root, now) if count > 0 else None  # review F3: the share holds grant as advance
+    if spent_share is not None:
+        raise Refusal(SHARE_SPENT.format(share=spent_share))
     directory = build_directory(root, env, now, state_of, caller=caller)
     try:
         who = resolve_session(directory, session or '')

@@ -15,10 +15,11 @@ from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, 
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
-                          _no_longer_cleared, _releases, _releases_kept, _spoken, _started_today, _take_back, _working)
+                          _no_longer_cleared, past_share, _releases, _releases_kept, _spoken, _started_today,
+                          _take_back, _working)
 from sessions_pace import places_now
 from sessions_park import park_of
-from sessions_autonomous import AUTONOMOUS, past_share, read_mode, SHARE_SPENT
+from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
 
 
 def _handles(numbers) -> str:

@@ -69,6 +69,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spend              which tracked account to be on: spend order, switch advice
     sessions_directory          who is calling; the listing (no command, all)
     sessions_park               parks: the data a parked session is read from (j55)
+    sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
     sessions_setup              register, setup, tidy, migrate, backup
     sessions_projects           projects' rules: progress, date check, holds
@@ -118,6 +119,7 @@ import sessions_agreement
 import sessions_coordination
 import sessions_directory
 import sessions_park
+import sessions_mode
 import sessions_state_dir
 import sessions_setup
 import sessions_project_commands
@@ -890,7 +892,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
         return 1
 
 
-_PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory,
+_PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_autonomous, sessions_park, sessions_state_dir, sessions_setup, sessions_project_commands,
           sessions_handover, sessions_work, sessions_day, sessions_busy, sessions_raised, sessions_tokens_read, sessions_tokens, sessions_board, sessions_publish, sessions_roadmap,
           sessions_go, sessions_advance, sessions_spaces, sessions_worktrees)  # lowest first: a part imports only from those before it
