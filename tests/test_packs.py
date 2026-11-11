@@ -272,7 +272,9 @@ def test_every_committed_git_pack_names_its_upstream_commit_and_paths():
         if folder.name in packs.plugin_copies.PACKS:
             continue
         source = packs.parse_source((folder / 'SOURCE.md').read_text(encoding='utf-8'))
-        assert source and source.url.startswith('https://github.com/') and len(source.commit) == 40, folder.name
+        # j77: sheetjs lives on its own git host, not GitHub
+        assert source and source.url.startswith(('https://github.com/', 'https://git.sheetjs.com/')) \
+            and len(source.commit) == 40, folder.name
         assert source.paths and all(' ' not in path for path in source.paths), (folder.name, source.paths)
 
 

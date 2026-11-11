@@ -1,7 +1,9 @@
 """Copies of marketplace plugins' skills (j361): the copy script, the packs it made, the machines that take them."""
+import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +79,40 @@ def test_every_pack_has_its_licence_and_says_where_it_came_from():
     for folder in sorted(path for path in (ROOT / 'third-party').iterdir() if path.is_dir()):
         assert (folder / 'LICENSE').is_file(), folder.name
         assert (folder / 'SOURCE.md').read_text(encoding='utf-8').count('Origin: ') == 1, folder.name
+
+
+SHEETJS = ROOT / 'third-party' / 'sheetjs'
+
+
+def test_the_sheetjs_copy_is_the_file_its_source_names():
+    from cidelib import packs
+    text = (SHEETJS / 'SOURCE.md').read_text(encoding='utf-8')
+    for name in ('xlsx.mini.min.js', 'LICENSE'):
+        named = re.search(rf'{re.escape(name)} sha256 ([0-9a-f]{{64}})', text)
+        assert named, name
+        assert hashlib.sha256((SHEETJS / name).read_bytes()).hexdigest() == named.group(1), name
+    assert packs.parse_source(text) == packs.Source(
+        'https://git.sheetjs.com/sheetjs/sheetjs', '8a7cfd47bde8258c0d91df6a737bf0136699cdf8',
+        ['dist/xlsx.mini.min.js', 'LICENSE'])
+    assert '(v0.20.3)' in text
+    assert 'npm install' not in text and 'npm i ' not in text
+
+
+def test_the_sheetjs_copy_can_be_inlined():
+    # It goes into the stand-in maker page as one inline script block.
+    data = (SHEETJS / 'xlsx.mini.min.js').read_bytes()
+    text = data.decode('utf-8')
+    assert b'\r' not in data and b'\x00' not in data
+    assert '</script' not in text.lower() and '<script' not in text.lower()
+    assert data.endswith(b'\n')
+
+
+def test_no_machine_lists_sheetjs():
+    # A data library for one page, not a skill.
+    from cidelib import chat_pack
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        assert 'sheetjs' not in json.loads(path.read_text(encoding='utf-8')).get('third_party', []), path.name
+    assert chat_pack.skill_names(['third-party/sheetjs/LICENSE', 'third-party/sheetjs/xlsx.mini.min.js']) == set()
 
 
 def test_no_two_skills_share_a_name_across_cide_and_its_packs():
