@@ -54,7 +54,8 @@ export type Inputs = {
   roll?: DayRoll | null // this tick's day roll, when it opened a day (j68)
 }
 
-export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]; memory: Memory }
+// wakeNews: the news lines the wake carried (F4: a refused wake puts them back).
+export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]; memory: Memory; wakeNews?: Reason[] }
 
 const MIN = 60_000
 export const STALL_MINUTES = 10
@@ -645,8 +646,10 @@ export const decide = (inputs: Inputs): Decision => {
   memory.missing = missing
   const settled = coordinator.lastActiveMs === null || now - coordinator.lastActiveMs >= SETTLE_MS
   let wake: Reason[] | null = null
+  let wakeNews: Reason[] = []
   if (due.length > 0 && !coordinator.busy && settled && !held) {
     wake = [...due.map(r => ({ key: r.key, text: r.text, ...(r.report ? { report: true as const } : {}) })), ...memory.news]
+    wakeNews = memory.news
     memory.news = []
     for (const r of due) if (r.sig !== undefined) memory.delivered[r.key] = { sig: r.sig, at: now }
     for (const r of due) if (r.key.startsWith('needs:')) memory.needsSeen.push(r.key.slice('needs:'.length))
@@ -657,5 +660,5 @@ export const decide = (inputs: Inputs): Decision => {
   }
   if (!day?.open) memory.news = []
   memory.remoteWas = !!board.remote || (memory.remoteWas && !wake?.some(r => r.key === 'remote-ended'))
-  return { toasts, wake, nudges, memory }
+  return { toasts, wake, nudges, memory, wakeNews }
 }

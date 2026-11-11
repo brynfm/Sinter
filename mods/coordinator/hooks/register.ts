@@ -114,7 +114,8 @@ const live = {
   wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
   lastWakeAt: null as number | null,
   lastWake: null as { at: string; reasons: string[] } | null,
-  refusedWake: null as string[] | null, // reason keys of a wake the engine refused: told again next tick
+  // A wake the engine refused: its reason keys, and what decide's memory held before it (F4): told again next tick.
+  refusedWake: null as { keys: string[]; before: BeforeWake } | null,
   dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
   firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
@@ -341,8 +342,11 @@ type Tick = {
   decision?: Decision
   advance?: Advance | null // this tick's `sessions.py advance --json`; absent: not run
   memoryKey?: string
+  before?: Omit<BeforeWake, 'news'> // the memory a wake changes, as loaded before decide (F4)
   notices?: Notice[]
 }
+// F4: what a wake itself sets in memory beyond `delivered`: a refused wake puts these back. news: the lines it carried.
+type BeforeWake = Pick<Memory, 'freeSeen' | 'placeHeld' | 'remoteWas' | 'news'>
 // A step returns nothing to go on, or how long until the next tick to stop this one there.
 type Step = ($: EngineInterface, tick: Tick) => Promise<number | undefined>
 
@@ -848,15 +852,21 @@ const think: Step = async ($, tick) => {
   const key = `memory:${tick.board.projectName}`
   const memory = ((await $.store.get(key)) as Memory | undefined) ?? freshMemory()
   if (live.refusedWake) {
-    const refused = live.refusedWake
+    const { keys: refused, before } = live.refusedWake
     for (const reason of refused) delete memory.delivered[reason]
     memory.needsSeen = (memory.needsSeen ?? []).filter(sig => !refused.includes(`needs:${sig}`))
+    memory.freeSeen = before.freeSeen
+    memory.placeHeld = { ...before.placeHeld }
+    if (refused.includes('remote-ended')) memory.remoteWas = true
+    const newer = memory.news ?? []
+    memory.news = [...before.news.filter(n => !newer.some(m => m.key === n.key)), ...newer]
     await note($, `the last wake was refused; telling it again`)
     live.refusedWake = null
   }
   const now = await $.clock.now()
   const busy = live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS
   const heldDones = await readHeld($)
+  tick.before = { freeSeen: memory.freeSeen ?? null, placeHeld: memory.placeHeld ?? {}, remoteWas: memory.remoteWas ?? false }
   tick.decision = decide({
     board: tick.board,
     memory,
@@ -961,7 +971,8 @@ const wake: Step = async ($, tick) => {
   // Not awaited: the prompt enters once the session is idle. A refusal (a `drop`, or a failure) is told again next
   // tick.
   const refused = () => {
-    live.refusedWake = reasons.map(r => r.key)
+    const before = tick.before ?? { freeSeen: null, placeHeld: {}, remoteWas: false }
+    live.refusedWake = { keys: reasons.map(r => r.key), before: { ...before, news: tick.decision?.wakeNews ?? [] } }
   }
   // Held Dones (j549 D3) ride in the wake's own text: the engine runs none of this mod's hooks for its own prompt (a
   // re-entry), so prompt.submit below cannot attach them. Cleared once it entered, as there.
