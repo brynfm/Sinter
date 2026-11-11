@@ -414,3 +414,347 @@ test('firstRows shows raw values: no custom format text, dates as yyyy-mm-dd', (
   assert.equal(sales.firstRows[3][5], 'FALSE');  // F4, Paid for i = 0
   assert.equal(sales.firstRows[6][6], '#N/A');  // G7, an error cell
 });
+
+// --- transform: helpers ------------------------------------------------------------------------------------------
+// Output read with unzip.js and regexes, never SheetJS (previewRows' own test aside).
+
+const TODAY = {year: 2026, month: 11, day: 11};
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const seeded = (seed = 1) => ({random: mulberry32(seed), today: TODAY});
+const plantedChoices = (screen = {}) => maker.choicesFrom(plantedSheets(), Object.assign({headingRows: {[SALES]: 3}}, screen));
+const plantedStandIn = (screen = {}, seed = 1) =>
+  maker.makeStandIn(XLSX, readOk(fixture('planted.xlsx')), plantedChoices(screen), seeded(seed));
+
+function standInOf(workbook, screen = {}, seed = 1) {
+  const choices = maker.choicesFrom(maker.describe(XLSX, workbook, screen.headingRows || {}), screen);
+  return maker.makeStandIn(XLSX, workbook, choices, seeded(seed));
+}
+
+const XML_ENTITIES = {'&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&'};
+const unescapeXml = value => value.replace(/&(lt|gt|quot|apos|amp);/g, entity => XML_ENTITIES[entity]);
+
+/** [{name, cells: {A1: {kind, value}}}] in workbook order; kind text | number | date | boolean. */
+function outputSheets(bytes) {
+  const parts = unzip(bytes);
+  const rels = {};
+  for (const [, id, target] of String(parts['xl/_rels/workbook.xml.rels']).matchAll(/Id="(\w+)"[^>]*Target="([^"]+)"/g)) {
+    rels[id] = 'xl/' + target;
+  }
+  const sheets = [];
+  for (const [, name, id] of String(parts['xl/workbook.xml']).matchAll(/<sheet name="([^"]*)"[^>]*r:id="(\w+)"/g)) {
+    const cells = {};
+    const xml = String(parts[rels[id]]);
+    for (const [, address, attributes, body] of xml.matchAll(/<c r="([A-Z]+\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const found = /<v>([\s\S]*?)<\/v>/.exec(body || '');
+      if (!found) continue;
+      const raw = unescapeXml(found[1]);
+      const type = (/ t="(\w+)"/.exec(attributes) || [])[1];
+      if (type === 'str' || type === 'inlineStr' || type === 's') cells[address] = {kind: 'text', value: raw};
+      else if (type === 'b') cells[address] = {kind: 'boolean', value: raw === '1'};
+      else cells[address] = {kind: / s="[1-9]\d*"/.test(attributes) ? 'date' : 'number', value: Number(raw)};
+    }
+    sheets.push({name: unescapeXml(name), xml, cells});
+  }
+  return sheets;
+}
+
+/** Cells of one output column from row `from` (1-based) to `to`, null where empty. */
+function columnOf(sheet, letter, from, to) {
+  return Array.from({length: to - from + 1}, (_, k) => sheet.cells[letter + (from + k)] || null);
+}
+
+function countsOf(values) {
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+  return counts;
+}
+
+/** A one-column book: heading 'Heading' in A1, then the cells; the stand-in's column A, rows 2.. */
+function oneColumnOut(cells, screen = {}, seed = 1) {
+  const sheets = outputSheets(standInOf(bookOf([[text('Heading')], ...cells.map(cell => [cell])]), screen, seed));
+  return columnOf(sheets[1], 'A', 2, 1 + Math.max(cells.length, screen.hideMore ? maker.HIDE_MORE_ROWS : 0));
+}
+
+// 1900-system serial -> 'yyyy-mm-dd' in the test only (UTC fields: no zone).
+const isoOf = serial => new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10);
+const serialOf = iso => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000);
+
+// --- choicesFrom -------------------------------------------------------------------------------------------------
+
+test('choicesFrom: defaults from describe leave the hidden sheet out and rename the email and long headings', () => {
+  const choices = plantedChoices();
+  assert.equal(choices.hideMore, false);
+  assert.deepEqual(choices.sheets.map(sheet => [sheet.index, sheet.include, sheet.keepName, sheet.headingRow]),
+    [[SALES, true, true, 3], [TARGETS, true, true, 1], [HIDDEN, false, false, 1]]);
+  const sales = plantedSheets()[SALES];
+  const kept = choices.sheets[SALES].columns.map(column => column.keepName);
+  assert.deepEqual(kept, sales.columns.map(column => column.ticked));
+  assert.equal(kept[8], false);  // the email heading
+  assert.equal(kept[9], false);  // the 45-character heading
+  assert.equal(kept.filter(keep => !keep).length, 2);
+});
+
+test('choicesFrom: a visible sheet is always in; its tick keeps its name', () => {
+  const choices = plantedChoices({sheetTicks: {[SALES]: false}});
+  assert.deepEqual([choices.sheets[SALES].include, choices.sheets[SALES].keepName], [true, false]);
+  assert.deepEqual([choices.sheets[TARGETS].include, choices.sheets[TARGETS].keepName], [true, true]);
+});
+
+test('choicesFrom: a hidden sheet ticked is in with its name; unticked it is out', () => {
+  const ticked = plantedChoices({sheetTicks: {[HIDDEN]: true}}).sheets[HIDDEN];
+  assert.deepEqual([ticked.include, ticked.keepName], [true, true]);
+  const unticked = plantedChoices({sheetTicks: {[HIDDEN]: false}}).sheets[HIDDEN];
+  assert.deepEqual([unticked.include, unticked.keepName], [false, false]);
+});
+
+test('choicesFrom: an empty sheet is out whatever its tick', () => {
+  const workbook = readOk(fixture('planted.xlsx'));
+  workbook.SheetNames.push('Blank');
+  workbook.Sheets.Blank = {};
+  const choices = maker.choicesFrom(maker.describe(XLSX, workbook, {}), {sheetTicks: {3: true}});
+  assert.deepEqual([choices.sheets[3].include, choices.sheets[3].keepName], [false, false]);
+});
+
+test('choicesFrom: column ticks keep headings; hide more and heading rows pass through', () => {
+  const choices = plantedChoices({hideMore: true, columnTicks: {[SALES]: [false, true]}});
+  assert.equal(choices.hideMore, true);
+  assert.deepEqual(choices.sheets[SALES].columns.slice(0, 3).map(column => column.keepName), [false, true, true]);
+  assert.equal(choices.sheets[SALES].headingRow, 3);
+});
+
+// --- roundOutward ------------------------------------------------------------------------------------------------
+
+test('roundOutward: one significant figure, away from the inside; 0 stays 0', () => {
+  const table = [[12.40, false, 10], [98450, true, 100000], [-340, false, -400], [-340, true, -300], [0, false, 0],
+    [0, true, 0], [0.037, true, 0.04], [100, true, 100], [7, false, 7]];
+  for (const [value, up, expected] of table) assert.equal(maker.roundOutward(value, up), expected, value + ' ' + up);
+});
+
+// --- transform rules ---------------------------------------------------------------------------------------------
+
+test('labels: <column name> 1..n, n = different values, each dealt floor or ceil of rows/n times', () => {
+  const out = oneColumnOut(Array.from({length: 10}, (_, i) => text('value ' + (i % 3))));
+  assert.ok(out.every(cell => cell && cell.kind === 'text'));
+  const counts = countsOf(out.map(cell => cell.value));
+  assert.deepEqual([...counts.keys()].sort(), ['Heading 1', 'Heading 2', 'Heading 3']);
+  assert.ok([...counts.values()].every(count => count === 3 || count === 4));
+});
+
+test('labels: n = min(different values, filled cells written); rows written stop at 1,000', () => {
+  const out = oneColumnOut(Array.from({length: 1200}, (_, i) => text('value ' + i)));
+  assert.equal(out.slice(0, 1000).filter(Boolean).length, 1000);
+  assert.ok(out.slice(1000).every(cell => cell === null));
+  assert.equal(new Set(out.slice(0, 1000).map(cell => cell.value)).size, 1000);
+});
+
+test('few-valued numbers: whole numbers 1..n dealt evenly', () => {
+  const out = oneColumnOut(Array.from({length: 12}, (_, i) => number([5.5, 7, 900][i % 3])));
+  const counts = countsOf(out.map(cell => cell.value));
+  assert.ok(out.every(cell => cell.kind === 'number'));
+  assert.deepEqual([...counts.keys()].sort(), [1, 2, 3]);
+  assert.ok([...counts.values()].every(count => count === 4));
+});
+
+const decimalsIn = value => (String(value).split('.')[1] || '').length;
+
+test('range numbers: inside the rounded-out bounds, with the commonest decimals', () => {
+  const source = Array.from({length: 30}, (_, i) => number(i === 0 ? 12.4 : i === 29 ? 98450 : 100 + i * 31.25));
+  const out = oneColumnOut(source);
+  assert.ok(out.every(cell => cell.kind === 'number' && cell.value >= 10 && cell.value <= 100000));
+  assert.ok(out.every(cell => decimalsIn(cell.value) <= 2));
+  assert.ok(out.some(cell => decimalsIn(cell.value) === 2));
+});
+
+test('range numbers: decimals capped at 4; negative bounds round outward', () => {
+  const out = oneColumnOut(Array.from({length: 30}, (_, i) => number(-340 + i * 1.1234567)));
+  assert.ok(out.every(cell => cell.value >= -400 && cell.value <= -300 && decimalsIn(cell.value) <= 4));
+  assert.ok(out.some(cell => decimalsIn(cell.value) === 4));
+});
+
+const DAY_JAN_20 = serialOf('2026-01-20');
+const dayColumn = step => Array.from({length: 30}, (_, i) => date(DAY_JAN_20 + step * i));
+
+test('dates: whole days from the first day of the earliest month to the last day of the latest, yyyy-mm-dd', () => {
+  const out = oneColumnOut(dayColumn(1.5).map(cell => Object.assign(cell, {v: cell.v + 0.75})));  // times of day
+  assert.ok(out.every(cell => cell.kind === 'date' && Number.isInteger(cell.value)));
+  assert.ok(out.every(cell => isoOf(cell.value) >= '2026-01-01' && isoOf(cell.value) <= '2026-03-31'));
+  const parts = unzip(standInOf(bookOf([[text('Heading')], [date(DAY_JAN_20)]])));
+  assert.match(String(parts['xl/styles.xml']), /formatCode="yyyy-mm-dd"/);
+});
+
+test('dates: ascending stays ascending, descending stays descending (M3)', () => {
+  const up = oneColumnOut(dayColumn(2)).map(cell => cell.value);
+  assert.deepEqual(up, [...up].sort((a, b) => a - b));
+  const down = oneColumnOut(dayColumn(-2)).map(cell => cell.value);
+  assert.deepEqual(down, [...down].sort((a, b) => b - a));
+  assert.ok(new Set(up).size > 1 && new Set(down).size > 1);
+});
+
+test('dates: a 1904-system workbook gives the right days, written in the 1900 system', () => {
+  const bytes = standInOf(readOk(fixture('dates1904.xlsx')));
+  assert.ok(!/date1904/.test(String(unzip(bytes)['xl/workbook.xml'])));
+  const out = Object.values(outputSheets(bytes)[1].cells).filter(cell => cell.kind === 'date');
+  assert.equal(out.length, 10);
+  assert.ok(out.every(cell => isoOf(cell.value) >= '2026-02-01' && isoOf(cell.value) <= '2026-03-31'),
+    out.map(cell => isoOf(cell.value)).join());
+});
+
+test('true/false: booleans, both values on 20 rows and more (M3)', () => {
+  for (const seed of [1, 2, 3]) {
+    const out = oneColumnOut(Array.from({length: 20}, () => bool(true)), {}, seed);
+    assert.ok(out.every(cell => cell.kind === 'boolean'));
+    assert.deepEqual(new Set(out.map(cell => cell.value)), new Set([true, false]));
+  }
+});
+
+test('empty share per column stays within one row of the source share', () => {
+  const source = Array.from({length: 40}, (_, i) => (i % 4 === 1 ? null : text('v' + (i % 5))));
+  for (const seed of [1, 2, 3]) {
+    const empties = oneColumnOut(source, {}, seed).filter(cell => cell === null).length;
+    assert.ok(Math.abs(empties - 10) <= 1, String(empties));
+  }
+});
+
+test('Review Focus 5: digits stored as text -> labels; an error-valued formula counts as empty', () => {
+  const digits = oneColumnOut(Array.from({length: 10}, (_, i) => text(String(1000 + i))));
+  assert.ok(digits.every(cell => cell.kind === 'text' && cell.value.startsWith('Heading ')));
+  const source = Array.from({length: 10}, (_, i) => (i % 2 === 0 ? {t: 'e', v: 7, f: '1/0', w: '#DIV/0!'} : number(i)));
+  assert.equal(oneColumnOut(source).filter(cell => cell === null).length, 5);
+});
+
+// --- Hide more ---------------------------------------------------------------------------------------------------
+
+test('Hide more: Sheet n / Column n, exactly 500 rows, at most 20 labels, numbers 1..1,000, dates in 24 months', () => {
+  const bytes = plantedStandIn({hideMore: true});
+  const sheets = outputSheets(bytes);
+  assert.deepEqual(sheets.map(sheet => sheet.name), ['_about', 'Sheet 1', 'Sheet 2']);
+  const sales = sheets[1];
+  const letters = 'BCDEFGHIJKLMNO'.split('');
+  assert.deepEqual(letters.map(letter => sales.cells[letter + 3].value), letters.map((_, i) => 'Column ' + (i + 1)));
+  const rows = Object.keys(sales.cells).map(address => Number(/\d+/.exec(address)[0]));
+  assert.equal(Math.max(...rows), 3 + 500);
+  const column = letter => columnOf(sales, letter, 4, 503).filter(Boolean);
+  assert.equal(new Set(column('B').map(cell => cell.value)).size, 20);  // Customer: 60 different values
+  for (const letter of ['C', 'D', 'K']) {
+    assert.ok(column(letter).every(cell => cell.kind === 'number' && cell.value >= 1 && cell.value <= 1000), letter);
+  }
+  assert.ok(column('D').some(cell => !Number.isInteger(cell.value)));  // Price keeps its decimals
+  const days = column('E').map(cell => isoOf(cell.value));
+  assert.ok(days.every(day => day >= '2024-11-11' && day <= '2026-11-10'), days.join());
+  const rules = Object.values(sheets[0].cells).map(cell => cell.value);
+  assert.ok(rules.includes('hidden-numbers') && rules.includes('hidden-dates'));
+  assert.ok(!rules.includes('range-numbers') && !rules.includes('dates') && !rules.includes('small-numbers'));
+});
+
+// --- layout, names, _about, preview ------------------------------------------------------------------------------
+
+test('layout: the heading sits on row 3 from column B; rows above and columns left stay empty', () => {
+  const sales = outputSheets(plantedStandIn())[1];
+  assert.equal(sales.cells.B3.value, 'Customer');
+  assert.ok(Object.keys(sales.cells).every(address => !/^A\d/.test(address) && Number(/\d+/.exec(address)[0]) >= 3));
+  assert.match(sales.xml, /<dimension ref="B3:O63"\/>/);
+});
+
+test('names: unticked -> Column n / Sheet n; kept headings and names as they were', () => {
+  const sheets = outputSheets(plantedStandIn({sheetTicks: {[SALES]: false}}));
+  assert.deepEqual(sheets.map(sheet => sheet.name), ['_about', 'Sheet 1', 'Targets']);
+  assert.equal(sheets[1].cells.J3.value, 'Column 9');
+  assert.equal(sheets[1].cells.K3.value, 'Column 10');
+  assert.equal(sheets[1].cells.C3.value, 'Units');
+  const labels = columnOf(sheets[1], 'J', 4, 63).filter(Boolean);
+  assert.ok(labels.length > 0 && labels.every(cell => /^Column 9 \d+$/.test(cell.value)));
+});
+
+test('_about: first sheet, A1-A3 exact, a Sheet row then its Column rows', () => {
+  const sheets = outputSheets(plantedStandIn());
+  const about = sheets[0];
+  assert.equal(about.name, '_about');
+  assert.equal(about.cells.A1.value, 'stand-in-maker format 1');
+  assert.equal(about.cells.A2.value, 'Maker version: 1.0.0');
+  assert.equal(about.cells.A3.value, 'Every value in this workbook is made up.');
+  assert.equal(about.cells.A4, undefined);
+  const described = plantedSheets();
+  const expected = [];
+  [SALES, TARGETS].forEach((index, position) => {
+    const sheet = described[index];
+    const output = sheets[position + 1];
+    expected.push(['Sheet', output.name, sheet.headingRow, sheet.rowsWritten]);
+    sheet.columns.forEach((column, c) => {
+      const letter = XLSX.utils.encode_col(sheet.firstColumn - 1 + c);
+      expected.push(['Column', output.cells[letter + sheet.headingRow].value, column.type, column.rule]);
+    });
+  });
+  const rows = expected.map((_, k) => ['A', 'B', 'C', 'D'].map(letter => (about.cells[letter + (5 + k)] || {}).value));
+  assert.deepEqual(rows, expected);
+  assert.equal(about.cells['A' + (5 + expected.length)], undefined);
+});
+
+test('_about: no unticked original name, no number beyond the counts describe returned', () => {
+  const about = outputSheets(plantedStandIn())[0];
+  const values = Object.values(about.cells).map(cell => String(cell.value));
+  for (const place of ['EMAIL', 'LONGHEAD', 'SHEETNAME', 'TITLE']) {
+    assert.ok(!values.some(value => value.includes(markerOf(place))), place);
+  }
+  const allowed = new Set(plantedSheets().flatMap(sheet => [sheet.headingRow, sheet.rowsWritten]));
+  const numbers = Object.values(about.cells).filter(cell => cell.kind === 'number').map(cell => cell.value);
+  assert.ok(numbers.length > 0 && numbers.every(value => allowed.has(value)), numbers.join());
+});
+
+test('previewRows: one entry per data sheet, no _about, at most 5 rows, headings = the output names', () => {
+  const bytes = plantedStandIn();
+  const preview = maker.previewRows(XLSX, bytes);
+  const sheets = outputSheets(bytes);
+  assert.deepEqual(preview.map(entry => entry.name), ['Sales', 'Targets']);
+  assert.equal(preview[0].headings[0], 'Customer');
+  assert.equal(preview[0].headings[8], 'Column 9');
+  assert.deepEqual(preview[0].headings, 'BCDEFGHIJKLMNO'.split('').map(letter => sheets[1].cells[letter + 3].value));
+  assert.equal(preview[0].rows.length, 5);
+  assert.ok(preview[0].rows.every(row => row.length === 14));
+  assert.ok(preview[0].rows.every(row => /^(\d{4}-\d{2}-\d{2})?$/.test(row[3])));  // Order date as a day
+  assert.deepEqual(preview[1], {name: 'Targets', headings: ['Region', 'Target'], rows: []});
+});
+
+test('Review Focus 2: clashing and invalid names come out unique and valid, _about first and once', () => {
+  const book = {SheetNames: [], Sheets: {}};
+  const add = (name, headings) => {
+    book.SheetNames.push(name);
+    book.Sheets[name] = bookOf([headings.map(text), headings.map(() => number(1))], name).Sheets[name];
+  };
+  add('_about', ['Amount', 'amount', 'Column 4', 'x']);
+  add('Sheet 2', ['a']);
+  add('Renamed', ['b']);
+  add('x'.repeat(40), ['c']);
+  add('a/b', ['d']);
+  const choices = maker.choicesFrom(maker.describe(XLSX, book, {}),
+    {sheetTicks: {2: false}, columnTicks: {0: [true, true, true, false]}});
+  const out = outputSheets(maker.makeStandIn(XLSX, book, choices, seeded()));
+  assert.deepEqual(out.map(sheet => sheet.name), ['_about', '_about (2)', 'Sheet 2', 'Sheet 3', 'Sheet 4', 'Sheet 5']);
+  assert.deepEqual(['A1', 'B1', 'C1', 'D1'].map(address => out[1].cells[address].value),
+    ['Amount', 'amount (2)', 'Column 4', 'Column 4 (2)']);
+});
+
+test('Review Focus 2: a kept Sheet 2 beside a sheet renamed Sheet 2 -> unique', () => {
+  const clash = {SheetNames: ['Sheet 2', 'Renamed'], Sheets: {}};
+  for (const name of clash.SheetNames) clash.Sheets[name] = bookOf([[text('a')], [number(1)]], name).Sheets[name];
+  const clashChoices = maker.choicesFrom(maker.describe(XLSX, clash, {}), {sheetTicks: {1: false}});
+  assert.deepEqual(outputSheets(maker.makeStandIn(XLSX, clash, clashChoices, seeded())).map(sheet => sheet.name),
+    ['_about', 'Sheet 2', 'Sheet 2 (2)']);
+});
+
+test('Review Focus 1: a headings-only sheet and an empty heading row write without a throw', () => {
+  const targets = outputSheets(plantedStandIn())[2];
+  assert.deepEqual(Object.keys(targets.cells).sort(), ['A1', 'B1']);
+  const bytes = standInOf(bookOf([[null], [text('a')]]), {headingRows: {0: 1}});
+  assert.deepEqual(outputSheets(bytes).map(sheet => sheet.name), ['_about', 'Data']);
+});
