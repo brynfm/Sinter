@@ -96,7 +96,9 @@ def test_usage_saves_its_row_when_the_registry_is_unwritable(tmp_path, monkeypat
     blocked.mkdir()
     monkeypatch.setenv('CIDE_ACCOUNTS', str(blocked))  # a folder where the file belongs
     assert usage(tmp_path, seven_day=42.0, seven_day_resets=RESETS) == 0
-    assert capsys.readouterr().out == 'Usage saved.\n'
+    out = capsys.readouterr().out  # the registry refusal is told, the row still saved
+    assert 'cannot be read' in out and 'nothing written' in out
+    assert out.endswith('Usage saved.\n')
     with sessions._writing(project(tmp_path)) as conn:
         assert store.newest_usage(conn)['sevenDay'] == {'percentUsed': 42.0, 'resetsAt': RESETS}
 
