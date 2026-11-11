@@ -386,3 +386,34 @@ def test_own_md_installs_once_and_adopt_sends_its_sections_back_to_it(tmp_path):
     assert sorted(path.name for path in (world.cide / 'rules').iterdir()) == ['one.md']
     assert (world.cide / 'machines/home.json').read_bytes() == listed
     assert 'replace  CLAUDE.md' not in world.run('install')[1]
+
+
+def test_a_dropped_skill_leaves_no_folder_of_caches_and_status_stays_quiet(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'lib/a.py': 'A'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/s/__pycache__/x.pyc', 'cache')
+    world.live_file('skills/s/lib/__pycache__/a.pyc', 'cache')
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert not (world.claude / 'skills' / 's').exists() and (world.claude / 'skills').is_dir()
+    assert world.run('status', '--brief')[1] == ''
+
+
+def test_a_dropped_skill_folder_holding_a_persons_file_stays_and_status_lists_it(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/s/mine.txt', 'mine')
+    world.live_file('skills/s/__pycache__/x.pyc', 'cache')
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert world.live_bytes('skills/s/mine.txt') == b'mine'
+    assert 'skills/s' in world.run('status')[1]
+
+
+def test_status_passes_over_a_skill_folder_holding_only_caches(tmp_path):
+    world = World(tmp_path)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/old/__pycache__/x.pyc', 'cache')
+    assert world.run('status', '--brief')[1] == ''

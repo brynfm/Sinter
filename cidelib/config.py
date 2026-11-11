@@ -583,6 +583,14 @@ def ignored(relative: Path) -> bool:
     return any(part in IGNORED_DIRS for part in relative.parts) or relative.suffix in IGNORED_SUFFIXES
 
 
+def only_caches(folder: Path) -> bool:
+    """`folder` holds no file but IGNORED_DIRS/IGNORED_SUFFIXES ones, and no link (a link's target is not ours)."""
+    if not folder.is_dir() or is_link(folder):
+        return False
+    inside = list(folder.rglob('*'))
+    return not any(is_link(path) or (path.is_file() and not ignored(path.relative_to(folder))) for path in inside)
+
+
 def _tree(source: Path, target: str, cide: Path) -> dict:
     files = [path for path in source.rglob('*') if path.is_file() and not ignored(path.relative_to(source))]
     files.sort(key=lambda path: (path.name == 'SKILL.md', path.relative_to(source).as_posix()))  # live last

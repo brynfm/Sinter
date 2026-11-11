@@ -12,8 +12,9 @@ from pathlib import Path
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
-                            context_list_label, desired, desired_settings, harness_flag, ignored, is_link, list_path,
-                            local_list, machine_source, own_rules, posix, read_json, split_parts, unexpand, worktree_text)
+                            context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
+                            machine_source, only_caches, own_rules, posix, read_json, split_parts, unexpand,
+                            worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -128,14 +129,6 @@ def _backup(ctx, items, now, first=False) -> Path:
     return folder
 
 
-def _only_caches(folder: Path) -> bool:
-    """`folder` holds no file but IGNORED_DIRS/IGNORED_SUFFIXES ones, and no link (a link's target is not ours)."""
-    if not folder.is_dir() or is_link(folder):
-        return False
-    inside = list(folder.rglob('*'))
-    return not any(is_link(path) or (path.is_file() and not ignored(path.relative_to(folder))) for path in inside)
-
-
 def prune_folders(claude: Path, removed: list, whole: bool = False) -> None:
     """After removals (E-F4): each folder a removed file leaves holding only caches goes, walking up. Install: inside
     skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it."""
@@ -147,7 +140,7 @@ def prune_folders(claude: Path, removed: list, whole: bool = False) -> None:
         while folder != top and top in folder.parents:
             if not whole and (skill is None or not (folder == skill or skill in folder.parents)):
                 break
-            if not _only_caches(folder):
+            if not only_caches(folder):
                 break
             shutil.rmtree(folder)
             folder = folder.parent
@@ -186,6 +179,7 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     for item in files:
         if item.new is None:
             (ctx.claude / item.id).unlink(missing_ok=True)
+    prune_folders(ctx.claude, [item.id for item in files if item.new is None])
     entries = [item for item in changing if item.entry is not None]
     if entries:
         live = owned_settings.load(ctx.claude / 'settings.json')

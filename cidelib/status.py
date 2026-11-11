@@ -4,7 +4,7 @@ import re
 from cidelib import plan as planning
 from cidelib.antigravity import short_commit
 from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, UNMANAGED_SKILLS, context_list_label,
-                            harness_flag, ignored, list_line, posix)
+                            harness_flag, ignored, list_line, only_caches, posix)
 
 GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object name
 
@@ -66,8 +66,8 @@ def unknown(ctx, record, items) -> list:
     skills = ctx.claude / 'skills'
     for folder in sorted(skills.iterdir()) if skills.is_dir() else []:
         rel = f'skills/{folder.name}'
-        if folder.name in UNMANAGED_SKILLS or _kept(record, rel):
-            continue
+        if folder.name in UNMANAGED_SKILLS or _kept(record, rel) or only_caches(folder):
+            continue  # only caches: what a removed skill's imports left (E-F4), nothing of the person's
         if folder.name not in shipped:
             found.append(rel)
             continue
