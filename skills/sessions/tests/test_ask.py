@@ -255,7 +255,7 @@ def test_the_board_data_carries_each_ask_and_an_empty_list_without_one(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
     ask(tmp_path, RUN, WHY)
     rows = {row['name']: row for row in board_json(tmp_path)['sessions']}
-    assert rows['guns']['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z', 'job': None,
+    assert rows['guns']['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z', 'job': None, 'blocks': None,
                                      'turn': False, 'now': False, 'detail': '', 'atPc': False,
                                      'answered': False}]
     assert rows['ships']['asks'] == []
