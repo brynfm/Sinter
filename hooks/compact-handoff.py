@@ -1,5 +1,13 @@
-"""Claude Code SessionStart hook, matchers "compact" and "clear", and SessionEnd hook, matcher "clear": port of
-legacy/compact-handoff.ps1 (its header says why).
+"""Claude Code SessionStart hook, matchers "compact" and "clear", and SessionEnd hook, matcher "clear". Replaced a
+PowerShell hook (retired; settings/shared.json `cide:retire` removes its file and entry).
+
+A session compacts on a bare /compact, or by itself at autoCompactWindow (settings.json). It keeps its post-compact
+prompt in handoff.md in its scratchpad, rewritten at every task boundary (rules/compacting.md). This runs right after.
+
+Why a subagent's compaction is skipped: it fires this hook with its parent's session id. Until 2026-10-11 the hook fed
+the parent's note to the subagent and renamed it, so the parent lost it (8 times in this project's transcripts). The
+docs name agent_id for a hook inside a subagent but do not confirm it for SessionStart, so a subagent's transcript path
+(`/subagents/`) counts too; each run logs which sign it saw to compact-handoff.log.
 
 After a compaction, find this session's scratchpad handoff.md, print it (Claude Code adds it to the fresh
 context), rename it so no later compaction feeds it twice. Skips a subagent's compaction (it would take the

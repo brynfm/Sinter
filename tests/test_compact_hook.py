@@ -203,20 +203,11 @@ def test_bad_input_says_nothing(tmp_path):
     assert done.returncode == 0 and done.stdout == b'' and note.exists()
 
 
-@pytest.mark.skipif(os.name != 'nt' or not shutil.which('powershell'), reason='the legacy hook is Windows-only')
-def test_the_port_prints_what_the_powershell_hook_prints(tmp_path):
-    outputs = []
-    for script, command in (('compact-handoff.ps1', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']),
-                            ('compact-handoff.py', [sys.executable])):
-        tmp = tmp_path / script
-        tmp.mkdir()
-        note, hooks, env = scene(tmp)
-        source = ROOT / 'hooks' / ('legacy' if script.endswith('.ps1') else '') / script
-        shutil.copy(source, hooks)
-        done = subprocess.run(command + [str(hooks / script)], input=payload(), capture_output=True, env=env,
-                              timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
-        outputs.append((done.stdout, note.exists(), (hooks / 'compact-handoff.log').read_text(encoding='utf-8')[19:]))
-    assert outputs[0] == outputs[1]
+def test_the_retired_powershell_hook_is_gone_and_the_python_hook_holds_its_reasons():
+    """j83 F9: one hook to change; its why lives in the file that implements it."""
+    assert not (ROOT / 'hooks' / 'legacy').exists()
+    doc = (ROOT / 'hooks' / 'compact-handoff.py').read_text(encoding='utf-8').split('"""')[1]
+    assert 'legacy' not in doc and '2026-10-11' in doc and 'autoCompactWindow' in doc
 
 
 def test_the_rule_recommends_no_clear_but_says_what_follows_one():
