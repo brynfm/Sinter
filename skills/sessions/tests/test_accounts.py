@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import sessions_accounts as accounts
-from sessions_base import _stamp
+from sessions_base import Refusal, _stamp
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)  # a Tuesday
 RESET_A = '2026-10-22T10:00:00Z'  # Thursday
@@ -434,9 +434,33 @@ def test_a_corrupt_registry_loads_empty(path):
     assert accounts.load(path).accounts == ()
     path.write_bytes(b'\xff\xfe\x00garbage')
     assert accounts.load(path) == accounts.Registry()
-    assert read(path, RESET_A, at=stamp()) is not None  # a reading rebuilds it
-    assert len(accounts.load(path).accounts) == 1
     assert accounts.load(path.parent / 'missing.json') == accounts.Registry()
+
+
+def test_a_writer_never_saves_over_a_registry_it_cannot_read(path):
+    """Review C-F5: a reading, a Fable reading or a request on a registry that does not parse refuses, file kept;
+    only a missing registry starts empty."""
+    path.parent.mkdir(parents=True)
+    for garbage in (b'\xff\xfe\x00garbage', b'not json', b'{"version": 1, "accounts": "none"}'):
+        path.write_bytes(garbage)
+        with pytest.raises(Refusal, match='accounts registry .* cannot be read'):
+            read(path, RESET_A, at=stamp())
+        with pytest.raises(Refusal, match='cannot be read'):
+            accounts.record_fable(path, window(10.0, RESET_A), RESET_A)
+        assert path.read_bytes() == garbage
+    assert read(path.parent / 'missing.json', RESET_A, at=stamp()) is not None
+
+
+def test_a_request_keeps_an_entry_this_version_cannot_parse(path):
+    read(path, RESET_A)
+    track(path, RESET_A)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['accounts'].append({**data['accounts'][0], 'anchor': accounts.anchor_of(RESET_B), 'state': 'paused'})
+    path.write_text(json.dumps(data), encoding='utf-8')
+    before = path.read_bytes()
+    with pytest.raises(Refusal, match='cannot be read'):
+        request(path, 'retire', RESET_A)
+    assert path.read_bytes() == before
 
 
 def test_accounts_path_prefers_env_then_process_then_home(monkeypatch, tmp_path):

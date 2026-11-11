@@ -1069,7 +1069,7 @@
         "description": "Use when implementing a feature or bugfix, before writing its code: write a failing test, watch it fail, write the least code that passes, then refactor."
       },
       "pins": {
-        "third-party/superpowers/test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+        "third-party/superpowers/test-driven-development/SKILL.md": "a65de830d944bf97cd8f549297a3dc04b50bfcf27eda0f9994fe963e6d1e2389",
         "third-party/superpowers/test-driven-development/writing-good-tests.md": "d041f4a65ac5e8ccfb26834bddef32c0443c12482a36af8214123be46e39341a"
       },
       "origin": "superpowers",
@@ -1085,8 +1085,8 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "**Test errors?** Fix error, re-run until it fails correctly.",
-              "new": "**Test errors?** Fix error, re-run until it fails correctly.\n\n**A bug that deletes, overwrites or writes outside the test: confine the test before its first run.** The RED run executes the bug, so unconfined it does the damage. Make a temp folder the working directory, redirect every root the code could resolve a path against (the buggy code's, not only the fix's), and add a guard that fails the test if a real path is touched.",
+              "old": "<!-- CIDE local change (third-party/superpowers/SOURCE.md) --> ",
+              "new": "",
               "count": 1
             }
           ],

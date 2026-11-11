@@ -18,7 +18,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 import sessions_usage_probe as usage_probe  # beside this script: the Fable weekly window, read headless (j74)
 from sessions_accounts import (
     account_key, account_label, accounts_path, Account, active, anchor_of, anchors_match, apply_request, _checked,
-    _day_time, in_use, load as load_accounts, plan_key, record_fable, record_reading, Registry, _resets)
+    _day_time, in_use, load as load_accounts, load_for_write, plan_key, record_fable, record_reading, Registry,
+    RegistryUnreadable, _resets)
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
     _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW,
@@ -194,8 +195,8 @@ def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float
         raise Refusal('--at must be an ISO 8601 stamp with its offset, like 2026-10-15T08:00:00Z.')
     if resets_at and _parse_moment(resets_at) is None:
         raise Refusal('--resets-at must be an ISO 8601 stamp with its offset, like 2026-10-15T08:00:00Z.')
-    registry = load_accounts(accounts_path(env))
-    with _coordinating(root, env, state_of) as (caller, coordinator):
+    registry = load_for_write(accounts_path(env))  # C-F5: a damaged registry refuses; read as empty it would rewrite
+    with _coordinating(root, env, state_of) as (caller, coordinator):  # a tracked ledger by the untracked branch
         ledger, day = _budget(coordinator.data.get('budget')), coordinator.day
         if registry.tracking:
             before = ledger
@@ -410,10 +411,15 @@ def run_usage(root: Path, env: Mapping[str, str], now: datetime, seven_day: floa
         previous_resets = store.usage_seven_day_resets(conn, caller.session_id)
         store.write_usage(conn, caller.session_id, {'at': stamp, 'sevenDay': windows.get('seven-day'),
                                                     'fiveHour': windows.get('five-hour')})
-    # The project row is saved: a registry that is locked or unwritable costs only the account record (j276).
-    with contextlib.suppress(OSError, Refusal):
+    # The project row is saved: a registry that is locked or unwritable costs only the account record (j276); one
+    # that cannot be read is kept and said (C-F5).
+    try:
         record_reading(accounts_path(env), windows.get('seven-day'), windows.get('five-hour'), stamp,
                        previous_resets)
+    except RegistryUnreadable as error:
+        print(error)
+    except (OSError, Refusal):
+        pass
     print('Usage saved.')
     return 0
 
@@ -442,8 +448,12 @@ def run_usage_fable(root: Path, env: Mapping[str, str], now: datetime,
         return 0  # no failure: the mod notes nothing
     recorded = None
     # The registry locked or unwritable costs only the record; the reading still prints.
-    with contextlib.suppress(OSError, Refusal):
+    try:
         recorded = record_fable(accounts_path(env), window, usage_probe.week_resets(reply))
+    except RegistryUnreadable as error:
+        print(error)
+    except (OSError, Refusal):
+        pass
     reset = _parse_moment(window.get('resetsAt'))
     line = f"Fable week: {window['percentUsed']:.0f}% used" + (f', resets {_day_time(reset)}' if reset else '')
     print(line + ('' if recorded else ' (no account to record it on)'))
@@ -476,6 +486,8 @@ def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[b
         return False, 'refused: an account request changes nothing else'
     try:
         applied, said = apply_request(accounts, body['account'], now)
+    except RegistryUnreadable as error:  # C-F5: said, not retried for ever against a file only the user can fix
+        return False, f'refused: {error}'
     except Refusal:
         return False, None
     except OSError:

@@ -14,8 +14,8 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
-    NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, _real, RecordsUnavailable, Refusal,
-    SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
+    NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, read_text_file, _real, RecordsUnavailable,
+    Refusal, SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
 from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
@@ -425,7 +425,7 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         print('setup needs the user\'s name, as sessions should call them: --user NAME.')
         return 2
     try:
-        project_part = Path(project_part_file).read_text(encoding='utf-8') if project_part_file else ''
+        project_part = read_text_file(Path(project_part_file)) if project_part_file else ''
     except OSError as error:
         raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
     text = render_agreement(_template(), name, script, project_part)

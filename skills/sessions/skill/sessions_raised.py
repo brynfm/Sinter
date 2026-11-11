@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sessions_base import Refusal
+from sessions_base import is_scratch_file, Refusal
 
 ISSUES = 'issues'
 CACHE = '.github-open.json'
@@ -96,7 +96,10 @@ def run_raise(claude: Path, now: datetime, title: str, text_file: str, project: 
     path = _new_path(folder, now, title)
     path.write_text(f'# {title}\n\nRaised from: {project}, on {platform.node()}, '
                     f'{now.astimezone().date().isoformat()}\n\n{body}\n', encoding='utf-8')
-    source.unlink(missing_ok=True)
+    if is_scratch_file(source):  # review C-F12: only a file written for the call goes
+        source.unlink(missing_ok=True)
+    else:
+        print(f'Kept {source}: not a scratch file.')
     print(f'Raised: {path}')
     print("Tell the user in one line. CIDE's board on this machine shows it. On a machine that does not build CIDE, "
           'the user posts it from their own terminal:')

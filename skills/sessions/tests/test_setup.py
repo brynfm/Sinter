@@ -243,6 +243,18 @@ def test_a_missing_project_part_is_refused_in_one_line(tmp_path, monkeypatch, ca
     assert not (repo / '.claude').exists()
 
 
+def test_a_project_part_in_cp1252_is_refused_in_one_line_and_one_in_utf16_is_read(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    part = tmp_path / 'part.md'
+    part.write_bytes('Builds: café.'.encode('cp1252'))
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part)) == 2
+    assert capsys.readouterr().out == f'{part} is not UTF-8 text: write it with the Write tool, in UTF-8.\n'
+    assert not (repo / '.claude').exists()
+    part.write_bytes('﻿Builds: café.\r\n'.encode('utf-16-le'))
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--project-part', str(part)) == 0
+    assert 'Builds: café.\n' in (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+
+
 def test_a_setup_that_fails_part_way_says_so_and_running_it_again_finishes_it(tmp_path, monkeypatch, capsys):
     repo = fresh_repo(tmp_path, monkeypatch)
     real = sessions.exclude_from_git

@@ -6,3 +6,7 @@ Licence: LICENSE beside this file.
 For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
 stays current. `superpowers:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
 Skills: brainstorming, diagnosing-superpowers, dispatching-parallel-agents, executing-plans, finishing-a-development-branch, receiving-code-review, requesting-code-review, subagent-driven-development, systematic-debugging, test-driven-development, using-git-worktrees, using-superpowers, verification-before-completion, writing-plans, writing-skills.
+
+## Local changes
+
+- `test-driven-development/SKILL.md`, Verify RED: the rule "A bug that deletes, overwrites or writes outside the test: confine the test before its first run" (as `third-party/mattpocock/tdd`), marked `CIDE local change`. A fresh `cide.py copy-plugins` overwrites it: re-apply by hand (tests/test_third_party.py fails until then). The chat pack strips the marker (chat/manifest.json).

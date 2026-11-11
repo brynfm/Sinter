@@ -17,6 +17,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
@@ -963,6 +964,45 @@ def _cut_text(text: str, rest: str) -> str:
     if len(text) > TEXT_MAX:
         return text[:TEXT_MAX] + f'\n[cut at {TEXT_MAX} characters: {rest}]'
     return text
+
+
+def scratch_roots() -> list[str]:
+    """Folders whose files a command may delete once it has read them: the system temp folder (Claude Code's
+    scratchpad is under it), as named and as its real path (as sessions_tokens_read.project_of)."""
+    temp = tempfile.gettempdir()
+    return [temp, os.path.realpath(temp)]
+
+
+def is_scratch_file(path: Path) -> bool:
+    """A --text-file written for the call, so deleted after (review B-F1, C-F12): under scratch_roots() (path as
+    named or real) or in a project's .claude/session-roles/ (path as named: a state-dir link's target folder is
+    not matched). Any other file is the user's: kept."""
+    named, real = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))
+    for candidate in (named, real):
+        for root in scratch_roots():
+            folder = os.path.normcase(os.path.normpath(root)).rstrip(os.sep) + os.sep
+            if candidate.startswith(folder):
+                return True
+    parts = [os.path.normcase(part) for part in Path(named).parts]
+    return any(parts[index:index + 2] == ['.claude', 'session-roles'] for index in range(len(parts) - 1))
+
+
+def decode_text(data: bytes, source: str) -> str:
+    """Text a command reads (--text-file, --project-part, standard input): UTF-16 by its mark (PowerShell 5.1's `>`
+    and Out-File), else UTF-8 with or without its mark. Anything else: a one-line refusal, never a traceback
+    (review B-F6)."""
+    try:
+        if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+            return data.decode('utf-16')
+        return data.decode('utf-8-sig')
+    except UnicodeError:
+        raise Refusal(f'{source} is not UTF-8 text: write it with the Write tool, in UTF-8.') from None
+
+
+def read_text_file(path: Path) -> str:
+    """A file's text by decode_text, line ends made LF as Path.read_text makes them. OSError passes to the caller."""
+    text = decode_text(path.read_bytes(), str(path))
+    return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
 def _text_line(label: str, text: str, most: int) -> str:

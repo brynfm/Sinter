@@ -249,6 +249,14 @@ def test_the_tdd_skill_confines_a_destructive_bug_before_its_red_run():
     assert '## Local changes' in source and 'tdd/SKILL.md' in source.split('## Local changes')[1]
 
 
+
+def test_every_shipped_tdd_skill_confines_a_destructive_bug_before_its_red_run():
+    # Review A-F4: the testing rule names superpowers test-driven-development; its copy carries the rule too.
+    for path in ('third-party/mattpocock/tdd/SKILL.md', 'third-party/superpowers/test-driven-development/SKILL.md'):
+        assert 'confine the test before its first run' in (ROOT / path).read_text(encoding='utf-8'), path
+    source = (ROOT / 'third-party' / 'superpowers' / 'SOURCE.md').read_text(encoding='utf-8')
+    assert '## Local changes' in source and 'test-driven-development/SKILL.md' in source.split('## Local changes')[1]
+
 # -- Humanizer and Claude Security (the user, 2026-10-29)
 
 HUMANIZER = ROOT / 'third-party' / 'humanizer'

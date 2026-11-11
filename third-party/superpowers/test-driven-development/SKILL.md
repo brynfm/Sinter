@@ -127,6 +127,8 @@ Confirm:
 
 **Test errors?** Fix error, re-run until it fails correctly.
 
+<!-- CIDE local change (third-party/superpowers/SOURCE.md) --> **A bug that deletes, overwrites or writes outside the test: confine the test before its first run.** The RED run executes the bug, so unconfined it does the damage. Make a temp folder the working directory, redirect every root the code could resolve a path against (the buggy code's, not only the fix's), and add a guard that fails the test if a real path is touched.
+
 ### GREEN - Minimal Code
 
 Write simplest code to pass the test.

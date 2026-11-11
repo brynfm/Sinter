@@ -425,12 +425,23 @@ def backup(conn: Connection, folder: Path, today: str) -> Path:
 
 
 def _copy(conn: Connection, target: Path) -> None:
-    with classified(conn.path):
-        copy = sqlite3.connect(target)
-        try:
-            conn.backup(copy)
-        finally:
-            copy.close()
+    """Copy to `<target>.partial` (no backup glob matches it), check it, then rename onto `target`: a copy cut short
+    never stands as a backup (review B-F7). On any failure the partial goes."""
+    partial = target.with_name(target.name + '.partial')
+    try:
+        with classified(conn.path):
+            copy = sqlite3.connect(partial)
+            try:
+                conn.backup(copy)
+                verdict = copy.execute('PRAGMA quick_check').fetchone()[0]
+            finally:
+                copy.close()
+        if verdict != 'ok':
+            raise StoreDamaged(conn.path, f'its copy failed the check: {verdict}')
+        os.replace(partial, target)
+    finally:
+        with contextlib.suppress(OSError):
+            partial.unlink()
 
 
 def backup_before_upgrade(conn: Connection, folder: Path, today: str) -> Path:

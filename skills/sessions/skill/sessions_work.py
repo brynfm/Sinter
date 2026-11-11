@@ -22,7 +22,7 @@ from sessions_base import (
     Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
 from sessions_files import (
     forget_session_file, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
-    _unlink_once_saved, _writing)
+    _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
     Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _queued_of,
     _save_coordinator)
@@ -240,7 +240,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         with _writing(caller.root) as conn:
             store.link_job(conn, number, joins['id'], None if phase in (None, 'none') else phase)
     if text_file is not None:
-        _unlink_once_saved(Path(text_file))
+        _unlink_text_file_once_saved(Path(text_file))
     print(f'Queued for {who.name} as j{number}: {line}. It sees it in its backlog; grant it when its turn comes.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
@@ -283,7 +283,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
         if joins is not None:
             store.link_job(conn, number, joins['id'], None if phase in (None, 'none') else phase)
     if text_file is not None:
-        _unlink_once_saved(Path(text_file))
+        _unlink_text_file_once_saved(Path(text_file))
     print(f'Queued for {who.name} as j{number}: {line}. It is in its backlog, from you; nothing was sent to wake it.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))

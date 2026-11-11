@@ -12,7 +12,8 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sessions_base import FIVE_HOUR_PLANS, LIMIT_PERCENT, OLD_PLANS, PLAN_SIZES, _parse_moment, _stamp, WINDOW_SLACK
+from sessions_base import (
+    FIVE_HOUR_PLANS, LIMIT_PERCENT, OLD_PLANS, PLAN_SIZES, _parse_moment, Refusal, _stamp, WINDOW_SLACK)
 from sessions_coordination import file_lock
 from sessions_files import write_atomic
 
@@ -28,6 +29,10 @@ ACTIONS = ('track', 'set', 'moved', 'notNow', 'never', 'reset', 'retire')
 NAME_MAX = 40
 REGISTRY_VERSION = 1
 REGISTRY_BUSY = 'The accounts registry is busy (another write holds it): try again in a moment.'
+
+
+class RegistryUnreadable(Refusal):
+    """The registry exists but does not parse whole: a writer refuses rather than save over it (load_for_write)."""
 DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime's %a follows the locale
 
 
@@ -181,14 +186,39 @@ def _account(item: object) -> Account | None:
 
 
 def load(path: Path) -> Registry:
-    """The registry; missing, unreadable or corrupt -> empty, never raises."""
+    """The registry to read; missing, unreadable or corrupt -> empty, never raises. Writers use load_for_write."""
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
         return Registry()
     if not isinstance(data, dict) or not isinstance(data.get('accounts'), list):
         return Registry()
-    accounts = tuple(account for account in map(_account, data['accounts']) if account is not None)
+    return _registry(data, tuple(account for account in map(_account, data['accounts']) if account is not None))
+
+
+def load_for_write(path: Path) -> Registry:
+    """The registry a writer saves back whole (review C-F5): missing -> empty; unreadable, not JSON, the wrong
+    shape or any entry _account cannot parse (a newer CIDE's) -> Refusal, so the file and every tracked account in
+    it stay as they are."""
+    def unreadable(why: str) -> RegistryUnreadable:
+        return RegistryUnreadable(f'The accounts registry {path} cannot be read ({why}): nothing written; fix or delete it.')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return Registry()
+    except OSError as error:
+        raise unreadable(str(error)) from error
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        raise unreadable('not JSON') from None
+    if not isinstance(data, dict) or not isinstance(data.get('accounts'), list):
+        raise unreadable('no account list')
+    accounts = tuple(map(_account, data['accounts']))
+    if None in accounts:
+        raise unreadable(f'entry {accounts.index(None) + 1} is not one this version reads')
+    return _registry(data, tuple(account for account in accounts if account is not None))
+
+
+def _registry(data: dict, accounts: tuple[Account, ...]) -> Registry:
     newest = data.get('newest')
     if not isinstance(newest, dict):
         newest = {}
@@ -300,7 +330,8 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
     """Record a session's rate-limit reading against its account (D1, D2, D7) and return the account; None when
     no weekly reset is known (the seven-day window's, else the session's previous one) or `at` is no moment.
     Match and insert are one locked step: two sessions' first readings of one new anchor make one entry. Raises
-    Refusal when the registry stays locked, OSError when it cannot be written."""
+    Refusal when the registry stays locked, RegistryUnreadable when it cannot be read, OSError when it cannot be
+    written."""
     seven_day, five_hour, moment = _window(seven_day), _window(five_hour), _parse_moment(at)
     anchor = anchor_of(seven_day['resetsAt'] if seven_day else None)
     if anchor is None:
@@ -308,7 +339,7 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
     if anchor is None or moment is None:
         return None
     with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
-        registry = load(path)
+        registry = load_for_write(path)
         accounts = list(registry.accounts)
         index = _find(accounts, anchor)
         if index is None:
@@ -331,12 +362,12 @@ def record_fable(path: Path, fable: dict | None, week_resets: str | None) -> Acc
     """Put the Fable weekly window on the probed account (`usage --fable`, j74): the one whose anchor matches the
     reply's seven-day reset, else the registry's newest. Never names the account in use: the reading is not the
     session's. None when no account matches or `fable` is malformed. Raises Refusal when the registry stays locked,
-    OSError when it cannot be written."""
+    RegistryUnreadable when it cannot be read, OSError when it cannot be written."""
     window, anchor = _window(fable), anchor_of(week_resets)
     if window is None:
         return None
     with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
-        registry = load(path)
+        registry = load_for_write(path)
         accounts = list(registry.accounts)
         index = _find(accounts, anchor) if anchor is not None else next(
             (place for place, item in enumerate(accounts) if item.anchor == registry.newest_anchor), None)
@@ -469,12 +500,13 @@ def _checked(body: object) -> tuple[dict | None, str]:
 def apply_request(path: Path, body: dict, now: datetime) -> tuple[bool, str]:
     """Apply one account request (D3): track, set, moved, notNow, never, reset or retire. Returns whether it applied
     and one sentence. A refusal is (False, why), never a raise: a request can be applied twice when the
-    coordinator's save after it fails. Raises Refusal when the registry stays locked."""
+    coordinator's save after it fails. Raises Refusal when the registry stays locked, RegistryUnreadable when it
+    cannot be read."""
     request, refusal = _checked(body)
     if request is None:
         return False, refusal
     with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
-        registry = load(path)
+        registry = load_for_write(path)
         accounts = list(registry.accounts)
         index = _find(accounts, request['anchor'])
         if index is None:

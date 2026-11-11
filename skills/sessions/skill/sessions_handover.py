@@ -25,7 +25,7 @@ from sessions_base import (
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
     Ask, Entry, free_text, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
-    _still_in, _unlink_once_saved, _unprintable, write_session_file, _writing)
+    _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
 from sessions_day import _as_coordinator, _clearance_of, _grant_to
@@ -167,7 +167,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
     _write_own(caller, payload, previous, 'record the request', _still_in(path) if path else '')
     number = last_job_id(caller.root)  # the job just made: the newest id (R11)
     if path:
-        _unlink_once_saved(path)
+        _unlink_text_file_once_saved(path)
     print(f'Recorded as j{number}: {line} (from {who.name}). {len(payload["backlog"])} open.')
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:
@@ -194,7 +194,7 @@ def _take_job(caller: Caller, mine: SessionFile | None, previous: Path | None, d
                                'text': text, 'received': stamp})
     _write_own(caller, payload, previous, 'record the request', _still_in(path) if path else '')
     if path:
-        _unlink_once_saved(path)
+        _unlink_text_file_once_saved(path)
     print(f"Recorded as j{number}: {found['title']} (from {who.name}). {len(payload['backlog'])} open.")
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:

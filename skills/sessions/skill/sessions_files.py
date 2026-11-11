@@ -19,9 +19,9 @@ from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX, LIMIT_PERCENT,
-    LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items, _real, Record, Refusal, REPLACE_PAUSE_SECONDS,
-    REPLACE_TRIES, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
+    AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
+    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
+    read_text_file, _real, Record, Refusal, REPLACE_PAUSE_SECONDS, REPLACE_TRIES, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -314,7 +314,8 @@ def _replace_with_retries(source: str, target: Path) -> None:
 
 
 def write_atomic(target: Path, text: str) -> Path:
-    """Write a file whole: to a temporary file in the same folder, then os.replace.
+    """Write a file whole: to a temporary file in the same folder, flushed to disk, then os.replace (review B-F9: a
+    crash after the replace never leaves it empty); POSIX also syncs the folder, so the rename itself lasts.
 
     On Windows os.replace onto a file another process is reading at that instant raises PermissionError
     (Python opens files without FILE_SHARE_DELETE; measured 2026-10-06), so the replace is retried briefly.
@@ -324,10 +325,19 @@ def write_atomic(target: Path, text: str) -> Path:
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8', newline='\n') as handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
         _replace_with_retries(temp, target)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temp)
+    if os.name != 'nt':  # Windows opens no folder as a file: no folder sync there
+        with contextlib.suppress(OSError):
+            folder = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
     return target
 
 
@@ -387,11 +397,12 @@ STDIN_TEXT = '-'  # `--text-file -`: the text on standard input (the coordinator
 
 
 def _input_text(text_file: str, what: str) -> str:
-    """--text-file's text: the file's, or standard input's for `-`, read as UTF-8 whatever the console's code page."""
+    """--text-file's text: the file's, or standard input's for `-`, read as UTF-8 (UTF-16 by its mark) whatever the
+    console's code page; other bytes a refusal (decode_text)."""
     if text_file == STDIN_TEXT:
-        return sys.stdin.buffer.read().decode('utf-8')
+        return decode_text(sys.stdin.buffer.read(), 'standard input')
     try:
-        return Path(text_file).read_text(encoding='utf-8')
+        return read_text_file(Path(text_file))
     except OSError as error:
         raise Refusal(f'Could not read the {what} from {text_file} ({error}).') from error
 
@@ -412,6 +423,17 @@ def _unlink_once_saved(path: Path) -> None:
         return
     with contextlib.suppress(OSError):
         path.unlink()
+
+
+def _unlink_text_file_once_saved(path: Path) -> None:
+    """--text-file's file once what it said is saved: deleted only when written for the call (is_scratch_file),
+    else kept and said (review B-F1: a spec or plan named by mistake is the user's)."""
+    if str(path) == STDIN_TEXT:
+        return
+    if not is_scratch_file(path):
+        print(f'Kept {path}: not a scratch file.')
+        return
+    _unlink_once_saved(path)
 
 
 @contextlib.contextmanager

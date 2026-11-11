@@ -126,6 +126,46 @@ def test_no_backup_folder_means_no_newest_backup(tmp_path):
     assert store.newest_backup(tmp_path) is None
 
 
+def test_a_copy_that_fails_part_way_leaves_no_backup_and_the_next_one_is_whole(tmp_path, monkeypatch):
+    """Review B-F7: a copy goes to a side name and is renamed only once whole and checked."""
+    conn = made(tmp_path)
+    folder = db(tmp_path).parent
+
+    def half(self, target, **_):
+        target.execute('CREATE TABLE half (x)')  # a page or two written, then the disk fails
+        raise sqlite3.OperationalError('disk I/O error')
+
+    monkeypatch.setattr(store.Connection, 'backup', half, raising=False)
+    with pytest.raises(store.StoreError):
+        store.backup_before_upgrade(conn, folder, '2026-10-15')
+    with pytest.raises(store.StoreError):
+        store.backup(conn, folder, '2026-10-15')
+    assert list((folder / 'backup').iterdir()) == []
+    assert store.newest_backup(folder) is None
+    monkeypatch.undo()
+    for target in (store.backup_before_upgrade(conn, folder, '2026-10-15'), store.backup(conn, folder, '2026-10-15')):
+        copy = sqlite3.connect(target)
+        assert copy.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        copy.close()
+    assert sorted(path.name for path in (folder / 'backup').iterdir()) == [
+        f'pre-v{store.SCHEMA_VERSION}-2026-10-15.db', 'sessions-2026-10-15.db']
+
+
+def test_write_atomic_puts_the_file_on_disk_before_it_replaces_the_old_one(tmp_path, monkeypatch):
+    """Review B-F9: a crash after the replace never leaves settings.json empty. POSIX also syncs the folder."""
+    import sessions_files
+    calls = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, 'fsync', lambda fd: (calls.append('fsync'), real_fsync(fd))[1])
+    monkeypatch.setattr(os, 'replace', lambda *a: (calls.append('replace'), real_replace(*a))[1])
+    target = tmp_path / 'settings.json'
+    target.write_text('old', encoding='utf-8')
+    assert sessions_files.write_atomic(target, 'new') == target
+    assert target.read_text(encoding='utf-8') == 'new'
+    assert calls[:2] == ['fsync', 'replace']
+    assert calls[2:] == ([] if os.name == 'nt' else ['fsync'])
+
+
 # -- a session's record ----------------------------------------------------------------------------------------
 
 SID_A = 'fe81d7a0-f69f-4560-9c4a-c374ba821894'

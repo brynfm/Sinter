@@ -283,3 +283,18 @@ def test_a_shorter_week_and_the_day_say_spent_from_the_weighted_used(tmp_path, c
     capsys.readouterr()
     assert sessions.run_day(tmp_path, env, now, 'open', at_once=3, unlimited=True, state_of=alive) == 0
     assert "Today's usage share is spent (2.4 days' worth)" in capsys.readouterr().out
+
+
+def test_a_registry_that_cannot_be_read_leaves_the_ledger_untouched(tmp_path, capsys):
+    """Review C-F5: a damaged registry is no empty one: no untracked branch over a tracked ledger, this tick."""
+    paced(tmp_path)
+    budget(tmp_path, capsys, BIG, 10, local(2026, 10, 5, 9), recorded=False)
+    before = read_coordinator(tmp_path)['budget']
+    path = accounts.accounts_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'not json')
+    with pytest.raises(sessions.Refusal, match='accounts registry .* cannot be read'):
+        sessions.run_budget(tmp_path, me(tmp_path, sid=SID_C, pid=102), local(2026, 10, 5, 10), 14, BIG,
+                            stamp(local(2026, 10, 5, 10)), state_of=alive)
+    assert read_coordinator(tmp_path)['budget'] == before
+    assert path.read_bytes() == b'not json'
