@@ -32,6 +32,7 @@ import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Pl
 const MIN = 60_000
 const TICK_MS = 2 * MIN
 const ROLE_RECHECK_MS = 10 * MIN
+const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
 const LIVE_LIST_MS = 10 * MIN // live.json re-stamped this often unchanged: an older stamp = the coordinator stopped
 const AGREEMENT_RECHECK_MS = 30 * MIN
 const STEP_MS = 50
@@ -102,6 +103,7 @@ const live = {
   lastWake: null as { at: string; reasons: string[] } | null,
   refusedWake: null as string[] | null, // reason keys of a wake the engine refused: told again next tick
   dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
+  firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
   boardReadAt: null as number | null, // the last board read that worked: the mod is the heartbeat while it is recent
   loopTold: false, // a /loop tick was told to end its /loop: later ones are dropped
@@ -598,24 +600,33 @@ const writeLiveList: Step = async ($, tick) => {
   if (!live.roles || !tick.board) return undefined
   try {
     const board = tick.board
-    const rows = board.sessions.map(row => ({ id: row.id, name: row.name, coordinator: false }))
-    const coordinatorId = board.coordinator?.id ?? board.caller.id
-    if (coordinatorId) rows.push({ id: coordinatorId, name: board.coordinator?.name ?? board.caller.name, coordinator: true })
-    const path = `${live.roles}/live.json`
     const now = await $.clock.now()
-    let old: { id?: unknown; name?: unknown; coordinator?: unknown; at?: unknown }[] | null = null
-    try {
-      const parsed = JSON.parse(await $.fs.read(path))
-      if (Array.isArray(parsed)) old = parsed
-    } catch {
-      old = null
-    }
-    const same = old !== null && JSON.stringify(old.map(row => ({ id: row.id, name: row.name, coordinator: row.coordinator }))) === JSON.stringify(rows)
-    const stampedAt = old !== null && old.length > 0 ? Date.parse(String(old[0].at)) : NaN
-    const fresh = Number.isFinite(stampedAt) && now - stampedAt < LIVE_LIST_MS
-    if (same && fresh) return undefined
     const at = iso(now)
-    await $.fs.write(path, JSON.stringify(rows.map(row => ({ ...row, at }))))
+    type LiveRow = { id: string; name: string | null; coordinator: boolean; at: string }
+    const rows: LiveRow[] = board.sessions.map(row => ({ id: row.id, name: row.name, coordinator: false, at }))
+    const coordinatorId = board.coordinator?.id ?? board.caller.id
+    const path = `${live.roles}/live.json`
+    let old: LiveRow[] = [] // a missing or malformed file, or bad rows in it: none
+    try {
+      const parsed: unknown = JSON.parse(await $.fs.read(path))
+      if (Array.isArray(parsed)) {
+        old = parsed.filter((row): row is LiveRow => typeof row === 'object' && row !== null && typeof row.id === 'string' && row.id !== '')
+      }
+    } catch {
+      old = []
+    }
+    // Review I1: rows missing from the board stay, with their own `at`, while this load is young (a reboot revives tabs lazily).
+    if (live.firstTickAt !== null && now - live.firstTickAt < LIVE_GRACE_MS) {
+      const seen = new Set([...rows.map(row => row.id), coordinatorId])
+      for (const row of old) {
+        if (!seen.has(row.id)) rows.push({ id: row.id, name: typeof row.name === 'string' ? row.name : null, coordinator: false, at: String(row.at) })
+      }
+    }
+    if (coordinatorId) rows.push({ id: coordinatorId, name: board.coordinator?.name ?? board.caller.name, coordinator: true, at })
+    const shape = (list: LiveRow[]) => JSON.stringify(list.map(row => [row.id, row.name ?? null, row.coordinator === true]))
+    const newest = Math.max(...old.map(row => Date.parse(String(row.at))).filter(Number.isFinite), -Infinity)
+    if (shape(old) === shape(rows) && now - newest < LIVE_LIST_MS) return undefined
+    await $.fs.write(path, JSON.stringify(rows))
   } catch (error) {
     await note($, `live list not written: ${String(error).slice(0, 160)}`).catch(() => {})
   }
@@ -1011,6 +1022,7 @@ const runTick = ($: EngineInterface) => {
       let stop: number | undefined
       try {
         if (index === 0) live.tickStartedAt = await $.clock.now()
+        if (index === 0 && live.firstTickAt === null) live.firstTickAt = live.tickStartedAt
         stop = await runStep($, index, tick)
       } catch (error) {
         await note($, `${STEP_NAMES[index]} failed: ${String(error).slice(0, 160)}`).catch(() => {})

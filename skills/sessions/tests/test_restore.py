@@ -250,3 +250,15 @@ def test_the_list_is_fresh_just_under_a_day(here, capsys):
     calls = Calls()
     assert restore(root, calls) == 0
     assert calls.seen == [['code', '--open-url', URI + SID_A]]
+
+
+def test_freshness_is_the_newest_rows_stamp(here, capsys):
+    """Review I1: rows not yet back after a reboot keep their old `at`; the coordinator's fresh one decides."""
+    root, folder = here
+    set_mode(folder, 'autonomous')
+    path = folder / '.claude' / 'session-roles' / 'live.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([{**LIST[1], 'at': '2026-10-04T00:00:00Z'}, {**LIST[0], 'at': FRESH}]), encoding='utf-8')
+    calls = Calls()
+    assert restore(root, calls) == 0
+    assert calls.seen == [['code', '--open-url', URI + SID_A], ('sleep', 3), ['code', '--open-url', URI + SID_C]]

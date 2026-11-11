@@ -789,8 +789,9 @@ def run_restore(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool
             print(_restore_label(row))
         print(ATTENDED_RESTORE)
         return 0
-    at = rows[0].get('at')
-    stamped = _parse_moment(at if isinstance(at, str) else None)
+    # The newest row's stamp (review I1): the mod keeps rows not yet back after a reboot with their old `at`.
+    stamps = [_parse_moment(at) for at in (row.get('at') for row in rows) if isinstance(at, str)]
+    stamped = max((stamp for stamp in stamps if stamp is not None), default=None)
     if stamped is None or now - stamped > RESTORE_STALE:
         print('list older than 24 h: dry run only')
         dry_run = True
