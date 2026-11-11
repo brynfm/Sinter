@@ -262,6 +262,40 @@ test('describe: a date is a number with a date format', () => {
   assert.equal(onlyColumn([date(46000), date(46000), date(46031)]).distinct, 2);
 });
 
+test('describe: different values keep their kinds apart, by the exported key', () => {
+  assert.equal(onlyColumn([number(1), text('1'), text('1'), text('a')]).distinct, 3);
+  assert.equal(onlyColumn([date(46000), number(46000), date(46000)]).distinct, 2);
+  assert.equal(onlyColumn([bool(true), text('true'), number(1)]).distinct, 3);
+  assert.equal(maker.valueKey(XLSX, number(1)) === maker.valueKey(XLSX, text('1')), false);
+  assert.equal(maker.valueKey(XLSX, date(46000)) === maker.valueKey(XLSX, number(46000)), false);
+  assert.equal(maker.valueKey(XLSX, {t: 'n', v: 7, f: 'A1'}), maker.valueKey(XLSX, number(7)));
+  assert.equal(maker.valueKey(XLSX, error()), null);
+  assert.equal(maker.valueKey(XLSX, text('')), null);
+});
+
+test('describe: a column with every cell empty beside filled ones', () => {
+  const [sheet] = maker.describe(XLSX, bookOf([
+    [text('Name'), text('Blank'), text('Size')], [text('x'), null, number(1)], [text('y'), error(), number(2)]]), {});
+  assert.deepEqual(sheet.columns.map(column => [column.heading, column.type, column.distinct, column.rule]),
+    [['Name', 'text', 2, 'labels'], ['Blank', 'text', 0, 'labels'], ['Size', 'number', 2, 'small-numbers']]);
+  assert.equal(sheet.rowsFound, 2);
+});
+
+test('describe: a sparse sheet as wide and tall as Excel allows reads fast and shows a small grid', () => {
+  const sheet = {'!ref': 'A1:XFD1048576', A1: text('Name'), B1: text('Size'), A2: text('a'), B3: number(2),
+    XFC5: text('far right'), XFD1048576: text('far corner')};
+  const workbook = {SheetNames: ['Wide'], Sheets: {Wide: sheet}};
+  const started = process.hrtime.bigint();
+  for (const row of [1, 3, 1048576]) maker.describe(XLSX, workbook, {0: row});
+  const [described] = maker.describe(XLSX, workbook, {});
+  const elapsed = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(elapsed < 200, 'took ' + elapsed + ' ms');
+  assert.equal(described.rowsFound, 2);
+  assert.equal(described.columns.length, 2);
+  assert.equal(described.firstRows.length, 3);  // XFC5 lies past the grid's 200 columns: rows 1..3
+  assert.ok(described.firstRows.every(row => row.length <= 200), 'grid width ' + described.firstRows[0].length);
+});
+
 test('describe: rows found are all rows, rows written stop at 1,000', () => {
   const rows = [[text('Amount')]];
   for (let i = 0; i < 1200; i++) rows.push([number(i)]);
@@ -285,6 +319,16 @@ test('describe: headings that start unticked', () => {
   assert.deepEqual(sheet.columns.map(column => column.ticked),
     [true, false, false, false, false, false, true, false, true]);
   assert.equal(sheet.columns[1].heading, '');
+});
+
+test('describe: digits and dates stored as text start unticked, like numbers and dates', () => {
+  const headings = ['2026', '5%', '1,5', ' 12 000 ', '15/01/2026', '2026-01-15', '1.2.26', '2026-01-15 10:30',
+    'Jan 2026', '15 Jan 2026', 'January 15, 2026', 'Sept-26', 'Jan', 'Q1 2026', 'Order 15', 'Size'];
+  const expected = [false, false, false, false, false, false, false, false,
+    false, false, false, false, true, true, true, true];
+  const [sheet] = maker.describe(XLSX, bookOf([headings.map(text), headings.map(() => number(1))]), {});
+  assert.deepEqual(sheet.columns.map(column => [column.heading, column.ticked]),
+    headings.map((heading, i) => [heading, expected[i]]));
 });
 
 test('describe: the planted email and 45-character headings start unticked, the others ticked', () => {
@@ -336,10 +380,37 @@ test('describe: the headings-only sheet -> its columns, 0 rows', () => {
 
 // --- leaks -------------------------------------------------------------------------------------------------------
 
-test('describe output holds no data-row value outside firstRows', () => {
-  const sheets = plantedSheets();
-  assert.ok(JSON.stringify(sheets.map(sheet => sheet.firstRows)).includes(MARKERS.texts[0]));  // search finds
-  const facts = JSON.stringify(sheets.map(({firstRows, ...rest}) => rest));
-  const found = MARKERS.texts.filter(value => facts.includes(value));
-  assert.deepEqual(found, []);
+const markerOf = place => MARKERS.markers.find(marker => marker.startsWith('PLANTED-' + place + '-'));
+// Planted markers by where describe may show them. NEVER: parts and cell extras (link, formula, comment, format)
+// that no screen shows. GRID_ONLY: data and outside cells, shown in the local grid alone. SHOWN: names and headings.
+const NEVER = ['HYPERLINK', 'EXTERNAL', 'COMMENT', 'VALIDATION', 'DEFNAME', 'AUTHOR', 'COMPANY', 'CUSTOMPROP',
+  'NUMFMT'];
+const GRID_ONLY = ['HIDDENROW', 'HIDDENCOL', 'HIDDENSHEET', 'OUTSIDE'];
+const SHOWN = ['SHEETNAME', 'TITLE', 'EMAIL', 'LONGHEAD'];
+
+test('leak places: every planted marker is in exactly one of NEVER, GRID_ONLY, SHOWN', () => {
+  const places = [...NEVER, ...GRID_ONLY, ...SHOWN];
+  assert.equal(new Set(places).size, places.length);
+  assert.deepEqual(places.map(markerOf).sort(), [...MARKERS.markers].sort());
+});
+
+for (const [label, headingRows] of [['default heading row', {}], ['heading row 3', {[SALES]: 3}]]) {
+  test('describe output, ' + label + ': no planted marker or data value where it may not be', () => {
+    const sheets = maker.describe(XLSX, readOk(fixture('planted.xlsx')), headingRows);
+    const whole = JSON.stringify(sheets);
+    const facts = JSON.stringify(sheets.map(({firstRows, ...rest}) => rest));
+    const grid = JSON.stringify(sheets.map(sheet => sheet.firstRows));
+    assert.deepEqual(NEVER.filter(place => whole.includes(markerOf(place))), []);
+    assert.deepEqual(GRID_ONLY.filter(place => facts.includes(markerOf(place))), []);
+    assert.deepEqual(MARKERS.texts.filter(value => facts.includes(value)), []);
+    assert.ok(grid.includes(MARKERS.texts[0]) && grid.includes(markerOf('OUTSIDE')));  // the search finds
+  });
+}
+
+test('firstRows shows raw values: no custom format text, dates as yyyy-mm-dd', () => {
+  const sales = plantedSheets()[SALES];
+  assert.equal(sales.firstRows[3][2], '12');  // C4, a custom format with literal text
+  assert.equal(sales.firstRows[3][4], '2026-01-20');  // E4, a date
+  assert.equal(sales.firstRows[3][5], 'FALSE');  // F4, Paid for i = 0
+  assert.equal(sales.firstRows[6][6], '#N/A');  // G7, an error cell
 });

@@ -89,15 +89,50 @@ function sheetRange(XLSX, sheet) {
   }
 }
 
-function hasFilledCell(XLSX, sheet) {
-  return Object.keys(sheet).some(key => key.charAt(0) !== '!' && cellKind(XLSX, sheet[key]) !== null);
+const CELL_ADDRESS = /^[A-Z]{1,3}[1-9][0-9]*$/;
+const NUMERIC_DATE = /^\d{1,4}[/\-.]\d{1,2}([/\-.]\d{1,4})?([ T]\d{1,2}:\d{2}(:\d{2})?)?$/;  // 15/01/2026, 2026-01
+const MONTH_DATE = new RegExp('^(\\d{1,2}(st|nd|rd|th)?[\\s\\-/.]+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)'
+  + '[a-z]*\\.?[\\s\\-/.,]+(\\d{1,2}(st|nd|rd|th)?,?[\\s\\-/.]+)?\\d{2,4}$', 'i');  // Jan 2026, 15 Jan 2026
+const DIGITS = /^[-+]?[\d.,\s]*\d[\d.,\s]*%?$/;  // 2026, 5%, 1,5 stored as text
+const ERROR_TEXT = /^#[A-Z0-9/!?._]{1,15}$/;
+const FIRST_ROWS_COLUMNS = 200;  // grid width cap
+
+/**
+ * Key of a filled cell's value for different-value counts; null when the cell counts as empty. Kinds stay apart:
+ * number 1, text "1" and a date on serial 1 are three values. The transform counts with this same key.
+ */
+function valueKey(XLSX, cell) {
+  const kind = cellKind(XLSX, cell);
+  if (kind === null) return null;
+  const value = cell.v instanceof Date ? cell.v.toISOString() : String(cell.v);
+  return kind + ':' + value;
 }
 
-function cellText(XLSX, cell) {
+/** Cells inside the range, one pass over the sheet's keys (a sparse A1:XFD1048576 costs its cells only). */
+function sheetCells(XLSX, sheet, range) {
+  const found = [];
+  for (const key of Object.keys(sheet)) {
+    if (!CELL_ADDRESS.test(key)) continue;
+    const {r, c} = XLSX.utils.decode_cell(key);
+    if (r < range.s.r || r > range.e.r || c < range.s.c || c > range.e.c) continue;
+    found.push({r, c, cell: sheet[key], kind: cellKind(XLSX, sheet[key])});
+  }
+  return found;
+}
+
+/** Raw value as text for the grid and headings: no number format applied, so no format's literal text shows. */
+function displayText(XLSX, cell, date1904) {
   if (!cell || cell.v === undefined || cell.v === null) return '';
-  if (cell.t === 's') return String(cell.v);
   try {
-    return String(XLSX.utils.format_cell(cell));
+    if (cell.t === 's') return String(cell.v);
+    if (cell.t === 'b') return cell.v ? 'TRUE' : 'FALSE';
+    if (cell.t === 'e') return typeof cell.w === 'string' && ERROR_TEXT.test(cell.w) ? cell.w : '#ERROR';
+    if (cell.t === 'd') return cell.v instanceof Date ? cell.v.toISOString().slice(0, 10) : String(cell.v);
+    if (cell.t === 'n') {
+      const format = cellKind(XLSX, cell) === 'date' ? 'yyyy-mm-dd' : 'General';
+      return String(XLSX.SSF.format(format, cell.v, {date1904}));
+    }
+    return String(cell.v);
   } catch (error) {
     return String(cell.v);
   }
@@ -106,7 +141,7 @@ function cellText(XLSX, cell) {
 function headingStartsTicked(kind, heading) {
   const trimmed = heading.trim();
   if (trimmed === '' || kind === 'number' || kind === 'date') return false;
-  if (/^[-+]?[\d.,\s]*\d[\d.,\s]*%?$/.test(trimmed)) return false;  // digits stored as text
+  if (DIGITS.test(trimmed) || NUMERIC_DATE.test(trimmed) || MONTH_DATE.test(trimmed)) return false;
   return !trimmed.includes('@') && trimmed.length <= LONG_HEADING;
 }
 
@@ -137,64 +172,64 @@ function validHeadingRow(row) {
   return typeof row === 'number' && Number.isInteger(row) && row >= 1 ? row : 1;
 }
 
-function firstRowsOf(XLSX, sheet, range) {
-  const rows = [];
-  const lastRow = Math.min(range.e.r, FIRST_ROWS - 1);
-  for (let r = 0; r <= lastRow; r++) {
-    const row = [];
-    for (let c = 0; c <= range.e.c; c++) row.push(cellText(XLSX, sheet[XLSX.utils.encode_cell({r, c})]));
-    rows.push(row);
+/** Rows 1..10 from column A, up to the last row and column holding a value there (at most 200 columns). */
+function firstRowsOf(XLSX, cells, date1904) {
+  const shown = [];
+  let lastRow = -1;
+  let lastColumn = -1;
+  for (const entry of cells) {
+    if (entry.r >= FIRST_ROWS || entry.c >= FIRST_ROWS_COLUMNS) continue;
+    const text = displayText(XLSX, entry.cell, date1904);
+    if (text === '') continue;
+    shown.push([entry, text]);
+    lastRow = Math.max(lastRow, entry.r);
+    lastColumn = Math.max(lastColumn, entry.c);
   }
+  const rows = [];
+  for (let r = 0; r <= lastRow; r++) rows.push(new Array(lastColumn + 1).fill(''));
+  for (const [entry, text] of shown) rows[entry.r][entry.c] = text;
   return rows;
 }
 
-function describeColumns(XLSX, sheet, range, headingRow) {
+function describeColumns(XLSX, cells, range, headingRow, date1904) {
+  const none = {columns: [], firstColumn: 0, rowsFound: 0};
   const r = headingRow - 1;  // 0-based
-  if (r < range.s.r || r > range.e.r) return {columns: [], firstColumn: 0, rowsFound: 0};
-  const headingKinds = [];
+  if (r < range.s.r || r > range.e.r) return none;
+  const headings = new Map();
   let first = -1;
   let last = -1;
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const cell = sheet[XLSX.utils.encode_cell({r, c})];
-    const kind = cellKind(XLSX, cell);
-    const blank = kind === null || (kind === 'text' && String(cell.v).trim() === '');
-    headingKinds[c] = blank ? null : kind;
-    if (!blank) {
-      if (first < 0) first = c;
-      last = c;
-    }
+  for (const entry of cells) {
+    if (entry.r !== r || entry.kind === null) continue;
+    if (entry.kind === 'text' && String(entry.cell.v).trim() === '') continue;  // blank heading
+    headings.set(entry.c, entry);
+    first = first < 0 ? entry.c : Math.min(first, entry.c);
+    last = Math.max(last, entry.c);
   }
-  if (first < 0) return {columns: [], firstColumn: 0, rowsFound: 0};
+  if (first < 0) return none;
   // Rows: below the heading to the last row with a filled cell in the heading columns.
   let lastRow = r;
-  for (let row = range.e.r; row > r && lastRow === r; row--) {
-    for (let c = first; c <= last; c++) {
-      if (cellKind(XLSX, sheet[XLSX.utils.encode_cell({r: row, c})]) !== null) {
-        lastRow = row;
-        break;
-      }
-    }
+  const byColumn = Array.from({length: last - first + 1}, () => []);
+  for (const entry of cells) {
+    if (entry.r <= r || entry.c < first || entry.c > last || entry.kind === null) continue;
+    lastRow = Math.max(lastRow, entry.r);
+    byColumn[entry.c - first].push(entry);
   }
-  const columns = [];
-  for (let c = first; c <= last; c++) {
-    const headingCell = sheet[XLSX.utils.encode_cell({r, c})];
-    const heading = headingKinds[c] === null ? '' : cellText(XLSX, headingCell);
+  const columns = byColumn.map((entries, offset) => {
+    const headingEntry = headings.get(first + offset);
+    const heading = headingEntry ? displayText(XLSX, headingEntry.cell, date1904) : '';
     const counts = {};
     const values = new Set();
-    for (let row = r + 1; row <= lastRow; row++) {
-      const cell = sheet[XLSX.utils.encode_cell({r: row, c})];
-      const kind = cellKind(XLSX, cell);
-      if (kind === null) continue;
-      counts[kind] = (counts[kind] || 0) + 1;
-      values.add(cell.t + ':' + String(cell.v));
+    for (const entry of entries) {
+      counts[entry.kind] = (counts[entry.kind] || 0) + 1;
+      values.add(valueKey(XLSX, entry.cell));
     }
     const type = columnType(counts);
     const rule = ruleFor(type, values.size);
-    columns.push({
-      position: c - first + 1, heading, ticked: headingStartsTicked(headingKinds[c], heading), type,
-      distinct: values.size, rule, kept: KEPT[rule],
-    });
-  }
+    return {
+      position: offset + 1, heading, ticked: headingStartsTicked(headingEntry ? headingEntry.kind : null, heading),
+      type, distinct: values.size, rule, kept: KEPT[rule],
+    };
+  });
   return {columns, firstColumn: first + 1, rowsFound: lastRow - r};
 }
 
@@ -206,17 +241,20 @@ function describeColumns(XLSX, sheet, range, headingRow) {
 function describe(XLSX, workbook, headingRows) {
   const chosen = headingRows || {};
   const states = (workbook.Workbook && workbook.Workbook.Sheets) || [];
+  const date1904 = Boolean(workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904);
   return workbook.SheetNames.map((name, index) => {
     const sheet = workbook.Sheets[name] || {};
     const headingRow = validHeadingRow(chosen[index]);
     const range = sheetRange(XLSX, sheet);
+    const cells = range === null ? [] : sheetCells(XLSX, sheet, range);
     const hidden = Boolean(states[index] && states[index].Hidden);
-    const empty = range === null || !hasFilledCell(XLSX, sheet);
+    const empty = !cells.some(entry => entry.kind !== null);
     const state = empty ? 'empty' : hidden ? 'hidden' : 'visible';
-    const facts = empty ? {columns: [], firstColumn: 0, rowsFound: 0} : describeColumns(XLSX, sheet, range, headingRow);
+    const facts = empty ? {columns: [], firstColumn: 0, rowsFound: 0}
+      : describeColumns(XLSX, cells, range, headingRow, date1904);
     return {
       index, name, state, ticked: state === 'visible', headingRow,
-      firstRows: empty ? [] : firstRowsOf(XLSX, sheet, range),
+      firstRows: empty ? [] : firstRowsOf(XLSX, cells, date1904),
       rowsFound: facts.rowsFound, rowsWritten: Math.min(facts.rowsFound, ROW_CAP), firstColumn: facts.firstColumn,
       columns: facts.columns,
     };
@@ -226,6 +264,6 @@ function describe(XLSX, workbook, headingRows) {
 if (typeof module !== 'undefined') {
   module.exports = {
     VERSION, MARKER, MAX_FILE_BYTES, ROW_CAP, HIDE_MORE_ROWS, MESSAGES, KEPT,
-    checkPick, readWorkbook, describe,
+    checkPick, readWorkbook, describe, valueKey,
   };
 }
