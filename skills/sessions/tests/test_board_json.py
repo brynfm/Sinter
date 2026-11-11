@@ -46,7 +46,7 @@ def test_each_session_carries_its_state_status_requests_and_wait_never_their_tex
     assert guns['id'] == SID_A and guns['shortId'] == SID_A[:8]
     assert guns['state'] == 'busy' and guns['isBusy'] is True and guns['unverified'] is False
     assert guns['status'] == {'doing': 'attachments plan, task 5', 'next': ['task 6 [delivers]', 'task 7'],
-                              'nextJobs': [2, 3], 'currentJob': None, 'stuck': '', 'stuckKind': '', 'stuckOn': None, 'at': '2026-10-06T19:48:00Z',
+                              'nextJobs': [2, 3], 'currentJob': None, 'stuck': '', 'stuckKind': '', 'stuckOn': None, 'stuckJob': None, 'at': '2026-10-06T19:48:00Z',
                               'ageMinutes': 12, 'stale': False}
     assert guns['open'] == [{'from': 'ships', 'job': 'fit the craft guns', 'received': '2026-10-06T19:00:00Z'}]
     ships = session(data, 'ships')

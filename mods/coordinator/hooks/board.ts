@@ -15,6 +15,7 @@ export type BoardStatus = {
   ageMinutes: number | null
   stuckKind?: StuckKind
   stuckOn?: string | null
+  stuckJob?: number | null // j68 T5: the job the stuck line holds (`status --job`); absent or null: the whole session
   stale?: boolean
 }
 export type BoardRequest = { from: string; job: string; received: string }
@@ -27,9 +28,9 @@ export type BoardQueued = { id: number; job: string; queued: string; sender?: { 
 // A command the sandbox refused that the user must run (`sessions.py ask`): printable ASCII only. Absent in data
 // from before asks.
 // What a session asks of the user (`sessions.py ask`): a command (`run`), or with `run` empty a question or decision
-// (j441); `job` the job it was asked in; `turn` the mod made it from a turn that ended on a question; `now` that
+// (j441); `job` the job it was asked in; `blocks` the job it holds (`ask --job`, j68 T5; absent or null: the whole session); `turn` the mod made it from a turn that ended on a question; `now` that
 // question is the session's last word, waiting on the user's reply now (j444).
-export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; turn?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean }
+export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; blocks?: number | null; turn?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean }
 // A named group of sessions (the agreement's `## Spaces`; sessions.py spaces design §1): grouping only.
 export type BoardSpace = { name: string; purpose: string; sessions: string[]; folders: string[] }
 // A session parked (`sessions.py park`, j55): never ready, nudged, placed or granted. `until` null: until lifted.

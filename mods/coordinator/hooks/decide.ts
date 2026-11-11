@@ -145,8 +145,23 @@ const limitResetOf = (account: BoardAccount, now: number): number | null => {
 const accountName = (account: BoardAccount) => account.name ?? account.key
 // Waiting on the user either way: a question, or a command it asked the user to run (`sessions.py ask`).
 const onUser = (s: BoardSession) => Boolean(question(s)) || (s.asks?.length ?? 0) > 0
-// Waiting on someone: the user, or by its stuck line another session or the tree.
-const waitsOnSomeone = (s: BoardSession) => onUser(s) || Boolean(s.status?.stuck)
+// j68 T5-M1, as sessions.py advance's `_ready`: autonomous (`perJob`), an ask (not a turn's) or stuck line tied to a
+// job (`blocks`, `stuckJob`) holds only that job. Attended or no mode: every line holds the whole session.
+const tiedJobs = (s: BoardSession, perJob: boolean): Set<number> => {
+  const jobs = new Set<number>()
+  if (!perJob) return jobs
+  for (const item of s.asks ?? []) if (!item.turn && item.blocks != null) jobs.add(item.blocks)
+  if (s.status?.stuck && s.status.stuckJob != null) jobs.add(s.status.stuckJob)
+  return jobs
+}
+// Waiting on someone: the user, or by its stuck line another session or the tree. `open`: it has work its tied lines
+// leave free; tied lines only, none: waiting.
+const waitsOnSomeone = (s: BoardSession, perJob = false, open = false) => {
+  if (!perJob) return onUser(s) || Boolean(s.status?.stuck)
+  const untiedAsk = (s.asks ?? []).some(item => item.turn || item.blocks == null)
+  const untiedStuck = Boolean(s.status?.stuck) && s.status?.stuckJob == null
+  return isWaiting(s.state) || untiedAsk || untiedStuck || (tiedJobs(s, true).size > 0 && !open) // a stuck line: its own
+}
 // j55: parked (`sessions.py park`): never ready, nudged or woken for. Absent (an older sessions.py) or null: not parked.
 const parked = (s: BoardSession) => s.park != null
 
@@ -343,6 +358,15 @@ export const decide = (inputs: Inputs): Decision => {
   for (const [id, until] of Object.entries(memory.resetNudged))
     if (!(now - Date.parse(until) < DAY_MS)) delete memory.resetNudged[id]
 
+  // A held task is not ready work (projects D3): it waits on another; nor, autonomous, a job a tied line holds (T5-M1).
+  const perJob = board.projectMode?.mode === 'autonomous'
+  const heldTasks = new Set((board.jobs ?? []).filter(job => job.held).map(job => job.id))
+  const openJob = (s: BoardSession, id: number) => !heldTasks.has(id) && !tiedJobs(s, perJob).has(id)
+  const nextReady = (s: BoardSession) =>
+    s.status?.nextJobs?.length ? s.status.nextJobs.some(id => openJob(s, id)) : (s.status?.next.length ?? 0) > 0
+  const openQueued = (s: BoardSession) => (s.queued ?? []).filter(item => openJob(s, item.id))
+  const waits = (s: BoardSession) => waitsOnSomeone(s, perJob, nextReady(s) || openQueued(s).length > 0)
+
   // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason. Parked: none (j55).
   const stalled = sessions.filter(
     s =>
@@ -354,7 +378,7 @@ export const decide = (inputs: Inputs): Decision => {
       !s.isBusy && // the record's busy, trusted even unverified: an unchecked session is never nudged as stalled
       (s.idleMinutes ?? 0) >= STALL_MINUTES &&
       s.waitsOn === null &&
-      !waitsOnSomeone(s),
+      !waits(s),
   )
   // The mod's own Carry on first, once per grant; one undelivered, or still stalled five minutes on, wakes the
   // coordinator as before. None while the usage window holds: the sessions share that limit.
@@ -439,15 +463,12 @@ export const decide = (inputs: Inputs): Decision => {
 
   // Spent: a grant used up, idle, and not released: once per grant.
   for (const s of paused ? [] : sessions) {
-    if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waitsOnSomeone(s))
+    if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waits(s))
       reasons.push({ key: `spent:${s.id}`, text: `${nameOf(s)} used its clearance without Done`, sig: s.cleared.grantedAt })
   }
 
   // Free place: told once per change: a session newly ready (next tasks of its own, or work the coordinator queued
   // for it), or fewer working than last told. A held task is not ready work (projects D3): it waits on another.
-  const heldTasks = new Set((board.jobs ?? []).filter(job => job.held).map(job => job.id))
-  const nextReady = (s: BoardSession) =>
-    s.status?.nextJobs?.length ? s.status.nextJobs.some(id => !heldTasks.has(id)) : (s.status?.next.length ?? 0) > 0
   // Items other sessions filed do not make a cold session ready alone: until it holds PEER_BATCH of them, the oldest is
   // PEER_MAX_AGE_MS old, or a session waits on one (a grant serves that wait), one grant would pay a cold write
   // for little. Work the coordinator queued, or the session's own next tasks, ready it at once.
@@ -455,18 +476,18 @@ export const decide = (inputs: Inputs): Decision => {
     item.sender !== undefined && sessions.some(t => t.id === item.sender!.id && t.waitsOn?.id === s.id && !parked(t))
   const batching = (s: BoardSession): boolean => {
     if (!s.cold || nextReady(s)) return false
-    const open = (s.queued ?? []).filter(item => !heldTasks.has(item.id))
+    const open = openQueued(s)
     if (open.length === 0 || open.length >= PEER_BATCH || open.some(item => item.sender === undefined || awaited(s, item))) return false
     return !open.some(item => now - Date.parse(item.queued) >= PEER_MAX_AGE_MS)
   }
   const ready = sessions.filter(
     s =>
       !parked(s) && // j55: never ready, so no free or warm wake names it
-      (nextReady(s) || (s.queued ?? []).some(item => !heldTasks.has(item.id))) &&
+      (nextReady(s) || openQueued(s).length > 0) &&
       !batching(s) &&
       !s.cleared?.left &&
       !s.isBusy &&
-      !waitsOnSomeone(s) &&
+      !waits(s) &&
       s.releasedAt === null &&
       s.waitsOn === null,
   )

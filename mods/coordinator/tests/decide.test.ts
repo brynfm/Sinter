@@ -188,6 +188,28 @@ describe('free place', () => {
     expect(decide(inputs(board([session('ships')], { working: 1 }))).wake).toBeNull()
   })
 
+  // j68 T5-M1, as sessions.py advance's `_ready`: autonomous, a tied ask or stuck line holds only its job.
+  const tiedAsk = { id: 1, run: '', why: 'which curve?', at: '2026-10-13T19:50:00Z', blocks: 1 }
+  const twoJobs = (over: Partial<BoardSession> = {}) => ready('a', { status: status({ next: ['t1', 't2'], nextJobs: [1, 2] }), ...over })
+  const freeFor = (s: BoardSession, mode: string | null) => {
+    const b = board([s], { working: 1 })
+    if (mode) b.projectMode = { mode, dayStart: '07:30', label: mode }
+    return keys(decide(inputs(b)).wake).includes('free')
+  }
+  test('autonomous: a session whose tied ask holds one job is ready for its other', () => {
+    expect(freeFor(twoJobs({ asks: [tiedAsk] }), 'autonomous')).toBe(true)
+    expect(freeFor(twoJobs({ status: status({ next: ['t1', 't2'], nextJobs: [1, 2], stuck: 'tree busy', stuckJob: 2 }) }), 'autonomous')).toBe(true)
+  })
+  test('autonomous: tied lines holding every job, an untied ask or a turn ask keep it from ready', () => {
+    const all = twoJobs({ asks: [tiedAsk], status: status({ next: ['t1', 't2'], nextJobs: [1, 2], stuck: 'tree busy', stuckJob: 2 }) })
+    expect(freeFor(all, 'autonomous')).toBe(false)
+    expect(freeFor(twoJobs({ asks: [{ ...tiedAsk, blocks: null }] }), 'autonomous')).toBe(false)
+    expect(freeFor(twoJobs({ asks: [{ ...tiedAsk, turn: true }] }), 'autonomous')).toBe(false)
+  })
+  test('attended, or no mode: a tied ask holds the whole session', () => {
+    expect(freeFor(twoJobs({ asks: [tiedAsk] }), 'attended')).toBe(false)
+    expect(freeFor(twoJobs({ asks: [tiedAsk] }), null)).toBe(false)
+  })
   test('a released, stuck, waiting, busy or cleared session is not ready', () => {
     const b = board(
       [

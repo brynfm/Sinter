@@ -264,3 +264,15 @@ def test_a_tied_stuck_line_naming_an_untied_ask_holds_the_whole_session(tmp_path
     [item] = read_file(tmp_path)['asks']
     assert 'blocks' not in item  # the line names the ask: no second, tied one
     assert advance(tmp_path, capsys) == BOTH_WAIT
+
+
+def test_board_json_names_the_job_a_tied_line_holds(tmp_path, capsys):  # T5-M1 mod side: decide.ts reads these
+    free_setting(tmp_path)
+    ask(tmp_path, job='j1')
+    ask(tmp_path, why='Which barrel?')
+    stuck(tmp_path, 'The shared tree is busy', 'blocked', job='j2')
+    capsys.readouterr()
+    assert sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive, as_json=True) == 0
+    row = next(row for row in json.loads(capsys.readouterr().out)['sessions'] if row['id'] == SID_A)
+    assert [ask_row.get('blocks') for ask_row in row['asks']] == [1, None]
+    assert row['status']['stuckJob'] == 2

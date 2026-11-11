@@ -534,7 +534,7 @@ def _asks_data(file: SessionFile | None, record: Record | None, now: datetime) -
     for item in file.asks if file is not None else ():
         at = _parse_moment(item.at)
         waiting = item.turn and changed is not None and at is not None and at >= changed - ASK_NOW_SLACK
-        out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job,
+        out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job, 'blocks': item.blocks,
                     'turn': item.turn, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
                     'answered': bool(item.answer)})
     return out
@@ -863,7 +863,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                 'nextJobs': list(file.next_jobs), 'currentJob': file.current_job, 'stuck': status.stuck,
                 'stuckKind': _stuck_kind(status),
                 'stuckOn': _stuck_on_name(directory, status.stuck_on) if _stuck_kind(status) == 'session' else None,
-                'at': status.at, 'ageMinutes': _minutes_since(_parse_stamp(status.at), now),
+                'stuckJob': status.stuck_job, 'at': status.at, 'ageMinutes': _minutes_since(_parse_stamp(status.at), now),
                 'stale': _stale(row, status, now)},
             'cleared': None if grant is None else {'left': left, 'count': grant.count, 'tasks': grant.tasks,
                                                    'grantedAt': grant.granted},
