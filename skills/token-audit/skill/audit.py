@@ -15,6 +15,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# Windows: an exe in the starting folder must not run in place of schtasks; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
+
 ONE_FILE_TOKENS = 5_000
 ALL_FILES_TOKENS = 10_000
 CHARS_PER_TOKEN = 4  # file sizes only: the transcripts' numbers are exact

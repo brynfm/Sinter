@@ -19,6 +19,9 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+# Windows: an exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
+
 ROOT = Path(__file__).resolve().parent
 RECORD = ROOT / 'docs' / 'backup.md'
 SEVEN_ZIP = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / '7-Zip' / '7z.exe'

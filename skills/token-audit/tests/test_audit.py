@@ -361,3 +361,20 @@ def test_lookback_prints_a_prompt_the_console_encoding_cannot_hold(tmp_path, mon
     assert audit.main(['lookback'], env={'CLAUDE_CONFIG_DIR': str(claude)}, now=NOW) == 0
     out.flush()
     assert b'check the' in out.buffer.getvalue()
+
+
+def test_a_schtasks_exe_in_the_starting_folder_never_runs_in_place_of_the_real_one(tmp_path):
+    """Windows runs an exe of that name from the starting folder first unless the guard variable is set (j83 F8)."""
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    if sys.platform != 'win32':
+        pytest.skip('Windows lookup')
+    shutil.copy(Path(os.environ['SystemRoot']) / 'System32' / 'whoami.exe', tmp_path / 'schtasks.exe')
+    env = {key: value for key, value in os.environ.items() if key.lower() != 'nodefaultcurrentdirectoryinexepath'}
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import audit; "
+            "print(len(audit._run(['schtasks', '/query', '/fo', 'csv', '/nh'])))")
+    done = subprocess.run([sys.executable, '-c', code, str(Path(audit.__file__).parent)], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() not in ('', '0'), done.stdout + done.stderr
