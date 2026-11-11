@@ -1,5 +1,5 @@
 'use strict';
-// Stand-in maker, pure parts: pick checks, reading, the confirm screen's facts (describe).
+// Stand-in maker, pure parts: pick checks, reading, the confirm screen's facts (describe), the stand-in and its leaks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -887,4 +887,18 @@ test('dates: the same serials under Kiritimati, Los Angeles and UTC, each child 
   const edgeDays = [...edge.matchAll(/<v>(\d+)<\/v>/g)].map(found => Number(found[1]));
   assert.equal(edgeDays.length, 28);
   assert.ok(edgeDays.every(serial => serial >= 46054 && serial <= 46081), edgeDays.join());  // February only
+});
+
+test('no clock in the stand-in: properties carry no created or modified time', () => {
+  const parts = unzip(plantedStandIn());
+  const properties = Object.keys(parts).filter(name => name.startsWith('docProps/')).map(name => String(parts[name]));
+  assert.ok(properties.length > 0);
+  assert.ok(properties.every(xml => !/created|modified|\d{4}-\d{2}-\d{2}T/.test(xml)));
+});
+
+test('Hide more on a headings-only sheet writes its headings and no rows', () => {
+  const sheets = outputSheets(plantedStandIn({hideMore: true}));
+  assert.deepEqual(Object.keys(sheets[2].cells).sort(), ['A1', 'B1']);
+  const sheetRow = Object.keys(sheets[0].cells).find(address => sheets[0].cells[address].value === 'Sheet 2');
+  assert.equal(sheets[0].cells['D' + /\d+/.exec(sheetRow)[0]].value, 0);
 });

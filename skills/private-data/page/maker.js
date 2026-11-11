@@ -1,5 +1,5 @@
 'use strict';
-// Stand-in maker, pure parts. Reads a workbook in the browser and describes what a made-up stand-in keeps.
+// Stand-in maker, pure parts. Reads a workbook in the browser, describes what a stand-in keeps, writes the stand-in.
 // No DOM at load; SheetJS (`XLSX`) is passed in. Own-code bans: see the plan's Global Constraints.
 
 const VERSION = '1.0.0';
