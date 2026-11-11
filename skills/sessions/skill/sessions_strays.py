@@ -31,6 +31,9 @@ NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a win
 TOOL_CALL = re.compile(r'shell-snapshots[/\\]snapshot-|CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT')
 PROGRAM = re.compile(r'"([^"]+)"|(\S+)')
 EVAL = re.compile(r"eval '(.*?)' \\?<")
+# CIDE's own `board --publish --loop`: a background command for its session's life by design (sessions_publish), so
+# never long-running by age; the handle limit still holds.
+BOARD_LOOP = re.compile(r'sessions\.py["\']?\s+board\b(?=.*\s--publish\b)(?=.*\s--loop\b)')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
@@ -144,7 +147,8 @@ def strays_from(rows: list[Process], long_seconds: float = LONG_SECONDS, many_ha
         inside.update(row.pid for row in tree)
         counts = [row.handles for row in tree if row.handles is not None]
         handles = sum(counts) if counts else None
-        if root.age >= long_seconds or (handles or 0) >= many_handles:
+        long = root.age >= long_seconds and not any(BOARD_LOOP.search(row.command) for row in tree)
+        if long or (handles or 0) >= many_handles:
             found.append(Stray(root.pid, _what(root, tree), root.age, handles, _owner(root, by_id)))
     for row in rows:
         if row.pid not in inside and (row.handles or 0) >= many_handles:
@@ -237,9 +241,13 @@ def machine_lines(handles: int | None) -> list[str]:
 
 
 def kill_tree(pid: int, tree: list[int]) -> None:
+    """Ends `tree`, the processes judged, deepest first. Never `taskkill /T`: it follows parent ids as Windows lists them,
+    without `_children`'s reused-id test, and would take an unrelated program on a reused id."""
     if sys.platform == 'win32':
-        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, timeout=30,
-                       creationflags=NO_WINDOW, check=False)
+        command = ['taskkill', '/F']
+        for each in reversed(tree or [pid]):
+            command += ['/PID', str(each)]
+        subprocess.run(command, capture_output=True, timeout=30, creationflags=NO_WINDOW, check=False)
         return
     for each in reversed(tree):
         try:

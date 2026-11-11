@@ -341,3 +341,28 @@ def test_the_process_list_asks_ps_for_unlimited_width(monkeypatch):
                         lambda argv, **kwargs: seen.append(argv) or subprocess.CompletedProcess(argv, 0, '', ''))
     assert sessions_strays._read_posix() == []
     assert seen and '-ww' in seen[0]
+
+
+def test_windows_stop_kills_exactly_the_judged_tree_deepest_first(monkeypatch):
+    # F8: `taskkill /T` follows parent ids as Windows lists them, without the reused-id age test the judged tree has
+    seen = []
+    monkeypatch.setattr(sessions_strays.sys, 'platform', 'win32')
+    monkeypatch.setattr(sessions_strays.subprocess, 'run',
+                        lambda argv, **kwargs: seen.append(argv) or subprocess.CompletedProcess(argv, 0, '', ''))
+    sessions_strays.kill_tree(20, [20, 21, 22])
+    assert seen == [['taskkill', '/F', '/PID', '22', '/PID', '21', '/PID', '20']]
+
+
+BOARD_LOOP = MARK.replace('find / -name x', 'python C:/Users/me/.claude/skills/sessions/sessions.py board --publish --loop')
+
+
+def test_the_board_publish_loop_is_no_stray_by_age_but_is_by_handles():
+    # F9: `board --publish --loop` runs as a background command for hours by design
+    loop = [proc(10, 1, 'claude.exe', 5 * HOUR), proc(80, 10, 'bash.exe', 2 * HOUR, 90, BOARD_LOOP),
+            proc(81, 80, 'python.exe', 2 * HOUR, 300,
+                 'python C:/Users/me/.claude/skills/sessions/sessions.py board --publish --loop')]
+    assert strays_from(loop) == []
+    heavy = loop[:2] + [proc(81, 80, 'python.exe', 2 * HOUR, 2_000_000, loop[2].command)]
+    assert [stray.pid for stray in strays_from(heavy)] == [80]
+    once = [loop[0], proc(80, 10, 'bash.exe', 2 * HOUR, 90, BOARD_LOOP.replace(' --loop', ''))]
+    assert [stray.pid for stray in strays_from(once)] == [80]  # a one-off write is no loop: the age rule holds
