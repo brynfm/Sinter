@@ -354,13 +354,16 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     places = places_now(day, coordinator, caller.root, now)[0]
     if len(holding) < places:
         return {}
-    pending = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
-    jobs, held = _jobs(caller.root, [n for entry in pending for n in _named(entry['tasks'])])
+    items = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
+    jobs, held = _jobs(caller.root, [n for entry in items for n in _named(entry['tasks'])])
     per_job = read_mode(caller.root) == AUTONOMOUS
     hand = {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
 
     def closed(number: int) -> bool:
         return number not in jobs or jobs[number]['closed_at'] is not None
+
+    # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it
+    pending = [entry for entry in items if not all(closed(n) for n in _named(entry['tasks']))]
 
     ready = any(_ready(row, coordinator, directory, held, set(), caller, now, per_job) for row in directory.running)
     if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,

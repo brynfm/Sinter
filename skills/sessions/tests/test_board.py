@@ -143,14 +143,36 @@ def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(
     assert holds_place(tmp_path) is True
 
 
-SHIPS_ITEM = {'id': 'p1', 'sessionId': SID_B, 'name': 'ships', 'count': 1, 'tasks': 'the hull', 'state': 'pending'}
+SHIPS_ITEM = {'id': 'p1', 'sessionId': SID_B, 'name': 'ships', 'count': 1, 'tasks': 'j1 the hull', 'state': 'pending'}
+
+
+def job_one(tmp_path, closed=False):
+    """j1 in the project's database, owned by guns (so ships has no next job of its own): open, or done."""
+    with sessions._writing(project(tmp_path)) as conn:
+        number = store.new_job(conn, store.key_of(conn, SID_A), 'the hull', 'build', '2026-10-06T15:00:00Z', 'command',
+                               False)
+        assert number == 1
+        if closed:
+            store.close_job(conn, number, 'done', '2026-10-06T15:30:00Z', 'command')
 
 
 def test_a_pending_plan_item_blocked_only_by_no_place_free_waits_for_the_place(tmp_path):
-    # j78 I-3: step 3's own test (`_blocker`): ships has no next jobs of its own, only a plan item.
+    # j78 I-3: step 3's own test (`_blocker`): ships has no next jobs of its own, only a plan item with an open job.
     holding_setting(tmp_path, ships_next=(), plan=[SHIPS_ITEM])
+    job_one(tmp_path)
     assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
     assert holds_place(tmp_path) is True
+
+
+@pytest.mark.parametrize('case', ['all jobs closed', 'no job named'])
+def test_a_pending_plan_item_advance_would_mark_done_never_makes_a_place_look_wanted(tmp_path, case):
+    # j78 N-3: step 2's sync marks such an item done at once, so nothing will fill the place
+    item = SHIPS_ITEM if case == 'all jobs closed' else {**SHIPS_ITEM, 'tasks': 'the hull'}
+    holding_setting(tmp_path, ships_next=(), plan=[item])
+    job_one(tmp_path, closed=True)
+    assert not any('holding a place' in line
+                   for line in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines())
+    assert not holds_place(tmp_path)
 
 
 @pytest.mark.parametrize('case', ['a place free', 'nobody ready', 'idle under 30 min', 'a wait', 'an ask', 'stuck',
@@ -174,6 +196,8 @@ def test_no_holding_flag_with_a_place_free_nobody_waiting_or_its_idle_explained(
                                      'ships_asks': [{'id': 1, 'run': 'git push', 'why': 'push',
                                                      'at': '2026-10-06T15:00:00Z'}]},
     }[case])
+    if case == 'plan item held otherwise':
+        job_one(tmp_path)
     states = {100: State.UNVERIFIED} if case == 'unverified' else None
     assert not any('holding a place' in line
                    for line in board(tmp_path, sid=SID_C, pid=102, states=states, brief=True).splitlines())

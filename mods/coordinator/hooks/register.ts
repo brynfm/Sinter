@@ -704,7 +704,8 @@ const endLoopOnce = async ($: EngineInterface): Promise<LoopEnd> => {
     if ((await $.tool.check({ tool: 'CronList', input: {} })).decision !== 'allow') return 'failed'
     const listed = await $.tool.call({ tool: 'CronList' })
     if (listed.deny !== undefined || listed.isError) return 'failed'
-    const jobs = (listed.result as { jobs?: { id?: unknown; prompt?: unknown }[] } | undefined)?.jobs ?? []
+    const jobs = (listed.result as { jobs?: { id?: unknown; prompt?: unknown }[] } | undefined)?.jobs
+    if (!Array.isArray(jobs)) return 'failed' // an answer shape the mod does not know: only a real empty list is 'none'
     const ids = jobs.filter(j => typeof j.id === 'string' && typeof j.prompt === 'string' && j.prompt.trim() === LOOP_TICK)
       .map(j => j.id as string)
     if (ids.length === 0) return 'none'
@@ -1592,7 +1593,10 @@ export const register: Register = (on, options) => {
       const ended = await endLoop($)
       if (ended === 'ended') return next({ ...e, text: LOOP_ENDED })
       if (ended === 'none') return { drop: LOOP_DROPPED } // its loop gone already: no turn, no hold
-      live.loopToldAt = now
+      // an overlapping tick may have told the model while this one waited behind it
+      const after = await $.clock.now()
+      if (live.loopToldAt !== null && after - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
+      live.loopToldAt = after
       return next({ ...e, text: LOOP_END })
     }
     if (fromThePerson(e)) {
