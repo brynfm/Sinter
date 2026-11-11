@@ -75,10 +75,10 @@ provides when Claude Code opens here. It changes nothing until the user answers,
 ## Removing CIDE
 
 `cide.py uninstall` shows what would come out and changes nothing. `cide.py uninstall --apply` removes the files
-and settings CIDE installed and puts back your own `CLAUDE.md` and the settings values it replaced, from the backup
-taken before the first install (kept for good). A file or setting you changed since the install stays, and the list
-names it. Your backups stay in `<claude>/cide/`. The plan also lists what you remove by hand: plugins, marketplaces,
-VS Code extensions.
+and settings CIDE installed. It puts back your own `CLAUDE.md` and the settings values CIDE replaced, taking them from
+the backup made before the first install, which is never deleted. A file or setting you changed since the install
+stays, and the list names it. Your backups stay in `<claude>/cide/`. The plan also lists what you remove yourself:
+plugins, marketplaces and VS Code extensions.
 
 ## Problems
 
