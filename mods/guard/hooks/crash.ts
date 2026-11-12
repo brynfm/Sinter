@@ -55,6 +55,6 @@ export const shellCatch = <E, R>(tool: string, streaks: Streaks, e: E, next: ((e
 }
 
 export const commandOf = (e: unknown): string => {
-  const raw = (e as { command?: unknown }).command
+  const raw = (e as { command?: unknown } | null | undefined)?.command
   return typeof raw === 'string' ? raw : ''
 }
