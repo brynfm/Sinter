@@ -62,9 +62,9 @@ policy (`.marketplace_policy` not null); CIDE `.cide.kind` (clone or zip) at `.c
 
 One per message; e and h are one list each. Answers fill the local list (step 5).
 
-a. Template, for its shape, not its owner: Windows with plugins `work-windows`; Linux on copies `work-ubuntu`;
-   Linux with plugins `linux` (its `remote`: c); macOS `macbook`; Windows on copies `work-windows` with f's copies
-   fields. Read the chosen `machines/<name>.json`.
+a. Template, a kind list: Windows with plugins `windows`; Linux on copies `linux-sandbox`; Linux with plugins
+   `linux` (its `remote`: c); macOS `macos`; Windows on copies `windows` with f's copies fields. Read the chosen
+   `machines/<name>.json`.
 b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].why`, `.folders[].entries` and
    `.folders[].repos.count` (`.folders[].repos.names`; `.folders[].partial` true = survey cut short). Recommend the
    one with most repos; none holds a repo: `<home>/dev`, even when CIDE's parent is listed (a zip unpacked in
@@ -95,14 +95,14 @@ f. Fields the template fixes; name each and its answer in one message:
    - `root`: left out of the file; `--root` is recorded and wins.
    - `python`: `<py>` (step 0).
    - `remote`: c (omit when false).
-   - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never the template's own paths (`/data/.cache`).
+   - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never a path from another machine.
    - `settings.permissions.deny`: `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]`: that folder
      is readable, the login file and command history stay out.
    - `vscode_extensions`: c.
    - `settings.enabledPlugins`: plugins path: d's three mods, `true` or `false`. Copies path: every plugin `false`,
-     the three mods and the official ones (`work-ubuntu`'s list, mods turned off too).
+     the three mods and the official ones (`linux-sandbox`'s list, mods turned off too).
    - `third_party`: plugins path: the template's (Linux with plugins: `linux`'s packs, superpowers and frontend-design
-     copies included; their plugins stay off); copies path: `work-ubuntu`'s packs.
+     copies included; their plugins stay off); copies path: `linux-sandbox`'s packs.
    - `settings_remove`: Copies path: `extraKnownMarketplaces.cide-mods` (the only marketplace shared.json sets; no
      marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
    - `skills`: as the template, less `redesign-page` (one project's Dash GUI).
@@ -118,8 +118,8 @@ h. Profile (the profile rule renders from it): ONE message, three questions, int
 ## 5. Write and plan
 
 Write `<cide>/machine.local.json` (gitignored; the working folder is writable even when sandboxed):
-`base` (template name), `system`, `python`, `remote` if true, `skills`, `third_party`, `vscode_extensions`, `rules`,
-`profile` (h, never the template's), `settings`, `settings_remove` if any. Then run the plan (writes nothing):
+`base` (the template's kind), `system`, `python`, `remote` if true, `skills`, `third_party`, `vscode_extensions`,
+`rules`, `profile` (h), `settings`, `settings_remove` if any. Then run the plan (writes nothing):
 
 `<py> "<cide>/cide.py" install --machine-file "<cide>/machine.local.json" --root "<root>"`
 

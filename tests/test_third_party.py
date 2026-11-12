@@ -67,7 +67,7 @@ def test_only_a_machine_without_the_marketplace_takes_the_copies_and_it_turns_th
         machine = json.loads(path.read_text(encoding='utf-8'))
         packs = set(machine.get('third_party', [])) & set(PLUGIN_PACKS)
         enabled = machine.get('settings', {}).get('enabledPlugins', {})
-        if path.stem in ('work-ubuntu', 'linux'):  # j48: linux.json = work-ubuntu's lists
+        if path.stem in ('linux-sandbox', 'linux'):  # j48: linux.json = linux-sandbox's lists
             assert packs == on_by_default
             assert all(enabled[copy.PACKS[pack]] is False for pack in PLUGIN_PACKS)
         else:
@@ -303,8 +303,8 @@ def test_claude_security_is_on_from_the_marketplace_and_off_where_none_is_reacha
     # Its licence forbids copies, so CIDE holds none: a machine without the marketplace has only security-audit.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     assert shared['enabledPlugins'][CLAUDE_SECURITY] is True
-    work = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
-    assert work['settings']['enabledPlugins'][CLAUDE_SECURITY] is False
+    sandboxed = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
+    assert sandboxed['settings']['enabledPlugins'][CLAUDE_SECURITY] is False
     assert not any('claude-security' in path.name for path in (ROOT / 'third-party').rglob('*'))
     head = (AUDIT / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
     assert '/claude-security' in head

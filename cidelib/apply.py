@@ -12,7 +12,7 @@ from pathlib import Path
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, PROFILE_HEADING, PROFILE_RULE,
-                            Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
+                            Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_holding, list_path, local_list,
                             machine_source, only_caches, own_rules, posix, read_json, render_profile, split_parts,
                             unexpand, worktree_text)
 
@@ -230,10 +230,14 @@ def _save_json(path: Path, data):
 
 def record_sandbox_rule(ctx, record) -> None:
     """`install --sandbox --apply`, after the apply: the machine's list names rules/sandbox.md from now on (CIDE #21).
-    A local machine's is its own copy (machine_source), never a repo list named local."""
+    A local machine's is its own copy (machine_source), never a repo list named local. A local list laid over a kind
+    takes it: this machine's own, never every machine of its kind (j104)."""
     path, name = machine_source(record, ctx.cide, ctx.data)
     listed = read_json(path, f'The machine list "{name}"')
     rules = list(listed.get('rules', []))
+    if ctx.overlay_path is not None:
+        path, own = ctx.overlay_path, read_json(ctx.overlay_path, 'The local list')
+        rules, listed = list(own.get('rules', rules)), own
     if SANDBOX_RULE not in rules:
         _save_json(path, {**listed, 'rules': [*rules, SANDBOX_RULE]})
 
@@ -295,7 +299,8 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     if dropped:
         out.append(f'Dropped from this machine\'s rules (the files stay in CIDE): {", ".join(dropped)}')
     if order != rules:
-        _save_json(list_path(ctx), {**ctx.machine, 'rules': order})
+        target, listed, _ = list_holding(ctx, lambda own: 'rules' in own)
+        _save_json(target, {**listed, 'rules': order})
     return out
 
 
@@ -370,7 +375,8 @@ def adopt(ctx, record, item_id: str) -> list:
         if value is owned_settings.MISSING:
             raise Refusal(f'{entry_id} is not in this machine\'s settings.')
         if entry_id in machine_entries or ctx.machine_name == LOCAL:  # local: its own list, never shared.json (I1)
-            target, data, label = list_path(ctx), dict(ctx.machine), context_list_label(ctx)
+            target, data, label = list_holding(
+                ctx, lambda own: entry_id in owned_settings.owned(own.get('settings', {})))
             holder = data.setdefault('settings', {})
         else:
             target, label = ctx.cide / 'settings' / 'shared.json', 'settings/shared.json'
@@ -422,7 +428,8 @@ def adopt(ctx, record, item_id: str) -> list:
         elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]):
             source = ctx.cide / 'skills' / parts[1] / 'skill' / Path(rel).relative_to(f'skills/{parts[1]}')
             if parts[1] not in ctx.machine.get('skills', []):
-                _save_json(list_path(ctx), {**ctx.machine, 'skills': ctx.machine.get('skills', []) + [parts[1]]})
+                target, listed, _ = list_holding(ctx, lambda own: 'skills' in own)
+                _save_json(target, {**listed, 'skills': ctx.machine.get('skills', []) + [parts[1]]})
                 ctx.machine.setdefault('skills', []).append(parts[1])
         elif parts[0] in ('hooks', 'agents') and len(parts) == 2:
             source = ctx.cide / parts[0] / parts[1]

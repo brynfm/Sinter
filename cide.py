@@ -77,10 +77,11 @@ def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None,
     if machine and machine_file is not None:
         raise config.Refusal('--machine and --machine-file each name a machine list: pass one.')
     named = config.LOCAL if machine_file is not None else machine
-    if named and record.machine and named != record.machine:
+    recorded = config.list_name(cide_dir, record.machine) if record.machine else ''  # an old name: its kind (j104)
+    if named and recorded and config.list_name(cide_dir, named) != recorded:
         other = (' That is the Antigravity install; for Claude Code, add --harness claude.'
                  if record.harness == config.ANTIGRAVITY and not harness_given else '')
-        raise config.Refusal(f'This machine is recorded as "{record.machine}"; pass that name, or none.{other}')
+        raise config.Refusal(f'This machine is recorded as "{recorded}"; pass that name, or none.{other}')
     name = named or record.machine
     if not name:
         flag = f' --harness {config.ANTIGRAVITY}' if harness is not None and harness.name == config.ANTIGRAVITY else ''
@@ -241,6 +242,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             worktree = config.worktree_text(cide_dir, applying=False)
             if worktree:  # an apply refused before this point
                 lines.insert(0, worktree)
+            if context.renamed_from:
+                lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
         elif args.command == 'status':
             if not record.machine:
                 lines = [f'CIDE is not installed here: cide.py install '

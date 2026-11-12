@@ -6,7 +6,7 @@ machines with no marketplace access get it from the install).
 Licence: LICENSE beside this file (MIT, Copyright (c) 2025-2026 Cloudflare, Inc.).
 Upstream paths: skills/security-audit -> security-audit
 Why a copy: a core CIDE skill on every machine (every `machines/*.json` lists the pack in `third_party`),
-including those whose policy blocks marketplaces and `npx skills add` (`machines/work-ubuntu.json`).
+including those whose policy blocks marketplaces and `npx skills add` (`machines/linux-sandbox.json`).
 
 ## Local changes
 

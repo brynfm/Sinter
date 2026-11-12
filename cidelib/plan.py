@@ -242,7 +242,7 @@ def own_route(ctx, items: list) -> str:
 def heading(ctx) -> str:
     """The plan's first line: the machine (a local list: its file and base), CIDE -> the config dir, {root} and what
     named it."""
-    listed = f' ({list_line(ctx)})' if ctx.machine_name == LOCAL else ''
+    listed = f' ({list_line(ctx)})' if ctx.machine_name == LOCAL or ctx.overlay_path is not None else ''
     root = f'; projects folder {ctx.values["root"]} (from {ctx.root_source})' if ctx.root_source else ''
     return f'Machine "{ctx.machine_name}"{listed}: CIDE {posix(ctx.cide)} -> {posix(ctx.claude)}{root}'
 

@@ -31,8 +31,8 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 - The Write and Edit tools are not sandboxed (permission rules govern them): they can edit a file Bash cannot.
 - The writable `.` follows the shell's current folder: a scratch folder outside the repo a command runs in prompts
   for each write, and each yes adds a one-off path to settings that the next install removes. Put the workspace's
-  scratch folder in the machine list's `settings.permissions.additionalDirectories` (`machines/work-ubuntu.json`,
-  CIDE #15).
+  scratch folder in your local list's `settings.permissions.additionalDirectories` (`<cide>/machine.local.json`
+  over `machines/linux-sandbox.json`, INSTALL.md; CIDE #15).
 
 ## Processes
 
@@ -45,7 +45,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
 - Rules: the machine's CLAUDE.md takes `rules/sandbox.md`: how Claude runs commands so the policy prompts less (one
   plain command per call, files through its own tools, prompted interpreters batched into one script, scratch inside
   the project) and what each sandbox block means (CIDE #21). The install adds it when the machine list names
-  `sandbox` (`machines/work-ubuntu.json`), a managed settings file turns the sandbox on, or you pass
+  `sandbox` (`machines/linux-sandbox.json`), a managed settings file turns the sandbox on, or you pass
   `install --sandbox` once: a Team plan's policy lives on the server, so nothing on disk says so. Inside a session,
   `check` fails while it is missing and names that command.
 
@@ -55,7 +55,7 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
   state out of `.claude` and links it back, so every later `sessions.py` command works from inside the sandbox
   (#6). A write that still meets a read-only `.claude` prints one line saying what to run, not a traceback.
 - Plugins: the machine list takes the plugins' skills as copies instead (`third_party`, see
-  `machines/work-ubuntu.json`), and turns the plugins off.
+  `machines/linux-sandbox.json`), and turns the plugins off.
 - Security audits (`third-party/cloudflare`): the skill runs target code only with no external network, which
   this sandbox's filtering proxy does not give, so its leads stay `needs_validation` here.
 - Board: with no coordinator mod, run `sessions.py board --publish --loop` as a background command in the

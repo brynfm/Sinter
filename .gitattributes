@@ -5,7 +5,7 @@
 # (pack's dirty check reads it per path).
 /docs/** export-ignore
 # ...except the two colleague docs README points at. No `/docs` line: it would skip the folder whole.
-/docs/macbook-clone.md -export-ignore
+/docs/macos-clone.md -export-ignore
 /docs/linux-team-sandbox.md -export-ignore
 /skills/*/docs export-ignore
 /skills/*/docs/** export-ignore

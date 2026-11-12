@@ -85,9 +85,9 @@ def test_install_sandbox_records_the_rule_in_the_machine_list(tmp_path, monkeypa
     assert 'Sandboxed Bash' not in world.run('install')[1]  # the list names it now: nothing found, nothing to say
 
 
-def test_the_work_vm_takes_the_sandbox_rule_and_the_rule_file_exists():
-    """Reads the real repo: the work VM's Team plan sandboxes Bash from the server (CIDE #9, #21)."""
+def test_the_sandbox_linux_list_takes_the_sandbox_rule_and_the_rule_file_exists():
+    """Reads the real repo: a Team plan sandboxes Bash from the server (CIDE #9, #21)."""
     cide = Path(__file__).resolve().parents[1]
-    rules = json.loads((cide / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))['rules']
+    rules = json.loads((cide / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))['rules']
     assert 'sandbox' in rules
     assert (cide / 'rules' / 'sandbox.md').read_text(encoding='utf-8').startswith('# Working in a sandboxed Bash\n')
