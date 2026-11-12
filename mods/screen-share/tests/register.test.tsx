@@ -36,9 +36,13 @@ const newHold = () => {
   return { hold: { entered: () => entered(), until } as Hold, gate: { reached, release: () => release() } }
 }
 
+// git config answers by the arguments after `config`; unlisted: empty. Default: one identity, effective and global.
+const GIT: Record<string, string> = { 'user.name': 'Robin Vale', 'user.email': 'rv@mail.example',
+  '--global user.name': 'Robin Vale', '--global user.email': 'rv@mail.example' }
+
 // The engine beneath the mod: disk (`files`, shared as another process's writes would be), git, clock, status.
 // `env` replaces the machine's variables (none set: `{}`).
-const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home)) => {
+const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home), git = GIT) => {
   const posix = isPosix(home)
   const files = new Map<string, string>(flag === undefined ? [] : [[flagOf(home), flag]])
   const statuses: (string | undefined)[] = []
@@ -71,9 +75,9 @@ const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home)) =>
     return { value: undefined }
   })
   on('process.run', ($, e) => {
-    const key = e.argv[2]
-    const out = key === 'user.name' ? 'Robin Vale\n' : key === 'user.email' ? 'rv@mail.example\n' : ''
-    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const out = git[e.argv.slice(2).join(' ')]
+    return { value: { exitCode: out === undefined ? 1 : 0, stdout: out === undefined ? '' : `${out}\n`, stderr: '',
+      isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', ($, e) => {
     specs.push({ ...e })
@@ -421,6 +425,13 @@ test('on: a full git name beside a first-name profile hides whole, the surname t
   const w = world(on, '{"on":true}', 'C:\\Users\\Robin')
   await drawnText($, 'desktop', 'UserMessage', { ...MESSAGES[0].props, text: 'ask Robin Vale in C:\\Users\\Robin\\x' })
   expect(w.seen.map(s => s.props.text)).toEqual(['ask [name] in C:\\Users\\[user]\\x'])
+})
+
+test('on: a repo-local git identity and the global one both hide (D-F12)', async ($, on) => {
+  const w = world(on, '{"on":true}', PROFILE, machineEnv(PROFILE), { 'user.name': 'Proj Bot',
+    'user.email': 'bot@proj.example', '--global user.name': 'Jane Roe', '--global user.email': 'jr@home.example' })
+  await drawnText($, 'desktop', 'UserMessage', { ...MESSAGES[0].props, text: 'Proj Bot, then Jane Roe' })
+  expect(w.seen.map(s => s.props.text)).toEqual(['[name], then [name]'])
 })
 
 test('on: the home folder name hides as a word only under Users or home, not /root (final M8)', async ($, on) => {

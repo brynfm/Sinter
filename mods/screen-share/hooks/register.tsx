@@ -138,18 +138,20 @@ const checkPoll = async ($: EngineInterface) => {
   else live.beat ??= now
 }
 
-// git user.name and user.email (M10): CLI only, 5 s each, both at once; any failure = none. The loader refuses
-// `$.process` read as a value (`typeof $.process?.run`), so a host without it is caught as a failed call.
+// git user.name and user.email (M10), effective and global (D-F12: a repo-local identity hides the person's): CLI
+// only, 5 s each, all at once; any failure = none. The loader refuses `$.process` read as a value
+// (`typeof $.process?.run`), so a host without it is caught as a failed call.
 const gitWords = async ($: EngineInterface): Promise<string[]> => {
-  const values = await Promise.all(['user.name', 'user.email'].map(async key => {
+  const queries = ['user.name', 'user.email'].flatMap(key => [[key], ['--global', key]])
+  const values = await Promise.all(queries.map(async query => {
     try {
-      const ran = await $.process.run(['git', 'config', key], { timeoutMs: GIT_TIMEOUT_MS })
+      const ran = await $.process.run(['git', 'config', ...query], { timeoutMs: GIT_TIMEOUT_MS })
       return ran.exitCode === 0 ? ran.stdout.trim() : ''
     } catch {
       return ''
     }
   }))
-  return values.filter(Boolean)
+  return [...new Set(values.filter(Boolean))]
 }
 
 // The home folder's last segment (I5): redact() hides it as a word anywhere (`ls -l`, a spaced profile). Only under

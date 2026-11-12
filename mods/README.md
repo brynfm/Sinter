@@ -105,7 +105,8 @@ Each hidden piece is replaced by a label:
 Some harmless text gets hidden too: a shell `$10` reads as an amount, a four-part version such as `is 1.2.3.4` as
 an IP address, and a zero-padded id as a phone number.
 
-Names come from your git `user.name` and `user.email`, plus the words in the option `screenShareWords`: names,
+Names come from your git `user.name` and `user.email`, both the global ones and a project's own when it sets
+others, plus the words in the option `screenShareWords`: names,
 companies or hosts, comma-separated, matched as whole words in any case. Set it with
 `/plugin configure screen-share@cide-mods`.
 
