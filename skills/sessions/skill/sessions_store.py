@@ -888,6 +888,45 @@ def agents_counts(conn: Connection) -> dict[str, tuple[int, str]]:
     return {row['conversation_id']: (row['running'], row['at']) for row in rows}
 
 
+# -- the roadmap's reads (review C-F18: its SQL lives with the schema) ----------------------------------------------
+
+def statuses_with_conversation(conn: Connection) -> list[sqlite3.Row]:
+    """Every status row with its session's conversation id, oldest first."""
+    with classified(conn.path):
+        return conn.execute('SELECT statuses.*, sessions.conversation_id FROM statuses '
+                            'JOIN sessions ON sessions.id = statuses.session ORDER BY statuses.at').fetchall()
+
+
+def next_job_titles(conn: Connection) -> list[sqlite3.Row]:
+    """Open jobs with a next rank: title and owner's conversation id, by rank then id."""
+    with classified(conn.path):
+        return conn.execute('SELECT jobs.title, sessions.conversation_id FROM jobs '
+                            'JOIN sessions ON sessions.id = jobs.owner '
+                            'WHERE jobs.closed_at IS NULL AND jobs.next_rank IS NOT NULL '
+                            'ORDER BY jobs.next_rank, jobs.id').fetchall()
+
+
+def unanswered_ask_sessions(conn: Connection) -> list[str]:
+    """The conversation id of each ask with no relayed answer, once per ask."""
+    with classified(conn.path):
+        rows = conn.execute('SELECT sessions.conversation_id FROM asks JOIN sessions ON sessions.id = asks.session '
+                            'LEFT JOIN ask_answers ON ask_answers.session = asks.session AND ask_answers.id = asks.id '
+                            'WHERE ask_answers.id IS NULL').fetchall()
+    return [row['conversation_id'] for row in rows]
+
+
+def waits_count(conn: Connection) -> int:
+    with classified(conn.path):
+        return conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0]
+
+
+def jobs_not_dropped(conn: Connection) -> list[sqlite3.Row]:
+    """Every job, open or closed, but those dropped or merged."""
+    with classified(conn.path):
+        return conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
+                            "'merged')").fetchall()
+
+
 # -- jobs: stages, the current job, history (spec stage 2)--------------------------------------------------------
 
 _JOB_SELECT = 'SELECT jobs.*, sessions.conversation_id AS owner_id FROM jobs JOIN sessions ON sessions.id = jobs.owner'

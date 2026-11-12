@@ -46,13 +46,8 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
     current = directory.aliases
     running = {row.session_id: row.record for row in directory.running if not row.empty}
     tabs = {row.session_id for row in directory.running if row.empty}
-    with store.classified(conn.path):
-        statuses = conn.execute('SELECT statuses.*, sessions.conversation_id FROM statuses '
-                                'JOIN sessions ON sessions.id = statuses.session ORDER BY statuses.at').fetchall()
-        next_jobs = conn.execute('SELECT jobs.title, sessions.conversation_id FROM jobs '
-                                 'JOIN sessions ON sessions.id = jobs.owner '
-                                 'WHERE jobs.closed_at IS NULL AND jobs.next_rank IS NOT NULL '
-                                 'ORDER BY jobs.next_rank, jobs.id').fetchall()
+    statuses = store.statuses_with_conversation(conn)
+    next_jobs = store.next_job_titles(conn)
     status_of = {current.get(row['conversation_id'], row['conversation_id']): row for row in statuses}  # newest wins
     next_of: dict[str, str] = {}
     for row in next_jobs:  # `statuses.next` is always '[]': next lines live in jobs.next_rank
@@ -79,11 +74,7 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
 def _needs_you(conn: store.Connection, directory: Directory) -> int:
     """Open asks (no answer yet) of running sessions: a closed session's old ask is nobody's to answer now."""
     running = {row.session_id for row in directory.running if not row.empty}
-    with store.classified(conn.path):
-        rows = conn.execute('SELECT sessions.conversation_id FROM asks JOIN sessions ON sessions.id = asks.session '
-                            'LEFT JOIN ask_answers ON ask_answers.session = asks.session AND ask_answers.id = asks.id '
-                            'WHERE ask_answers.id IS NULL').fetchall()
-    return sum(directory.aliases.get(row['conversation_id'], row['conversation_id']) in running for row in rows)
+    return sum(directory.aliases.get(session, session) in running for session in store.unanswered_ask_sessions(conn))
 
 
 def _job_order(row: sqlite3.Row) -> tuple:
@@ -151,10 +142,8 @@ def roadmap_data(conn: store.Connection | None, overview: str | None, name: str,
     if conn is None:
         return data
     data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
-    with store.classified(conn.path):
-        data['waits'] = conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0]
-        rows = conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
-                            "'merged')").fetchall()
+    data['waits'] = store.waits_count(conn)
+    rows = store.jobs_not_dropped(conn)
     stuck = _stuck_work(coordinator, directory, {}, {row['id']: _stuck_job_view(row) for row in rows}, now)
     data['needsYou'] = _needs_you(conn, directory) + sum(item.needs_you for item in stuck)
     # Every done job, its project shown or not: the days are the project's whole history.

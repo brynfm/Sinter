@@ -517,3 +517,7 @@ def test_empty_tab_with_status_not_listed(tmp_path):
     with sessions._reading(project(tmp_path)) as conn:
         found = roadmap.roadmap_data(conn, None, 'Acme', dataclasses.replace(listed, running=tabs), NOW)
     assert [item['name'] for item in found['sessions']] == ['ships', 'terrain'] and found['sessionCount'] == 2
+
+
+def test_the_roadmap_reads_the_database_only_through_the_store():  # review C-F18: SQL lives with the schema
+    assert 'execute(' not in Path(roadmap.__file__).read_text(encoding='utf-8')
