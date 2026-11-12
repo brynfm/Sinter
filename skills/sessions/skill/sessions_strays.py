@@ -273,11 +273,6 @@ def read_processes() -> list[Process] | None:
         return None
 
 
-def find_strays(long_seconds: float = LONG_SECONDS, many_handles: int = MANY_HANDLES) -> list[Stray]:
-    """This machine's strays; none when the process list cannot be read."""
-    return strays_from(read_processes() or [], long_seconds, many_handles)
-
-
 def machine_state(long_seconds: float = LONG_SECONDS, many_handles: int = MANY_HANDLES) -> tuple[list[Stray], int | None]:
     """This machine's strays and every process's handles added up; ([], None) when the process list cannot be read."""
     rows = read_processes()

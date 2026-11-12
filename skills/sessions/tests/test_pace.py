@@ -12,7 +12,7 @@ from helpers import NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordina
 from sessions_accounts import Account, Registry
 from sessions_base import PACE_EXTRA_MAX
 from sessions_coordination import Coordinator, Day
-from sessions_pace import forward_pace, ForwardPace, paced, places_now, weekday_seconds, week_pace, WeekPace, window_pace
+from sessions_pace import forward_pace, ForwardPace, paced, places_now, weekday_seconds
 
 CASES = json.loads((Path(__file__).parent / 'pace_cases.json').read_text(encoding='utf-8'))
 NOW_MS = int(NOW.timestamp() * 1000)
@@ -27,27 +27,6 @@ def account(anchor, size, seven_day, now):
     stamp = now.isoformat()
     return Account(anchor=anchor, state='tracked', name=None, plan=None, size=size, first_seen=stamp, last_seen=stamp,
                    history=(), seven_day=seven_day, five_hour=None, at=stamp, switched_in_at=None, snoozed_at=None)
-
-
-@pytest.mark.parametrize('case', CASES['windows'], ids=lambda case: case['name'])
-def test_a_windows_pace_matches_the_side_bars_table(case):
-    assert window_pace(case['sevenDay'], moment(case['now']), case['weekDays']) == WeekPace(case['used'], case['gone'])
-
-
-@pytest.mark.parametrize('case', CASES['combined'], ids=lambda case: case['name'])
-def test_the_combined_week_matches_the_side_bars_table(case):
-    now = moment(case['now'])
-    registry = Registry(accounts=tuple(account(index, item['size'], item['sevenDay'], now)
-                                       for index, item in enumerate(case['accounts'])))
-    assert week_pace(registry, None, now, case['weekDays']) == WeekPace(case['used'], case['gone'])
-
-
-def test_one_tracked_account_paces_on_its_own_week_not_the_newest_reading():
-    mine = {'percentUsed': 38, 'resetsAt': '2026-10-10T08:00:00Z'}
-    other = {'sevenDay': {'percentUsed': 90, 'resetsAt': '2026-10-10T08:00:00Z'}}
-    registry = Registry(accounts=(account(1, 20, mine, NOW),))
-    assert week_pace(registry, other, NOW, 7) == WeekPace(38, 50)
-    assert week_pace(Registry(), other, NOW, 7) == WeekPace(90, 50)  # nothing tracked: the newest reading's
 
 
 def test_weekday_time_skips_the_weekend_by_local_day():

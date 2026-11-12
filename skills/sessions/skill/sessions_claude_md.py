@@ -189,10 +189,6 @@ def _locate(body: bytes) -> tuple[tuple[int, int, bool] | None, int]:
     return found, copies
 
 
-def _find(body: bytes) -> tuple[int, int, bool] | None:
-    return _locate(body)[0]
-
-
 def section_hash(template: str) -> str:
     """sha256 of the section as compared (_normal): stored as `sectionWritten` when `mode autonomous` writes it, so a
     section from an older template is told from one edited by hand (N3)."""

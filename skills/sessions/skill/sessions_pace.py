@@ -1,8 +1,8 @@
 """Pace scaling (j440, j497): with the day's pace on, the places at once follow the forward pace across the counted
 accounts: the allowance still left in each window spread over the work time to its reset, against the even pace (spec
-docs/2026-10-22-pace-across-accounts-design.md D2, D3). The week shown is the side bar's (`pace()`, `combinedPace()` in
-mods/coordinator/dashboard/app.ts, usage accounts design D5): a shared case table (tests/pace_cases.json) holds the
-two copies to one answer. Part of sessions.py, one module per area (j207).
+docs/2026-10-22-pace-across-accounts-design.md D2, D3). The week shown is the side bar's alone (`pace()`, `combinedPace()` in
+mods/coordinator/dashboard/app.ts, usage accounts design D5; its cases in tests/pace_cases.json). Part of sessions.py,
+one module per area (j207).
 """
 
 from __future__ import annotations
@@ -30,12 +30,6 @@ class ForwardPace:
     @property
     def rho(self) -> float:
         return self.rate / self.even
-
-
-@dataclasses.dataclass(frozen=True)
-class WeekPace:
-    used: float  # percent of the week used
-    gone: int | None  # where an even pace stands by now, percent; None with no reset time
 
 
 def _round(value: float) -> int:
@@ -70,20 +64,6 @@ def work_days(start: datetime, end: datetime, week_days: int) -> float:
     return seconds / DAY_SECONDS
 
 
-def window_pace(seven_day: dict | None, now: datetime, week_days: int) -> WeekPace | None:
-    """One seven-day window's use against the share of it gone; a five-day week counts weekday time only."""
-    if not seven_day or not isinstance(seven_day.get('percentUsed'), (int, float)):
-        return None
-    used = float(seven_day['percentUsed'])
-    reset = _parse_moment(seven_day.get('resetsAt'))
-    if reset is None:
-        return WeekPace(used, None)
-    start = reset - WEEK
-    days = week_length(week_days)
-    spent = work_days(start, min(now, reset), week_days) * DAY_SECONDS
-    return WeekPace(used, _round(min(100.0, max(0.0, spent / (days * DAY_SECONDS) * 100))))
-
-
 def current_week(account: Account, now: datetime) -> dict | None:
     """The account's current window: a reset already past moves on by whole weeks, nothing used in it yet."""
     week = account.seven_day
@@ -108,21 +88,6 @@ def chosen_window(registry: Registry, newest: dict | None, now: datetime) -> dic
     if len(live) == 1:
         return current_week(live[0], now)
     return (newest or {}).get('sevenDay')
-
-
-def week_pace(registry: Registry, newest: dict | None, now: datetime, week_days: int) -> WeekPace | None:
-    """The week the board shows (D5, D8): two or more tracked accounts counted, sizes weigh them; one tracked and
-    active, its own; else the newest reading's."""
-    counted = counted_accounts(registry.tracked, now)
-    if len(counted) >= 2:
-        paces = [(account.size or 0.0, window_pace(current_week(account, now), now, week_days)) for account in counted]
-        total = sum(size for size, _ in paces)
-        used = sum(size * (pace.used if pace else 0.0) for size, pace in paces) / total
-        gones = [pace.gone for _, pace in paces if pace is not None and pace.gone is not None]
-        if len(gones) < len(paces):
-            return WeekPace(used, None)
-        return WeekPace(used, _round(sum(size * gone for (size, _), gone in zip(paces, gones)) / total))
-    return window_pace(chosen_window(registry, newest, now), now, week_days)
 
 
 def _window_rate(size: float, window: dict | None, now: datetime, week_days: int, capped: bool) -> float | None:

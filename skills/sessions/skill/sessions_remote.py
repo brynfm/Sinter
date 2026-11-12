@@ -214,11 +214,6 @@ def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinat
     return [_cut(line) for line in lines], after
 
 
-def buzz_lines(directory: Directory, files: Mapping[str, SessionFile], coordinator: Coordinator | None,
-               remote: Remote, now: datetime) -> list[str]:
-    return _buzz_news(directory, files, coordinator, remote, now)[0]
-
-
 def _phone(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State]) -> int:
     caller = find_caller(root, env)
     if not caller.set_up:
