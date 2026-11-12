@@ -1,4 +1,5 @@
 """j786 D3/D4: the setup-cide project skill and the README a colleague installs from stay true to cide.py."""
+import json
 import re
 
 from helpers import ROOT
@@ -175,3 +176,20 @@ def test_skills_follow_the_template_less_the_one_project_skill():
     # Review A-F11: redesign-page redesigns one project's Dash GUI; a colleague's list leaves it out.
     [line] = [line for line in step(4).splitlines() if line.strip().startswith('- `skills`:')]
     assert 'as the template' in line and 'less `redesign-page`' in line, line
+
+
+def test_linux_with_plugins_starts_from_the_linux_list():
+    # Review A-F18: machines/linux.json is the Linux list; work-windows with "system": "linux" was a stand-in for it.
+    template = ' '.join(step(4)[step(4).index('a. Template'):step(4).index('\nb. ')].split())
+    assert 'Linux with plugins `linux`' in template, template
+    assert '"system": "linux"' not in template, template
+
+
+def test_the_preferences_are_one_message_and_the_compact_window_is_read_from_its_source():
+    # Review A-F18: seven keep-or-drop messages made a long first interview; the window was copied from settings.
+    preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
+    assert 'ONE message' in preferences and 'ones to drop' in preferences, preferences
+    assert 'one rule per message' not in preferences
+    window = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['autoCompactWindow']
+    assert f'{window // 1000}k' not in preferences and str(window) not in preferences
+    assert '`autoCompactWindow`' in preferences and '`settings/shared.json`' in preferences

@@ -9,8 +9,8 @@ Session runs in the CIDE folder (`<cide>` = folder holding `cide.py`; unpacking 
 extracts to `CIDE-<date>-<sha7>/CIDE/`, GitHub's Download ZIP to `CIDE-main/CIDE-main/`). Design: j786 D3. Doctor fields are written jq-style: `.claude_dir.record_machine` = that key of
 `doctor --json`.
 
-Talking to the user: plain words, short; ONE decision per message, each with a recommendation and why (from the
-probe). Every path quoted in every command (`"<cide>"`, `"<root>"`: a space is likely).
+Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
+recommendation and why (from the probe). Every path quoted in every command (`"<cide>"`, `"<root>"`: a space is likely).
 
 Never: write `settings.json` or anything under `~/.claude` by hand (only `cide.py` writes there); make, move or
 delete a folder without a yes; touch an existing repo. `adopt` on a `local` machine writes a setting into the local
@@ -60,11 +60,11 @@ policy (`.marketplace_policy` not null); CIDE `.cide.kind` (clone or zip) at `.c
 
 ## 4. Decisions
 
-One per message. Answers fill the local list (step 5).
+One per message; e is one list. Answers fill the local list (step 5).
 
 a. Template, for its shape, not its owner: Windows with plugins `work-windows`; Linux on copies `work-ubuntu`;
-   macOS `macbook`; Linux with plugins `work-windows` with `"system": "linux"`; Windows on copies `work-windows`
-   with f's copies fields. Read the chosen `machines/<name>.json`.
+   Linux with plugins `linux` (its `remote`: c); macOS `macbook`; Windows on copies `work-windows` with f's copies
+   fields. Read the chosen `machines/<name>.json`.
 b. Projects folder `<root>`. List doctor's `.folders[].path` with `.folders[].why`, `.folders[].entries` and
    `.folders[].repos.count` (`.folders[].repos.names`; `.folders[].partial` true = survey cut short). Recommend the
    one with most repos; none holds a repo: `<home>/dev`, even when CIDE's parent is listed (a zip unpacked in
@@ -77,8 +77,9 @@ c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = 
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
    `coordinator` when they will run several sessions on one project; `screen-share` when they present. With
    coordinator: ask for heavy programs (pauses heavy work while one runs); none = left out.
-e. Preferences: one rule per message, keep or drop; recommend keep unless the line clashes with how they work.
-   A dropped rule leaves `rules`.
+e. Preferences: ONE message, the seven below as a list, each with its line and a recommendation (keep, unless it
+   clashes with how they work), ending "Reply with the ones to drop, or say keep them all." A dropped rule leaves
+   `rules`.
    - `working-with-the-user`: you don't review code; Claude proves work by checks it runs.
    - `writing`: docs Claude reads are terse, for Claude; text for people plain.
    - `languages`: languages chosen by where code runs (Python, TypeScript, C++, Rust). Recommend drop when they
@@ -86,7 +87,8 @@ e. Preferences: one rule per message, keep or drop; recommend keep unless the li
    - `budget`: spend usage evenly over the week.
    - `attribution`: no AI credit in commits or PRs. Drop also puts `attribution` in `settings_remove`.
    - `values`: a changeable value lives in one source; docs name it.
-   - `compacting`: sessions compact at a 400k-token window. Drop also puts `autoCompactWindow` in
+   - `compacting`: sessions compact when the conversation reaches a set size (`autoCompactWindow` tokens: read the
+     value from `settings/shared.json` now, never from memory). Drop also puts `autoCompactWindow` in
      `settings_remove`.
    Kept without asking (how CIDE runs): `agents` (its `fable` rows fall back to `opus`), `heavy-work`, `testing`,
    `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
