@@ -79,6 +79,17 @@ def setting(folder, key):
     f'{DASHES}BEGIN DSA PRIVATE KEY{DASHES}',
     f'{DASHES}BEGIN ENCRYPTED PRIVATE KEY{DASHES}',
     f'{DASHES}BEGIN PGP PRIVATE KEY BLOCK{DASHES}',
+    'glpat-' + 'x1' * 10,  # F11: GitLab personal access token
+    'gho_' + 'b' * 36,  # GitHub OAuth, user-to-server, server-to-server, refresh tokens
+    'ghu_' + 'c' * 36,
+    'ghs_' + 'd' * 36,
+    'ghr_' + 'e' * 76,
+    'AIza' + 'Sy' + 'f' * 33,  # Google API key: 39 characters
+    'sk_live_' + 'g4' * 12,  # Stripe secret and restricted live keys
+    'rk_live_' + 'h5' * 12,
+    'sk-proj-' + 'i' * 40,  # OpenAI project key
+    'npm_' + 'j' * 36,
+    'pypi-' + 'AgEIcHlwaS5vcmc' + 'k' * 60,
 ])
 def test_scan_finds_common_keys(secret):
     findings = prepush_scan.scan(f'line one\nkey = "{secret}"\n', [])
@@ -93,6 +104,9 @@ def test_scan_passes_ordinary_code():
         'AKIA' + 'a' * 16,
         'ghp_' + 'a' * 20,
         'def scan(text, names): return []',
+        'GitLab: glpat-' + 'a' * 10, 'gho_' + 'a' * 20, 'ghs_status', 'AIza' + 'b' * 10,  # F11 near misses
+        'sk_test_' + 'c' * 24, 'sk_live_' + 'd' * 8, 'sk-proj-short', 'npm_config_registry',
+        'npm_' + 'e' * 20, 'pypi-upload', 'pypi-' + 'f' * 60,
     ])
     assert prepush_scan.scan(text, []) == []
 
@@ -442,6 +456,55 @@ def test_the_section_says_no_scan_means_push_only_on_the_users_word():
     """N5: a foreign hook means no scan; the section must not read as cleared to push then."""
     text = ' '.join(auto.template_text().split())
     assert 'No scan installed (`mode` shows `no push scan`): push only on the user\'s word.' in text
+
+
+def test_a_private_name_or_key_only_in_a_commit_message_is_refused(repo, monkeypatch, capsys):
+    """F4: the message is pushed too, and only a history rewrite removes it."""
+    _, folder = repo
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    (folder / 'plain.txt').write_text('clean\n', encoding='utf-8')
+    assert git(folder, 'add', 'plain.txt').returncode == 0
+    assert git(folder, *COMMIT, f'Ask Quillon\n\nkey {AWS}').returncode == 0
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 1
+    said = capsys.readouterr().err
+    assert f'{head[:8]} (commit message): private name at line 1' in said
+    assert f'{head[:8]} (commit message): AWS access key at line 3' in said
+
+
+@pytest.mark.parametrize('how', ['new empty file', 'rename'])
+def test_a_private_name_only_in_a_file_name_is_refused(repo, monkeypatch, capsys, how):
+    """F4: a path such as `clients/<name>/x` is pushed with no added line naming it."""
+    _, folder = repo
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    if how == 'rename':
+        commit(folder, 'notes.txt', 'some notes\n')
+        assert git(folder, 'push', '-q', 'origin', 'main').returncode == 0
+        assert git(folder, 'mv', 'notes.txt', 'quillon-notes.txt').returncode == 0
+    else:
+        (folder / 'clients' / 'Quillon').mkdir(parents=True)
+        (folder / 'clients' / 'Quillon' / 'x.txt').write_text('', encoding='utf-8')
+        assert git(folder, 'add', 'clients').returncode == 0
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert git(folder, *COMMIT, 'move a file').returncode == 0
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 1
+    path = 'quillon-notes.txt' if how == 'rename' else 'clients/Quillon/x.txt'
+    assert f'{path} (file name): private name at line 1' in capsys.readouterr().err
+
+
+def test_a_deleted_file_name_is_not_scanned(repo, monkeypatch):
+    """Its name is already on the remote: removing it must not be refused."""
+    _, folder = repo
+    commit(folder, 'quillon.txt', 'x\n')
+    assert git(folder, 'push', '-q', 'origin', 'main').returncode == 0
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert git(folder, 'rm', '-q', 'quillon.txt').returncode == 0
+    assert git(folder, *COMMIT, 'tidy').returncode == 0
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 0
 
 
 def test_a_non_ascii_path_is_named_as_written(repo):

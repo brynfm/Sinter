@@ -1,12 +1,12 @@
 """Pre-push secret scan (j68 T3, spec 2026-11-10 D11): git runs this as the body of the pre-push hook `mode autonomous`
 installs, so a session's push is scanned when the user is not looking. Scans the lines a push adds for common keys and
 the owner's private names (`private-names.local.txt` at the worktree root or the main checkout's root). Every pushed
-commit is scanned on its own (a key added then removed in one push is caught), plus tag messages and a ref that points
-at a blob or tree. A pattern scan catches common keys, not every secret.
+commit is scanned on its own (a key added then removed in one push is caught), its message and the names of the files
+it adds or renames too, plus tag messages and a ref that points at a blob or tree. A pattern scan catches common keys, not every secret.
 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
-One `git show` per pushed commit, no timeout: a push of many commits takes its time; a git that hangs hangs
+Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
 the push (Ctrl+C stops it, refused). Stdlib only: runs outside the skill's imports, from the pushing repo's root."""
 from __future__ import annotations
 
@@ -28,6 +28,13 @@ KEYS = [
     ('Anthropic key', re.compile(r'sk-ant-[A-Za-z0-9_-]{20,}')),
     ('Slack token', re.compile(r'xox[bpas]-[A-Za-z0-9-]{10,}')),
     ('private key', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----')),  # RSA, EC, DSA, ENCRYPTED, PGP
+    ('GitLab token', re.compile(r'glpat-[A-Za-z0-9_-]{20,}')),
+    ('GitHub OAuth or app token', re.compile(r'gh[ousr]_[A-Za-z0-9]{36,}')),  # OAuth, user, server, refresh
+    ('Google API key', re.compile(r'AIza[0-9A-Za-z_-]{35}')),
+    ('Stripe live key', re.compile(r'[sr]k_live_[0-9A-Za-z]{24,}')),  # sk_test_ is a test key: not a secret
+    ('OpenAI key', re.compile(r'sk-proj-[A-Za-z0-9_-]{20,}')),
+    ('npm token', re.compile(r'npm_[A-Za-z0-9]{36}')),
+    ('PyPI token', re.compile(r'pypi-AgE[A-Za-z0-9_-]{50,}')),  # a macaroon: base64 always starts AgE
 ]
 
 
@@ -128,6 +135,10 @@ def added_lines(diff: str) -> list[tuple[str, int, str]]:
 # `core.quotePath=false`: a non-ASCII path is named as written, not in octal: the session needs it to remove the key.
 SHOW = ['-c', 'core.quotePath=false', 'show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color',
         '--text', '--format=', '-m', '--first-parent', '--root']
+# Each path a commit adds, changes or renames to (F4): an empty file or a pure rename has no added line naming it.
+# Deleted paths left out: already on the remote. `-z`: names unquoted.
+NAMES = ['show', '--no-ext-diff', '--no-relative', '--format=', '--name-only', '-z', '--diff-filter=d', '-m',
+         '--first-parent', '--root']
 
 
 def _content(label: str, text: str) -> list[tuple[str, int, str]]:
@@ -159,6 +170,8 @@ def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str) -> lis
     if kind == 'commit':
         for commit in _commits(sha, remote_sha, remote):
             found += added_lines(_git(*SHOW, commit))
+            found += _content(f'{commit[:8]} (commit message)', _git('show', '-s', '--format=%B', commit))
+            found += [(f'{path} (file name)', 1, path) for path in _git(*NAMES, commit).split('\0') if path]
     elif kind == 'blob':
         found += _content(ref, _git('cat-file', 'blob', sha))
     elif kind == 'tree':
