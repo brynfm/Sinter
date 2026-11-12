@@ -28,8 +28,8 @@ def reading(percent, resets=AHEAD, read=None):
     return fable.Reading(percent=percent, resets_at=resets, read_at=ago(minutes=10) if read is None else read)
 
 
-def decide(found, share=80, source='setting', unattended=False):
-    return fable.decide(found, share, source, unattended, NOW)
+def decide(found, share=80, source='setting', unattended=False, headless=False):
+    return fable.decide(found, share, source, unattended, NOW, headless=headless)
 
 
 # -- the share setting (D1) ----------------------------------------------------------------------
@@ -43,18 +43,22 @@ def test_the_share_reads_the_setting_and_falls_back_to_the_default(value, expect
     assert fable.read_share(env) == expected
 
 
-def test_an_unreadable_share_says_so_in_the_reason():
-    said = decide(reading(40.0), source='unreadable')['reason']
-    assert said.endswith('share unreadable, using 80')
-    assert 'unreadable' not in decide(reading(40.0), source='default')['reason']
+def test_an_absent_or_unreadable_share_says_so_in_the_reason():
+    assert decide(reading(40.0), source='unreadable')['reason'].endswith('; CIDE_FABLE_SHARE unreadable: 80')
+    assert decide(reading(40.0), source='default')['reason'].endswith('; CIDE_FABLE_SHARE not set: 80')
+    assert 'CIDE_FABLE_SHARE not set' not in decide(reading(40.0), source='setting')['reason']
 
 
-# -- the Fable predicate (Python twin of the mod's isFable) ----------------------------------------
+# -- the Fable predicate: one rule in all four (M3; the same rows in fable.test.ts, rules.test.ts, test_status.py) ---
 
-@pytest.mark.parametrize('model, expected', [
-    ('fable', True), ('Fable', True), ('fable[1m]', True), ('claude-fable-5', True), ('CLAUDE-FABLE-5-2[1m]', True),
-    ('us.anthropic.claude-fable-5-v1', True), ('opus', False), ('claude-opus-5-5', False), ('inherit', False),
-    ('fables', False), ('', False), (None, False), (5, False)])
+FABLE_ROWS = [
+    ('fable', True), ('Fable', True), (' FABLE ', True), ('fable[1m]', True), ('fable-5-2', True), ('Fable-5-2[1m]', True),
+    ('claude-fable-5', True), ('CLAUDE-FABLE-5-2[1m]', True), ('us.anthropic.claude-fable-5-v1', True),
+    ('fables', False), ('fable5', False), ('fable_x', False), ('fable.x', False), ('xfable', False), ('not-fable', False),
+    ('fable[1m]x', False), ('opus', False), ('claude-opus-5-5', False), ('inherit', False), ('', False)]
+
+
+@pytest.mark.parametrize('model, expected', [*FABLE_ROWS, (None, False), (5, False)])
 def test_the_fable_predicate(model, expected):
     assert fable.is_fable(model) is expected
 
@@ -104,9 +108,34 @@ def test_share_0_is_opus_always_before_any_reading():
         assert result['verdict'] == 'opus' and 'CIDE_FABLE_SHARE' in result['reason'], result
 
 
-def test_share_100_lets_fable_run_until_the_meter_is_full():
+def test_share_100_never_puts_an_attended_session_on_opus():
+    """I4: paying on purpose. Claude Code's own credit prompt asks the person; no one to ask -> opus as before."""
     assert decide(reading(99.0), share=100)['verdict'] == 'fable'
-    assert decide(reading(100.0), share=100)['verdict'] == 'opus'
+    attended = decide(reading(100.0), share=100)
+    assert (attended['verdict'], attended['state']) == ('fable', 'over')
+    assert 'share 100' in attended['reason'] and 'Claude Code asks' in attended['reason']
+    assert decide(reading(120.0, read=ago(hours=5)), share=100)['verdict'] == 'fable'  # held over: still attended
+    assert decide(reading(100.0), share=100, unattended=True)['verdict'] == 'opus'
+    assert decide(reading(100.0), share=100, headless=True)['verdict'] == 'opus'
+    assert decide(reading(100.0), share=99)['verdict'] == 'opus'
+
+
+@pytest.mark.parametrize('found', [reading(40.0), reading(40.0, read=ago(hours=3)), reading(85.0), None,
+                                   fable.Reading(None, None, ago(minutes=10))])
+def test_a_headless_session_is_opus_whatever_the_reading(found):
+    """C1: a `claude -p` run has no person and no credit prompt: never Fable, the state as read."""
+    for share in (80, 100):
+        result = decide(found, share=share, headless=True)
+        assert result['verdict'] == 'opus' and result['unattended'] is True, result
+        assert result['state'] == decide(found, share=share)['state'] and 'headless' in result['reason'], result
+
+
+def test_a_read_time_ahead_of_now_reads_stale():
+    """M8: a clock set back leaves a read time in the future; past the slack it never counts as fresh."""
+    ahead = _stamp(NOW + accounts.FABLE_CLOCK_SLACK + timedelta(minutes=1))
+    assert decide(reading(40.0, read=ahead))['state'] == 'unknown'
+    assert decide(reading(40.0, read=ahead), unattended=True)['verdict'] == 'opus'
+    assert decide(reading(40.0, read=_stamp(NOW + timedelta(minutes=1))))['state'] == 'under'  # within the slack
 
 
 # -- the reading's record (I1): read time, and a probe that found no window -------------------------
@@ -135,22 +164,43 @@ def test_a_fable_reading_is_recorded_with_its_read_time(tmp_path):
                                                                                        _stamp(NOW))
 
 
-def test_a_probe_that_found_no_window_is_recorded_and_clears_the_old_one(tmp_path):
+def test_a_probe_that_found_no_window_is_recorded_and_clears_one_whose_reset_passed(tmp_path):
     seed()
     path = accounts.accounts_path({})
-    accounts.record_fable(path, FABLE_WINDOW, RESETS, ago(hours=1))
+    accounts.record_fable(path, {'percentUsed': 85.0, 'resetsAt': ago(minutes=5)}, RESETS, ago(hours=1))
     assert accounts.record_fable(path, None, RESETS, _stamp(NOW)) is not None
     account = newest()
     assert account.fable is None and account.fable_read_at == _stamp(NOW)
     assert fable.reading_of(accounts.load(path)) == fable.Reading(None, None, _stamp(NOW))
 
 
+def test_a_probe_that_found_no_window_never_clears_one_still_in_force(tmp_path):
+    """I3: 85% held until its reset; one reply without the Fable row must not hand Fable back."""
+    seed()
+    path = accounts.accounts_path({})
+    held = {'percentUsed': 85.0, 'resetsAt': AHEAD}
+    accounts.record_fable(path, held, RESETS, ago(hours=1))
+    assert accounts.record_fable(path, None, RESETS, _stamp(NOW)) is not None
+    assert (newest().fable, newest().fable_read_at) == (held, ago(hours=1))
+    assert decide(fable.reading_of(accounts.load(path)))['verdict'] == 'opus'
+
+
 def test_an_older_fable_reading_never_overwrites_a_newer_one(tmp_path):
     seed()
     path = accounts.accounts_path({})
     accounts.record_fable(path, FABLE_WINDOW, RESETS, _stamp(NOW))
-    accounts.record_fable(path, None, RESETS, ago(hours=1))
+    accounts.record_fable(path, {'percentUsed': 1.0, 'resetsAt': AHEAD}, RESETS, ago(minutes=5))
     assert newest().fable == FABLE_WINDOW and newest().fable_read_at == _stamp(NOW)
+
+
+def test_a_read_time_further_ahead_than_the_slack_is_overwritten(tmp_path):
+    """M8: a reading stamped by a clock since set back would otherwise block every newer one."""
+    seed()
+    path = accounts.accounts_path({})
+    accounts.record_fable(path, FABLE_WINDOW, RESETS, _stamp(NOW + timedelta(days=1)))
+    newer = {'percentUsed': 30.0, 'resetsAt': AHEAD}
+    accounts.record_fable(path, newer, RESETS, _stamp(NOW))
+    assert (newest().fable, newest().fable_read_at) == (newer, _stamp(NOW))
 
 
 def test_an_old_record_without_a_read_time_reads_stale(tmp_path):
@@ -170,11 +220,13 @@ def test_usage_fable_records_the_read_time_and_a_reply_with_no_window(tmp_path, 
     reply = {'limits': [{'kind': 'weekly_scoped', 'group': 'weekly', 'percent': 15.0,
                          'resets_at': FABLE_WINDOW['resetsAt'],
                          'scope': {'model': {'display_name': 'Fable', 'id': None}, 'surface': None}}]}
+    assert sessions.run_usage_fable(tmp_path, me(tmp_path), NOW - timedelta(hours=2), read=lambda env: {'limits': []}) == 0
+    assert capsys.readouterr().out.splitlines()[-1].startswith('Fable week: none (')
+    assert (newest().fable, newest().fable_read_at) == (None, ago(hours=2))
     assert sessions.run_usage_fable(tmp_path, me(tmp_path), NOW - timedelta(hours=1), read=lambda env: reply) == 0
     assert newest().fable_read_at == ago(hours=1)
     assert sessions.run_usage_fable(tmp_path, me(tmp_path), NOW, read=lambda env: {'limits': []}) == 0
-    assert capsys.readouterr().out.splitlines()[-1].startswith('Fable week: none (')
-    assert (newest().fable, newest().fable_read_at) == (None, _stamp(NOW))
+    assert (newest().fable, newest().fable_read_at) == (FABLE_WINDOW, ago(hours=1))  # still in force (I3)
 
 
 def test_no_registry_reads_no_reading(tmp_path):
@@ -183,25 +235,43 @@ def test_no_registry_reads_no_reading(tmp_path):
 
 # -- unattended (I3): the flag, an autonomous project, a headless session -------------------------
 
-def test_unattended_by_flag_autonomous_project_or_headless_session(tmp_path):
+def test_unattended_by_flag_autonomous_project_or_a_record_not_interactive(tmp_path):
     env = me(tmp_path)
     write_record(tmp_path, 100, SID_A)
-    attended = lambda pid: ['claude.exe']  # noqa: E731
-    assert fable.unattended(tmp_path, env, False, attended) is False
-    assert fable.unattended(tmp_path, env, True, attended) is True
-    assert fable.unattended(tmp_path, env, False, lambda pid: ['claude', '-p', 'go']) is True
-    assert fable.unattended(tmp_path, env, False, lambda pid: None) is False
+    assert fable.unattended(tmp_path, env, False) is False
+    assert fable.unattended(tmp_path, env, True) is True
     write_record(tmp_path, 100, SID_A, kind='sdk-cli')
-    assert fable.unattended(tmp_path, env, False, attended) is True
+    assert fable.unattended(tmp_path, env, False) is True
     write_record(tmp_path, 100, SID_A)
     with sessions._writing(project(tmp_path)) as conn:
         sessions.store.set_setting(conn, 'mode', 'autonomous')
-    assert fable.unattended(tmp_path, env, False, attended) is True
+    assert fable.unattended(tmp_path, env, False) is True
+
+
+def test_headless_is_a_session_started_with_print(tmp_path):
+    env = me(tmp_path)
+    assert fable.headless(env, lambda pid: ['claude', '-p', 'go']) is True
+    assert fable.headless(env, lambda pid: ['claude.exe', '--print']) is True
+    assert fable.headless(env, lambda pid: ['claude.exe']) is False
+    assert fable.headless(env, lambda pid: None) is False
+    assert fable.headless({}, lambda pid: ['claude', '-p']) is False  # no session's process to read
+
+
+def test_a_headless_session_gets_opus_from_the_command_whatever_the_reading(tmp_path, capsys, quiet, monkeypatch):
+    fresh_registry(40.0)
+    patch_all(monkeypatch, 'process_arguments', lambda pid: ['claude', '-p', 'go'])
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', '--json', CLAUDE_PID='100') == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data['verdict'], data['state'], data['unattended']) == ('opus', 'under', True) and 'headless' in data['reason']
+    _, out = hook(tmp_path, capsys, switch(), CLAUDE_PID='100')
+    assert json.loads(out)['hookSpecificOutput']['permissionDecision'] == 'deny'
 
 
 def test_unattended_outside_a_session_or_a_set_up_project_reads_attended(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    assert fable.unattended(tmp_path / 'nowhere', {}, False, lambda pid: None) is False
+    assert fable.unattended(tmp_path / 'nowhere', {}, False) is False
+    assert fable.headless({}, lambda pid: None) is False
 
 
 # -- the command ----------------------------------------------------------------------------------
@@ -258,6 +328,19 @@ def test_refresh_leaves_a_fresh_reading_and_one_held_over_the_share_alone(tmp_pa
     assert quiet == [1]
 
 
+@pytest.mark.parametrize('percent, minutes, starts', [
+    (70.0, 6, 1), (65.0, 6, 1), (79.9, 6, 1),  # just under the share and older than NEAR: a new reading (M7)
+    (70.0, 4, 0),  # just under, but read within NEAR
+    (64.9, 6, 0), (40.0, 30, 0),  # below the band: fresh is enough
+])
+def test_refresh_reads_again_just_under_the_share_once_the_reading_is_older_than_near(tmp_path, quiet, percent,
+                                                                                         minutes, starts):
+    fresh_registry(percent, read=ago(minutes=minutes))
+    assert fable.run_fable(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CIDE_FABLE_SHARE': '80'}, NOW,
+                           refresh=True) == 0
+    assert len(quiet) == starts
+
+
 # -- --hook: the PreModelSwitch hook (D7) -----------------------------------------------------------
 
 def switch(to_model='claude-fable-5', requested='fable'):
@@ -303,6 +386,25 @@ def test_the_hook_reads_stdin_through_the_command(tmp_path, capsys, quiet, monke
     capsys.readouterr()
     assert cli(tmp_path, 'fable', '--hook') == 0
     assert json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_the_hook_command_prints_nothing_and_exits_0_on_any_error(tmp_path, capsys, quiet, monkeypatch):
+    """M14: exit 2 from a PreModelSwitch hook would block the switch; argument parsing and sessions.py's own
+    refusals included, the hook path says nothing and lets it through."""
+    fresh_registry(85.0)
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(switch().encode('utf-8'))))
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', '--hook', '--no-such-flag') == 0
+    assert capsys.readouterr() == ('', '')
+
+    def refused(*args, **kwargs):
+        raise sessions.Refusal('the registry stays locked')
+    monkeypatch.setattr(sessions, 'run_fable', refused)
+    assert cli(tmp_path, 'fable', '--hook') == 0
+    assert capsys.readouterr() == ('', '')
+    monkeypatch.setattr(sessions, 'run_fable', lambda *args, **kwargs: 1 / 0)
+    assert cli(tmp_path, 'fable', '--hook') == 0
+    assert capsys.readouterr() == ('', '')
 
 
 # -- the board (D8 data) ----------------------------------------------------------------------------

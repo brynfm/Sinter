@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sessions_accounts import Registry, accounts_path, load as load_accounts
+from sessions_accounts import FABLE_CLOCK_SLACK, Registry, accounts_path, load as load_accounts
 from sessions_base import (
     DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, started_to_print)
 from sessions_directory import find_caller
@@ -24,8 +24,10 @@ from sessions_mode import AUTONOMOUS, read_mode
 
 SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
 SHARE_DEFAULT = 80  # absent or unreadable setting
+SHARE_ASKS = 100  # I4: at this share an attended session keeps Fable past the meter: Claude Code asks before credits
 FRESH = timedelta(hours=2)  # FABLE_FRESH: a reading this young counts (D2)
 NEAR = timedelta(minutes=5)  # FABLE_NEAR_MS: `--refresh` starts a reading at most this often (I4)
+NEAR_BAND = 15  # FABLE_NEAR_BAND (D5, M7): "just under" = within this many points below the share
 REFRESH_STAMP = 'fable-refresh.stamp'  # beside the accounts registry: when `--refresh` last started a reading
 FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'
 _SUFFIX = re.compile(r'\[[^\]]*\]$')  # `[1m]` and the like
@@ -33,11 +35,12 @@ _WHOLE = re.compile(r'\d{1,3}')
 
 
 def is_fable(model: object) -> bool:
-    """Alias `fable` or an id holding `claude-fable`, any case, any `[...]` suffix (the mod's isFable, M9)."""
+    """M3, one rule in all four predicates (fable.ts isFable, guard rules.ts isFable, cide-notice.py is_fable):
+    trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`."""
     if not isinstance(model, str):
         return False
-    name = model.strip().casefold()
-    return _SUFFIX.sub('', name) == FABLE_ALIAS or FABLE_ID in name
+    name = _SUFFIX.sub('', model.strip().lower())
+    return name == FABLE_ALIAS or name.startswith(FABLE_ALIAS + '-') or FABLE_ID in name
 
 
 def read_share(env: Mapping[str, str]) -> tuple[int, str]:
@@ -74,8 +77,9 @@ def _percent(value: float) -> str:
 
 
 def _fresh(reading: Reading, now: datetime) -> bool:
+    """Read within FRESH; a read time past the clock slack ahead (a clock set back, M8) is stale."""
     read = _parse_moment(reading.read_at)
-    return read is not None and now - read <= FRESH
+    return read is not None and -FABLE_CLOCK_SLACK <= now - read <= FRESH
 
 
 def _state(reading: Reading | None, share: int, now: datetime) -> tuple[str, str]:
@@ -96,30 +100,46 @@ def _state(reading: Reading | None, share: int, now: datetime) -> tuple[str, str
     return 'under', f'{used} < share {share}%'
 
 
-def decide(reading: Reading | None, share: int, source: str, unattended: bool, now: datetime) -> dict:
+def decide(reading: Reading | None, share: int, source: str, unattended: bool, now: datetime,
+           headless: bool = False) -> dict:
     """The verdict (D2): over -> opus; under -> fable; unknown -> attended fable (Claude Code asks before credits),
-    unattended opus. Share 0 -> opus whatever the reading (M2)."""
+    unattended opus. Share 0 (M2) or a headless session (C1: no person, no credit prompt) -> opus whatever the
+    reading, the state as read. Share 100 (I4): an attended session past the meter keeps Fable (Claude Code's own
+    credit prompt asks the person); unattended stays opus."""
     state, why = _state(reading, share, now)
     if share == 0:
         verdict, why = 'opus', f'{SHARE_SETTING} is 0: Fable off'
+    elif headless:
+        verdict, why = 'opus', why + '; headless (claude -p): opus whatever the reading'
     elif state == 'unknown':
         verdict = 'opus' if unattended else 'fable'
         why += '; unattended: opus' if unattended else '; attended: Claude Code asks before credits'
+    elif state == 'over' and share == SHARE_ASKS and not unattended:
+        verdict, why = 'fable', why + f'; share {SHARE_ASKS}, attended: Claude Code asks before credits'
     else:
         verdict = 'opus' if state == 'over' else 'fable'
-    if source == 'unreadable':
-        why += f'; share unreadable, using {SHARE_DEFAULT}'
+    if source != 'setting':  # M10: the default in force says why
+        why += f"; {SHARE_SETTING} {'not set' if source == 'default' else 'unreadable'}: {SHARE_DEFAULT}"
     return {'verdict': verdict, 'state': state, 'percentUsed': reading.percent if reading else None, 'share': share,
             'shareSource': source, 'readAt': reading.read_at if reading else None,
-            'resetsAt': reading.resets_at if reading else None, 'unattended': unattended, 'reason': why}
+            'resetsAt': reading.resets_at if reading else None, 'unattended': unattended or headless, 'reason': why}
 
 
-def unattended(root: Path, env: Mapping[str, str], flag: bool = False,
-               arguments_of: Callable[[int], list[str] | None] | None = None) -> bool:
-    """No person to answer the credit prompt (I3), one definition: `--unattended` (the mod: a background, teammate
-    or headless session), an autonomous project, or a headless session: its record's kind is not `interactive`, else
-    its process started with -p/--print. Limit: a claude started from a tool call without -p runs headless too and
-    reads attended here (spec D6). Anything unreadable reads attended."""
+def headless(env: Mapping[str, str], arguments_of: Callable[[int], list[str] | None] | None = None) -> bool:
+    """C1: the session's process started with -p/--print: no person, no credit prompt (`-p` bills credits without
+    asking). Limit: a claude started from a tool call without -p runs headless too and reads attended here (spec D6;
+    guard G8 refuses it). Unreadable: not headless."""
+    pid = _int_or_none(env.get('CLAUDE_PID'))
+    if pid is None:
+        return False
+    arguments = (arguments_of or process_arguments)(pid)
+    return arguments is not None and started_to_print(arguments)
+
+
+def unattended(root: Path, env: Mapping[str, str], flag: bool = False) -> bool:
+    """No person to answer the credit prompt (I3), one definition: `--unattended` (the mod: no local surface
+    attached, or an autonomous project), an autonomous project, or a record whose kind is not `interactive`.
+    Anything unreadable reads attended."""
     if flag:
         return True
     try:
@@ -129,17 +149,12 @@ def unattended(root: Path, env: Mapping[str, str], flag: bool = False,
     with contextlib.suppress(Exception):
         if read_mode(caller.root if caller is not None else project_root(Path.cwd())) == AUTONOMOUS:
             return True
-    if caller is not None and caller.own is not None and caller.own.kind != 'interactive':
-        return True
-    pid = _int_or_none(env.get('CLAUDE_PID'))
-    if pid is None:
-        return False
-    arguments = (arguments_of or process_arguments)(pid)
-    return arguments is not None and started_to_print(arguments)
+    return caller is not None and caller.own is not None and caller.own.kind != 'interactive'
 
 
 def _wants_reading(reading: Reading | None, share: int, now: datetime) -> bool:
-    """A new reading is worth starting: none yet, a new week, or stale; never while one over the share holds (D5)."""
+    """A new reading is worth starting: none yet, a new week, stale, or just under the share (within NEAR_BAND)
+    and older than NEAR (M7: no coordinator may be reading that often); never while one over the share holds (D5)."""
     if reading is None:
         return True
     reset = _parse_moment(reading.resets_at)
@@ -147,6 +162,10 @@ def _wants_reading(reading: Reading | None, share: int, now: datetime) -> bool:
         return True
     if reading.percent is not None and reading.percent >= share and reset is not None:
         return False
+    if reading.percent is not None and share - NEAR_BAND <= reading.percent < share:
+        read = _parse_moment(reading.read_at)
+        if read is None or now - read >= NEAR:
+            return True
     return not _fresh(reading, now)
 
 
@@ -188,7 +207,8 @@ def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = Fals
             arguments_of: Callable[[int], list[str] | None] | None = None) -> tuple[dict, Reading | None]:
     reading = reading_of(load_accounts(accounts_path(env)))
     share, source = read_share(env)
-    return decide(reading, share, source, unattended(root, env, flag, arguments_of), now), reading
+    gone = headless(env, arguments_of)
+    return decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone), reading
 
 
 def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:

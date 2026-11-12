@@ -110,6 +110,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import sys
@@ -883,6 +884,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words[:1] == ['fable'] and '--hook' in words:
+        return _hook_main(words, env, now)
+    return _main(words, env, now)
+
+
+def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
+    """`fable --hook`, Claude Code's PreModelSwitch hook (j116 M14): a non-zero exit would block the switch, so any
+    failure anywhere, argument parsing and sessions.py's own refusals included, prints nothing and exits 0."""
+    _utf8_output()
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            code = _main(argv, env, now)
+    except BaseException:  # noqa: B036 - argparse's SystemExit too: a broken guard never blocks a switch
+        return 0
+    if code == 0:
+        sys.stdout.write(said.getvalue())
+    return 0
+
+
+def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
     _utf8_output()
     env = os.environ if env is None else env
     now = now or datetime.now(timezone.utc)

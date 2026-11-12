@@ -84,10 +84,11 @@ def projects_root(claude: Path, home: Path, record) -> Path | None:
 
 
 def is_fable(model: object) -> bool:
+    """j116 M3, the one rule: trimmed, lowercase, a trailing `[...]` dropped; `fable`, `fable-...`, or `claude-fable`."""
     if not isinstance(model, str):
         return False
-    lowered = model.strip().lower()
-    return lowered.split('[', 1)[0].strip() == FABLE_ALIAS or FABLE_ID in lowered
+    name = re.sub(r'\[[^\]]*\]$', '', model.strip().lower())
+    return name == FABLE_ALIAS or name.startswith(FABLE_ALIAS + '-') or FABLE_ID in name
 
 
 def fable_line(claude: Path, model: object) -> str | None:
