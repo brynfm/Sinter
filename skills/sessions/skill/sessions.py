@@ -727,7 +727,7 @@ def build_parser() -> argparse.ArgumentParser:
     asking.add_argument('--detail', help="with --why: the question's options in full, one per line, for the "
                                          'phone list (remote mode)')
     asking.add_argument('--at-pc', nargs='?', const='', metavar='ID', help='with --why: it needs the PC (an image, a '
-                        'mockup, a playtest), never the phone list; with --for and an ask id: the coordinator marks it')
+                        'mockup, a hands-on test), never the phone list; with --for and an ask id: the coordinator marks it')
     asking.add_argument('--answer', metavar='ID', help="alone: the answer to your ask the coordinator relayed, read "
                         "once (the ask is then done); with --for and --text: the coordinator records the user's words")
     asking.add_argument('--job', metavar='J<ID>', help='with --why or --run: the job it holds; in autonomous mode '

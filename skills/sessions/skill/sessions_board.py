@@ -394,7 +394,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                      f'use or close {"them" if empty > 1 else "it"}.')
     if coordinator is not None:  # j78: a place held idle while another waits for one; the release that frees it
         by_id = {row.session_id: row for row in directory.running}
-        for session_id, idle in place_holders(coordinator, directory, holder, caller, now).items():
+        for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
     if brief:
@@ -828,7 +828,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             **_graph_facts(next((row for row in directory.running
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
-        holds_place = place_holders(coordinator, directory, holder, caller, now)
+        holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
         day = coordinator.day
         if day is not None:

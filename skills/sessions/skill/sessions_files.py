@@ -343,8 +343,8 @@ def write_session_file(project: Path, payload: dict, previous: Path | None = Non
                        stamp: str | None = None, carried_asks: Mapping[int, int] | None = None) -> Path:
     """Write a session's own record: its rows in the project's database. `previous`: the record its conversation
     had before it changed (/clear, a fork), whose row takes the new id. `absorbs`: an adopted session's id, whose
-    rows become this one's first (adopt); `carried_asks`: its ask ids -> their new ids, for answers. `stamp`: now, for the jobs the write closes. Returns where its file
-    stood, the record's name in messages."""
+    rows become this one's first (adopt); `carried_asks`: its ask ids -> their new ids, for answers.
+    `stamp`: now, for the jobs the write closes. Returns where its file stood, the record's name in messages."""
     with _writing(project) as conn:
         store.write_session(conn, payload, stamp or _stamp(datetime.now(timezone.utc)),
                             previous.stem if previous is not None else None, absorbs, carried_asks)

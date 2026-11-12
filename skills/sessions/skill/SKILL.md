@@ -5,7 +5,7 @@ description: Find and message this project's other Claude sessions, each owning 
 
 # sessions: find the session that owns the work, and work with it
 
-The user runs one Claude session per part of a project, so each keeps its context; they hand each other work.
+The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also for: suggest sessions to start for any project (`suggest`, §8), and the coordinator.
 
 - Run it with the `sessions` tool (`args`: the words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
@@ -127,7 +127,7 @@ When `sessions.py check` flags the agreement or how long conversations are kept:
 
 When the agreement has "With a coordinator", one session paces the others for the user.
 
-- **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field, `""` clears one, the rest is kept; `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, game, gate). A `go` start clears `--stuck`; `wait --on` sets `--stuck`, `wait --done` clears it.
+- **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field, `""` clears one, the rest is kept; `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, running program, gate). A `go` start clears `--stuck`; `wait --on` sets `--stuck`, `wait --done` clears it.
 - **Before other work** (anything the user did not ask for in your own window; the tasks of a plan handed to you included): `sessions.py go --entry j<id>` for a job, else `sessions.py go --task "<the task>"`, from your main conversation, once before every task: each plan task, backlog or queued item its own `go`. On go, do it; otherwise do what it says and stop. Cleared tasks come first, in their order.
 - **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` when you resume.
 - **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.

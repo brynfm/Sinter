@@ -344,7 +344,8 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
 HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 
 
-def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime) -> dict[str, int]:
+def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,
+                  env: Mapping[str, str] | None = None) -> dict[str, int]:
     """Cleared sessions idle HOLD_IDLE_MINUTES+ with no wait, ask or stuck line, holding a place while another session
     waits for one (every place held, another `_ready`, as step 4 reads it): session id -> idle minutes. An open day,
     not paused, only. `holder`: the coordinator's record, which holds no place."""
@@ -352,7 +353,7 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     if day is None or not day.open or day.paused_at(now):
         return {}
     holding = _working(coordinator, directory, holder, now)
-    places = places_now(day, coordinator, caller.root, now)[0]
+    places = places_now(day, coordinator, caller.root, now, env)[0]
     if len(holding) < places:
         return {}
     items = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']

@@ -143,6 +143,28 @@ def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(
     assert holds_place(tmp_path) is True
 
 
+# j89 M1: the holders' places come from the same env as the day line's (a registry named only in env).
+def test_the_place_holders_read_the_places_with_the_callers_env(tmp_path, monkeypatch):
+    import sessions_advance
+    holding_setting(tmp_path)
+    seen = []
+    real = sessions_advance.places_now
+
+    def spy(day, coordinator, project, now, env=None):
+        seen.append(env)
+        return real(day, coordinator, project, now, env)
+
+    monkeypatch.setattr(sessions_advance, 'places_now', spy)
+    env = me(tmp_path, sid=SID_C, pid=102)
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, lambda p, start: State.RUNNING, caller=caller)
+    files = sessions.load_session_files(caller.root)
+    state_of = lambda p, start: State.RUNNING  # noqa: E731
+    sessions.format_board(tmp_path, caller, directory, files, NOW, state_of, brief=True, env=env)
+    sessions.board_data(tmp_path, caller, directory, files, NOW, state_of, env=env)
+    assert len(seen) >= 2 and all(item is env for item in seen)
+
+
 SHIPS_ITEM = {'id': 'p1', 'sessionId': SID_B, 'name': 'ships', 'count': 1, 'tasks': 'j1 the hull', 'state': 'pending'}
 
 

@@ -20,7 +20,7 @@ from sessions_day import _as_coordinator, _day_text, _started_today
 
 DENY_SESSION = (
     'The user is away (remote mode): no question dialogs. Post it instead: sessions.py ask --why "<the question, one '
-    'line>" --detail "<the options, one per line>" (add --at-pc if it needs the PC: an image, a mockup, a playtest, '
+    'line>" --detail "<the options, one per line>" (add --at-pc if it needs the PC: an image, a mockup, a hands-on test, '
     'or a push, history, settings, CLAUDE.md or memory). Then carry on with other work or end your turn; the answer '
     "comes as a message telling you to run sessions.py ask --answer <id> (an --at-pc one waits for the user's "
     'return).')

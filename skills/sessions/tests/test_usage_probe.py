@@ -236,6 +236,15 @@ def test_the_newest_binary_across_every_editors_extension_folder_wins_over_path(
     assert probe.claude_program(env) == newest
 
 
+# j89 M2: Coder's web IDE (code-server) keeps its extensions in ~/.local/share/code-server.
+def test_a_code_server_extension_binary_wins_over_path(tmp_path):
+    home = tmp_path / 'home'
+    binary(home, '2.1.99')
+    newest = binary(home, '9.9.9', '.local/share/code-server', 'linux-x64')
+    env = {'USERPROFILE': str(home), 'HOME': str(home), 'PATH': str(on_path(tmp_path))}
+    assert probe.claude_program(env) == newest
+
+
 def test_without_an_extension_binary_the_path_one_is_used(tmp_path):
     home = tmp_path / 'home'
     (home / '.vscode' / 'extensions' / 'anthropic.claude-code-2.1.400-win32-x64').mkdir(parents=True)  # no binary

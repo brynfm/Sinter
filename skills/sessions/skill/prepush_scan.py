@@ -198,6 +198,10 @@ def _shown(path: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    # findings name paths as written: UTF-8 on stderr whatever the shell's code page (a tool reading it decodes UTF-8)
+    reconfigure = getattr(sys.stderr, 'reconfigure', None)
+    if reconfigure is not None:
+        reconfigure(encoding='utf-8', errors='replace')
     try:
         remote = argv[1] if len(argv) > 1 else ''
         names = [name for root in _names_roots() for name in read_names(root)]

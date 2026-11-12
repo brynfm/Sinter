@@ -266,7 +266,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     on = (on or '').strip() or None  # --on "" says nothing
     stuck_line = _one_line(stuck) if stuck is not None else None
     if stuck_line and on is None:
-        raise Refusal('--stuck needs --on: user (only the user can answer), blocked (the shared tree, a running game, '
+        raise Refusal('--stuck needs --on: user (only the user can answer), blocked (the shared tree, a running program, '
                       'a gate) or the name of the session you wait on.')
     if on is not None and not stuck_line:
         raise Refusal('--on goes with a --stuck line: it says who can unstick it.')

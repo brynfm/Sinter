@@ -30,8 +30,8 @@ PROBE_ENV = 'CIDE_USAGE_PROBE'  # CIDE's SessionStart hooks and the coordinator 
 DROPPED_ENV = ('CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID')
 EXIT_WAIT_SECONDS = 10  # after the reply and stdin closed: the program ends by itself, else killed
 FABLE = 'fable'
-# Where an editor keeps its extensions under home: VS Code, a remote or Coder server, Insiders, Cursor (review C-F19).
-EDITOR_FOLDERS = ('.vscode', '.vscode-server', '.vscode-insiders', '.cursor')
+# Where an editor keeps its extensions under home: VS Code, a remote server, Insiders, Cursor, code-server (C-F19, j89 M2).
+EDITOR_FOLDERS = ('.vscode', '.vscode-server', '.vscode-insiders', '.cursor', '.local/share/code-server')
 EXTENSION = re.compile(r'anthropic\.claude-code-(\d+(?:\.\d+)*)(?:-|$)')
 
 

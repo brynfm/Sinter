@@ -20,8 +20,6 @@ answer waits without burning usage.
   without `--dry-run` on their yes; the chosen session then runs
   `sessions.py register --note "<...>" --coordinator`.
 
-Design and plan: `docs/`.
-
 ## Install or update on this machine
 
 CIDE installs it (this folder is `skills/sessions/` in CIDE; see CIDE's README):

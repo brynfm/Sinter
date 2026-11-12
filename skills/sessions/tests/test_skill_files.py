@@ -1,4 +1,5 @@
 """The skill's text files stay within what the design lets them cost, and point where they should."""
+import re
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
@@ -345,3 +346,21 @@ def test_the_no_window_flag_is_written_once():
     # Review C-F17: CREATE_NO_WINDOW in one place (sessions_base.NO_WINDOW), imported where used.
     counts = {path.name: path.read_text(encoding='utf-8').count('0x08000000') for path in SKILL.glob('*.py')}
     assert {name: count for name, count in counts.items() if count} == {'sessions_base.py': 1}
+
+
+# j91 M5: shipped text names no game; the stuck refusal and the coordinator's blocked line say the same thing.
+def test_shipped_session_text_has_no_game_words_and_the_blocked_wording_agrees():
+    for name in ('SKILL.md', 'coordinator.md', 'sessions.py', 'sessions_handover.py', 'sessions_remote.py'):
+        lowered = text(name).lower()
+        assert 'playtest' not in lowered and 'running game' not in lowered and 'tree, game' not in lowered, name
+    joined = re.sub(r"'\s*'", '', text('sessions_handover.py'))  # adjacent string literals
+    assert 'a running program, a gate' in joined
+    assert 'the tree, a running program or gate frees' in ' '.join(text('coordinator.md').split())
+
+
+# j90B M4: the description (300-character cap) dropped the trigger; the body's routing text keeps it.
+def test_the_body_routes_suggest_sessions_and_the_readme_points_at_no_docs_folder():
+    assert 'suggest sessions to start' in text('SKILL.md').split('# sessions:', 1)[1]
+    readme = (SKILL.parent / 'README.md').read_text(encoding='utf-8')
+    assert '`docs/`' not in readme  # a clone has no docs/
+

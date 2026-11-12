@@ -66,8 +66,7 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
         elif isinstance(found, OwnJob):
             line = found.job or f'j{found.id}'  # its own job (stage 4): its title, no sender
         else:
-            named = f'job j{found.id}' if found.id is not None else f'backlog entry {held.index(found) + 1}'
-            line, sender = found.job or named, found.from_id
+            line, sender = found.job or f'job j{found.id}', found.from_id  # _job_ref matches by id: never id-less
     else:
         line = _line('--task', task)
         named_job = _named_own_job(caller, mine, line)
