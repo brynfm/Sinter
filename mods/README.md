@@ -12,8 +12,8 @@ handing each other work).
   cap the agent is told its context, at the cap its tool calls are refused and it reports (option
   `agentContextCap`; a brief's `Context cap: Nk` line overrides it). After each Agent call of the main conversation
   it tells the controller when agent worktrees (`.claude/worktrees/agent-*`) have nothing unmerged, are removable,
-  kept a day or too many, with the command that removes the merged ones (`sessions.py worktrees --clean [NAME]`,
-  CIDE #22).
+  kept a day or too many, with the command that removes the merged ones (`sessions.py worktrees --clean [NAME]`;
+  added after uncleaned agent worktrees filled a disk).
 - **coordinator**: the coordinator session's heartbeat. Every two minutes, as plain code with no model call, it
   reads the board, raises a desktop notification when a session needs you, wakes the coordinator only when
   something needs it, and writes the session board page.

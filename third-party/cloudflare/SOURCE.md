@@ -1,7 +1,8 @@
 # cloudflare
 
 Origin: https://github.com/cloudflare/security-audit-skill. Upstream commit c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
-(2026-09-14), `skills/security-audit/` copied whole on 2026-10-20 (CIDE #16).
+(2026-09-14), `skills/security-audit/` copied whole on 2026-10-20 (a committed copy:
+machines with no marketplace access get it from the install).
 Licence: LICENSE beside this file (MIT, Copyright (c) 2025-2026 Cloudflare, Inc.).
 Upstream paths: skills/security-audit -> security-audit
 Why a copy: a core CIDE skill on every machine (every `machines/*.json` lists the pack in `third_party`),
