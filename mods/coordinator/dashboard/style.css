@@ -424,6 +424,9 @@ button { font: inherit; color: inherit; }
 /* Off, not gone: the muted text at half strength. The ghost grey marks, it never colours text (D22). */
 .ctl:disabled { color: var(--text-muted); opacity: .5; cursor: default; }
 .ctl[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.ctl[aria-pressed="true"]:hover:not(:disabled) { color: var(--accent); }
+/* The chosen plan is pressed and disabled (no payload): full strength, never dimmed like an unavailable action. */
+.ctl[aria-pressed="true"]:disabled { color: var(--accent); opacity: 1; }
 
 .slots { display: inline-flex; gap: 3px; vertical-align: -1px; margin-right: 8px; }
 .slot { width: 10px; height: 10px; border: 1px solid var(--accent); border-radius: 1px; }
