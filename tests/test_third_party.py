@@ -284,7 +284,7 @@ def test_text_for_people_goes_through_humanizer_and_text_for_claude_never_does()
     # Product text too: a site's pages written at length no one reads, and read as AI by anyone who does.
     rule = (ROOT / 'rules' / 'writing.md').read_text(encoding='utf-8')
     people = ' '.join(rule.split('# Writing for people', 1)[1].split())  # wrapped lines as one
-    assert 'humanizer' in people and 'product' in people and 'Never on text for Claude' in people
+    assert 'humanizer' in people and 'product' in people and 'Never the humanizer on text for Claude' in people
     for skill in ('project-report', 'production-change'):
         assert 'humanizer' in (ROOT / 'skills' / skill / 'skill' / 'SKILL.md').read_text(encoding='utf-8'), skill
 
