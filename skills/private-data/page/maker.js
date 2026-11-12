@@ -10,13 +10,13 @@ const HIDE_MORE_ROWS = 500;  // rows per sheet under "Hide more"
 const FIRST_ROWS = 10;  // rows shown in the heading-row grid
 const LONG_HEADING = 40;  // a heading over this many characters starts unticked
 
-// Wording as drafted in the spec; the page task humanizes it. None quotes a cell; P5 shows no exception text.
+// Wording after the humanizer pass; meanings fixed by the spec. None quotes a cell; P5 shows no exception text.
 const MESSAGES = {
   P1: 'Download this page and open it from your computer. It only reads files when opened from your own disk.',
-  P2: 'This page reads Excel workbooks (.xlsx, .xlsm). Open your file in Excel, save it as .xlsx, then pick that.',
+  P2: 'This page reads Excel workbooks (.xlsx, .xlsm). Open your file in Excel, save it as .xlsx, then pick the saved copy.',
   P3: megabytes => 'This file is too big for the page (limit ' + megabytes + ' MB). '
     + 'Data this size suits Power BI or a database; ask in chat for the options.',
-  P4: 'This workbook is protected. Save an unprotected copy first, then pick that.',
+  P4: 'This workbook is protected. Save an unprotected copy first, then pick the copy.',
   P5: 'The page could not read this file. Nothing was sent anywhere. Open it in Excel, save a fresh copy as .xlsx, '
     + 'and try again.',
   W1: 'Names can still give things away. Look at what is ticked, and read the stand-in before you upload it.',
@@ -31,6 +31,23 @@ const KEPT = {
   'range-numbers': 'Random numbers between rounded-out limits',
   'dates': 'Random days within the same months, in the same order when sorted',
   'true-false': 'Random true or false',
+};
+
+// Confirm and preview screen wording, built by the page part. Only names, headings and counts go beside it.
+const SCREEN = {
+  sheetVisible: 'Untick to hide this sheet\'s name. The stand-in then calls it Sheet 1, Sheet 2 and so on.',
+  sheetHidden: 'Hidden sheet. Left out unless you tick it.',
+  sheetEmpty: 'Empty sheet. Left out.',
+  pickHeading: 'Click the row that holds the headings. Until you do, row 1 is used.',
+  rowNumber: 'Row',
+  noColumns: 'This row holds no headings, so the stand-in gets no columns from this sheet.',
+  columnHint: 'Unticked headings become Column 1, Column 2 and so on.',
+  columnHeads: ['Keep heading', 'Heading', 'Type', 'Different values', 'What the stand-in holds'],
+  noHeading: '(no heading)',
+  rows: (found, written) => 'Rows found: ' + found + '. Rows in the stand-in: ' + written + '.',
+  types: {text: 'Text', number: 'Number', date: 'Date', boolean: 'True or false'},
+  previewEmpty: 'The stand-in holds no sheets apart from _about.',
+  previewNoColumns: 'No columns.',
 };
 
 const PICK_EXTENSIONS = ['.xlsx', '.xlsm'];
@@ -460,9 +477,14 @@ function validSheetName(name) {
 }
 
 /** One data sheet: grid from the heading cell on, and its _about rows. */
+/** Data rows a described sheet gets in the stand-in; the confirm screen shows the same number. */
+function rowsToWrite(sheet, hideMore) {
+  return sheet.columns.length === 0 || sheet.rowsFound === 0 ? 0 : hideMore ? HIDE_MORE_ROWS : sheet.rowsWritten;
+}
+
 function standInSheet(XLSX, facts, choice, outputName, random, hideMore, today) {
   const {sheet, byColumn, date1904} = facts;
-  const rows = sheet.columns.length === 0 || sheet.rowsFound === 0 ? 0 : hideMore ? HIDE_MORE_ROWS : sheet.rowsWritten;
+  const rows = rowsToWrite(sheet, hideMore);
   const used = new Set();
   const grid = [[]];
   for (let r = 0; r < rows; r++) grid.push(new Array(sheet.columns.length).fill(null));
@@ -583,4 +605,287 @@ if (typeof module !== 'undefined') {
     VERSION, MARKER, MAX_FILE_BYTES, ROW_CAP, HIDE_MORE_ROWS, MESSAGES, KEPT,
     checkPick, readWorkbook, describe, valueKey, makeStandIn, previewRows, roundOutward, choicesFrom,
   };
+}
+
+// --- The page: browser only, never at load without a document. Screen state reaches makeStandIn only through
+// choicesFrom (I3). Text from the file reaches the page by textContent only; classes, never inline styles; no console:
+// any exception shows P5 and nothing else (M1).
+if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
+  const WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const byId = id => document.getElementById(id);
+  const ui = {
+    message: byId('message'), start: byId('screen-start'), picker: byId('picker'), confirm: byId('screen-confirm'),
+    hideMore: byId('hide-more'), sheets: byId('sheets'), make: byId('make'), confirmBack: byId('confirm-back'),
+    previewScreen: byId('screen-preview'), preview: byId('preview'), download: byId('download'), back: byId('back'),
+    next: byId('screen-next'),
+  };
+  let state = null;  // {workbook, sheets: describe's output, screen: what choicesFrom reads}
+  let blobUrl = null;
+
+  const element = (tag, className, text) => {
+    const made = document.createElement(tag);
+    if (className) made.className = className;
+    if (text !== undefined) made.textContent = String(text);
+    return made;
+  };
+  const say = text => {
+    ui.message.textContent = text;
+    ui.message.hidden = text === '';
+  };
+  const show = screen => {
+    for (const each of [ui.start, ui.confirm, ui.previewScreen, ui.next]) each.hidden = each !== screen;
+  };
+  const dropDownload = () => {
+    if (blobUrl !== null) URL.revokeObjectURL(blobUrl);
+    blobUrl = null;
+    ui.download.removeAttribute('href');
+  };
+  const backToStart = text => {
+    state = null;
+    dropDownload();
+    ui.sheets.replaceChildren();
+    ui.preview.replaceChildren();
+    ui.picker.value = '';
+    show(ui.start);
+    say(text);
+  };
+  const fail = () => backToStart(MESSAGES.P5);
+  const guarded = handler => event => {
+    try {
+      handler(event);
+    } catch (error) {
+      fail();
+    }
+  };
+
+  const today = () => {
+    const now = new Date();
+    return {year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate()};
+  };
+  const randomSource = () => {
+    const words = new Uint32Array(256);
+    let next = words.length;
+    return () => {
+      if (next === words.length) {
+        crypto.getRandomValues(words);
+        next = 0;
+      }
+      return words[next++] / 4294967296;
+    };
+  };
+  const count = n => Number(n).toLocaleString('en-GB');
+
+  // --- Pick ---
+  const refuse = key => backToStart(key === 'P3' ? MESSAGES.P3(MAX_FILE_BYTES / (1024 * 1024)) : MESSAGES[key]);
+  const pick = async () => {
+    say('');
+    const file = ui.picker.files && ui.picker.files[0];
+    if (!file) return;
+    const early = checkPick(file.name, file.size, null);  // extension and size before reading any bytes
+    if (early !== null) return refuse(early);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const late = checkPick(file.name, file.size, bytes);
+    if (late !== null) return refuse(late);
+    const read = readWorkbook(XLSX, bytes);
+    if (!read.ok) return refuse(read.message);
+    const screen = {hideMore: false, sheetTicks: {}, columnTicks: {}, headingRows: {}};
+    state = {workbook: read.workbook, screen, sheets: describe(XLSX, read.workbook, screen.headingRows)};
+    ui.hideMore.checked = false;
+    renderConfirm();
+    show(ui.confirm);
+  };
+
+  // --- Confirm ---
+  const sheetOf = index => state.sheets.find(sheet => sheet.index === index);
+  const sheetTicked = sheet => {
+    const tick = state.screen.sheetTicks[sheet.index];
+    return typeof tick === 'boolean' ? tick : sheet.ticked;
+  };
+  const columnTicksOf = sheet => {
+    const given = state.screen.columnTicks[sheet.index] || [];
+    return sheet.columns.map((column, c) => (typeof given[c] === 'boolean' ? given[c] : column.ticked));
+  };
+  const checkbox = (className, data, checked) => {
+    const box = element('input', className);
+    box.type = 'checkbox';
+    Object.assign(box.dataset, data);
+    box.checked = checked;
+    return box;
+  };
+  const scrolling = table => {
+    const wrap = element('div', 'scroll');
+    wrap.append(table);
+    return wrap;
+  };
+
+  const headingGrid = sheet => {
+    const body = element('tbody');
+    sheet.firstRows.forEach((cells, r) => {
+      const chosen = r + 1 === sheet.headingRow;
+      const row = element('tr', 'grid-row heading-row' + (chosen ? ' chosen' : ''));
+      row.dataset.sheet = String(sheet.index);
+      row.dataset.row = String(r + 1);
+      row.tabIndex = 0;
+      row.append(element('th', 'quiet', SCREEN.rowNumber + ' ' + (r + 1)));
+      for (const text of cells) row.append(element('td', '', text));
+      body.append(row);
+    });
+    const table = element('table', 'grid');
+    table.append(body);
+    return scrolling(table);
+  };
+
+  const columnTable = sheet => {
+    const head = element('tr');
+    for (const text of SCREEN.columnHeads) head.append(element('th', '', text));
+    const thead = element('thead');
+    thead.append(head);
+    const body = element('tbody');
+    const ticks = columnTicksOf(sheet);
+    sheet.columns.forEach((column, c) => {
+      const tickCell = element('td');
+      tickCell.append(checkbox('column-tick', {sheet: String(sheet.index), column: String(c)}, ticks[c]));
+      const row = element('tr');
+      row.append(tickCell, element('td', column.heading === '' ? 'quiet' : '', column.heading || SCREEN.noHeading),
+        element('td', '', SCREEN.types[column.type] || SCREEN.types.text), element('td', '', count(column.distinct)),
+        element('td', '', column.kept));
+      body.append(row);
+    });
+    const table = element('table', 'columns');
+    table.append(thead, body);
+    return scrolling(table);
+  };
+
+  const sheetCard = sheet => {
+    const card = element('div', 'card sheet');
+    const empty = sheet.state === 'empty';
+    const tick = checkbox('sheet-tick', {sheet: String(sheet.index)}, !empty && sheetTicked(sheet));
+    tick.disabled = empty;
+    const name = element('label', 'sheet-name');
+    name.append(tick, element('strong', '', sheet.name));
+    const note = empty ? SCREEN.sheetEmpty : sheet.state === 'hidden' ? SCREEN.sheetHidden : SCREEN.sheetVisible;
+    card.append(name, element('p', 'quiet', note));
+    if (empty) return card;
+    card.append(element('p', '', SCREEN.pickHeading), headingGrid(sheet));
+    if (sheet.columns.length === 0) card.append(element('p', '', SCREEN.noColumns));
+    else card.append(element('p', 'quiet', SCREEN.columnHint), columnTable(sheet));
+    card.append(element('p', '', SCREEN.rows(count(sheet.rowsFound), count(rowsToWrite(sheet, state.screen.hideMore)))));
+    return card;
+  };
+
+  const renderConfirm = () => ui.sheets.replaceChildren(...state.sheets.map(sheetCard));
+
+  const chooseHeadingRow = (index, row) => {
+    const sheet = sheetOf(index);
+    if (!sheet || sheet.headingRow === row) return;
+    state.screen.headingRows[index] = row;
+    delete state.screen.columnTicks[index];  // ticks belong to the row they were made on (I1): defaults again
+    state.sheets = describe(XLSX, state.workbook, state.screen.headingRows);
+    renderConfirm();
+    const again = ui.sheets.querySelector('.heading-row[data-sheet="' + index + '"][data-row="' + row + '"]');
+    if (again) again.focus();
+  };
+  const headingRowEvent = event => {
+    const row = event.target.closest('.heading-row');
+    if (row) chooseHeadingRow(Number(row.dataset.sheet), Number(row.dataset.row));
+  };
+
+  const tickChanged = event => {
+    const box = event.target;
+    const index = Number(box.dataset.sheet);
+    if (box.classList.contains('sheet-tick')) {
+      state.screen.sheetTicks[index] = box.checked;
+    } else if (box.classList.contains('column-tick')) {
+      const ticks = columnTicksOf(sheetOf(index));
+      ticks[Number(box.dataset.column)] = box.checked;
+      state.screen.columnTicks[index] = ticks;
+    }
+  };
+
+  // --- Preview and download ---
+  const previewTable = sheet => {
+    const part = element('div', 'preview-sheet');
+    part.append(element('h3', '', sheet.name));
+    if (sheet.headings.length === 0) {
+      part.append(element('p', 'quiet', SCREEN.previewNoColumns));
+      return part;
+    }
+    const head = element('tr');
+    for (const text of sheet.headings) head.append(element('th', '', text));
+    const thead = element('thead');
+    thead.append(head);
+    const body = element('tbody');
+    for (const cells of sheet.rows) {
+      const row = element('tr');
+      for (const text of cells) row.append(element('td', '', text));
+      body.append(row);
+    }
+    const table = element('table', 'grid');
+    table.append(thead, body);
+    part.append(scrolling(table));
+    return part;
+  };
+
+  const make = () => {
+    const choices = choicesFrom(state.sheets, state.screen);
+    const bytes = makeStandIn(XLSX, state.workbook, choices, {random: randomSource(), today: today()});
+    const sheets = previewRows(XLSX, bytes);
+    ui.preview.replaceChildren(...(sheets.length === 0 ? [element('p', 'quiet', SCREEN.previewEmpty)]
+      : sheets.map(previewTable)));
+    dropDownload();
+    blobUrl = URL.createObjectURL(new Blob([bytes], {type: WORKBOOK_TYPE}));
+    ui.download.href = blobUrl;
+    show(ui.previewScreen);
+  };
+
+  const downloaded = event => {
+    if (blobUrl === null) {
+      event.preventDefault();
+      return;
+    }
+    ui.next.hidden = false;
+  };
+
+  // --- Start ---
+  const start = () => {
+    for (const id of ['warning-start', 'warning-preview']) byId(id).textContent = MESSAGES.W1;
+    byId('next').textContent = MESSAGES.N1;
+    show(ui.start);
+    if (location.protocol !== 'file:') {
+      say(MESSAGES.P1);
+      ui.picker.disabled = true;
+      return;
+    }
+    ui.picker.addEventListener('change', () => {
+      pick().catch(fail);
+    });
+    ui.hideMore.addEventListener('change', guarded(() => {
+      state.screen.hideMore = ui.hideMore.checked;
+      renderConfirm();
+    }));
+    ui.sheets.addEventListener('change', guarded(tickChanged));
+    ui.sheets.addEventListener('click', guarded(headingRowEvent));
+    ui.sheets.addEventListener('keydown', guarded(event => {
+      if ((event.key !== 'Enter' && event.key !== ' ') || !event.target.closest('.heading-row')) return;
+      event.preventDefault();
+      headingRowEvent(event);
+    }));
+    ui.make.addEventListener('click', guarded(make));
+    ui.confirmBack.addEventListener('click', guarded(() => backToStart('')));
+    ui.download.addEventListener('click', guarded(downloaded));
+    ui.back.addEventListener('click', guarded(() => {
+      dropDownload();
+      show(ui.confirm);
+    }));
+  };
+
+  window.addEventListener('error', event => {
+    event.preventDefault();
+    fail();
+  });
+  window.addEventListener('unhandledrejection', event => {
+    event.preventDefault();
+    fail();
+  });
+  guarded(start)();
 }

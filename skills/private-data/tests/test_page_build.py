@@ -73,10 +73,13 @@ def shell_text() -> str:
 
 
 def message_strings() -> list[str]:
-    """MESSAGES as the user reads them: each string, P3 called with a number. Read from the source text of maker.js."""
+    """Strings the user reads from maker.js: each quoted string in MESSAGES, KEPT and SCREEN. Read from the source."""
     source = MAKER.read_text(encoding='utf-8')
-    block = re.search(r'const MESSAGES = \{(.*?)\n\};', source, re.DOTALL).group(1)
-    return re.findall(r"'((?:[^'\\]|\\.)*)'", block)
+    found = []
+    for name in ('MESSAGES', 'KEPT', 'SCREEN'):
+        block = re.search(r'const %s = \{(.*?)\n\};' % name, source, re.DOTALL).group(1)
+        found += re.findall(r"'((?:[^'\\]|\\.)*)'", block)
+    return found
 
 
 def test_check_is_clean_and_page_json_describes_the_page():
@@ -154,10 +157,46 @@ def test_own_code_holds_no_network_or_string_sinks(path):
         assert ban not in text, f'{path.name}: {ban}'
 
 
-def test_location_is_read_once_at_most_and_only_as_the_protocol():
-    # T5 ships no DOM part: 0 now, exactly one `location.protocol` once T6 adds the check (P1).
+def test_location_is_read_once_and_only_as_the_protocol():
     own = MAKER.read_text(encoding='utf-8') + SHELL.read_text(encoding='utf-8')
-    assert own.count('location') == own.count('location.protocol') <= 1
+    assert own.count('location') == own.count('location.protocol') == 1
+
+
+def test_shell_has_no_link_target_and_no_refresh():
+    shell = SHELL.read_text(encoding='utf-8').lower()
+    assert 'href' not in shell
+    assert 'refresh' not in shell
+
+
+def test_the_download_link_gets_only_a_blob_address():
+    """The anchor's href is set in one place, to a URL.createObjectURL result, and removed when dropped."""
+    shell = SHELL.read_text(encoding='utf-8')
+    assert re.findall(r'<a [^>]*>', shell) == ['<a id="download" class="button" download="stand-in.xlsx">']
+    maker = MAKER.read_text(encoding='utf-8')
+    uses = re.findall(r'[^\n]*href[^\n]*', maker)
+    sets = [line for line in uses if re.fullmatch(r'\s*ui\.download\.href = blobUrl;', line)]
+    drops = [line for line in uses if re.fullmatch(r"\s*ui\.download\.removeAttribute\('href'\);", line)]
+    assert len(sets) == 1 and len(drops) == 1 and len(uses) == 2, uses
+    assigned = re.findall(r'\bblobUrl = ([^;]*);', maker)
+    made = 'URL.createObjectURL(new Blob([bytes], {type: WORKBOOK_TYPE}))'
+    assert set(assigned) == {made, 'null'} and assigned.count(made) == 1, assigned
+    assert 'setAttribute' not in maker and '.download =' not in maker
+
+
+def test_the_file_picker_has_a_label():
+    label = re.search(r'<label for="picker"[^>]*>([^<]+)</label>', SHELL.read_text(encoding='utf-8'))
+    assert label and label.group(1).strip()
+
+
+def test_shell_and_maker_name_the_elements_the_browser_check_drives():
+    shell = SHELL.read_text(encoding='utf-8')
+    for name in ('picker', 'message', 'hide-more', 'make', 'download', 'back'):
+        assert shell.count('id="%s"' % name) == 1, name
+    maker = MAKER.read_text(encoding='utf-8')
+    for name in ('sheet-tick', 'column-tick', 'heading-row'):
+        assert re.search(r"'([a-z-]+ )*%s'" % name, maker), name  # a class given in a string
+    for name in ('dataset.sheet', 'dataset.row', 'column: String(c)'):
+        assert name in maker, name
 
 
 def test_user_read_text_has_no_project_jargon():

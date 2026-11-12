@@ -1021,11 +1021,29 @@ test('no clock in the zip: every local and central header time and date is 0 (M4
   }
 });
 
+const PAGE_PART = "\nif (typeof document !== 'undefined'";  // maker.js's browser-only part starts here
+
 test('no clock or randomness in maker.js: Date calls, performance.now, Math.random; today and random passed in (M5)', () => {
   const source = fs.readFileSync(path.join(__dirname, '../page/maker.js'), 'utf8');
+  assert.equal(source.split(PAGE_PART).length, 2);
+  const [pure, page] = source.split(PAGE_PART);
   const banned = /Date\.now|\bDate\s*\(|Date\.UTC|Date\.parse|performance\.now|Math\.random/g;
-  assert.deepEqual(source.match(banned) || [], []);
+  assert.deepEqual(pure.match(banned) || [], []);
   for (const call of ['Date()', 'new Date(0)', 'performance.now()', 'Math.random()']) assert.ok(call.match(banned), call);
+  // The page part is what passes them in: one local clock read for today, randomness from crypto only.
+  assert.deepEqual(page.match(banned), ['Date(']);
+  assert.match(page, /const now = new Date\(\);/);
+  assert.match(page, /crypto\.getRandomValues\(/);
+});
+
+test('maker.js after SheetJS in one global scope, as the page loads them: no clash, nothing run without a document', () => {
+  const vm = require('node:vm');
+  const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(read('../../../third-party/sheetjs/xlsx.mini.min.js'), context, {filename: 'sheetjs'});
+  vm.runInContext(read('../page/maker.js'), context, {filename: 'maker.js'});
+  assert.equal(vm.runInContext('typeof XLSX.read + typeof choicesFrom + typeof document', context),
+    'functionfunctionundefined');
 });
 
 test('Hide more on a headings-only sheet writes its headings and no rows', () => {

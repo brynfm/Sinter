@@ -18,12 +18,19 @@ h2 { font-size: 1.25rem; margin: 0 0 .75rem; }
 .warning { color: var(--warn); font-weight: 600; }
 .message { margin: 0 0 1rem; font-weight: 600; }
 .quiet { color: var(--quiet); }
-button { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); cursor: pointer; }
+button, a.button { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); cursor: pointer; }
+a.button { display: inline-block; text-decoration: none; }
 button.plain { background: transparent; color: var(--accent); }
 button:disabled, input:disabled { opacity: .5; cursor: not-allowed; }
 table { border-collapse: collapse; width: 100%; margin: .5rem 0; }
 th, td { border: 1px solid var(--line); padding: .25rem .5rem; text-align: left; vertical-align: top; }
+h3 { font-size: 1.05rem; margin: 1rem 0 .25rem; }
+label.block { display: block; margin-bottom: .25rem; }
+.sheet-name { display: flex; gap: .5rem; align-items: center; font-size: 1.1rem; }
+.scroll { overflow-x: auto; }
+.grid td { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grid-row { cursor: pointer; }
+.grid-row:focus-visible { outline: 2px dashed var(--accent); }
 .grid-row.chosen { outline: 2px solid var(--accent); }
 .buttons { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1rem; }
 footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .875rem; color: var(--quiet); }
@@ -38,14 +45,16 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line);
 <h2>Turn a private workbook into made-up data</h2>
 <p>This page reads an Excel workbook on your own computer and writes a stand-in with the same shape and made-up values.</p>
 <p>Nothing leaves your computer. The page has no connection to anything else.</p>
-<p>You look at the stand-in first. Then you upload the stand-in to Claude, never your real file.</p>
+<p>Check the stand-in first, then upload it to Claude. Never upload your real file.</p>
 <p id="warning-start" class="warning"></p>
-<p><input id="picker" type="file" accept=".xlsx,.xlsm"></p>
+<p><label for="picker" class="block">Pick the workbook (.xlsx or .xlsm)</label>
+<input id="picker" type="file" accept=".xlsx,.xlsm"></p>
 </section>
 
 <section id="screen-confirm" class="card" hidden>
 <h2>Claude will be able to read these</h2>
 <p><label><input id="hide-more" type="checkbox"> Hide more</label></p>
+<p class="quiet">Plain names for every sheet and column, 500 rows per sheet, and fewer different values.</p>
 <div id="sheets"></div>
 <div class="buttons">
 <button id="make" type="button">Make the stand-in</button>
@@ -58,8 +67,8 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line);
 <div id="preview"></div>
 <p id="warning-preview" class="warning"></p>
 <div class="buttons">
-<button id="download" type="button">Download stand-in.xlsx</button>
-<button id="preview-back" type="button" class="plain">Back</button>
+<a id="download" class="button" download="stand-in.xlsx">Download stand-in.xlsx</a>
+<button id="back" type="button" class="plain">Back</button>
 </div>
 </section>
 
