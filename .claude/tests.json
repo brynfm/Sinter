@@ -121,6 +121,16 @@
       "command": ["{node}", "--test", "skills/private-data/tests/maker.test.js"]
     },
     {
+      "name": "private-data-browser",
+      "budget_seconds": 60,
+      "paths": ["skills/private-data/skill/stand-in-maker.html", "skills/private-data/tests/test_browser.py"],
+      "inputs": ["skills/private-data/skill/**", "skills/private-data/tests/fixtures/**",
+                 "skills/private-data/tests/make_fixtures.py"],
+      "command": ["{python}", "-m", "pytest", "skills/private-data/tests/test_browser.py", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true
+    },
+    {
       "name": "website",
       "budget_seconds": 10,
       "paths": ["skills/website/**"],
