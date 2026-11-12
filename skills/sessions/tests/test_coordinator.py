@@ -226,3 +226,11 @@ def test_with_a_coordinator_a_session_holding_requests_until_cleared_draws_no_wa
     coordinated(tmp_path)
     coordinator_file(tmp_path, SID_C, 102, START + 102)
     assert 'idle with 1 open' not in listing(tmp_path)
+
+
+def test_the_coordinator_never_holds_a_session_for_the_users_spec_or_plan_approval():
+    # Review A-F16: the working-with-the-user rule never asks the user to review a spec or plan; independent review passes them.
+    from pathlib import Path
+    text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
+    assert 'approves its specs and plans' not in text
+    assert 'its spec and plan pass by independent review' in text
