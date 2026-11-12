@@ -143,6 +143,18 @@ def test_the_standard_row_set_runs_lighter():
     assert '`standard` tier: `high`' in ' '.join(agents.split())  # the effort list's Hard line
 
 
+def test_the_autonomous_fable_line_sits_under_the_full_table():
+    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
+    standard = ' '.join(agents[agents.index('`standard` tier'):].split())
+    line = ('Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user '
+            'runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable '
+            '(say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> '
+            '`sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.')
+    assert line in full
+    assert 'Autonomous project' not in standard
+
+
 def test_every_list_with_rules_names_the_profile_first():
     lists = [*sorted((ROOT / 'machines').glob('*.json')), ROOT / 'benchmark' / 'machine.json',
              ROOT / 'harness' / 'antigravity' / 'machine-example.json']

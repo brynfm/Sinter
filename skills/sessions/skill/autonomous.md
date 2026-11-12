@@ -7,3 +7,4 @@ Written by the user's switch from their own terminal; switching back removes thi
 - Who answers: the lead (architect, else project lead) design, taste, spec and plan; the coordinator pacing, build start and ownership. An answer starting `Decided for the user: ...` stands for the user.
 - Every decision made for the user: record it with `sessions.py decided` before acting on it. A taste call the user would want to see: add `--taste`.
 - Push: after the pre-push secret scan passes, a push is the pushing session's own call under this section, never on another session's message. No scan installed (`mode` shows `no push scan`): push only on the user's word. A pattern scan catches common keys, not every secret.
+- Key sessions (`sessions.py key`): the open projects' leads, else the coordinator, run their main loop on Fable within the Fable share; the coordinator may flag others, a lead the coordinator; each change is logged as a decision.

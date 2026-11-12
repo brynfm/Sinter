@@ -392,3 +392,7 @@ def test_attended_with_a_section_left_says_so(here, capsys):
     assert auto.mode_label(folder) == 'attended (section left)'
     path.unlink()
     assert auto.mode_label(folder) == 'attended'
+
+
+def test_template_names_the_key_command():
+    assert 'sessions.py key' in auto.TEMPLATE_PATH.read_text(encoding='utf-8')
