@@ -54,7 +54,7 @@ Two readers, two styles.
 
 - Targeted while working: run the tests a change can affect, at each step and at the end of each task.
 - The whole suite only at a key gate: the end of a plan or stage, before a merge to the main branch, a release, or
-  when the user asks. Cannot tell what a change affects -> the whole suite. Docs-only change -> none, unless a test
+  when the user asks for the full suite by name. One named test is targeted. Cannot tell what a change affects -> the whole suite. Docs-only change -> none, unless a test
   reads the doc.
 - A test checks one behaviour at the least cost: small input, an injected clock; whole-system tests in the full tier.
 - A test of a bug that deletes, overwrites or writes outside the test: confine it (a temp folder, every path

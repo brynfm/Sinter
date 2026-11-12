@@ -3,10 +3,14 @@
 Keep every test; run one only when a change could affect it; the full suite at key gates. Runner: `python
 ~/.claude/skills/testing/testing.py` (`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3` where `python` is absent), for
 a project with `.claude/tests.json`.
-- Targeted = tests the change can affect: `testing.py run --since <BASE>`; no map -> the touched files' tests and their
-  dependents, named in the report. Per step, task end, fix; a reviewer reads the record, never re-runs.
+- Targeted = tests the change can affect: `testing.py run --since <BASE>`; no map -> the touched files' own test files
+  plus the dependents a grep names, in the report; never the project's gate script. Per step, task end, fix; a reviewer
+  reads the record, never re-runs.
+- One named test or target ("run test X") is targeted, never a key gate: `testing.py run --target NAME`, else the stack's
+  runner on that test alone. Never `--files <a test file>`: it selects every target that reads the file.
 - Full = `testing.py run --full` (no map: the project's full gate), only at a key gate: end of a plan or stage (after its
-  final fix pass), before merge to main, milestone close, the user asks. Release, deploy, go-live: `--full --fresh`.
+  final fix pass), before merge to main, milestone close, the user asks for the full suite by name. Release, deploy,
+  go-live: `--full --fresh`.
 - Never twice on the same code: REUSED = the runner checked this code's id now, same machine, within the age cap. The
   controller quotes `testing.py status --json` record lines by `who`, runs only what changed since.
 - Cannot place a change -> full. Docs-only -> none, unless a test reads the doc.
@@ -19,7 +23,8 @@ a project with `.claude/tests.json`.
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).
 - Precedence: overrides every skill's or prompt's demand for the whole suite between key gates: superpowers
   test-driven-development, verification-before-completion, executing-plans (`task-done ... -- <test command>`),
-  subagent-driven-development. In each, the command is the targeted one above; a plan's per-task test command is that
+  subagent-driven-development, dispatching-parallel-agents. In each, the command is the targeted one above; a plan's per-task test command is that
   command; its PASS and REUSED lines are the fresh evidence they ask for. A full run outside a key gate is a defect: report it.
-  Only a project's CLAUDE.md naming its gates and their timing, or the user, says otherwise.
+  Only a project's CLAUDE.md naming key gates and when each runs (a line giving one command for all work is the full
+  gate, not a naming), or the user, says otherwise.
 

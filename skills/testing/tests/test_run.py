@@ -696,3 +696,122 @@ def test_except_with_a_full_command_is_an_error(project):
     result = project.run('--full', '--no-record', '--except', 'b')
     assert result.code == 2, result.out + result.err
     assert '--except needs a full tier made of targets' in result.err and project.ran() == []
+
+
+PRIORITY_BODY = ("import os\n"
+                 "if os.name == 'nt':\n"
+                 "    import ctypes\n"
+                 "    k = ctypes.windll.kernel32\n"
+                 "    k.GetCurrentProcess.restype = ctypes.c_void_p\n"
+                 "    k.GetPriorityClass.argtypes = [ctypes.c_void_p]\n"
+                 "    value = k.GetPriorityClass(k.GetCurrentProcess())\n"
+                 "else:\n"
+                 "    value = os.nice(0)\n"
+                 "open(os.environ['PRIORITY_LOG'], 'w').write(str(value))")
+BELOW_NORMAL = 0x4000  # Windows BELOW_NORMAL_PRIORITY_CLASS
+
+
+def own_priority() -> int:
+    """This process's priority class (Windows) or nice value (POSIX): what an opted-out child inherits."""
+    if WINDOWS:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        return k.GetPriorityClass(k.GetCurrentProcess())
+    return os.nice(0)
+
+
+def priority_of_target(project, tmp_path, monkeypatch, opt_out=False):
+    log = tmp_path / 'priority.txt'
+    monkeypatch.setenv('PRIORITY_LOG', str(log))
+    if opt_out:
+        monkeypatch.setenv('CIDE_TESTS_NORMAL_PRIORITY', '1')
+    project.repo.write('a/t.py', script('a', body=PRIORITY_BODY))
+    project.repo.commit()
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    return int(log.read_text())
+
+
+def test_a_target_runs_below_normal_priority_so_other_sessions_keep_the_machine(project, tmp_path, monkeypatch):
+    value = priority_of_target(project, tmp_path, monkeypatch)
+    assert value == BELOW_NORMAL if WINDOWS else value >= min(own_priority() + 10, 19)
+
+
+def test_the_opt_out_keeps_normal_priority(project, tmp_path, monkeypatch):
+    value = priority_of_target(project, tmp_path, monkeypatch, opt_out=True)
+    assert value == own_priority()  # inherited as it is: the runner itself may run below normal
+
+
+def busy_stub(tmp_path, answers):
+    """A sessions.py whose `busy` answers from `answers` in turn (0 = free, 75 = busy), the last one repeating."""
+    stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    count = tmp_path / 'busy-count.txt'
+    stub.write_text("import pathlib, sys\n"
+                    "if sys.argv[1:] != ['busy']:\n"
+                    "    sys.exit(0)\n"
+                    f"count = pathlib.Path({str(count)!r})\n"
+                    "n = int(count.read_text()) if count.exists() else 0\n"
+                    "count.write_text(str(n + 1))\n"
+                    f"answers = {list(answers)!r}\n"
+                    "sys.exit(answers[min(n, len(answers) - 1)])\n")
+
+
+def heavy(project, seconds=30):
+    for target in project.data['targets']:
+        target['budget_seconds'] = seconds
+    project.set_map()
+    project.repo.commit()
+
+
+def test_a_heavy_targeted_run_waits_for_a_free_machine_before_each_target(project, tmp_path):
+    heavy(project)
+    busy_stub(tmp_path, [0, 75])  # free for a, busy by the time b would start
+    project.repo.write('a/x.py', 'changed\n')
+    project.repo.write('b/y.py', 'changed\n')
+    result = project.run('--since', 'HEAD')
+    assert result.code == 75 and 'PAUSED' in result.out, result.out
+    assert project.ran() == ['a']  # b never started
+
+
+def test_a_pause_keeps_the_targets_that_passed_so_a_rerun_reuses_them(project, tmp_path):
+    heavy(project)
+    busy_stub(tmp_path, [0, 75, 0])
+    project.repo.write('a/x.py', 'changed\n')
+    project.repo.write('b/y.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 75
+    [line] = project.lines()
+    assert line['target'] == 'a' and line['passed'] is True
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out), again.out
+    assert project.ran() == ['a', 'b']
+
+
+def test_a_light_targeted_run_never_asks_the_machine(project, tmp_path):
+    busy_stub(tmp_path, [75])  # no budget, no history: not known to be heavy
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    assert not (tmp_path / 'busy-count.txt').exists()
+
+
+def test_target_runs_only_the_named_targets_whatever_changed(project):
+    project.repo.write('other/z.txt', 'new\n')  # an unmatched path would force the full tier under --since
+    result = project.run('--target', 'b')
+    assert result.code == 0 and project.ran() == ['b'], result.out
+    assert 'target b' in result.out and 'full tier' not in result.out, result.out
+
+
+def test_target_reuses_a_pass_on_identical_code(project):
+    assert project.run('--target', 'a').code == 0
+    again = project.run('--target', 'a')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out) and project.ran() == ['a'], again.out
+
+
+def test_target_names_must_exist_and_exclude_other_picks(project):
+    unknown = project.run('--target', 'nope')
+    assert unknown.code == 2 and 'nope' in unknown.err and project.ran() == []
+    with pytest.raises(SystemExit) as err:  # argparse refuses two picks
+        project.run('--target', 'a', '--full')
+    assert err.value.code == 2 and project.ran() == []

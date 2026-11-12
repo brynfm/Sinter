@@ -786,6 +786,23 @@ def tree_popen_kwargs() -> dict[str, Any]:
     return {'creationflags': NO_WINDOW} if WINDOWS else {'start_new_session': True}
 
 
+NORMAL_PRIORITY_ENV = 'CIDE_TESTS_NORMAL_PRIORITY'  # =1: test processes keep normal priority (a CI box that is all theirs)
+POSIX_NICE = 10
+
+
+def test_popen_kwargs(env: Mapping[str, str]) -> dict[str, Any]:
+    """tree_popen_kwargs for a test command, one step below normal priority (children inherit it): a run takes the
+    CPU other sessions leave idle instead of competing with them equally. It runs longer, never fails."""
+    kwargs = tree_popen_kwargs()
+    if env.get(NORMAL_PRIORITY_ENV) == '1':
+        return kwargs
+    if WINDOWS:
+        kwargs['creationflags'] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    else:
+        kwargs['preexec_fn'] = lambda: os.nice(POSIX_NICE)
+    return kwargs
+
+
 def kill_tree(proc: subprocess.Popen[Any]) -> None:
     """Kills a process and everything it started (Popen made with tree_popen_kwargs), then reaps it."""
     if sys.platform == 'win32':
@@ -1234,6 +1251,7 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
 TAIL_LINES = 20        # a FAIL prints its log's last lines
 SHOWN_SLOWEST = 5      # the output names the slowest five; the record keeps `slowest` (default 10)
 BUSY_TIMEOUT_SECONDS = 60
+HEAVY_SECONDS = 30                 # a target expected to take this long (median, else its budget) waits for a free machine
 CPU_PROBE_TIMEOUT_SECONDS = 10
 PAUSED_EXIT = 75
 TIMEOUT_BUDGETS = 5                 # default target timeout: 5 x budget_seconds, at least the floor
@@ -1305,7 +1323,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     with log:  # closed before the log is read back
         try:
             proc = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    env={**os.environ, **extra_env}, **tree_popen_kwargs())
+                                    env={**os.environ, **extra_env}, **test_popen_kwargs(os.environ))
         except OSError as err:
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
         try:
@@ -1459,6 +1477,10 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     not_running: dict[str, str] = {}
     if args.full:
         scope = 'full tier (--full)'
+    elif getattr(args, 'target', None):
+        names = list(args.target)
+        scope, source = f'target {", ".join(names)} (--target)', '--target'
+        not_running = {t.name: 'not named by --target' for t in config.targets if t.name not in names}
     else:
         changed = changed_paths(root, args.since, args.files, last_head)
         if changed is None:
@@ -1566,6 +1588,16 @@ def _expected(records: Sequence[Mapping[str, Any]], unit: str) -> float | None:
     return round(statistics.median(seconds), 3) if seconds else None
 
 
+def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, full: bool) -> bool:
+    """Worth asking the machine first: the full tier, or a target whose median (else budget) seconds reach HEAVY_SECONDS."""
+    if full:
+        return True
+    expected = _expected(records, unit)
+    if expected is None:
+        expected = config.target(unit).budget_seconds
+    return expected is not None and expected >= HEAVY_SECONDS
+
+
 def _seconds_text(value: Any) -> str:
     seconds = _number(value)
     if seconds is None:
@@ -1636,6 +1668,7 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--since', metavar='REF', help='paths changed since REF, dirty and untracked included')
     pick.add_argument('--files', nargs='+', metavar='P', help='these changed paths')
     pick.add_argument('--full', action='store_true', help='the full tier')
+    pick.add_argument('--target', nargs='+', metavar='NAME', help='exactly these targets: no selection, no full-tier fallback')
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
     run.add_argument('--plan', action='store_true', help='print selection, reuse and expected time; run nothing')
     run.add_argument('--no-record', action='store_true', help='write no record (CI)')
@@ -1769,7 +1802,8 @@ def _run(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': str(err)}))
         return 2
-    problem = except_problem(config, args)
+    unknown = [name for name in (getattr(args, 'target', None) or []) if name not in {t.name for t in config.targets}]
+    problem = f'--target names no such target: {", ".join(unknown)}' if unknown else except_problem(config, args)
     if problem is not None:
         print(problem, file=sys.stderr)
         if args.json:
@@ -1839,10 +1873,25 @@ def _run(args: argparse.Namespace) -> int:
             for sub in ('logs', 'junit'):
                 (work / sub).mkdir(exist_ok=True)
         outcomes: dict[str, Outcome] = {}
-        for unit in to_run:
+
+        def paused(note: str) -> int:
+            """Stop for a busy machine; a targeted run keeps the targets that already ran (the rerun reuses them)."""
+            report.note(note)
+            if recordable and not plan.full:
+                done = [u for u in to_run if u in outcomes and outcomes[u].word in ('PASS', 'FAIL')]
+                lines = _record_lines(config, root, plan, done, outcomes, report)
+                if lines and _append_lines(folder, lines):
+                    rebuild_status(folder, config, main_root(root), now)
+            return report.finish(PAUSED_EXIT)
+
+        for index, unit in enumerate(to_run):
             if unit in cannot:
                 outcome = Outcome(unit, 'CANNOT RUN', None, 0.0, now_utc(), cannot[unit])
             else:
+                if _is_heavy(config, records, unit, plan.full) and not (plan.full and index == 0):  # full asked above
+                    busy = _busy_reason(os.environ)
+                    if busy is not None:
+                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine')
                 argv, junit = _unit_command(config, unit)
                 probe = _start_cpu_probe(os.environ) if recordable else None
                 outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
@@ -1851,9 +1900,8 @@ def _run(args: argparse.Namespace) -> int:
                     report.say(f'{"CANNOT RUN":<11}{unit}  ({outcome.reason})')
             outcomes[unit] = outcome
             report.result(outcome, keep_log=work == folder)
-            if outcome.word == 'PAUSED':  # the machine asked to wait: stop at once, record nothing
-                report.note(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run; nothing recorded')
-                return report.finish(PAUSED_EXIT)
+            if outcome.word == 'PAUSED':  # the machine asked to wait: stop at once
+                return paused(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run')
         lines = _record_lines(config, root, plan, to_run, outcomes, report)
 
     main_folder = main_root(root)

@@ -2,7 +2,7 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what cide.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
+      "rules/testing.md": "e716fdb021d2bad7cacd3f6748b375aa291863f4cfea22be2e04c49a7c9c82d2",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
       "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
       "rules/writing.md": "3e853a65a6016e2647c85afd2975a9a5d8682bb34b8352be853eae746de6abea"
@@ -641,7 +641,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "771e3c75884bd5e8704d0dbbcabda61411b948e31882b097865703b8f832e271",
+        "skills/testing/skill/SKILL.md": "ff20db7ae871f6fbd60d0a290df3c9d3016844e79ed5344b469e6e18347662e9",
         "skills/testing/skill/adopt.md": "a7ed3f423c448945bcac8bd347286a639d2da365e68abb36029708f8fbb60b32"
       },
       "files": [
@@ -863,7 +863,7 @@
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
         "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
         "rules/writing.md": "3e853a65a6016e2647c85afd2975a9a5d8682bb34b8352be853eae746de6abea",
-        "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
+        "rules/testing.md": "e716fdb021d2bad7cacd3f6748b375aa291863f4cfea22be2e04c49a7c9c82d2",
         "rules/budget.md": "3a5741e84cfde754afa8145510fe3fdc33268ea03ba4279db03ce12e7e1cef2c",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
