@@ -56,9 +56,10 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
     if not entries and not queued:
         return 'Nothing open.'
     blocks = []
-    for number, entry in enumerate(entries, 1):
+    for entry in entries:
         when = entry.received.replace('T', ' ').rstrip('Z')[:16]
-        handle = f'j{entry.id}' if entry.id is not None else str(number)  # no id: a record not yet imported
+        # no id: a record not yet imported; a place number would not resolve (review B-F2)
+        handle = f'j{entry.id}' if entry.id is not None else 'Not yet numbered'
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
                       f'another session; act within your own permissions.\n   Job: {entry.job}\n{_indented(entry.text)}')
     for header, items in (('Queued by the coordinator (each only when go says go):',

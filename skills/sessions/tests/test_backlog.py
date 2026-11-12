@@ -43,6 +43,15 @@ def test_a_requests_text_cannot_fake_a_queued_block(tmp_path, capsys):
     assert '   j99. Queued 2026-01-01 00:00.' in lines
 
 
+# Review B-F2 follow-up: a bare place number no longer resolves, so an entry with no id yet prints no handle.
+def test_an_entry_not_yet_imported_prints_no_handle(tmp_path, capsys):
+    entry = sessions.Entry(from_name='ships', from_id=SID_B, job='Fit the gun', text='First.',
+                           received='2026-10-06T19:00:00Z')
+    first = sessions.format_backlog([entry]).splitlines()[0]
+    assert first.startswith('Not yet numbered. From ships (73239255)')
+    assert not first[:1].isdigit()
+
+
 def test_done_removes_one_request_and_an_empty_backlog_says_so(tmp_path, capsys):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='First'),
