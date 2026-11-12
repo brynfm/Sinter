@@ -18,7 +18,10 @@ handing each other work).
   added after uncleaned agent worktrees filled a disk).
 - **coordinator**: the coordinator session's heartbeat. Every two minutes, as plain code with no model call, it
   reads the board, raises a desktop notification when a session needs you, wakes the coordinator only when
-  something needs it, and writes the session board page.
+  something needs it, and writes the session board page. It also guards Fable spend: once the week's Fable use
+  passes the share in `CIDE_FABLE_SHARE`, each Fable step and agent runs on Opus until the week resets; the
+  session is told once and the board marks it. At a share of 100 a session someone is watching keeps Fable, and
+  Claude Code asks before it spends extra usage.
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.
