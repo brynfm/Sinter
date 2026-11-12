@@ -46,7 +46,8 @@ def test_shared_settings_hold_no_machine_path_and_no_effort():
     shared = json.loads(text)
     assert 'cleanupPeriodDays' not in shared and 'pluginConfigs' not in shared
     # j92: skillOverrides holds only the duplicate-pair losers (test_skill_pairs.py); a machine's own leaves stay local
-    assert set(shared.get('skillOverrides', {})) == {'diagnosing-bugs', 'tdd', 'grill-with-docs'}
+    from test_skill_pairs import PAIRS, PLUGIN_LOSERS
+    assert set(shared.get('skillOverrides', {})) == set(PAIRS) - PLUGIN_LOSERS
     assert not any(key.endswith('@cide-mods') for key in shared['enabledPlugins'])
 
 

@@ -257,6 +257,14 @@ def test_every_shipped_tdd_skill_confines_a_destructive_bug_before_its_red_run()
     source = (ROOT / 'third-party' / 'superpowers' / 'SOURCE.md').read_text(encoding='utf-8')
     assert '## Local changes' in source and 'test-driven-development/SKILL.md' in source.split('## Local changes')[1]
 
+def test_implement_calls_the_kept_tdd_skill():
+    # j92 review I1: tdd is off on Claude Code (skillOverrides); implement's test-first step names the winner.
+    text = (MATTPOCOCK / 'implement' / 'SKILL.md').read_text(encoding='utf-8')
+    assert '"superpowers:test-driven-development"' in text and 'with "tdd"' not in text
+    source = (MATTPOCOCK / 'SOURCE.md').read_text(encoding='utf-8')
+    assert 'implement/SKILL.md' in source.split('## Local changes')[1]
+
+
 # -- Humanizer and Claude Security (the user, 2026-10-29)
 
 HUMANIZER = ROOT / 'third-party' / 'humanizer'
