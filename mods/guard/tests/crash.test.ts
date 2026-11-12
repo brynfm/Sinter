@@ -45,6 +45,12 @@ test('a throw or a timeout in the hook refuses the command', () => {
   expect(shellCatch('Bash', crashStreaks(), { command: 'git add x' }, failedNext())).toEqual({ deny: CRASHED })
 })
 
+test('an input with no command, even none at all, is still refused, never a crash of the catch itself', () => {
+  for (const input of [null, undefined, {}, { command: 5 }]) {
+    expect(shellCatch('Bash', crashStreaks(), input, failedNext())).toEqual({ deny: CRASHED })
+  }
+})
+
 test('once the tool was reached nothing is refused after the fact', () => {
   expect(shellCatch('Bash', crashStreaks(), { command: 'git add x' }, failedNext(true))).toBe('ran git add x')
 })
