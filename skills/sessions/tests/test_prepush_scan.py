@@ -445,6 +445,7 @@ def test_the_printed_chain_keeps_the_foreign_hooks_stdin(repo, tmp_path, capsys)
     end = next(index for index, line in enumerate(out) if line.startswith('mode: '))
     chain = '\n'.join(out[start:end])
     hook.write_bytes(f'#!/bin/sh\n{chain}\ncat > {auto._sh_quoted(received)}\n'.encode('utf-8'))
+    hook.chmod(0o755)  # j101: git on Linux ignores a hook without its execute bit (Windows has none)
     commit(folder, 'clean.txt', 'clean\n')
     head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
     assert git(folder, 'push', 'origin', 'main').returncode == 0

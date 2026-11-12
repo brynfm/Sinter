@@ -91,6 +91,15 @@ def test_a_non_ascii_password_is_refused_before_7_zip_runs(tmp_path, monkeypatch
         backup.archive_and_prove(tmp_path, tmp_path / 'a.7z', 'pässword', tmp_path)
 
 
+def test_not_a_database_is_told_without_python_3_11s_names():
+    """j101: Linux CI runs Python 3.10: no sqlite3.SQLITE_NOTADB, no sqlite_errorcode on the error."""
+    assert backup.not_a_database(sqlite3.DatabaseError('file is not a database'))  # 3.10: no code, the message
+    assert not backup.not_a_database(sqlite3.OperationalError('database is locked'))
+    coded = sqlite3.DatabaseError('anything')
+    coded.sqlite_errorcode = 26  # 3.11+: SQLITE_NOTADB's value, SQLite's own stable number
+    assert backup.not_a_database(coded)
+
+
 def test_a_db_that_is_not_sqlite_is_copied_as_bytes_and_the_backup_goes_on(tmp_path, capsys):
     source = tmp_path / 'src'
     source.mkdir()

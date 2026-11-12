@@ -53,6 +53,16 @@ def plan(project: Path, home: Path) -> list[tuple[Path, str]]:
     return files
 
 
+SQLITE_NOTADB = 26  # SQLite's own stable code; sqlite3 names it only from Python 3.11
+
+
+def not_a_database(error: sqlite3.Error) -> bool:
+    """A file that is not SQLite at all (no warning) vs a real db that would not open or lock. Python 3.10 (Linux CI)
+    has no `sqlite_errorcode`: the message tells."""
+    code = getattr(error, 'sqlite_errorcode', None)
+    return code == SQLITE_NOTADB if code is not None else 'not a database' in str(error).lower()
+
+
 def stage(files: list[tuple[Path, str]], target: Path) -> list[str]:
     """Copies into target. Returns WARNING lines for the delivered log: a real database copied as bytes, or left out."""
     warnings: list[str] = []
@@ -72,7 +82,7 @@ def stage(files: list[tuple[Path, str]], target: Path) -> list[str]:
                     print(f'not copied: {source}')
                     continue
                 print(f'copied as bytes: {source}')
-                if getattr(error, 'sqlite_errorcode', None) != sqlite3.SQLITE_NOTADB:  # a real db: the copy may be torn
+                if not not_a_database(error):  # a real db: the copy may be torn
                     warnings.append(f'WARNING: {source} would not open or lock ({error}); copied as bytes, possibly torn')
         else:
             shutil.copy2(source, copy)
