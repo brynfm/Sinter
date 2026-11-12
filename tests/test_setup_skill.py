@@ -193,3 +193,16 @@ def test_the_preferences_are_one_message_and_the_compact_window_is_read_from_its
     window = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['autoCompactWindow']
     assert f'{window // 1000}k' not in preferences and str(window) not in preferences
     assert '`autoCompactWindow`' in preferences and '`settings/shared.json`' in preferences
+
+
+def test_setup_asks_the_three_profile_questions_and_writes_the_profile():
+    # Review A-F9: the profile rule renders from these answers; without them a colleague got the owner's persona and tier.
+    decisions = ' '.join(step(4).split())
+    for question in ('Do you read or review code Claude writes?',
+                     'Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?',
+                     'Which programming languages do you know?'):
+        assert question in decisions, question
+    for tier in ('"full"', '"standard"', '"reviews_code"', '"languages"'):
+        assert tier in decisions, tier
+    assert 'fall back to `opus`' not in decisions
+    assert '`profile`' in ' '.join(step(5).split())

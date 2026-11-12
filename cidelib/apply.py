@@ -11,10 +11,10 @@ from pathlib import Path
 
 from cidelib import plan as planning
 from cidelib import settings as owned_settings
-from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, Refusal, SANDBOX_RULE,
-                            check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
-                            machine_source, only_caches, own_rules, posix, read_json, split_parts, unexpand,
-                            worktree_text)
+from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, PROFILE_HEADING, PROFILE_RULE,
+                            Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_path, local_list,
+                            machine_source, only_caches, own_rules, posix, read_json, render_profile, split_parts,
+                            unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10
@@ -270,6 +270,12 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     for heading, chunk in split_parts(text):
         if heading in own_headings:
             own_chunks.append(chunk)
+            continue
+        if heading == PROFILE_HEADING and PROFILE_RULE not in order:  # A-F9: rendered from the list, never a rules/ file
+            order.append(PROFILE_RULE)
+            if chunk.encode('utf-8') != render_profile(ctx):
+                out.append(f'Not adopted: the {PROFILE_HEADING} section is rendered from "profile" in '
+                           f'{context_list_label(ctx)}: change it there; install puts the rendered text back.')
             continue
         name = by_heading.get(heading)
         if name is None or name in order:

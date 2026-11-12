@@ -1,0 +1,152 @@
+"""Review A-F9: the profile rule, rendered at install from the machine list's "profile" (who the user is, the plan
+tier, their languages); never a file in rules/, so no per-person text is tracked."""
+import json
+from datetime import datetime
+
+import pytest
+
+from helpers import ROOT, World
+from cidelib import config
+
+NOW = datetime(2026, 11, 12, 9, 30, 0)
+MOVED = ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran and '
+         'read (tests, build, gates); anything else is reported as unverified. Never ask the user to review code, a '
+         'spec or a plan.')
+READS_CODE = ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as "
+              "unverified. At a job's close, point them at the diff and the review file; never ask them to approve a "
+              "spec or plan line by line: its independent review stays.")
+
+
+def flat(data: bytes) -> str:
+    return ' '.join(data.decode('utf-8').split())
+
+
+def rendered(tmp_path, profile=None, rules=('profile', 'agents')) -> str:
+    world = World(tmp_path)
+    world.cide_file('rules/agents.md', '# Agents\n\nA.\n')
+    machine = {'root': '{home}/dev', 'rules': list(rules)}
+    if profile is not None:
+        machine['profile'] = profile
+    world.machine(machine)
+    return flat(config.assemble_rules(config.load(world.cide, world.env, 'home')))
+
+
+def test_a_profile_that_reviews_no_code_says_the_moved_sentences(tmp_path):
+    text = rendered(tmp_path, {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'Rust']})
+    assert text.startswith('# Profile ') and MOVED in text and 'reads code' not in text
+    assert 'Plan tier: full: use that row set in the agents rule.' in text
+    assert 'Languages the user knows: Python, Rust. No other language from thin air.' in text
+    assert text.endswith('# Agents A.')
+
+
+def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
+    text = rendered(tmp_path, {'reviews_code': True, 'tier': 'standard', 'languages': ['Go']})
+    assert READS_CODE in text and 'does not write or review code' not in text
+    assert 'Plan tier: standard: use that row set in the agents rule.' in text
+    assert 'Languages the user knows: Go.' in text
+
+
+def test_no_profile_renders_the_generic_one(tmp_path):
+    text = rendered(tmp_path)
+    assert 'Plan tier: standard: use that row set in the agents rule.' in text
+    assert 'Whether the user reads or reviews code: unknown. Ask them once' in text and 'setup-cide' in text
+    assert 'Done = proven by checks Claude ran and read' in text
+    assert 'Languages: those the project already uses; ask before a new one.' in text
+    assert 'does not write or review code' not in text and 'The user reads code' not in text
+
+
+def test_each_missing_field_falls_back_alone(tmp_path):
+    text = rendered(tmp_path, {'reviews_code': True})
+    assert READS_CODE in text and 'Plan tier: standard' in text and 'those the project already uses' in text
+
+
+def test_no_tier_line_without_the_agents_rule(tmp_path):
+    text = rendered(tmp_path, {'tier': 'full'}, rules=('profile',))
+    assert 'Plan tier' not in text and text.startswith('# Profile ')
+
+
+@pytest.mark.parametrize('profile, problem', [
+    (['full'], 'an object'),
+    ({'tier': 'max'}, '"tier"'),
+    ({'reviews_code': 'no'}, '"reviews_code"'),
+    ({'languages': 'Python'}, '"languages"'),
+    ({'languages': []}, '"languages"'),
+    ({'plan': 'full'}, '"plan"'),
+])
+def test_a_wrong_profile_is_refused_by_its_field(tmp_path, profile, problem):
+    with pytest.raises(config.Refusal) as refused:
+        rendered(tmp_path, profile)
+    assert '"profile"' in str(refused.value) and problem in str(refused.value), str(refused.value)
+
+
+def test_no_rules_file_holds_a_profile():
+    assert not (ROOT / 'rules' / f'{config.PROFILE_RULE}.md').exists()
+
+
+def test_the_home_render_says_what_it_said_before_the_split():
+    # home's profile = the behaviour before A-F9: no code review, the full row set, the four languages.
+    data = config.assemble_rules(config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home'))
+    text = flat(data)
+    assert MOVED in text and 'Plan tier: full' in text
+    assert 'Languages the user knows: Python, TypeScript, C++, Rust. No other language from thin air.' in text
+    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    full = agents[agents.index('`full` tier'):agents.index('`standard` tier')]
+    for line in ('Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel\'s effort control) at high '
+                 'effort.',
+                 '| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | '
+                 '`xhigh` |',
+                 '| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, '
+                 'security, network prediction) | `fable`; `opus` when Fable refuses or is unavailable (say it fell '
+                 'back) | `xhigh` |'):
+        assert line in ' '.join(full.split()), line
+    assert full.replace('\r\n', '\n') in data.decode('utf-8')
+
+
+def test_the_standard_row_set_runs_lighter():
+    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    standard = agents[agents.index('`standard` tier'):]
+    standard = standard[:standard.index('\n\n', standard.index('|'))]
+    assert 'medium effort' in standard and 'fable' not in standard and 'xhigh' not in standard
+    rows = [line for line in standard.splitlines() if line.startswith('| ') and not line.startswith('| Agent')]
+    assert rows and all(row.rstrip().endswith(('`high` |', 'by task, below |')) for row in rows), rows
+    assert '`standard` tier: `high`' in ' '.join(agents.split())  # the effort list's Hard line
+
+
+def test_every_list_with_rules_names_the_profile_first():
+    lists = [*sorted((ROOT / 'machines').glob('*.json')), ROOT / 'benchmark' / 'machine.json',
+             ROOT / 'harness' / 'antigravity' / 'machine-example.json']
+    for path in lists:
+        rules = json.loads(path.read_text(encoding='utf-8'))['rules']
+        assert rules[0] == config.PROFILE_RULE, path.name
+
+
+def test_working_with_the_user_points_at_the_profile_and_languages_follows_it():
+    working = (ROOT / 'rules' / 'working-with-the-user.md').read_text(encoding='utf-8')
+    assert '- Who the user is (reviews code or not): the profile rule.\n' in working
+    assert 'does not write or review code' not in working
+    languages = (ROOT / 'rules' / 'languages.md').read_text(encoding='utf-8')
+    assert "Of the profile's languages, by where the code runs:" in languages and 'thin air' not in languages
+
+
+def test_adopt_keeps_the_rendered_profile_out_of_rules(tmp_path):
+    world = World(tmp_path)
+    world.machine({'root': '{home}/dev', 'rules': ['profile', 'one'], 'profile': {'tier': 'full'}})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    live = world.live_bytes('CLAUDE.md')
+    world.live_file('CLAUDE.md', live.replace(b'Text.', b'Changed.'))
+    code, out = world.run('adopt', 'CLAUDE.md')
+    assert code == 0 and 'Updated: rules/one.md' in out and 'profile' not in out, out
+    assert not (world.cide / 'rules' / 'profile.md').exists()
+    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['profile', 'one']
+
+
+def test_adopt_of_an_edited_profile_names_the_list_and_writes_no_rule(tmp_path):
+    world = World(tmp_path)
+    world.machine({'root': '{home}/dev', 'rules': ['profile', 'one']})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    live = world.live_bytes('CLAUDE.md')
+    world.live_file('CLAUDE.md', live.replace(b'# Profile\n', b'# Profile\n\nMine.\n'))
+    code, out = world.run('adopt', 'CLAUDE.md')
+    assert code == 0 and 'Not adopted: the # Profile section' in out and '"profile"' in out, out
+    assert not (world.cide / 'rules' / 'profile.md').exists()
+    assert json.loads((world.cide / 'machines/home.json').read_text())['rules'] == ['profile', 'one']

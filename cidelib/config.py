@@ -20,6 +20,23 @@ CLAUDE_MD = 'CLAUDE.md'
 OWN_RULES_FILE = 'own.md'  # <claude>/cide/own.md: the machine's own part of CLAUDE.md (E-F2)
 OWN_PART = 'own'  # its name among rule_parts
 SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed (CIDE #21)
+# Review A-F9: rule `profile` = no rules/ file; rendered from the list's "profile" (who the user is, plan tier,
+# languages), so no per-person text is tracked. A missing field -> its generic line; a missing tier -> standard.
+PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
+TIERS = ('full', 'standard')  # rules/agents.md's row sets
+PROFILE_SHAPE = '{"reviews_code": true or false, "tier": "full" or "standard", "languages": ["Python", ...]}'
+REVIEWS_CODE_LINES = {
+    False: ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran '
+            'and read\n  (tests, build, gates); anything else is reported as unverified. Never ask the user to review '
+            'code, a spec or a plan.'),
+    True: ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as unverified. "
+           "At a\n  job's close, point them at the diff and the review file; never ask them to approve a spec or plan "
+           "line by line:\n  its independent review stays."),
+    None: ('Whether the user reads or reviews code: unknown. Ask them once, then record the answer: setup-cide writes'
+           '\n  `profile.reviews_code` in the machine list. Done = proven by checks Claude ran and read; anything else '
+           'is\n  reported as unverified.'),
+}
+GENERIC_LANGUAGES_LINE = 'Languages: those the project already uses; ask before a new one.'
 MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
                    'win32': ('C:/Program Files/ClaudeCode',)}  # Claude Code's managed settings, by system
 MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
@@ -540,6 +557,9 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
     """(rule name, its bytes with CRLF -> LF), in the list's order."""
     parts = []
     for name in ctx.machine.get('rules', []):
+        if name == PROFILE_RULE:
+            parts.append((name, render_profile(ctx)))
+            continue
         path = ctx.cide / 'rules' / f'{name}.md'
         try:
             parts.append((name, path.read_bytes().replace(b'\r\n', b'\n')))
@@ -553,6 +573,39 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
         check_own_rules(own, data.decode('utf-8'))
         parts.append((OWN_PART, data))
     return parts
+
+
+def machine_profile(ctx: Context) -> dict:
+    """The list's "profile", checked field by field; {} when it has none (every line generic)."""
+    profile = ctx.machine.get('profile', {})
+    problem = None
+    unknown = sorted(set(profile) - {'reviews_code', 'tier', 'languages'}) if isinstance(profile, dict) else []
+    if not isinstance(profile, dict):
+        problem = 'it must be an object'
+    elif unknown:
+        problem = f'"{unknown[0]}" is no profile field'
+    elif 'reviews_code' in profile and not isinstance(profile['reviews_code'], bool):
+        problem = '"reviews_code" must be true or false'
+    elif 'tier' in profile and profile['tier'] not in TIERS:
+        problem = '"tier" must be "full" or "standard"'
+    elif 'languages' in profile and not (isinstance(profile['languages'], list) and profile['languages'] and all(
+            isinstance(each, str) and each.strip() for each in profile['languages'])):
+        problem = '"languages" must be a list of language names'
+    if problem:
+        raise Refusal(f'"profile" in {context_list_label(ctx)}: {problem} ({PROFILE_SHAPE}). Nothing was written.')
+    return profile
+
+
+def render_profile(ctx: Context) -> bytes:
+    """The profile rule's text; its tier line only where the list has the agents rule it points at."""
+    profile = machine_profile(ctx)
+    lines = [PROFILE_HEADING, '', f'- {REVIEWS_CODE_LINES[profile.get("reviews_code")]}']
+    if 'agents' in ctx.machine.get('rules', []):
+        lines.append(f'- Plan tier: {profile.get("tier", "standard")}: use that row set in the agents rule.')
+    languages = profile.get('languages')
+    lines.append(f'- Languages the user knows: {", ".join(languages)}. No other language from thin air.' if languages
+                 else f'- {GENERIC_LANGUAGES_LINE}')
+    return ('\n'.join(lines) + '\n\n').encode('utf-8')
 
 
 def check_own_rules(own: Path, text: str) -> None:

@@ -2,8 +2,7 @@
 
 Defaults for every project; a project's CLAUDE.md or memory may override one.
 
-- The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran and read
-  (tests, build, gates); anything else is reported as unverified. Never ask the user to review code, a spec or a plan.
+- Who the user is (reviews code or not): the profile rule.
 - A spec or plan written -> launch its independent review unasked (agents table). Spot-check each finding (model output,
   not evidence), fold it in, tell the user in plain words what it found and what changed. Ask the user only real
   decisions: a design choice, a taste call. A project whose CLAUDE.md has `Decisions: autonomous project`: its lead

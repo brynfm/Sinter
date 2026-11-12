@@ -9,8 +9,9 @@
   ],
   "third_party": ["mattpocock", "superpowers", "frontend-design", "cloudflare", "humanizer"],
   "vscode_extensions": [],
+  "profile": {"reviews_code": false, "tier": "full", "languages": ["Python", "TypeScript", "C++", "Rust"]},
   "rules": [
-    "compacting", "agents", "python", "compact-instructions", "writing", "values", "budget", "attribution",
+    "profile", "compacting", "agents", "python", "compact-instructions", "writing", "values", "budget", "attribution",
     "languages", "heavy-work", "testing", "working-with-the-user", "sandbox"
   ],
   "settings": {

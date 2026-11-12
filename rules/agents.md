@@ -1,6 +1,8 @@
 # Agents: the model and effort for each one
 
-Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort. An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost.
+An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost. One row set, by the profile rule's plan tier; the rest is shared.
+
+`full` tier (Max 20x, Team premium, Enterprise, API with budget): Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort.
 
 | Agent | Model | Effort to pass |
 |---|---|---|
@@ -11,9 +13,20 @@ Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effor
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
+`standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
+
+| Agent | Model | Effort to pass |
+|---|---|---|
+| Review of a spec or plan; final whole-branch review; the most demanding work too | `opus` | `high` |
+| Review of one task's implementation | `sonnet`; `opus` only for a large or risky task | `high` |
+| Re-review of a fix: only as the `full` row says | `sonnet` | `high` |
+| Build | small or simple -> in the session; bounded -> `sonnet`; complex -> `opus` | `high` |
+| Other work | `sonnet` or `opus`, by task as above | by task, below |
+
 Effort by task; pass it on every agent, never inherit:
-- Hard -> `opus` at `xhigh`: complex, cross-cutting or underspecified work; risky areas (as the table); debugging; review
-  of a large or risky task. Never Sonnet at `max`: costlier per build than Opus `xhigh` (2026-10-24).
+- Hard -> `opus` at `xhigh` (`standard` tier: `high`): complex, cross-cutting or underspecified work; risky areas (as
+  the table); debugging; review of a large or risky task. Never Sonnet at `max`: costlier per build than Opus `xhigh`
+  (2026-10-24).
 - Bounded -> `high`: fully specified (the brief names files, signatures, tests); a long job where context, not reasoning,
   is the limit.
 - Mechanical -> `medium`: little thinking, low stakes (renames, doc or data edits, searches). `haiku` when it ends

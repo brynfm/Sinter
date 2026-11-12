@@ -1,6 +1,6 @@
 # Languages
 
-No language from thin air; those the user knows, by where the code runs:
+Of the profile's languages, by where the code runs:
 
 - Python: tools for any machine (server, WSL, work PC: Python is there, Node is not); scripts an app embeds Python for.
 - TypeScript: where the host runs only JavaScript (VS Code extensions, web pages, Claude Code plugins), JS output

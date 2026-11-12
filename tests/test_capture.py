@@ -10,14 +10,16 @@ from cidelib import config, pack
 def test_home_rules_assemble_in_list_order_a_blank_line_apart():
     # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: CIDE is the source.
     context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home')
-    parts = [(ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
+    parts = [config.render_profile(context) if name == config.PROFILE_RULE else  # A-F9: rendered, no rules/ file
+             (ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
     assert config.assemble_rules(context) == b''.join(parts)
     assert all(part.endswith(b'\n\n') for part in parts[:-1])  # else a heading runs into the rule before it
 
 
 def test_every_machine_installs_every_rule():
-    """Except `sandbox` (CIDE #21): only a machine whose Bash is sandboxed takes it, by its list or the install."""
-    rules = {path.stem for path in (ROOT / 'rules').glob('*.md')} - {'sandbox'}
+    """Except `sandbox` (CIDE #21): only a machine whose Bash is sandboxed takes it, by its list or the install.
+    `profile` (A-F9) has no rules/ file: rendered from the list."""
+    rules = {path.stem for path in (ROOT / 'rules').glob('*.md')} - {'sandbox'} | {config.PROFILE_RULE}
     for path in sorted((ROOT / 'machines').glob('*.json')):
         assert set(json.loads(path.read_text(encoding='utf-8'))['rules']) - {'sandbox'} == rules, path.stem
 

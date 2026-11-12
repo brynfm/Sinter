@@ -30,6 +30,7 @@
     "cide.claude-board"
   ],
   "rules": [
+    "profile",
     "compacting",
     "agents",
     "python",

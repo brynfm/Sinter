@@ -681,7 +681,8 @@ def test_example_list_names_only_what_antigravity_can_use():
     assert data['harness'] == 'antigravity'
     assert all((ROOT / 'skills' / name / 'skill' / 'SKILL.md').is_file() for name in data['skills']), data['skills']
     assert all((ROOT / 'third-party' / name).is_dir() for name in data['third_party']), data['third_party']
-    assert all((ROOT / 'rules' / f'{name}.md').is_file() for name in data['rules']), data['rules']
+    files = [name for name in data['rules'] if name != config.PROFILE_RULE]  # A-F9: the profile is rendered
+    assert all((ROOT / 'rules' / f'{name}.md').is_file() for name in files), data['rules']
     assert not {'sessions', 'token-audit'} & set(data['skills'])  # spec D6: Claude-only skills
     assert 'redesign-page' not in data['skills']  # review A-F11: one project's Dash GUI skill
     assert not {'compacting', 'compact-instructions', 'sandbox', 'agents'} & set(data['rules'])

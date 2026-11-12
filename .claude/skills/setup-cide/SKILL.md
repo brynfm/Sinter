@@ -60,7 +60,7 @@ policy (`.marketplace_policy` not null); CIDE `.cide.kind` (clone or zip) at `.c
 
 ## 4. Decisions
 
-One per message; e is one list. Answers fill the local list (step 5).
+One per message; e and h are one list each. Answers fill the local list (step 5).
 
 a. Template, for its shape, not its owner: Windows with plugins `work-windows`; Linux on copies `work-ubuntu`;
    Linux with plugins `linux` (its `remote`: c); macOS `macbook`; Windows on copies `work-windows` with f's copies
@@ -80,18 +80,17 @@ d. Mods (plugins path only; copies path: none run, skip), one question: `guard` 
 e. Preferences: ONE message, the seven below as a list, each with its line and a recommendation (keep, unless it
    clashes with how they work), ending "Reply with the ones to drop, or say keep them all." A dropped rule leaves
    `rules`.
-   - `working-with-the-user`: you don't review code; Claude proves work by checks it runs.
+   - `working-with-the-user`: process weighed by risk, usable steps, reviews launched unasked.
    - `writing`: docs Claude reads are terse, for Claude; text for people plain.
-   - `languages`: languages chosen by where code runs (Python, TypeScript, C++, Rust). Recommend drop when they
-     write others.
+   - `languages`: of h's languages, which by where code runs.
    - `budget`: spend usage evenly over the week.
    - `attribution`: no AI credit in commits or PRs. Drop also puts `attribution` in `settings_remove`.
    - `values`: a changeable value lives in one source; docs name it.
    - `compacting`: sessions compact when the conversation reaches a set size (`autoCompactWindow` tokens: read the
      value from `settings/shared.json` now, never from memory). Drop also puts `autoCompactWindow` in
      `settings_remove`.
-   Kept without asking (how CIDE runs): `agents` (its `fable` rows fall back to `opus`), `heavy-work`, `testing`,
-   `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
+   Kept without asking (how CIDE runs): `profile` (h), `agents` (h's tier picks its rows), `heavy-work`,
+   `testing`, `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
 f. Fields the template fixes; name each and its answer in one message:
    - `root`: left out of the file; `--root` is recorded and wins.
    - `python`: `<py>` (step 0).
@@ -110,12 +109,17 @@ f. Fields the template fixes; name each and its answer in one message:
 g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
    = its English name, lowercase (`"french"`), Claude Code's own setting: replies and text for them in it; code,
    commits and CIDE's docs stay English; the humanizer pass is skipped on it.
+h. Profile (the profile rule renders from it): ONE message, three questions, into `profile`:
+   - "Do you read or review code Claude writes?" -> `"reviews_code"`: true or false.
+   - "Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?" -> `"tier"`:
+     `"full"` for Max 20x, Team premium, Enterprise, API with budget; else `"standard"`.
+   - "Which programming languages do you know?" -> `"languages"`: a list of names.
 
 ## 5. Write and plan
 
 Write `<cide>/machine.local.json` (gitignored; the working folder is writable even when sandboxed):
 `base` (template name), `system`, `python`, `remote` if true, `skills`, `third_party`, `vscode_extensions`, `rules`,
-`settings`, `settings_remove` if any. Then run the plan (writes nothing):
+`profile` (h, never the template's), `settings`, `settings_remove` if any. Then run the plan (writes nothing):
 
 `<py> "<cide>/cide.py" install --machine-file "<cide>/machine.local.json" --root "<root>"`
 
