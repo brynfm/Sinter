@@ -11,16 +11,17 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from sessions_accounts import FABLE_CLOCK_SLACK, Registry, accounts_path, load as load_accounts
 from sessions_base import (
-    DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, started_to_print)
+    DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, Record, started_to_print,
+    State)
 from sessions_directory import find_caller
 from sessions_files import project_root, write_atomic
-from sessions_key import is_key
+from sessions_key import is_key, key_sessions
 from sessions_mode import AUTONOMOUS, read_mode
 
 SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
@@ -264,7 +265,38 @@ def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:
     if not path.is_file():
         return None
     share, source = read_share(env)
-    return decide(reading_of(load_accounts(path)), share, source, False, now)
+    found = reading_of(load_accounts(path))
+    guard = decide(found, share, source, False, now)
+    # Owner change 2026-11-12: an indication for the board's Fable line, never read by a verdict, cause or model
+    guard['aheadOfPace'] = found is not None and ahead_of_even_pace(found.percent, share, found.resets_at, now)
+    return guard
+
+
+def ahead_of_even_pace(percent: float | None, share: float, resets_at: str | None, now: datetime) -> bool:
+    """Board only: the Fable meter is at or over share x (days since the week's start + 1) / 7. Week start = resets_at - 7
+    days; days clamp 0..6. No percent, no readable reset, or a reset already passed: False."""
+    reset = _parse_moment(resets_at)
+    if percent is None or reset is None or reset <= now:
+        return False
+    days = min(max((now - (reset - timedelta(days=7))).days, 0), 6)
+    return percent >= share * (days + 1) / 7
+
+
+MARK_KEY = 'Fable (key)'
+
+
+def board_marks(project: Path, env: Mapping[str, str], now: datetime, records: Iterable[Record] = (),
+                state_of: Callable[[int, int | None], State] | None = None) -> dict[str, str]:
+    """j108 D3: session id -> the board's Fable marker for each key session: `Fable (key)`, or `Fable -> opus (<cause>)`
+    when the unattended autonomous verdict is opus. {} in mode attended or with no accounts registry. One verdict per
+    board; `records` let the coordinator's current id show after /clear (as `key_sessions`)."""
+    path = accounts_path(env)
+    if not path.is_file() or read_mode(project) != AUTONOMOUS:
+        return {}
+    share, source = read_share(env)
+    result = decide(reading_of(load_accounts(path)), share, source, True, now)
+    mark = MARK_KEY if result['verdict'] == 'fable' else f"Fable -> opus ({result['cause']})"
+    return {key.session_id: mark for key in key_sessions(project, records, state_of)}
 
 
 def _hook_answer(root: Path, env: Mapping[str, str], now: datetime, text: str,

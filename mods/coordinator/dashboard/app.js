@@ -931,7 +931,16 @@
     // sessions_fable.py's wording: the setting named, what it fell back to
     const share = guard.shareSource === 'setting' ? `share ${guard.share}%`
       : `CIDE_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
-    return `${head} (${share})${opus}`
+    // j108 owner change: the pace note is an indication from the board (sessions_fable.ahead_of_even_pace), no verdict reads it
+    return `${head} (${share})${opus}${guard.aheadOfPace ? ', ahead of even pace' : ''}`
+  }
+
+  // j108 D3: a key session's Fable marker on its row; warn when it went down to opus. null: no marker (not key, attended).
+  const fableMarkView = (mark                           )                                         =>
+    mark ? { text: mark, warn: mark.includes('-> opus') } : null
+  const fableMarkSpan = (mark                           )                     => {
+    const view = fableMarkView(mark)
+    return view ? h(`span${view.warn ? '.warn' : ''}`, {}, view.text) : null
   }
 
   // j116 M6: the Fable line in the gauges when no tracked account is in use (its row carries the text otherwise), so the
@@ -1840,7 +1849,8 @@
       h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
       h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
         h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
-          h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text), termControl(board, co.id)))))
+          h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
+          fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
   }
 
   // A name and its term as one item of the row, so the row lays out as it did with the name alone.
@@ -1913,6 +1923,8 @@
     const status = s.status
     const meta                           = []
     if (showSpace && s.space) meta.push(h('span.space-tag', {}, s.space))
+    const fableMark = fableMarkSpan(s.fableMark)
+    if (fableMark) meta.push(fableMark)
     if (s.cleared) {
       const pips                = []
       for (let i = 0; i < Math.min(s.cleared.count, 12); i++) pips.push(h(`i.pip${i < s.cleared.left ? '.left' : ''}`))
@@ -2348,7 +2360,7 @@
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
+      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,

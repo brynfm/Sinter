@@ -69,7 +69,7 @@ def test_the_coordinator_is_described_apart_and_the_caller_knows_whether_it_is_i
     assert data['caller'] == {'name': 'terrain', 'id': SID_C, 'isCoordinator': True}
     assert {key: value for key, value in data['coordinator'].items() if key not in GRAPH_KEYS} == {
         'name': 'terrain', 'id': SID_C, 'running': True, 'state': 'idle', 'stuck': 'waiting for Robin',
-        'stuckKind': 'user',
+        'stuckKind': 'user', 'fableMark': None,  # j108 D3: attended project, no marker
         'open': [{'from': 'guns', 'job': 'place the turret bug', 'received': '2026-10-06T19:00:00Z'}],
         'waitsOn': {'name': 'ships', 'job': 'a decision', 'since': '2026-10-06T19:00:00Z', 'id': SID_B,
                     'cold': False}, 'asks': []}
