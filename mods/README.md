@@ -1,4 +1,4 @@
-# ClaudeMods
+# CIDE mods
 
 Claude Code mods for projects run with /sessions (one Claude session per part of a project, the sessions
 handing each other work).
@@ -34,7 +34,7 @@ handing each other work).
 
 ## Install on a computer
 
-1. The mods come with CIDE: follow "A new machine" in `../README.md` (a clone or a zip). Claude Code reads the mods
+1. The mods come with CIDE: follow "Install" in `../README.md` (a clone or a zip). Claude Code reads the mods
    from that folder every time, so keep it.
 2. Its steps run these for the mods, with `python3` in place of `python` off Windows. `"<cide>"` is the folder
    holding `cide.py`, wherever it is; keep the quotes:
@@ -50,7 +50,7 @@ python "<cide>/mods/vscode-board/install.py"
 3. Reload each VS Code window, and run `/reload-plugins` in sessions already running.
 
 No heavy programs: leave out `--config` (an empty value is refused; unset, the coordinator's defaults hold). No
-`claude` command, or a policy that blocks the marketplaces: `../README.md` step 5.
+`claude` command, or a policy that blocks the marketplaces: `../INSTALL.md` step 5.
 
 Installing the guard says `1 userConfig option not yet set`: its context cap. Nothing to do: unset, the cap is
 `agentContextCap`'s default in `guard/.claude-plugin/plugin.json`. To change it, `/plugin configure guard@cide-mods`.

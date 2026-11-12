@@ -1,4 +1,4 @@
-# ClaudeSessions: the /sessions skill
+# CIDE sessions skill
 
 Lets the Claude Code sessions working on one project find each other by name and hand each other work.
 A session's message address changes at every restart; its name does not. `/sessions` lists who is
