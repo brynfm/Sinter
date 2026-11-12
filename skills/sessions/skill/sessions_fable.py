@@ -280,9 +280,9 @@ def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:
 
 def ahead_of_even_pace(percent: float | None, share: float, resets_at: str | None, now: datetime) -> bool:
     """Board only: the Fable meter is at or over share x (days since the week's start + 1) / 7. Week start = resets_at - 7
-    days; days clamp 0..6. No percent, no readable reset, or a reset already passed: False."""
+    days; days clamp 0..6. No percent, no readable reset, a reset passed, or share 0 (Fable off, final L3): False."""
     reset = _parse_moment(resets_at)
-    if percent is None or reset is None or reset <= now:
+    if percent is None or reset is None or reset <= now or share <= 0:
         return False
     days = min(max((now - (reset - timedelta(days=7))).days, 0), 6)
     return percent >= share * (days + 1) / 7
@@ -292,17 +292,27 @@ MARK_KEY = 'Fable (key)'
 
 
 def board_marks(project: Path, env: Mapping[str, str], now: datetime, records: Iterable[Record] = (),
-                state_of: Callable[[int, int | None], State] | None = None) -> dict[str, str]:
-    """j108 D3: session id -> the board's Fable marker for each key session: `Fable (key)`, or `Fable -> opus (<cause>)`
-    when the unattended autonomous verdict is opus. {} in mode attended or with no accounts registry. One verdict per
-    board; `records` let the coordinator's current id show after /clear (as `key_sessions`)."""
+                state_of: Callable[[int, int | None], State] | None = None,
+                arguments_of: Callable[[int], list[str] | None] | None = None) -> dict[str, str]:
+    """j108 D3: session id -> the board's Fable marker for each key session: `Fable (key)` (its main loop may run on
+    Fable), or `Fable -> opus (<cause>)` when the unattended autonomous verdict is opus. A key session whose running
+    record's process started with -p: the headless rule, as its own verdict (final L2). {} in mode attended or with no
+    accounts registry. `records` let the coordinator's current id show after /clear (as `key_sessions`)."""
     path = accounts_path(env)
     if not path.is_file() or read_mode(project) != AUTONOMOUS:
         return {}
     share, source = read_share(env)
-    result = decide(reading_of(load_accounts(path)), share, source, True, now)
-    mark = MARK_KEY if result['verdict'] == 'fable' else f"Fable -> opus ({result['cause']})"
-    return {key.session_id: mark for key in key_sessions(project, records, state_of)}
+    found = reading_of(load_accounts(path))
+    records = list(records)
+    pids = {record.session_id: record.pid for record in records}
+
+    def mark(session_id: str) -> str:
+        pid = pids.get(session_id)
+        arguments = (arguments_of or process_arguments)(pid) if pid is not None else None
+        result = decide(found, share, source, True, now, headless=arguments is not None and started_to_print(arguments))
+        return MARK_KEY if result['verdict'] == 'fable' else f"Fable -> opus ({result['cause']})"
+
+    return {key.session_id: mark(key.session_id) for key in key_sessions(project, records, state_of)}
 
 
 def _hook_answer(root: Path, env: Mapping[str, str], now: datetime, text: str,

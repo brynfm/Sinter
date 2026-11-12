@@ -140,7 +140,9 @@ export const telling = (told: Told | null, outcome: 'fable' | 'opus', verdict: F
 
 // D5: how often the coordinator reads the Fable week: every FABLE_NEAR_MS while the last reading sits in
 // [share - FABLE_NEAR_BAND, share); else `normalMs` (at or over the share the verdict holds opus until the reset).
-export const fableReadEvery = (guard: FableGuard | null | undefined, normalMs: number): number => {
+// j108 final I1: a session holding its main loop on Fable burns between readings: FABLE_NEAR_MS whatever the distance.
+export const fableReadEvery = (guard: FableGuard | null | undefined, normalMs: number, holding = false): number => {
+  if (holding) return FABLE_NEAR_MS
   const used = guard?.percentUsed
   const share = guard?.share
   if (typeof used !== 'number' || typeof share !== 'number') return normalMs
