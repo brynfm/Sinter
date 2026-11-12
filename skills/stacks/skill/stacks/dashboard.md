@@ -19,7 +19,7 @@ description: Figures read at a glance from a table, once or on a refresh: a Data
 ## Not for
 
 - A site's public pages: the website skill.
-- Figures watched as they change (live monitoring: alerts, wall screens): a monitoring tool's own dashboards.
+- Figures watched as they change (live monitoring).
 
 ## Pieces
 

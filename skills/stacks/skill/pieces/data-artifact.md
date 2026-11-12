@@ -4,7 +4,7 @@ kind: piece
 realm: office
 status: suggested
 proven_by:
-description: Data artifact: Claude's interactive dashboard type, shared by link; the default when the data is not confidential and readers have Claude.
+description: Data artifact: Claude's dashboard type, shared by link; the default when the data is not confidential and readers have Claude.
 ---
 
 ## Pick it when
@@ -13,8 +13,7 @@ description: Data artifact: Claude's interactive dashboard type, shared by link;
 
 ## Pros
 
-- Fastest: built and changed in conversation.
-- Interactive: filters and charts with no work on the reader's side.
+- The default dashboard: shared by link.
 
 ## Cons
 

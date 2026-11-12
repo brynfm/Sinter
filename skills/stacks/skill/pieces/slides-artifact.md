@@ -13,7 +13,7 @@ description: Slides artifact: Claude's deck type, fast and shared by link, downl
 
 ## Pros
 
-- Built and changed in conversation; shared by link.
+- Shared by link.
 - Downloads as .pptx or PDF.
 
 ## Cons

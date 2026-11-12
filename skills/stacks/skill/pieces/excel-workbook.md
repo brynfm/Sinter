@@ -14,15 +14,12 @@ description: Excel dashboard workbook by the built-in xlsx skill: readers filter
 
 ## Pros
 
-- Travels with its data: one file, opens with no Claude access and no account.
-- Readers already know the tool.
+- Travels with its data: one file, opens with no account.
 - Whole-column formulas or tables: any row count once the real rows go in.
 
 ## Cons
 
-- Refresh by hand: new rows pasted in.
-- Sharing = sending a copy; copies drift.
-- Plainer charts and layout than a Data artifact.
+- Real rows pasted in by hand, then a refresh.
 
 ## Lessons
 

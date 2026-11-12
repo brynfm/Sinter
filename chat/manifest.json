@@ -781,7 +781,7 @@
               "count": 1
             },
             {
-              "old": "Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/architecture-review-<timestamp>.html` so each run gets a fresh file. Open it for the user \u2014 `xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows \u2014 and tell them the absolute path.",
+              "old": "Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/architecture-review-<timestamp>.html` so each run gets a fresh file. Open it for the user — `xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows — and tell them the absolute path.",
               "new": "Write the report as a self-contained HTML file; the part for your surface says where it goes and how the user opens it.",
               "count": 1
             }
@@ -1305,12 +1305,12 @@
               "count": 1
             },
             {
-              "old": "brief `\u2026/task-N-brief.md`",
+              "old": "brief `…/task-N-brief.md`",
               "new": "brief `<workspace>/task-N-brief.md`",
               "count": 1
             },
             {
-              "old": "report `\u2026/task-N-report.md`",
+              "old": "report `…/task-N-report.md`",
               "new": "report `<workspace>/task-N-report.md`",
               "count": 1
             },

@@ -14,13 +14,11 @@ description: PowerPoint file by the built-in pptx skill: company template, colle
 
 ## Pros
 
-- Opens wherever PowerPoint does; colleagues edit it.
-- The company template's own masters, fonts and colours.
+- Company template; shown offline or with no sign-in; colleagues edit it in PowerPoint.
 - Confidential: no real figure reaches Claude; a missed token stays visible.
 
 ## Cons
 
-- Slower than a Slides artifact; the layout is checked by rendering the file.
 - Confidential decks: real values typed by hand (the presentation stack's Gaps).
 
 ## Lessons

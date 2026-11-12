@@ -4,23 +4,21 @@ kind: piece
 realm: office
 status: suggested
 proven_by:
-description: Power BI, advice only: a large or live source, many viewers, row-level access; the org's owners build and host it, Claude builds nothing.
+description: Power BI, advice only: a large or live source, many viewers, row-level access; Claude advises and builds nothing.
 ---
 
 ## Pick it when
 
 - Source large or live, many viewers, row-level access per viewer.
-- Claude advises and builds nothing: the data model, measures and layout in words; the org's Power BI owners build, host and license it.
+- Claude advises and builds nothing.
 
 ## Pros
 
-- Scheduled refresh from the live source; access per row and per viewer.
-- Scales past what a workbook or an artifact holds.
+- Fits a large or live source, many viewers, row-level access per viewer.
 
 ## Cons
 
-- Licences, a data gateway and an owner on the org's side.
-- Nothing to test here: advice is unchecked until the org's owners build it.
+- Claude builds nothing: the org's Power BI owners build and host it; advice is unchecked until they do.
 
 ## Lessons
 
