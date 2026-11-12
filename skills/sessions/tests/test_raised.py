@@ -134,7 +134,7 @@ def test_posting_creates_the_issue_then_removes_the_file(tmp_path, capsys):
     assert raised.post(claude, path, run=run, gh='gh') == 0
     assert not path.exists()
     command = run.calls[0]
-    assert command[:3] == ['gh', 'issue', 'create'] and 'Post me' in command and str(path) in command
+    assert command[:3] == ['gh', 'issue', 'create'] and 'Post me' in command
     assert 'issues/30' in capsys.readouterr().out
 
 
@@ -253,3 +253,49 @@ def test_post_refuses_a_report_holding_a_private_name(tmp_path, capsys):
     with pytest.raises(Refusal, match=r'private name at line \d+'):
         raised.post(claude, path, run=run, gh='gh')
     assert run.calls == [] and path.exists()
+
+
+def report(cide, name='2026-11-12-a-report.md', text='# T\n\nRaised on machine-abcd, 2026-11-12\n\nbody\n'):
+    (cide / 'issues').mkdir(exist_ok=True)
+    path = cide / 'issues' / name
+    path.write_text(text, encoding='utf-8')
+    return path
+
+
+@pytest.mark.parametrize('text, why', [
+    ('# T\n\nRaised from: Proj, on box, 2026-11-01\n\nbody\n', 'old report format'),  # review I1: before j97
+    (f'# T\n\nseen on {platform.node()} today\n', 'private name at line 3'),  # this machine's name, no names file
+])
+def test_with_no_names_file_an_old_report_or_the_host_is_refused(tmp_path, text, why):
+    claude, cide = tmp_path / 'claude', installed(tmp_path / 'claude', tmp_path / 'CIDE')
+    path = report(cide, text=text)
+    run = gh_says()
+    with pytest.raises(Refusal, match=why):
+        raised.post(claude, path, run=run, gh='gh')
+    assert run.calls == [] and path.exists()
+
+
+@pytest.mark.parametrize('name', ['.github-open.json', 'notes.txt', '.hidden.md', 'sub/2026-11-12-x.md',
+                                  '../2026-11-12-x.md'])
+def test_only_a_report_the_raise_step_writes_is_posted(tmp_path, name):  # review M5
+    claude, cide = tmp_path / 'claude', installed(tmp_path / 'claude', tmp_path / 'CIDE')
+    (cide / 'issues' / 'sub').mkdir(parents=True)
+    path = report(cide, name=name)
+    run = gh_says()
+    with pytest.raises(Refusal, match='issues folder'):
+        raised.post(claude, path, run=run, gh='gh')
+    assert run.calls == [] and path.exists()
+
+
+def test_gh_gets_the_scanned_text_never_gh_repo_and_the_user_hears_no_list(tmp_path, monkeypatch, capsys):
+    """Review M3 (GH_REPO would steer gh off CIDE's repo), M4 (the text posted is the text scanned), M6."""
+    monkeypatch.setenv('GH_REPO', 'other/repo')
+    claude, cide = tmp_path / 'claude', installed(tmp_path / 'claude', tmp_path / 'CIDE')
+    path = report(cide)
+    text = path.read_text(encoding='utf-8')
+    run = gh_says('https://github.com/o/r/issues/1\n')
+    assert raised.post(claude, path, run=run, gh='gh') == 0
+    command, given = run.calls[0], run.options[0]
+    assert command[command.index('--body-file') + 1] == '-' and given['input'] == text
+    assert 'GH_REPO' not in given['env']
+    assert 'No private-names list here' in capsys.readouterr().out

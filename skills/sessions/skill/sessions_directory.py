@@ -511,7 +511,8 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
     """Refuses a command only the user's terminal may run. First test: CLAUDE_CODE_SESSION_ID, set by a session (and
     the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell). Then
     (F2) a Claude Code process above this one: a child can drop the variable, not its parents. List unreadable (a
-    sandbox, no `ps`) -> the variable alone. Limit: a process whose parent has exited is cut off from the tree."""
+    sandbox, no `ps`) -> the variable alone. Limit: a process whose parent has exited is cut off from the tree. The
+    lister runs by fixed path with its own PATH: a caller's PATH or PSModulePath cannot blind it."""
     if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(TERMINAL_ONLY)
     rows = (processes or _process_rows)()

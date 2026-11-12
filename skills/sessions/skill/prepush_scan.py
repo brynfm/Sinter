@@ -136,8 +136,8 @@ def added_lines(diff: str) -> list[tuple[str, int, str]]:
 SHOW = ['-c', 'core.quotePath=false', 'show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color',
         '--text', '--format=', '-m', '--first-parent', '--root']
 # Each path a commit adds, changes or renames to (F4): an empty file or a pure rename has no added line naming it.
-# Deleted paths left out: already on the remote. `-z`: names unquoted.
-NAMES = ['show', '--no-ext-diff', '--no-relative', '--format=', '--name-only', '-z', '--diff-filter=d', '-m',
+# Modified and deleted paths left out: their names are already on the remote (M2). `-z`: names unquoted.
+NAMES = ['show', '--no-ext-diff', '--no-relative', '--format=', '--name-only', '-z', '--diff-filter=ACR', '-m',
          '--first-parent', '--root']
 
 

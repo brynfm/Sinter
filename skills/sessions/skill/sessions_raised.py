@@ -10,6 +10,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -39,6 +40,9 @@ TAKEN = re.compile(r'#(\d+)\b')
 MACHINE_LABEL = 'machine-label.txt'  # in <config>/cide: this machine's generic name on a report (F22)
 LABEL = re.compile(r'machine-[0-9a-f]{4}')
 NOT_IN_ISSUES = "Only a report in CIDE's issues folder ({folder}) is posted: raise it there first."
+REPORT_NAME = re.compile(r'\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md')  # as `_new_path` names them
+LEGACY = re.compile(r'^Raised from: ', re.MULTILINE)
+NO_NAMES = "No private-names list here: checked for keys and this machine's name only."
 
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -270,19 +274,28 @@ def post(claude: Path, path: Path, run: Run = subprocess.run, gh: str | None = N
     folder = cide / ISSUES
     if not path.is_file():
         raise Refusal(f'No such file: {path}. ' + NOT_IN_ISSUES.format(folder=folder))
-    if not _same(path.parent, folder):
+    if not _same(path.parent, folder) or not REPORT_NAME.fullmatch(path.name):  # never the cache, a dotfile (M5)
         raise Refusal(NOT_IN_ISSUES.format(folder=folder))
-    found = prepush_scan.scan(read_text_file(path), prepush_scan.read_names(cide))  # names file: as pack reads it
+    text = read_text_file(path)  # scanned once, posted as read (M4): a rewrite after the scan never reaches gh
+    if LEGACY.search(text):  # before j97: the host and project folder (I1)
+        raise Refusal(f'Not posted, the file stays: old report format in {path}. Replace its `Raised from:` line '
+                      'with `Raised on <machine label>, <date>`.')
+    names = prepush_scan.read_names(cide)  # names file: as pack reads it; only on the machine that builds CIDE
+    host = [platform.node()] if platform.node() else []  # the host: always this machine's to hide (I1)
+    found = prepush_scan.scan(text, names + host)
     if found:
         raise Refusal(f'Not posted, the file stays: {", ".join(dict.fromkeys(found))} in {path}. Reword it first.')
     gh = gh if gh is not None or run is not subprocess.run else gh_path()
     if gh is None:
         print('No gh on this machine: send the file to the owner of CIDE instead.')
         return 1
-    try:
-        done = run([gh, 'issue', 'create', '--title', _file_title(path), '--body-file', str(path)],
-                   capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=GH_SECONDS * 3,
-                   stdin=subprocess.DEVNULL, cwd=cide)
+    if not names:
+        print(NO_NAMES)  # M6: a clean post must not read as names checked
+    try:  # GH_REPO dropped: it outranks cwd and would post to another repo (M3)
+        done = run([gh, 'issue', 'create', '--title', _one_line(text.split('\n', 1)[0].lstrip('# ')),
+                    '--body-file', '-'], input=text, capture_output=True, text=True, encoding='utf-8',
+                   errors='replace', timeout=GH_SECONDS * 3, cwd=cide,
+                   env={key: value for key, value in os.environ.items() if key.upper() != 'GH_REPO'})
     except (OSError, subprocess.SubprocessError) as error:
         print(f'Not posted, the file stays: {error}')
         return 1

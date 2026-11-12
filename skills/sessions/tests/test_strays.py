@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -417,3 +418,13 @@ def test_the_loop_chained_with_a_hanging_command_is_still_a_stray_by_age():
     assert [stray.pid for stray in strays_from(rows)] == [80]
     quoted = r'"C:\Python313\python.exe" "C:\Users\me\.claude\skills\sessions\sessions.py" board --publish --loop'
     assert strays_from(rows[:2] + [proc(81, 80, 'python.exe', 2 * HOUR, 300, quoted)]) == []
+
+
+def test_a_caller_broken_path_or_module_path_still_lists(monkeypatch):
+    """Review M1: a session's script sets PATH or PSModulePath for its child to make the list unreadable, so the
+    terminal-only gate falls back to the variable it dropped. The lister runs from a fixed path, a minimal env."""
+    if read_processes() is None:
+        pytest.skip('no process list on this machine')
+    monkeypatch.setenv('PATH', str(Path(__file__).parent))
+    monkeypatch.setenv('PSModulePath', str(Path(__file__).parent))
+    assert read_processes() is not None

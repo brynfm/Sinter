@@ -222,9 +222,19 @@ def _open_files(pid: int) -> int | None:
         return None
 
 
+def _lister_env(path: str) -> dict[str, str]:
+    # fixed PATH, no PSModulePath: a caller that breaks either must not blind the list (j82 review M1)
+    env = {key: value for key, value in os.environ.items() if key.upper() not in ('PATH', 'PSMODULEPATH')}
+    env['PATH'] = path
+    return env
+
+
 def _read_windows() -> list[Process] | None:
-    ran = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST],
-                         capture_output=True, encoding='utf-8', errors='replace', timeout=30, creationflags=NO_WINDOW)
+    system = os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32')
+    shell = os.path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    ran = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST],
+                         capture_output=True, encoding='utf-8', errors='replace', timeout=30, creationflags=NO_WINDOW,
+                         env=_lister_env(system))
     if ran.returncode != 0:
         return None
     rows = json.loads(ran.stdout)
@@ -234,8 +244,9 @@ def _read_windows() -> list[Process] | None:
 
 def _read_posix() -> list[Process] | None:
     # -ww: with no terminal, procps cuts `args` at 80 columns and a tool call's mark is lost (j48 Linux CI)
-    ran = subprocess.run(['ps', '-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,args='], capture_output=True,
-                         encoding='utf-8', errors='replace', timeout=30)
+    lister = next((path for path in ('/bin/ps', '/usr/bin/ps') if os.path.exists(path)), 'ps')
+    ran = subprocess.run([lister, '-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,args='], capture_output=True,
+                         encoding='utf-8', errors='replace', timeout=30, env=_lister_env('/bin:/usr/bin'))
     if ran.returncode != 0:
         return None
     rows = []

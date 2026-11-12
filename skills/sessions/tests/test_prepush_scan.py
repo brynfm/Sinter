@@ -494,6 +494,20 @@ def test_a_private_name_only_in_a_file_name_is_refused(repo, monkeypatch, capsys
     assert f'{path} (file name): private name at line 1' in capsys.readouterr().err
 
 
+def test_an_edited_file_name_is_not_scanned(repo, monkeypatch):
+    """Review M2: its name is already on the remote; only its added lines are new."""
+    _, folder = repo
+    commit(folder, 'quillon.txt', 'x\n')
+    assert git(folder, 'push', '-q', 'origin', 'main').returncode == 0
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    (folder / 'quillon.txt').write_text('x\ny\n', encoding='utf-8', newline='\n')
+    assert git(folder, 'add', 'quillon.txt').returncode == 0
+    assert git(folder, *COMMIT, 'edit').returncode == 0
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 0
+
+
 def test_a_deleted_file_name_is_not_scanned(repo, monkeypatch):
     """Its name is already on the remote: removing it must not be refused."""
     _, folder = repo
