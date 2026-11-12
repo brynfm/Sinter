@@ -47,7 +47,7 @@ LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where th
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
 # Each old list's own bits, which its kind list dropped: an old name's refusal shows them as the local list to write
-# (renamed_refusal). Generic values only; frozen: the old lists no longer change.
+# (renamed_refusal). Frozen copy of the old tracked lists' own bits (in git history already): they no longer change.
 _OLD_PROFILE = {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'TypeScript', 'C++', 'Rust']}
 OLD_LISTS = {
     'home': {'root': 'C:/Dev', 'profile': _OLD_PROFILE,
@@ -402,9 +402,12 @@ def overlay_source(cide: Path, name: str) -> tuple[Path, dict] | None:
     path = cide / LOCAL_LIST_DEFAULT
     if name == LOCAL or not path.is_file():
         return None
-    own = read_json(path, 'The local list')
+    try:  # review M3: a file no kind install uses (unreadable, or no `base`) never stops one
+        own = read_json(path, 'The local list')
+    except Refusal:
+        return None
     if not isinstance(own, dict):
-        raise Refusal(f'The local list is not a JSON object: {posix(path)}.')
+        return None
     base = own.get('base')
     return (path, own) if isinstance(base, str) and list_name(cide, base) == name else None
 
@@ -426,8 +429,11 @@ def renamed_refusal(ctx: Context, record) -> str | None:
     if ctx.overlay_path is None:
         return (f"{lead}: this machine's own (projects folder, profile, extra extensions) now live in {path}. Write "
                 f'it as below, {then}. Nothing was written.\n{example}')
+    if 'profile' in own and 'profile' not in ctx.machine:  # review M2: the profile rule would turn generic
+        return (f'{lead}, and the local list {path} holds no "profile": the profile rule would lose this machine\'s. '
+                f'Add it as below, {then}. Nothing was written.\n{example}')
     before = getattr(record, 'root', '') or expand(own['root'], ctx.values)
-    if ctx.root_from_flag or ctx.values['root'] == before:
+    if ctx.root_from_flag or _same_folder(ctx.values['root'], before):  # review M8: slashes, case on Windows
         return None
     return (f'{lead}, and this install would move the projects folder from {before} to {ctx.values["root"]} (from '
             f'{ctx.root_source}). Keep it: put its "root" in {path} as below, {then}; or pass --root "<folder>" to '
