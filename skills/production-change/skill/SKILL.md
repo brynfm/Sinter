@@ -1,9 +1,11 @@
 ---
 name: production-change
-description: Plan a production change as a gated change request and runbook, for any ITSM (Halo, ServiceNow, Jira Service Management) or none, then record its outcome; or hand out a project's rollout changes (p<id> rollout). Use for a change request, a maintenance window, a version or firmware upgrade, a config rollback or a migration that needs approval before it runs. Not for organisational change (training, adoption) or a code change's pull request.
+description: Plan a production change as a gated change request and runbook, for any ITSM or none, then record its outcome; or hand out a project's rollout changes (p<id> rollout). Use for a change request, a maintenance window, a version or firmware upgrade, a config rollback or a migration needing approval.
 ---
 
 # production-change: one change, a gated record and runbook, closed on its outcome
+
+Not for organisational change (training, adoption) or a code change's pull request.
 
 Run by the session owning the changed system. Side files:
 `interview.md` (asking), `record.md` (the record), `runbook.md`, `profile-halo.md` (the ITSM profile; Halo example),

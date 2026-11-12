@@ -17,7 +17,7 @@
       "variant": "chat/skills/website/SKILL.md",
       "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
-        "skills/website/skill/SKILL.md": "2abd9410dd0f363f0225e3b92cc46a0f81c7859bebb718b49c6d32979bf57628",
+        "skills/website/skill/SKILL.md": "9332e1d98d306cbb25e83176921ace0bc95a0c58584a0428abf2cdc6ec7dc5fa",
         "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c",
         "skills/website/skill/references/gates.md": "205aedebe2bedac93885f5fd96e42ff3a9843f8d6dae9bd1e5f8b0b32e0c83ed",
         "skills/website/skill/references/seo.md": "0c8212b8a5c33698c13a3fc6869d9c75b9d94f5cc72f4213b96f909084d4ea09"
@@ -79,7 +79,7 @@
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
-        "skills/production-change/skill/SKILL.md": "7882dd4d5e277168ee5f24e3adddfea11d31e8eb6accb69cf861311dd5cf9ce0",
+        "skills/production-change/skill/SKILL.md": "e4bf04e033530669f62fb12e27f8867539ee8e1772173ce53e4edf2929a5dcc5",
         "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
         "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8",
         "skills/production-change/skill/runbook.md": "efc55b7cc91279ef354c3a670883b693b325dd85973d0ffbb5c18e563da02bac"
@@ -134,7 +134,7 @@
       "variant": "chat/skills/project-analysis/SKILL.md",
       "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
-        "skills/project-analysis/skill/SKILL.md": "c8bc5526658c1a025ae835e33964153e82b3849c87b40b520927a679e5241d90",
+        "skills/project-analysis/skill/SKILL.md": "9ee423fe4f3989bebc98765526e2f7d0d9fba5d7738da9c0a0cbc2d91f453b49",
         "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
       },
       "files": [
@@ -710,7 +710,7 @@
       "variant": "chat/skills/project-design/SKILL.md",
       "variant_of": "skills/project-design/skill/SKILL.md",
       "pins": {
-        "skills/project-design/skill/SKILL.md": "f278fb9f714614f94f4852588a67811597172f223673a90bb63606f44afcb2b2",
+        "skills/project-design/skill/SKILL.md": "f0e4abea437960fedb09d3fc2c85937a3f10453f17b7e488284c1aebc94d3a69",
         "skills/project-design/skill/design-template.md": "cc9967b18182a236b4ade0f3195220cbc3b86b0866f4cc31a4bddd6c49b952c6",
         "skills/project-design/skill/handovers.md": "202c54d26c8e33d588d4aa28e8187716199abacc6e66805ec4277bb6d2503921"
       },
@@ -737,7 +737,7 @@
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
       "pins": {
-        "skills/project-report/skill/SKILL.md": "bfa92c0c2d6d18e0d4b22506c5ae1974262c9ca783493649af6102d3c59c2f14",
+        "skills/project-report/skill/SKILL.md": "5b4de3db10737248fbdd39d268d320ea22aa6dc2eb1d1b4c4c3a6c0befd90f21",
         "skills/project-report/skill/report-template.md": "5ccd69c87a5bfdc75beee1f1e8d770524ca8259aad3abff64186d720b78bfbfa"
       },
       "files": [

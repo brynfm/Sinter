@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: Find and message the other Claude sessions working on this project; each owns one part of it. Use before asking another session a question or handing it work; when a task, or part of one, belongs to another session's part; when told to contact a session by name or subject; when a question, handover or hand-back from another session arrives; to set a project up, register what this session handles, list every project's sessions, suggest sessions to start, or work with the project's coordinator.
+description: Find and message this project's other Claude sessions, each owning a part. Use before asking or handing work to another session; when work is another's part; when told to contact one; when its question, handover or hand-back arrives; to set a project up, register, list sessions, or the coordinator.
 ---
 
 # sessions: find the session that owns the work, and work with it

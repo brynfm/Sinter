@@ -1,9 +1,11 @@
 ---
 name: project-design
-description: Drive a project's design phase across sessions - the shape of a chosen product or of a feature built across sessions, its questions handed to each domain's session, their answers and the seams between pieces recorded, an exit gate, then each build piece handed out as an ordered task. Use for p<id> design, a chosen product's architecture across domains (network, compute, storage, identity, certificates), a feature built across sessions (each piece by its owner), or closing a design. Not for a feature or piece of code one session builds (superpowers:brainstorming does that, in that session).
+description: Drive a project's design phase (p<id> design) across domains (network, compute, storage, identity) and sessions - questions per domain session, seams recorded, an exit gate, build pieces as ordered tasks. Use for a chosen product's architecture, a feature built across sessions, or closing a design.
 ---
 
 # project-design: the chosen option, across domain sessions, to ordered build tasks
+
+Not for a feature or piece of code one session builds (superpowers:brainstorming does that, in that session).
 
 Run by the project's lead session; the coordinator never runs it.
 Before it: `/project-analysis`. Handover shapes: `handovers.md`. Doc

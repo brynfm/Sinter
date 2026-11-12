@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: Use when a task would go better with an outside agent tool CIDE installs only per project. Reverse engineering software without its source (binary, installer, Electron app, APK, game build, firmware, capture) -> REA; the session working a web page itself (click, screenshot, console, network, record a test) -> Playwright CLI; which Claude Code automations suit a codebase -> claude-code-setup; a checked HTML diagram or one-page explainer -> archify; a web page that must not look generated, with Node -> Hallmark. Proposes it; sets it up on the user's yes.
+description: For a task needing a per-project outside tool - software without source (binary, APK, firmware) -> REA; working a web page (click, screenshot, console) -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; a page that must not look generated -> Hallmark.
 ---
 
 # toolbox: outside tools, proposed when the work needs one

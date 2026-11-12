@@ -1,6 +1,6 @@
 ---
 name: redesign-page
-description: Redesign or create a page of the Dash GUI via Claude Design (claude.ai), then merge the returned self-contained HTML mockup into the codebase through ONE shared design-token + component-class architecture (no per-page CSS). Use when the user runs /redesign-page, references redesigning or creating a GUI page, wants to turn a Claude Design HTML artifact into Dash layout code, or asks about the app's styling/theme architecture.
+description: Redesign or create a Dash GUI page via Claude Design, then merge the returned HTML mockup into code through one shared design-token + component-class system. Use for /redesign-page, redesigning or creating a GUI page, a Claude Design artifact into Dash code, or the app's styling/theme setup.
 ---
 
 # Redesign Page

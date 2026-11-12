@@ -121,7 +121,7 @@ def test_design_serves_a_feature_across_sessions_and_its_seams():
     skill = skill_text('project-design')
     description = skill.split('\n')[2]
     assert 'a feature built across sessions' in description
-    assert 'one session builds' in description  # still not for a feature one session builds alone
+    assert 'one session builds' in skill  # still not for a feature one session builds alone (body: description cap)
     assert 'Seams.' in skill
     assert 'meeting the seams' in skill_text('project-design', 'handovers.md')
     assert 'a feature built across sessions' in (SKILLS / 'sessions' / 'skill' / 'projects.md').read_text(encoding='utf-8')

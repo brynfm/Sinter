@@ -1,9 +1,11 @@
 ---
 name: project-report
-description: Write a status report on a project, or on every open project, for people outside the sessions - a boss, a team - from CIDE's own numbers - state, % done by task count, phases, the due date and its reason, done since the last report, in progress, held and blocked work, decisions needed, next. Use for "status report", "how is p<id> going", "weekly update for my boss", "all projects". Not for pushing a project into Asana or another tracker (project-tracker).
+description: Write a status report on one or every open project for people outside the sessions (a boss, a team) from CIDE's numbers - state, % done, due date, done since last, in progress, blocked, decisions, next. Use for "status report", "how is p<id> going", "weekly update for my boss", "all projects".
 ---
 
 # project-report: a project's or the portfolio's status, from the numbers
+
+Not for pushing a project into Asana or another tracker (project-tracker).
 
 Read-only on every project: any session runs it, on request only; never `go`.
 Built-in shape: `report-template.md`.

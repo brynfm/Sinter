@@ -1,9 +1,11 @@
 ---
 name: project-analysis
-description: Take a project's need to a recorded decision - requirements, a fair options study (what we have, do nothing, candidate products), money cost, a recommendation, the user's decision. Use when choosing which product or approach delivers a capability ("how do we do secrets", "which SIEM"), or for a project's analysis phase (p<id> analysis). Not for analysing code, a bug or a failure (diagnosing-bugs), nor for designing a feature (superpowers:brainstorming).
+description: Take a project's need to a recorded decision - requirements, a fair options study (what we have, do nothing, products), money cost, a recommendation, the user's decision. Use when choosing which product or approach delivers a capability ("which SIEM"), or for p<id> analysis.
 ---
 
 # project-analysis: a need to a recorded decision
+
+Not for analysing code, a bug or a failure (diagnosing-bugs), nor for designing a feature (superpowers:brainstorming).
 
 Run by the project's lead session (`/sessions`, projects.md); the coordinator never runs it.
 Next phase: `/project-design`.

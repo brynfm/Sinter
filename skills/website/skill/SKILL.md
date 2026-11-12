@@ -1,9 +1,11 @@
 ---
 name: website
-description: Use when building or auditing a public web page or site (landing page, product or game site, docs page; not app screens, dashboards or game UI). Honest content with marked gaps for unknown facts, rules against the generated look, a Python checker run until clean, and a light SEO check. Where Node is installed, the toolbox's Hallmark is the heavier option.
+description: Use when building or auditing a public web page or site (landing page, product or game site, docs page). Honest content with marked gaps, rules against the generated look, a Python checker run until clean, a light SEO check. With Node, the toolbox's Hallmark is the heavier option.
 ---
 
 # website: public pages that read as designed, with no invented facts
+
+Not for app screens, dashboards or game UI.
 
 A build mode, an audit mode and an SEO check, around one checker: `python ${CLAUDE_SKILL_DIR}/check.py`.
 Python only; `--render` needs Playwright for Python and a browser (Edge on Windows does). Nothing paid, no account.

@@ -1,9 +1,11 @@
 ---
 name: project-tracker
-description: Mirror a CIDE project into an outside tracker (Asana, Jira, GitHub Projects, Linear) one way, through whatever connector the session has, and report what colleagues changed there. Use for "put p<id> in Asana", "sync the tracker", "push the project to Jira". Run by the project's lead. Not for writing a status report (project-report) or for importing work from a tracker.
+description: Mirror a CIDE project one way into an outside tracker (Asana, Jira, GitHub Projects, Linear) through the session's connector, and report what colleagues changed there. Use for "put p<id> in Asana", "sync the tracker", "push the project to Jira". Run by the project's lead.
 ---
 
 # project-tracker: the project, mirrored one way into the workspace's tracker
+
+Not for writing a status report (project-report) or for importing work from a tracker.
 
 Run by the project's lead only; the coordinator does no project work.
 Profile shape and the Asana example: `tracker-asana.md`.
