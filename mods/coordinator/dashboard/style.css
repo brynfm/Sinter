@@ -12,7 +12,6 @@
 /* tokens:begin (generated: make_themes.py) */
 :root {
   --scrim: #0d1012;
-  --window: #0d1012;
   --raised: #13161a;
   --track: #1c2024;
   --hover: #253542;
@@ -35,7 +34,6 @@
 }
 :root[data-theme="light"] {
   --scrim: #f1f4f6;
-  --window: #f1f4f6;
   --raised: #ffffff;
   --track: #e4e8ec;
   --hover: #c9dcec;
@@ -58,7 +56,6 @@
 }
 :root[data-theme="dark"] {
   --scrim: #1d2228;
-  --window: #1d2228;
   --raised: #242a30;
   --track: #2c323a;
   --hover: #334759;

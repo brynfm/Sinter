@@ -42,16 +42,55 @@ def test_page_loads_only_its_own_files():
     assert all((FONTS / Path(font).name).is_file() for font in fonts)
 
 
-def test_the_page_draws_in_theme_tokens_except_its_data_hues():
+def test_the_page_draws_in_theme_tokens_alone():
     # j23: a colour written into the drawing code stays the same in every theme: black dots on the light one.
+    # j105 D25: the project hues went, so no hex is left in the drawing code at all.
     source = (PAGE / 'app.ts').read_text(encoding='utf-8')
-    written = [line for line in source.splitlines() if re.search(r'#[0-9a-fA-F]{3,8}', line)]
-    assert all(re.match(r"\s*(cide:|'light':|'dark':|const NONE = )", line) for line in written), written
+    assert [line for line in source.splitlines() if re.search(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])', line)] == []
+
+
+def test_the_hex_rule_catches_a_colour_and_leaves_a_template_text():
+    hexed = re.compile(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])')
+    assert hexed.search("fill: '#ff7a3d',") and hexed.search('stroke="#000"')
+    assert not hexed.search('throw new Error(`index.html has no #${id}`)')
 
 
 def test_date_warning_draws_amber():
     css = (PAGE / 'style.css').read_text(encoding='utf-8')
-    assert re.search(r'\.row \.state \{[^}]*color: var\(--amber\)', css)
+    assert re.search(r'[.]project [.]date-state [{][^}]*color: var[(]--amber[)]', css)
+
+
+def test_every_fold_takes_a_focus_ring():
+    # The folds are the page's only controls besides the theme switch: a keyboard must see where it is.
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    assert re.search(r'(?m)^summary:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]', css)
+    assert re.search(r'[.]theme-switch button:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]', css)
+    assert not re.search(r'outline: *(none|0)[; ]', css)
+    assert 'tabindex' not in (PAGE / 'app.ts').read_text(encoding='utf-8')
+
+
+def test_no_boxes_brackets_or_capitals():
+    # j105 D2, D13: sections sit on the page ground under a hairline; no corner brackets, tracking or capitals.
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    assert not re.search(r'[.]win[ {,]|--bracket|text-transform|letter-spacing|::after', css)
+    # The one full border: the theme switch's buttons (clear, then the outline colour when pressed).
+    assert re.findall(r'[{ ]border: [^;]*;', css) == [' border: 1px solid transparent;']
+    assert re.findall(r'border-radius: [^;]*;', css) == ['border-radius: 3px;']
+
+
+def test_columns_stack_then_sit_three_abreast():
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    assert '.columns { display: grid; grid-template-columns: minmax(0, 1fr);' in css
+    wide = css[css.index('@media (min-width: 720px)'):]
+    assert '.columns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }' in wide
+    assert '.column.done { order: -1; }' in wide
+    # app.ts opens the Done fold at the same width the columns sit side by side.
+    assert "const WIDE = '(min-width: 720px)'" in (PAGE / 'app.ts').read_text(encoding='utf-8')
+
+
+def test_the_window_token_is_gone_with_the_boxes():
+    for name in SOURCES:
+        assert '--window' not in (PAGE / name).read_text(encoding='utf-8'), name
 
 
 def test_sessions_tier_runs_when_the_page_fonts_change():
