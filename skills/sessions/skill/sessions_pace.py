@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -171,12 +171,13 @@ def paced(base: int, forward: ForwardPace | None) -> int:
     return max(1, min(base + PACE_EXTRA_MAX, _round(base * forward.rho)))
 
 
-def places_now(day: Day, coordinator: Coordinator, project: Path, now: datetime) -> tuple[int, str | None]:
+def places_now(day: Day, coordinator: Coordinator, project: Path, now: datetime,
+               env: Mapping[str, str] | None = None) -> tuple[int, str | None]:
     """The day's places at once now, and why when the pace moved it: `day.at_once` while the pace is off."""
     if not day.pace:
         return day.at_once, None
     ledger = _budget(coordinator.data.get('budget'))
-    pace = forward_pace(load_accounts(accounts_path()), project_usage(project), now, ledger.week_days)
+    pace = forward_pace(load_accounts(accounts_path(env)), project_usage(project), now, ledger.week_days)
     places = paced(day.at_once, pace)
     if pace is None:
         return places, 'pace on, no week reading yet'

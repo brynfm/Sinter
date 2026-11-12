@@ -305,6 +305,12 @@ def load_session_files(project: Path) -> dict[str, SessionFile]:
 _replace_with_retries = store.replace_with_retries
 
 
+def data_script(name: str, data: dict) -> str:
+    """The data file a `file://` page loads with a script tag, as `window.<name>`; `</` escaped so no text closes the
+    script early. One copy for the board and roadmap pages (review C-F17)."""
+    return f"window.{name} = {json.dumps(data, ensure_ascii=False).replace('</', '<' + chr(92) + '/')};\n"
+
+
 def write_atomic(target: Path, text: str) -> Path:
     """Write a file whole: to a temporary file in the same folder, flushed to disk, then os.replace (review B-F9: a
     crash after the replace never leaves it empty); POSIX also syncs the folder, so the rename itself lasts.

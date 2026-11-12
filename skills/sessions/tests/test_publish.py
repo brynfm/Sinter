@@ -115,7 +115,7 @@ def test_a_board_that_cannot_be_read_lands_in_error_with_no_board(tmp_path, monk
 
 
 def test_the_data_script_cannot_close_its_script_tag():
-    assert publish.data_script({'x': 'a</script>b'}) == 'window.__BOARD__ = {"x": "a<\\/script>b"};\n'
+    assert publish.data_script('__BOARD__', {'x': 'a</script>b'}) == 'window.__BOARD__ = {"x": "a<\\/script>b"};\n'
 
 
 def test_loop_writes_again_every_two_minutes_until_stopped(tmp_path, monkeypatch):

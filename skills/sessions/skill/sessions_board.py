@@ -125,7 +125,8 @@ def _queued_data(item: Queued, directory: Directory) -> dict:
 
 
 def _day_line(coordinator: Coordinator, directory: Directory, holder: Record | None,
-              files: Mapping[str, SessionFile], now: datetime, project: Path) -> str:
+              files: Mapping[str, SessionFile], now: datetime, project: Path,
+              env: Mapping[str, str] | None = None) -> str:
     """The board's line on the coordinator's day: its mode and how its numbers stand."""
     day = coordinator.day
     if day is None:
@@ -136,8 +137,8 @@ def _day_line(coordinator: Coordinator, directory: Directory, holder: Record | N
     total = 'tasks unlimited' if day.total is None else f'{_started_today(day, files.values())} of {day.total} started'
     paused = (f', paused until {_clock(day.paused_until)} ({day.pause_reason})' if day.paused_at(now) else '')
     ledger = _budget(coordinator.data.get('budget'))
-    spent = _spent_text(ledger, now, weighted_used(ledger, load_accounts(accounts_path()), now))
-    places, why = places_now(day, coordinator, project, now)
+    spent = _spent_text(ledger, now, weighted_used(ledger, load_accounts(accounts_path(env)), now))
+    places, why = places_now(day, coordinator, project, now, env)
     held = (f'{len(holders)} of {places} places held' + (f' ({", ".join(holders)})' if holders else '')
             + (f', {why}' if why else ''))
     return (f'Day: open since {_clock(day.id)}, {"auto" if day.auto else "normal"} day, {held}, '
@@ -320,7 +321,7 @@ def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
 
 def format_board(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
                  now: datetime, state_of: Callable[[int, int | None], State] = process_state,
-                 brief: bool = False) -> str:
+                 brief: bool = False, env: Mapping[str, str] | None = None) -> str:
     """One compact page about the caller's project for its coordinator: each session's state, status line, open
     requests (their job lines, never their text) and wait. The coordinator's own row is the header, with its own
     stuck line, requests and wait under it. Every line is cut at BOARD_LINE_MAX characters but the header's
@@ -343,7 +344,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'You are the coordinator: your instructions are {_coordinator_instructions()}')
         lines += [line for line in [notebook_line(caller.root)] if line]
     if coordinator is not None:
-        lines.append(_day_line(coordinator, directory, holder, files, now, caller.root)
+        lines.append(_day_line(coordinator, directory, holder, files, now, caller.root, env)
                      + (' Remote: on.' if read_remote(caller.root).on else ''))
     head = len(lines)  # these are read whole (a cut path is useless); every line after them is cut
     plan = plan_line(coordinator.data) if coordinator is not None else None
@@ -770,7 +771,8 @@ def _roadmap_at(project: Path) -> str | None:
 
 
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
-               state_of: Callable[[int, int | None], State] = process_state) -> dict:
+               state_of: Callable[[int, int | None], State] = process_state,
+               env: Mapping[str, str] | None = None) -> dict:
     """The board as data, for the coordinator mod (`board --json`): format_board's facts, raw (stamps, minutes,
     flags), never a request's text in `sessions` (open jobs and today's carry theirs: the page shows it on a click,
     spec stage 3, R42). The coordinator is described apart and left out of `sessions`."""
@@ -797,7 +799,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar
-    registry = load_accounts(accounts_path())
+    registry = load_accounts(accounts_path(env))
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
@@ -830,7 +832,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         releases = _releases(coordinator)
         day = coordinator.day
         if day is not None:
-            places, why = places_now(day, coordinator, caller.root, now) if day.open else (day.at_once, None)
+            places, why = places_now(day, coordinator, caller.root, now, env) if day.open else (day.at_once, None)
             data['day'] = {'open': day.open, 'mode': 'auto' if day.auto else 'normal', 'since': day.id,
                            'closed': day.closed or None, 'atOnce': day.at_once, 'total': day.total,
                            'pace': day.pace, 'atOnceNow': places, 'paceNote': why,
@@ -840,7 +842,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                            'pausedUntil': day.paused_until if day.paused_at(now) else None,
                            'pauseReason': day.pause_reason if day.paused_at(now) else None}
         ledger = _budget(coordinator.data.get('budget'))  # defaults before any reading: the page's controls show
-        used = weighted_used(ledger, load_accounts(accounts_path()), now)  # j276 D6: weighted as read
+        used = weighted_used(ledger, load_accounts(accounts_path(env)), now)  # j276 D6: weighted as read
         plain = {key: value for key, value in _budget_data(ledger).items()
                  if key not in ('accounts', 'spentReported')}  # the per-account days stay in the ledger
         data['budget'] = {**plain, 'budget': ledger.share,
@@ -984,7 +986,7 @@ def run_here(root: Path, env: Mapping[str, str], now: datetime,
         print(line)
         return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
-    print(json.dumps(_here_data(board_data(root, caller, directory, files, now, state_of), line)))
+    print(json.dumps(_here_data(board_data(root, caller, directory, files, now, state_of, env), line)))
     return 0
 
 
@@ -1186,7 +1188,7 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     if as_json:
-        print(json.dumps(board_data(root, caller, directory, files, now, state_of)))
+        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
     else:
-        print(format_board(root, caller, directory, files, now, state_of, brief=brief))
+        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env))
     return 0

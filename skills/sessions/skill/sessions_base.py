@@ -162,6 +162,9 @@ SHARED_ADDRESS = ('Shared address {address}: {names}. Claude Code draws a sessio
                   'the rows above give each its own uds: address. For short ones, the user types /rename <its name> '
                   'in each: its name is then its address until it restarts.')
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+# Windows creation flags, one place (review C-F17).
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
+DETACHED_PROCESS = 0x00000008  # no console of its parent's: it outlives the call that started it
 
 # Windows process checks, through kernel32.
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000

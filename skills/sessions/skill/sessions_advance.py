@@ -190,7 +190,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 holding.append(row)
             return holding
 
-        places = places_now(day, current, caller.root, now)[0] if filling and day is not None else 0
+        places = places_now(day, current, caller.root, now, env)[0] if filling and day is not None else 0
         coordinator_name = _holder_name(root, coordinator, caller.records)
         per_job = read_mode(caller.root) == AUTONOMOUS  # j68 T5: a line tied to a job holds only that job's items
         spent_share = past_share(caller.root, now) if filling else None  # j68 T9 (D10): its week's share used

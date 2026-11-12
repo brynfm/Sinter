@@ -4,7 +4,6 @@ whole. Future = counts and order, never a predicted date."""
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import sqlite3
 import tempfile
@@ -19,7 +18,7 @@ from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE a
 from sessions_board import _agents_running, _stuck_job_view, _stuck_on_name, _stuck_work
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
-from sessions_files import _reading, _replace_with_retries, write_atomic
+from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
 from sessions_project_commands import _project_view
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')
@@ -153,11 +152,6 @@ def roadmap_data(conn: store.Connection | None, overview: str | None, name: str,
     return data
 
 
-def data_script(data: dict) -> str:
-    """The data file a `file://` page loads with a script tag; `</` escaped so no text closes the script early."""
-    return f"window.__ROADMAP__ = {json.dumps(data, ensure_ascii=False).replace('</', '<' + chr(92) + '/')};\n"
-
-
 def _read_overview(project: Path) -> str | None:
     try:
         return (project / OVERVIEW).read_text(encoding='utf-8', errors='replace')
@@ -215,6 +209,6 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
                             project_coordinator(caller.root))
     target = caller.root / ROADMAP_FOLDER
     _copy_page(folder, names, target)
-    write_atomic(target / DATA_FILE, data_script(data))
+    write_atomic(target / DATA_FILE, data_script('__ROADMAP__', data))
     print(target / 'index.html')
     return 0

@@ -4,7 +4,6 @@ notices or side-bar requests; the mod stays the main path. The page files are in
 (skills/sessions/includes.json)."""
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
@@ -14,7 +13,7 @@ import sessions_store as store
 from sessions_base import FILES_DIR, NOT_SET_UP, process_state, Refusal, _stamp, State
 from sessions_board import board_data
 from sessions_directory import build_directory, find_caller
-from sessions_files import load_session_files, write_atomic
+from sessions_files import data_script, load_session_files, write_atomic
 from sessions_tokens import start_detached_update
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')  # as the mod's copyPage
@@ -48,11 +47,6 @@ def dashboard_data(board: dict | None, error: str | None, now: datetime) -> dict
                     'log': [], 'notices': [], 'requests': []}}
 
 
-def data_script(data: dict) -> str:
-    """The data file a `file://` page loads with a script tag; `</` escaped so no text closes the script early."""
-    return f"window.__BOARD__ = {json.dumps(data, ensure_ascii=False).replace('</', '<' + chr(92) + '/')};\n"
-
-
 def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
              source: Path) -> tuple[Path, str | None]:
     caller = find_caller(root, env)
@@ -63,12 +57,12 @@ def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callab
     board, error = None, None
     try:
         directory = build_directory(root, env, now, state_of, caller=caller)
-        board = board_data(root, caller, directory, load_session_files(caller.root), now, state_of)
+        board = board_data(root, caller, directory, load_session_files(caller.root), now, state_of, env)
     except Refusal as refusal:
         error = str(refusal)
     except store.StoreBusy:  # another writer holds the database: the next tick tries again
         error = 'The sessions database is busy: the board is written again within two minutes.'
-    return write_atomic(target / 'board-data.js', data_script(dashboard_data(board, error, now))), error
+    return write_atomic(target / 'board-data.js', data_script('__BOARD__', dashboard_data(board, error, now))), error
 
 
 def _start_token_scan(root: Path) -> None:

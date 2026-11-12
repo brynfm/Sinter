@@ -22,8 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import Refusal
-from sessions_busy import NO_WINDOW
+from sessions_base import NO_WINDOW, Refusal
 
 STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
 MAX_AGENT_WORKTREES = 5  # more at once than parallel work needs: piling up

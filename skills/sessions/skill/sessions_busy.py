@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from sessions_base import config_root
+from sessions_base import config_root, NO_WINDOW
 from sessions_setup import read_settings
 from sessions_strays import Stray, machine_lines, machine_state, stray_json, stray_lines
 
@@ -23,7 +23,6 @@ MACHINE_BUSY = 75  # EX_TEMPFAIL: try again later, as a project's own gate pause
 BUSY_AT = {'cpu': 85.0, 'memory': 95.0, 'gpu': 85.0}
 LOAD_NAMES = {'cpu': 'CPU', 'memory': 'memory', 'gpu': 'GPU'}
 SAMPLE_SECONDS = 0.5  # CPU use is measured over this long
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 
 
 def heavy_programs(env: Mapping[str, str]) -> list[tuple[str, bool]]:

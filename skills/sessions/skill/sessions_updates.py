@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from sessions_base import AGREEMENT, Refusal
+from sessions_files import write_atomic
 from sessions_raised import cide_folder, run_raise
 
 CHANGELOG_URL = 'https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md'
@@ -112,11 +113,7 @@ def _read_state(claude: Path) -> dict:
 
 
 def _write_state(claude: Path, state: dict) -> None:
-    path = _state_path(claude)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    temporary.write_text(json.dumps(state, indent=2), encoding='utf-8')
-    os.replace(temporary, path)
+    write_atomic(_state_path(claude), json.dumps(state, indent=2))  # retries a reader's hold on Windows (review C-F17)
 
 
 def _when(text) -> datetime:

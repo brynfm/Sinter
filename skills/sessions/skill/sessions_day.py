@@ -88,7 +88,7 @@ def run_day(root: Path, env: Mapping[str, str], now: datetime, action: str, at_o
     if action == 'pause':
         until, reason = _stamp(_until_moment(now, until or '')), _line('--reason', reason)
     with _coordinating(root, env, state_of) as (caller, coordinator):
-        return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace)
+        return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
 
 
 def _until_moment(now: datetime, until: str) -> datetime:
@@ -137,7 +137,7 @@ def _new_day(current: Day | None, now: datetime, action: str, at_once: int | Non
 
 def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action: str, at_once: int | None,
                 total: int | None, unlimited: bool, auto: bool | None, until: str | None = None,
-                reason: str | None = None, pace: bool | None = None) -> int:
+                reason: str | None = None, pace: bool | None = None, env: Mapping[str, str] | None = None) -> int:
     current = coordinator.day
     if action == 'resume' and current is not None and current.open and not current.paused_at(now):
         print('The day is not paused.')
@@ -145,7 +145,7 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
     day = _new_day(current, now, action, at_once, total, unlimited, auto, until, reason, pace)
     data = {**coordinator.data, 'day': _day_data(day)}
     ledger = _budget(coordinator.data.get('budget'))
-    spent = (_spent_text(ledger, now, weighted_used(ledger, load_accounts(accounts_path()), now))
+    spent = (_spent_text(ledger, now, weighted_used(ledger, load_accounts(accounts_path(env)), now))
              if action == 'open' else None)
     if action in ('open', 'close'):
         data['grants'] = {}
@@ -173,8 +173,8 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
         print(f'Day {"open" if action == "open" else "set"}: {_day_text(day)}.'
               + (f' {spent[0].upper()}{spent[1:]}; day pause stops new work.' if spent else ''))
         if action == 'set' and at_once is not None and day.pace:  # j62: the number alone changes nothing visible
-            print(f'Pace sets places now ({places_now(day, coordinator, caller.root, now)[0]}); --at-once applies when '
-                  'pace is off.')
+            places = places_now(day, coordinator, caller.root, now, env)[0]
+            print(f'Pace sets places now ({places}); --at-once applies when pace is off.')
     return 0
 
 
@@ -808,7 +808,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
             raise Refusal(f"That would pass today's total of {day.total}: {started} started, {elsewhere} cleared for "
                           f'other sessions, and {count} more. Grant fewer, or ask the user.')
     working = _working(coordinator, directory, caller.own, now)
-    places, why = places_now(day, coordinator, caller.root, now)
+    places, why = places_now(day, coordinator, caller.root, now, env)
     if who.session_id not in {other.session_id for other in working} and len(working) >= places:
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'

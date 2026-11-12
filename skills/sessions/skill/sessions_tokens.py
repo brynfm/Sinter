@@ -27,8 +27,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from sessions_base import process_creation_time, process_state, _stamp, State, WARM_MINUTES
-from sessions_busy import busy_reasons, MACHINE_BUSY, NO_WINDOW
+from sessions_base import DETACHED_PROCESS, NO_WINDOW, process_creation_time, process_state, _stamp, State, WARM_MINUTES
+from sessions_busy import busy_reasons, MACHINE_BUSY
 from sessions_tokens_read import (bucket_value, Contribution, LONG_TEST_SECONDS, read_file, ReadState, Source,
                                   UNEXPLAINED)
 
@@ -41,7 +41,6 @@ BUSY_TIMEOUT_MS = 2000
 LOCK_WRITE_SECONDS = 10  # an unreadable lock younger than this is a scan writing it, not junk
 TAIL_BYTES = 4096  # resume check: the bytes before the stored offset must hash as they did when read
 LOG_LINES = 200  # tokens.log keeps this many: the failures a detached scan could not print
-DETACHED_PROCESS = 0x00000008
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 CHANGES_PATH = Path(__file__).with_name('token-changes.json')  # spec Markers: dated cuts, the week columns they aim at
 SUMMARY_WEEKS = 12

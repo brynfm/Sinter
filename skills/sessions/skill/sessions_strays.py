@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sessions_base import NO_WINDOW
+
 LONG_SECONDS = 30 * 60  # past any foreground call (10 min at most): it is in the background
 MANY_HANDLES = 1_000_000  # Git Bash `find` leaks one per entry; ~9M here made a file-owner query 293 ms
 UNREADABLE = 3
@@ -31,7 +33,6 @@ PROCESS_TERMINATE = 0x0001
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 FILETIME_UNIX_EPOCH = 116_444_736_000_000_000  # 1970-01-01 in 100 ns ticks since 1601
 START_TOLERANCE_SECONDS = 5  # judged start = read time - listed age; the list query itself takes ~1-3 s
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 # What only Claude Code's Bash and PowerShell tools put on a command line (2.1.312). A change there empties the report.
 TOOL_CALL = re.compile(r'shell-snapshots[/\\]snapshot-|CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT')
 PROGRAM = re.compile(r'"([^"]+)"|(\S+)')

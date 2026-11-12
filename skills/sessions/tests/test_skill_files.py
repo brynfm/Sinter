@@ -339,3 +339,9 @@ def test_the_agreement_routes_autonomous_decisions_and_keeps_answers_the_users_w
     assert "the lead's and the coordinator's answers stand for <user>" in words
     assert 'never on what <user> keeps there' in words
     assert "`ask --answer` records <user>'s own relayed words only, never a decision taken for <user>" in words
+
+
+def test_the_no_window_flag_is_written_once():
+    # Review C-F17: CREATE_NO_WINDOW in one place (sessions_base.NO_WINDOW), imported where used.
+    counts = {path.name: path.read_text(encoding='utf-8').count('0x08000000') for path in SKILL.glob('*.py')}
+    assert {name: count for name, count in counts.items() if count} == {'sessions_base.py': 1}
