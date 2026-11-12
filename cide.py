@@ -203,6 +203,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
             context = _context(cide_dir, env, record, args.machine, args.machine_file, args.root, choice,
                                bool(args.harness))
+            renamed = config.renamed_refusal(context, record)
+            if renamed:  # before any plan or write: a projects folder or profile never changes quietly
+                raise config.Refusal(renamed)
             claude = context.harness == config.CLAUDE
             for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
                 if given and not claude:

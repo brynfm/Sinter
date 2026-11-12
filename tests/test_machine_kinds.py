@@ -54,14 +54,55 @@ def test_each_old_name_maps_to_a_kind_list_cide_ships():
         assert new in KINDS, old
 
 
-def test_an_old_list_name_maps_to_its_kind_with_a_notice(tmp_path):
-    world = kind_world(tmp_path)
+def old_root_here(monkeypatch, root='{home}/projects'):
+    """The old `home` list's projects folder as this test's world has it (the table holds CIDE's real old lists)."""
+    monkeypatch.setitem(config.OLD_LISTS['home'], 'root', root)
+
+
+def nothing_written(world):
+    return not (world.claude / 'CLAUDE.md').exists() and not (world.claude / 'cide' / 'installed.json').exists()
+
+
+def test_the_old_lists_table_holds_each_old_lists_own_bits_and_nothing_else():
+    assert set(config.OLD_LISTS) == set(config.LIST_RENAMES)
+    for old, own in config.OLD_LISTS.items():
+        assert set(own) <= {'root', 'profile', 'vscode_extensions', 'settings'} and 'root' in own, old
+        assert config.check_profile(own['profile'], old) == own['profile']
+
+
+def test_an_old_list_name_maps_to_its_kind_with_a_notice(tmp_path, monkeypatch):
+    old_root_here(monkeypatch)
+    world = kind_world(tmp_path, OWN)
     code, out = world.run('install', '--machine', 'home')
     assert code == 0, out
     lines = out.splitlines()
     assert lines[0] == NOTICE and out.count('is now') == 1, out
-    assert lines[1].startswith('Machine "windows": '), out
+    assert lines[1].startswith('Machine "windows" (machines/windows.json + '), out
     assert 'Write it: cide.py install --machine windows --apply' in out
+
+
+def test_an_old_name_with_no_local_list_is_refused_and_nothing_written(tmp_path):
+    """Ruling (j104 fix 1): an install never quietly changes a machine's projects folder or profile."""
+    world = kind_world(tmp_path)
+    for argv in (('install', '--machine', 'home'), ('install', '--machine', 'home', '--apply')):
+        code, out = world.run(*argv, now=NOW)
+        assert code == 1 and nothing_written(world), (argv, out)
+        assert out.startswith('Machine list "home" is now "windows"'), out
+        assert f'{posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}' in out and 'Nothing was written.' in out, out
+        assert '"base": "windows"' in out and '"root": "C:/Dev"' in out and '"tier": "full"' in out, out
+        assert 'then: cide.py install --machine windows' in out, out
+    code, out = world.run('install', '--machine', 'windows')  # a new name with no local list: generic, no refusal
+    assert code == 0 and out.startswith('Machine "windows": '), out
+
+
+def test_an_old_name_with_a_local_list_on_another_projects_folder_is_refused_unless_named(tmp_path):
+    world = kind_world(tmp_path, OWN)  # the old home list's folder: C:/Dev; this local list's: {home}/projects
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and nothing_written(world), out
+    assert f'move the projects folder from C:/Dev to {posix(world.home)}/projects' in out, out
+    assert '--root' in out and '"root": "C:/Dev"' in out, out
+    code, out = world.run('install', '--machine', 'home', '--root', str(world.home / 'projects'))
+    assert code == 0, out  # named now: the user's own choice
 
 
 def test_a_list_kept_under_an_old_name_still_wins(tmp_path):
@@ -70,15 +111,23 @@ def test_a_list_kept_under_an_old_name_still_wins(tmp_path):
     assert code == 0 and 'is now' not in out and out.startswith('Machine "home": '), out
 
 
-def test_a_machine_recorded_under_an_old_name_installs_its_kind(tmp_path):
+def test_a_machine_recorded_under_an_old_name_installs_its_kind(tmp_path, monkeypatch):
     world = World(tmp_path)
-    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0  # recorded "home"
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0  # recorded "home", root {home}/dev
     (world.cide / 'machines' / 'home.json').rename(world.cide / 'machines' / 'windows.json')
+    for argv in (('install',), ('install', '--machine', 'windows')):  # recorded old name, no local list: refused
+        code, out = world.run(*argv)
+        assert code == 1 and out.startswith('Machine list "home" is now "windows"'), (argv, out)
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/projects'}))
+    old_root_here(monkeypatch, '{home}/dev')  # the fake old list's folder, where the recorded machine's projects are
+    code, out = world.run('install')  # it would move: refused
+    assert code == 1 and f'from {posix(world.home)}/dev to {posix(world.home)}/projects' in out, out
+    old_root_here(monkeypatch)
     for argv in (('install',), ('install', '--machine', 'home'), ('status',)):
         code, out = world.run(*argv)
         assert code == 0 and out.splitlines()[0] == NOTICE, (argv, out)
     code, out = world.run('install', '--machine', 'windows')  # the new name: no refusal
-    assert code == 0 and out.startswith('Machine "windows": '), out
+    assert code == 0 and out.startswith('Machine "windows" (machines/windows.json + '), out
     assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0  # recorded "windows" now
     assert 'is now' not in world.run('install')[1]
 
@@ -128,8 +177,9 @@ def test_install_sandbox_records_the_rule_in_the_local_list_not_the_kind(tmp_pat
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules': ['profile', 'one', 'sandbox']}
 
 
-def test_an_old_name_with_the_local_list_plans_what_its_old_list_did(tmp_path):
+def test_an_old_name_with_the_local_list_plans_what_its_old_list_did(tmp_path, monkeypatch):
     """The acceptance check in small: one list holding the owner's bits before, kind + local list after."""
+    old_root_here(monkeypatch)
     world = World(tmp_path)
     (world.home / 'projects').mkdir()
     world.machine({**KIND, 'root': '{home}/projects', 'profile': PROFILE})
