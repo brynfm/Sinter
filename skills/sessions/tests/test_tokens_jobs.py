@@ -113,7 +113,7 @@ def test_closing_the_current_job_returns_to_none_and_closing_another_does_not(tm
             + event('m4', 4, 'e4', ['job', 'j6', 'current'])  # none
             + event('m5', 5, 'e5', ['status', '--job-done', 'j6', '--doing', '', '--next', 'j7'])  # j6 -> none
             + event('m6', 6, 'e6', ['job', 'j7', 'current'])  # none
-            + event('m7', 7, 'e7', ['job', 'j7', 'dropped'])  # j7 -> none
+            + event('m7', 7, 'e7', ['job', 'j7', 'drop'])  # j7 -> none
             + plain_call('m8', at(8)))
     contribution, state = read(tmp_path, text)
     assert calls_by_job(contribution) == {'': 4, 'j5': 2, 'j6': 1, 'j7': 1} and state.job == ''
@@ -206,10 +206,10 @@ def test_chunked_reads_are_not_rereads_and_the_same_range_twice_is(tmp_path):
 
 
 def test_a_compaction_starts_a_new_read_segment(tmp_path):
-    text = (read_call(1, 'r1', {'file_path': '/w/a.py'}) + compact(at(2), 5000, 1000)
-            + read_call(3, 'r2', {'file_path': '/w/a.py'}))
+    text = (read_call(1, 'r1', {'file_path': '/work/a.py'}) + compact(at(2), 5000, 1000)
+            + read_call(3, 'r2', {'file_path': '/work/a.py'}))
     contribution, _ = read(tmp_path, text)
-    assert contribution.reads == {('', 0, '/w/a.py', ''): 1, ('', 1, '/w/a.py', ''): 1}
+    assert contribution.reads == {('', 0, '/work/a.py', ''): 1, ('', 1, '/work/a.py', ''): 1}
 
 
 # -- the store: tables, agents, resolver (spec items 3-4)
@@ -474,3 +474,71 @@ def test_the_weights_have_one_source_and_the_mod_names_it():
     for weight, field in (('1.25', 'cache_creation_input_tokens'), ('0.1', 'cache_read_input_tokens'),
                           ('5', 'output_tokens')):
         assert f'{weight} * usage.{field}' in mod
+
+
+# -- fix round 1 (review .superpowers/j71-taskA-review.md)
+
+def test_every_cli_form_of_a_close_or_a_current_is_an_event():
+    # I1: sessions_base JOB_ACTIONS = done, drop, current, reopen; bare `job done|drop` and `--job-done`: the current.
+    cases = {('job', 'j7', 'drop'): [('clear', 'j7')], ('job', 'j7', 'dropped'): [('clear', 'j7')],
+             ('job', 'done'): [('clear', '')], ('job', 'drop'): [('clear', '')],
+             ('status', '--job-done'): [('clear', '')], ('status', '--job-done', '--doing', 'x'): [('clear', '')],
+             ('status', '--job-done=j6'): [('clear', 'j6')], ('job', 'j7', 'reopen'): [('current', 'j7')],
+             ('go', '--entry=j4'): [('go', 'j4')], ('job', 'current'): [], ('job', 'new', 'Fix job done twice'): []}
+    for args, events in cases.items():
+        assert tokens.job_events(SESSIONS, {'args': list(args)}) == events, args
+
+
+def test_a_bare_close_clears_the_current_job_and_reopen_makes_one_current(tmp_path):
+    text = (event('m1', 1, 'g1', ['go', '--entry', 'j5'], 'Go: cleared.')
+            + event('m2', 2, 'e1', ['status', '--job-done', '--next', 'j6'])  # j5 -> none
+            + event('m3', 3, 'e2', ['job', 'j5', 'reopen'])  # none -> j5
+            + event('m4', 4, 'e3', ['job', 'drop'])  # j5 -> none
+            + plain_call('m5', at(5)))
+    contribution, state = read(tmp_path, text)
+    assert calls_by_job(contribution) == {'': 3, 'j5': 2} and state.job == ''
+
+
+def test_only_the_sessions_py_command_of_a_shell_text_is_read():
+    # M1: a grep of sessions.py names it, runs none of its commands.
+    assert tokens.job_events('Bash', {'command': 'grep -n "job j5 done" C:/x/sessions.py'}) == []
+    assert tokens.job_events('Bash', {'command': 'echo job j5 done; python sessions.py go --entry j6 | tail'}) == [
+        ('go', 'j6')]
+
+
+def test_a_command_the_sessions_tool_refused_takes_no_effect(tmp_path):
+    # M2: the coordinator tool answers a refused command with a last line `(exit N)`, never is_error.
+    text = (event('m1', 1, 'e1', ['job', 'j7', 'current'], 'No job j7.\n(exit 1)')
+            + event('m2', 2, 'e2', ['job', 'j8', 'current'], 'j8 is current.\n(exit 0)')
+            + plain_call('m3', at(3)))
+    contribution, state = read(tmp_path, text)
+    assert calls_by_job(contribution) == {'': 2, 'j8': 1} and state.job == 'j8'
+
+
+def test_job_rows_on_a_store_not_yet_scanned_since_layout_2_are_empty(tmp_path):
+    # M3: read_store opens a layout-2 store unmigrated: no job tables yet.
+    write(main_path(tmp_path), main_text())
+    update(tmp_path)
+    to_layout_2(tmp_path)
+    connection = store.read_store(tmp_path)
+    assert connection is not None
+    try:
+        assert store.job_rows(connection) == [] and store.jobless_transcripts(connection) == 0
+    finally:
+        connection.close()
+
+
+def test_a_copied_agent_call_in_another_transcript_does_not_take_the_agent(tmp_path):
+    # M4: a fork copies the Agent call (same tool_use id) under another job: the parent's own call counts.
+    write(main_path(tmp_path), main_text())
+    fork = tmp_path / 'projects' / KEY / 'session-9.jsonl'
+    write(fork, event('m1', 1, 'g1', ['go', '--entry', 'j9'], 'Go.')
+          + plain_call('m2', at(3), tool_uses=[('ag1', 'Agent', {'prompt': 'Build it'})]))
+    write(agent_path(tmp_path), agent_text(), meta())
+    update(tmp_path)
+    assert figures(tmp_path)[(KEY, 'j5')][3] == 1 and figures(tmp_path)[(KEY, 'j9')][3] == 0
+
+
+def test_a_git_bash_path_folds_with_its_windows_form():
+    # M5: folded only; repo-relative needs the project root, which the reader does not know.
+    assert tokens.read_key('/c/Dev/CIDE/README.md') == tokens.read_key('C:/Dev/CIDE/readme.md') == 'c:/dev/cide/readme.md'
