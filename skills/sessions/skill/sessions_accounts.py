@@ -40,7 +40,8 @@ class RegistryUnreadable(Refusal):
 class Account:
     """One weekly reset anchor's entry (D2). `seven_day` and `five_hour` are the newest reading's windows
     ({'percentUsed', 'resetsAt'}), read at `at`; `fable` the Fable weekly window, same shape, read apart
-    (`usage --fable`, j74); an older record has none."""
+    (`usage --fable`, j74) at `fable_read_at` (j116 I1); `fable` None with a read time = the probe found no Fable
+    window. An older record has neither: no read time reads stale."""
     anchor: int
     state: str  # seen | tracked | ignored
     name: str | None
@@ -57,6 +58,7 @@ class Account:
     snoozed_at: str | None  # "not now": not prompted again until switched in after it (D3)
     retired: bool = False
     fable: dict | None = None
+    fable_read_at: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -182,7 +184,8 @@ def _account(item: object) -> Account | None:
                    first_seen=first_seen, last_seen=last_seen, history=_history(item.get('history')),
                    seven_day=_window(item.get('sevenDay')), five_hour=_window(item.get('fiveHour')), at=at,
                    switched_in_at=_string(item.get('switchedInAt')), snoozed_at=_string(item.get('snoozedAt')),
-                   retired=item.get('retired') is True, fable=_window(item.get('fable')))
+                   retired=item.get('retired') is True, fable=_window(item.get('fable')),
+                   fable_read_at=_string(item.get('fableReadAt')))
 
 
 def load(path: Path) -> Registry:
@@ -233,7 +236,8 @@ def _entry(account: Account) -> dict:
             'size': account.size, 'kind': account.kind, 'firstSeen': account.first_seen,
             'lastSeen': account.last_seen, 'history': list(account.history), 'sevenDay': account.seven_day,
             'fiveHour': account.five_hour, 'at': account.at, 'switchedInAt': account.switched_in_at,
-            'snoozedAt': account.snoozed_at, 'retired': account.retired, 'fable': account.fable}
+            'snoozedAt': account.snoozed_at, 'retired': account.retired, 'fable': account.fable,
+            'fableReadAt': account.fable_read_at}
 
 
 def _save(path: Path, registry: Registry) -> None:
@@ -358,13 +362,15 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
         return accounts[index]
 
 
-def record_fable(path: Path, fable: dict | None, week_resets: str | None) -> Account | None:
-    """Put the Fable weekly window on the probed account (`usage --fable`, j74): the one whose anchor matches the
-    reply's seven-day reset, else the registry's newest. Never names the account in use: the reading is not the
-    session's. None when no account matches or `fable` is malformed. Raises Refusal when the registry stays locked,
-    RegistryUnreadable when it cannot be read, OSError when it cannot be written."""
-    window, anchor = _window(fable), anchor_of(week_resets)
-    if window is None:
+def record_fable(path: Path, fable: dict | None, week_resets: str | None, at: str) -> Account | None:
+    """Put the Fable weekly window, read at `at`, on the probed account (`usage --fable`, j74; read time j116 I1):
+    the one whose anchor matches the reply's seven-day reset, else the registry's newest. `fable` None: the probe
+    found no Fable window, recorded as such. A reading older than the account's is dropped. Never names the account
+    in use: the reading is not the session's. None when no account matches, `fable` is malformed or `at` is no
+    moment. Raises Refusal when the registry stays locked, RegistryUnreadable when it cannot be read, OSError when
+    it cannot be written."""
+    window, anchor, moment = _window(fable), anchor_of(week_resets), _parse_moment(at)
+    if (fable is not None and window is None) or moment is None:
         return None
     with file_lock(path.with_suffix('.lock'), REGISTRY_BUSY):
         registry = load_for_write(path)
@@ -373,7 +379,9 @@ def record_fable(path: Path, fable: dict | None, week_resets: str | None) -> Acc
             (place for place, item in enumerate(accounts) if item.anchor == registry.newest_anchor), None)
         if index is None:
             return None
-        accounts[index] = dataclasses.replace(accounts[index], fable=window)
+        if not _after(moment, accounts[index].fable_read_at):
+            return accounts[index]  # another probe's newer reading stands
+        accounts[index] = dataclasses.replace(accounts[index], fable=window, fable_read_at=at)
         _save(path, Registry(tuple(accounts), registry.newest_anchor, registry.newest_at))
         return accounts[index]
 
@@ -461,14 +469,23 @@ def _settings(account: Account, plan: str | None, size: float | None, name: str 
                                name=name if name is not None else new_name)
 
 
+def _fable_source(newer: Account, older: Account) -> Account:
+    """Of two accounts merged, the one whose Fable reading is newer: by read time; else (older records) the one
+    holding a window."""
+    if _later(older.fable_read_at, newer.fable_read_at) or (newer.fable is None and newer.fable_read_at is None):
+        return older
+    return newer
+
+
 def _merged(into: Account, seen: Account, now: datetime) -> Account:
     """`moved`: the tracked account takes the seen anchor and keeps its name, plan and size; its old anchor goes to
     history; the newer of the two readings is kept."""
     newer = seen if _later(seen.at, into.at) else into
+    fable_from = _fable_source(newer, into if newer is seen else seen)
     return dataclasses.replace(
         into, anchor=seen.anchor, history=into.history + ({'anchor': into.anchor, 'until': _stamp(now)},),
         seven_day=newer.seven_day, five_hour=newer.five_hour, at=newer.at,
-        fable=newer.fable or (into if newer is seen else seen).fable,
+        fable=fable_from.fable, fable_read_at=fable_from.fable_read_at,
         first_seen=_earliest(into.first_seen, seen.first_seen),
         last_seen=seen.last_seen if _later(seen.last_seen, into.last_seen) else into.last_seen,
         switched_in_at=_latest(into.switched_in_at, seen.switched_in_at))
