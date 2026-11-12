@@ -209,6 +209,7 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     record.machine, record.cide, record.commit = ctx.machine_name, posix(ctx.cide), cide_version(ctx.cide)
     if ctx.root_from_flag:
         record.root = ctx.values['root']
+    record.projects_folder = ctx.values['root']
     record.harness = ctx.harness if ctx.harness != CLAUDE else ''
     record.files = {item.id: planning.sha(item.new) for item in items if item.entry is None and item.new is not None}
     record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}

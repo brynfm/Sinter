@@ -56,12 +56,13 @@ def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
 
 
 def projects_root(claude: Path, home: Path, record) -> Path | None:
-    """install --root as recorded, else the recorded machine list's root, else the default; {home}, {claude}, {cide}
+    """install --root as recorded, else the folder the last install used, else the recorded machine list's root
+    (records from before j104), else the default; {home}, {claude}, {cide}
     expanded. Mirrors cidelib/doctor.py _recorded_root and config.py _root, which this hook cannot import. None when the
     record cannot be read; the machine name must be a plain name (no path), the list is read up to LIST_READ_BYTES."""
     try:
         cide = Path(record['cide'])
-        root = record.get('root')
+        root = record.get('root') or record.get('projects_folder')
         machine = record.get('machine')
         if not root and isinstance(machine, str) and machine:
             if machine != 'local' and not MACHINE_NAME.fullmatch(machine):

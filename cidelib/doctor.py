@@ -218,8 +218,9 @@ def _claude_dir(claude: Path, record: dict) -> dict:
 
 
 def _recorded_root(probes: Probes, cide: Path, claude: Path, record: dict) -> Path | None:
-    """The record's root (install --root); else the recorded machine list's root, {home} and {claude} expanded."""
-    root = record.get('root')
+    """The record's root (install --root); else the folder the last install used; else the recorded machine list's
+    root (records from before j104); {home} and {claude} expanded."""
+    root = record.get('root') or record.get('projects_folder')
     machine = record.get('machine')
     if not root and isinstance(machine, str) and machine:
         listed = claude / 'cide' / 'machine.json' if machine == 'local' else cide / 'machines' / f'{machine}.json'

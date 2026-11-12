@@ -42,6 +42,15 @@ def test_apply_writes_the_plan_skill_md_last_and_the_record_last(tmp_path, monke
     assert 'Nothing to write.' in world.run('install')[1]
 
 
+def test_the_record_keeps_the_projects_folder_the_install_used(tmp_path):
+    # j104 review M1: the notice hook and doctor read it, so a root held in a local list or under an old name counts
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.run('install', '--machine', 'home', '--apply', now=NOW)
+    record = plan.load_record(world.claude)
+    assert record.projects_folder == 'C:/Dev' and record.root == ''
+
+
 def test_machine_is_required_until_the_first_apply_and_cannot_change_silently(tmp_path):
     world = World(tmp_path)
     code, out = world.run('install')
