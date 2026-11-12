@@ -5,13 +5,15 @@ that: on adds, off removes. Attended mode: the set is shown, and changes nothing
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _stamp, AGREEMENT, find_transcript, NOT_SET_UP, process_state, read_title, Refusal, State
+from sessions_base import (_stamp, AGREEMENT, find_transcript, NOT_SET_UP, process_state, read_title, Record, Refusal,
+                           State)
 from sessions_coordination import holder_record, project_coordinator
+from sessions_day import _is_coordinator
 from sessions_directory import (build_directory, Caller, find_caller, resolve_session, _session_caller,
                                 _terminal_caller)
 from sessions_files import _reading, _writing, load_session_files
@@ -29,9 +31,12 @@ class KeySession:
     why: str  # `lead of p<id>` | `coordinator` | `flag`
 
 
-def key_sessions(project: Path) -> list[KeySession]:
-    """Leads of open projects in project order (none -> the coordinator's holder), then the flags: on adds (why
-    `flag`), off removes. Name: the session's record's, else None."""
+def key_sessions(project: Path, records: Iterable[Record] = (),
+                 state_of: Callable[[int, int | None], State] | None = None) -> list[KeySession]:
+    """Leads of open projects in project order (none -> the coordinator), then the flags: on adds (why `flag`), off
+    removes. The coordinator is the holder's running process's current conversation id when `records` show it (as
+    run_key counts it: /clear keeps the role), else the id that took the role. Flags match the id shown. Name: the
+    session's record's, else None."""
     with _reading(project) as conn:
         leads = store.open_project_leads(conn) if conn is not None else {}
         flags = store.key_flags(conn) if conn is not None else {}
@@ -39,7 +44,9 @@ def key_sessions(project: Path) -> list[KeySession]:
     if not found:
         coordinator = project_coordinator(project)
         if coordinator is not None and coordinator.holder:
-            found[coordinator.holder] = 'coordinator'
+            running = holder_record(coordinator, records, state_of or process_state)
+            current = running.session_id if running is not None else ''
+            found[current or coordinator.holder] = 'coordinator'
     for session_id, on in flags.items():
         if on:
             found.setdefault(session_id, 'flag')
@@ -50,8 +57,9 @@ def key_sessions(project: Path) -> list[KeySession]:
             for session_id, why in found.items()]
 
 
-def is_key(project: Path, session_id: str | None) -> bool:
-    return bool(session_id) and any(key.session_id == session_id for key in key_sessions(project))
+def is_key(project: Path, session_id: str | None, records: Iterable[Record] = (),
+           state_of: Callable[[int, int | None], State] | None = None) -> bool:
+    return bool(session_id) and any(key.session_id == session_id for key in key_sessions(project, records, state_of))
 
 
 def _shown_name(root: Path, key: KeySession) -> str:
@@ -60,15 +68,6 @@ def _shown_name(root: Path, key: KeySession) -> str:
         return key.name
     transcript = find_transcript(root, key.session_id)
     return (read_title(transcript, key.session_id) if transcript else None) or key.session_id[:8]
-
-
-def _is_coordinator(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
-    """The caller is the running holder of its project's coordinator role (as sessions_day's)."""
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
-        return False
-    holder = holder_record(coordinator, caller.records, state_of)
-    return holder is not None and caller.own is not None and holder.pid == caller.own.pid
 
 
 def _coordinator_ids(caller: Caller, state_of: Callable[[int, int | None], State]) -> set[str]:
@@ -118,7 +117,8 @@ def run_key(root: Path, env: Mapping[str, str], now: datetime, target: str | Non
             raise Refusal(WHO_MAY)
         with _reading(project) as conn:
             leads = store.open_project_leads(conn) if conn is not None else {}
-        allowed = _is_coordinator(caller, state_of) or (
+        coordinator = project_coordinator(project)
+        allowed = (coordinator is not None and _is_coordinator(caller, coordinator, state_of)) or (
             caller.session_id in leads and who.session_id in _coordinator_ids(caller, state_of))
         if not allowed:
             raise Refusal(WHO_MAY)

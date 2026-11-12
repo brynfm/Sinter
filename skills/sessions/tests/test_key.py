@@ -4,11 +4,12 @@ and by a lead for the coordinator."""
 import pytest
 
 import sessions
+import sessions_fable as fable
 import sessions_key as key
 import sessions_store as store
 from sessions_base import Refusal
-from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, jsonl, me,
-                     project, put_file, title, write_transcript)
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl, me,
+                     project, put_file, title, write_record, write_transcript)
 
 AT = '2026-10-06T19:00:00Z'
 
@@ -83,6 +84,18 @@ def test_no_lead_means_the_coordinator(tmp_path):
     setting(tmp_path, leads=())
     assert whys(tmp_path) == [(SID_C, 'coordinator')]
     assert key.is_key(project(tmp_path), SID_C)
+
+
+def test_the_coordinator_after_a_clear_is_key_when_there_is_no_lead(tmp_path, monkeypatch):
+    """M2: the process that took the role runs under a new conversation id; run_key counts it, so does the key set."""
+    setting(tmp_path, leads=())
+    write_record(tmp_path, 102, SID_D)  # /clear: process 102, new conversation id
+    monkeypatch.setattr(key, 'process_state', alive)
+    caller = sessions.find_caller(tmp_path, me(tmp_path, sid=SID_D, pid=102), need_records=False)
+    assert key.is_key(project(tmp_path), SID_D, caller.records)
+    assert whys(tmp_path) == [(SID_C, 'coordinator')]  # no records: the holder's own id
+    assert [k.session_id for k in key.key_sessions(project(tmp_path), caller.records)] == [SID_D]
+    assert fable._autonomous_key(tmp_path, me(tmp_path, sid=SID_D, pid=102)) == (True, True)
 
 
 def test_flag_on_adds_and_flag_off_removes(tmp_path):
@@ -171,9 +184,10 @@ def test_the_command_line_lists_the_key_sessions(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ['guns: lead of p1']
 
 
-def test_session_without_on_or_off_is_a_usage_error(tmp_path):
+def test_session_without_on_or_off_is_a_usage_error(tmp_path, capsys):
     setting(tmp_path)
     with pytest.raises(SystemExit) as stopped:
         cli(tmp_path, 'key', 'ships', CLAUDE_CODE_SESSION_ID=SID_C, CLAUDE_PID='102')
     assert stopped.value.code == 2
+    assert 'needs on or off' in capsys.readouterr().err
     assert flags(tmp_path) == {}

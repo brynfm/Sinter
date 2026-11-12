@@ -390,6 +390,7 @@ export type BoardFableGuard = {
   readAt: string | null
   resetsAt: string | null
   unattended: boolean
+  cause: 'zero' | 'headless' | 'share' | 'unknown' | null // j108 D2: why the verdict is opus; null when fable
   reason: string
 }
 
