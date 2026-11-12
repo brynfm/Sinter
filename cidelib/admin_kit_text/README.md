@@ -36,7 +36,7 @@ Please weigh these:
 - `coordinator` can submit a prompt to the user's own coordinator session without the user typing it, and sends messages between that user's sessions. It deletes that user's old subagent transcripts and can change their conversation retention setting.
 - Mods are not sandboxed, and on native Windows Claude Code has no sandbox at all.
 
-The mods' own code makes no network calls. Two things around it can. The coordinator's status page loads fonts from Google when opened in a browser. And `sessions.py` reads CIDE's issue list with `gh` when `gh` is installed and signed in, and fetches Anthropic's changelog and model table when someone runs its `updates` command.
+The mods' own code makes no network calls, and the coordinator's status page uses the installed font. One thing around it can: `sessions.py` reads CIDE's issue list with `gh` when `gh` is installed and signed in, and fetches Anthropic's changelog and model table when someone runs its `updates` command.
 
 The mods are the requester's own code, shipped as TypeScript source with no licence file. `claude plugin validate` may report `LICENSE_MISSING` or `ICON_MISSING`: those concern the public plugin directory and do not stop the mods loading.
 

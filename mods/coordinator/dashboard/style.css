@@ -3,6 +3,10 @@
    warning amber for what needs the user and nothing else, critical red only as a fill. One family, JetBrains Mono.
    Designed for a narrow side panel first; wide windows get columns. */
 
+/* D-F16: the installed font first, else the roadmap page's bundled copy beside this folder; never a font service. */
+@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono"), url("../roadmap/fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), url("../roadmap/fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
+
 :root {
   --scrim: #000000;
   --window: #050505;

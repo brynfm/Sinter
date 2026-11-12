@@ -227,7 +227,7 @@ def test_the_text_lists_each_process_call_and_no_mod_uses_the_network():
 
 
 def test_only_the_named_hosts_are_addressed_in_the_mods():
-    allowed = {'fonts.googleapis.com', 'fonts.gstatic.com', 'www.w3.org'}
+    allowed = {'www.w3.org'}  # D-F16: the board's font is local, no font service
     for name in PLUGINS:
         for path in (ROOT / 'mods' / name).rglob('*'):
             if path.is_file() and not {'tests', 'test', 'node_modules'} & set(path.parts) and path.suffix in (
@@ -239,11 +239,11 @@ def test_only_the_named_hosts_are_addressed_in_the_mods():
 def test_the_text_names_what_an_admin_must_weigh():
     readme = (admin_kit.TEXT / 'README.md').read_text(encoding='utf-8')
     mods = (admin_kit.TEXT / 'MODS.md').read_text(encoding='utf-8')
-    assert 'sessions.py' in readme and 'can submit a prompt' in readme and 'fonts from Google' in readme and '`gh`' in readme
+    assert 'sessions.py' in readme and 'can submit a prompt' in readme and '`gh`' in readme
+    assert 'Google' not in readme and 'googleapis' not in mods and 'installed font' in readme
     assert 'cleanupPeriodDays' in mods and 'toast.ps1' in mods
     assert (ROOT / 'mods' / 'coordinator' / 'scripts' / 'toast.ps1').is_file()
-    assert 'fonts.googleapis.com' in (ROOT / 'mods' / 'coordinator' / 'dashboard' / 'index.html').read_text(
-        encoding='utf-8')
+    assert 'https://' not in (ROOT / 'mods' / 'coordinator' / 'dashboard' / 'index.html').read_text(encoding='utf-8')
     for name in PLUGINS:
         assert f'## {name}' in mods and f'`{name}`' in readme
 

@@ -40,7 +40,7 @@ Processes it starts:
 - `uname -s`, and `python -c` to read a process id
 - a notification command: on Windows `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File scripts/toast.ps1` from its folder; elsewhere the system's own
 
-Network: none from the mod's own code. The page `dashboard/index.html` loads fonts from `fonts.googleapis.com` and `fonts.gstatic.com` when opened in a browser.
+Network: none from the mod's own code. The page `dashboard/index.html` uses the installed JetBrains Mono, else the copy bundled with the roadmap page; it loads nothing from the internet.
 
 Files: reads and writes under the Claude folder and the project's `.claude/`. Writes nothing to its install folder.
 
