@@ -7,27 +7,81 @@
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("../roadmap/fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("../roadmap/fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
 
+/* Colours, font and bold weight per theme: mods/build/palette.json by role, written here by make_themes.py. Never
+   edit between the markers; no colour is written anywhere else in this file (cide-look/test/tokens.test.js). */
+/* tokens:begin (generated: make_themes.py) */
 :root {
-  --scrim: #000000;
-  --window: #050505;
-  --raised: #0d0d0d;
-  --track: #161616;
-  --hover: #242832;
-  --line: #151515;
-  --outline: #2a2a2a;
-  --text: #ffffff;
-  --text-dim: #c2c2c2;
-  --text-muted: #8b93a7;
-  --ghost: #4a4a4a;
-  --accent: #9fb3c8;
-  --amber: #ffdd7c;
-  --red: #f96c59;
-  --tint-ghost: rgba(74, 74, 74, 0.35);
-  --tint-shine: rgba(255, 255, 255, 0.38);
-  --tint-accent: rgba(159, 179, 200, 0.16);
-  --tint-amber: rgba(255, 221, 124, 0.2);
+  --scrim: #0d1012;
+  --window: #0d1012;
+  --raised: #13161a;
+  --track: #1c2024;
+  --hover: #253542;
+  --line: #1f2225;
+  --outline: #31363b;
+  --text: #f2f4f5;
+  --text-dim: #cbced2;
+  --text-muted: #999fa6;
+  --ghost: #5e646a;
+  --accent: #8abee7;
+  --amber: #f6cf6d;
+  --red: #fb7668;
+  --tint-accent: rgba(138, 190, 231, 0.14);
+  --tint-amber: rgba(246, 207, 109, 0.14);
+  --tint-ghost: rgba(153, 159, 166, 0.25);
+  --tint-shine: rgba(242, 244, 245, 0.3);
   --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --bold: 700;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --scrim: #f1f4f6;
+  --window: #f1f4f6;
+  --raised: #ffffff;
+  --track: #e4e8ec;
+  --hover: #c9dcec;
+  --line: #dbdee2;
+  --outline: #bfc5ca;
+  --text: #101418;
+  --text-dim: #292e34;
+  --text-muted: #545c64;
+  --ghost: #80878e;
+  --accent: #00538b;
+  --amber: #7c5000;
+  --red: #ac1a1c;
+  --tint-accent: rgba(0, 83, 139, 0.14);
+  --tint-amber: rgba(124, 80, 0, 0.14);
+  --tint-ghost: rgba(84, 92, 100, 0.25);
+  --tint-shine: rgba(16, 20, 24, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --scrim: #1d2228;
+  --window: #1d2228;
+  --raised: #242a30;
+  --track: #2c323a;
+  --hover: #334759;
+  --line: #2e3339;
+  --outline: #414950;
+  --text: #f5f7f9;
+  --text-dim: #d7dbe0;
+  --text-muted: #adb5be;
+  --ghost: #6e757e;
+  --accent: #8dc5f1;
+  --amber: #f7cb65;
+  --red: #ff948a;
+  --tint-accent: rgba(141, 197, 241, 0.14);
+  --tint-amber: rgba(247, 203, 101, 0.14);
+  --tint-ghost: rgba(173, 181, 190, 0.25);
+  --tint-shine: rgba(245, 247, 249, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: dark;
+}
+/* tokens:end */
 
+:root {
   --ease: cubic-bezier(0.215, 0.61, 0.355, 1); /* ease-out cubic */
   --fast: 120ms;
   --mid: 220ms;
@@ -37,8 +91,6 @@
   --gap: 10px;
   --bracket: 18px;
   --bracket-inset: 6px;
-
-  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -891,26 +943,8 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 
 .roadmap-link[hidden] { display: none; }
 
-/* j23: the plain themes. CIDE keeps the tokens above and its look. Light: blue accent. Dark: green accent. Standard fonts,
-   no brackets, sentence case. Side bar: follows VS Code's theme; a browser tab: its own switch (app.ts). */
-:root[data-theme="light"] {
-  --scrim: #f3f4f6; --window: #ffffff; --raised: #f8f9fb; --track: #e8eaee; --hover: #dfe3e8; --line: #eceef1;
-  --outline: #d5d9df; --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2;
-  --accent: #0b5cc2; --amber: #8a5a00; --red: #c62828;
-  --tint-ghost: rgba(92, 100, 112, 0.25); --tint-shine: rgba(0, 0, 0, 0.18); --tint-accent: rgba(11, 92, 194, 0.14);
-  --tint-amber: rgba(138, 90, 0, 0.16);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  --scrim: #15191e; --window: #1b2027; --raised: #20262d; --track: #2c333c; --hover: #38414c; --line: #262c34;
-  --outline: #38404a; --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d;
-  --accent: #3fb950; --amber: #e3b341; --red: #ff7b72;
-  --tint-ghost: rgba(162, 171, 182, 0.2); --tint-shine: rgba(255, 255, 255, 0.28); --tint-accent: rgba(63, 185, 80, 0.16);
-  --tint-amber: rgba(227, 179, 65, 0.18);
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  color-scheme: dark;
-}
+/* j23: the plain themes, Light and Dark: their tokens are in the generated block at the top, the same accent as CIDE.
+   Standard fonts, no brackets, sentence case. Side bar: follows VS Code's theme; a browser tab: its own switch (app.ts). */
 :root:is([data-theme="light"], [data-theme="dark"]) .w-head::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-head::after,
 :root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::after { display: none; }
 :root:is([data-theme="light"], [data-theme="dark"]) .display { letter-spacing: 0; text-transform: none; font-weight: 600; }

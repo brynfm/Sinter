@@ -1,12 +1,79 @@
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
-/* Graphite Steel: the board's tokens (coordinator/dashboard/style.css). Data hues: app.ts, this page's maps only. */
+/* The board's tokens, per theme: mods/build/palette.json by role, written here by make_themes.py. Never edit between
+   the markers; no colour is written anywhere else in this file. Data hues: app.ts, this page's maps only. */
+/* tokens:begin (generated: make_themes.py) */
 :root {
-  --scrim: #000; --window: #050505; --track: #161616; --line: #151515; --outline: #2a2a2a;
-  --text: #fff; --text-dim: #c2c2c2; --text-muted: #8b93a7; --ghost: #4a4a4a; --accent: #9fb3c8; --amber: #ffdd7c;
-  --pad: 16px; --gap: 10px; --bracket: 18px; --bracket-inset: 6px; color-scheme: dark;
-  --font: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --scrim: #0d1012;
+  --window: #0d1012;
+  --raised: #13161a;
+  --track: #1c2024;
+  --hover: #253542;
+  --line: #1f2225;
+  --outline: #31363b;
+  --text: #f2f4f5;
+  --text-dim: #cbced2;
+  --text-muted: #999fa6;
+  --ghost: #5e646a;
+  --accent: #8abee7;
+  --amber: #f6cf6d;
+  --red: #fb7668;
+  --tint-accent: rgba(138, 190, 231, 0.14);
+  --tint-amber: rgba(246, 207, 109, 0.14);
+  --tint-ghost: rgba(153, 159, 166, 0.25);
+  --tint-shine: rgba(242, 244, 245, 0.3);
+  --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --bold: 700;
+  color-scheme: dark;
 }
+:root[data-theme="light"] {
+  --scrim: #f1f4f6;
+  --window: #f1f4f6;
+  --raised: #ffffff;
+  --track: #e4e8ec;
+  --hover: #c9dcec;
+  --line: #dbdee2;
+  --outline: #bfc5ca;
+  --text: #101418;
+  --text-dim: #292e34;
+  --text-muted: #545c64;
+  --ghost: #80878e;
+  --accent: #00538b;
+  --amber: #7c5000;
+  --red: #ac1a1c;
+  --tint-accent: rgba(0, 83, 139, 0.14);
+  --tint-amber: rgba(124, 80, 0, 0.14);
+  --tint-ghost: rgba(84, 92, 100, 0.25);
+  --tint-shine: rgba(16, 20, 24, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --scrim: #1d2228;
+  --window: #1d2228;
+  --raised: #242a30;
+  --track: #2c323a;
+  --hover: #334759;
+  --line: #2e3339;
+  --outline: #414950;
+  --text: #f5f7f9;
+  --text-dim: #d7dbe0;
+  --text-muted: #adb5be;
+  --ghost: #6e757e;
+  --accent: #8dc5f1;
+  --amber: #f7cb65;
+  --red: #ff948a;
+  --tint-accent: rgba(141, 197, 241, 0.14);
+  --tint-amber: rgba(247, 203, 101, 0.14);
+  --tint-ghost: rgba(173, 181, 190, 0.25);
+  --tint-shine: rgba(245, 247, 249, 0.3);
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  color-scheme: dark;
+}
+/* tokens:end */
+:root { --pad: 16px; --gap: 10px; --bracket: 18px; --bracket-inset: 6px; }
 * { box-sizing: border-box; }
 html, body { background: var(--scrim); }
 body { margin: 0; color: var(--text); font: 13px/1.45 var(--font); font-variant-ligatures: none; -webkit-font-smoothing: antialiased; }
@@ -67,19 +134,7 @@ svg text { font-family: inherit; fill: var(--text-dim); }
 .empty { color: var(--text-muted); }
 @media (max-width: 960px) { .page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "map" "now" "ahead" "line" "days"; } }
 
-/* j23: the plain themes, the board's values (coordinator/dashboard/style.css). The switch is in the header (app.ts). */
-:root[data-theme="light"] {
-  --scrim: #f3f4f6; --window: #ffffff; --track: #e8eaee; --line: #eceef1; --outline: #d5d9df;
-  --text: #14171a; --text-dim: #2f353d; --text-muted: #5c6470; --ghost: #a3a9b2; --accent: #0b5cc2; --amber: #8a5a00;
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  --scrim: #15191e; --window: #1b2027; --track: #2c333c; --line: #262c34; --outline: #38404a;
-  --text: #f2f4f7; --text-dim: #cdd3da; --text-muted: #a2abb6; --ghost: #59626d; --accent: #3fb950; --amber: #e3b341;
-  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  color-scheme: dark;
-}
+/* j23: the plain themes, Light and Dark: their tokens are in the generated block at the top. The switch is in the header (app.ts). */
 :root:is([data-theme="light"], [data-theme="dark"]) .w-head::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-head::after { display: none; }
 :root:is([data-theme="light"], [data-theme="dark"]) .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
 :root:is([data-theme="light"], [data-theme="dark"]) .label { letter-spacing: 0; text-transform: none; }

@@ -220,7 +220,11 @@
       "name": "cide-look",
       "budget_seconds": 10,
       "paths": ["mods/cide-look/**"],
-      "command": ["{node}", "--test", "mods/cide-look/test/contrast.test.js", "mods/cide-look/test/look.test.js"],
+      "inputs": ["mods/build/make_themes.py", "mods/build/palette.json", "mods/build/theme-template.json",
+                 "mods/coordinator/dashboard/style.css", "mods/coordinator/dashboard/app.ts",
+                 "mods/coordinator/roadmap/style.css", "mods/coordinator/roadmap/app.ts"],
+      "command": ["{node}", "--test", "mods/cide-look/test/contrast.test.js", "mods/cide-look/test/look.test.js",
+                  "mods/cide-look/test/tokens.test.js"],
       "one": ["{node}", "--test", "{test}"]
     },
     {
