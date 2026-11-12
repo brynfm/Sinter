@@ -59,6 +59,7 @@ export const DESK_META_WAIT_MS = 60_000
 // Records outlive an end (a resume adds to its cost); past this many, the oldest ended go.
 export const DESK_RECORDS_KEPT = 100
 // Input-equivalent tokens (docs/2026-10-24-capture-and-agent-cost.md): input 1, cache write 1.25, read 0.1, output 5.
+// Source: INPUT_EQUIVALENT_WEIGHTS in skills/sessions/skill/sessions_tokens.py; change it there first, then here.
 export const stepCost = (usage: StepUsage) => usage.input_tokens + 1.25 * usage.cache_creation_input_tokens
   + 0.1 * usage.cache_read_input_tokens + 5 * usage.output_tokens
 // The context the next request carries (guard/hooks/cap.ts reads it the same way).

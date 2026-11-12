@@ -58,6 +58,26 @@ LONG_TEST_SECONDS = 180  # a test run longer than this is `test_runs_long`
 # Sent entries remembered by uuid, so a compaction's preserved segment (seen 7-35 entries) keeps its categories;
 # past the bound its oldest entries are lost and fall to system and tools.
 RECORD_KEPT = 120
+# Job attribution (j71, docs/2026-11-12-tokens-per-job-spec.md items 1-5): each call counts for the job current at its
+# line, set by the transcript's own sessions.py job events, taking effect from the call after the event's result.
+JOB_VERSION = 1  # raise when job attribution changes: a stored read below it gets a job-only pass (sessions_tokens)
+JOB_EVENT_IDS_KEPT = 256  # tool_use ids whose events took effect: a copy of one takes none
+THINKING_CHARS_PER_TOKEN = 4  # thinking text of a call no entry of which carries thinking_tokens: an estimate
+JOB_TOOL_PREFIXES = ('tool:', 'mcp:')  # categories that are a job's tool tokens
+SESSIONS_TOOLS = frozenset({'mcp__coordinator__sessions'})  # its input: {"args": [...]}, sessions.py's arguments
+AGENT_TOOLS = frozenset({'Agent', 'Task'})
+SESSIONS_SCRIPT = re.compile(r'\bsessions\.py\b')  # a shell command's text is read for events only when it names it
+# go --entry jN | job jN current|done|dropped | backlog done jN | status ... --job-done jN. `\b` after the digits:
+# a plan label (`j90B`) is no job.
+JOB_EVENT = re.compile(r'''\bgo\b[^;&|\n]*?--entry[ =]['"]?j(?P<go>\d+)\b'''
+                       r'''|\bjob\s+['"]?j(?P<job>\d+)\b['"]?\s+(?P<verb>current|done|dropped)\b'''
+                       r'''|\bbacklog\s+done\s+['"]?j(?P<backlog>\d+)\b'''
+                       r'''|\bstatus\b[^;&|\n]*?--job-done[ =]['"]?j(?P<status>\d+)\b''')
+GO_ANSWER = re.compile(r'\s*Go\b')  # go's answer when it clears the entry; else (Stop ...) the job stays
+JOB_ID = re.compile(r'\bj(\d+)\b')
+BRIEF_JOB = re.compile(r'^\s*Job:\s*j(\d+)\b', re.M)  # an agent brief's `Job: jN` line
+WORKTREE = re.compile(r'(^|/)\.(?:claude/)?worktrees/[^/]+/')  # `.claude/worktrees/<x>/`, `.worktrees/<x>/`
+WINDOWS_PATH = re.compile(r'^[A-Za-z]:')
 
 SYSTEM = 'system and tools'
 OUTPUT_KEPT = 'output kept'
@@ -115,6 +135,9 @@ class Source:
     meta_model: str
     meta_effort: str
     warm_minutes: int  # cache TTL assumed until a call's usage names one (sessions_base WARM_MINUTES)
+    tool_use_id: str = ''  # an agent's meta toolUseId: the parent's Agent call that started it
+    description: str = ''  # an agent's meta description
+    depth: int = 0  # an agent's meta spawnDepth
 
 
 @dataclass
@@ -187,6 +210,18 @@ class ReadState:
     calls: int = 0  # calls counted in this transcript
     first_call: list[str] = field(default_factory=list)  # day, project, model, effort of the first call
     seen: str = ''  # base64 of every entry's uuid_mark (8 bytes each), in read order: a uuid again = a copy
+    # Job attribution (j71): JOB_STATE_FIELDS, which a job-only pass hands to a stored read (with_job_state).
+    job: str = ''  # the job current now, `j<N>`; '' = none, where a transcript starts
+    job_pending: dict[str, list] = field(default_factory=dict)  # tool_use id -> its [event, job]s, until its result
+    job_applied: list[str] = field(default_factory=list)  # tool_use ids whose events took effect (JOB_EVENT_IDS_KEPT)
+    last_job: str = ''  # the open call's job: its later entries add there
+    thinking_so_far: int = 0  # the open call's thinking_tokens: the most any of its entries carried
+    thinking_exact: bool = False  # an entry of the open call carried thinking_tokens
+    thinking_chars: int = 0  # the open call's thinking text, while none of its entries carried thinking_tokens
+    segment: int = 0  # compact_boundary lines read so far: a read's segment
+    brief_seen: bool = False  # an agent's first user entry, its brief, read
+    brief_job: str = ''  # that brief's `Job: j<N>` line
+    job_version: int = 0  # JOB_VERSION once the job figures cover the transcript from its first line
 
     def to_json(self) -> dict:
         return json.loads(json.dumps(self.__dict__))
@@ -200,11 +235,120 @@ class ReadState:
         return state
 
 
+JOB_STATE_FIELDS = ('job', 'job_pending', 'job_applied', 'last_job', 'thinking_so_far', 'thinking_exact',
+                    'thinking_chars', 'segment', 'brief_seen', 'brief_job', 'job_version')
+JOB_COUNTS = ('calls', 'uncached', 'cache_write', 'cache_read', 'output', 'thinking', 'thinking_estimated', 'reads')
+
+
+@dataclass
+class JobTotals:
+    """One transcript's calls for one job on one day (spec item 4); output includes thinking."""
+    calls: int = 0
+    uncached: int = 0
+    cache_write: int = 0
+    cache_read: int = 0
+    output: int = 0
+    thinking: int = 0  # usage.output_tokens_details.thinking_tokens
+    thinking_estimated: int = 0  # thinking text / THINKING_CHARS_PER_TOKEN: calls none of whose entries carry the figure
+    reads: int = 0  # Read calls
+    first_at: float | None = None  # epoch seconds of the first and the last call
+    last_at: float | None = None
+    tools: dict[str, int] = field(default_factory=dict)  # JOB_TOOL_PREFIXES categories' input, as in `categories`
+
+    def add(self, other: JobTotals) -> None:
+        for name in JOB_COUNTS:
+            setattr(self, name, getattr(self, name) + getattr(other, name))
+        firsts = [value for value in (self.first_at, other.first_at) if value is not None]
+        lasts = [value for value in (self.last_at, other.last_at) if value is not None]
+        self.first_at, self.last_at = (min(firsts) if firsts else None), (max(lasts) if lasts else None)
+        _merge(self.tools, other.tools)
+
+
+@dataclass
+class AgentLink:
+    """An agent transcript's link to the Agent call that started it (spec item 3): resolved at report time."""
+    tool_use_id: str  # meta toolUseId: the parent's Agent call
+    brief_job: str  # its brief's `Job: j<N>` line, else the one job id its meta description names; '' = neither
+    depth: int  # meta spawnDepth
+
+
 @dataclass
 class Contribution:
     buckets: dict[Key, Totals] = field(default_factory=dict)
     agent: AgentStats | None = None
     skipped: dict[str, int] = field(default_factory=dict)  # kind -> lines: new kinds, malformed lines
+    jobs: dict[tuple[str, str], JobTotals] = field(default_factory=dict)  # (job, day) -> its calls
+    reads: dict[tuple[str, int, str, str], int] = field(default_factory=dict)  # (job, segment, read_key, range) -> n
+    agent_calls: dict[str, str] = field(default_factory=dict)  # Agent tool_use id -> the job current at that call
+    link: AgentLink | None = None  # an agent transcript's, once its job figures cover it from the start
+
+    def add_jobs(self, other: Contribution) -> None:
+        """Add another read's job parts (a job-only pass, a later read of the same transcript)."""
+        for key, totals in other.jobs.items():
+            self.jobs.setdefault(key, JobTotals()).add(totals)
+        _merge(self.reads, other.reads)
+        self.agent_calls.update(other.agent_calls)
+        self.link = other.link or self.link
+
+    def drop_jobs(self) -> None:
+        """A read whose job figures do not cover its transcript from the start: no job rows (spec item 5)."""
+        self.jobs, self.reads, self.agent_calls, self.link = {}, {}, {}, None
+
+
+def with_job_state(state: ReadState, job_state: ReadState) -> ReadState:
+    """`state` with `job_state`'s JOB_STATE_FIELDS: a job-only pass over a stored read's lines joined to that read, to
+    resume both at once (spec item 5). The two read the same lines, so their open call is the same."""
+    data = state.to_json()
+    data.update({name: value for name, value in job_state.to_json().items() if name in JOB_STATE_FIELDS})
+    return ReadState.from_json(data)
+
+
+def job_events(name: str, arguments: dict) -> list[tuple[str, str]]:
+    """A tool call's job events in text order (spec item 1): ('go' | 'current' | 'clear', 'j<N>'). Read from the
+    sessions tool's args, or a shell command's text when it names sessions.py; any other call has none."""
+    if name in SESSIONS_TOOLS:
+        args = arguments.get('args')
+        text = ' '.join(str(arg) for arg in args) if isinstance(args, list) else _str(args)
+    elif name in SHELL_TOOLS:
+        text = _str(arguments.get('command'))
+        if not SESSIONS_SCRIPT.search(text):
+            return []
+    else:
+        return []
+    events = []
+    for match in JOB_EVENT.finditer(text):
+        go, job, verb, backlog, status = match.group('go', 'job', 'verb', 'backlog', 'status')
+        if go:
+            events.append(('go', 'j' + go))
+        elif job:
+            events.append(('current' if verb == 'current' else 'clear', 'j' + job))
+        else:
+            events.append(('clear', 'j' + (backlog or status)))
+    return events
+
+
+def description_job(text: str) -> str:
+    """The job an agent's meta description names, when it names exactly one."""
+    ids = set(JOB_ID.findall(text))
+    return 'j' + ids.pop() if len(ids) == 1 else ''
+
+
+def read_key(file_path: str) -> str:
+    """A Read's file as job_reads keys it (spec item 4): `/` separators; lower case for a Windows path (drive letter or
+    backslash); a worktree's `.claude/worktrees/<x>/` or `.worktrees/<x>/` taken out, so its file and the main tree's
+    are one."""
+    key = file_path.replace('\\', '/')
+    if WINDOWS_PATH.match(key) or '\\' in file_path:
+        key = key.lower()
+    return WORKTREE.sub(r'\1', key)
+
+
+def read_range(arguments: dict) -> str:
+    """A Read's `offset:limit`; '' = the whole file."""
+    offset, limit = arguments.get('offset'), arguments.get('limit')
+    if offset is None and limit is None:
+        return ''
+    return f"{'' if offset is None else offset}:{'' if limit is None else limit}"
 
 
 def _merge(mine: dict, theirs: dict) -> None:
@@ -532,6 +676,98 @@ class _Reader:
     def _bucket(self, key: Key) -> Totals:
         return self.contribution.buckets.setdefault(key, Totals())
 
+    # -- job attribution (j71)
+
+    def _job_totals(self, job: str, day: str) -> JobTotals:
+        return self.contribution.jobs.setdefault((job, day), JobTotals())
+
+    def _job_call(self, day: str, when: float, numbers: tuple[int, int, int, int]) -> None:
+        """A new call, counted for the job current at its line, as the buckets count it."""
+        state = self.state
+        state.last_job = state.job
+        state.thinking_so_far, state.thinking_exact, state.thinking_chars = 0, False, 0
+        totals = self._job_totals(state.job, day)
+        totals.calls += 1
+        totals.uncached += numbers[0]
+        totals.cache_write += numbers[1]
+        totals.cache_read += numbers[2]
+        totals.output += numbers[3]
+        totals.first_at = when if totals.first_at is None else min(totals.first_at, when)
+        totals.last_at = when if totals.last_at is None else max(totals.last_at, when)
+        for category, tokens in state.running.items():
+            if tokens and category.startswith(JOB_TOOL_PREFIXES):
+                totals.tools[category] = totals.tools.get(category, 0) + tokens
+
+    def _thinking(self, message: dict, usage: dict) -> None:
+        """The open call's thinking (spec item 2): thinking_tokens, the most any of its entries carries. While none
+        carries it, its thinking text at THINKING_CHARS_PER_TOKEN, counted apart; taken back once one does."""
+        state = self.state
+        if len(state.last_key) != 5:
+            return
+        totals = self._job_totals(state.last_job, state.last_key[0])
+        details = _dict(usage.get('output_tokens_details'))
+        if 'thinking_tokens' in details:
+            if not state.thinking_exact:
+                totals.thinking_estimated -= state.thinking_chars // THINKING_CHARS_PER_TOKEN
+                state.thinking_exact, state.thinking_chars = True, 0
+            extra = max(0, _int(details.get('thinking_tokens')) - state.thinking_so_far)
+            totals.thinking += extra
+            state.thinking_so_far += extra
+        elif not state.thinking_exact:
+            content = message.get('content')
+            chars = sum(len(_str(part.get('thinking'))) for part in (content if isinstance(content, list) else [])
+                        if isinstance(part, dict) and part.get('type') == 'thinking')
+            before = state.thinking_chars // THINKING_CHARS_PER_TOKEN
+            state.thinking_chars += chars
+            totals.thinking_estimated += state.thinking_chars // THINKING_CHARS_PER_TOKEN - before
+
+    def _job_tool(self, part: dict) -> None:
+        """A tool call, first seen, in job attribution: a Read, an Agent call, job events waiting for their result."""
+        state = self.state
+        if len(state.last_key) != 5:
+            return
+        use_id, name, arguments = part['id'], str(part.get('name') or ''), _dict(part.get('input'))
+        if name == 'Read':
+            key = (state.last_job, state.segment, read_key(_str(arguments.get('file_path'))), read_range(arguments))
+            self.contribution.reads[key] = self.contribution.reads.get(key, 0) + 1
+            self._job_totals(state.last_job, state.last_key[0]).reads += 1
+        elif name in AGENT_TOOLS:
+            self.contribution.agent_calls[use_id] = state.last_job
+        events = job_events(name, arguments)
+        if events and use_id not in state.job_applied:
+            state.job_pending[use_id] = [list(event) for event in events]
+            for old in list(state.job_pending)[:-TOOL_IDS_KEPT]:
+                del state.job_pending[old]
+
+    def _job_result(self, part: dict) -> None:
+        """A tool result putting its call's job events into effect (spec item 1), from the next call on. A go counts
+        only when answered Go; an error result counts for none."""
+        state = self.state
+        use_id = str(part.get('tool_use_id'))
+        events = state.job_pending.pop(use_id, None)
+        if events is None:
+            return
+        state.job_applied.append(use_id)
+        del state.job_applied[:-JOB_EVENT_IDS_KEPT]
+        if part.get('is_error') is True:
+            return
+        result = part.get('content')
+        text = result if isinstance(result, str) else ''.join(
+            _str(block.get('text')) for block in (result if isinstance(result, list) else []) if isinstance(block, dict))
+        for action, job in events:
+            if action == 'clear':
+                state.job = '' if state.job == job else state.job
+            elif action == 'current' or GO_ANSWER.match(text):
+                state.job = job
+
+    def _brief(self, content: object) -> None:
+        """An agent's first user entry, its brief: the job its `Job: j<N>` line names."""
+        self.state.brief_seen = True
+        if isinstance(content, list):
+            content = '\n'.join(_str(part.get('text')) for part in content if isinstance(part, dict))
+        found = BRIEF_JOB.search(content if isinstance(content, str) else '')
+        self.state.brief_job = 'j' + found.group(1) if found else ''
+
     # -- calls
 
     def _assistant(self, entry: dict, when: float) -> None:
@@ -556,12 +792,14 @@ class _Reader:
             last = state.last_key
             if extra and len(last) == 5:
                 self._bucket((last[0], last[1], last[2], last[3], last[4])).output += extra
+                self._job_totals(state.last_job, last[0]).output += extra
                 if self.source.kind.startswith('agent'):
                     self._agent().output += extra
             state.output_so_far += extra
         else:
             self._call(entry, message, usage, when, (uncached, write, read, output))
             state.last_id = call_id
+        self._thinking(message, usage)
         self._keep_output(message, when)
 
     def _call(self, entry: dict, message: dict, usage: dict, when: float, numbers: tuple[int, int, int, int]) -> None:
@@ -587,6 +825,7 @@ class _Reader:
         totals.output += output
         _merge(totals.categories, {name: value for name, value in state.running.items() if value})
         totals.input_buckets[bucket_of(total)] = totals.input_buckets.get(bucket_of(total), 0) + 1
+        self._job_call(day, when, numbers)
         new = min(write, max(step, 0))
         cache = {'read': read, 'uncached': uncached, 'new': new}
         if write > new:
@@ -681,10 +920,13 @@ class _Reader:
             elif part.get('type') == 'tool_use':
                 self._add(OUTPUT_KEPT, _compact_json(part.get('input')))
                 if isinstance(part.get('id'), str):
+                    repeat = part['id'] in self.state.tools  # a copy of a recent tool call
                     self.state.tools[part['id']] = str(part.get('name') or '?')
                     for old in list(self.state.tools)[:-TOOL_IDS_KEPT]:
                         del self.state.tools[old]
                     self._test_start(part, when)
+                    if not repeat:
+                        self._job_tool(part)
         if isinstance(content, str):
             self._add(OUTPUT_KEPT, len(content))
 
@@ -722,6 +964,8 @@ class _Reader:
         message = entry.get('message')
         content = message.get('content') if isinstance(message, dict) else None
         category = self._user_category(entry)
+        if self.source.kind.startswith('agent') and not self.state.brief_seen:
+            self._brief(content)
         if isinstance(content, str):
             self._add(category, len(content))
             return
@@ -736,6 +980,7 @@ class _Reader:
             elif kind == 'tool_result':
                 name = self.state.tools.get(str(part.get('tool_use_id')), '?')
                 self._test_end(str(part.get('tool_use_id')), when)
+                self._job_result(part)
                 result = part.get('content')
                 if isinstance(result, str):
                     self._add(tool_category(name), len(result))
@@ -811,6 +1056,7 @@ class _Reader:
         totals = self._bucket((day, self._project(), source.kind, model, effort))
         totals.compactions += 1
         totals.compaction_pre += _int(metadata.get('preTokens'))
+        state.segment += 1
         state.running = {}
         state.last_in = 0
         state.first_step = True
@@ -830,16 +1076,23 @@ class _Reader:
                     state.pending_images += item[2]
 
 
-def read_file(path: Path, offset: int, state: ReadState, source: Source) -> tuple[Contribution, int, ReadState]:
-    """Read complete lines from byte `offset`; return this read's contribution, the offset just past the last newline
-    consumed (a half-written last line waits for the next read), and the state to resume from."""
+def read_file(path: Path, offset: int, state: ReadState, source: Source,
+              end: int | None = None) -> tuple[Contribution, int, ReadState]:
+    """Read complete lines from byte `offset` (up to byte `end`, when given); return this read's contribution, the
+    offset just past the last newline consumed (a half-written last line waits for the next read), and the state to
+    resume from. A read from 0 covers the job figures from the start: its state takes JOB_VERSION."""
     reader = _Reader(path, ReadState.from_json(state.to_json()), source)
+    if offset == 0:
+        reader.state.job_version = JOB_VERSION
     with open(path, 'rb') as handle:
         handle.seek(offset)
         for raw in handle:
-            if not raw.endswith(b'\n'):
+            if not raw.endswith(b'\n') or (end is not None and offset + len(raw) > end):
                 break
             offset += len(raw)
             reader.line(raw)
     reader.state.seen = base64.b64encode(reader.marks).decode('ascii')
+    if source.kind.startswith('agent') and reader.state.job_version >= JOB_VERSION:
+        reader.contribution.link = AgentLink(tool_use_id=source.tool_use_id, depth=source.depth,
+                                             brief_job=reader.state.brief_job or description_job(source.description))
     return reader.contribution, offset, reader.state

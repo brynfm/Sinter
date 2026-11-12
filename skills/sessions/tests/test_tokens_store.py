@@ -463,7 +463,7 @@ def test_a_store_from_a_newer_layout_is_refused(tmp_path, capsys, monkeypatch):
     seed(tmp_path)
     update(tmp_path)
     connection = sqlite3.connect(store.db_path(tmp_path))
-    assert connection.execute('PRAGMA user_version').fetchone()[0] == store.STORE_LAYOUT == 2
+    assert connection.execute('PRAGMA user_version').fetchone()[0] == store.STORE_LAYOUT == 3
     connection.execute('PRAGMA user_version = 99')
     connection.commit()
     connection.close()
@@ -577,7 +577,7 @@ def test_a_layout_1_store_gains_the_test_columns_and_keeps_its_rows(tmp_path):
     assert update(tmp_path).files_read == 2
     connection = store.read_store(tmp_path)
     try:
-        assert connection.execute('PRAGMA user_version').fetchone()[0] == store.STORE_LAYOUT == 2
+        assert connection.execute('PRAGMA user_version').fetchone()[0] == store.STORE_LAYOUT == 3
         kept = connection.execute(f"SELECT calls, output, {TEST_COLUMNS} FROM buckets WHERE path = 'gone/x.jsonl'")
         assert kept.fetchone() == (4, 9, 0, 0, 0, 0)
         assert connection.execute('SELECT COUNT(*) FROM buckets').fetchone()[0] == 3

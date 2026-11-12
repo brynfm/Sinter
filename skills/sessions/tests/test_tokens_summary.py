@@ -313,7 +313,8 @@ def test_transcripts_counted_under_an_older_definition_are_said(tmp_path):
     try:
         for name, version in ((path, store.DEFINITION_VERSION), (other, store.DEFINITION_VERSION - 1),
                               ('gone/x.jsonl', store.DEFINITION_VERSION - 1)):
-            connection.execute("INSERT INTO transcripts VALUES (?, ?, 10, 10, 1.0, '{}', '')", (name, version))
+            connection.execute('INSERT INTO transcripts (path, version, offset, size, mtime, state, tail) '
+                               "VALUES (?, ?, 10, 10, 1.0, '{}', '')", (name, version))
     finally:
         connection.close()
     data = store.summary(tmp_path, NOW)

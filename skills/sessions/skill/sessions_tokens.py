@@ -29,14 +29,19 @@ from pathlib import Path
 
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, process_creation_time, process_state, _stamp, State, WARM_MINUTES
 from sessions_busy import busy_reasons, MACHINE_BUSY
-from sessions_tokens_read import (bucket_value, Contribution, LONG_TEST_SECONDS, read_file, ReadState, Source,
-                                  UNEXPLAINED)
+from sessions_tokens_read import (bucket_value, Contribution, JOB_COUNTS, JOB_VERSION, LONG_TEST_SECONDS, read_file,
+                                  ReadState, Source, UNEXPLAINED, with_job_state)
 
 DEFINITION_VERSION = 4  # raise when the reader's accounting changes: transcripts still on disk are read again
 # The tables' layout (PRAGMA user_version): a store from a newer layout is refused, never dropped (it holds the days
 # of transcripts gone from disk). 0 = before layouts (d74ce65): the same tables less transcripts.tail. 1 = less the
-# buckets' TEST_COLUMNS (j752): added at 0, the rows kept.
-STORE_LAYOUT = 2
+# buckets' TEST_COLUMNS (j752): added at 0, the rows kept. 2 = less JOB_TABLES and transcripts.job_version (j71):
+# added, rows kept; the scan backfills job rows (BACKFILL_WEEKS), never through a DEFINITION_VERSION bump.
+STORE_LAYOUT = 3
+# Input-equivalent tokens per token kind (docs/2026-10-24-capture-and-agent-cost.md): the one source;
+# mods/coordinator/hooks/agents.ts stepCost copies it.
+INPUT_EQUIVALENT_WEIGHTS = {'uncached': 1, 'cache_write': 1.25, 'cache_read': 0.1, 'output': 5}
+BACKFILL_WEEKS = 8  # the longest job report window: a stored read whose file is older gets no job rows (spec item 5)
 BUSY_TIMEOUT_MS = 2000
 LOCK_WRITE_SECONDS = 10  # an unreadable lock younger than this is a scan writing it, not junk
 TAIL_BYTES = 4096  # resume check: the bytes before the stored offset must hash as they did when read
@@ -68,7 +73,8 @@ CREATE TABLE IF NOT EXISTS transcripts (
     path TEXT PRIMARY KEY,  -- under {{claude}}/projects, '/'-separated
     version INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL,
     state TEXT NOT NULL,  -- ReadState JSON: the open read, resumed at offset
-    tail TEXT NOT NULL DEFAULT '');  -- hash of the TAIL_BYTES before offset, '' = not known: read again
+    tail TEXT NOT NULL DEFAULT '',  -- hash of the TAIL_BYTES before offset, '' = not known: read again
+    job_version INTEGER NOT NULL DEFAULT 0);  -- ReadState.job_version: below JOB_VERSION = no job rows yet
 CREATE TABLE IF NOT EXISTS buckets (
     path TEXT NOT NULL, day TEXT NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL,
     effort TEXT NOT NULL, calls INTEGER NOT NULL, uncached INTEGER NOT NULL, cache_write INTEGER NOT NULL,
@@ -91,8 +97,26 @@ CREATE TABLE IF NOT EXISTS agents (
     calls INTEGER NOT NULL, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS skipped (
     path TEXT NOT NULL, kind TEXT NOT NULL, lines INTEGER NOT NULL, PRIMARY KEY (path, kind));
+CREATE TABLE IF NOT EXISTS job_tokens (  -- j71: a transcript's calls per job and day, job '' = none
+    path TEXT NOT NULL, project_key TEXT NOT NULL, job TEXT NOT NULL, day TEXT NOT NULL,
+    {', '.join(f'{name} INTEGER NOT NULL' for name in JOB_COUNTS)},
+    first_at REAL, last_at REAL,  -- epoch seconds of its first and last call
+    PRIMARY KEY (path, job, day));
+CREATE TABLE IF NOT EXISTS job_tool_tokens (
+    path TEXT NOT NULL, project_key TEXT NOT NULL, job TEXT NOT NULL, day TEXT NOT NULL, category TEXT NOT NULL,
+    tokens INTEGER NOT NULL, PRIMARY KEY (path, job, day, category));
+CREATE TABLE IF NOT EXISTS job_reads (  -- Read calls, a reread = count above 1 (job_rows)
+    path TEXT NOT NULL, project_key TEXT NOT NULL, job TEXT NOT NULL, segment INTEGER NOT NULL,
+    file_key TEXT NOT NULL, read_range TEXT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY (path, job, segment, file_key, read_range));
+CREATE TABLE IF NOT EXISTS agent_calls (  -- a transcript's Agent calls: the job current at each
+    path TEXT NOT NULL, tool_use_id TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY (path, tool_use_id));
+CREATE TABLE IF NOT EXISTS agent_links (  -- an agent transcript's Agent call (meta toolUseId) and brief job
+    path TEXT PRIMARY KEY, project_key TEXT NOT NULL, parent_path TEXT NOT NULL, tool_use_id TEXT NOT NULL,
+    brief_job TEXT NOT NULL, depth INTEGER NOT NULL);
 """
-_PATH_TABLES = ('buckets', 'categories', 'cache', 'input_histogram', 'agents', 'skipped')
+JOB_TABLES = ('job_tokens', 'job_tool_tokens', 'job_reads', 'agent_calls', 'agent_links')
+_PATH_TABLES = ('buckets', 'categories', 'cache', 'input_histogram', 'agents', 'skipped', *JOB_TABLES)
 
 
 @dataclass
@@ -102,6 +126,7 @@ class UpdateResult:
     rescanned: int  # stored ones read again from the start: shrunk, mtime gone back, rewritten, older definition
     vanished: int  # listed, gone when opened: rows kept
     failed: int = 0  # the read or its write raised: rows unchanged, read again next scan, the error in tokens.log
+    backfilled: int = 0  # stored reads given their job rows by a job-only pass (spec item 5)
 
 
 class StoreTooNew(Exception):
@@ -144,6 +169,8 @@ def open_store(claude: Path) -> sqlite3.Connection:
             columns = [row[1] for row in connection.execute('PRAGMA table_info(transcripts)')]
             if columns and 'tail' not in columns:  # layout 0: its rows' tails unknown, so each is read again
                 connection.execute("ALTER TABLE transcripts ADD COLUMN tail TEXT NOT NULL DEFAULT ''")
+            if columns and 'job_version' not in columns:  # layout 0-2: no job rows yet, the scan backfills them
+                connection.execute('ALTER TABLE transcripts ADD COLUMN job_version INTEGER NOT NULL DEFAULT 0')
             columns = [row[1] for row in connection.execute('PRAGMA table_info(buckets)')]
             for name in TEST_COLUMNS if columns else ():  # layout 0 or 1: rows kept, no test run counted (0)
                 if name not in columns:
@@ -205,8 +232,11 @@ def source_of(path: Path, projects: Path, warm_minutes: int) -> Source:
     with contextlib.suppress(OSError, ValueError):
         meta = json.loads(path.with_name(path.name.removesuffix('.jsonl') + '.meta.json').read_text(encoding='utf-8'))
     data = meta if isinstance(meta, dict) else {}
+    depth = data.get('spawnDepth')
     return Source(project=key, kind=f"agent:{data.get('agentType') or '?'}", meta_model=str(data.get('model') or ''),
-                  meta_effort=str(data.get('effort') or ''), warm_minutes=warm_minutes)
+                  meta_effort=str(data.get('effort') or ''), warm_minutes=warm_minutes,
+                  tool_use_id=str(data.get('toolUseId') or ''), description=str(data.get('description') or ''),
+                  depth=depth if isinstance(depth, int) and not isinstance(depth, bool) else 0)
 
 
 def _upsert(connection: sqlite3.Connection, table: str, columns: tuple[str, ...], conflict: tuple[str, ...],
@@ -239,6 +269,42 @@ def _add(connection: sqlite3.Connection, path: str, contribution: Contribution) 
              agent.total_input, agent.output, agent.calls, DEFINITION_VERSION))
     for kind, lines in contribution.skipped.items():
         _upsert(connection, 'skipped', ('path', 'kind', 'lines'), ('path', 'kind'), ('lines',), (path, kind, lines))
+    _add_jobs(connection, path, contribution)
+
+
+def _parent_path(path: str) -> str:
+    """An agent transcript's session transcript: `<key>/<session>/subagents/agent-x.jsonl` -> `<key>/<session>.jsonl`."""
+    parts = path.split('/')
+    return '/'.join(parts[:-2]) + '.jsonl' if len(parts) >= 4 and parts[-2] == 'subagents' else ''
+
+
+def _add_jobs(connection: sqlite3.Connection, path: str, contribution: Contribution) -> None:
+    """The job parts of one read (spec items 3-4): added to the transcript's job rows, the link replaced."""
+    project_key = path.split('/', 1)[0]  # the folder name under {claude}/projects, whole
+    adds = ', '.join(f'{name} = {name} + excluded.{name}' for name in JOB_COUNTS)
+    for (job, day), totals in contribution.jobs.items():
+        connection.execute(
+            f'INSERT INTO job_tokens (path, project_key, job, day, {", ".join(JOB_COUNTS)}, first_at, last_at) '
+            f'VALUES ({", ".join("?" * (len(JOB_COUNTS) + 6))}) ON CONFLICT (path, job, day) DO UPDATE SET {adds}, '
+            'first_at = COALESCE(MIN(first_at, excluded.first_at), first_at, excluded.first_at), '
+            'last_at = COALESCE(MAX(last_at, excluded.last_at), last_at, excluded.last_at)',
+            (path, project_key, job, day, *(getattr(totals, name) for name in JOB_COUNTS), totals.first_at,
+             totals.last_at))
+        for category, tokens in totals.tools.items():
+            _upsert(connection, 'job_tool_tokens', ('path', 'project_key', 'job', 'day', 'category', 'tokens'),
+                    ('path', 'job', 'day', 'category'), ('tokens',), (path, project_key, job, day, category, tokens))
+    for (job, segment, file_key, read_range), count in contribution.reads.items():
+        _upsert(connection, 'job_reads', ('path', 'project_key', 'job', 'segment', 'file_key', 'read_range', 'count'),
+                ('path', 'job', 'segment', 'file_key', 'read_range'), ('count',),
+                (path, project_key, job, segment, file_key, read_range, count))
+    for tool_use_id, job in contribution.agent_calls.items():
+        connection.execute('INSERT OR REPLACE INTO agent_calls (path, tool_use_id, job) VALUES (?, ?, ?)',
+                           (path, tool_use_id, job))
+    link = contribution.link
+    if link is not None:
+        connection.execute('INSERT OR REPLACE INTO agent_links (path, project_key, parent_path, tool_use_id, brief_job, '
+                           'depth) VALUES (?, ?, ?, ?, ?, ?)',
+                           (path, project_key, _parent_path(path), link.tool_use_id, link.brief_job, link.depth))
 
 
 def _tail(path: Path, offset: int) -> str:
@@ -265,33 +331,51 @@ def _log(claude: Path, lines: list[str]) -> None:
 
 
 def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path, row: tuple | None,
-          warm_minutes: int, result: UpdateResult) -> None:
-    """Read one transcript from where it stopped (or from 0) and store what it added, in one transaction."""
+          warm_minutes: int, result: UpdateResult, since: float) -> None:
+    """Read one transcript from where it stopped (or from 0) and store what it added, in one transaction. A stored
+    read below JOB_VERSION whose file changed since `since` (epoch seconds) first gets a job-only pass over the lines
+    it read (spec item 5); an older one stays without job rows."""
     status = path.stat()
     fresh = (row is None or row[0] < DEFINITION_VERSION or status.st_size < row[2] or status.st_mtime < row[3])
+    backfill = False
     if row is None or fresh:
         offset, state = 0, ReadState()
-    elif status.st_size == row[2] and status.st_mtime == row[3]:  # unchanged since the last scan
-        if not row[5]:  # no tail yet (a layout-0 row): written now, so the file's next growth resumes, not rescans
-            connection.execute('UPDATE transcripts SET tail = ? WHERE path = ?', (_tail(path, row[1]), name))
-        return
-    elif _tail(path, row[1]) != row[5]:
-        fresh, offset, state = True, 0, ReadState()  # rewritten under the stored offset
     else:
-        offset, state = row[1], ReadState.from_json(json.loads(row[4]))
-    contribution, end, state = read_file(path, offset, state, source_of(path, projects, warm_minutes))
+        unchanged = status.st_size == row[2] and status.st_mtime == row[3]
+        if not unchanged and _tail(path, row[1]) != row[5]:
+            fresh, offset, state = True, 0, ReadState()  # rewritten under the stored offset
+        else:
+            if unchanged and not row[5]:  # no tail yet (a layout-0 row): written now, so growth resumes
+                connection.execute('UPDATE transcripts SET tail = ? WHERE path = ?', (_tail(path, row[1]), name))
+            backfill = row[6] < JOB_VERSION and status.st_mtime >= since
+            if unchanged and not backfill:
+                return
+            offset, state = row[1], ReadState.from_json(json.loads(row[4]))
+    source = source_of(path, projects, warm_minutes)
+    passed = None
+    if backfill:
+        passed, _, job_state = read_file(path, 0, ReadState(), source, end=offset)
+        state = with_job_state(state, job_state)
+    contribution, end, state = read_file(path, offset, state, source)
+    if passed is not None:
+        contribution.add_jobs(passed)
+    elif state.job_version < JOB_VERSION:
+        contribution.drop_jobs()  # read before job attribution, outside the window: no job rows
     tail = _tail(path, end)
     connection.execute('BEGIN IMMEDIATE')
     try:
         if fresh and row is not None:
             for table in _PATH_TABLES:
                 connection.execute(f'DELETE FROM {table} WHERE path = ?', (name,))
+        elif backfill:
+            for table in JOB_TABLES:
+                connection.execute(f'DELETE FROM {table} WHERE path = ?', (name,))
         _add(connection, name, contribution)
         connection.execute(
-            'INSERT OR REPLACE INTO transcripts (path, version, offset, size, mtime, state, tail) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'INSERT OR REPLACE INTO transcripts (path, version, offset, size, mtime, state, tail, job_version) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
             (name, DEFINITION_VERSION, end, max(status.st_size, end), status.st_mtime, json.dumps(state.to_json()),
-             tail))  # size: lines appended after the stat were read too
+             tail, state.job_version))  # size: lines appended after the stat were read too
         connection.execute('COMMIT')
     except BaseException:
         connection.execute('ROLLBACK')
@@ -299,6 +383,7 @@ def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path,
     result.files_read += 1
     result.bytes_read += end - offset
     result.rescanned += fresh and row is not None
+    result.backfilled += backfill
 
 
 def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
@@ -308,13 +393,14 @@ def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
     result = UpdateResult(files_read=0, bytes_read=0, rescanned=0, vanished=0)
     failures: list[str] = []
     connection = open_store(claude)
+    since = (now - timedelta(weeks=BACKFILL_WEEKS)).timestamp()
     try:
         stored = {row[0]: tuple(row[1:]) for row in connection.execute(
-            'SELECT path, version, offset, size, mtime, state, tail FROM transcripts')}
+            'SELECT path, version, offset, size, mtime, state, tail, job_version FROM transcripts')}
         for path in list_transcripts(projects):
             name = path.relative_to(projects).as_posix()
             try:
-                _scan(connection, path, name, projects, stored.get(name), warm_minutes, result)
+                _scan(connection, path, name, projects, stored.get(name), warm_minutes, result, since)
             except FileNotFoundError:
                 result.vanished += 1  # listed, then deleted (the mod's daily tidy of old agent transcripts)
             except Exception as error:  # one transcript must not stop the rest, nor last_update
@@ -325,6 +411,82 @@ def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
         connection.close()
         if failures:
             _log(claude, failures)
+    return result
+
+
+def input_equivalent(row: Mapping[str, float]) -> float:
+    """Tokens weighed by INPUT_EQUIVALENT_WEIGHTS: their cost in uncached input tokens."""
+    return sum(row[name] * weight for name, weight in INPUT_EQUIVALENT_WEIGHTS.items())
+
+
+def jobless_transcripts(connection: sqlite3.Connection, project_key: str | None = None) -> int:
+    """Transcripts stored without job rows: read before job attribution, their files older than the backfill window
+    or gone (spec item 5)."""
+    scope, values = ('', ()) if project_key is None else (' AND substr(path, 1, ?) = ?',
+                                                          (len(project_key) + 1, project_key + '/'))
+    return connection.execute(f'SELECT COUNT(*) FROM transcripts WHERE job_version < ?{scope}',
+                              (JOB_VERSION, *values)).fetchone()[0]
+
+
+def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> list[dict]:
+    """Every transcript's calls summed per (project_key, job), sorted so (spec items 3-4); job '' = none. An agent
+    transcript counts whole for its resolved job: its brief's, else the job current at the Agent call that started it
+    in its parent; when that parent is an agent itself (nested), that agent's resolved job. Each dict: project_key,
+    job, JOB_COUNTS, input_equivalent, tools {category: tokens}, rereads (Read calls of a range already read in the
+    same transcript and segment), agents (agent transcripts resolved to it), spans [[path, first_at, last_at], ...]
+    (its session transcripts' first and last call, epoch seconds, by path)."""
+    scope, values = ('', ()) if project_key is None else (' WHERE project_key = ?', (project_key,))
+    links = {path: (key, tool_use_id, brief_job) for path, key, tool_use_id, brief_job in connection.execute(
+        f'SELECT path, project_key, tool_use_id, brief_job FROM agent_links{scope}', values)}
+    calls = {tool_use_id: (path, job) for path, tool_use_id, job in connection.execute(
+        'SELECT path, tool_use_id, job FROM agent_calls')}
+    resolved: dict[str, str] = {}
+
+    def job_of(path: str, seen: frozenset[str] = frozenset()) -> str:
+        if path not in resolved:
+            _, tool_use_id, job = links[path]
+            caller, caller_job = calls.get(tool_use_id, ('', ''))
+            if not job and caller:
+                job = job_of(caller, seen | {path}) if caller in links and caller not in seen else caller_job
+            resolved[path] = job
+        return resolved[path]
+
+    rows: dict[tuple[str, str], dict] = {}
+
+    def row_of(key: str, job: str) -> dict:
+        return rows.setdefault((key, job), {'project_key': key, 'job': job, **{name: 0 for name in JOB_COUNTS},
+                                            'tools': {}, 'rereads': 0, 'agents': 0, 'spans': {}})
+
+    def owner(path: str, job: str) -> str:
+        return job_of(path) if path in links else job
+
+    for path, key, job, *counts, first_at, last_at in connection.execute(
+            f'SELECT path, project_key, job, {", ".join(JOB_COUNTS)}, first_at, last_at FROM job_tokens{scope}',
+            values):
+        row = row_of(key, owner(path, job))
+        for name, value in zip(JOB_COUNTS, counts):
+            row[name] += value
+        if path not in links and first_at is not None and last_at is not None:
+            span = row['spans'].setdefault(path, [path, first_at, last_at])
+            span[1], span[2] = min(span[1], first_at), max(span[2], last_at)
+    for path, key, job, category, tokens in connection.execute(
+            f'SELECT path, project_key, job, category, tokens FROM job_tool_tokens{scope}', values):
+        tools = row_of(key, owner(path, job))['tools']
+        tools[category] = tools.get(category, 0) + tokens
+    ranges: dict[tuple, int] = {}
+    for path, key, job, segment, file_key, read_range, count in connection.execute(
+            f'SELECT path, project_key, job, segment, file_key, read_range, count FROM job_reads{scope}', values):
+        read = (key, owner(path, job), path, segment, file_key, read_range)
+        ranges[read] = ranges.get(read, 0) + count
+    for (key, job, *_), count in ranges.items():
+        row_of(key, job)['rereads'] += max(0, count - 1)
+    for path, (key, _, _) in links.items():
+        row_of(key, job_of(path))['agents'] += 1
+    result = []
+    for _, row in sorted(rows.items()):
+        row['spans'] = [row['spans'][path] for path in sorted(row['spans'])]
+        row['input_equivalent'] = input_equivalent(row)
+        result.append(row)
     return result
 
 
@@ -804,8 +966,9 @@ def _scan_now(root: Path, env: Mapping[str, str], now: datetime,
 
 def _scanned_line(root: Path, result: UpdateResult, seconds: float) -> str:
     failed = f', {result.failed} failed (see {log_path(root)})' if result.failed else ''
+    backfilled = f', {result.backfilled} given job figures' if result.backfilled else ''
     return (f'Tokens: {result.files_read} transcript(s) read, {result.bytes_read / 1e6:.1f} MB in {seconds:.1f} s; '
-            f'{result.rescanned} read again from the start, {result.vanished} gone before reading{failed}.')
+            f'{result.rescanned} read again from the start, {result.vanished} gone before reading{backfilled}{failed}.')
 
 
 def _failed_line(root: Path, now: datetime, error: Exception) -> str:
