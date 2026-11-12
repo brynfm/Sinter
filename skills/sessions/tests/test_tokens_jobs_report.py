@@ -224,7 +224,7 @@ def test_the_footnotes_say_what_none_holds_estimates_and_jobless_transcripts(tmp
     shown = ' '.join(text(data).split())
     for needle in ('none (no job current): 3.0M input-equivalent, 75% of', '≈40%',
                    'estimated from its text: 25% of the thinking shown', 'read through Bash are not counted',
-                   'the coordinator mod set', 'after /clear counts as none', '2 transcripts have no job figures',
+                   'the coordinator mod set', '`job new` (its id is only in the answer)', 'after /clear counts as none', '2 transcripts have no job figures',
                    f'older than {store.BACKFILL_WEEKS} weeks', '1 finished job has no token figures',
                    'uncached 1, cache_write 1.25, cache_read 0.1, output 5'):
         assert needle in shown, needle

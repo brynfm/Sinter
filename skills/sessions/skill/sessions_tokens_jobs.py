@@ -275,8 +275,9 @@ def _footnotes(data: dict) -> list[str]:
              f"Thinking marked ≈ is estimated from its text: {_share_percent(data['estimatedThinkingShare'])} of the "
              'thinking shown.',
              'Rereads count Read calls only: files read through Bash are not counted.',
-             'Not seen: a current job the coordinator mod set without a sessions.py call. A new transcript after '
-             '/clear counts as none until its next job event.',
+             'Not seen: a current job the coordinator mod set without a sessions.py call; `job new` (its id is only '
+             'in the answer); the job a close or `backlog done` made current when that answer was cut or reworded. A '
+             'new transcript after /clear counts as none until its next job event.',
              f"{jobless:,} transcript{'s have' if jobless != 1 else ' has'} no job figures: read before job "
              f'attribution, older than {BACKFILL_WEEKS} weeks or gone.']
     if data['withoutFigures']:
