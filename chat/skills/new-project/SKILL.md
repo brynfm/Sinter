@@ -18,18 +18,18 @@ Order, whatever the surface:
    skill's adopt mode, step 6). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
    can try.
 
-Per type (mix where a project spans two):
-- **Web site / web app:** gates: typecheck or lint, unit tests, end-to-end against the running app, a run check
-  (starts, serves the home page, exits clean); each gate's tool from the stack's pieces. `.gitignore`: web, plus
-  python for a Python stack.
-- **Desktop app:** the host decides the language. Packaging, when it ships one, is a gate: the installer or bundle
-  builds and starts. `.gitignore`: desktop, plus python or web for its stack.
-- **Game (Unreal):** game code in plugins, one per system; logic in C++; tuning in CSV DataTables or `.ini`, never in
-  binary assets; gate scripts (build, automation tests, a dedicated-server run with clients). `.gitignore`: unreal;
-  binary assets through Git LFS.
+Kind of project (mix where it spans two):
+- **Code** (web, desktop, game, tool): the stacks skill's INDEX picks the stack by realm in step 2; the stack's
+  entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` kind per its language. A
+  package it ships (installer, bundle): building it and starting the result is a gate.
 - **Work system / deployment:** start at the project-analysis skill (need, options, the user's decision), then the
   project-design skill, then the production-change skill for each rollout. Gates are the deployment's own checks:
   config lint, a test-environment run, a health check after rollout.
+- **No code** (documents, records, office outputs, media): step 2's stack from the INDEX's office or media realm;
+  confidential data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 4's
+  gates = the checker each deliverable's skill names (the production-change skill's check_record.py for a change
+  record, the website skill's checker, a stack's review step); no walking skeleton and
+  no test map until a script exists.
 
 ## In chat
 

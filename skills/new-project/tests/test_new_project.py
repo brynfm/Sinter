@@ -25,11 +25,39 @@ def test_claude_template_sections():
                         '## Architecture rules', '## Areas']
 
 
-def test_each_spec_type_has_a_paragraph():
-    # Spec "Skill: new-project": web site / web app, desktop app, game (Unreal), work system / deployment.
+def test_each_kind_of_project_has_a_paragraph():
+    # Review A-F13: code defers to the stacks INDEX; work system and no-code work keep their own branch.
     text = skill_text()
-    for heading in ('**Web site / web app**', '**Desktop app**', '**Game (Unreal)**', '**Work system / deployment**'):
+    for heading in ('**Code**', '**Work system / deployment**', '**No code**'):
         assert heading in text, heading
+
+
+STACKS = SKILL.parent.parent / 'stacks' / 'skill'
+CHAT_VARIANT = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'SKILL.md'
+
+
+def index_stacks(index: str) -> set[str]:
+    return set(re.findall(r'^- \[([a-z0-9-]+)\]\(stacks/[a-z0-9-]+\.md\) stack,', index, re.MULTILINE))
+
+
+def test_every_stack_in_the_index_is_reachable():
+    # Review A-F13: a stack list here drifts behind INDEX.md; name no stack, or all of them.
+    for path in (SKILL / 'SKILL.md', CHAT_VARIANT):
+        stacks = index_stacks((STACKS / 'INDEX.md').read_text(encoding='utf-8'))
+        assert {'media-production', 'presentation', 'unreal-multiplayer-game'} <= stacks
+        text = path.read_text(encoding='utf-8')
+        named = {stack for stack in stacks if f'`{stack}`' in text}  # a name, not the word (a dashboard)
+        assert named in (set(), stacks), (path.name, sorted(stacks - named))
+        assert 'INDEX' in text, path
+
+
+def test_no_code_work_gets_its_own_checks_not_a_code_scaffold():
+    # Review A-F13: documents, records, office outputs, media: their skills' checkers are the gates.
+    for path in (SKILL / 'SKILL.md', CHAT_VARIANT):
+        text = path.read_text(encoding='utf-8')
+        branch = text[text.index('**No code**'):]
+        for mark in ('office', 'media', 'private-data skill', 'check_record.py', 'no test map until a script exists'):
+            assert mark in branch, (path.name, mark)
 
 
 def test_each_gitignore_exists():

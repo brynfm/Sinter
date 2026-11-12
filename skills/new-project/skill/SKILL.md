@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Use when starting or setting up a project in a folder: empty, an existing repo, or a folder of repos (web app, desktop app, game, tool, work deployment), to set it up with gates first.
+description: Use when starting or setting up a project in a folder: empty, an existing repo, or a folder of repos (web app, desktop app, game, tool, work deployment, documents, media), to set it up with gates first.
 ---
 
 # new-project: start a project on the right foot
@@ -32,7 +32,7 @@ Then the branch the survey found:
     one CLAUDE.md over repos that each still get their own building sessions.
 - Inner repos are never moved, renamed or edited by the setup.
 
-Steps for an empty folder, in order:
+Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 7 and 8):
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
    `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them); `README.md` and
    `CLAUDE.md` from their templates, placeholders left for step 2. An existing README or CLAUDE.md is never
@@ -61,24 +61,18 @@ Steps for an empty folder, in order:
    then on: targeted tests while working, the full suite at key gates (CIDE rule `testing`).
 9. Commit by pathspec.
 
-Per type (mix where a project spans two):
+Kind of project (mix where it spans two):
 
-**Web site / web app**: a stack from the stacks skill (a local data app: `local-data-web-app`, Python and Dash; a
-public site: `public-web-site`, TypeScript). Gates: typecheck or lint, unit tests, end-to-end against the running
-app, a run check (starts, serves the home page, exits clean); each gate's tool comes from the stack's pieces.
-`.gitignore`: web, plus python for a Python stack.
-
-**Desktop app**: the host decides the language (a Windows-only UI: its native stack; cross-platform: what the user
-knows that ships there). The stacks skill's `local-desktop-app` holds the one proven pattern (a local web app in
-the browser) and the gap. Packaging, when it ships one, is a gate: the installer or bundle builds and starts.
-`.gitignore`: desktop, plus python or web for its stack.
-
-**Game (Unreal)**: stack `unreal-multiplayer-game` (stacks skill). Game code in plugins, one per system, the project's `Source/` as glue; all logic in C++,
-Blueprint only for materials, effects and data-only subclasses; tuning in CSV DataTables or `.ini`, never in binary
-assets; gate scripts (build, automation tests, a dedicated-server run with clients) with exit codes and logs; a
-launcher engine builds Editor and Game targets only (server targets need a source engine). `.gitignore`: unreal;
-binary assets through Git LFS.
+**Code** (web, desktop, game, tool): the stacks skill's `INDEX.md` picks the stack by realm in step 3; the stack's
+entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` kind per its language. A
+package it ships (installer, bundle): building it and starting the result is a gate.
 
 **Work system / deployment**: start at project-analysis (need, options, the user's decision), then project-design,
 then production-change for each rollout. Gates are the deployment's own checks: config lint, a test-environment
 run, a health check after rollout.
+
+**No code** (documents, records, office outputs, media): git, knowledge, sessions and backup as usual (steps 1, 4-6;
+`.gitignore` only for what the work makes). Step 3: the stack from the INDEX's office or media realm. Confidential
+data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 7's gates = the
+checker each deliverable's skill names (`check_record.py` for a change record, the website skill's `check.py`, a
+stack's review step); no walking skeleton and no test map until a script exists.
