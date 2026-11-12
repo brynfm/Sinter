@@ -5,8 +5,8 @@ description: Take a project's need to a recorded decision - requirements, a fair
 
 # project-analysis: a need to a recorded decision
 
-Run by the project's lead session (`/sessions`, projects.md); the coordinator never runs it. Spec: CIDE
-`docs/2026-10-17-analysis-and-design-design.md`. Next phase: `/project-design`.
+Run by the project's lead session (`/sessions`, projects.md); the coordinator never runs it.
+Next phase: `/project-design`.
 
 ## Rules
 
@@ -40,7 +40,7 @@ Run by the project's lead session (`/sessions`, projects.md); the coordinator ne
    constraints, with policy or compliance refs) and the option list (current way or do nothing, anything already
    owned, the stacks skill's entries for this need, candidates). Ask the gaps and confirm the options in one
    round. A deep pass, on the user's yes: grilling,
-   through the Skill tool only when it lists it (home switches it off), else the user types `/grilling` or
+   through the Skill tool only when it lists it, else the user types `/grilling` or
    `/grill-with-docs`.
 4. **Options.** At least two real options; check each against every must and should (vendor docs, licences,
    support, community), each source cited once. A forced choice (contract, mandate): one option and the

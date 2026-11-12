@@ -5,8 +5,8 @@ description: Mirror a CIDE project into an outside tracker (Asana, Jira, GitHub 
 
 # project-tracker: the project, mirrored one way into the workspace's tracker
 
-Run by the project's lead only; the coordinator does no project work. Spec: CIDE
-`docs/2026-10-17-project-report-and-tracker-design.md`. Profile shape and the Asana example: `tracker-asana.md`.
+Run by the project's lead only; the coordinator does no project work.
+Profile shape and the Asana example: `tracker-asana.md`.
 CIDE is the source of truth whatever the tracker shows: a change made there is never applied to CIDE by itself.
 Never write an estimate, an effort field or a task date, whatever the tool offers; the project's start and due are
 the only dates pushed.

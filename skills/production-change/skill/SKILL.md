@@ -5,7 +5,7 @@ description: Plan a production change as a gated change request and runbook, for
 
 # production-change: one change, a gated record and runbook, closed on its outcome
 
-Run by the session owning the changed system. Spec: CIDE `docs/2026-10-17-production-change-design.md`. Side files:
+Run by the session owning the changed system. Side files:
 `interview.md` (asking), `record.md` (the record), `runbook.md`, `profile-halo.md` (the ITSM profile; Halo example),
 `lead-rollout.md` (a project's rollout, by its lead). Paste only: never push to an ITSM. Never invent an ITSM value,
 a computed field, a vendor URL, a ticket or a defect. No effort, hours or task dates: the window lives in the record.

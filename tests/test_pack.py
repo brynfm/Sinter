@@ -339,3 +339,27 @@ def test_no_list_adds_a_line_saying_names_were_not_checked_and_a_list_adds_none(
     assert NOT_CHECKED in pack.pack(folder, tmp_path / 'one', NOW)
     names_file(folder, 'secret-game\n')
     assert NOT_CHECKED not in pack.pack(folder, tmp_path / 'two', NOW)
+
+
+OWNER_DOC = re.compile(r'[\w./-]*\bdocs/20\d\d-\d\d-\d\d[\w./-]*')  # a dated design doc: gitignored, owner-only
+JOB_ID = re.compile(r'\bj\d{1,4}\b')
+EXAMPLE_JOBS = {'j7', 'j9', 'j12', 'j13', 'j14'}  # example ids in command lines and record shapes
+
+
+def shipped_markdown() -> tuple:
+    listed = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, check=True, capture_output=True).stdout
+    paths = [path for path in listed.decode('utf-8').split('\0') if path]
+    shipped = pack._shipped(ROOT, paths)
+    return {path: (ROOT / path).read_text(encoding='utf-8') for path in shipped if path.endswith('.md')
+            and (ROOT / path).is_file()}, set(shipped)
+
+
+def test_no_shipped_md_points_at_an_owner_only_doc_or_names_a_job_id():
+    # A-F12: a clone or zip has no docs/ and no job board: such a pointer sends a colleague's session nowhere
+    texts, shipped = shipped_markdown()
+    assert len(texts) > 100
+    docs = [f'{path}: {found}' for path, text in sorted(texts.items()) for found in OWNER_DOC.findall(text)
+            if found not in shipped]
+    jobs = [f'{path}: {found}' for path, text in sorted(texts.items()) for found in JOB_ID.findall(text)
+            if found not in EXAMPLE_JOBS]
+    assert docs == [] and jobs == []

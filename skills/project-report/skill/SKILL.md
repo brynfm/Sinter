@@ -5,8 +5,8 @@ description: Write a status report on a project, or on every open project, for p
 
 # project-report: a project's or the portfolio's status, from the numbers
 
-Read-only on every project: any session runs it, on request only; never `go`. Spec: CIDE
-`docs/2026-10-17-project-report-and-tracker-design.md`. Built-in shape: `report-template.md`.
+Read-only on every project: any session runs it, on request only; never `go`.
+Built-in shape: `report-template.md`.
 
 ## Rules
 

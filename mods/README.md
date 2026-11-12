@@ -154,7 +154,7 @@ More than one Claude account: a switch to an account the board does not track sh
 plan), to say it is a tracked account whose weekly reset moved, `not now` or `never`; the coordinator asks too.
 Nothing is tracked without that step. With two or more tracked, the Week line paces all of them weighted by size,
 one row each below it, and today's share counts each. `sessions.py account` lists them and changes a plan, size or
-name. Design: `docs/2026-10-20-usage-accounts-design.md`.
+name.
 
 Every session's mod also reports the workflow skills, plan scripts and gate commands its main loop runs
 (`sessions.py job --event-file`, through `.claude/session-roles/events/`): they move the session's current job
@@ -214,5 +214,3 @@ build from the CIDE folder before committing:
 - The side bar's installer: `python -m pytest vscode-board/test/test_install.py`.
 - The build: `--test build/lib.test.mts` the same way. `tests/test_built.py` in the CIDE root fails when a generated
   `.js` is stale or was edited by hand.
-
-Design: [docs/2026-10-13-mods-design.md](docs/2026-10-13-mods-design.md).

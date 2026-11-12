@@ -48,8 +48,8 @@ None recorded.
 
 ## Proven by
 
-Not yet proven by a CIDE project: no pipeline here has run it. Written from the test strategy
-(`docs/2026-10-29-test-strategy-design.md`, D9) and the CI tools' documented options. Record the first project that
+Not yet proven by a CIDE project: no pipeline here has run it. Written from CIDE's test strategy
+and the CI tools' documented options. Record the first project that
 runs it.
 
 ## Instead

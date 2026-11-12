@@ -53,7 +53,7 @@ Steps for an empty folder, in order:
    check) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
    suite-wide guard (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's
-   folders (a red run executes the bug; j512). The temp folder is the run's own and a passing run fails on anything
+   folders (a red run executes the bug). The temp folder is the run's own and a passing run fails on anything
    left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
    the smallest feature the user can try.
 8. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes

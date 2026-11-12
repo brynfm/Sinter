@@ -15,7 +15,7 @@ answer waits without burning usage.
   they write, on one page (`sessions.py board`), and paces their work through a day the user opens: it clears
   each session for its next few tasks (`sessions.py grant`), and a session runs `sessions.py go` before any work
   the user did not give it in its own window. It also winds the sessions down on the user's word, places bugs the
-  user cannot place, and suggests sessions for parts nobody owns. Design: `docs/2026-10-08-coordinator-design.md`.
+  user cannot place, and suggests sessions for parts nobody owns.
   To start one, in a project already set up: `sessions.py setup --coordinator --dry-run`, shown to the user, then
   without `--dry-run` on their yes; the chosen session then runs
   `sessions.py register --note "<...>" --coordinator`.

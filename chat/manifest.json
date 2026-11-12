@@ -71,7 +71,7 @@
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
-        "skills/production-change/skill/SKILL.md": "43a1e3229363ccae227f7a27e67c7d9388feb141fb965bebabdd72bbd831db9c",
+        "skills/production-change/skill/SKILL.md": "7882dd4d5e277168ee5f24e3adddfea11d31e8eb6accb69cf861311dd5cf9ce0",
         "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
         "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8",
         "skills/production-change/skill/runbook.md": "efc55b7cc91279ef354c3a670883b693b325dd85973d0ffbb5c18e563da02bac"
@@ -126,7 +126,7 @@
       "variant": "chat/skills/project-analysis/SKILL.md",
       "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
-        "skills/project-analysis/skill/SKILL.md": "a3685c7075c20391252829af2226a1136426c91d610b7dde79abb632d0c01871",
+        "skills/project-analysis/skill/SKILL.md": "c8bc5526658c1a025ae835e33964153e82b3849c87b40b520927a679e5241d90",
         "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
       },
       "files": [
@@ -149,7 +149,7 @@
       "pins": {
         "skills/stacks/skill/SKILL.md": "536b71ae41e27c1411b5d99960229649991626426f2280c4fe1958b0f5635a40",
         "skills/stacks/skill/choose.md": "d2f3ee3a0dd84a6d9bff3cb586caac95a9be4e475bd44da9d12caf5f960cc478",
-        "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
+        "skills/stacks/skill/pieces/ci-pipelines.md": "3666805206883c2b3ed61e1e8d75cbcc5a41f464fb1e0ed5a9d327a2954de428",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
         "skills/stacks/skill/stacks/public-web-site.md": "bf090d8fc11b3d8ebca34fb7c566e2b07f0aa25dbfbe559d5a6f00888db77cfe",
         "skills/stacks/skill/pieces/typescript-web.md": "bb7224124fe35a68319681c12295bad929d459b8b696435dec8ac00157c90346",
@@ -667,7 +667,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "9bf5fa8ac99f72ae65f39c60820493678502c4fbe6dbc300bffe7147e303956b",
+        "skills/new-project/skill/SKILL.md": "e485e6d2baabdafebe9f8da274ba9ff642c3c57f8c73f6d80c3de2f014c0e66a",
         "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
         "rules/compact-instructions.md": "a13c918a259b9a397b08eee7ea8efdfbc0618593df37dba4091ea94e98702de0"
       },
@@ -702,7 +702,7 @@
       "variant": "chat/skills/project-design/SKILL.md",
       "variant_of": "skills/project-design/skill/SKILL.md",
       "pins": {
-        "skills/project-design/skill/SKILL.md": "86a1873ae5502f0ae5a5444fde338259ec0365012b1f8690e6e4ac55cbf14e07",
+        "skills/project-design/skill/SKILL.md": "f278fb9f714614f94f4852588a67811597172f223673a90bb63606f44afcb2b2",
         "skills/project-design/skill/design-template.md": "cc9967b18182a236b4ade0f3195220cbc3b86b0866f4cc31a4bddd6c49b952c6",
         "skills/project-design/skill/handovers.md": "202c54d26c8e33d588d4aa28e8187716199abacc6e66805ec4277bb6d2503921"
       },
@@ -729,7 +729,7 @@
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
       "pins": {
-        "skills/project-report/skill/SKILL.md": "d68d99161d1777c8c84c0e2bf6ab8254f49e3d4134beeeddb9ce3ec79f505bb5",
+        "skills/project-report/skill/SKILL.md": "bfa92c0c2d6d18e0d4b22506c5ae1974262c9ca783493649af6102d3c59c2f14",
         "skills/project-report/skill/report-template.md": "5ccd69c87a5bfdc75beee1f1e8d770524ca8259aad3abff64186d720b78bfbfa"
       },
       "files": [
@@ -1902,7 +1902,7 @@
       "why": "mirrors CIDE's own project records into an outside tracker: no such records in the account pack"
     },
     "redesign-page": {
-      "why": "redesigns a page of CIDE's own Dash GUI"
+      "why": "redesigns a page of one project's Dash GUI"
     },
     "token-audit": {
       "why": "audits a local Claude Code setup's token use"

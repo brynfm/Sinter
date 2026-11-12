@@ -17,7 +17,7 @@ built-in skill of that name answers instead.
 
 ## Local changes
 
-- `tdd/SKILL.md`, under "Rules of the loop", marked `CIDE local change` (j512): confine a test of a bug that deletes,
+- `tdd/SKILL.md`, under "Rules of the loop", marked `CIDE local change`: confine a test of a bug that deletes,
   overwrites or writes outside the test before its first run. A RED run executes the bug: a data web app,
   2026-10-23, a red run of an unconfined delete resolved a relative path against the repo root (the fixture
   redirected only the fixed code's root) and deleted 47 gitignored research models. A refresh re-applies it.

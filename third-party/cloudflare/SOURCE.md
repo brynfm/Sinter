@@ -4,7 +4,7 @@ Origin: https://github.com/cloudflare/security-audit-skill. Upstream commit c1c8
 (2026-09-14), `skills/security-audit/` copied whole on 2026-10-20 (CIDE #16).
 Licence: LICENSE beside this file (MIT, Copyright (c) 2025-2026 Cloudflare, Inc.).
 Upstream paths: skills/security-audit -> security-audit
-Why a copy: a core CIDE skill on every machine (j401: every `machines/*.json` lists the pack in `third_party`),
+Why a copy: a core CIDE skill on every machine (every `machines/*.json` lists the pack in `third_party`),
 including those whose policy blocks marketplaces and `npx skills add` (`machines/work-ubuntu.json`).
 
 ## Local changes
@@ -14,7 +14,7 @@ including those whose policy blocks marketplaces and `npx skills add` (`machines
   upstream's: guidance mode stays the default once loaded. Its last sentence (2026-10-29): where the
   claude-security plugin is installed, a codebase or branch scan goes to it first (Anthropic's, multi-agent,
   verified findings and patches; its licence forbids a copy, so a machine without the marketplace has only this).
-- Windows (j401): both validators' `readFileWithinLimit` refused every input where Node has no `O_NOFOLLOW` or
+- Windows: both validators' `readFileWithinLimit` refused every input where Node has no `O_NOFOLLOW` or
   `O_NONBLOCK`, which is Windows, so no Windows audit could validate. Patched, each marked `CIDE local change`: on
   Windows a symlink is refused by `lstat`, the file opens read-only, and the opened file must be the one `lstat` saw
   (volume and file id, compared as bigints); elsewhere the code is upstream's. Upstream's own tests pass on Windows

@@ -5,8 +5,8 @@ description: Drive a project's design phase across sessions - the shape of a cho
 
 # project-design: the chosen option, across domain sessions, to ordered build tasks
 
-Run by the project's lead session; the coordinator never runs it. Spec: CIDE
-`docs/2026-10-17-analysis-and-design-design.md`. Before it: `/project-analysis`. Handover shapes: `handovers.md`. Doc
+Run by the project's lead session; the coordinator never runs it.
+Before it: `/project-analysis`. Handover shapes: `handovers.md`. Doc
 shape: `design-template.md`, or the workspace's `.claude/templates/design.md` (the template, or a pointer file:
 `template: <path>`, optional `file: <name>`; its header, sections and notes bind; default doc `design.md` in the
 project's docs folder, `project p<id>` shows it). Unset (design came first): propose one (workspace root a git repo:

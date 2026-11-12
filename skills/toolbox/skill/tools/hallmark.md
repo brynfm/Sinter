@@ -20,7 +20,7 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 
 ## Needs
 
-- CIDE security's check for the commit installed: passed for `de4999e` with limits (2026-11-06, j44; Limits below).
+- CIDE security's check for the commit installed: passed for `de4999e` with limits (2026-11-06; Limits below).
   Another commit: no check yet: say so and stop.
 - Node.js 18 or later. Check: `node --version`. Missing: the user installs it in their own terminal
   (`winget install OpenJS.NodeJS.LTS` on Windows).

@@ -6,7 +6,7 @@ description: Use when the user asks to set up or install CIDE on this machine; n
 # setup-cide: install CIDE on a colleague's machine, guided
 
 Session runs in the CIDE folder (`<cide>` = folder holding `cide.py`; unpacking can nest it: a `cide.py pack` zip
-extracts to `CIDE-<date>-<sha7>/CIDE/`, GitHub's Download ZIP to `CIDE-main/CIDE-main/`). Design: j786 D3. Doctor fields are written jq-style: `.claude_dir.record_machine` = that key of
+extracts to `CIDE-<date>-<sha7>/CIDE/`, GitHub's Download ZIP to `CIDE-main/CIDE-main/`). Doctor fields are written jq-style: `.claude_dir.record_machine` = that key of
 `doctor --json`.
 
 Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
@@ -104,7 +104,7 @@ f. Fields the template fixes; name each and its answer in one message:
      the three mods and the official ones (`work-ubuntu`'s list, mods turned off too).
    - `third_party`: plugins path: the template's (Linux with plugins: `linux`'s packs, superpowers and frontend-design
      copies included; their plugins stay off); copies path: `work-ubuntu`'s packs.
-   - `settings_remove`: Copies path: `extraKnownMarketplaces.cide-mods` and `extraKnownMarketplaces.ponytail` (no
+   - `settings_remove`: Copies path: `extraKnownMarketplaces.cide-mods` (the only marketplace shared.json sets; no
      marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
    - `skills`: as the template, less `redesign-page` (one project's Dash GUI).
 g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
