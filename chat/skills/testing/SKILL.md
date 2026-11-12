@@ -23,7 +23,8 @@ No repository or test runner here: choose tests by reading the change.
 
 - `python <skill folder>/testing.py run --since <BASE>`: the targets the paths changed since BASE (dirty and untracked
   included) can affect; per step and at task end. BASE = the commit the work started from.
-- `python <skill folder>/testing.py run --target NAME...`: exactly these targets, never escalates; one named test.
+- `python <skill folder>/testing.py run --target NAME...`: exactly these targets, never escalates.
+- `python <skill folder>/testing.py run --one TARGET TEST`: one named test through the target's `one` command; unrecorded.
 - `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
   it before a long run.
 - `python <skill folder>/testing.py run --full`: every target, at key gates only.
@@ -31,7 +32,7 @@ No repository or test runner here: choose tests by reading the change.
   `full_on` or `no_tests`.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
 
-Exit codes: 0 = PASS or REUSED. 1 = a failure or timeout: fix it. 2 = map error: the reason names the field.
+Exit codes: 0 = PASS or REUSED. 1 = a failure or timeout: fix it. 2 = map error, unusable `--since`, or NOT COVERED paths: the reason says which.
 3 = CANNOT RUN (a program missing): unverified, report it, never "fix the tests".
 
 Record: kept in the home folder, outside the repo; nothing to set, and it goes with the machine when the session
