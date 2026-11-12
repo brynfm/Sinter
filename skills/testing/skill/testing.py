@@ -1385,9 +1385,42 @@ def _busy_reason(env: Mapping[str, str]) -> str | None:
 LOCK_GRACE_SECONDS = 60
 
 
+def _pid_running(pid: int) -> bool:
+    """Is this process alive? Unsure = True: the age rule then decides. A reused pid reads as alive: age again."""
+    if pid <= 0:
+        return True
+    if os.name == 'nt':
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return kernel.GetLastError() == 5  # access denied: it exists; not found (87): ended
+        try:
+            code = ctypes.c_ulong()
+            if not kernel.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # PermissionError: it exists
+    return True
+
+
+def _lock_holder_ended(holder: str) -> bool:
+    match = re.fullmatch(r'pid (\d+)', holder)
+    return bool(match) and not _pid_running(int(match.group(1)))
+
+
 def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
     """One run of a target at a time on this machine: locks/<unit>.lock, created exclusively. None = taken; else who
-    holds it. A lock older than the target's timeout plus a grace is a crashed run's: replaced."""
+    holds it. A lock whose holder pid has ended, or older than the target's timeout plus a grace, is a dead run's:
+    replaced."""
     path = folder / 'locks' / f'{unit}.lock'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1400,7 +1433,7 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
                     holder = path.read_text(encoding='utf-8', errors='replace').strip() or 'another run'
                 except OSError:
                     continue  # released between the two calls
-                if age <= timeout + LOCK_GRACE_SECONDS:
+                if age <= timeout + LOCK_GRACE_SECONDS and not _lock_holder_ended(holder):
                     return holder
                 try:
                     path.unlink()
