@@ -2,7 +2,7 @@
 // the engine. The verdict is sessions.py's (`fable --json`, D2: mod first, never mod only); the mod caches it, applies
 // it to Fable steps and spawns, and says so once per reset.
 
-import type { FableGuard } from './board.ts'
+import type { BoardFableGuard as FableGuard } from './board.ts'
 
 export const FABLE_VERDICT_MS = 60_000 // one `sessions.py fable` per session per period (M5)
 export const FABLE_VERDICT_TIMEOUT_MS = 5_000

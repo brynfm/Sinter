@@ -920,7 +920,8 @@
   // window, a share unreadable. No verdict (an older sessions.py): the reading alone, as before.
   const fableText = (fable                          , guard                   , now        )                => {
     const opus = guard && guard.verdict === 'opus' ? ' -> opus' : ''
-    if (guard && /no (fable )?window/i.test(guard.reason)) return `no Fable window${opus}`
+    // Probed, no window: unknown, no percent, a read time (task A's board).
+    if (guard && guard.state === 'unknown' && guard.percentUsed === null && guard.readAt !== null) return `no Fable window${opus}`
     const used = guard ? guard.percentUsed : fable ? fable.percentUsed : null
     const resetsAt = guard ? guard.resetsAt : fable ? fable.resetsAt : null
     const head = used === null ? 'Fable' : `Fable ${percent(ms(resetsAt) <= now ? 0 : used)}`

@@ -11,7 +11,7 @@ import {
 } from './advance.ts'
 import type { CoordinatorHeldDone } from '../types'
 import {
-  dataScript, readBoard, type Board, type BoardJob, type DashboardData, type FableGuard, type Here, type Notice, type RequestResult,
+  dataScript, readBoard, type Board, type BoardJob, type DashboardData, type BoardFableGuard as FableGuard, type Here, type Notice, type RequestResult,
   type Usage,
 } from './board.ts'
 import {
