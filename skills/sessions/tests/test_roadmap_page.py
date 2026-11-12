@@ -14,6 +14,7 @@ SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 FONTS = CIDE / 'mods' / 'cide-look' / 'fonts'
 URL = re.compile(r'''[a-z][a-z0-9+.-]*://[^\s"'`)]*|["'(]//[^\s"'`)]*|\bdata:(?:[a-z]+/|[,;])[^\s"'`)]*''',
                  re.IGNORECASE)  # data: with a mime type, `,` or `;`: never TypeScript's `data: RoadmapData`
+HEX = re.compile(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])')  # a colour; not `#${id}` in a template text
 
 
 @pytest.mark.parametrize('name', SOURCES)
@@ -46,13 +47,18 @@ def test_the_page_draws_in_theme_tokens_alone():
     # j23: a colour written into the drawing code stays the same in every theme: black dots on the light one.
     # j105 D25: the project hues went, so no hex is left in the drawing code at all.
     source = (PAGE / 'app.ts').read_text(encoding='utf-8')
-    assert [line for line in source.splitlines() if re.search(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])', line)] == []
+    assert [line for line in source.splitlines() if HEX.search(line)] == []
 
 
 def test_the_hex_rule_catches_a_colour_and_leaves_a_template_text():
-    hexed = re.compile(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])')
-    assert hexed.search("fill: '#ff7a3d',") and hexed.search('stroke="#000"')
-    assert not hexed.search('throw new Error(`index.html has no #${id}`)')
+    assert HEX.search("fill: '#ff7a3d',") and HEX.search('stroke="#000"')
+    assert not HEX.search('throw new Error(`index.html has no #${id}`)')
+
+
+def test_a_track_keeps_a_block_for_every_task_in_progress():
+    # A narrow track gave the segment less than its blocks need: they ran over the queued part beside it.
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    assert re.search(r'(?m)^[.]track [.]now [{][^}]*min-width: min-content;', css)
 
 
 def test_date_warning_draws_amber():

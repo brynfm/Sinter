@@ -1453,7 +1453,7 @@ const lookAtScreenShare = async ($: EngineInterface, chain: number) => {
 }
 
 // The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the claude-board extension takes
-// and opens the session's terminal as the board's [term] does. A pane cannot reach VS Code itself (a Link draws only
+// and opens the session's terminal as the board's term does. A pane cannot reach VS Code itself (a Link draws only
 // https:). Still there 10 s on: no window took it, and the pane says so.
 const askTerminal = async ($: EngineInterface, id: string) => {
   const file = `${await projectRoot($)}/.claude/session-roles/dashboard/${TERMINAL_ASK}`
