@@ -5,12 +5,18 @@
 // seen to die silently). One tick at a time, one timer for the next. What to do is decide.ts's; this file only
 // talks to the engine.
 
-import type { AgentSpawnInput, EngineInterface, Register } from 'claude-code'
+import type { AgentSpawnInput, EngineInterface, Register, TurnStepInput } from 'claude-code'
 import {
   addressKey, deliveryOf, digestText, heldKey, isRoutineDone, leaksPlace, parseAdvance, senderOf, type Advance,
 } from './advance.ts'
 import type { CoordinatorHeldDone } from '../types'
-import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
+import {
+  dataScript, readBoard, type Board, type BoardJob, type DashboardData, type FableGuard, type Here, type Notice, type RequestResult,
+  type Usage,
+} from './board.ts'
+import {
+  FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, agentIdOf, fableOutcome, fableReadEvery, isFable, parseVerdict, telling, type Told,
+} from './fable.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
@@ -139,6 +145,15 @@ const live = {
   budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
   fableReadAt: null as number | null, // the last `usage --fable` start
   fableNotedAt: null as number | null, // the last failed Fable reading noted
+  // j116 Fable spend guard (fable.ts), every session:
+  notInteractive: false, // session.start said no person is at the prompt (`-p`, the SDK): unattended (D2)
+  fableVerdict: null as FableGuard | null, // `sessions.py fable --json`'s last verdict; null: none yet, or that run failed
+  fableVerdictAt: null as number | null, // when that run started: one per FABLE_VERDICT_MS
+  fableAsking: null as Promise<FableGuard | null> | null, // the run in flight: steps meanwhile wait on it
+  fableVerdictNotedAt: null as number | null, // the last failed verdict run noted
+  fableTold: null as Told | null, // the last "-> opus" line given (I7: once per reset)
+  fableLines: new Map<string, string[]>(), // lines waiting for their loop: FABLE_MAIN's, or an agent's by its id
+  fableForeground: new Set<string>(), // agents this load started in the foreground: their Agent call answers once they end
   budgetNotedAt: null as number | null, // the last failed budget run noted
   requests: [] as RequestResult[], // the last side-bar requests, as `sessions.py requests` answered them
   requesting: false,
@@ -575,16 +590,115 @@ const fableFailed = async ($: EngineInterface, why: string) => {
   await note($, `Fable reading failed ${why.slice(0, 160)}`)
 }
 
-const readFable: Step = async $ => {
+// j116 D5: every FABLE_NEAR_MS while the board's last reading sits just under the share (fableReadEvery).
+const readFable: Step = async ($, tick) => {
   if (!live.dashboard) return undefined
   const now = await $.clock.now()
-  if (live.fableReadAt !== null && now - live.fableReadAt < FABLE_READ_MS) return undefined
+  if (live.fableReadAt !== null && now - live.fableReadAt < fableReadEvery(tick.board?.fableGuard, FABLE_READ_MS)) return undefined
   live.fableReadAt = now
   runSessions($, ['usage', '--fable'], FABLE_TIMEOUT_MS).then(
     ran => ran.exitCode === 0 ? undefined : fableFailed($, `(exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim()}`),
     error => fableFailed($, `: ${String(error)}`),
   ).catch(() => {})
   return undefined
+}
+
+// j116 D3-D4: the Fable spend guard, every session. A Fable step or spawn asks `sessions.py fable` for the verdict (one
+// run per FABLE_VERDICT_MS, shared by the steps meanwhile) and goes out on opus when it says so. Unattended (D2, I3): a
+// session started with no person at the prompt (session.start's isInteractive false: `-p`, the SDK) or an autonomous
+// project. The engine marks no session background or teammate (types 2.1.319); sessions.py's own checks cover the rest.
+const FABLE_MAIN = '' // the main loop's key in live.fableLines; an agent's is its id
+
+const fableUnattended = () => live.notInteractive || live.mode === 'autonomous'
+
+// The verdict run; null when it failed (noted at most once an hour): unknown by D2.
+const askFable = async ($: EngineInterface): Promise<FableGuard | null> => {
+  let said: string
+  try {
+    const args = ['fable', '--json', '--refresh', ...(fableUnattended() ? ['--unattended'] : [])]
+    const ran = await runSessions($, args, FABLE_VERDICT_TIMEOUT_MS)
+    const verdict = ran.exitCode === 0 ? parseVerdict(ran.stdout) : null
+    if (verdict !== null) return verdict
+    said = `(exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim()}`
+  } catch (error) {
+    said = `: ${String(error)}`
+  }
+  const now = await $.clock.now()
+  if (live.fableVerdictNotedAt === null || now - live.fableVerdictNotedAt >= FABLE_NOTE_MS) {
+    live.fableVerdictNotedAt = now
+    await note($, `Fable verdict failed ${said.slice(0, 160)}`)
+  }
+  return null
+}
+
+const fableVerdict = async ($: EngineInterface): Promise<FableGuard | null> => {
+  if (live.fableAsking !== null) return live.fableAsking
+  const now = await $.clock.now()
+  if (live.fableAsking !== null) return live.fableAsking // another step started the run while this one read the clock
+  if (live.fableVerdictAt !== null && now - live.fableVerdictAt < FABLE_VERDICT_MS) return live.fableVerdict
+  live.fableVerdictAt = now
+  const asking = askFable($)
+  live.fableAsking = asking
+  try {
+    live.fableVerdict = await asking
+    return live.fableVerdict
+  } finally {
+    live.fableAsking = null
+  }
+}
+
+// A Fable step's or spawn's outcome, and the line telling it (I7) when one is due. The process id is read outside the
+// verdict run: its failure is the guard's own, which the hooks turn into "untouched".
+const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
+  await readPid($)
+  const verdict = await fableVerdict($)
+  const outcome = fableOutcome(verdict, fableUnattended())
+  const told = telling(live.fableTold, outcome, verdict, await $.clock.now())
+  live.fableTold = told.told
+  return { outcome, line: told.line }
+}
+
+const fableQueue = (key: string, line: string) => live.fableLines.set(key, [...(live.fableLines.get(key) ?? []), line])
+const fableTake = (key: string): string[] => {
+  const lines = live.fableLines.get(key) ?? []
+  live.fableLines.delete(key)
+  return lines
+}
+
+// I7: the lines as context the model reads after a tool's result (a PostToolUse hook's additionalContext): the main
+// loop's on its next tool call; an agent's on the Agent call that started it, read by its parent. A refused call
+// carries none: they wait. Cannot throw (it runs after `next`).
+const withFableLines = <R extends { deny?: unknown; context?: readonly string[] }>(e: { tool: string; agentId?: string }, result: R): R => {
+  if (result.deny !== undefined) return result
+  const lines: string[] = []
+  if (e.tool === 'Agent') {
+    const id = agentIdOf(result)
+    if (id !== null) {
+      live.fableForeground.delete(id) // finished, or it answered at its start: no longer waiting on this call
+      lines.push(...fableTake(id))
+    }
+  }
+  if (e.agentId === undefined) lines.push(...fableTake(FABLE_MAIN))
+  return lines.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...lines] }
+}
+
+// D3: a Fable step goes out on opus when the verdict says so. Its line goes where it is read soonest: a foreground
+// agent's own Agent call (its parent reads that result), else the main loop (a background agent's call answered at
+// its start).
+const fableStep = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => {
+  if (!isFable(e.model)) return e
+  const { outcome, line } = await fableJudge($)
+  if (line !== null) fableQueue(e.agentId !== undefined && live.fableForeground.has(e.agentId) ? e.agentId : FABLE_MAIN, line)
+  return outcome === 'opus' ? { ...e, model: 'opus' } : e
+}
+
+// D4: a spawn naming Fable, or inheriting from a Fable parent, starts on opus when the verdict says so. No model: its
+// steps decide (D3); so do a resume's (its model is fixed) and a fork's (it always inherits).
+const fableSpawn = async ($: EngineInterface, e: AgentSpawnInput): Promise<{ spawn: AgentSpawnInput; line: string | null }> => {
+  if (e.resume || e.fork) return { spawn: e, line: null }
+  if (!isFable(e.model) && !(e.model === 'inherit' && isFable(e.parentModel))) return { spawn: e, line: null }
+  const { outcome, line } = await fableJudge($)
+  return { spawn: outcome === 'opus' ? { ...e, model: 'opus' } : e, line }
 }
 
 // j68: in an autonomous project the mod rolls the day itself at the project's start hour, before it reads the board,
@@ -1605,6 +1719,7 @@ export const register: Register = (on, options) => {
   live.paneOption = options.pane !== false
   live.holdDone = options.holdDone !== false
   on('session.start', async ($, e, next) => {
+    live.notInteractive = e.isInteractive === false // j116: unattended (D2)
     // j74: `usage --fable`'s headless claude is no session of the user's: no tick, status line or tool there.
     if ((await $.env.get('CIDE_USAGE_PROBE')) === '1') return next(e)
     ensureStarted($)
@@ -1678,18 +1793,33 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // j775 D1: the helper desk's description; a resume keeps the first. j71: the brief gets its Job line first.
+  // j775 D1: the helper desk's description; a resume keeps the first. j71: the brief gets its Job line first. j116 D4:
+  // a Fable spawn past the share starts on opus; its line waits for its Agent call's result (a workflow agent's, which
+  // names no agent, for the main loop). The guard's own failure leaves the spawn as it was.
   on('agent.spawn', async ($, e, next) => {
-    const spawned = await next(await withCurrentJob($, e))
+    const fable = await fableSpawn($, e).catch(async error => {
+      await note($, `Fable guard failed on a spawn: ${String(error).slice(0, 120)}`).catch(() => {})
+      return { spawn: e, line: null }
+    })
+    const spawned = await next(await withCurrentJob($, fable.spawn))
     const id = e.resume?.agentId ?? spawned.agentId
-    if (id !== undefined) deskSpawned(live.desk, id, e.description)
+    if (id !== undefined) {
+      deskSpawned(live.desk, id, e.description)
+      if (!fable.spawn.background && !e.isTeammate && !e.workflow) live.fableForeground.add(id)
+    }
+    if (fable.line !== null) fableQueue(id !== undefined && !e.workflow ? id : FABLE_MAIN, fable.line)
     return spawned
   }).catch(($, e, next) => next(e))
 
   // j775 D1: an agent's step: its context, its cost. Main-loop steps ignored; an error never fails the step. An agent
-  // in flight across a mod reload is known again from its first step here, and the 30 s redraw runs for it.
+  // in flight across a mod reload is known again from its first step here, and the 30 s redraw runs for it. j116 D3:
+  // first, any loop's Fable step past the share goes out on opus; the guard's own failure sends it as it was (M13).
   on('turn.step', async function* ($, e, next) {
-    const response = yield* next(e)
+    const step = await fableStep($, e).catch(async error => {
+      await note($, `Fable guard failed on a step: ${String(error).slice(0, 120)}`).catch(() => {})
+      return e
+    })
+    const response = yield* next(step)
     if (e.agentId === undefined) return response
     void jobLevelSeen($, e.agentId).catch(error => note($, `agent level not recorded: ${String(error).slice(0, 120)}`).catch(() => {}))
     try {
@@ -1736,7 +1866,7 @@ export const register: Register = (on, options) => {
     const event = (answered(result) ? toolEvent(e, live.gates) : null) ?? factEvent(e, result)
     if (event !== null) await sendEvent($, withResult(event, result.text, started), next.signal)
     if (refreshesStatusLine(e)) refreshStatusLine($)
-    return result
+    return withFableLines(e, result)
   }).catch(($, e, next) => next(e))
 
   on('prompt.submit', async ($, e, next) => {
@@ -1759,12 +1889,23 @@ export const register: Register = (on, options) => {
     // Held Dones (j549 D3) ride on the next prompt, whatever starts it, as one context entry (never the system prompt:
     // that re-writes the cache). Cleared only once that entry entered; one held meanwhile stays (by heldKey). The
     // coordinator's session only: the list is the project's, in the store every session of it reads.
-    if (e.command || live.dashboard === null) return next(e)
-    const held = await readHeld($)
-    if (held.length === 0) return next(e)
-    const digest = digestText(held)
-    const result = await next({ ...e, context: [...(e.context ?? []), digest] })
-    if (result.drop === undefined && (result.context ?? []).includes(digest)) await clearCarried($, held)
+    // j116 I7: a main-loop Fable line no tool result carried rides along too; one the prompt did not take waits.
+    if (e.command) return next(e)
+    const held = live.dashboard === null ? [] : await readHeld($)
+    const digest = held.length > 0 ? digestText(held) : null
+    const fable = fableTake(FABLE_MAIN)
+    if (digest === null && fable.length === 0) return next(e)
+    const keepFable = () => live.fableLines.set(FABLE_MAIN, [...fable, ...(live.fableLines.get(FABLE_MAIN) ?? [])])
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next({ ...e, context: [...(e.context ?? []), ...fable, ...(digest === null ? [] : [digest])] })
+    } catch (error) {
+      keepFable()
+      throw error
+    }
+    const entered = result.drop === undefined ? result.context ?? [] : []
+    if (!fable.every(line => entered.includes(line))) keepFable()
+    if (digest !== null && entered.includes(digest)) await clearCarried($, held)
     return result
   }).catch(($, e, next) => next(e))
 
