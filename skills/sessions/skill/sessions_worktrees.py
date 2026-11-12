@@ -13,6 +13,7 @@ worktree is gone are listed, never deleted. Part of sessions.py, one module per 
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -30,9 +31,11 @@ AGENT_FOLDER = ('.claude', 'worktrees')  # where the Agent tool puts them, under
 AGENT_PREFIX = 'agent-'
 BRANCH_PREFIX = 'worktree-'  # the Agent tool's branch for folder NAME: worktree-NAME
 NAMES_SHOWN = 3  # names a brief line lists before "..."
+FILES_SHOWN = 20  # ignored paths a named clean lists before "..."
 REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
-# Ignored content a removal may delete: a path with one of these folder names or suffixes is build output or a cache
-# (regenerated); any other ignored file keeps the tree (a report or evidence under CIDE's ignored docs/, temp/).
+# Ignored content a removal deletes unlisted: an ignored folder with one of these names, or a file with one of these
+# suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under CIDE's ignored
+# docs/, temp/) keeps the tree from a bulk clean; a clean naming the tree lists it and removes it.
 BUILD_FOLDERS = frozenset({'target', 'build', 'dist', 'out', 'bin', 'obj', 'node_modules', '__pycache__',
                            '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', 'venv', '.tox', '.gradle', '.cache',
                            'binaries', 'intermediate', 'deriveddatacache'})
@@ -51,6 +54,9 @@ class AgentWorktree:
     rewound: int = 0  # commits reset away from its branch and not on the main branch either
     dirty: int = 0  # `git status --porcelain` lines: uncommitted changes, untracked files
     ignored: list[str] = field(default_factory=list)  # ignored top-level names (`target/`): removal deletes them
+    ignored_paths: list[str] = field(default_factory=list)  # every ignored status entry at the scan (the re-read compares)
+    loose: list[str] = field(default_factory=list)  # ignored entries that are not build output: a bulk clean keeps it
+    loose_size: tuple[int, int] | None = None  # (files, bytes) of `loose`, measured for a named tree only
     reasons: list[str] = field(default_factory=list)  # why it is kept whoever asks; empty = merged and clean
     outcome: str = ''  # what --clean did
 
@@ -67,7 +73,12 @@ class AgentWorktree:
         return not self.reasons and not self.named and (idle is None or idle < STALE_HOURS)
 
     def removable(self, now: float) -> bool:
-        return not self.reasons and not self.waiting(now)
+        return not self.reasons and not self.waiting(now) and (self.named or not self.loose)
+
+    def held_by_files(self, now: float) -> bool:
+        """Merged, clean, its agent done by the clock, but ignored files that are not build output keep it from a bulk
+        clean: `--clean NAME` removes it with them."""
+        return not self.reasons and not self.waiting(now) and not self.named and bool(self.loose)
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
@@ -128,8 +139,44 @@ def _top(path: str) -> str:
 
 
 def _is_build(path: str) -> bool:
-    parts = [part.lower() for part in path.rstrip('/').split('/')]
-    return any(part in BUILD_FOLDERS for part in parts) or parts[-1].endswith(BUILD_SUFFIXES)
+    """A status entry is judged by its own name: a folder git shows collapsed (`target/`, `pkg/__pycache__/`) by its
+    last component, a file by its suffix. A file under a folder that merely sounds like build output (`tools/out/x.log`)
+    is not."""
+    name = path.rstrip('/').rsplit('/', 1)[-1].lower()
+    return (path.endswith('/') and name in BUILD_FOLDERS) or name.endswith(BUILD_SUFFIXES)
+
+
+def _measure(root: Path, paths: Sequence[str]) -> tuple[int, int]:
+    """(files, bytes) under the ignored entries `paths`; what cannot be read counts for nothing."""
+    files = size = 0
+    for path in paths:
+        target = root / path
+        if target.is_dir() and not target.is_symlink():
+            for folder, _, names in os.walk(target):
+                for name in names:
+                    try:
+                        size += (Path(folder) / name).lstat().st_size
+                        files += 1
+                    except OSError:
+                        pass
+        else:
+            try:
+                size += target.lstat().st_size
+                files += 1
+            except OSError:
+                pass
+    return files, size
+
+
+def _status(path: Path) -> tuple[int, list[str]]:
+    """(uncommitted entries, ignored entries) of a worktree; (-1, []) when git failed.
+    --no-optional-locks: a plain status rewrites the index, which would reset the idle clock."""
+    status = _git(path, '--no-optional-locks', 'status', '--porcelain', '--ignored')
+    if status.returncode != 0:
+        return -1, []
+    lines = status.stdout.splitlines()
+    ignored = [_unquote(line[3:]) for line in lines if line.startswith('!! ')]
+    return len(lines) - len(ignored), ignored
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -280,16 +327,11 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
         tree.reasons += kept
     if not tree.gone:
         stamps += _admin_stamps(tree.path)
-        # --no-optional-locks: a plain status rewrites the index, which would reset the idle clock read above
-        status = _git(tree.path, '--no-optional-locks', 'status', '--porcelain', '--ignored')
-        lines = status.stdout.splitlines() if status.returncode == 0 else []
-        ignored = [_unquote(line[3:]) for line in lines if line.startswith('!! ')]
-        tree.dirty = len(lines) - len(ignored) if status.returncode == 0 else -1
-        tree.ignored = list(dict.fromkeys(_top(path) for path in ignored))
-        kept = [path for path in ignored if not _is_build(path)]
-        if kept:
-            tree.reasons.append(f'ignored files that are not build output, deleted with it: {_listed(kept)}: move '
-                                f'or delete them, then --clean')
+        tree.dirty, tree.ignored_paths = _status(tree.path)  # after the idle clock above is read
+        tree.ignored = list(dict.fromkeys(_top(path) for path in tree.ignored_paths))
+        tree.loose = [path for path in tree.ignored_paths if not _is_build(path)]
+        if tree.loose and tree.named:
+            tree.loose_size = _measure(tree.path, tree.loose)
     tree.active = max(stamps, default=None)
     if tree.dirty < 0:
         tree.reasons.append('git status failed: look by hand')
@@ -303,11 +345,26 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
     return tree
 
 
+def _changed_since_scan(main: Path, into: str, tree: AgentWorktree) -> str:
+    """What differs from the scan's verdict, read again just before git removes the tree (removal deletes its HEAD log
+    and its ignored files): a commit now unmerged or reset away (a detached HEAD's included), an uncommitted change, an
+    ignored entry that was not there. '' = nothing."""
+    unmerged, rewound, _, kept = _history(main, into, BRANCH_PREFIX + tree.name, _reflog(tree.path, 'HEAD'))
+    dirty, ignored = _status(tree.path)
+    found = kept + ([f"{_plural(unmerged, 'commit')} not on {into}"] if unmerged else []) +         ([f"{_plural(rewound, 'commit')} no longer on its branch, not on {into}"] if rewound else [])
+    if dirty != tree.dirty:
+        found.append('git status failed' if dirty < 0 else 'uncommitted changes')
+    elif set(ignored) != set(tree.ignored_paths):
+        found.append(f'ignored files: {_listed(sorted(set(ignored) ^ set(tree.ignored_paths)))}')
+    return '; '.join(found)
+
+
 def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> None:
     """Removes each removable tree, then its own branch, and git's entry alone for an agent tree whose folder is gone
     (never `git worktree prune`: it drops the entries of the user's own worktrees on a drive not mounted now). A
-    refusal from git keeps both and says why. The branch is judged again after its tree goes: unmerged now -> kept, the
-    outcome says so. Never --force: git refuses a dirty or locked tree. Not atomic: on
+    refusal from git keeps both and says why. A tree is judged again just before git removes it (a change since the
+    scan keeps it), and its branch after: unmerged now -> kept, the outcome says so. A bulk clean keeps a tree holding
+    ignored files that are not build output; a named one removes it after listing them. Never --force: git refuses a dirty or locked tree. Not atomic: on
     Windows a file a program holds stops it partway."""
     for tree in trees:
         if tree.gone and not tree.locked and not tree.path.exists():
@@ -317,6 +374,17 @@ def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> Non
             continue
         if not tree.removable(now) or tree.branch != BRANCH_PREFIX + tree.name:
             continue  # its own branch only, whatever the verdict said
+        changed = _changed_since_scan(main, into, tree)
+        if changed:
+            tree.reasons.append(f'changed since the scan: {changed}')
+            continue
+        if tree.loose:  # only a named tree gets here with these (removable()): say what goes, before it goes
+            files, size = _measure(tree.path, tree.loose)
+            print(f"  ignored files deleted with {tree.name}: {_plural(files, 'file')}, {_plural(size, 'byte')}")
+            for path in tree.loose[:FILES_SHOWN]:
+                print(f'    {path}')
+            if len(tree.loose) > FILES_SHOWN:
+                print(f'    ... {len(tree.loose) - FILES_SHOWN} more')
         removed = _git(main, 'worktree', 'remove', str(tree.path))
         if removed.returncode != 0:
             tree.reasons.append(
@@ -367,7 +435,8 @@ def brief_line(trees: list[AgentWorktree], now: float) -> str:
     else ''."""
     removable = [tree for tree in trees if tree.removable(now)]
     waiting = [tree for tree in trees if tree.waiting(now)]
-    stale = [tree for tree in trees if tree.reasons and (tree.idle_hours(now) or 0) >= STALE_HOURS]
+    stale = [tree for tree in trees if (tree.reasons or tree.held_by_files(now)) and
+             (tree.idle_hours(now) or 0) >= STALE_HOURS]
     parts = ([f'{len(removable)} removable now'] if removable else []) + \
         ([f'{len(waiting)} with nothing unmerged, active in the last day: {_names(waiting)}'] if waiting else []) + \
         ([f'{len(stale)} kept, idle over {STALE_HOURS} h'] if stale else []) + \
@@ -386,6 +455,13 @@ def _verdict(tree: AgentWorktree, now: float) -> str:
         return 'kept: ' + '; '.join(tree.reasons)
     if tree.waiting(now):
         return f'nothing unmerged, active in the last day: once its agent is done, --clean {tree.name}'
+    if tree.held_by_files(now):
+        return (f'kept: ignored files that are not build output: {_listed(tree.loose)}: a bulk clean keeps it; '
+                f'--clean {tree.name} removes it with them, or move or delete them')
+    if tree.loose_size is not None:
+        files, size = tree.loose_size
+        return (f"removable (ignored content goes with it: {_plural(files, 'file')}, {_plural(size, 'byte')}: "
+                f'{_listed(tree.loose)})')
     return f'removable (ignored content goes with it: {_listed(tree.ignored)})' if tree.ignored else 'removable'
 
 

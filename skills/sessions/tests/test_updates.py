@@ -135,6 +135,32 @@ def test_three_failed_weekly_runs_raise_one_report_and_a_fourth_none(tmp_path, m
     assert len(raised) == 1  # once per streak
 
 
+def test_the_failure_report_title_is_cut_like_its_body(tmp_path, monkeypatch):
+    # M5: an HTTP reason or parse message can be long or carry control characters
+    raised = []
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    monkeypatch.setattr(updates, 'run_raise', lambda *args: raised.append(args))
+    def noisy(url):
+        raise OSError('bad \x1b[31m' + 'x' * 1000)
+    claude = cide_here(tmp_path)
+    for day in range(3):
+        updates.run_updates(claude, NOW + timedelta(days=day), weekly=True, get=noisy, installed=lambda: None)
+    title = raised[0][2]
+    assert '\x1b' not in title and len(title) <= len('updates check cannot read its sources: ') + updates.LINE_CHARS
+
+
+def test_a_cut_short_read_counts_as_a_failure(tmp_path, monkeypatch):
+    # M5: http.client.IncompleteRead is no OSError: it escaped the catch and was never counted in the streak
+    import http.client
+    monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)
+    def short(url):
+        raise http.client.IncompleteRead(b'part')
+    claude = cide_here(tmp_path)
+    assert updates.run_updates(claude, NOW, weekly=True, get=short, installed=lambda: None) == 1
+    state = json.loads((claude / 'cide' / 'updates.json').read_text(encoding='utf-8'))
+    assert state['failed']['count'] == 1
+
+
 def test_a_good_run_ends_the_failure_streak(tmp_path, monkeypatch):
     raised = []
     monkeypatch.setattr(updates, 'cide_folder', lambda claude: tmp_path)

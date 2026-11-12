@@ -129,7 +129,7 @@ def test_an_unreadable_process_list_is_said(capsys):
 
 def stopped_by(rows, *pids):
     killed = []
-    code = run_strays(stop=list(pids), read=lambda: rows, kill=lambda pid, tree: killed.append((pid, tree)))
+    code = run_strays(stop=list(pids), read=lambda: rows, kill=lambda pid, tree, starts: killed.append((pid, tree)))
     return code, killed
 
 
@@ -165,7 +165,7 @@ def test_stop_never_stops_its_own_call(monkeypatch, capsys):
 
 def test_stop_with_an_unreadable_list_stops_nothing(capsys):
     killed = []
-    assert run_strays(stop=[20], read=lambda: None, kill=lambda pid, tree: killed.append(pid)) == 3
+    assert run_strays(stop=[20], read=lambda: None, kill=lambda pid, tree, starts: killed.append(pid)) == 3
     assert killed == []
 
 
@@ -343,14 +343,48 @@ def test_the_process_list_asks_ps_for_unlimited_width(monkeypatch):
     assert seen and '-ww' in seen[0]
 
 
+class FakeKernel:
+    def __init__(self, starts):
+        self.starts, self.ended, self.closed = starts, [], []
+
+    def OpenProcess(self, access, inherit, pid):
+        return pid if pid in self.starts else None
+
+    def TerminateProcess(self, handle, code):
+        self.ended.append(handle)
+        return 1
+
+    def CloseHandle(self, handle):
+        self.closed.append(handle)
+        return 1
+
+
 def test_windows_stop_kills_exactly_the_judged_tree_deepest_first(monkeypatch):
     # F8: `taskkill /T` follows parent ids as Windows lists them, without the reused-id age test the judged tree has
-    seen = []
+    kernel = FakeKernel({20: 1000.0, 21: 1000.0, 22: 1000.0})
     monkeypatch.setattr(sessions_strays.sys, 'platform', 'win32')
-    monkeypatch.setattr(sessions_strays.subprocess, 'run',
-                        lambda argv, **kwargs: seen.append(argv) or subprocess.CompletedProcess(argv, 0, '', ''))
-    sessions_strays.kill_tree(20, [20, 21, 22])
-    assert seen == [['taskkill', '/F', '/PID', '22', '/PID', '21', '/PID', '20']]
+    monkeypatch.setattr(sessions_strays, '_kernel', lambda: kernel)
+    monkeypatch.setattr(sessions_strays, '_process_start', lambda handle_kernel, handle: kernel.starts[handle])
+    assert sessions_strays.kill_tree(20, [20, 21, 22], {20: 1000.0, 21: 1001.0, 22: 999.0}) == []
+    assert kernel.ended == [22, 21, 20] and kernel.closed == [22, 21, 20]
+
+
+def test_windows_stop_skips_a_pid_whose_start_time_is_not_the_judged_one(monkeypatch):
+    # M2: a process that ended and whose id was reused between the read and the kill is another program
+    kernel = FakeKernel({20: 1000.0, 21: 5000.0, 22: 1000.0})
+    monkeypatch.setattr(sessions_strays.sys, 'platform', 'win32')
+    monkeypatch.setattr(sessions_strays, '_kernel', lambda: kernel)
+    monkeypatch.setattr(sessions_strays, '_process_start', lambda handle_kernel, handle: kernel.starts[handle])
+    assert sessions_strays.kill_tree(20, [20, 21, 22, 23], {20: 1000.0, 21: 1000.0, 22: 1000.0, 23: 1000.0}) == [21, 23]
+    assert kernel.ended == [22, 20] and kernel.closed == [22, 21, 20]  # 23 is gone already: nothing to open, skipped
+
+
+def test_a_stop_says_which_pids_it_skipped(capsys):
+    skipped = []
+    rows = table()
+    code = run_strays(stop=[20], read=lambda: rows, kill=lambda pid, tree, starts: skipped.append(starts) or [21])
+    assert code == 0 and 'skipped pid 21' in capsys.readouterr().out
+    assert set(skipped[0]) == {20, 21, 22} and abs(skipped[0][22] - (time.time() - 3 * HOUR)) < 60
 
 
 BOARD_LOOP = MARK.replace('find / -name x', 'python C:/Users/me/.claude/skills/sessions/sessions.py board --publish --loop')
@@ -366,3 +400,20 @@ def test_the_board_publish_loop_is_no_stray_by_age_but_is_by_handles():
     assert [stray.pid for stray in strays_from(heavy)] == [80]
     once = [loop[0], proc(80, 10, 'bash.exe', 2 * HOUR, 90, BOARD_LOOP.replace(' --loop', ''))]
     assert [stray.pid for stray in strays_from(once)] == [80]  # a one-off write is no loop: the age rule holds
+
+
+def test_a_search_that_only_mentions_the_loop_is_still_a_stray_by_age():
+    # M3: the root shell's command line holds the whole tool-call text; only a process that runs the loop is exempt
+    text = MARK.replace('find / -name x', 'grep -rn "sessions.py board --publish --loop" /')
+    rows = [proc(10, 1, 'claude.exe', 5 * HOUR), proc(80, 10, 'bash.exe', 2 * HOUR, 90, text),
+            proc(81, 80, 'grep.exe', 2 * HOUR, 300, 'grep -rn "sessions.py board --publish --loop" /')]
+    assert [stray.pid for stray in strays_from(rows)] == [80]
+
+
+def test_the_loop_chained_with_a_hanging_command_is_still_a_stray_by_age():
+    loop = 'python C:/Users/me/.claude/skills/sessions/sessions.py board --publish --loop'
+    rows = [proc(10, 1, 'claude.exe', 5 * HOUR), proc(80, 10, 'bash.exe', 2 * HOUR, 90, BOARD_LOOP),
+            proc(81, 80, 'python.exe', 2 * HOUR, 300, loop), proc(82, 80, 'sleep.exe', 2 * HOUR, 10, 'sleep 99999')]
+    assert [stray.pid for stray in strays_from(rows)] == [80]
+    quoted = r'"C:\Python313\python.exe" "C:\Users\me\.claude\skills\sessions\sessions.py" board --publish --loop'
+    assert strays_from(rows[:2] + [proc(81, 80, 'python.exe', 2 * HOUR, 300, quoted)]) == []

@@ -337,19 +337,108 @@ def test_an_ignored_build_folder_is_named_in_the_listing_and_the_outcome(repo, c
     assert not path.exists() and 'removed (ignored content deleted: target/)' in out
 
 
-def test_ignored_files_that_are_not_build_output_keep_it_and_are_named(repo, capsys):
-    # F7: a report or evidence under an ignored folder (CIDE: docs/, temp/) would go with the tree unseen
-    path = agent(repo, 'agent-i2', 'done\n')
-    git(repo, 'cherry-pick', '-x', 'worktree-agent-i2')
+def merged_with_notes(repo, name):
+    """A merged agent worktree holding an ignored non-build folder (notes/: 2 files, 17 bytes) and a build folder."""
+    path = agent(repo, name, 'done\n')
+    git(repo, 'cherry-pick', '-x', f'worktree-{name}')
     (path / 'notes').mkdir()
-    (path / 'notes' / 'x.md').write_text('evidence\n', encoding='utf-8')
+    (path / 'notes' / 'x.md').write_bytes(b'evidence\n')
+    (path / 'notes' / 'y.md').write_bytes(b'more\n')
     (path / 'target').mkdir()
+    (path / 'target' / 'big.bin').write_bytes(b'0' * 100)
+    return path
+
+
+def test_a_bulk_clean_keeps_a_tree_with_ignored_files_that_are_not_build_output_and_names_them(repo, capsys):
+    # F7: a report or evidence under an ignored folder (CIDE: docs/, temp/) would go with the tree unseen
+    path = merged_with_notes(repo, 'agent-i2')
     assert run(repo, now=LATER) == 0
-    assert 'notes/' in capsys.readouterr().out
-    assert run(repo, now=LATER, clean=True, names=['agent-i2']) == 0
+    listing = capsys.readouterr().out
+    assert 'kept: ignored files that are not build output: notes/' in listing and 'removable (' not in listing
+    assert run(repo, now=LATER, clean=True) == 0
     out = capsys.readouterr().out
     assert (path / 'notes' / 'x.md').exists() and 'worktree-agent-i2' in branches(repo)
-    assert 'kept: ignored files that are not build output, deleted with it: notes/' in out
+    assert 'kept: ignored files that are not build output: notes/' in out and '--clean agent-i2' in out
+
+
+def test_a_named_clean_removes_a_tree_with_such_files_and_lists_them_with_their_size_first(repo, capsys):
+    # I2 ruling (b): the controller named it, its agent is done and its report read
+    path = merged_with_notes(repo, 'agent-i3')
+    assert run(repo, now=LATER, names=['agent-i3']) == 0
+    listing = capsys.readouterr().out
+    assert 'removable (ignored content goes with it: 2 files, 14 bytes: notes/' in listing, listing
+    assert run(repo, clean=True, names=['agent-i3']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-i3' not in branches(repo)
+    assert out.index('2 files, 14 bytes') < out.index('Agent worktrees in')
+    assert 'ignored files deleted with agent-i3: 2 files, 14 bytes' in out and '    notes/' in out
+    assert 'removed (ignored content deleted: notes/, target/)' in out
+
+
+def test_a_named_clean_still_keeps_unmerged_work_whatever_is_ignored_in_it(repo, capsys):
+    path = agent(repo, 'agent-i4', 'not merged\n')
+    (path / 'notes').mkdir()
+    (path / 'notes' / 'x.md').write_text('evidence\n', encoding='utf-8')
+    for names in ([], ['agent-i4']):
+        assert run(repo, now=LATER, clean=True, names=names) == 0
+        assert '1 commit not on main' in capsys.readouterr().out
+        assert (path / 'notes' / 'x.md').exists() and 'worktree-agent-i4' in branches(repo)
+
+
+def test_an_ignored_file_under_a_folder_named_like_build_output_is_not_build_output(repo, capsys):
+    # M6: `tools/out/run.log` is ignored by `*.log`; `out` is no ignored folder, so the log is judged by its own name
+    (repo / '.gitignore').write_text('target/\n.claude/\nnotes/\n*.log\n', encoding='utf-8')
+    (repo / 'tools' / 'out').mkdir(parents=True)
+    (repo / 'tools' / 'out' / 'keep.txt').write_text('tracked\n', encoding='utf-8')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'ignore logs')
+    path = agent(repo, 'agent-i5', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-i5')
+    (path / 'tools' / 'out' / 'run.log').write_text('log\n', encoding='utf-8')
+    assert run(repo, now=LATER, clean=True) == 0
+    assert (path / 'tools' / 'out' / 'run.log').exists()
+    assert 'kept: ignored files that are not build output: tools/out/run.log' in capsys.readouterr().out
+
+
+def test_a_commit_on_a_detached_head_after_the_scan_keeps_the_tree(repo, capsys, monkeypatch):
+    # M1: `worktree remove` deletes the tree's HEAD log, the only record of a detached commit
+    path = agent(repo, 'agent-m1', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-m1')
+
+    def detach_and_commit():
+        git(path, 'checkout', '-q', '--detach')
+        (path / 'late.txt').write_text('late\n', encoding='utf-8')
+        git(path, 'add', '.')
+        git(path, 'commit', '-q', '-m', 'late work')
+
+    original_clean = sessions_worktrees._clean
+
+    def clean_with_change(main, into, trees, now):
+        detach_and_commit()  # after the scan, before the clean's turn for the tree
+        return original_clean(main, into, trees, now)
+
+    monkeypatch.setattr(sessions_worktrees, '_clean', clean_with_change)
+    assert run(repo, clean=True, names=['agent-m1']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'worktree-agent-m1' in branches(repo)
+    assert 'kept: changed since the scan' in out
+
+
+def test_an_ignored_file_written_after_the_scan_keeps_the_tree(repo, capsys, monkeypatch):
+    # M1: `worktree remove` deletes ignored files without --force
+    path = agent(repo, 'agent-m2', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-m2')
+    (path / 'target').mkdir()
+    original_clean = sessions_worktrees._clean
+
+    def clean_with_change(main, into, trees, now):
+        (path / 'notes').mkdir()
+        (path / 'notes' / 'late.md').write_text('late\n', encoding='utf-8')
+        return original_clean(main, into, trees, now)
+
+    monkeypatch.setattr(sessions_worktrees, '_clean', clean_with_change)
+    assert run(repo, clean=True, names=['agent-m2']) == 0
+    assert (path / 'notes' / 'late.md').exists() and 'kept: changed since the scan' in capsys.readouterr().out
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows refuses to delete a file a program holds open')

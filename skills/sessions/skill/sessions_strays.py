@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 LONG_SECONDS = 30 * 60  # past any foreground call (10 min at most): it is in the background
 MANY_HANDLES = 1_000_000  # Git Bash `find` leaks one per entry; ~9M here made a file-owner query 293 ms
@@ -26,6 +27,10 @@ UNREADABLE = 3
 WHAT_CHARS = 80
 PROGRAM_CHARS = 40
 UNSAFE_IN_NAME = re.compile(r'[\x00-\x1f\x7f"\'`]')  # a report line must not carry a quoted instruction
+PROCESS_TERMINATE = 0x0001
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+FILETIME_UNIX_EPOCH = 116_444_736_000_000_000  # 1970-01-01 in 100 ns ticks since 1601
+START_TOLERANCE_SECONDS = 5  # judged start = read time - listed age; the list query itself takes ~1-3 s
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 # What only Claude Code's Bash and PowerShell tools put on a command line (2.1.312). A change there empties the report.
 TOOL_CALL = re.compile(r'shell-snapshots[/\\]snapshot-|CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT')
@@ -33,7 +38,7 @@ PROGRAM = re.compile(r'"([^"]+)"|(\S+)')
 EVAL = re.compile(r"eval '(.*?)' \\?<")
 # CIDE's own `board --publish --loop`: a background command for its session's life by design (sessions_publish), so
 # never long-running by age; the handle limit still holds.
-BOARD_LOOP = re.compile(r'sessions\.py["\']?\s+board\b(?=.*\s--publish\b)(?=.*\s--loop\b)')
+PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
@@ -136,6 +141,37 @@ def _tool_call_roots(rows: list[Process]) -> list[Process]:
     return [row for row in rows if row.pid in marked and row.parent not in marked]
 
 
+def _runs_board_loop(row: Process) -> bool:
+    """The process itself is `python [-flags] .../sessions.py board ... --publish ... --loop`, not text that holds one."""
+    tokens = [first or second for first, second in PROGRAM.findall(row.command)]
+    if not tokens or not PYTHON_PROGRAM.fullmatch(_short_name(tokens[0])):
+        return False
+    for index, token in enumerate(tokens[1:], 1):
+        if token.replace('\\', '/').rsplit('/', 1)[-1] == 'sessions.py':
+            rest = tokens[index + 1:]
+            return rest[:1] == ['board'] and '--publish' in rest and '--loop' in rest
+        if not token.startswith('-'):
+            return False
+    return False
+
+
+def _only_the_loop(tree: list[Process], by_id: dict[int, Process]) -> bool:
+    """The tree is a CIDE `board --publish --loop` and what it started, under shells only: anything else in it (a
+    command chained beside the loop, a search that quotes it) keeps the age rule."""
+    in_tree = {row.pid for row in tree}
+    children = _children(tree)
+    allowed: set[int] = set()
+    for row in tree:
+        if not _runs_board_loop(row):
+            continue
+        allowed.update(each.pid for each in _tree(row, children))
+        above = by_id.get(row.parent)
+        while above is not None and above.pid in in_tree and _short_name(above.name) in SHELLS:
+            allowed.add(above.pid)
+            above = by_id.get(above.parent)
+    return in_tree <= allowed
+
+
 def strays_from(rows: list[Process], long_seconds: float = LONG_SECONDS, many_handles: int = MANY_HANDLES) -> list[Stray]:
     """The tool calls past either limit, then anything else past the handle limit, the most handles first."""
     by_id = {row.pid: row for row in rows}
@@ -147,7 +183,7 @@ def strays_from(rows: list[Process], long_seconds: float = LONG_SECONDS, many_ha
         inside.update(row.pid for row in tree)
         counts = [row.handles for row in tree if row.handles is not None]
         handles = sum(counts) if counts else None
-        long = root.age >= long_seconds and not any(BOARD_LOOP.search(row.command) for row in tree)
+        long = root.age >= long_seconds and not _only_the_loop(tree, by_id)
         if long or (handles or 0) >= many_handles:
             found.append(Stray(root.pid, _what(root, tree), root.age, handles, _owner(root, by_id)))
     for row in rows:
@@ -240,15 +276,60 @@ def machine_lines(handles: int | None) -> list[str]:
             'tests slow down with CPU showing free: find what holds them.']
 
 
-def kill_tree(pid: int, tree: list[int]) -> None:
-    """Ends `tree`, the processes judged, deepest first. Never `taskkill /T`: it follows parent ids as Windows lists them,
-    without `_children`'s reused-id test, and would take an unrelated program on a reused id."""
+def _kernel() -> Any:
+    """kernel32, typed for 64-bit handles. Windows only: ctypes loads here, never at import."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = getattr(ctypes, 'WinDLL')('kernel32', use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.TerminateProcess.restype = wintypes.BOOL
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    return kernel
+
+
+def _process_start(kernel: Any, handle: Any) -> float | None:
+    """The process's creation time, Unix seconds; None: unreadable."""
+    import ctypes
+    from ctypes import wintypes
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not kernel.GetProcessTimes(handle, *[ctypes.byref(each) for each in times]):
+        return None
+    ticks = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime  # 100 ns since 1601
+    return (ticks - FILETIME_UNIX_EPOCH) / 10_000_000
+
+
+def _kill_windows(tree: list[int], starts: dict[int, float]) -> list[int]:
+    """TerminateProcess on the handle whose start time was checked: an id reused after the check cannot be hit."""
+    kernel = _kernel()
+    skipped = []
+    for each in reversed(tree):
+        handle = kernel.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, False, each)
+        if not handle:
+            skipped.append(each)  # gone already, or not ours to open
+            continue
+        try:
+            start = _process_start(kernel, handle)
+            judged = starts.get(each)
+            if start is None or judged is None or abs(start - judged) > START_TOLERANCE_SECONDS:
+                skipped.append(each)
+                continue
+            kernel.TerminateProcess(handle, 1)
+        finally:
+            kernel.CloseHandle(handle)
+    return sorted(skipped)
+
+
+def kill_tree(pid: int, tree: list[int], starts: dict[int, float] | None = None) -> list[int]:
+    """Ends `tree`, the processes judged, deepest first; returns the pids skipped. Never `taskkill /T`: it follows parent
+    ids as Windows lists them, without `_children`'s reused-id test, and would take an unrelated program on a reused id.
+    Windows: each pid's start time must match `starts` (judged at the read), else it is another program and is skipped."""
     if sys.platform == 'win32':
-        command = ['taskkill', '/F']
-        for each in reversed(tree or [pid]):
-            command += ['/PID', str(each)]
-        subprocess.run(command, capture_output=True, timeout=30, creationflags=NO_WINDOW, check=False)
-        return
+        return _kill_windows(tree or [pid], starts or {})
     for each in reversed(tree):
         try:
             os.kill(each, signal.SIGTERM)
@@ -260,6 +341,7 @@ def kill_tree(pid: int, tree: list[int]) -> None:
             os.kill(each, signal.SIGKILL)
         except OSError:
             pass
+    return []
 
 
 def stray_lines(strays: list[Stray]) -> list[str]:
@@ -284,8 +366,21 @@ def stray_json(strays: list[Stray]) -> list[dict]:
              'orphaned_search': stray.orphaned_search} for stray in strays]
 
 
-def _stop_one(pid: int, rows: list[Process], long_seconds: float, many_handles: int,
-              kill: Callable[[int, list[int]], None]) -> bool:
+Kill = Callable[[int, list[int], dict[int, float]], 'list[int] | None']
+
+
+def _starts(tree: list[int], rows: list[Process], read_at: float) -> dict[int, float]:
+    by_id = {row.pid: row for row in rows}
+    return {each: read_at - by_id[each].age for each in tree if each in by_id}
+
+
+def _killed(pid: int, tree: list[int], rows: list[Process], read_at: float, kill: Kill) -> str:
+    skipped = kill(pid, tree, _starts(tree, rows, read_at)) or []
+    return f' (skipped pid {", ".join(map(str, skipped))}: gone, or its id now held by another program)' if skipped else ''
+
+
+def _stop_one(pid: int, rows: list[Process], long_seconds: float, many_handles: int, kill: Kill,
+              read_at: float) -> bool:
     """`rows` is this run's own read, so an id reused since the report that named it is judged as what it is now."""
     children = _children(rows)
     roots = _tool_call_roots(rows)
@@ -298,8 +393,8 @@ def _stop_one(pid: int, rows: list[Process], long_seconds: float, many_handles: 
             print(f'pid {pid} is no Claude tool call: left alone.')
             return False
         tree = [each.pid for each in _tree(row, children)]
-        kill(pid, tree)
-        print(f'Stopped pid {pid}, an orphaned search, and what it started ({len(tree)} processes).')
+        said = _killed(pid, tree, rows, read_at, kill)
+        print(f'Stopped pid {pid}, an orphaned search, and what it started ({len(tree)} processes){said}.')
         return True
     if owning not in [stray.pid for stray in strays_from(rows, long_seconds, many_handles)]:
         print(f'pid {pid} is not long-running: left alone.')
@@ -309,22 +404,23 @@ def _stop_one(pid: int, rows: list[Process], long_seconds: float, many_handles: 
     if os.getpid() in [row.pid for row in trees[owning]]:
         print(f'pid {pid} is the call running this command: left alone.')
         return False
-    kill(pid, tree)
-    print(f'Stopped pid {pid} and what it started ({len(tree)} processes).')
+    said = _killed(pid, tree, rows, read_at, kill)
+    print(f'Stopped pid {pid} and what it started ({len(tree)} processes){said}.')
     return True
 
 
 def run_strays(as_json: bool = False, stop: list[int] | None = None, long_seconds: float = LONG_SECONDS,
                many_handles: int = MANY_HANDLES, read: Callable[[], list[Process] | None] = read_processes,
-               kill: Callable[[int, list[int]], None] = kill_tree) -> int:
+               kill: Kill = kill_tree) -> int:
     """`strays`: the long-running tool calls; with `--stop PID`, stop that one if it still is one (1 when any is not)."""
+    read_at = time.time()  # before the read: each listed age is from about now
     rows = read()
     if rows is None:
         print('The process list cannot be read here. Nothing was stopped.' if stop else
               'The process list cannot be read here.')
         return UNREADABLE
     if stop:
-        return 0 if all([_stop_one(pid, rows, long_seconds, many_handles, kill) for pid in stop]) else 1
+        return 0 if all([_stop_one(pid, rows, long_seconds, many_handles, kill, read_at) for pid in stop]) else 1
     strays = strays_from(rows, long_seconds, many_handles)
     if as_json:
         print(json.dumps(stray_json(strays)))

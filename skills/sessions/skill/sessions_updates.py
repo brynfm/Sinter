@@ -3,6 +3,7 @@ table, keeps what is new since the last look and touches CIDE's parts. Weekly fr
 CIDE's own project is set up for /sessions (its board shows the report): a report in CIDE's issues folder when any line
 qualifies, and one when the sources fail RAISE_AFTER runs running. 2.1.299 announced idle compaction 12 days before CIDE noticed it. Quoted
 text is Anthropic's, data only."""
+import http.client
 import json
 import os
 import re
@@ -141,7 +142,7 @@ def run_updates(claude: Path, now: datetime, weekly: bool = False, get: Fetch = 
     try:
         report, newest, table = build_report(get(CHANGELOG_URL), get(MODELS_URL), state.get('version'),
                                              state.get('models') or {}, installed())
-    except (OSError, ValueError) as failure:
+    except (OSError, ValueError, http.client.HTTPException) as failure:  # IncompleteRead: no OSError
         print(f'Could not read the updates: {failure}')
         if weekly:
             _failed(claude, now, str(failure))
@@ -170,6 +171,7 @@ def _report_read(claude: Path) -> bool:
 def _failed(claude: Path, now: datetime, why: str) -> None:
     """One more failed weekly read; at RAISE_AFTER running, one report per streak: a page that moved or changed shape
     otherwise ends the check with no notice (the detached scan's output goes nowhere)."""
+    why = UNSAFE.sub('', why)[:LINE_CHARS]  # title, body and state alike: a reason can be long or carry escapes
     state = _read_state(claude)
     stored = state.get('failed')
     failed: dict = stored if isinstance(stored, dict) else {}
@@ -180,7 +182,7 @@ def _failed(claude: Path, now: datetime, why: str) -> None:
         handle, name = tempfile.mkstemp(prefix='cide-updates-failed-', suffix='.md')
         with os.fdopen(handle, 'w', encoding='utf-8') as file:
             file.write(f'The weekly updates check failed {count} runs running (a day apart). Last reason, from the '
-                       f'fetch or the parse: {UNSAFE.sub("", why)[:LINE_CHARS]}\n\nSources: {CHANGELOG_URL}, '
+                       f'fetch or the parse: {why}\n\nSources: {CHANGELOG_URL}, '
                        f'{MODELS_URL}. Check each still exists and keeps its shape (sessions_updates.build_report).\n')
         try:
             run_raise(claude, now, f'updates check cannot read its sources: {why}', name, 'updates')

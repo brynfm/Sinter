@@ -225,3 +225,15 @@ def test_errors_running_back_off_to_a_cap_and_are_said_once(tmp_path, monkeypatc
     cap = publish.BACKOFF_MOST.total_seconds()
     assert waits[:7] == [120, 240, 480, 960, min(1920, cap), cap, cap]
     assert sum('held by another program' in line for line in capsys.readouterr().out.splitlines()) == 1
+
+
+def test_fifty_failed_ticks_running_leave_the_loop_running_at_the_cap(tmp_path, monkeypatch):
+    # I1: TICK * 2 ** failures overflowed a timedelta at the 40th failure in a row and ended the loop
+    coordinated_crew(tmp_path)
+    page(tmp_path, monkeypatch)
+    failing_ticks(monkeypatch, set(range(2, 70)))
+    waits = []
+    sleep = stop_after(50)
+    assert run(tmp_path, loop=True, sleep=lambda seconds: waits.append(seconds) or sleep(seconds), clock=ticking()) == 0
+    cap = publish.BACKOFF_MOST.total_seconds()
+    assert len(waits) == 51 and set(waits[5:]) == {cap}

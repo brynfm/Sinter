@@ -21,6 +21,7 @@ PAGE_FILES = ('index.html', 'style.css', 'app.js')  # as the mod's copyPage
 TICK = timedelta(minutes=2)  # as the mod's TICK_MS: the page calls data stale past two missed writes
 TOKENS_EVERY = timedelta(minutes=60)  # as the mod's TOKENS_EVERY_MS: the token scan started once an hour
 BACKOFF_MOST = timedelta(minutes=30)  # longest wait after unexpected errors running (a held file, unreadable records)
+BACKOFF_STEPS = 10  # failures counted at most: TICK * 2 ** 10 is past BACKOFF_MOST, and a larger power must not overflow
 
 
 def page_folder() -> Path:
@@ -109,7 +110,7 @@ def run_publish(root: Path, env: Mapping[str, str], now: datetime, loop: bool = 
                 path, error = _publish(root, env, at, state_of, source)
                 failures = 0
             except Exception as failure:  # noqa: BLE001 - a background loop nobody watches: say it, carry on
-                failures += 1
+                failures = min(failures + 1, BACKOFF_STEPS)  # bounded: 2 ** failures must not overflow a timedelta
                 error = str(failure) or type(failure).__name__
             if error != said:
                 print(f'  board: {error}' if error else '  board: readable again.')
