@@ -1,7 +1,7 @@
-/* The session board. Graphite Steel, a UI theme (
-   docs/superpowers/specs/2026-10-06-ui-design-language-design.md §3): neutral greys, one steel accent for state,
-   warning amber for what needs the user and nothing else, critical red only as a fill. One family, JetBrains Mono.
-   Designed for a narrow side panel first; wide windows get columns. */
+/* The session board (design: docs/2026-11-12-j105-design.md §1). Cool = the machines working, warm = you: one
+   accent for session state, amber for what waits on the owner and nothing else, red for broken or stale. No boxes:
+   sections sit on the page ground under a hairline; the one filled area is Needs you. Type, space and shape are the
+   same in every theme; only --font and --bold differ. A narrow side panel first; wide windows get two columns. */
 
 /* D-F16: the installed font first, else the roadmap page's bundled copy beside this folder; never a font service. */
 @font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("../roadmap/fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
@@ -87,10 +87,7 @@
   --mid: 220ms;
   --slow: 380ms;
 
-  --pad: 14px;
-  --gap: 10px;
-  --bracket: 18px;
-  --bracket-inset: 6px;
+  --gutter: 12px; /* the page's side margin; Needs you bleeds across it */
 }
 
 * { box-sizing: border-box; }
@@ -118,63 +115,42 @@ button { font: inherit; color: inherit; }
 
 .board {
   display: grid;
-  gap: var(--gap);
-  padding: var(--gap);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "head" "needs" "jobs" "sessions" "side" "foot";
+  grid-template-areas: "head" "needs" "sessions" "jobs" "side" "foot";
+  padding: var(--gutter);
 }
 
-.board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions, .board.no-data .w-side, .board.no-data .graph { display: none; }
+.board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions, .board.no-data .w-side { display: none; }
 
-.w-head { grid-area: head; }
+.w-head { grid-area: head; min-width: 0; }
 .w-needs { grid-area: needs; }
 .w-jobs { grid-area: jobs; }
 .w-sessions { grid-area: sessions; }
 .w-side { grid-area: side; }
 .w-foot { grid-area: foot; }
 
-.win {
-  position: relative;
+/* No boxes (j105 D2): a section sits on the page ground, under a hairline. */
+.w-needs, .w-sessions, .w-jobs, .w-side {
   min-width: 0;
-  background: var(--window);
-  border: 1px solid var(--outline);
-  border-radius: 10px;
-  padding: var(--pad);
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
-
-/* Corner brackets (UI spec §3.5) mark the two windows that matter: the board's own, and Needs you when
-   something is in it. */
-.w-head::before, .w-head::after,
-.w-needs.has-items::before, .w-needs.has-items::after {
-  content: "";
-  position: absolute;
-  width: var(--bracket);
-  height: var(--bracket);
-  border: 0 solid var(--accent);
-  pointer-events: none;
+/* Needs you with something in it: the board's one filled area (D3), edge to edge, no rule above. */
+.w-needs.has-items {
+  margin-left: calc(-1 * var(--gutter));
+  margin-right: calc(-1 * var(--gutter));
+  padding: 12px var(--gutter);
+  border-top: 0;
+  background: var(--tint-amber);
 }
-.w-head::before, .w-needs.has-items::before {
-  top: var(--bracket-inset);
-  left: var(--bracket-inset);
-  border-top-width: 2px;
-  border-left-width: 2px;
-}
-.w-head::after, .w-needs.has-items::after {
-  bottom: var(--bracket-inset);
-  right: var(--bracket-inset);
-  border-bottom-width: 2px;
-  border-right-width: 2px;
-}
-.w-needs.has-items::before, .w-needs.has-items::after { border-color: var(--amber); }
 
 /* ---- Type ----------------------------------------------------------------------------------------------- */
 
 .display {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 4px;
-  text-transform: uppercase;
-  line-height: 1.2;
+  font-size: 16px;
+  font-weight: var(--bold);
+  line-height: 1.3;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -182,54 +158,42 @@ button { font: inherit; color: inherit; }
 }
 
 .label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: var(--bold);
   color: var(--text-dim);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
-.label::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--outline);
-}
-.label .count { color: var(--text); letter-spacing: 0; }
+.label .count { color: var(--text-muted); font-weight: 400; }
 .w-needs.has-items .label, .w-needs.has-items .label .count { color: var(--amber); }
-.label.sub { margin-top: 18px; }
+.label.sub { margin-top: 16px; }
 /* A display rule beats the hidden attribute: an empty side list (Accounts, Tokens) hides with its title. */
-.label[hidden], .gauges[hidden] { display: none; }
+.label[hidden], .gauges[hidden], .fold[hidden] { display: none; }
+.label + .gauges { margin-top: 0; }
 
 .muted { color: var(--text-muted); }
 .dim { color: var(--text-dim); }
 
 /* ---- Header --------------------------------------------------------------------------------------------- */
 
-.w-head { padding-bottom: calc(var(--pad) + 4px); }
+.w-head { position: relative; padding-bottom: 12px; } /* the beat lies along its foot */
 
 .head-top {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 2px 4px 0 6px;
 }
 
 /* The stale alarm, right under the clock (user: the clock stays top right); no row at all until it is needed. */
-.stale-row { padding: 4px 4px 0 6px; text-align: right; }
+.stale-row { padding-top: 4px; text-align: right; }
 .stale-row[hidden] { display: none; }
 .stale-flag {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 3px;
   background: var(--red);
   color: var(--scrim);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: var(--bold);
 }
 .stale-row + .head-line { margin-top: 6px; }
 
@@ -245,14 +209,12 @@ button { font: inherit; color: inherit; }
 .roadmap-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 .clock {
-  font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
   white-space: nowrap;
 }
 
 .head-line {
-  padding: 0 6px;
   color: var(--text-dim);
   font-size: 12px;
 }
@@ -261,19 +223,17 @@ button { font: inherit; color: inherit; }
 .head-line .on { color: var(--accent); }
 .head-line .warn { color: var(--amber); }
 
-/* The board graph: one column per running session, its height how recently it worked, its fill its state.
-   Modelled on the reference's CPU graph: a hairline box with gridlines and faint axis labels. */
-.graph { margin-top: 14px; }
+/* The board graph, at the foot of Sessions (j105 D6): one column per running session, its height how recently it
+   worked, its fill its state. Unframed: gridlines, faint axis labels, one height at every width. */
+.graph { margin-top: 16px; }
 
 .graph-box {
   position: relative;
   display: flex;
   align-items: flex-end;
   gap: 3px;
-  height: 104px;
-  padding: 6px 30px 0 6px;
-  border: 1px solid var(--outline);
-  border-radius: 4px 4px 0 0; /* the agents strip closes the box below */
+  height: 96px;
+  padding: 6px 38px 0 6px; /* right: room for the axis labels */
   background:
     linear-gradient(to bottom, transparent calc(25% - 1px), var(--tint-ghost) calc(25% - 1px), var(--tint-ghost) 25%, transparent 25%),
     linear-gradient(to bottom, transparent calc(50% - 1px), var(--tint-ghost) calc(50% - 1px), var(--tint-ghost) 50%, transparent 50%),
@@ -283,7 +243,7 @@ button { font: inherit; color: inherit; }
 .graph-box::before, .graph-box::after {
   position: absolute;
   right: 5px;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1;
   color: var(--text-muted);
 }
@@ -305,7 +265,7 @@ button { font: inherit; color: inherit; }
   position: absolute;
   right: 5px;
   top: 3px;
-  font-size: 9px;
+  font-size: 12px;
   font-style: normal; /* not the <i>'s italic */
   line-height: 1;
   color: var(--text-muted);
@@ -373,10 +333,8 @@ button { font: inherit; color: inherit; }
   align-items: stretch;
   gap: 3px;
   height: 36px;
-  padding: 3px 30px 3px 6px;
-  border: 1px solid var(--outline);
-  border-top: 0;
-  border-radius: 0 0 4px 4px;
+  padding: 3px 38px 3px 6px;
+  border-top: 1px solid var(--outline); /* the line the columns stand on and the agents hang from */
   overflow: hidden;
 }
 .agent-col {
@@ -400,7 +358,7 @@ button { font: inherit; color: inherit; }
   font-size: 12px;
   color: var(--text-dim);
 }
-.readout b { color: var(--text); font-weight: 700; }
+.readout b { color: var(--text); font-weight: var(--bold); }
 .readout .warn { color: var(--amber); }
 .readout .on { color: var(--accent); }
 .cursor {
@@ -421,7 +379,7 @@ button { font: inherit; color: inherit; }
   right: 0;
   z-index: 2;
   padding: 0 2px 2px;
-  background: var(--window);
+  background: var(--scrim);
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -433,7 +391,6 @@ button { font: inherit; color: inherit; }
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 12px;
   margin-top: 12px;
-  padding: 0 2px;
   font-size: 12px;
 }
 .gauges dt { color: var(--text-muted); }
@@ -517,27 +474,28 @@ button { font: inherit; color: inherit; }
 .token-rows { margin: 0; padding: 0; list-style: none; }
 
 /* The filter box (j92): Jobs and Sessions keep what holds its text; Esc clears it. */
-.filter-row { margin-top: 10px; padding: 0 4px 0 6px; }
+.filter-row { margin-top: 12px; }
 .filter {
   width: 100%;
   max-width: 320px;
-  padding: 3px 7px;
-  border: 1px solid var(--outline);
-  border-radius: 2px;
-  background: var(--raised);
+  padding: 3px 0;
+  border: 0;
+  border-bottom: 1px solid var(--outline); /* no box: a line to type on */
+  border-radius: 0;
+  background: none;
   color: var(--text);
   font: inherit;
   font-size: 12px;
 }
-.filter::placeholder { color: var(--ghost); }
-.filter:focus { outline: none; border-color: var(--accent); }
+.filter::placeholder { color: var(--text-muted); }
+.filter:focus { outline: none; border-bottom-color: var(--accent); }
 
 /* The heartbeat: a hairline along the header's foot that fills toward the mod's next two-minute tick. It is red
    when the data is older than five minutes. */
 .beat {
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 0;
+  right: 0;
   bottom: 0;
   height: 1px;
   background: var(--track);
@@ -553,7 +511,7 @@ button { font: inherit; color: inherit; }
 .row {
   position: relative;
   margin-top: -1px;
-  padding: 9px 4px 9px 14px;
+  padding: 8px 0 8px 12px;
   border-top: 1px solid var(--line);
   min-width: 0;
   scroll-margin: 16px;
@@ -597,7 +555,7 @@ button { font: inherit; color: inherit; }
   min-width: 0;
 }
 .name {
-  font-weight: 700;
+  font-weight: var(--bold);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -634,7 +592,7 @@ p.parked { margin-top: 3px; color: var(--amber); overflow-wrap: anywhere; } /* j
   margin-top: 5px;
   padding: 4px 7px;
   border: 1px solid var(--outline);
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--raised);
   font: inherit;
   font-size: 12px;
@@ -644,11 +602,11 @@ p.parked { margin-top: 3px; color: var(--amber); overflow-wrap: anywhere; } /* j
 .run code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 button.run { cursor: pointer; }
 button.run:hover { border-color: var(--amber); }
-button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* [term] after a session's state, or beside its name (Needs you, Jobs). While its terminal is open, an accent chip
    (user, 2026-10-14: white did not stand out; accent text alone sits too near the muted grey). */
 .ctl.term { flex: none; margin-left: -4px; }
-.ctl.term.open, .ctl.term.open:hover { color: var(--scrim); background: var(--accent); font-weight: 700; border-radius: 2px; }
+.ctl.term.open, .ctl.term.open:hover { color: var(--scrim); background: var(--accent); font-weight: var(--bold); border-radius: 3px; }
 .who { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
 .who > .ctl.term { margin-left: 0; }
 .ctl.reopen { margin: 0 8px 0 -6px; }
@@ -664,9 +622,11 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 }
 .row-name + .row-top, .row-top.wraps { flex-wrap: wrap; row-gap: 2px; }
 .row-top.wraps > .name { flex: 0 1 auto; }
+/* An asleep row's state is never cut (j105): it drops under the name when the two do not fit, and wraps its words. */
+.row-top.wraps > .state { max-width: 100%; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .row-name + .row-top > .counts { flex: 1 1 8em; min-width: 0; white-space: normal; } /* wraps its words, beside [+] */
 /* A session's name reads as its heading (j92, user 2026-10-15). */
-.w-sessions .row-name .name { font-size: 15px; }
+.w-sessions .row-name .name { font-size: 15px; line-height: 1.3; }
 /* A folded session row (j92): its top line with the counts, then at most three lines; [+] or a click unfolds it. */
 .row.folded { cursor: pointer; }
 .row.folded .row-body { max-height: 4.35em; overflow: hidden; }
@@ -679,7 +639,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   border: 0;
   background: none;
   font: inherit;
-  font-weight: 700;
+  font-weight: var(--bold);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -713,7 +673,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .row.asleep { padding-top: 5px; padding-bottom: 5px; }
 .row.asleep .name { font-weight: 400; color: var(--text-dim); }
 
-.nothing { color: var(--text-muted); padding: 2px 0 2px 14px; }
+.nothing { color: var(--text-muted); padding: 2px 0 2px 12px; }
 
 /* ---- Jobs: by stage or by session; a click shows a job's text and history ------------------------------------ */
 
@@ -724,7 +684,7 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .row.job.intake::before { box-shadow: inset 0 0 0 1px var(--text-muted); }
 .row.job.needs::before { background: var(--amber); }
 .row.job.closed { opacity: .6; }
-.handle { flex: none; font-weight: 700; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.handle { flex: none; font-weight: var(--bold); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .owner { display: flex; min-width: 0; overflow: hidden; } /* a long name shrinks with an ellipsis (review F3) */
 .owner .name { font-weight: 400; color: var(--text-dim); }
 .row.job .state { flex: none; } /* the progress never gives way to a long owner name */
@@ -741,8 +701,10 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   cursor: pointer;
 }
 .job-title:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-/* Projects (projects spec): above Tasks in the Tasks window; a project's state in amber when at risk or late. */
-.projects { margin-bottom: 16px; }
+/* A closed row's title takes two lines at most (j105 D14); open, the whole of it. */
+.job-title[aria-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Projects (projects spec): under Tasks in its section (j105 D10); a project's state in amber when at risk or late. */
+.projects { margin-top: 24px; }
 .projects[hidden] { display: none; }
 .row.project { cursor: pointer; }
 .row.project.closed { opacity: .6; }
@@ -758,20 +720,29 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 /* A session's own next tasks, on its Sessions row (R41; were the Tasks section's). */
 .steps { margin-top: 3px; counter-reset: step; font-size: 12px; color: var(--text-dim); }
 .steps li { position: relative; padding-left: 18px; counter-increment: step; overflow-wrap: anywhere; }
-.steps li::before { content: counter(step); position: absolute; left: 0; color: var(--ghost); font-variant-numeric: tabular-nums; }
+.steps li::before { content: counter(step); position: absolute; left: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* ---- Groups --------------------------------------------------------------------------------------------- */
 
 .group + .group { margin-top: 16px; }
 .group-title {
   margin-bottom: 4px;
-  padding-left: 14px;
+  padding-left: 12px;
   font-size: 12px;
   color: var(--text-muted);
 }
 .group-title .count { color: var(--text-dim); }
 
-/* ---- Heartbeat and not running -------------------------------------------------------------------------- */
+/* ---- System and not running ----------------------------------------------------------------------------- */
+
+/* Folds (j105 D5, D9): System, Not running. Native details: no stored state, the keyboard works. */
+.fold { margin-top: 16px; font-size: 12px; }
+.fold > summary { width: max-content; cursor: pointer; font-weight: var(--bold); color: var(--text-dim); }
+.fold > summary:hover { color: var(--text); }
+.fold[open] > summary { margin-bottom: 8px; }
+summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* The tests line: the testing role's, so its flags are bold text; amber is the owner's colour alone (D4). */
+#tests .warn { color: var(--text); font-weight: var(--bold); }
 
 .facts {
   display: grid;
@@ -813,9 +784,8 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   margin-right: 7px;
   padding: 0 4px;
   border: 1px solid var(--outline);
-  border-radius: 2px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: var(--bold);
   color: var(--text-dim);
   cursor: help;
 }
@@ -825,15 +795,15 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   max-height: 240px;
   overflow: auto;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   border-left: 1px solid var(--outline);
   padding-left: 10px;
 }
 .log-lines li { padding: 1px 0; overflow-wrap: anywhere; }
-.log-lines time { color: var(--ghost); margin-right: 6px; }
+.log-lines time { color: var(--text-muted); margin-right: 6px; }
 
 .gone li {
-  padding: 5px 0 5px 14px;
+  padding: 4px 0 4px 12px;
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--text-muted);
@@ -844,9 +814,10 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 
 /* ---- Footer and notices --------------------------------------------------------------------------------- */
 
+.w-foot:empty { display: none; } /* fresh data: nothing to say (j105) */
 .w-foot {
-  padding: 2px 4px 6px;
-  font-size: 11px;
+  margin-top: 24px;
+  font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -854,17 +825,15 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
   display: inline-block;
   margin-bottom: 4px;
   padding: 1px 6px;
-  border-radius: 3px;
   background: var(--red);
   color: var(--scrim);
-  font-weight: 700;
+  font-weight: var(--bold);
 }
 
 .notice {
   padding: 10px 12px;
   border: 1px solid var(--outline);
   border-left: 3px solid var(--amber);
-  border-radius: 4px;
   color: var(--text-dim);
   font-size: 12px;
 }
@@ -874,43 +843,46 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 /* ---- Very narrow: a side bar dragged thin --------------------------------------------------------------- */
 
 @media (max-width: 359px) {
-  .display { font-size: 17px; letter-spacing: 2px; }
+  :root { --gutter: 8px; }
   .meter { width: 56px; }
-  .graph-box { padding-right: 24px; }
-  .graph-agents { padding-right: 24px; }
+  .graph-box { padding-right: 36px; }
+  .graph-agents { padding-right: 36px; }
 }
 
 /* ---- Wide: the full page -------------------------------------------------------------------------------- */
 
 @media (min-width: 760px) {
-  :root { --pad: 18px; --gap: 14px; --bracket: 26px; --bracket-inset: 9px; }
   body { font-size: 14px; }
+  .display { font-size: 18px; }
+  .w-sessions .row-name .name { font-size: 16px; }
+  /* Needs you and Usage/System left, Sessions and Tasks right (j105 D15). The columns do not hold each other up:
+     Sessions spans the row Needs you ends in, Usage/System the rows Tasks starts in, and the last row takes what
+     the left column has over. */
   .board {
-    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+    grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+    column-gap: 28px;
     grid-template-areas:
       "head head"
-      "needs jobs"
+      "needs sessions"
+      "side sessions"
       "side jobs"
-      "sessions sessions"
+      "side ."
       "foot foot";
-    grid-template-rows: auto auto 1fr auto auto; /* the jobs' extra height goes below the heartbeat */
     align-items: start;
     padding: 18px;
   }
+  .w-needs.has-items { margin-left: -12px; margin-right: -12px; padding: 12px; } /* a band in its column */
+  /* The header in one row: name and day left, the gauges in the middle, the filter right. */
   .w-head {
     display: grid;
-    grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr);
+    grid-template-columns: minmax(260px, 1fr) minmax(0, 1.4fr) minmax(160px, 320px);
     column-gap: 28px;
     align-items: start;
   }
-  .head-top, .head-line { grid-column: 1; }
-  .graph { grid-column: 2; grid-row: 1 / span 4; margin-top: 4px; }
-  .graph-box { height: 132px; gap: 5px; }
-  .bar { max-width: 44px; }
-  .graph-agents { gap: 5px; }
-  .agent-col { max-width: 44px; }
-  .gauges { grid-column: 1; }
-  .filter-row { grid-column: 1; }
+  .head-top, .stale-row, .head-line { grid-column: 1; }
+  .w-head > .gauges { grid-column: 2; grid-row: 1 / span 5; margin-top: 0; }
+  .filter-row { grid-column: 3; grid-row: 1; margin-top: 0; }
+  .w-head .notice { grid-column: 1 / -1; }
   .group-rows {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -937,21 +909,17 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px
 .row.gone { opacity: .6; }
 .space-tag { color: var(--text-muted); margin-left: .5em; }
 .view-switch { color: var(--text-muted); margin: 0 0 8px; }
-.view-switch .ctl[aria-pressed="true"] { color: var(--text); font-weight: 700; }
+.view-switch .ctl[aria-pressed="true"] { color: var(--text); font-weight: var(--bold); }
 .meta > .space-tag { margin-left: 0; }
 .ctl.fold { padding: 0; }
 
 .roadmap-link[hidden] { display: none; }
 
-/* j23: the plain themes, Light and Dark: their tokens are in the generated block at the top, the same accent as CIDE.
-   Standard fonts, no brackets, sentence case. Side bar: follows VS Code's theme; a browser tab: its own switch (app.ts). */
-:root:is([data-theme="light"], [data-theme="dark"]) .w-head::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-head::after,
-:root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::before, :root:is([data-theme="light"], [data-theme="dark"]) .w-needs.has-items::after { display: none; }
-:root:is([data-theme="light"], [data-theme="dark"]) .display { letter-spacing: 0; text-transform: none; font-weight: 600; }
-:root:is([data-theme="light"], [data-theme="dark"]) .label { letter-spacing: 0; text-transform: none; }
+/* j23: the three themes' tokens are in the generated block at the top; nothing else differs by theme (j105 D13).
+   Side bar: follows VS Code's theme; a browser tab: its own switch, in the System fold (app.ts). */
 .theme-switch { display: inline-flex; gap: 2px; margin-left: 8px; }
 .theme-switch button { background: none; border: 1px solid transparent; border-radius: 3px; color: var(--text-muted);
   cursor: pointer; font: inherit; font-size: 12px; padding: 0 5px; }
 .theme-switch button:hover { color: var(--text-dim); }
 .theme-switch button[aria-pressed="true"] { border-color: var(--outline); color: var(--text); }
-.theme-switch button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.theme-switch button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
