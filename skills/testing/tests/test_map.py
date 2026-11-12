@@ -357,3 +357,25 @@ def test_parser_has_every_subcommand():
     assert status.json and status.all
     assert parser.parse_args(['check-map', '--tracked']).tracked
     assert parser.parse_args(['checked']).command == 'checked'
+
+
+def plant_agent_worktree(repo):
+    """What an Agent call with isolation "worktree" leaves: a nested checkout, untracked, under .claude/worktrees/."""
+    repo.git('worktree', 'add', '-q', '-b', 'agent-x', '.claude/worktrees/agent-x')
+    repo.write('.claude/worktrees/agent-x/a/new.py', 'agent work\n')
+    repo.write('.claude/worktrees/plain/b/old.py', 'a plain folder under the same parent\n')
+
+
+def test_agent_worktrees_are_not_changed_paths(repo):
+    repo.write('a/x.py', 'one\n')
+    base = repo.commit()
+    plant_agent_worktree(repo)
+    repo.write('a/x.py', 'two\n')
+    since = testing.changed_paths(repo.path, base, None, None)
+    assert since is not None and since.paths == ('a/x.py',)
+    last = testing.changed_paths(repo.path, None, None, base)
+    assert last is not None and last.paths == ('a/x.py',)
+    folder = testing.changed_paths(repo.path, None, ['.claude'], None)
+    assert folder is not None and not [path for path in folder.paths if path.startswith('.claude/worktrees/')]
+    listed = testing._listed_paths(repo.path, True)
+    assert listed is not None and not [path for path in listed if path.startswith('.claude/worktrees/')]

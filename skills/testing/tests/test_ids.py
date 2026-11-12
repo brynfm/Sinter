@@ -407,3 +407,17 @@ def test_record_key_from_a_worktree_is_the_main_repo(repo, tmp_path):
 
     default = testing.record_dir(repo.path, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'claude')})
     assert default == tmp_path / 'claude' / 'cide' / 'tests' / key
+
+
+def test_agent_worktrees_change_no_id(repo, simple_map):
+    """A nested checkout under .claude/worktrees/ gave no id at all (a nested repository), so nothing was reused."""
+    repo.write_map(simple_map())
+    repo.write('a/x.py', 'same\n')
+    repo.commit()
+    full, _, entries = _ids(repo)
+    repo.git('worktree', 'add', '-q', '-b', 'agent-x', '.claude/worktrees/agent-x')
+    repo.write('.claude/worktrees/agent-x/a/new.py', 'agent work\n')
+    repo.write('.claude/worktrees/plain/b/old.py', 'a plain folder\n')
+    after, _, entries_after = _ids(repo)
+    assert after == full
+    assert entries_after == entries

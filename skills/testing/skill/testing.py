@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from xml.etree import ElementTree
 
 # Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
@@ -497,6 +497,15 @@ def resolve_commit(root: Path, ref: str) -> str | None:
     return out if out is not None and COMMIT_SHA.match(out) else None
 
 
+AGENT_WORKTREES = '.claude/worktrees/'
+
+
+def _outside_agent_worktrees(paths: Iterable[str]) -> list[str]:
+    """Agent worktrees (Agent isolation "worktree") are nested checkouts, untracked in the main tree: they matched no
+    target, forced the full tier, and as a nested repository gave no content id, so nothing was reused."""
+    return [path for path in paths if not path.replace('\\', '/').startswith(AGENT_WORKTREES)]
+
+
 def _hidden_paths(root: Path) -> dict[str, bool] | None:
     """Index entries `git status` never looks at: assume-unchanged (lowercase tag) or skip-worktree (`S`). Value:
     True when skip-worktree (absent on disk = a sparse checkout, not a deletion)."""
@@ -525,7 +534,7 @@ def _changed_since(root: Path, ref: str) -> tuple[str, ...] | None:
     edited = _hidden_edited(root, hidden) if hidden is not None else None
     if diff is None or untracked is None or edited is None:
         return None
-    return tuple(sorted(set(_nul_split(diff)) | set(_nul_split(untracked)) | edited))
+    return tuple(sorted(set(_outside_agent_worktrees(set(_nul_split(diff)) | set(_nul_split(untracked)) | edited))))
 
 
 def no_changes_reason(root: Path, since: str | None, files: Sequence[str] | None, last_full_head: str | None) -> str:
@@ -548,7 +557,7 @@ def _folder_files(root: Path, relative: str) -> set[str]:
         return set()
     out = _git(root, '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
                relative)
-    return set(_nul_split(out)) if out is not None else set()
+    return set(_outside_agent_worktrees(_nul_split(out))) if out is not None else set()
 
 
 def changed_paths(root: Path, since: str | None, files: Sequence[str] | None,
@@ -609,7 +618,7 @@ def _status_paths(status: str) -> set[str]:
             if index < len(fields) and fields[index]:
                 paths.add(fields[index])
             index += 1
-    return paths
+    return set(_outside_agent_worktrees(paths))
 
 
 def _lfs_paths(root: Path, paths: Sequence[str]) -> set[str] | None:
@@ -1652,7 +1661,7 @@ def _listed_paths(root: Path, untracked: bool) -> list[str] | None:
         if others is None:
             return None
         paths.update(_nul_split(others))
-    return sorted(paths)
+    return sorted(_outside_agent_worktrees(paths))
 
 
 def _folder_group(path: str) -> str:
