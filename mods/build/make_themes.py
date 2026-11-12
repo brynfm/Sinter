@@ -1,6 +1,7 @@
 """CIDE, CIDE Light and CIDE Dark, and both pages' colour tokens, from one palette by role name.
 
 palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha).
+A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
 vscode-board/extension.ts (its waiting page's style), the text from the begin marker to the end marker. Run after
@@ -45,8 +46,9 @@ class Refused(Exception):
 
 
 def role_colour(roles: dict, role: str, theme: str, where: str) -> str:
-    colour = roles.get(role, {}).get(theme, '')
-    if not HEX.fullmatch(colour):
+    entry = roles.get(role) if isinstance(role, str) else None
+    colour = entry.get(theme) if isinstance(entry, dict) else None
+    if not isinstance(colour, str) or not HEX.fullmatch(colour):
         raise Refused(f'{where}: role {role!r} has no #rrggbb colour for {theme} in palette.json')
     return colour
 
@@ -63,6 +65,21 @@ def coloured(node, roles: dict, theme: str):
     if not found:
         raise Refused(f'theme-template.json: {node!r} is neither {{role}} nor {{role}}aa')
     return role_colour(roles, found.group(1), theme, 'theme-template.json') + (found.group(2) or '')
+
+
+def roles_read(template, page: dict) -> set[str]:
+    """Every role the template or a page token names."""
+    if isinstance(template, dict):
+        template = list(template.values())
+    if isinstance(template, list):
+        found = set().union(*(roles_read(value, {}) for value in template))
+    else:
+        placeholder = PLACEHOLDER.fullmatch(template) if isinstance(template, str) else None
+        found = {placeholder.group(1)} if placeholder else set()
+    for spec in page.values():
+        named = [value for key, value in spec.items() if key != 'alpha'] if isinstance(spec, dict) else [spec]
+        found.update(role for role in named if isinstance(role, str))
+    return found
 
 
 def theme_text(template: dict, roles: dict, theme: str, name: str, kind: str) -> str:
@@ -123,6 +140,10 @@ def outputs(root: Path) -> dict[str, str]:
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})
     made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS), WAITING)
+    # A role nothing reads is a colour nobody will keep in step with the rest: out, or in use.
+    spare = sorted(set(palette['roles']) - roles_read(template, palette['page']))
+    if spare:
+        raise Refused(f'palette.json: role {spare[0]!r} is read by neither theme-template.json nor a page token')
     return made
 
 
