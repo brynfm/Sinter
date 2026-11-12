@@ -210,6 +210,23 @@ def test_adopt_of_a_settings_value_restores_placeholders(tmp_path):
     assert json.loads((world.cide / 'settings/shared.json').read_text())['mods']['path'] == '{root}/CIDE2/mods'
 
 
+def test_skill_overrides_merge_per_leaf_and_adopt_never_takes_the_machines_own(tmp_path):
+    """j92: shared.json turns some skills off; a machine's own skillOverrides leaves stay on install and stay out of
+    shared.json on adopt."""
+    world = World(tmp_path)
+    world.shared({'skillOverrides': {'tdd': 'off'}})
+    world.settings({'skillOverrides': {'grilling': 'off', 'teach': 'off'}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert world.settings() == {'skillOverrides': {'grilling': 'off', 'teach': 'off', 'tdd': 'off'}}
+    world.settings({'skillOverrides': {'grilling': 'off', 'teach': 'off', 'tdd': 'name-only'}})
+    world.machine({'root': 'C:/Dev', 'rules': ['one']})
+    assert world.run('adopt', 'settings:skillOverrides.tdd')[0] == 0
+    code, out = world.run('adopt', 'settings:skillOverrides.grilling')
+    assert code == 1 and 'owns no settings entry' in out
+    shared = json.loads((world.cide / 'settings/shared.json').read_text())
+    assert shared['skillOverrides'] == {'tdd': 'name-only'}
+
+
 def test_adopt_of_a_hook_entry_is_refused(tmp_path):
     world = World(tmp_path)
     world.run('install', '--machine', 'home', '--apply', now=NOW)

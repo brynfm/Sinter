@@ -60,7 +60,7 @@ Code design and debugging:
 - codebase-design gives a shared vocabulary for designing a module and its interface.
 - improve-codebase-architecture-cide finds places where a codebase's structure can be simplified. Install it with domain-modeling.
 - domain-modeling builds a project's glossary and records its architecture decisions.
-- diagnosing-bugs works through a hard bug or a slowdown step by step.
+- systematic-debugging finds the root cause of a bug, a failing test or a slowdown before any fix.
 - grilling questions a plan or idea hard, to test it.
 - security-audit reviews code and services for security problems, only when you ask for an audit.
 

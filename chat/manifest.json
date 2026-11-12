@@ -134,7 +134,7 @@
       "variant": "chat/skills/project-analysis/SKILL.md",
       "variant_of": "skills/project-analysis/skill/SKILL.md",
       "pins": {
-        "skills/project-analysis/skill/SKILL.md": "9ee423fe4f3989bebc98765526e2f7d0d9fba5d7738da9c0a0cbc2d91f453b49",
+        "skills/project-analysis/skill/SKILL.md": "ec64a3bf06893e1b5d3347fb010685937c6a22e745df797f41823261664315d3",
         "skills/project-analysis/skill/analysis-template.md": "45f4f29f57ccff60774640ee50e140617e8bd43506c2568e33673f418acdae93"
       },
       "files": [
@@ -1019,11 +1019,6 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "systematic-debugging",
-              "new": "diagnosing-bugs",
-              "count": 4
-            },
-            {
               "old": "Setup: worktree, workspace + ledger",
               "new": "Setup: branch, workspace + ledger",
               "count": 2
@@ -1069,7 +1064,7 @@
               "count": 1
             }
           ],
-          "why": "`systematic-debugging` is diagnosing-bugs here; a worktree skill is not packed (work on a branch); the per-platform references are not packed; every script runs through bash because an upload drops exec bits"
+          "why": "a worktree skill is not packed (work on a branch); the per-platform references are not packed; every script runs through bash because an upload drops exec bits"
         },
         {
           "path": "scripts/task-start",
@@ -1099,7 +1094,7 @@
         }
       ],
       "changes": [
-        "`systematic-debugging` is diagnosing-bugs; `using-git-worktrees` replaced by \"work on a branch\"; the per-platform references line is removed.",
+        "`using-git-worktrees` replaced by \"work on a branch\"; the per-platform references line is removed.",
         "Every script call runs through bash (SKILL.md, scripts/task-start, scripts/task-done): an upload drops the exec bit."
       ],
       "needs": [
@@ -1157,6 +1152,94 @@
       "changes": [
         "Added the rule \"A bug that deletes, overwrites or writes outside the test: confine the test before its first run\" to Verify RED (a CIDE local change).",
         "writing-good-tests.md: the writing-skills mention is cut."
+      ]
+    },
+    "systematic-debugging": {
+      "frontmatter": {
+        "name": "systematic-debugging",
+        "description": "Use on any bug, test failure or unexpected behaviour, before proposing a fix: root cause first. Also when asked to debug or find a performance regression."
+      },
+      "pins": {
+        "third-party/superpowers/systematic-debugging/SKILL.md": "4ca000d04d7c5ded8e20f9389a1ec637e3808223b8b48f9958299c3ac014444f",
+        "third-party/superpowers/systematic-debugging/root-cause-tracing.md": "75b933b6a8c40bdb2031b10f21654395b56ec6ab6bc7b018c18d3fe57aeb7fb8",
+        "third-party/superpowers/systematic-debugging/defense-in-depth.md": "1e175fb86fc357e58c6aebf5441e481e1b7868b4380c0456b63a17eefbd18ba7",
+        "third-party/superpowers/systematic-debugging/condition-based-waiting.md": "e89fec8400d6cd50f43407cec9fab50976ba4d55d0ec2eb51c0bd68036b54c26",
+        "third-party/superpowers/systematic-debugging/condition-based-waiting-example.ts": "40ae5ebe497fdf310200e43fe986552546d0a22837c0d39e855db1cfd33eb88e",
+        "third-party/superpowers/systematic-debugging/find-polluter.sh": "dd7b8f13c4cc2a24b33ff87b18da9248f3e1c80a085c3316224f69ff0fa5c43c"
+      },
+      "origin": "superpowers",
+      "surfaces": {
+        "chat": "The code arrives as uploaded files and the bug as a pasted error, log or description. Reproduce it in the sandbox: run a test, a script or the program itself against the uploaded files and read the output.\n\n- The sandbox has no repo history: where Phase 1 checks recent changes (git diff, recent commits), ask the user what changed, or for the diff.\n- `find-polluter.sh` runs the project's npm tests one file at a time: only where the uploaded project and its packages are in the sandbox.\n- Fixed files and the regression test go back as downloads in the outputs folder; state the root cause that held in the reply.",
+        "claude_code": "Work in the repo. Recent changes come from git; a shallow clone (Claude Code on the web) has little history, so fetch deeper first. Run `find-polluter.sh` from the project's root. Commit the fix and its regression test by pathspec, with the root cause in the message."
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "source": "third-party/superpowers/systematic-debugging/SKILL.md",
+          "action": "generate",
+          "generator": "frontmatter"
+        },
+        {
+          "path": "root-cause-tracing.md",
+          "source": "third-party/superpowers/systematic-debugging/root-cause-tracing.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "bash ./find-polluter.sh '.git' 'src/**/*.test.ts'",
+              "new": "bash <skill folder>/find-polluter.sh '.git' 'src/**/*.test.ts'",
+              "count": 1
+            }
+          ],
+          "why": "the script runs through bash by a path in the skill folder: the reader runs it from their project's root, where `./` is not this folder"
+        },
+        {
+          "path": "defense-in-depth.md",
+          "source": "third-party/superpowers/systematic-debugging/defense-in-depth.md",
+          "action": "copy"
+        },
+        {
+          "path": "condition-based-waiting.md",
+          "source": "third-party/superpowers/systematic-debugging/condition-based-waiting.md",
+          "action": "copy"
+        },
+        {
+          "path": "condition-based-waiting-example.ts",
+          "source": "third-party/superpowers/systematic-debugging/condition-based-waiting-example.ts",
+          "action": "copy"
+        },
+        {
+          "path": "find-polluter.sh",
+          "source": "third-party/superpowers/systematic-debugging/find-polluter.sh",
+          "action": "copy"
+        },
+        {
+          "source": "third-party/superpowers/systematic-debugging/CREATION-LOG.md",
+          "action": "drop",
+          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
+        },
+        {
+          "source": "third-party/superpowers/systematic-debugging/test-academic.md",
+          "action": "drop",
+          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
+        },
+        {
+          "source": "third-party/superpowers/systematic-debugging/test-pressure-1.md",
+          "action": "drop",
+          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
+        },
+        {
+          "source": "third-party/superpowers/systematic-debugging/test-pressure-2.md",
+          "action": "drop",
+          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
+        },
+        {
+          "source": "third-party/superpowers/systematic-debugging/test-pressure-3.md",
+          "action": "drop",
+          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
+        }
+      ],
+      "changes": [
+        "root-cause-tracing.md: the find-polluter.sh call names the skill folder."
       ]
     },
     "verification-before-completion": {
@@ -1450,46 +1533,6 @@
         }
       ],
       "changes": [
-        "Both surface parts added."
-      ]
-    },
-    "diagnosing-bugs": {
-      "frontmatter": {
-        "name": "diagnosing-bugs",
-        "description": "Diagnosis loop for hard bugs and performance regressions. Use when asked to debug or diagnose, or when something is broken, throwing, failing or slow."
-      },
-      "pins": {
-        "third-party/mattpocock/diagnosing-bugs/SKILL.md": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d",
-        "third-party/mattpocock/diagnosing-bugs/scripts/hitl-loop.template.sh": "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503"
-      },
-      "origin": "mattpocock",
-      "surfaces": {
-        "chat": "The code arrives as uploaded files and the bug as a pasted error, log or description. Build the feedback loop in the sandbox: run a test, a script or the program itself against the uploaded files and read the output.\n\n- The sandbox has no browser and no repo history: skip way 4 (headless browser script) and way 8 (`git bisect run`); use the others, with a fixture or a captured trace the user uploads.\n- Way 10 (the HITL script) needs a person at a terminal: ask the user to do the steps and paste what they see, then work from that.\n- Fixed files and the regression test go back as downloads in the outputs folder; state the hypothesis that held in the reply.",
-        "claude_code": "Run the loop in the repo. `git bisect run` needs history: a shallow clone (Claude Code on the web) has none, so fetch deeper first. A headless browser script works where Chrome is installed (the web VM has it). The HITL script needs a person at a terminal; on the web there is none, so ask the user to do the steps and paste what they see. Commit the fix and its regression test by pathspec, with the confirmed hypothesis in the message."
-      },
-      "files": [
-        {
-          "path": "SKILL.md",
-          "source": "third-party/mattpocock/diagnosing-bugs/SKILL.md",
-          "action": "generate",
-          "generator": "frontmatter",
-          "replace": [
-            {
-              "old": "`scripts/hitl-loop.template.sh`",
-              "new": "`bash <skill folder>/scripts/hitl-loop.template.sh`",
-              "count": 2
-            }
-          ],
-          "why": "a packed script runs through its interpreter by a path in the skill folder: an upload drops the exec bit"
-        },
-        {
-          "path": "scripts/hitl-loop.template.sh",
-          "source": "third-party/mattpocock/diagnosing-bugs/scripts/hitl-loop.template.sh",
-          "action": "copy"
-        }
-      ],
-      "changes": [
-        "The two mentions of scripts/hitl-loop.template.sh name the interpreter and the skill folder.",
         "Both surface parts added."
       ]
     },
@@ -1937,9 +1980,9 @@
       "why": "CIDE's testing rule names test-driven-development: two skills for one loop would compete",
       "for": "test-driven-development"
     },
-    "systematic-debugging": {
-      "why": "diagnosing-bugs is shorter and CIDE's skill descriptions name it",
-      "for": "diagnosing-bugs"
+    "diagnosing-bugs": {
+      "why": "systematic-debugging covers the same loop (root cause before a fix) and is the one CIDE turns on in Claude Code: two debugging skills would compete",
+      "for": "systematic-debugging"
     },
     "improve-codebase-architecture": {
       "why": "user-only upstream (disable-model-invocation); CIDE's patched copy is packed",

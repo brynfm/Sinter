@@ -28,14 +28,14 @@ SKILLS = {'website', 'stacks', 'production-change', 'project-analysis', 'humaniz
           'brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
           'verification-before-completion', 'requesting-code-review', 'receiving-code-review',
           'finishing-a-development-branch', 'subagent-driven-development', 'dispatching-parallel-agents',
-          'codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grilling', 'writing-for-agents', 'security-audit',
-          'design-direction', 'private-data'}
-DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'systematic-debugging': 'diagnosing-bugs',
+          'codebase-design', 'systematic-debugging', 'domain-modeling', 'grilling', 'writing-for-agents',
+          'security-audit', 'design-direction', 'private-data'}
+DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'diagnosing-bugs': 'systematic-debugging',
                    'improve-codebase-architecture': 'improve-codebase-architecture-cide',
                    'grill-with-docs': 'brainstorming', 'writing-skills': 'writing-for-agents',
                    'frontend-design': 'design-direction'}  # dropped -> the packed skill CIDE names instead
 TRIGGERS = ROOT / 'chat' / 'triggers.json'  # [{prompt, skill, keyword}]: which packed skill a prompt should fire
-CONFUSABLE = ({'brainstorming', 'project-design', 'writing-plans'}, {'diagnosing-bugs', 'test-driven-development'},
+CONFUSABLE = ({'brainstorming', 'project-design', 'writing-plans'}, {'systematic-debugging', 'test-driven-development'},
               {'codebase-design', 'improve-codebase-architecture-cide'},
               {'working-habits', 'verification-before-completion', 'finishing-a-development-branch'})
 DONE_LINE = ('Done means proven: a check you ran and read (tests, a build, the page opened). Anything not checked is '
@@ -1008,11 +1008,11 @@ def test_every_file_in_a_packed_skills_source_folder_is_accounted(real, listed):
     assert chat_pack.unaccounted(manifest, listed) == []
 
 
-SUPERPOWERS = ('brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
+SUPERPOWERS = ('brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development', 'systematic-debugging',
                'verification-before-completion', 'finishing-a-development-branch', 'requesting-code-review',
                'receiving-code-review', 'subagent-driven-development', 'dispatching-parallel-agents')
 NOT_IN_CHAT = {'executing-plans', 'finishing-a-development-branch', 'subagent-driven-development'}  # say so, one line
-UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|systematic-debugging|writing-skills|using-superpowers|'
+UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|writing-skills|using-superpowers|'
                                   r'visual-companion|visual companion', re.IGNORECASE)
 
 
@@ -1051,7 +1051,8 @@ def test_no_packed_superpowers_file_says_worktree_outside_finishing_a_branch(rea
     for name in SUPERPOWERS:
         for path, each in packed_text(files, name).items():
             if path.endswith('.md') and name != 'finishing-a-development-branch':  # a script comment may say it
-                assert not re.search(r'(?<!git )worktree', each, re.IGNORECASE), (name, path)  # `git worktree add` is a command
+                # `git worktree add` is a command; a code example's identifier (WorktreeManager) is no route
+                assert not re.search(r'(?<!git )\bworktrees?\b', each, re.IGNORECASE), (name, path)
 
 
 def test_the_superpowers_set_is_packed_for_both_surfaces(real):
@@ -1094,7 +1095,7 @@ def test_executing_plans_runs_every_script_through_bash(real):
     assert 'bash <skill folder>/scripts/task-start' in text and 'bash <skill folder>/scripts/task-done' in text
     assert 'bash <skill folder>/../subagent-driven-development/scripts/sdd-workspace' in text
     assert 'bash <skill folder>/../subagent-driven-development/scripts/review-package' in text
-    assert 'diagnosing-bugs' in text and 'work on a branch' in text.lower()
+    assert 'systematic-debugging' in text and 'diagnosing-bugs' not in text and 'work on a branch' in text.lower()
     for script in ('scripts/task-start', 'scripts/task-done'):
         assert '"${BASH:-bash}" "$sdd/' in packed[script], script
     assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
@@ -1175,7 +1176,7 @@ def test_task_start_runs_at_mode_0644_from_the_extracted_pack(real, tmp_path):
     assert 'brief:' in done.stdout and 'base:' in done.stdout, done.stdout
 
 
-MATTPOCOCK = ('codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grilling', 'writing-for-agents')
+MATTPOCOCK = ('codebase-design', 'domain-modeling', 'grilling', 'writing-for-agents')
 
 
 def test_the_mattpocock_set_and_design_direction_are_packed_for_both_surfaces(real):
@@ -1201,13 +1202,17 @@ def test_codebase_design_designs_the_options_in_sequence_in_chat(real):
     assert 'DESIGN-IT-TWICE.md: ' in packed['NOTICE.txt']
 
 
-def test_diagnosing_bugs_works_on_uploaded_code_in_the_sandbox_in_chat(real):
+def test_systematic_debugging_works_on_uploaded_code_in_the_sandbox_in_chat(real):
+    """j92: the superpowers debugging skill is packed, diagnosing-bugs dropped for it (test_skill_pairs.py)."""
     files, manifest, made = real
-    packed = packed_text(files, 'diagnosing-bugs')
-    assert {'SKILL.md', 'scripts/hitl-loop.template.sh', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
+    packed = packed_text(files, 'systematic-debugging')
+    assert {'SKILL.md', 'root-cause-tracing.md', 'defense-in-depth.md', 'condition-based-waiting.md',
+            'condition-based-waiting-example.ts', 'find-polluter.sh', 'LICENSE.txt', 'NOTICE.txt'} == set(packed)
     chat = section(packed['SKILL.md'], chat_pack.IN_CHAT)
-    assert 'uploaded' in chat and 'sandbox' in chat and 'no browser' in chat and 'no repo history' in chat
-    assert 'bash <skill folder>/scripts/hitl-loop.template.sh' in packed['SKILL.md']
+    assert 'uploaded' in chat and 'sandbox' in chat and 'no repo history' in chat
+    assert 'test-driven-development' in packed['SKILL.md'] and 'verification-before-completion' in packed['SKILL.md']
+    assert "bash <skill folder>/find-polluter.sh '.git'" in packed['root-cause-tracing.md']
+    assert 'CREATION-LOG.md: not shipped' in packed['NOTICE.txt']
     assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
 
 

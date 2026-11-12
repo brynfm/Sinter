@@ -97,6 +97,11 @@
     "playwright@claude-plugins-official": false,
     "claude-code-setup@claude-plugins-official": false
   },
+  "skillOverrides": {
+    "diagnosing-bugs": "off",
+    "tdd": "off",
+    "grill-with-docs": "off"
+  },
   "autoCompactWindow": 400000,
   "outputStyle": "Concise",
   "cide:retire": {

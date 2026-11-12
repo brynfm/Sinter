@@ -186,12 +186,12 @@
   },
   {
     "prompt": "Debug why the export throws on large files",
-    "skill": "diagnosing-bugs",
+    "skill": "systematic-debugging",
     "keyword": "debug"
   },
   {
     "prompt": "Find the performance regression in the search page since last week",
-    "skill": "diagnosing-bugs",
+    "skill": "systematic-debugging",
     "keyword": "performance regression"
   },
   {

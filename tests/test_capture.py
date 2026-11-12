@@ -44,7 +44,9 @@ def test_shared_settings_hold_no_machine_path_and_no_effort():
     text = (ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8')
     assert 'C:/Users' not in text and 'C:\\\\' not in text and 'effortLevel' not in text
     shared = json.loads(text)
-    assert 'cleanupPeriodDays' not in shared and 'skillOverrides' not in shared and 'pluginConfigs' not in shared
+    assert 'cleanupPeriodDays' not in shared and 'pluginConfigs' not in shared
+    # j92: skillOverrides holds only the duplicate-pair losers (test_skill_pairs.py); a machine's own leaves stay local
+    assert set(shared.get('skillOverrides', {})) == {'diagnosing-bugs', 'tdd', 'grill-with-docs'}
     assert not any(key.endswith('@cide-mods') for key in shared['enabledPlugins'])
 
 

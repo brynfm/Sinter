@@ -5,7 +5,7 @@ description: Take a project's need to a recorded decision - requirements, a fair
 
 # project-analysis: a need to a recorded decision
 
-Not for analysing code, a bug or a failure (diagnosing-bugs), nor for designing a feature (superpowers:brainstorming).
+Not for analysing code, a bug or a failure (superpowers:systematic-debugging), nor for designing a feature (superpowers:brainstorming).
 
 Run by the project's lead session (`/sessions`, projects.md); the coordinator never runs it.
 Next phase: `/project-design`.
@@ -42,8 +42,7 @@ Next phase: `/project-design`.
    constraints, with policy or compliance refs) and the option list (current way or do nothing, anything already
    owned, the stacks skill's entries for this need, candidates). Ask the gaps and confirm the options in one
    round. A deep pass, on the user's yes: grilling,
-   through the Skill tool only when it lists it, else the user types `/grilling` or
-   `/grill-with-docs`.
+   through the Skill tool only when it lists it, else the user types `/grilling`.
 4. **Options.** At least two real options; check each against every must and should (vendor docs, licences,
    support, community), each source cited once. A forced choice (contract, mandate): one option and the
    constraint, said plainly. Never invent an option to fill the table. A wide market scan: offer deep-research (it
