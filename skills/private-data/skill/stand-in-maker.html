@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-N3U6CI9gUkjrVvKNdJjIebx7b+M9zEHSHkhF3N5zFAo='; style-src 'sha256-X6uzqK/T5ZqUyiqPT0dHkwzEMy6NnjtMyds1llTLKNQ='; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-AcMinComeEMMUfa8zFtB5y3Jb59vNP1EXbq16t0woqo='; style-src 'sha256-X6uzqK/T5ZqUyiqPT0dHkwzEMy6NnjtMyds1llTLKNQ='; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stand-in maker</title>
 <style>
@@ -101,7 +101,7 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 
 const VERSION = '1.0.0';
 const MARKER = 'stand-in-maker format 1';
-const MAX_FILE_BYTES = 50 * 1024 * 1024;  // provisional: measured in the real-browser step
+const MAX_FILE_BYTES = 50 * 1024 * 1024;  // measured 2026-11-12, Edge: 50 MB made in 27.5 s of the 60 s limit
 const ROW_CAP = 1000;  // rows written per sheet
 const HIDE_MORE_ROWS = 500;  // rows per sheet under "Hide more"
 const FIRST_ROWS = 10;  // rows shown in the heading-row grid
