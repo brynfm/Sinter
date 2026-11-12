@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import shlex
 import struct
 import tempfile
 from dataclasses import dataclass, field
@@ -66,18 +67,18 @@ THINKING_CHARS_PER_TOKEN = 4  # thinking text of a call no entry of which carrie
 JOB_TOOL_PREFIXES = ('tool:', 'mcp:')  # categories that are a job's tool tokens
 SESSIONS_TOOLS = frozenset({'mcp__coordinator__sessions'})  # its input: {"args": [...]}, sessions.py's arguments
 AGENT_TOOLS = frozenset({'Agent', 'Task'})
-SESSIONS_SCRIPT = re.compile(r'\bsessions\.py\b')  # a shell command's text is read for events only when it names it
-# go --entry jN | job jN current|done|dropped | backlog done jN | status ... --job-done jN. `\b` after the digits:
-# a plan label (`j90B`) is no job.
-JOB_EVENT = re.compile(r'''\bgo\b[^;&|\n]*?--entry[ =]['"]?j(?P<go>\d+)\b'''
-                       r'''|\bjob\s+['"]?j(?P<job>\d+)\b['"]?\s+(?P<verb>current|done|dropped)\b'''
-                       r'''|\bbacklog\s+done\s+['"]?j(?P<backlog>\d+)\b'''
-                       r'''|\bstatus\b[^;&|\n]*?--job-done[ =]['"]?j(?P<status>\d+)\b''')
+# A shell text's sessions.py commands: the words after `sessions.py`, to the next `;`, `&`, `|` or line end.
+SESSIONS_COMMAND = re.compile(r'''\bsessions\.py['"]?([^;&|\n]*)''')
+JOB_WORD = re.compile(r'j(\d+)')  # a whole word: a plan label (`j90B`) is no job
+CLOSE_VERBS = frozenset({'done', 'drop', 'dropped'})  # sessions_base JOB_ACTIONS, `dropped` harmless
+CURRENT_VERBS = frozenset({'current', 'reopen'})  # reopen makes the job current
 GO_ANSWER = re.compile(r'\s*Go\b')  # go's answer when it clears the entry; else (Stop ...) the job stays
+EXIT_LINE = re.compile(r'\(exit (\d+)\)\s*$')  # the coordinator tool's last line for a refused command (never is_error)
 JOB_ID = re.compile(r'\bj(\d+)\b')
 BRIEF_JOB = re.compile(r'^\s*Job:\s*j(\d+)\b', re.M)  # an agent brief's `Job: jN` line
 WORKTREE = re.compile(r'(^|/)\.(?:claude/)?worktrees/[^/]+/')  # `.claude/worktrees/<x>/`, `.worktrees/<x>/`
 WINDOWS_PATH = re.compile(r'^[A-Za-z]:')
+GIT_BASH_DRIVE = re.compile(r'^/([A-Za-z])/')
 
 SYSTEM = 'system and tools'
 OUTPUT_KEPT = 'output kept'
@@ -304,27 +305,50 @@ def with_job_state(state: ReadState, job_state: ReadState) -> ReadState:
 
 
 def job_events(name: str, arguments: dict) -> list[tuple[str, str]]:
-    """A tool call's job events in text order (spec item 1): ('go' | 'current' | 'clear', 'j<N>'). Read from the
-    sessions tool's args, or a shell command's text when it names sessions.py; any other call has none."""
+    """A tool call's job events in order (spec item 1): ('go' | 'current' | 'clear', 'j<N>'); ('clear', '') = close
+    the current job. Read from the sessions tool's args, or each `sessions.py ...` command of a shell text."""
     if name in SESSIONS_TOOLS:
         args = arguments.get('args')
-        text = ' '.join(str(arg) for arg in args) if isinstance(args, list) else _str(args)
+        commands = [[str(arg) for arg in args] if isinstance(args, list) else _words(_str(args))]
     elif name in SHELL_TOOLS:
-        text = _str(arguments.get('command'))
-        if not SESSIONS_SCRIPT.search(text):
-            return []
+        commands = [_words(match.group(1)) for match in SESSIONS_COMMAND.finditer(_str(arguments.get('command')))]
     else:
         return []
-    events = []
-    for match in JOB_EVENT.finditer(text):
-        go, job, verb, backlog, status = match.group('go', 'job', 'verb', 'backlog', 'status')
-        if go:
-            events.append(('go', 'j' + go))
-        elif job:
-            events.append(('current' if verb == 'current' else 'clear', 'j' + job))
-        else:
-            events.append(('clear', 'j' + (backlog or status)))
-    return events
+    return [event for words in commands for event in _command_events(words)]
+
+
+def _words(text: str) -> list[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:  # an unclosed quote: the plain words
+        return text.split()
+
+
+def _job_word(word: str) -> str:
+    found = JOB_WORD.fullmatch(word)
+    return 'j' + found.group(1) if found else ''
+
+
+def _command_events(words: list[str]) -> list[tuple[str, str]]:
+    """One sessions.py command's job events: go --entry jN; job [jN] done|drop|current|reopen; backlog done jN;
+    status ... --job-done [jN]. A bare close is the current job's."""
+    words = [part for word in words for part in (word.split('=', 1) if word.startswith('--') else [word])]
+    command, rest = (words[0], words[1:]) if words else ('', [])
+    following = dict(zip(rest, rest[1:] + ['']))  # an option -> the word after it
+    if command == 'go' and _job_word(following.get('--entry', '')):
+        return [('go', _job_word(following['--entry']))]
+    if command == 'job' and rest:
+        named = _job_word(rest[0])
+        verb = (rest[1:] if named else rest)[:1]
+        if verb and verb[0] in CLOSE_VERBS:
+            return [('clear', named)]
+        if verb and verb[0] in CURRENT_VERBS and named:
+            return [('current', named)]
+    if command == 'backlog' and rest[:1] == ['done'] and _job_word(following.get('done', '')):
+        return [('clear', _job_word(following['done']))]
+    if command == 'status' and '--job-done' in rest:
+        return [('clear', _job_word(following['--job-done']))]
+    return []
 
 
 def description_job(text: str) -> str:
@@ -337,7 +361,7 @@ def read_key(file_path: str) -> str:
     """A Read's file as job_reads keys it (spec item 4): `/` separators; lower case for a Windows path (drive letter or
     backslash); a worktree's `.claude/worktrees/<x>/` or `.worktrees/<x>/` taken out, so its file and the main tree's
     are one."""
-    key = file_path.replace('\\', '/')
+    key = GIT_BASH_DRIVE.sub(r'\1:/', file_path.replace('\\', '/'))  # Git Bash `/c/...` -> `c:/...`
     if WINDOWS_PATH.match(key) or '\\' in file_path:
         key = key.lower()
     return WORKTREE.sub(r'\1', key)
@@ -754,9 +778,12 @@ class _Reader:
         result = part.get('content')
         text = result if isinstance(result, str) else ''.join(
             _str(block.get('text')) for block in (result if isinstance(result, list) else []) if isinstance(block, dict))
+        refused = EXIT_LINE.search(text)
+        if refused and refused.group(1) != '0':
+            return
         for action, job in events:
             if action == 'clear':
-                state.job = '' if state.job == job else state.job
+                state.job = '' if not job or state.job == job else state.job
             elif action == 'current' or GO_ANSWER.match(text):
                 state.job = job
 

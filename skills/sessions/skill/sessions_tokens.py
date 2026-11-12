@@ -38,6 +38,7 @@ DEFINITION_VERSION = 4  # raise when the reader's accounting changes: transcript
 # buckets' TEST_COLUMNS (j752): added at 0, the rows kept. 2 = less JOB_TABLES and transcripts.job_version (j71):
 # added, rows kept; the scan backfills job rows (BACKFILL_WEEKS), never through a DEFINITION_VERSION bump.
 STORE_LAYOUT = 3
+JOBS_LAYOUT = 3  # the layout that added JOB_TABLES: a read-only store below it has none
 # Input-equivalent tokens per token kind (docs/2026-10-24-capture-and-agent-cost.md): the one source;
 # mods/coordinator/hooks/agents.ts stepCost copies it.
 INPUT_EQUIVALENT_WEIGHTS = {'uncached': 1, 'cache_write': 1.25, 'cache_read': 0.1, 'output': 5}
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS job_reads (  -- Read calls, a reread = count above 1 
 CREATE TABLE IF NOT EXISTS agent_calls (  -- a transcript's Agent calls: the job current at each
     path TEXT NOT NULL, tool_use_id TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY (path, tool_use_id));
 CREATE TABLE IF NOT EXISTS agent_links (  -- an agent transcript's Agent call (meta toolUseId) and brief job
+    -- parent_path: the session transcript, a nested agent's too (one flat subagents folder), never its caller
     path TEXT PRIMARY KEY, project_key TEXT NOT NULL, parent_path TEXT NOT NULL, tool_use_id TEXT NOT NULL,
     brief_job TEXT NOT NULL, depth INTEGER NOT NULL);
 """
@@ -352,13 +354,13 @@ def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path,
                 return
             offset, state = row[1], ReadState.from_json(json.loads(row[4]))
     source = source_of(path, projects, warm_minutes)
-    passed = None
+    job_pass = None  # the job-only pass over the stored read's lines
     if backfill:
-        passed, _, job_state = read_file(path, 0, ReadState(), source, end=offset)
+        job_pass, _, job_state = read_file(path, 0, ReadState(), source, end=offset)
         state = with_job_state(state, job_state)
     contribution, end, state = read_file(path, offset, state, source)
-    if passed is not None:
-        contribution.add_jobs(passed)
+    if job_pass is not None:
+        contribution.add_jobs(job_pass)
     elif state.job_version < JOB_VERSION:
         contribution.drop_jobs()  # read before job attribution, outside the window: no job rows
     tail = _tail(path, end)
@@ -421,7 +423,9 @@ def input_equivalent(row: Mapping[str, float]) -> float:
 
 def jobless_transcripts(connection: sqlite3.Connection, project_key: str | None = None) -> int:
     """Transcripts stored without job rows: read before job attribution, their files older than the backfill window
-    or gone (spec item 5)."""
+    or gone (spec item 5). A store not scanned since an older layout: 0 (no job_version column yet)."""
+    if connection.execute('PRAGMA user_version').fetchone()[0] < JOBS_LAYOUT:
+        return 0
     scope, values = ('', ()) if project_key is None else (' AND substr(path, 1, ?) = ?',
                                                           (len(project_key) + 1, project_key + '/'))
     return connection.execute(f'SELECT COUNT(*) FROM transcripts WHERE job_version < ?{scope}',
@@ -436,16 +440,27 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
     same transcript and segment), agents (agent transcripts resolved to it), spans [[path, first_at, last_at], ...]
     (its session transcripts' first and last call, epoch seconds, by path)."""
     scope, values = ('', ()) if project_key is None else (' WHERE project_key = ?', (project_key,))
-    links = {path: (key, tool_use_id, brief_job) for path, key, tool_use_id, brief_job in connection.execute(
-        f'SELECT path, project_key, tool_use_id, brief_job FROM agent_links{scope}', values)}
-    calls = {tool_use_id: (path, job) for path, tool_use_id, job in connection.execute(
-        'SELECT path, tool_use_id, job FROM agent_calls')}
+    if connection.execute('PRAGMA user_version').fetchone()[0] < JOBS_LAYOUT:
+        return []  # a store not scanned since an older layout: no job tables yet
+    links = {path: (key, tool_use_id, brief_job, parent) for path, key, tool_use_id, brief_job, parent in
+             connection.execute(f'SELECT path, project_key, tool_use_id, brief_job, parent_path FROM agent_links{scope}',
+                                values)}
+    calls: dict[str, dict[str, str]] = {}  # tool_use id -> {transcript holding that Agent call: its job}
+    for path, tool_use_id, job in connection.execute('SELECT path, tool_use_id, job FROM agent_calls ORDER BY path'):
+        calls.setdefault(tool_use_id, {})[path] = job
     resolved: dict[str, str] = {}
+
+    def caller_of(tool_use_id: str, parent: str) -> tuple[str, str]:
+        """The transcript holding the Agent call and its job there: the session transcript's own call first (a
+        fork's copy of it holds the same id), else the first, a sibling agent for a nested one."""
+        holders = calls.get(tool_use_id, {})
+        path = parent if parent in holders else next(iter(holders), '')
+        return path, holders.get(path, '')
 
     def job_of(path: str, seen: frozenset[str] = frozenset()) -> str:
         if path not in resolved:
-            _, tool_use_id, job = links[path]
-            caller, caller_job = calls.get(tool_use_id, ('', ''))
+            _, tool_use_id, job, parent = links[path]
+            caller, caller_job = caller_of(tool_use_id, parent)
             if not job and caller:
                 job = job_of(caller, seen | {path}) if caller in links and caller not in seen else caller_job
             resolved[path] = job
@@ -480,7 +495,7 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
         ranges[read] = ranges.get(read, 0) + count
     for (key, job, *_), count in ranges.items():
         row_of(key, job)['rereads'] += max(0, count - 1)
-    for path, (key, _, _) in links.items():
+    for path, (key, _, _, _) in links.items():
         row_of(key, job_of(path))['agents'] += 1
     result = []
     for _, row in sorted(rows.items()):
