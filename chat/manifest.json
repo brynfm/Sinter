@@ -4,8 +4,8 @@
     "pins": {
       "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "564909fed4ac5a8b8540aefe06c96d93a3d6de367846a0164ce5373417939499",
-      "rules/writing.md": "97209200d8b3cd95ab1532fd41ce45405d87e0a2fe0b7dbb64f6223e4b9efe31"
+      "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
+      "rules/writing.md": "3e853a65a6016e2647c85afd2975a9a5d8682bb34b8352be853eae746de6abea"
     }
   },
   "skills": {
@@ -861,8 +861,8 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "564909fed4ac5a8b8540aefe06c96d93a3d6de367846a0164ce5373417939499",
-        "rules/writing.md": "97209200d8b3cd95ab1532fd41ce45405d87e0a2fe0b7dbb64f6223e4b9efe31",
+        "rules/working-with-the-user.md": "6060b4e9f3928276219999bbfb817a97ec9879080192f35de8b5db5d50311279",
+        "rules/writing.md": "3e853a65a6016e2647c85afd2975a9a5d8682bb34b8352be853eae746de6abea",
         "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
         "rules/budget.md": "3a5741e84cfde754afa8145510fe3fdc33268ea03ba4279db03ce12e7e1cef2c",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"

@@ -122,7 +122,7 @@ def test_the_home_render_says_what_it_said_before_the_split():
                  '| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | '
                  '`xhigh` |',
                  '| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, '
-                 'security, network prediction) | `fable`; `opus` when Fable refuses or is unavailable (say it fell '
+                 'security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell '
                  'back) | `xhigh` |'):
         assert line in ' '.join(full.split()), line
     assert full.replace('\r\n', '\n') in data.decode('utf-8')

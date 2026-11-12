@@ -7,7 +7,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Agent | Model | Effort to pass |
 |---|---|---|
 | Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
-| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, network prediction) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
+| The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
@@ -25,7 +25,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 
 Effort by task; pass it on every agent, never inherit:
 - Hard -> `opus` at `xhigh` (`standard` tier: `high`): complex, cross-cutting or underspecified work; risky areas
-  (history, data, deployments, security, network prediction); debugging; review of a large or risky task. Never
+  (history, data, deployments, security, concurrency and timing); debugging; review of a large or risky task. Never
   Sonnet at `max`: costlier per build than Opus `xhigh` (2026-10-24).
 - Bounded -> `high`: fully specified (the brief names files, signatures, tests); a long job where context, not reasoning,
   is the limit.

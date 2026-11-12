@@ -19,10 +19,10 @@ needs. Never: "not X but Y" contrasts; a closing line that restates; staged open
 threes by habit; em dashes as connectors; a bold label on every list item; chat leftovers ("Great question", "I hope this helps").
 
 Finished text for anyone but the user in chat, product text included: cut to what its reader needs, then check it. Up to
-about 5 lines or 400 characters: the Never list above. A page or more: the humanizer skill (embedded mode in a task,
-file mode on a file; code, paths and data untouched). A skill that writes such text ends with that check, whether it
-says so or not; a new one says so in its last step. Never on text for Claude (above): it turns the fragments back into
-sentences.
+about 5 lines or 400 characters, and longer but under a page: the Never list above. A page or more: the humanizer skill
+too (embedded mode in a task, file mode on a file; code, paths and data untouched). A skill that writes such text ends
+with that check, whether it says so or not; a new one says so in its last step. Never the humanizer on text for Claude
+(above): it turns the fragments back into sentences.
 
 Working language: the `language` setting, when set, is the language of text for that person; code, comments, commit
 messages, CIDE doctrine, tracked shared files and text for Claude stay English. Humanizer patterns are English: on

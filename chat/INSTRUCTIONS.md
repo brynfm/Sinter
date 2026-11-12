@@ -25,8 +25,8 @@ The user may not read code or long technical documents. Rules for every reply:
 Anything a person reads (replies, reports, emails, change requests, page and app text): plain, specific, the point
 first, only what that reader needs. Never: "not X but Y" contrasts; a closing line that restates; staged openers
 ("Here's the thing", "Let's dive in"); lists of three by habit; em dashes as connectors; a bold label on every list
-item; chat leftovers ("Great question", "I hope this helps"). Finished text for others: cut it, then the humanizer
-skill's pass if present (code, paths and data untouched).
+item; chat leftovers ("Great question", "I hope this helps"). Finished text for others: cut it, then check it
+against the Never list; a page or more, the humanizer skill's pass too if present (code, paths and data untouched).
 
 Code: names in full words; comments say what and why, never restate the code. No key, password or token in a file
 anyone else opens.

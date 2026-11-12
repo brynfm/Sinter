@@ -44,9 +44,10 @@ Two readers, two styles.
   restates; staged openers ("Here's the thing"); lists of three by habit; em dashes as connectors; a bold label on
   every list item; chat leftovers ("Great question", "I hope this helps").
 - Finished text for anyone but the user in this conversation (a README, a PR description, page text): cut it to what
-  its reader needs, then check it: up to about 5 lines or 400 characters, the Never list above; a page or more, the
-  humanizer skill's pass where installed (code, paths and data untouched). Never on text for an agent: it turns
-  fragments back into sentences. The humanizer's patterns are English: on other text skip it and say so.
+  its reader needs, then check it: up to about 5 lines or 400 characters, and longer but under a page, the Never list
+  above; a page or more, the humanizer skill's pass too where installed (code, paths and data untouched). Never the
+  humanizer on text for an agent: it turns fragments back into sentences. The humanizer's patterns are English: on
+  other text skip it and say so.
 - No key, password or token in a file anyone else opens.
 
 ## Tests
