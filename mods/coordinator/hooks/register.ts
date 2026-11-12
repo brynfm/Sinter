@@ -21,6 +21,7 @@ import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './questi
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
 import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
+import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
   agentEnded, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
@@ -155,6 +156,8 @@ const live = {
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
+  screenShare: null as boolean | null, // D-F5: the switch at the last read; null: none yet
+  screenSharePolled: false,
   here: null as Here | null, // `here --json`'s last answer, which the pane draws
   paneError: null as string | null, // why the last `here --json` gave no data; null once one did
   paneRows: new Set<number>(), // the job rows the person opened
@@ -328,6 +331,9 @@ const paneDesk = async ($: EngineInterface): Promise<PaneDesk | null> => {
 }
 
 const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
+const SCREEN_SHARE_POLL_MS = 2_000 // screen-share's own poll: turned on, the line and pane hide as its rows do
+const SCREEN_SHARE_UNUSED_POLL_MS = 60_000 // no flag file: never switched on here; a slower look keeps the timer cheap
+const SCREEN_SHARE_HIDDEN = 'Screen share on: details hidden'
 const TERMINAL_ASK_WAIT_MS = 10_000 // the extension looks every 3 s: an ask still there 10 s on was taken by none
 const PANE_OPENED_KEY = 'paneOpened' // the conversations whose pane opened by itself: never again, a reload included
 const PANE_OPENED_KEPT = 100
@@ -843,8 +849,11 @@ const copyPage: Step = async $ => {
   return undefined
 }
 
+// Screen share on holds toasts as a heavy program does (D-F5): a toast shows a session's stuck line or question.
 const heavy: Step = async ($, tick) => {
-  if (!tick.board || live.heavyPrograms.length === 0) return undefined
+  if (!tick.board) return undefined
+  if (await screenShareOn($)) tick.heavy = true
+  if (tick.heavy || live.heavyPrograms.length === 0) return undefined
   const windows = live.platform === 'windows'
   const ran = await $.process.run(windows ? ['tasklist', '/FO', 'CSV', '/NH'] : ['ps', '-A', '-o', 'comm='], { timeoutMs: 15_000 })
   tick.heavy = isRunning(windows ? tasklistNames(ran.stdout) : psNames(ran.stdout), live.heavyPrograms)
@@ -1333,6 +1342,13 @@ const refreshStatusLine = ($: EngineInterface) => {
         live.statusLineAgain = false
         if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
         await openPaneUnasked($)
+        pollScreenShare($)
+        live.screenShare = await screenShareOn($)
+        if (live.screenShare) { // D-F5: the line and the pane hold job titles and requests
+          $.ui.status(undefined)
+          $.ui.invalidate('ui.render')
+          continue
+        }
         await readPid($)
         const pane = (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
         let ran = await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
@@ -1350,7 +1366,7 @@ const refreshStatusLine = ($: EngineInterface) => {
         }
         if (pane) $.ui.invalidate('ui.render')
         if (here === undefined && ran.exitCode === 0) line = ran.stdout.split('\n')[0].trim()
-        $.ui.status(line || undefined)
+        $.ui.status((!live.screenShare && line) || undefined) // turned on during the run: the poll cleared it
         if (pane) schedulePaneRead($)
       } while (live.statusLineAgain)
     } catch (error) {
@@ -1359,6 +1375,28 @@ const refreshStatusLine = ($: EngineInterface) => {
       live.statusLineRunning = false
     }
   })
+}
+
+// D-F5: from a set-up project's first line on, a look at the switch every SCREEN_SHARE_POLL_MS; a change hides or
+// brings back the line and the pane within a look. No flag file yet: SCREEN_SHARE_UNUSED_POLL_MS.
+const pollScreenShare = ($: EngineInterface) => {
+  if (live.screenSharePolled) return
+  live.screenSharePolled = true
+  const look = async () => {
+    let text: string | null | undefined
+    try {
+      text = await readText($).catch(() => undefined)
+      const on = onFromText(text)
+      if (on === live.screenShare) return
+      live.screenShare = on
+      if (!on) return refreshStatusLine($)
+      $.ui.status(undefined)
+      $.ui.invalidate('ui.render')
+    } finally {
+      $.clock.after(text === null ? SCREEN_SHARE_UNUSED_POLL_MS : SCREEN_SHARE_POLL_MS, look)
+    }
+  }
+  $.clock.after(SCREEN_SHARE_POLL_MS, look)
 }
 
 // The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the claude-board extension takes
@@ -1539,6 +1577,8 @@ export const register: Register = (on, options) => {
 
   // j116: the session pane. Drawn from `here --json`'s last answer; a job row's press opens or closes it.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    // D-F5: jobs, requests and agents' work are session text.
+    if (await screenShareOn($)) return drawPane($.ui.resolve(e), [{ text: SCREEN_SHARE_HIDDEN, tone: 'dim' }], () => {})
     const desk = await paneDesk($)
     const id = paneSessionId(live.here)
     const terminal = e.surface === 'vscode' && id !== null ? {

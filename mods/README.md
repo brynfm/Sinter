@@ -117,13 +117,18 @@ notices under the logo and the spinner's words. While it is on, tool rows are dr
 input and at most 20 lines of its result. A folded group shows only counts by tool (`Read 3 · Grep 2`), and ctrl+o
 shows no more. A row it cannot draw shows `[hidden]`.
 
+The coordinator mod follows the same switch. While screen share is on, its notifications wait and come as one
+after you turn it off, its line under the prompt (your job and what comes next) is gone, and the session pane
+shows only `Screen share on: details hidden`. The line and the pane follow a change within two seconds, or
+within a minute the first time screen share is turned on on a computer.
+
 It cannot hide:
 
 - the prompt box while you type
 - a `!` command and its output, a slash command's arguments and output no command owns: these rows give a mod no way in
 - the permission dialog, which shows a command or a file's whole content
-- toasts
-- other mods' status lines and panes (the coordinator's pane shows job titles, which can hold names)
+- notifications from anything but the coordinator
+- status lines and panes of mods other than the coordinator
 - log lines
 - the header (folder, account)
 - the window or terminal title

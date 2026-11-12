@@ -6,6 +6,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { redact } from './redact.ts'
 import { groupLine, hiddenQuestions, redactQuestions, resultText, toolLine } from './rows.ts'
+import { flagPath, homeFolder, onFromText, parse, readText, slashes } from './screenshareflag.ts'
 
 const POLL_MS = 2_000
 const GIT_TIMEOUT_MS = 5_000
@@ -27,60 +28,18 @@ const live = {
   user: null as Promise<string | undefined> | null,
 }
 
-const slashes = (path: string) => path.replace(/\\/g, '/')
-
-// Where Claude Code keeps `.claude`: USERPROFILE on Windows (OS names it), HOME elsewhere. A USERPROFILE passed into
-// Linux or WSL is not this host's home: as a Windows path it is relative here, and the flag would land per project.
-const homeFolder = async ($: EngineInterface): Promise<string | undefined> => {
-  const windows = (await $.env.get('OS')) === 'Windows_NT'
-  const home = windows ? (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) : await $.env.get('HOME')
-  return home || undefined
-}
-
-// A folder named from the root (`/x`, `C:/x`, `\\server`); anything else resolves per working folder.
-const absolute = (path: string) => /^(\/|[A-Za-z]:\/)/.test(slashes(path))
-
-// `<config dir>/cide/screen-share.json`: CLAUDE_CONFIG_DIR, else the home folder's `.claude`. A relative folder gives
-// no location (fails closed): its flag would land per project, unseen by the other sessions.
-const flagPath = async ($: EngineInterface): Promise<string | null> => {
-  const config = await $.env.get('CLAUDE_CONFIG_DIR')
-  const home = await homeFolder($)
-  const dir = config || (home ? `${home}/.claude` : '')
-  return dir && absolute(dir) ? `${slashes(dir).replace(/\/$/, '')}/cide/screen-share.json` : null
-}
-
-// The file's text; null when missing; undefined when it cannot be read, or no folder says where it is (fails closed).
-const readText = async ($: EngineInterface): Promise<string | null | undefined> => {
-  const path = await flagPath($)
-  if (!path) return undefined
-  try {
-    return await $.fs.read(path) as string
-  } catch {
-    return (await $.fs.exists(path).catch(() => true)) ? undefined : null
-  }
-}
-
-const parse = (text: string): boolean | undefined => {
-  try {
-    const on = (JSON.parse(text) as { on?: unknown })?.on
-    return typeof on === 'boolean' ? on : undefined
-  } catch {
-    return undefined
-  }
-}
-
 const apply = ($: EngineInterface, on: boolean) => {
   live.flag = on
   $.ui.status(on ? STATUS : undefined)
   $.ui.invalidate('ui.render')
 }
 
-// At load: missing = off (the default); unreadable, unlocated or broken = on (fails closed).
+// At load: the file's rule (onFromText).
 const isOn = ($: EngineInterface): Promise<boolean> => {
   if (live.flag !== undefined) return Promise.resolve(live.flag)
   live.loading ??= (async () => {
     const text = await readText($).catch(() => undefined)
-    const on = text === null ? false : (text === undefined ? undefined : parse(text)) ?? true
+    const on = onFromText(text)
     live.lastText = text
     if (live.flag === undefined) {
       live.flag = on
