@@ -199,9 +199,9 @@ def test_the_week_reset_comes_from_seven_day():
     assert probe.week_resets({}) is None
 
 
-def binary(folder, version):
+def binary(folder, version, editor='.vscode', platform='win32-x64'):
     name = 'claude.exe' if sys.platform == 'win32' else 'claude'
-    path = folder / '.vscode' / 'extensions' / f'anthropic.claude-code-{version}-win32-x64' / 'resources' / 'native-binary' / name
+    path = folder / editor / 'extensions' / f'anthropic.claude-code-{version}-{platform}' / 'resources' / 'native-binary' / name
     path.parent.mkdir(parents=True)
     path.write_bytes(b'')
     return path
@@ -221,6 +221,17 @@ def test_the_newest_extension_binary_wins_over_path(tmp_path):
     binary(home, '2.1.99')
     newest = binary(home, '2.1.322')
     binary(home, '2.0.400')
+    env = {'USERPROFILE': str(home), 'HOME': str(home), 'PATH': str(on_path(tmp_path))}
+    assert probe.claude_program(env) == newest
+
+
+# Review C-F19: a remote or Coder server keeps its extensions in ~/.vscode-server; Insiders and Cursor in their own.
+def test_the_newest_binary_across_every_editors_extension_folder_wins_over_path(tmp_path):
+    home = tmp_path / 'home'
+    binary(home, '2.1.99')
+    newest = binary(home, '9.9.9', '.vscode-server', 'linux-x64')
+    binary(home, '2.1.300', '.vscode-insiders')
+    binary(home, '2.1.301', '.cursor')
     env = {'USERPROFILE': str(home), 'HOME': str(home), 'PATH': str(on_path(tmp_path))}
     assert probe.claude_program(env) == newest
 

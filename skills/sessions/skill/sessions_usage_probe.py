@@ -30,6 +30,8 @@ PROBE_ENV = 'CIDE_USAGE_PROBE'  # CIDE's SessionStart hooks and the coordinator 
 DROPPED_ENV = ('CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID')
 EXIT_WAIT_SECONDS = 10  # after the reply and stdin closed: the program ends by itself, else killed
 FABLE = 'fable'
+# Where an editor keeps its extensions under home: VS Code, a remote or Coder server, Insiders, Cursor (review C-F19).
+EDITOR_FOLDERS = ('.vscode', '.vscode-server', '.vscode-insiders', '.cursor')
 EXTENSION = re.compile(r'anthropic\.claude-code-(\d+(?:\.\d+)*)(?:-|$)')
 
 
@@ -42,17 +44,18 @@ def _program_name() -> str:
 
 
 def claude_program(env: Mapping[str, str]) -> Path | None:
-    """The newest VS Code extension's own binary by version, else `claude` on PATH. The PATH one can be months older
-    than the extension's, and older ones lack the Fable window."""
+    """The newest extension's own binary by version across EDITOR_FOLDERS, else `claude` on PATH. The PATH one can be
+    months older than the extension's, and older ones lack the Fable window."""
     home = env.get('USERPROFILE') or env.get('HOME')
-    extensions = (Path(home) if home else Path.home()) / '.vscode' / 'extensions'
     found: list[tuple[tuple[int, ...], Path]] = []
-    with contextlib.suppress(OSError):
-        for folder in extensions.iterdir():
-            matched = EXTENSION.match(folder.name)
-            program = folder / 'resources' / 'native-binary' / _program_name()
-            if matched and program.is_file():
-                found.append((tuple(int(part) for part in matched.group(1).split('.')), program))
+    for editor in EDITOR_FOLDERS:
+        extensions = (Path(home) if home else Path.home()) / editor / 'extensions'
+        with contextlib.suppress(OSError):
+            for folder in extensions.iterdir():
+                matched = EXTENSION.match(folder.name)
+                program = folder / 'resources' / 'native-binary' / _program_name()
+                if matched and program.is_file():
+                    found.append((tuple(int(part) for part in matched.group(1).split('.')), program))
     if found:
         return max(found, key=lambda item: item[0])[1]
     on_path = shutil.which('claude', path=env.get('PATH'))
