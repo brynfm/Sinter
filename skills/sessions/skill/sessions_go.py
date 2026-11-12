@@ -58,9 +58,7 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
     sender, number = '', None
     if entry is not None:
         held = list(mine.backlog) if mine is not None else []
-        found, said = _job_ref(caller.root, now, entry, held, _my_queued(caller, mine), _own_jobs(caller, mine))
-        if said:
-            print(said)
+        found = _job_ref(entry, held, _my_queued(caller, mine), _own_jobs(caller, mine))
         number = found.id
         if isinstance(found, Queued):
             line = found.job or f'queued {found.handle}'

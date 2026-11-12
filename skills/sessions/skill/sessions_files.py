@@ -498,8 +498,6 @@ def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
             imported = _import_json(conn, project)
         elif found < store.SCHEMA_VERSION:
             store.upgrade(conn, found)
-        if found < store.SCHEMA_VERSION and store.get_setting(conn, 'handles_since') is None:
-            store.set_setting(conn, 'handles_since', _stamp(datetime.now(timezone.utc)))  # old handles' 14 days
         return conn, imported
     except BaseException:
         with contextlib.suppress(store.StoreError):

@@ -210,12 +210,10 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     items = queued_for(coordinator, ids, done)
     current = _queue_items(coordinator.data)
     if drop is not None:
-        number, said = _queued_handle(caller.root, now, drop)
+        number = _queued_handle(drop)
         target = next((item for item in items if item.id == number), None)
         if target is None:
             raise Refusal(f'{who.name} has no queued j{number}: queue {who.name} lists what it has.')
-        if said:
-            print(said)
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}

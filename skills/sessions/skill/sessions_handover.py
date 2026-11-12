@@ -10,7 +10,7 @@ import re
 import sqlite3
 import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +19,8 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, LEGACY_HANDLE_DAYS, _line, LINE_MAX, _named,
-    _one_line, _parse_moment, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX, QUEUE_HANDLE,
+    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, _line, LINE_MAX, _named,
+    _one_line, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX,
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
@@ -77,36 +77,22 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
     return '\n\n'.join(blocks)
 
 
-def _job_ref(project: Path, now: datetime, text: int | str | None, entries: list[Entry],
-             queued: list[Queued], own: Sequence = ()) -> tuple[Entry | Queued | OwnJob, str | None]:
-    """An own open job named by its handle, j<id>; and, when an old handle named it (q<id>, or an entry's place in
-    the backlog) within LEGACY_HANDLE_DAYS, the line naming its j<id> (spec J10)."""
+def _job_ref(text: int | str | None, entries: list[Entry], queued: list[Queued],
+             own: Sequence = ()) -> Entry | Queued | OwnJob:
+    """An own open job named by its handle, j<id> (spec J10). A bare number or q<id> is refused: a bare number once
+    meant an entry's place in the backlog, elsewhere a job id (review B-F2)."""
     raw = str(text).strip() if text is not None else ''
     match = JOB_HANDLE.fullmatch(raw)
-    if match is not None:
-        number = int(match.group(1))
-        found = next((job for job in [*entries, *queued] if job.id == number), None)
-        if found is None:  # entries first: a handover keeps its sender (the cycle rule)
-            row = next((job for job in own if job['id'] == number), None)
-            if row is not None:
-                return OwnJob(id=number, job=row['title']), None
-            raise Refusal(f'You have no open j{number} (see backlog).')
-        return found, None
-    if QUEUE_HANDLE.fullmatch(raw) is None and not raw.isdigit():
+    if match is None:
         raise Refusal(f'{raw or "Nothing"} is not a job: name it j<id> (see backlog).')
-    if not _legacy_handles(project, now):
-        raise _old_handle(raw, 'backlog')
-    if raw.startswith('q'):
-        number = int(raw[1:])
-        item = next((item for item in queued if item.id == number), None)
-        if item is None:
-            raise Refusal(f'You have no queued q{number} (see backlog).')
-        return item, f'q{number} is j{number}: use j{number}.'
-    place = int(raw)
-    if not 1 <= place <= len(entries):
-        raise Refusal(f'There is no entry {raw}: you have {len(entries)} open; jobs are named j<id> (see backlog).')
-    entry = entries[place - 1]
-    return entry, (f'entry {place} is j{entry.id}: use j<id>.' if entry.id is not None else None)
+    number = int(match.group(1))
+    found = next((job for job in [*entries, *queued] if job.id == number), None)
+    if found is None:  # entries first: a handover keeps its sender (the cycle rule)
+        row = next((job for job in own if job['id'] == number), None)
+        if row is not None:
+            return OwnJob(id=number, job=row['title'])
+        raise Refusal(f'You have no open j{number} (see backlog).')
+    return found
 
 
 def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, kept: str = '',
@@ -132,9 +118,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         return 0
     if action == 'done':
         queued = _my_queued(caller, mine)
-        found, said = _job_ref(caller.root, now, number, entries, queued)
-        if said:
-            print(said)
+        found = _job_ref(number, entries, queued)
         if found.id is not None:
             with _reading(caller.root) as conn:
                 _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
@@ -933,31 +917,13 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     return 0
 
 
-def _legacy_handles(project: Path, now: datetime) -> bool:
-    """Whether old handles (q<id>, a bare entry number) still resolve here: for LEGACY_HANDLE_DAYS after this
-    project's database began job handles (spec J10). No stamp yet (no database): they do."""
-    with _reading(project) as conn:
-        since = store.get_setting(conn, 'handles_since') if conn is not None else None
-    moment = _parse_moment(since) if isinstance(since, str) else None
-    return moment is None or now < moment + timedelta(days=LEGACY_HANDLE_DAYS)
-
-
-def _old_handle(raw: str, where: str) -> Refusal:
-    return Refusal(f'{raw} is an old handle: use j<id>; `sessions.py {where}` lists them.')
-
-
-def _queued_handle(project: Path, now: datetime, text: str) -> tuple[int, str | None]:
-    """A queued job's id, named j<id>; or q<id> within the old handles' window, with the line naming j<id>."""
+def _queued_handle(text: str) -> int:
+    """A queued job's id, named j<id>; q<id> is refused (review B-F2)."""
     raw = text.strip()
     match = JOB_HANDLE.fullmatch(raw)
-    if match is not None:
-        return int(match.group(1)), None
-    match = QUEUE_HANDLE.fullmatch(raw)
     if match is None:
         raise Refusal(f'{raw} is not a queued job: name it j<id> (see queue SESSION).')
-    if not _legacy_handles(project, now):
-        raise _old_handle(raw, 'queue SESSION')
-    return int(match.group(1)), f'{raw} is j{match.group(1)}: use j{match.group(1)}.'
+    return int(match.group(1))
 
 
 def _ids_of(session_id: str, directory: Directory,

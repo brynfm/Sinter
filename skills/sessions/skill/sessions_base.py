@@ -1054,9 +1054,7 @@ def _stuck_kind(status: Status | None) -> str:
     return status.stuck_on if status.stuck_on in STUCK_ON_WORDS else 'session'
 
 
-QUEUE_HANDLE = re.compile(r'q([1-9][0-9]{0,8})')  # a queued job's handle before stage 1b: same number as its j<id>
 JOB_HANDLE = re.compile(r'j([1-9][0-9]{0,8})')
-LEGACY_HANDLE_DAYS = 14  # q<id> and a bare entry number resolve this long after stage 1b (settings.handles_since)
 
 
 def _plural(count: int, word: str) -> str:

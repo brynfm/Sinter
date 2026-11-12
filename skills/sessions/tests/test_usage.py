@@ -80,14 +80,14 @@ def test_the_command_line_takes_usage(tmp_path, capsys):
     assert board_usage(tmp_path, capsys)['fiveHour'] == {'percentUsed': 3.0, 'resetsAt': None}
 
 
-def test_a_new_database_notes_when_job_handles_began(tmp_path):
+def test_a_new_database_opens_no_old_handles_window(tmp_path):  # review B-F2: the old handles are gone
     put_file(tmp_path, SID_A, 'Weapons.')
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
-    assert sessions._parse_moment(store.get_setting(conn, 'handles_since')) is not None
+    assert store.get_setting(conn, 'handles_since') is None
     conn.close()
 
 
-def test_a_version_one_database_is_upgraded_by_a_read_and_opens_the_old_handles_window(tmp_path, capsys):
+def test_a_version_one_database_is_upgraded_by_a_read(tmp_path, capsys):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
@@ -100,11 +100,10 @@ def test_a_version_one_database_is_upgraded_by_a_read_and_opens_the_old_handles_
         if statement.startswith(('CREATE TABLE jobs (', 'CREATE INDEX jobs_open', 'CREATE TABLE asks (')):
             conn.execute(statement)
     conn.execute('DROP TABLE usage')
-    conn.execute("DELETE FROM settings WHERE key = 'handles_since'")
     conn.execute('PRAGMA user_version = 1')
     store.commit(conn)
     conn.close()
     assert board_usage(tmp_path, capsys) is None
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
-    assert store.version(conn) == store.SCHEMA_VERSION and store.get_setting(conn, 'handles_since') is not None
+    assert store.version(conn) == store.SCHEMA_VERSION
     conn.close()

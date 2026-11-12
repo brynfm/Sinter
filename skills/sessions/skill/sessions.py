@@ -6,7 +6,9 @@ its name do not. This joins Claude Code's own record of each running session wit
 and with the file the session keeps in its project: a note on what it handles, the requests it holds, and
 whom it waits on.
 
-It reads Claude Code's files and never writes them. It writes only in a project that has been set up:
+It reads Claude Code's files. Of them it changes only two, on a command: setup and tidy set the conversation
+retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts. Else it writes only
+in a project that has been set up:
 <project>/.claude/rules/sessions.md, the agreement every session there loads, and
 <project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py),
 and the coordinator's notes (.md).

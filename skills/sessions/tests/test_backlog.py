@@ -47,20 +47,20 @@ def test_done_removes_one_request_and_an_empty_backlog_says_so(tmp_path, capsys)
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='First'),
                                                    request(SID_C, 'terrain', job='Second')])
-    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number=1) == 0
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j1') == 0
     assert [entry['job'] for entry in read_file(tmp_path)['backlog']] == ['Second']
     assert 'Done: First (from ships). 1 open.' in capsys.readouterr().out
-    sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number=1)
+    sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j2')
     capsys.readouterr()
     sessions.run_backlog(tmp_path, me(tmp_path), NOW, None)
     assert capsys.readouterr().out == 'Nothing open.\n'
 
 
-def test_a_wrong_entry_number_is_refused(tmp_path):
+def test_a_handle_you_do_not_hold_is_refused(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships')])
-    with pytest.raises(sessions.Refusal, match='There is no entry 3: you have 1 open'):
-        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number=3)
+    with pytest.raises(sessions.Refusal, match=r'^You have no open j3 \(see backlog\)\.$'):
+        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j3')
 
 
 def test_a_sender_is_found_by_the_start_of_its_id_or_by_name_even_when_closed(tmp_path):
@@ -188,7 +188,7 @@ def test_a_write_that_fails_changes_nothing_says_so_in_one_line_and_keeps_the_me
     refuse_database(monkeypatch)
     for call in (lambda: sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit the gun',
                                               text_file=str(path), state_of=alive),
-                 lambda: sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number=1),
+                 lambda: sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j1'),
                  lambda: sessions.run_wait(tmp_path, me(tmp_path), NOW, 'ships', 'Fit the gun', 'Test it', False,
                                            state_of=alive),
                  lambda: sessions.run_wait(tmp_path, me(tmp_path), NOW, None, None, None, True)):
@@ -250,5 +250,5 @@ def test_done_on_a_request_whose_job_is_at_plan_is_refused_and_the_request_kept(
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='First')])
     assert sessions.main(['job', 'j1', '--stage', 'plan'], me(tmp_path), NOW) == 0
     with pytest.raises(sessions.Refusal, match='j1 is at plan: designed, not built'):
-        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number=1)
+        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j1')
     assert [entry['job'] for entry in read_file(tmp_path)['backlog']] == ['First']

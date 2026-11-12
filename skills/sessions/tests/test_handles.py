@@ -1,14 +1,9 @@
 """Tests for job handles (spec 2026-10-15 stage 1b, J10): every open job is j<id>, stable and project-wide; q<id>
-and a bare entry number still resolve for 14 days after stage 1b, with a line naming the new handle; then refused."""
+and a bare entry number are refused (review B-F2)."""
 import pytest
 
 import sessions
-import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, START, add, alive, coordinated, coordinator_file, crew, me, project, \
-    read_file
-
-PAST = '2026-09-01T00:00:00Z'  # handles_since over 14 days before NOW
-
+from helpers import NOW, SID_A, SID_B, SID_C, START, add, alive, coordinated, coordinator_file, crew, me, read_file
 
 def setting(root, queued=()):
     """guns (SID_A, the caller), ships and terrain running; terrain the coordinator, its queue for guns holding
@@ -24,11 +19,6 @@ def setting(root, queued=()):
 
 def ids(root):
     return [entry['id'] for entry in read_file(root)['backlog']]
-
-
-def since(root, stamp):
-    with sessions._writing(project(root)) as conn:
-        store.set_setting(conn, 'handles_since', stamp)
 
 
 def done(root, handle):
@@ -98,23 +88,15 @@ def test_a_handle_naming_no_open_job_of_yours_is_refused_and_nothing_changes(tmp
     assert read_file(tmp_path) == before
 
 
-def test_old_handles_resolve_within_fourteen_days_with_a_line(tmp_path, capsys):
+# Review B-F2: the old handles are gone; a fresh project never resolved a bare number by its place in the backlog.
+@pytest.mark.parametrize('handle', ['1', 'q7'])
+def test_a_bare_number_or_an_old_queue_handle_is_refused_and_nothing_changes(tmp_path, handle):
     setting(tmp_path, queued=[7])
-    capsys.readouterr()
-    assert done(tmp_path, '2') == 0
-    assert capsys.readouterr().out == 'entry 2 is j9: use j<id>.\nDone: Second (from ships). 1 open.\n'
-    assert done(tmp_path, 'q7') == 0
-    assert capsys.readouterr().out == 'q7 is j7: use j7.\nDone: Queued 7 (queued by the coordinator). 0 queued left.\n'
-
-
-def test_old_handles_are_refused_after_fourteen_days(tmp_path):
-    setting(tmp_path, queued=[7])
-    since(tmp_path, PAST)
-    for handle in ('1', 'q7'):
-        with pytest.raises(sessions.Refusal) as refused:
-            done(tmp_path, handle)
-        assert str(refused.value) == f'{handle} is an old handle: use j<id>; `sessions.py backlog` lists them.'
-    assert done(tmp_path, 'j8') == 0
+    before = read_file(tmp_path)
+    with pytest.raises(sessions.Refusal) as refused:
+        done(tmp_path, handle)
+    assert str(refused.value) == f'{handle} is not a job: name it j<id> (see backlog).'
+    assert read_file(tmp_path) == before and ids(tmp_path) == [8, 9]
 
 
 def test_go_entry_takes_a_job_handle(tmp_path, capsys):
@@ -123,8 +105,8 @@ def test_go_entry_takes_a_job_handle(tmp_path, capsys):
     capsys.readouterr()
     assert sessions.run_go(tmp_path, me(tmp_path), NOW, entry='j1', state_of=alive) == 0
     assert capsys.readouterr().out == 'Go (no coordinator here).\n'
-    assert sessions.run_go(tmp_path, me(tmp_path), NOW, entry='1', state_of=alive) == 0
-    assert capsys.readouterr().out == 'entry 1 is j1: use j<id>.\nGo (no coordinator here).\n'
+    with pytest.raises(sessions.Refusal, match=r'^1 is not a job: name it j<id> \(see backlog\)\.$'):
+        sessions.run_go(tmp_path, me(tmp_path), NOW, entry='1', state_of=alive)
     with pytest.raises(sessions.Refusal, match='You have no open j5'):
         sessions.run_go(tmp_path, me(tmp_path), NOW, entry='j5', state_of=alive)
 
@@ -142,8 +124,8 @@ def test_queue_names_and_drops_by_job_handle(tmp_path, capsys):
     assert capsys.readouterr().out.startswith('guns:\n  j1  Sights  (queued ')
     assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='j1', state_of=alive) == 0
     assert capsys.readouterr().out == 'Dropped j1 for guns: Sights.\n'
-    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive) == 0
-    assert capsys.readouterr().out == 'q2 is j2: use j2.\nDropped j2 for guns: Barrels.\n'
+    with pytest.raises(sessions.Refusal, match=r'^q2 is not a queued job: name it j<id> \(see queue SESSION\)\.$'):
+        sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive)
 
 
 @pytest.mark.parametrize('doing, job, line', [

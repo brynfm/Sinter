@@ -207,7 +207,7 @@ def test_a_command_reads_and_writes_its_project_through_one_transaction(tmp_path
     opened, connect = [], store.connect
     monkeypatch.setattr(store, 'connect', lambda path, *args, **kwargs: opened.append(path) or connect(
         path, *args, **kwargs))
-    assert cli(tmp_path, 'backlog', 'done', '1', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    assert cli(tmp_path, 'backlog', 'done', 'j1', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
     assert opened == [db(tmp_path)]
     assert read_file(tmp_path)['backlog'] == []
 

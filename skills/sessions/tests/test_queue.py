@@ -233,14 +233,14 @@ def test_go_on_a_queued_job_without_a_grant_waits_for_the_coordinator(tmp_path):
     assert go(tmp_path, 'j9') == sessions.STOP
 
 
-def test_a_number_past_the_own_entries_is_refused_with_the_handle_hint(tmp_path):
+def test_a_bare_number_is_refused_with_the_handle_hint(tmp_path):
     guns_queued(tmp_path)
     for run in (lambda: go(tmp_path, '2'), lambda: backlog(tmp_path, 'done', '2')):
         try:
             run()
-            raise AssertionError('entry 2 was not refused')
+            raise AssertionError('2 was not refused')
         except sessions.Refusal as refusal:
-            assert str(refusal) == 'There is no entry 2: you have 1 open; jobs are named j<id> (see backlog).'
+            assert str(refusal) == '2 is not a job: name it j<id> (see backlog).'
 
 
 def test_backlog_done_by_handle_finishes_it_for_the_session_and_the_coordinator(tmp_path, capsys):

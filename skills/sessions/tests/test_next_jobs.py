@@ -218,10 +218,9 @@ def test_a_handover_listed_by_handle_keeps_its_sender_when_started(tmp_path):  #
     crew(tmp_path)
     add(tmp_path, 'ships', env=me(tmp_path))  # a handover from ships: j1
     status(tmp_path, upcoming=['j1'])
-    found, _ = sessions._job_ref(project(tmp_path), NOW, 'j1',
-                                 list(sessions.load_session_files(project(tmp_path))[SID_A].backlog), [],
-                                 sessions._own_jobs(sessions._session_caller(tmp_path, me(tmp_path), writes=False),
-                                                    None))
+    found = sessions._job_ref('j1', list(sessions.load_session_files(project(tmp_path))[SID_A].backlog), [],
+                              sessions._own_jobs(sessions._session_caller(tmp_path, me(tmp_path), writes=False),
+                                                 None))
     assert isinstance(found, sessions.Entry)
 
 
