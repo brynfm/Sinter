@@ -108,7 +108,7 @@
       "name": "private-data",
       "budget_seconds": 20,
       "paths": ["skills/private-data/**"],
-      "inputs": ["third-party/sheetjs/**"],
+      "inputs": ["third-party/sheetjs/**", "machines/**", "cidelib/chat_pack.py"],
       "command": ["{python}", "-m", "pytest", "skills/private-data/tests", "-q", "-p", "no:cacheprovider",
                   "--ignore=skills/private-data/tests/test_browser.py", "--junitxml={junit}"],
       "junit": true

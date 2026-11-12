@@ -56,6 +56,12 @@ def test_rules_hold_the_seven_confidential_rules_and_the_page_rule():
                    'outside every folder Claude was given', 'already reached the server',
                    'after real data went into it', 'never reads, prints or edits'):
         assert phrase in rules, phrase
+    assert [line[:2] for line in rules.splitlines() if re.match(r'\d+\. ', line)] == [f'{n}.' for n in range(1, 8)]
+
+
+def test_close_names_d3s_last_three_rules_and_the_guide_keeps_the_real_file_outside_claudes_folders():
+    assert 'rules 5, 6, 7' in section(skill_text(), '## Steps')
+    assert 'outside every folder' in GUIDE.read_text(encoding='utf-8')
 
 
 def test_steps_name_the_scripts_the_guide_the_check_sheet_and_the_deck():

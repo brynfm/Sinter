@@ -19,7 +19,8 @@ Never upload your real file.
 
 When Claude hands back the finished workbook or deck, it tells you how to put your real data in on your computer.
 Never upload a workbook you have typed or pasted real data into, and never send figures or screenshots from your real
-file. If something goes wrong, describe it in words and column names.
+file. If something goes wrong, describe it in words and column names. If you use Claude on your computer, keep your
+real file outside every folder you have given Claude.
 
 If you upload the real file by mistake, it has already reached the server. Delete that chat and start again with the
 stand-in.

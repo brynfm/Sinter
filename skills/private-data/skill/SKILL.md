@@ -45,7 +45,7 @@ writes a page of its own in its place. Only `scripts/hand_out.py` touches it.
    - Workbook: paste the real rows over the stand-in rows from the first data row; delete leftover stand-in rows;
      refresh. Compare the check sheet with Excel's status bar Sum and Count on the source column.
    - Deck: type the real values; last step search `[[` and `STAND-IN`: none left.
-   - Then rules 4, 6, 7 in plain words.
+   - Then rules 5, 6, 7 in plain words.
 
 ## In Claude Code
 
