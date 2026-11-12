@@ -67,9 +67,16 @@ THINKING_CHARS_PER_TOKEN = 4  # thinking text of a call no entry of which carrie
 JOB_TOOL_PREFIXES = ('tool:', 'mcp:')  # categories that are a job's tool tokens
 SESSIONS_TOOLS = frozenset({'mcp__coordinator__sessions'})  # its input: {"args": [...]}, sessions.py's arguments
 AGENT_TOOLS = frozenset({'Agent', 'Task'})
-# A shell text's sessions.py commands: the words after `sessions.py`, to the next `;`, `&`, `|` or line end.
-SESSIONS_COMMAND = re.compile(r'''\bsessions\.py['"]?([^;&|\n]*)''')
+# A shell text's commands: shlex words, cut at `;` `&&` `||` `|` `&` or a line end outside quotes. A line continued
+# (Bash: `\` at its end, PowerShell: a backtick) is one line. Escape: Bash `\`, PowerShell backtick.
+SHELL_PUNCTUATION = '();<>|&\n'
+SHELL_SEPARATORS = frozenset(';&|\n')  # a punctuation word holding one, and no `<` `>` (`2>&1`), ends a command
+CONTINUATION = {'Bash': re.compile(r'\\\r?\n'), 'PowerShell': re.compile(r'`\r?\n')}
+SHELL_ESCAPE = {'Bash': '\\', 'PowerShell': '`'}
+SESSIONS_SCRIPT = re.compile(r'(^|.*[\\/])sessions\.py$')  # the script's word: a test_sessions.py is another file
+INTERPRETER = re.compile(r'(.*[\\/])?(python3?(\.\d+)?|py)(\.exe)?', re.I)  # `python`, `python3`, `py`, a path to one
 JOB_WORD = re.compile(r'j(\d+)')  # a whole word: a plan label (`j90B`) is no job
+PROMOTED = re.compile(r'^Closed j(\d+)\b.*\bCurrent: j(\d+)\.[ \t\r]*$', re.M)  # a close's answer: the job made current
 CLOSE_VERBS = frozenset({'done', 'drop', 'dropped'})  # sessions_base JOB_ACTIONS, `dropped` harmless
 CURRENT_VERBS = frozenset({'current', 'reopen'})  # reopen makes the job current
 GO_ANSWER = re.compile(r'\s*Go\b')  # go's answer when it clears the entry; else (Stop ...) the job stays
@@ -223,6 +230,7 @@ class ReadState:
     brief_seen: bool = False  # an agent's first user entry, its brief, read
     brief_job: str = ''  # that brief's `Job: j<N>` line
     job_version: int = 0  # JOB_VERSION once the job figures cover the transcript from its first line
+    windows_cwd: bool = False  # an entry's cwd is a Windows path: a Read's Git Bash `/c/` is drive c (read_key)
 
     def to_json(self) -> dict:
         return json.loads(json.dumps(self.__dict__))
@@ -237,7 +245,7 @@ class ReadState:
 
 
 JOB_STATE_FIELDS = ('job', 'job_pending', 'job_applied', 'last_job', 'thinking_so_far', 'thinking_exact',
-                    'thinking_chars', 'segment', 'brief_seen', 'brief_job', 'job_version')
+                    'thinking_chars', 'segment', 'brief_seen', 'brief_job', 'job_version', 'windows_cwd')
 JOB_COUNTS = ('calls', 'uncached', 'cache_write', 'cache_read', 'output', 'thinking', 'thinking_estimated', 'reads')
 
 
@@ -311,7 +319,7 @@ def job_events(name: str, arguments: dict) -> list[tuple[str, str]]:
         args = arguments.get('args')
         commands = [[str(arg) for arg in args] if isinstance(args, list) else _words(_str(args))]
     elif name in SHELL_TOOLS:
-        commands = [_words(match.group(1)) for match in SESSIONS_COMMAND.finditer(_str(arguments.get('command')))]
+        commands = _shell_commands(name, _str(arguments.get('command')))
     else:
         return []
     return [event for words in commands for event in _command_events(words)]
@@ -324,19 +332,50 @@ def _words(text: str) -> list[str]:
         return text.split()
 
 
+def _shell_commands(shell: str, text: str) -> list[list[str]]:
+    """Each sessions.py command's words in a shell text, in order: a command counts when its script word comes first
+    or right after an interpreter word, so one named inside a quoted word (commit message, echo) runs none. An unclosed
+    quote: none."""
+    lexer = shlex.shlex(CONTINUATION[shell].sub(' ', text), posix=True, punctuation_chars=SHELL_PUNCTUATION)
+    lexer.whitespace, lexer.whitespace_split, lexer.escape = ' \t\r', True, SHELL_ESCAPE[shell]
+    try:
+        words = list(lexer)
+    except ValueError:
+        return []
+    commands, command = [], []
+    for word in words + [';']:
+        if not _separator(word):
+            command.append(word)
+            continue
+        for index, script in enumerate(command):
+            if SESSIONS_SCRIPT.match(script) and (index == 0 or INTERPRETER.fullmatch(command[index - 1])):
+                commands.append(command[index + 1:])
+                break
+        command = []
+    return commands
+
+
+def _separator(word: str) -> bool:
+    """A punctuation word ending a command; a quoted word of punctuation alone (`"|"`) reads as one too."""
+    return (bool(word) and set(word) <= set(SHELL_PUNCTUATION) and not set(word) & set('<>')
+            and bool(set(word) & SHELL_SEPARATORS))
+
+
 def _job_word(word: str) -> str:
     found = JOB_WORD.fullmatch(word)
-    return 'j' + found.group(1) if found else ''
+    return 'j' + str(int(found.group(1))) if found else ''  # `j07` = j7: the CLI reads the number (JOB_HANDLE)
 
 
 def _command_events(words: list[str]) -> list[tuple[str, str]]:
-    """One sessions.py command's job events: go --entry jN; job [jN] done|drop|current|reopen; backlog done jN;
-    status ... --job-done [jN]. A bare close is the current job's."""
+    """One sessions.py command's job events: go --entry jN; job [jN] done|drop|current|reopen; job [jM] --merge jN
+    (jN current); backlog done jN; status ... --job-done [jN]. A bare close is the current job's."""
     words = [part for word in words for part in (word.split('=', 1) if word.startswith('--') else [word])]
     command, rest = (words[0], words[1:]) if words else ('', [])
     following = dict(zip(rest, rest[1:] + ['']))  # an option -> the word after it
     if command == 'go' and _job_word(following.get('--entry', '')):
         return [('go', _job_word(following['--entry']))]
+    if command == 'job' and _job_word(following.get('--merge', '')):  # sessions_work run_job: the target is current
+        return [('current', _job_word(following['--merge']))]
     if command == 'job' and rest:
         named = _job_word(rest[0])
         verb = (rest[1:] if named else rest)[:1]
@@ -351,17 +390,29 @@ def _command_events(words: list[str]) -> list[tuple[str, str]]:
     return []
 
 
+def _promoted(answer: str, job: str) -> str:
+    """The job current after closing the current one: the one a close's answer names (`Closed jN ... Current: jM.`,
+    sessions_work run_job, sessions_handover), for job `job` ('' = any close); else none."""
+    for found in PROMOTED.finditer(answer):
+        if not job or _job_word('j' + found.group(1)) == job:
+            return _job_word('j' + found.group(2))
+    return ''
+
+
 def description_job(text: str) -> str:
     """The job an agent's meta description names, when it names exactly one."""
-    ids = set(JOB_ID.findall(text))
+    ids = {str(int(number)) for number in JOB_ID.findall(text)}  # `j07` = j7
     return 'j' + ids.pop() if len(ids) == 1 else ''
 
 
-def read_key(file_path: str) -> str:
+def read_key(file_path: str, windows_cwd: bool = False) -> str:
     """A Read's file as job_reads keys it (spec item 4): `/` separators; lower case for a Windows path (drive letter or
     backslash); a worktree's `.claude/worktrees/<x>/` or `.worktrees/<x>/` taken out, so its file and the main tree's
-    are one."""
-    key = GIT_BASH_DRIVE.sub(r'\1:/', file_path.replace('\\', '/'))  # Git Bash `/c/...` -> `c:/...`
+    are one. `windows_cwd` (the transcript's cwd is a Windows path): Git Bash `/c/...` = `c:/...`; else `/c/` is a
+    folder (POSIX, WSL `/mnt/c/` untouched)."""
+    key = file_path.replace('\\', '/')
+    if windows_cwd:
+        key = GIT_BASH_DRIVE.sub(r'\1:/', key)
     if WINDOWS_PATH.match(key) or '\\' in file_path:
         key = key.lower()
     return WORKTREE.sub(r'\1', key)
@@ -653,6 +704,8 @@ class _Reader:
         cwd = entry.get('cwd')
         if not self.state.project and isinstance(cwd, str) and cwd:
             self.state.project = project_of(cwd, self.source.project)
+        if not self.state.windows_cwd and isinstance(cwd, str):  # a transcript's cwd: one system throughout
+            self.state.windows_cwd = bool(WINDOWS_PATH.match(cwd))
         self.entry_chars, self.entry_images = {}, 0
         kind = entry.get('type')
         if kind == 'assistant':
@@ -752,7 +805,8 @@ class _Reader:
             return
         use_id, name, arguments = part['id'], str(part.get('name') or ''), _dict(part.get('input'))
         if name == 'Read':
-            key = (state.last_job, state.segment, read_key(_str(arguments.get('file_path'))), read_range(arguments))
+            file_key = read_key(_str(arguments.get('file_path')), state.windows_cwd)
+            key = (state.last_job, state.segment, file_key, read_range(arguments))
             self.contribution.reads[key] = self.contribution.reads.get(key, 0) + 1
             self._job_totals(state.last_job, state.last_key[0]).reads += 1
         elif name in AGENT_TOOLS:
@@ -783,7 +837,7 @@ class _Reader:
             return
         for action, job in events:
             if action == 'clear':
-                state.job = '' if not job or state.job == job else state.job
+                state.job = _promoted(text, job) if not job or state.job == job else state.job
             elif action == 'current' or GO_ANSWER.match(text):
                 state.job = job
 
@@ -793,7 +847,7 @@ class _Reader:
         if isinstance(content, list):
             content = '\n'.join(_str(part.get('text')) for part in content if isinstance(part, dict))
         found = BRIEF_JOB.search(content if isinstance(content, str) else '')
-        self.state.brief_job = 'j' + found.group(1) if found else ''
+        self.state.brief_job = 'j' + str(int(found.group(1))) if found else ''  # `j07` = j7
 
     # -- calls
 

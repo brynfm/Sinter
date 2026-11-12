@@ -206,10 +206,10 @@ def test_chunked_reads_are_not_rereads_and_the_same_range_twice_is(tmp_path):
 
 
 def test_a_compaction_starts_a_new_read_segment(tmp_path):
-    text = (read_call(1, 'r1', {'file_path': '/work/a.py'}) + compact(at(2), 5000, 1000)
-            + read_call(3, 'r2', {'file_path': '/work/a.py'}))
+    text = (read_call(1, 'r1', {'file_path': '/w/a.py'}) + compact(at(2), 5000, 1000)
+            + read_call(3, 'r2', {'file_path': '/w/a.py'}))
     contribution, _ = read(tmp_path, text)
-    assert contribution.reads == {('', 0, '/work/a.py', ''): 1, ('', 1, '/work/a.py', ''): 1}
+    assert contribution.reads == {('', 0, '/w/a.py', ''): 1, ('', 1, '/w/a.py', ''): 1}
 
 
 # -- the store: tables, agents, resolver (spec items 3-4)
@@ -541,4 +541,93 @@ def test_a_copied_agent_call_in_another_transcript_does_not_take_the_agent(tmp_p
 
 def test_a_git_bash_path_folds_with_its_windows_form():
     # M5: folded only; repo-relative needs the project root, which the reader does not know.
-    assert tokens.read_key('/c/Dev/CIDE/README.md') == tokens.read_key('C:/Dev/CIDE/readme.md') == 'c:/dev/cide/readme.md'
+    assert (tokens.read_key('/c/Dev/CIDE/README.md', windows_cwd=True) == tokens.read_key('C:/Dev/CIDE/readme.md')
+            == 'c:/dev/cide/readme.md')
+
+
+# -- fix round 2 (re-review .superpowers/j71-taskA-rereview.md)
+
+RUN = 'python ~/.claude/skills/sessions/sessions.py'
+
+
+def with_cwd(text, cwd):
+    """`text` with every entry's cwd `cwd`."""
+    return ''.join(json.dumps({**json.loads(line), 'cwd': cwd}) + '\n' for line in text.splitlines())
+
+
+def test_a_separator_inside_quotes_stays_in_its_word():
+    # N1: --doing/--next free text holds `|`, `&`, `;`: only one outside quotes ends a command.
+    cases = {f'{RUN} status --doing "review | fix" --job-done': [('clear', '')],
+             f'{RUN} status --doing "A & B" --next j7 --job-done j5': [('clear', 'j5')],
+             f"{RUN} status --doing 'x; y' --job-done j5 && {RUN} go --entry j6 || echo no": [('clear', 'j5'),
+                                                                                             ('go', 'j6')]}
+    for command, events in cases.items():
+        for shell in ('Bash', 'PowerShell'):
+            assert tokens.job_events(shell, {'command': command}) == events, (shell, command)
+
+
+def test_a_continued_line_is_one_command_and_each_line_another():
+    # N2: Bash continues a line with a backslash at its end, PowerShell with a backtick.
+    for shell, mark in (('Bash', SLASH + '\n'), ('Bash', SLASH + '\r\n'), ('PowerShell', '`\n')):
+        command = f'{RUN} status {mark}  --job-done j5'
+        assert tokens.job_events(shell, {'command': command}) == [('clear', 'j5')], (shell, repr(command))
+    command = f'{RUN} job j5 done\n{RUN} go --entry j6'
+    assert tokens.job_events('Bash', {'command': command}) == [('clear', 'j5'), ('go', 'j6')]
+
+
+def test_sessions_py_inside_a_quoted_word_runs_no_command_and_the_script_argument_does():
+    # N3: a commit message or an echo naming a command runs none; an unclosed quote reads no event, never raises.
+    for command in ('git commit -m "docs: sessions.py go --entry j6 now"', 'echo "run sessions.py job j6 current now"',
+                    f'{RUN} job j5 done; echo "it'):
+        assert tokens.job_events('Bash', {'command': command}) == [], command
+    python = windows('C:/Python313/python.exe')
+    script = windows('C:/Users/u/.claude/skills/sessions/sessions.py')
+    cases = {('PowerShell', f'& "{script}" job j7 current'): [('current', 'j7')],
+             ('PowerShell', f'& "{python}" "{script}" job j7 current'): [('current', 'j7')],
+             ('PowerShell', f'cd ..; python {script} job j7 drop'): [('clear', 'j7')],
+             ('Bash', f'PYTHONUTF8=1 python3 {RUN[7:]} go --entry j6 2>&1 | tail -5'): [('go', 'j6')],
+             ('Bash', '~/.claude/skills/sessions/sessions.py job j7 current'): [('current', 'j7')]}
+    for (shell, command), events in cases.items():
+        assert tokens.job_events(shell, {'command': command}) == events, (shell, repr(command))
+
+
+def test_a_merge_makes_its_target_current_and_a_close_makes_the_promoted_job_current(tmp_path):
+    # N4: sessions_work run_job: --merge closes the current job and makes its target current; closing the current
+    # job names the one the store promoted (`Current: jN.`); closing another leaves the current one.
+    assert tokens.job_events(SESSIONS, {'args': ['job', '--merge', 'j6']}) == [('current', 'j6')]
+    assert tokens.job_events(SESSIONS, {'args': ['job', 'j5', '--merge=j6']}) == [('current', 'j6')]
+    text = (event('m1', 1, 'g1', ['go', '--entry', 'j5'], 'Go: cleared.')
+            + event('m2', 2, 'e1', ['job', '--merge', 'j6'], 'Merged j5 into j6, now current: T.')  # j5 -> j6
+            + event('m3', 3, 'e2', ['job', 'j6', 'done'], 'Closed j6 (done): T. Current: j4.')  # j6 -> j4
+            + event('m4', 4, 'e3', ['status', '--job-done'], 'Closed j4: T. Current: j2.\n')  # j4 -> j2
+            + event('m5', 5, 'e4', ['job', 'j9', 'done'], 'Closed j9 (done): T. Current: j8.')  # not current: j2
+            + plain_call('m6', at(6)))
+    contribution, state = read(tmp_path, text)
+    assert calls_by_job(contribution) == {'': 1, 'j5': 1, 'j6': 1, 'j4': 1, 'j2': 2} and state.job == 'j2'
+
+
+def test_a_git_bash_drive_folds_only_in_a_windows_transcript(tmp_path):
+    # N5: `/x/` is a drive in Git Bash on Windows only; a POSIX one-letter folder and WSL `/mnt/c/` stay as written.
+    assert tokens.read_key('/w/a.py') == '/w/a.py' and tokens.read_key('/D/Foo') == '/D/Foo'
+    assert tokens.read_key('/mnt/c/Dev/X.py', windows_cwd=True) == '/mnt/c/Dev/X.py'
+    calls = read_call(1, 'r1', {'file_path': '/c/Dev/X.py'})
+    posix, posix_state = read(tmp_path, calls, name='posix.jsonl')
+    on_windows, windows_state = read(tmp_path, with_cwd(calls, windows('C:/Dev/Demo')), name='windows.jsonl')
+    assert list(posix.reads) == [('', 0, '/c/Dev/X.py', '')]
+    assert list(on_windows.reads) == [('', 0, 'c:/dev/x.py', '')]
+    assert (posix_state.windows_cwd, windows_state.windows_cwd) == (False, True)
+    assert tokens.ReadState.from_json(windows_state.to_json()).windows_cwd is True
+    assert tokens.ReadState.from_json({'job': 'j5'}).windows_cwd is False  # a state stored before the field
+
+
+def test_a_job_id_written_with_leading_zeros_is_the_same_job(tmp_path):
+    # N6: the CLI reads j<N> as a number (JOB_HANDLE): j07 = j7.
+    assert tokens.job_events(SESSIONS, {'args': ['job', 'j07', 'done']}) == [('clear', 'j7')]
+    assert tokens.job_events(SESSIONS, {'args': ['go', '--entry', 'j007']}) == [('go', 'j7')]
+    assert tokens.description_job('Review j07, then j7') == 'j7'
+    text = event('m1', 1, 'g1', ['go', '--entry', 'j7'], 'Go.') + event('m2', 2, 'e1', ['job', 'j07', 'done'])
+    _, state = read(tmp_path, text + plain_call('m3', at(3)))
+    assert state.job == ''
+    brief = user_text('Job: j07\n\nBuild it.', at(0)) + plain_call('a1', at(1))
+    contribution, agent_state = read(tmp_path, brief, source('agent'), 'agent.jsonl')
+    assert agent_state.brief_job == 'j7' and contribution.link is not None and contribution.link.brief_job == 'j7'
