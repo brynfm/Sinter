@@ -68,7 +68,7 @@ no `notify_when_idle`: its Done or Stuck is your signal.
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `sessions.py grant
   SESSION --count 0`, so its place goes to approved work. Waiting on the user: leave it; they answer
   in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
-  once, naming the job. `stuck, blocked:`: nothing; it resumes once the tree, game or gate frees. When the user
+  once, naming the job. `stuck, blocked:`: nothing; it resumes once the tree, a program or gate frees. When the user
   next writes, give them every one of these on the board, by session, in one message.
 - Never ask the user what a session's card asks: one ask per thing, the session's (`ask` refuses a copied command).
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
@@ -141,7 +141,7 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --b
 Right after setup (offer once), when the user asks (`/sessions suggest`), and when commits, plans or requests land
 where no session's note covers them: follow `suggest.md`.
 
-## 9. Bugs, issues and playtest notes
+## 9. Bugs, issues and test-run notes
 
 Find a report's owner, cheapest first; stop once clear:
 
@@ -154,7 +154,7 @@ Find a report's owner, cheapest first; stop once clear:
    in a paragraph>. Why I think so: <one line>.` No, naming another: ask that one.
 
 Then queue it for each owner (§4): the user's words, how to reproduce it, why
-theirs. A bug that stops play goes first: day open, grant its owner
+theirs. A bug that stops use goes first: day open, grant its owner
 for it now; else first in the next day's plan. No owner:
 tell the user, and suggest a session (§8). Never ask the user defect-check questions.
 

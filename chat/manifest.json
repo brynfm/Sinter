@@ -812,9 +812,9 @@
       "variant": "chat/skills/working-habits/SKILL.md",
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
-        "rules/values.md": "345e96c54b5bfc34f294bf07353845f1359d65e5acb47aa539e422b31efe1c4e",
-        "rules/working-with-the-user.md": "d816dd6be2a3d4a710b2f4232e37750c6af1d87977147989ef7a5cf1a4c5a516",
-        "rules/writing.md": "c6d48c53385b61ea4733da1491c8114f2fbd86df5d21e5f6b5df9c51182a14d3",
+        "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
+        "rules/working-with-the-user.md": "c95773665f8f181c9086f6e9791fb18be4b9f35e0112f921ad47ee2bb35e85d0",
+        "rules/writing.md": "97209200d8b3cd95ab1532fd41ce45405d87e0a2fe0b7dbb64f6223e4b9efe31",
         "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
         "rules/budget.md": "3a5741e84cfde754afa8145510fe3fdc33268ea03ba4279db03ce12e7e1cef2c",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"

@@ -1,7 +1,7 @@
 # No hard-coded values in docs
 
 A value that can change lives in one place, its source: data table, config, ini, settings, code constant. A doc names
-the source (`DT_WeaponStats.csv` row `Rifle`, column `MaxRangeCm`), never copies the number: a copy goes stale and is
+the source (`limits.csv` row `upload`, column `MaxSizeMb`), never copies the number: a copy goes stale and is
 then trusted. Code too.
 
 - May stay: a dated measurement (value, date, conditions); a frozen record (plan, review, evidence, commit message), never updated.
