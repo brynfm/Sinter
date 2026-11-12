@@ -275,6 +275,8 @@ def test_the_hook_is_silent_in_the_recorded_root_and_the_machine_lists_root(tmp_
     installed(world)
     record_path = world.claude / 'cide' / 'installed.json'
     record = json.loads(record_path.read_text(encoding='utf-8'))
+    del record['projects_folder']  # a record from before j104: the list's root is read live
+    record_path.write_text(json.dumps(record), encoding='utf-8')
     # the machine list's root
     world.machine({'root': '{home}/work', 'python': 'python', 'skills': ['s'], 'rules': ['one']})
     work = git_tree(world.home, 'work')
@@ -351,6 +353,16 @@ def test_projects_root_reads_a_machine_list_and_the_local_copy(tmp_path):
     world.live_file('cide/machine.json', json.dumps({'root': '{claude}/mine'}))
     assert hook.projects_root(world.claude, world.home, record_for(world, 'local')) == world.claude / 'mine'
     assert hook.projects_root(world.claude, world.home, record_for(world, root='{home}/r')) == world.home / 'r'
+
+
+def test_projects_root_reads_the_recorded_projects_folder_first(tmp_path):
+    # j104 review M1: an old name with no list file, or a root held in the local list, reads the folder install used
+    world = World(tmp_path)
+    hook = load_hook()
+    record = record_for(world, 'home', projects_folder='{home}/p')
+    assert hook.projects_root(world.claude, world.home, record) == world.home / 'p'
+    record['root'] = '{home}/r'
+    assert hook.projects_root(world.claude, world.home, record) == world.home / 'r'  # --root still wins
 
 
 @pytest.mark.parametrize('record', [None, [], 'text', 5, {}, {'cide': 5}, {'machine': 'home'}])

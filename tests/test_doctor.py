@@ -330,6 +330,14 @@ def test_the_recorded_machine_lists_root_counts_when_the_record_has_none(tmp_pat
     assert entry(doctor.survey(folder, made), made.home / 'src')['why'] == 'the recorded root; in home'
 
 
+def test_the_recorded_projects_folder_counts_when_the_list_file_is_gone(tmp_path, monkeypatch):
+    # j104 review M1: a machine recorded under an old name, its root in the local list
+    made, _ = probes(tmp_path, monkeypatch)
+    (made.home / 'src').mkdir()
+    write_json(made.home / '.claude' / 'cide' / 'installed.json', {'machine': 'home', 'projects_folder': '{home}/src'})
+    assert entry(doctor.survey(a_zip(tmp_path / 'x'), made), made.home / 'src')['why'] == 'the recorded root; in home'
+
+
 def test_entries_stop_counting_at_1000(tmp_path, monkeypatch):
     made, _ = probes(tmp_path, monkeypatch)
     big = made.home / 'data'

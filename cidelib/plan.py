@@ -33,6 +33,7 @@ class Record:
     root: str = ''  # install --root: {root} until a new --root (j786)
     harness: str = ''  # antigravity; '' = claude (j56)
     before_cide: str = ''  # the first apply's backup folder name; uninstall restores from it (review M2)
+    projects_folder: str = ''  # the projects folder the last apply used; the notice hook and doctor read it (j104 M1)
 
 
 def record_path(claude: Path) -> Path:
@@ -55,6 +56,8 @@ def record_json(record: Record) -> bytes:
         del data['harness']  # claude: the record as before j56
     if not data['before_cide']:
         del data['before_cide']  # installed before the mark: the record as it was
+    if not data['projects_folder']:
+        del data['projects_folder']
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 
