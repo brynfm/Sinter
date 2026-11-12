@@ -20,7 +20,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -251,11 +251,18 @@ def _decisions(conn: Connection) -> None:
         taste INTEGER NOT NULL DEFAULT 0 CHECK (taste IN (0,1)), job INTEGER)""")
 
 
+def _key_flag(conn: Connection) -> None:
+    """Schema 15 (j108 D1): a session's key flag; NULL = default (lead of an open project, else the coordinator),
+    1 = key, 0 = not key. Lives on the sessions row: a row merged away loses its flag (plan ruling M8)."""
+    if 'key_flag' not in {row[1] for row in conn.execute('PRAGMA table_info(sessions)')}:
+        conn.execute('ALTER TABLE sessions ADD COLUMN key_flag INTEGER')
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
-    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,)}
+    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,)}
 
 
 class StoreError(Exception):
@@ -373,6 +380,7 @@ def create(conn: Connection) -> None:
             conn.execute(statement)
         _per_job_blocks(conn)
         _decisions(conn)
+        _key_flag(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -1340,6 +1348,32 @@ def add_decision(conn: Connection, at: str, session: str, text: str, where: str,
     with classified(conn.path):
         return conn.execute('INSERT INTO decisions (at, session, text, where_, taste, job) VALUES (?, ?, ?, ?, ?, ?)',
                             (at, session, text, where, int(taste), job)).lastrowid or 0
+
+
+def set_key_flag(conn: Connection, conversation_id: str, on: bool | None) -> None:
+    """A session's key flag (j108 D1): True on, False off, None back to the default."""
+    key = party(conn, conversation_id, None)
+    with classified(conn.path):
+        conn.execute('UPDATE sessions SET key_flag = ? WHERE id = ?', (None if on is None else int(on), key))
+
+
+def key_flags(conn: Connection) -> dict[str, bool]:
+    """Conversation id -> its key flag, sessions with one set only."""
+    with classified(conn.path):
+        rows = conn.execute('SELECT conversation_id, key_flag FROM sessions WHERE key_flag IS NOT NULL '
+                            'ORDER BY id').fetchall()
+    return {row['conversation_id']: bool(row['key_flag']) for row in rows}
+
+
+def open_project_leads(conn: Connection) -> dict[str, int]:
+    """Lead's conversation id -> its open project (the lowest id when it leads several)."""
+    with classified(conn.path):
+        rows = conn.execute('SELECT sessions.conversation_id, projects.id FROM projects JOIN sessions ON sessions.id '
+                            '= projects.lead WHERE projects.closed_at IS NULL ORDER BY projects.id').fetchall()
+    leads: dict[str, int] = {}
+    for row in rows:
+        leads.setdefault(row[0], row[1])
+    return leads
 
 
 def decisions_since(conn: Connection, since: str) -> list[sqlite3.Row]:

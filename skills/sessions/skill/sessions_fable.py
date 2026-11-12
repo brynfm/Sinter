@@ -100,6 +100,18 @@ def _state(reading: Reading | None, share: int, now: datetime) -> tuple[str, str
     return 'under', f'{used} < share {share}%'
 
 
+def _cause(verdict: str, state: str, share: int, headless: bool) -> str | None:
+    """Why the verdict is opus (j108 D2), first match: zero, headless, share (over), unknown; None when fable. Added
+    by `verdict()`, not `decide()`: the board's fableGuard and j116's pinned verdict object stay as they were."""
+    if verdict == 'fable':
+        return None
+    if share == 0:
+        return 'zero'
+    if headless:
+        return 'headless'
+    return 'share' if state == 'over' else 'unknown' if state == 'unknown' else None
+
+
 def decide(reading: Reading | None, share: int, source: str, unattended: bool, now: datetime,
            headless: bool = False) -> dict:
     """The verdict (D2): over -> opus; under -> fable; unknown -> attended fable (Claude Code asks before credits),
@@ -208,7 +220,9 @@ def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = Fals
     reading = reading_of(load_accounts(accounts_path(env)))
     share, source = read_share(env)
     gone = headless(env, arguments_of)
-    return decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone), reading
+    result = decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone)
+    result['cause'] = _cause(result['verdict'], result['state'], share, gone)
+    return result, reading
 
 
 def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:
