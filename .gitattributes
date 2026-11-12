@@ -28,3 +28,6 @@
 # CI config (the Linux proof workflow): the owner's, never shipped.
 /.github export-ignore
 /.github/** export-ignore
+# Byte-exact on every checkout: both are sha256-pinned (page.json, the vendored copy's record).
+/third-party/sheetjs/xlsx.mini.min.js -text
+/skills/private-data/skill/stand-in-maker.html -text

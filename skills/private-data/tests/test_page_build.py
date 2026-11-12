@@ -6,6 +6,7 @@ import html.parser
 import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -324,3 +325,15 @@ def test_hide_more_locks_the_ticks_and_words_the_cards_as_made():
     assert 'sheetNotes(sheet,' in page
     assert 'keptText(column, state.screen.hideMore)' in page
     assert 'column.kept' not in page
+
+
+def test_the_pinned_files_are_never_line_converted():
+    # both are sha256-pinned: an eol conversion on checkout would break the pin
+    if shutil.which('git') is None:
+        pytest.skip('no git')
+    paths = ['third-party/sheetjs/xlsx.mini.min.js', 'skills/private-data/skill/stand-in-maker.html']
+    ran = subprocess.run(['git', 'check-attr', 'text', '--', *paths], cwd=ROOT, capture_output=True, text=True)
+    if ran.returncode != 0:
+        pytest.skip('not a git checkout')
+    for path in paths:
+        assert f'{path}: text: unset' in ran.stdout, ran.stdout
