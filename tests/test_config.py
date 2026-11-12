@@ -43,6 +43,15 @@ def test_unexpand_restores_path_placeholders_longest_first_never_python(tmp_path
     assert config.unexpand(f'{home}/dev/other', context.values) == '{root}/other'
 
 
+def test_shared_settings_register_no_marketplace_beyond_cide_mods_and_retire_the_dropped_one():
+    """Owner 2026-11-11: only the official marketplace (built in, never registered) and cide-mods. ponytail was
+    registered once and used by nothing: machines that have it lose it through cide:retire (j96)."""
+    import json
+    shared = json.loads((Path(__file__).resolve().parents[1] / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    assert set(shared['extraKnownMarketplaces']) == {'cide-mods'}
+    assert 'extraKnownMarketplaces.ponytail' in shared['cide:retire']['settings']
+
+
 def test_the_owners_layout_keeps_its_marketplace_path():
     """D1 owner-unchanged: root C:/Dev with CIDE at C:/Dev/CIDE gives the path `{root}/CIDE/mods` gave. Reads the real
     shared.json: its path is `{cide}/mods`, so a CIDE folder anywhere else points at itself (F1)."""
@@ -62,7 +71,7 @@ def test_machine_settings_merge_over_shared_and_retire_is_split_off(tmp_path):
     world.machine({'root': 'C:/Dev', 'rules': ['one'], 'settings': {'env': {'B': '3'}}})
     context = ctx(world)
     assert config.desired_settings(context) == {'env': {'A': '1', 'B': '3'}}
-    assert context.retire == {'hooks': ['old'], 'files': []}
+    assert context.retire == {'hooks': ['old'], 'files': [], 'settings': []}
 
 
 def test_a_bad_machine_name_is_refused(tmp_path):

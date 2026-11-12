@@ -155,6 +155,12 @@ def build(ctx, record: Record) -> list:
     for entry in owned_settings.retired(live_settings, expand(ctx.retire['hooks'], ctx.values)):
         if entry.id not in entries:
             items.append(Item('settings:' + entry.id, RETIRE, entry.value, None, '', entry))
+    for dotted in ctx.retire['settings']:  # a key (or object) CIDE no longer sets: gone when present
+        entry = owned_settings.Entry(dotted, tuple(dotted.split('.')), None)
+        live = owned_settings.read(live_settings, entry)
+        covered = any(item.entry is not None and item.id.startswith(f'settings:{dotted}.') for item in items)
+        if live is not owned_settings.MISSING and dotted not in entries and not covered:  # recorded leaves already go
+            items.append(Item('settings:' + dotted, RETIRE, live, None, '', entry))
     return items
 
 

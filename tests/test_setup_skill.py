@@ -130,12 +130,12 @@ def test_no_claude_binary_never_stops_the_setup():
     assert 'Stop' not in line and 'copies path' in line
 
 
-def test_copies_path_drops_both_marketplace_entries():
-    # j786 T2-L2: under a policy the plan told them to take the copies path they took; settings.json kept two dead
-    # entries. The cide-mods path check belongs to the plugins path only (M4).
+def test_copies_path_drops_the_marketplace_entry():
+    # j786 T2-L2: under a policy the plan told them to take the copies path they took; settings.json kept a dead
+    # entry. j96: ponytail left shared.json (cide:retire), so only cide-mods is left to drop. The cide-mods path check belongs to the plugins path only (M4).
     removed = [line for line in step(4).splitlines() if '`settings_remove`' in line and 'Copies path' in line]
     assert len(removed) == 1, removed
-    assert '`extraKnownMarketplaces.cide-mods`' in removed[0] and '`extraKnownMarketplaces.ponytail`' in removed[0]
+    assert '`extraKnownMarketplaces.cide-mods`' in removed[0] and 'ponytail' not in removed[0]
     checks = [line for line in step(5).splitlines() if '`cide-mods`' in line]
     assert len(checks) == 1 and 'Plugins path: check' in checks[0] and 'section. check' not in checks[0], checks
 

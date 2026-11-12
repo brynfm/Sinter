@@ -120,6 +120,19 @@ def test_removals_and_retired_items_go_after_the_backup(tmp_path):
     assert (world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'hooks' / 'old.ps1').read_bytes() == b'old'
 
 
+def test_a_retired_settings_key_goes_after_the_backup_and_cide_mods_stays(tmp_path):
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    cide_mods = {'source': {'source': 'directory', 'path': 'p'}}
+    before = {'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}},
+                                         'cide-mods': cide_mods}}
+    world.settings(before)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert world.settings() == {'extraKnownMarketplaces': {'cide-mods': cide_mods}}
+    backup = world.claude / 'cide' / 'backup' / '2026-10-15_093000' / 'settings.json'
+    assert json.loads(backup.read_text(encoding='utf-8')) == before
+
+
 def test_only_twenty_backups_are_kept(tmp_path):
     world = World(tmp_path)
     for day in range(25):

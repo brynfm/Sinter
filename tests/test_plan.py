@@ -115,6 +115,20 @@ def test_retired_hook_entries_and_files_are_removed(tmp_path):
     assert items[f'settings:hooks.SessionStart.compact:{command}'].action == 'remove (retired)'
 
 
+def test_a_retired_settings_key_is_removed_and_the_other_keys_stay(tmp_path):
+    # j96: cide:retire "settings" = dotted key paths; the plan shows the key, absent -> no line.
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}},
+                                               'cide-mods': {'source': {'source': 'directory', 'path': 'p'}}},
+                    'env': {'A': '1'}})
+    items = items_of(world)
+    assert items['settings:extraKnownMarketplaces.ponytail'].action == 'remove (retired)'
+    assert not [each for each in items if 'cide-mods' in each or each == 'settings:env.A']
+    world.settings({'env': {'A': '1'}})
+    assert 'settings:extraKnownMarketplaces.ponytail' not in items_of(world)
+
+
 def test_a_retired_file_outside_the_config_dir_is_refused(tmp_path):
     world = World(tmp_path)
     world.shared({'cide:retire': {'files': ['{home}/elsewhere.txt']}})

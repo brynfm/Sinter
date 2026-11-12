@@ -68,7 +68,7 @@ class Context:
     machine_name: str
     machine: dict
     shared: dict  # without cide:retire
-    retire: dict  # {'hooks': [commands], 'files': [paths]}, unexpanded
+    retire: dict  # {'hooks': [commands], 'files': [paths], 'settings': [dotted key paths]}, unexpanded
     values: dict  # placeholder name -> text
     sandbox: str | None = None  # what added rules/sandbox.md to the machine's rules, when its list did not name it
     machine_path: Path | None = None  # the list's file (machine_source); None: machines/<machine_name>.json
@@ -428,7 +428,8 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
               'cide': posix(cide)}
     values['root'], root_source = _root(machine, values, record, root, label)
     return Context(cide, claude, machine_name, machine, shared,
-                   {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', []))}, values, sandbox,
+                   {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
+                    'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data)
 
 
