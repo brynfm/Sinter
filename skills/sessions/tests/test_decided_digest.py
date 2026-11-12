@@ -313,7 +313,36 @@ def test_upgrade_13_to_14_keeps_rows_and_adds_decisions(tmp_path):
     owner = store.party(conn, SID_A, 'guns')
     store.new_job(conn, owner, 'Recoil curve', 'build', stamp(NOW), 'command', current=False)
     store.upgrade(conn, 13)
-    assert store.version(conn) == store.SCHEMA_VERSION == 14
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert [row['title'] for row in conn.execute('SELECT title FROM jobs')] == ['Recoil curve']
     store.add_decision(conn, stamp(NOW), SID_A, 'Picked Postgres', 'docs/x.md', True, 1)
     assert conn.execute('SELECT taste, job FROM decisions').fetchone()[:] == (1, 1)
+
+
+def test_upgrade_14_to_15_adds_key_flag_null_for_existing_rows(tmp_path):
+    conn = store.connect(tmp_path / store.DB_NAME)
+    store.begin_write(conn)
+    store.create(conn)
+    owner = store.party(conn, SID_A, 'guns')
+    conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
+    conn.execute('PRAGMA user_version = 14')
+    store.upgrade(conn, 14)
+    assert store.version(conn) == store.SCHEMA_VERSION == 15
+    assert conn.execute('SELECT key_flag FROM sessions WHERE id = ?', (owner,)).fetchone()[0] is None
+    store.set_key_flag(conn, SID_B, True)
+    store.set_key_flag(conn, SID_A, False)
+    assert store.key_flags(conn) == {SID_A: False, SID_B: True}
+    store.set_key_flag(conn, SID_A, None)
+    assert store.key_flags(conn) == {SID_B: True}
+
+
+def test_open_project_leads_names_each_open_projects_lead(tmp_path):
+    conn = store.connect(tmp_path / store.DB_NAME)
+    store.begin_write(conn)
+    store.create(conn)
+    at = stamp(NOW)
+    store.new_project(conn, 'One', store.party(conn, SID_A, None), '2026-10-01', None, '', at, 'session')
+    store.new_project(conn, 'Two', store.party(conn, SID_B, None), '2026-10-01', None, '', at, 'session')
+    store.new_project(conn, 'Three', None, '2026-10-01', None, '', at, 'session')
+    store.change_project(conn, 2, at, 'command', 'closed', closed_at=at, closed_how='done')
+    assert store.open_project_leads(conn) == {SID_A: 1}

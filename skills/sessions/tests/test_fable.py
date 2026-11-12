@@ -439,3 +439,27 @@ def test_shared_settings_carry_the_share_and_the_model_switch_hook():
     assert entry['matcher'] == '.*fable.*'
     assert entry['hooks'] == [{'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" fable --hook',
                                'timeout': 5}]
+
+
+# -- j108 D2: the verdict's cause ------------------------------------------------------------------
+
+@pytest.mark.parametrize('found, share, unattended, headless, verdict, cause', [
+    (reading(40.0), 0, False, False, 'opus', 'zero'),
+    (reading(40.0), 80, False, True, 'opus', 'headless'),
+    (reading(85.0), 80, True, False, 'opus', 'share'),
+    (None, 80, True, False, 'opus', 'unknown'),
+    (reading(40.0), 80, True, False, 'fable', None),
+    (None, 80, False, False, 'fable', None),
+])
+def test_cause_per_verdict(found, share, unattended, headless, verdict, cause):
+    result = decide(found, share=share, unattended=unattended, headless=headless)
+    assert (result['verdict'], fable._cause(result['verdict'], result['state'], share, headless)) == (verdict, cause)
+
+
+def test_the_command_object_carries_the_cause(tmp_path, capsys, quiet):
+    fresh_registry(85.0)
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', '--json', '--unattended', CIDE_FABLE_SHARE='80') == 0
+    assert json.loads(capsys.readouterr().out)['cause'] == 'share'
+    assert cli(tmp_path, 'fable', '--json', CIDE_FABLE_SHARE='90') == 0
+    assert json.loads(capsys.readouterr().out)['cause'] is None
