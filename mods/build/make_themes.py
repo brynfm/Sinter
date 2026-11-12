@@ -2,8 +2,9 @@
 
 palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
-Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css and coordinator/roadmap/style.css, the text
-from the begin marker to the end marker. Run after changing the palette or the template; never edit an output.
+Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
+vscode-board/extension.ts (its waiting page's style), the text from the begin marker to the end marker. Run after
+changing the palette or the template, then build (extension.js is built from extension.ts); never edit an output.
 
     python make_themes.py           write what changed
     python make_themes.py --check   write nothing; exit 1 when a file differs from what a run would write
@@ -24,6 +25,10 @@ THEMES = (
     ('dark', 'cide-dark-color-theme.json', 'CIDE Dark', 'dark', ':root[data-theme="dark"]'),
 )
 PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
+# The board view's waiting page (no board folder yet, so no style.css to load): the same tokens, inside its style text.
+# It runs no script: the theme is read off the body as VS Code marks it, the same pick as the page's themeForVsCode.
+WAITING = 'vscode-board/extension.ts'
+WAITING_SELECTORS = {'cide': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="CIDE Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
 MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace'
@@ -79,14 +84,15 @@ def token_value(spec, roles: dict, theme: str, token: str) -> str:
     raise Refused(f'{where}: a role, a role per theme, or {{"role", "alpha"}}')
 
 
-def token_block(palette: dict) -> str:
-    """Both pages' block, markers included: one rule per theme, the same tokens in each."""
+def token_block(palette: dict, selectors: dict | None = None) -> str:
+    """A block, markers included: one rule per theme, the same tokens in each. `selectors`: theme -> selector, else
+    both pages' own."""
     rules = []
     for theme, _file, _name, kind, selector in THEMES:
         lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
                  for token, spec in palette['page'].items()]
         lines += [f'  {token}: {value};' for token, value in TYPOGRAPHY[theme].items()]
-        rules.append('\n'.join([f'{selector} {{', *lines, f'  color-scheme: {kind};', '}']))
+        rules.append('\n'.join([f'{selectors[theme] if selectors else selector} {{', *lines, f'  color-scheme: {kind};', '}']))
     return '\n'.join([BEGIN, *rules, END])
 
 
@@ -107,6 +113,7 @@ def outputs(root: Path) -> dict[str, str]:
         palette = json.loads(read(root / 'build' / 'palette.json'))
         template = json.loads(read(root / 'build' / 'theme-template.json'))
         pages = {page: read(root / page) for page in PAGES}
+        waiting = read(root / WAITING)
     except (OSError, ValueError) as error:
         raise Refused(f'cannot read an input: {error}') from error
     if not all(isinstance(palette.get(part), dict) for part in ('roles', 'page')) or not isinstance(template, dict):
@@ -115,6 +122,7 @@ def outputs(root: Path) -> dict[str, str]:
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})
+    made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS), WAITING)
     return made
 
 

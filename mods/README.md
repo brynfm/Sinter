@@ -143,8 +143,8 @@ The coordinator writes the page to `<project>/.claude/session-roles/dashboard/in
 browser for the full page. The side bar shows the same page for the first workspace folder that has one; the
 setting `claudeBoard.dashboardFolder` names another. Click a session to go to its tab in VS Code.
 
-In the side bar the header's gauges are controls: the day's limit and total ([-] [+], or [set] when there is no
-total), and the daily usage budget ([5 d] [7 d] [off]: a fifth or a seventh of the seven-day window a day, or
+In the side bar the header's gauges are controls: the day's limit and total (`−` `+`, or `set` when there is no
+total), and the daily usage budget (`5 d` `7 d` `off`: a fifth or a seventh of the seven-day window a day, or
 none). Each click writes a request beside the page; the coordinator mod applies it within ten seconds
 (`sessions.py requests`), and the side bar says `pending` until it has. Once today's share is spent, the coordinator
 mod tells you and the coordinator once: a warning, the day runs on; only you or the coordinator pause it. Every
@@ -163,20 +163,20 @@ through its stages. `sessions.py gates` holds the project's gate patterns.
 Every session's record, and the coordinator's, is in `.claude/session-roles/sessions.db`. The mod redraws the board
 within ten seconds of a write to it, and backs it up once a day to `session-roles/backup/` (seven kept).
 
-Each session row has `[term]`: a terminal of its own, named `<name> [<short id>]`, opened in the project folder (bold
+Each session row has `term`: a terminal of its own, named `<name> [<short id>]`, opened in the project folder (bold
 while open). A command a session asks you to run (`sessions.py ask`, when its sandbox refused it) shows under Needs
 you; click it and the side bar brings that session's tab forward and types the command into its terminal without
 running it. Read it, then press Enter. A command that changed since the page drew it is not typed.
 
-A closed session under Not running has `[reopen]`: the side bar opens its conversation in a Claude tab, but only
+A closed session under Not running has `reopen`: the side bar opens its conversation in a Claude tab, but only
 after `sessions.py state` says it runs nowhere at that moment, since opening a running one would start a second copy.
 
-After a window reload the Claude tabs come back, but each session loads only once its tab is shown. `[open all]`,
+After a window reload the Claude tabs come back, but each session loads only once its tab is shown. `open all`,
 in the System fold, shows every session tab in this window in turn, a second apart, and ends on the tab you were on.
 Sessions with no tab in this window are left alone.
 
 Each session also has a pane beside its chat in VS Code: its tasks, what it is doing, and an `Open terminal` button
-(or `t`) that opens its terminal as `[term]` does. It opens by itself once per conversation; `/session-pane` opens it
+(or `t`) that opens its terminal as `term` does. It opens by itself once per conversation; `/session-pane` opens it
 again.
 
 ## The look
@@ -194,7 +194,8 @@ state colour means the same in each.
 A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
 text and icon colour to a contrast floor against the ground it sits on, and `cide-look/test/tokens.test.js` does the
 same for the two pages. To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
-the three theme files and the colour block at the top of each page's `style.css`.
+the three theme files, the colour block at the top of each page's `style.css`, and the same block in the board view's
+waiting note (`vscode-board/extension.ts`: build after it).
 
 ## Updating
 
