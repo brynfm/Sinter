@@ -2284,10 +2284,9 @@
       notice = h('p.notice', {}, h('b', {}, 'No data yet. '),
         'This page shows what the coordinator mod writes, at least every two minutes, from the session that holds the ' +
         'coordinator role. If this lasts, check that the mod is installed and the coordinator session is open.')
+    // A failed read's error is said once, in #trouble (troubleLines); with the last board still showing, there alone.
     else if (!board && data.error)
-      notice = h('p.notice', {}, h('b', {}, 'The board could not be read. '), data.error)
-    else if (data.error)
-      notice = h('p.notice', {}, h('b', {}, 'The last read failed; this is the board before it. '), data.error)
+      notice = h('p.notice', {}, h('b', {}, 'The board could not be read.'))
     if (notice) head.insertBefore(notice, byId('beat'))
   }
 
