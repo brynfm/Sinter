@@ -73,6 +73,12 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    CIDE #18; 2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
 
+## Claude chat
+
+Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take CIDE as a pack of its
+skills. In the CIDE folder, run `python cide.py chat-pack`. It writes a `cide-chat-<date>-<commit>` folder next to the
+CIDE folder. Install it as `chat/HOW-TO.md` says, which also lists the skills and what to turn on in chat first.
+
 ## Google Antigravity
 
 CIDE can install into Google Antigravity (CLI and IDE) as a plugin. From the CIDE folder, run the command once to see

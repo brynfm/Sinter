@@ -1,7 +1,9 @@
 # CIDE
 
-CIDE is a working setup for Claude Code. You install it on each of your machines, and a team of Claude sessions then
-works the same way on all of them.
+CIDE is a working setup for Claude. All of it runs in Claude Code, in a terminal or VS Code, on Windows, macOS and
+Linux, Coder workspaces included. You install it on each of your machines, and a team of Claude sessions then works
+the same way on all of them. Claude chat (claude.ai and the desktop app) and Claude Code on the web get its skills as a
+pack, and Google Antigravity gets its skills and rules. "Where it runs" below shows what each one gets.
 
 It suits one person directing the work who does not review code or long documents. Claude runs the checks, and work
 counts as done only when those checks prove it.
@@ -23,7 +25,21 @@ a merge or a release. Usage is spent evenly across the week, on the cheapest met
   keeps the session board, and others add screen share, the VS Code side bar and the look ([mods/README.md](mods/README.md)).
 - Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
-- Benchmarks: measurements of what CIDE costs and whether a change improved it.
+- Benchmarks: the owner's kit in `benchmark/` for measuring what CIDE costs and whether a change improved it. A clone
+  has it; a zip leaves it out.
+
+## Where it runs
+
+| Where | Rules | Skills | Sessions | Mods | How to install |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
+| Claude Code on the web | As the working-habits skill | Most | No | No | `cide.py chat-pack`, then chat/HOW-TO.md |
+| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | `cide.py chat-pack`, then chat/HOW-TO.md |
+| Coder workspaces (Linux) | Yes | Yes | Yes | Yes, though the side bar is untried in code-server | INSTALL.md, "Coder workspaces" |
+| Google Antigravity | Yes, in one AGENTS.md | Most | No | A guard only, on macOS and Linux | INSTALL.md, "Google Antigravity" |
+
+Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
+chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.
 
 ## Using it
 

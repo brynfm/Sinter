@@ -30,3 +30,42 @@ def test_every_heading_and_step_the_mods_readme_names_exists():
         assert heading in headings(page.parent / target), (heading, target)
     for target, number in steps:
         assert int(number) in numbered_steps(page.parent / target), (target, number)
+
+
+SURFACES = ('Claude Code', 'Claude Code on the web', 'Claude chat', 'Coder', 'Antigravity')
+
+
+def section(text: str, heading: str) -> str:
+    return text.split(f'\n## {heading}\n', 1)[1].split('\n## ', 1)[0]
+
+
+def test_the_readme_names_every_surface_and_how_each_installs():
+    # Review A-F3: the front door said "for Claude Code" only; a colleague with the zip never learned of the chat pack.
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    opening = ' '.join(readme.split('\n## ', 1)[0].split())
+    for surface in SURFACES:
+        assert surface in opening, surface
+    table = section(readme, 'Where it runs')
+    rows = [line for line in table.splitlines() if line.startswith('| ') and not line.startswith('| --')]
+    for surface in SURFACES:
+        assert any(surface in row.split('|')[1] for row in rows), surface
+    assert '`cide.py chat-pack`' in table and 'chat/HOW-TO.md' in table
+    assert '"Coder workspaces"' in table and '"Google Antigravity"' in table
+    for heading in ('Coder workspaces', 'Google Antigravity', 'Claude chat'):
+        assert f'\n## {heading}\n' in (ROOT / 'INSTALL.md').read_text(encoding='utf-8'), heading
+
+
+def test_the_benchmarks_line_says_the_zip_leaves_them_out():
+    # Review A-F3: .gitattributes export-ignores /benchmark, so a zip has none of what the line promised.
+    assert '/benchmark export-ignore' in (ROOT / '.gitattributes').read_text(encoding='utf-8')
+    items = ' '.join(section((ROOT / 'README.md').read_text(encoding='utf-8'), 'What you get').split()).split('- ')
+    [line] = [item for item in items if item.startswith('Benchmarks')]
+    assert '`benchmark/`' in line and 'zip' in line, line
+
+
+def test_install_md_has_a_claude_chat_section_pointing_at_the_pack():
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    chat = section(text, 'Claude chat')
+    assert 'cide.py chat-pack`' in chat, chat
+    assert 'chat/HOW-TO.md' in chat
+    assert text.index('## Claude chat') < text.index('## Google Antigravity')
