@@ -116,9 +116,14 @@ def check(path: Path) -> tuple[int, str]:
                 if info.filename.endswith(('.xml', '.rels', '.vml')):
                     vet_xml(read_part(book, info.filename))
             sheet = parse_part(book, first_sheet_part(book))
+            sheet_data = sheet.find(f'{MAIN}sheetData')
+            if sheet_data is None:
+                raise Refused
             wanted = {}
-            for cell in sheet.iter(f'{MAIN}c'):
+            for cell in sheet_data.findall(f'{MAIN}row/{MAIN}c'):  # direct rows only, as a spreadsheet reads them
                 if cell.get('r') in ('A1', 'A2'):
+                    if cell.get('r') in wanted:
+                        raise Refused
                     wanted[cell.get('r')] = cell
             if set(wanted) != {'A1', 'A2'}:
                 raise Refused

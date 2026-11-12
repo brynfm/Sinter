@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -47,6 +48,7 @@ def hand_out(skill: Path, folder: Path) -> tuple[int, str]:
         if hashlib.sha256(Path(temp_name).read_bytes()).hexdigest() != expected:
             Path(temp_name).unlink()
             return 1, DAMAGED
+        shutil.copymode(skill / PAGE_NAME, temp_name)  # mkstemp makes it owner-only; a copy keeps the source's mode
         os.replace(temp_name, folder / PAGE_NAME)
         temp_name = None
     except OSError:

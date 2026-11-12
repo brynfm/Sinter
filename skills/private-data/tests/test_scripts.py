@@ -7,6 +7,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import pytest
 
@@ -131,14 +132,58 @@ def test_hand_out_script_prints_the_line_and_the_folder_argument_wins(skill_copy
     assert (outputs / PAGE_NAME).read_bytes() == (SKILL / PAGE_NAME).read_bytes()
 
 
-def test_hand_out_script_defaults_to_the_working_folder(skill_copy, outputs):
-    (skill_copy / 'scripts').mkdir(exist_ok=True)
-    shutil.copy(SKILL / 'scripts' / 'hand_out.py', skill_copy / 'scripts' / 'hand_out.py')
-    done = subprocess.run([sys.executable, '-I', str(skill_copy / 'scripts' / 'hand_out.py')],
-                          capture_output=True, text=True, timeout=60, cwd=outputs)
-    expected = Path('/mnt/user-data/outputs') if Path('/mnt/user-data/outputs').is_dir() else outputs
-    assert done.returncode == 0
-    assert (expected / PAGE_NAME).read_bytes() == (SKILL / PAGE_NAME).read_bytes()
+def test_main_without_a_folder_uses_the_outputs_folder_when_it_exists(tmp_path, outputs, monkeypatch, capsys):
+    other = tmp_path / 'elsewhere'
+    other.mkdir()
+    monkeypatch.setattr(hand_out, 'OUTPUTS_FOLDER', outputs)
+    monkeypatch.chdir(other)
+    assert hand_out.main([]) == 0
+    assert capsys.readouterr().out.startswith(f'Handed out {PAGE_NAME} (')
+    assert (outputs / PAGE_NAME).read_bytes() == (SKILL / PAGE_NAME).read_bytes()
+    assert list(other.iterdir()) == []
+
+
+def test_main_without_a_folder_falls_back_to_the_working_folder(tmp_path, outputs, monkeypatch, capsys):
+    monkeypatch.setattr(hand_out, 'OUTPUTS_FOLDER', tmp_path / 'no-outputs-here')
+    monkeypatch.chdir(outputs)
+    assert hand_out.main([]) == 0
+    assert capsys.readouterr().out.startswith(f'Handed out {PAGE_NAME} (')
+    assert (outputs / PAGE_NAME).read_bytes() == (SKILL / PAGE_NAME).read_bytes()
+
+
+def test_hand_out_refuses_when_the_written_copy_does_not_hash_right(skill_copy, outputs, monkeypatch):
+    (outputs / PAGE_NAME).write_bytes(b'old page')
+    real_fdopen = hand_out.os.fdopen
+
+    class ShortWriter:
+        """The temp file loses its last byte on the way to disk."""
+        def __init__(self, handle):
+            self.inner = real_fdopen(handle, 'wb')
+
+        def __enter__(self):
+            self.inner.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.inner.__exit__(*exc)
+
+        def write(self, data):
+            return self.inner.write(data[:-1])
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(hand_out.os, 'fdopen', lambda handle, mode: ShortWriter(handle))
+    assert hand_out.hand_out(skill_copy, outputs) == (1, DAMAGED)
+    assert (outputs / PAGE_NAME).read_bytes() == b'old page'
+    assert [path.name for path in outputs.iterdir()] == [PAGE_NAME]
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='file modes are POSIX')
+def test_the_handed_out_page_gets_the_source_files_ordinary_mode(skill_copy, outputs):
+    (skill_copy / PAGE_NAME).chmod(0o644)
+    assert hand_out.hand_out(skill_copy, outputs)[0] == 0
+    assert (outputs / PAGE_NAME).stat().st_mode & 0o777 == 0o644
 
 
 # --- check_stand_in ---------------------------------------------------------------------------------------------
@@ -158,6 +203,7 @@ VERSION_TEXT = 'Maker version: 1.0.0'
 
 
 def cell(reference: str, text: str, kind: str, table: list) -> str:
+    text = escape(text)
     if kind == 'shared':
         table.append(text)
         return f'<c r="{reference}" t="s"><v>{len(table) - 1}</v></c>'
@@ -166,14 +212,17 @@ def cell(reference: str, text: str, kind: str, table: list) -> str:
     return f'<c r="{reference}" t="inlineStr"><is><r><t>{text}</t></r></is></c>'
 
 
-def make_book(path: Path, kind='str', first='_about', a1=MARKER, a2=VERSION_TEXT, extra=None, pad=0) -> Path:
+def make_book(path: Path, kind='str', first='_about', a1=MARKER, a2=VERSION_TEXT, extra=None, pad=0,
+              about_second=False, sheet_xml=None) -> Path:
     """A tiny workbook: `first` sheet holds A1/A2 in the given cell kind, a second sheet follows."""
     table: list = []
     rows = (f'<row r="1">{cell("A1", a1, kind, table)}</row><row r="2">{cell("A2", a2, kind, table)}</row>')
     sheets = (f'<sheet name="{first}" sheetId="1" r:id="rId1"/><sheet name="Data" sheetId="2" r:id="rId2"/>')
+    if about_second:  # Data first (sheet2.xml), `_about` second (sheet1.xml, holding the marker)
+        sheets = '<sheet name="Data" sheetId="2" r:id="rId2"/><sheet name="_about" sheetId="1" r:id="rId1"/>'
     rels = ('<Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/>'
             '<Relationship Id="rId2" Type="x" Target="worksheets/sheet2.xml"/>')
-    sheet_text = SHEET.format(rows=rows) + ' ' * pad
+    sheet_text = (sheet_xml if sheet_xml is not None else SHEET.format(rows=rows)) + ' ' * pad
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as book:
         book.writestr('xl/workbook.xml', WORKBOOK.format(sheets=sheets))
         book.writestr('xl/_rels/workbook.xml.rels', RELS.format(rels=rels))
@@ -227,13 +276,18 @@ def test_check_refuses_about_not_first(tmp_path):
     assert_refused(make_book(tmp_path / 'book.xlsx', first='Data2'))
 
 
+def test_check_refuses_about_second_even_when_it_holds_the_marker(tmp_path):
+    assert check_stand_in.check(make_book(tmp_path / 'first.xlsx'))[0] == 0
+    assert_refused(make_book(tmp_path / 'second.xlsx', about_second=True))
+
+
 def test_check_refuses_about_first_with_another_a1(tmp_path):
     assert_refused(make_book(tmp_path / 'book.xlsx', a1='Quarterly figures'))
 
 
 def test_check_refuses_a_version_that_is_not_three_numbers(tmp_path):
     for a2 in ('Maker version: 1.0', 'Maker version: 1.0.0.0', 'Maker version: <b>x</b>', 'Maker version: 1.0.0\n',
-               'Maker version: ' + '9' * 10000, 'Version: 1.0.0'):
+               'Maker version: ' + '9' * 10000, 'Version: 1.0.0', 'Maker version: 1.0.' + '0' * 10000):
         assert_refused(make_book(tmp_path / 'book.xlsx', a2=a2))
 
 
@@ -244,6 +298,25 @@ def test_check_refuses_with_no_arguments_or_two():
         assert (done.returncode, done.stdout + done.stderr) == (1, REFUSED + '\n')
 
 
+def test_check_reads_a1_from_the_sheet_data_rows_only_and_refuses_a_duplicate(tmp_path):
+    good = '<row r="1"><c r="A1" t="str"><v>' + MARKER + '</v></c></row><row r="2"><c r="A2" t="str"><v>'         + VERSION_TEXT + '</v></c></row>'
+    wrong = '<row r="1"><c r="A1" t="str"><v>Quarterly figures</v></c></row><row r="2"><c r="A2" t="str"><v>'         + VERSION_TEXT + '</v></c></row>'
+    hidden = '<extLst><ext><c r="A1" t="str"><v>' + MARKER + '</v></c></ext></extLst>'
+    head = SHEET.split('<sheetData>')[0]
+    cases = {
+        'extlst-after-wrong': f'{head}<sheetData>{wrong}</sheetData>{hidden}</worksheet>',
+        'extlst-only': f'{head}<sheetData><row r="2"><c r="A2" t="str"><v>{VERSION_TEXT}</v></c></row></sheetData>'
+                       f'{hidden}</worksheet>',
+        'duplicate': f'{head}<sheetData>{good}<row r="1"><c r="A1" t="str"><v>{MARKER}</v></c></row></sheetData>'
+                     '</worksheet>',
+        'duplicate-wrong-first': f'{head}<sheetData>{wrong}{good}</sheetData></worksheet>',
+    }
+    for name, xml in cases.items():
+        assert_refused(make_book(tmp_path / f'{name}.xlsx', sheet_xml=xml))
+    assert check_stand_in.check(make_book(tmp_path / 'ok.xlsx', sheet_xml=f'{head}<sheetData>{good}</sheetData>'
+                                          '</worksheet>'))[0] == 0
+
+
 def test_check_refuses_a_part_declared_over_the_read_cap(tmp_path):
     cap = check_stand_in.MAX_PART_BYTES
     assert cap == 50 * 1024 * 1024
@@ -251,7 +324,8 @@ def test_check_refuses_a_part_declared_over_the_read_cap(tmp_path):
     assert_refused(make_book(tmp_path / 'big.xlsx', pad=cap))
 
 
-@pytest.mark.parametrize('tag', ['<!DOCTYPE foo>', '<!ENTITY x "y">', '<!doctype foo>'])
+@pytest.mark.parametrize('tag', ['<!DOCTYPE x [<!ENTITY a "b">]>', '<!DOCTYPE foo>', '<!ENTITY x "y">',
+                                 '<!doctype x [<!entity a "b">]>'])
 def test_check_refuses_a_part_holding_a_doctype_or_entity(tmp_path, tag):
     book = make_book(tmp_path / 'book.xlsx', extra={'xl/styles.xml': f'<?xml version="1.0"?>{tag}<styleSheet/>'})
     assert_refused(book)
