@@ -13,8 +13,8 @@ tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's f
 
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...` (folder =
-  its files), `--full`, `--target NAME...` (exactly these, never escalates), `--one TARGET TEST` (one test, unrecorded); none = since the last passed full
-  run. Targets run at low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine. `--fresh` reuses nothing; `--plan` runs nothing; `--json`; `--no-record` (CI).
+  its files), `--full`, `--target NAME...` (exactly these, never escalates), `--one TARGET TEST` (unrecorded); bare `run`: error.
+  Targets run at low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target at a time. `--fresh` reuses nothing; `--plan` runs nothing; `--json`; `--no-record` (CI).
 - `testing.py status`: last runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`: ignore untracked).
 - `testing.py checked`: records a routine check (clears CHECK DUE).

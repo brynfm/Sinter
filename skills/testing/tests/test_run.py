@@ -905,3 +905,29 @@ def test_a_tier_full_target_is_never_picked_by_a_change_but_runs_in_the_full_tie
     assert 'full tier only' in result.out and 'NOT COVERED' not in result.out, result.out
     full = project.run('--full', '--fresh')
     assert full.code == 0 and sorted(project.ran()) == ['a', 'a', 'b'], full.out
+
+
+def test_a_bare_run_picks_nothing_so_it_is_an_error(project):
+    assert project.run('--full').code == 0
+    bare = project.run()
+    assert bare.code == 2 and 'pick --since' in bare.err and project.ran() == ['a', 'b'], bare.err
+
+
+def test_a_target_already_running_in_another_session_pauses_the_run(project):
+    lock = project.folder / 'locks' / 'a.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text('pid 1', encoding='utf-8')
+    result = project.run('--target', 'a')
+    assert result.code == 75 and 'already running' in result.out and project.ran() == [], result.out
+    assert lock.exists()  # not ours: left alone
+
+
+def test_a_stale_lock_is_replaced_and_a_finished_run_leaves_none(project):
+    lock = project.folder / 'locks' / 'a.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text('pid 1', encoding='utf-8')
+    old = time.time() - 3600
+    os.utime(lock, (old, old))
+    result = project.run('--target', 'a')
+    assert result.code == 0 and project.ran() == ['a'], result.out
+    assert not lock.exists()
