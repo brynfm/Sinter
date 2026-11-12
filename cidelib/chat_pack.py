@@ -195,6 +195,9 @@ def _manifest(chat: dict[str, bytes]) -> dict:
         _check_skill(name, skill, manifest)
         for entry in skill['files'] if 'files' in skill else []:
             _check_entry(name, skill, entry)
+    instructions = manifest.get('instructions', {})
+    if not isinstance(instructions, dict) or not isinstance(instructions.get('pins', {}), dict):
+        raise Refusal(f'{MANIFEST}: instructions gives pins: each rule {CHAT}/INSTRUCTIONS.md copies, by sha256.')
     dropped = manifest.get('dropped', {})
     if not isinstance(dropped, dict):
         raise Refusal(f'{MANIFEST}: dropped is not an object.')
@@ -350,7 +353,7 @@ def _licence_files(manifest: dict) -> set[str]:
 
 def _wanted(manifest: dict) -> list[str]:
     """The prefixes to read: each source, a glob's folder, each pin, each origin's licence file."""
-    wanted = _licence_files(manifest)
+    wanted = _licence_files(manifest) | set(_instruction_pins(manifest))
     for skill in manifest['skills'].values():
         wanted |= set(skill.get('pins', {}))
         for entry in skill.get('files', []):
@@ -358,6 +361,11 @@ def _wanted(manifest: dict) -> list[str]:
             if source:
                 wanted.add(posixpath.dirname(source) if _is_glob(source) else source)
     return sorted(wanted)
+
+
+def _instruction_pins(manifest: dict) -> dict[str, str]:
+    """{rule: sha256} for each rule INSTRUCTIONS.md copies by hand: a rule edit refuses until the copy is re-read."""
+    return manifest.get('instructions', {}).get('pins', {})
 
 
 def _source_hit(source: str | None, path: str) -> bool:
@@ -368,7 +376,7 @@ def _source_hit(source: str | None, path: str) -> bool:
 
 def source_matches(path: str, manifest: dict) -> bool:
     """Whether a repo path is one the manifest reads: dirty-check scope."""
-    if path in _licence_files(manifest):
+    if path in _licence_files(manifest) or path in _instruction_pins(manifest):
         return True
     for skill in manifest['skills'].values():
         if path in skill.get('pins', {}):
@@ -400,6 +408,17 @@ def _check_pins(name: str, skill: dict, sources: dict[str, bytes]) -> None:
             rewrite = chat_copies.get(source) or skill.get('variant') or f'{MANIFEST} frontmatter'
             raise Refusal(f'Pin mismatch: {rewrite} rewrites {source}, which changed since: re-read it, update '
                           f'{rewrite}, re-pin it in {MANIFEST} (sha256 now {actual}).')
+
+
+def _check_instruction_pins(manifest: dict, sources: dict[str, bytes]) -> None:
+    copy = f'{CHAT}/INSTRUCTIONS.md'
+    for source, pinned in sorted(_instruction_pins(manifest).items()):
+        if source not in sources:
+            raise Refusal(f'{copy}: missing source {source} (pinned in {MANIFEST} instructions).')
+        actual = hashlib.sha256(sources[source]).hexdigest()
+        if actual != pinned:
+            raise Refusal(f'Pin mismatch: {copy} rewrites {source}, which changed since: re-read it, update {copy}, '
+                          f're-pin it in {MANIFEST} instructions (sha256 now {actual}).')
 
 
 def _split_front(text: str) -> tuple[str, str] | None:
@@ -581,6 +600,7 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
         if f'{CHAT}/{top}' not in chat:
             raise Refusal(f'No {CHAT}/{top}.')
         files[top] = chat[f'{CHAT}/{top}']
+    _check_instruction_pins(manifest, sources)
     for name, skill in sorted(manifest['skills'].items()):
         _check_pins(name, skill, sources)
         prefix = f'skills/{name}/'

@@ -1,5 +1,13 @@
 {
-  "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what cide.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job).",
+  "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what cide.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
+  "instructions": {
+    "pins": {
+      "rules/testing.md": "59607faf9c21c2b83a3afa4c5a2b0a332c95394fcd924d603feab9829b985c63",
+      "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
+      "rules/working-with-the-user.md": "c95773665f8f181c9086f6e9791fb18be4b9f35e0112f921ad47ee2bb35e85d0",
+      "rules/writing.md": "97209200d8b3cd95ab1532fd41ce45405d87e0a2fe0b7dbb64f6223e4b9efe31"
+    }
+  },
   "skills": {
     "website": {
       "frontmatter": {

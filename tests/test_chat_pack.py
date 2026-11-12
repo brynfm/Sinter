@@ -742,6 +742,13 @@ def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
     assert 'while the sub-agents work in parallel' not in interface
 
 
+def test_the_instructions_pin_each_rule_they_copy(real):
+    # A-F17: Done = proven, deliver, risk (working-with-the-user); tests (testing); one source (values); writing
+    _files, manifest, _zips = real
+    assert sorted(manifest['instructions']['pins']) == ['rules/testing.md', 'rules/values.md',
+                                                        'rules/working-with-the-user.md', 'rules/writing.md']
+
+
 def test_the_instructions_fit_a_project(real):
     files, manifest, made = real
     assert 0 < len(files['INSTRUCTIONS.md'].decode('utf-8')) <= 3000
@@ -1783,6 +1790,7 @@ def test_an_uncommitted_file_elsewhere_does_not_refuse(tmp_path, seed):
     ('skills/production-change/skill/record.md', 'chat/skills/production-change/record.md'),
     ('third-party/humanizer/humanizer/SKILL.md', 'chat/manifest.json frontmatter'),
     ('skills/stacks/skill/pieces/python.md', 'chat/manifest.json skill stacks, pieces/python.md replace'),
+    ('rules/values.md', 'chat/INSTRUCTIONS.md'),  # A-F17: the always-on Project text copies the rules by hand
 ])
 def test_a_changed_pinned_source_refuses_naming_it(tmp_path, seed, source, rewrite):
     folder = repo(tmp_path, seed)
