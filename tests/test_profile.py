@@ -109,9 +109,14 @@ def test_no_rules_file_holds_a_profile():
     assert not (ROOT / 'rules' / f'{config.PROFILE_RULE}.md').exists()
 
 
-def test_the_home_render_says_what_it_said_before_the_split():
-    # home's profile = the behaviour before A-F9: no code review, the full row set, the four languages.
-    data = config.assemble_rules(config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home'))
+def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
+    # the old home list's profile = the behaviour before A-F9: no code review, the full row set, the four languages.
+    # j104: that profile now lives in a machine's own local list, so build it here: the repo's own gitignored local
+    # list differs per machine (CI has none).
+    world = World(tmp_path)
+    world.cide_file('rules/agents.md', (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
+    world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': config.OLD_LISTS['home']['profile']})
+    data = config.assemble_rules(config.load(world.cide, world.env, 'home'))
     text = flat(data)
     assert MOVED in text and 'Plan tier: full' in text
     assert 'Languages the user knows: Python, TypeScript, C++, Rust. No other language from thin air.' in text
