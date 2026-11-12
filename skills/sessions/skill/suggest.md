@@ -4,8 +4,9 @@ Read this when the user asks you to suggest sessions (`/sessions suggest`), righ
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
 the script in this folder, as in SKILL.md.
 
-1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers),
-   the listing's notes (`sessions.py`), and `sessions.py space`.
+1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers; a
+   `slow git:` line = many loose objects, with the `git gc` command printed, never run: tell the user), the listing's
+   notes (`sessions.py`), and `sessions.py space`.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
 3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; stacks skill, `stacks/<name>.md`,

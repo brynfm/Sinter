@@ -301,6 +301,9 @@ def public_remote(url: str) -> str:
     return url
 
 
+LOOSE_OBJECTS_FLAG = 2000  # loose git objects past which a repository is named slow (git packs itself at 6700)
+
+
 def _survey_git(repo: Path, *args: str) -> tuple[str | None, str]:
     """A read-only git command in `repo`: (its output, '') or (None, why): git's first complaint, or the time it
     took. Optional locks off, so a survey never blocks a session's own git; no window on Windows."""
@@ -330,6 +333,10 @@ class RepoSurvey:
     sub_commits: dict = dataclasses.field(default_factory=dict)  # likewise per 'top/second' folder
     readme: str = ''
     plans: tuple[str, ...] = ()
+    location: str = ''  # the repository's full path, with /
+    loose_objects: int | None = None  # git count-objects -v `count`; None = git could not say
+    loose_kib: int | None = None  # its `size`, KiB
+    loose_problem: str = ''  # why the count is None
 
 
 def _relative(project: Path, folder: Path) -> str:
@@ -363,8 +370,29 @@ def _readme_line(repo: Path) -> str:
     return ''
 
 
+def _loose_objects(repo: Path) -> tuple[int | None, int | None, str]:
+    """(loose objects, their KiB, '') from `git count-objects -v`, else (None, None, why): unknown is never 0."""
+    out, problem = _survey_git(repo, 'count-objects', '-v')
+    if out is None:
+        return None, None, problem
+    found = dict(line.split(': ', 1) for line in out.splitlines() if ': ' in line)
+    try:
+        return int(found['count']), int(found['size']), ''
+    except (KeyError, ValueError):
+        return None, None, 'git count-objects gave no count'
+
+
 def survey_repository(project: Path, repo: Path, days: int) -> RepoSurvey:
     """What a repository holds and where it has been busy, from git alone (read-only)."""
+    surveyed = _survey_history(project, repo, days)
+    if surveyed.problem:
+        return surveyed
+    count, kib, why = _loose_objects(repo)
+    return dataclasses.replace(surveyed, location=repo.as_posix(), loose_objects=count, loose_kib=kib,
+                               loose_problem=why)
+
+
+def _survey_history(project: Path, repo: Path, days: int) -> RepoSurvey:
     path = _relative(project, repo)
     remotes, problem = _survey_git(repo, 'remote')
     if remotes is None:
@@ -417,6 +445,11 @@ def _repo_block(survey: RepoSurvey, display: str) -> list[str]:
     if survey.problem:
         return [f'{display}: {survey.problem}']
     lines = [f'{display} ({survey.remote}, last commit {survey.last or "none"})']
+    if survey.loose_objects is not None and survey.loose_objects > LOOSE_OBJECTS_FLAG:
+        lines.append(f'  slow git: {survey.loose_objects} loose objects ({(survey.loose_kib or 0) / 1024:.1f} MB); '
+                     f'pack them: git -C {survey.location} gc --prune=never')
+    elif survey.loose_problem:
+        lines.append(f'  loose objects: unknown ({survey.loose_problem})')
     if survey.readme:
         lines.append(f'  {survey.readme}')
     plans = ([_cut(f'  plans: {len(survey.plans)} ({", ".join(survey.plans[:SURVEY_SUBFOLDERS])})')]

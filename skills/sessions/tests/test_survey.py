@@ -243,3 +243,55 @@ def test_the_command_line_takes_survey_and_checks_its_days(tmp_path, capsys):
     assert 'commits in the last 30 days' in capsys.readouterr().out
     assert sessions.main(['survey', '--days', '0'], {'CLAUDE_CONFIG_DIR': str(tmp_path)}) == 2
     assert capsys.readouterr().out == '--days must be 1-3650.\n'
+
+
+# -- loose git objects (j102) ---------------------------------------------------------------------
+
+def loose_blobs(folder, how_many):
+    """`how_many` new loose objects: a blob each, written by hash-object."""
+    for _ in range(how_many):
+        (folder / 'blob.txt').write_text(f'blob {next(NUMBERS)}\n', encoding='utf-8')
+        git_in(folder, 'hash-object', '-w', 'blob.txt')
+
+
+def test_a_repository_over_the_loose_object_flag_gets_a_slow_git_line_with_the_command(tmp_path, capsys, monkeypatch):
+    import sessions_spaces
+    monkeypatch.setattr(sessions_spaces, 'LOOSE_OBJECTS_FLAG', 3)
+    here = project(tmp_path)
+    slow = repo(here / 'slow')
+    loose_blobs(slow, 6)
+    result = sessions.survey_repository(here, slow, 90)
+    assert result.loose_objects == 6 and result.loose_kib is not None and result.loose_kib >= 0
+    out = survey(tmp_path, capsys)
+    assert f'  slow git: 6 loose objects (0.0 MB); pack them: git -C {slow.as_posix()} gc --prune=never\n' in out
+    assert git_in(slow, 'count-objects', '-v').split('count: ')[1].startswith('6\n')  # survey packed nothing
+
+
+def test_a_repository_under_the_loose_object_flag_gets_no_line(tmp_path, capsys, monkeypatch):
+    import sessions_spaces
+    monkeypatch.setattr(sessions_spaces, 'LOOSE_OBJECTS_FLAG', 3)
+    here = project(tmp_path)
+    quiet = repo(here / 'quiet')
+    loose_blobs(quiet, 3)
+    assert sessions.survey_repository(here, quiet, 90).loose_objects == 3  # counted, not flagged
+    out = survey(tmp_path, capsys)
+    assert 'quiet (no remote' in out and 'slow git' not in out and 'loose objects' not in out
+
+
+def test_a_loose_object_count_git_cannot_give_is_unknown_not_zero_and_the_survey_goes_on(tmp_path, capsys, monkeypatch):
+    here = project(tmp_path)
+    commit(repo(here / 'a'), 'src/x.py')
+    real = subprocess.run
+
+    def run(args, **options):
+        if 'count-objects' in args:
+            return subprocess.CompletedProcess(args, 128, '', 'fatal: bad object store\nhint')
+        return real(args, **options)
+
+    monkeypatch.setattr(sessions.subprocess, 'run', run)
+    result = sessions.survey_repository(here, here / 'a', 90)
+    assert result.loose_objects is None and result.loose_kib is None
+    out = survey(tmp_path, capsys)
+    assert '  loose objects: unknown (fatal: bad object store)\n' in out
+    assert 'a (no remote, last commit ' in out and '  src: 1 file, 1 commit\n' in out
+    assert 'slow git' not in out
