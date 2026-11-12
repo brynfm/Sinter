@@ -794,7 +794,12 @@
       `(${span((now - t) / MIN)} ago)`
   }
 
+  // The ratio and its weeks show; the rest folds behind More detail (the user 2026-11-12: the block took the space).
+  // Open or shut for the page's life; a re-draw keeps it.
+  let tokensOpen = false
+  let tokensBoard                           = null // the board last drawn, for the fold's own re-draw
   const renderTokens = (board                          )       => {
+    tokensBoard = board
     const el = byId('tokens')
     if (!el) return // an index.html from before the token view
     const view = tokensView(board && board.tokens)
@@ -807,8 +812,17 @@
     const categories = view.categories.map(c => h('li', { title: c.title }, c.text))
     fill(el,
       h('dt', {}, 'Ratio'), h('dd', {}, view.headline),
-      h('dt', {}), h('dd', {}, view.detail),
       h('dt', {}, 'Weeks'), h('dd', {}, sparkline(view.spark)),
+      h('dt', {}), h('dd', {}, h('button.ctl.fold', { type: 'button', 'aria-expanded': String(tokensOpen),
+        'data-focus': 'fold:tokens', onclick: () => { tokensOpen = !tokensOpen
+          keepFocus(document, () => byId('tokens'), () => renderTokens(tokensBoard)) } },
+        tokensOpen ? '[-]' : '[+]'), ' More detail'),
+      ...(tokensOpen ? tokenDetail(view, footnote, categories) : []))
+  }
+
+  // Under More detail: the counts, cache, content, compactions, tests, unexplained, skipped and the footnote.
+  const tokenDetail = (view            , footnote        , categories               )          => [
+      h('dt', {}), h('dd', {}, view.detail),
       h('dt', {}, 'Cache'), h('dd', {}, cacheBar(view.cache), view.cacheText),
       // The content row's title spans both columns: a long label in the label column would widen every row.
       categories.length ? [h('dt.wide', {}, view.contentTitle), h('dt', {}), h('dd', {}, h('ol.token-rows', {}, categories))]
@@ -818,8 +832,7 @@
       h('dt', {}, 'Unexplained'), h('dd', {}, view.unexplained),
       view.older ? [h('dt', {}), h('dd', {}, view.older)] : null,
       h('dt', {}, 'Skipped'), h('dd', {}, view.skipped),
-      h('dt', {}), h('dd.muted', {}, footnote))
-  }
+      h('dt', {}), h('dd.muted', {}, footnote)]
 
   // The account's current seven-day window: a reset already past moves on by whole weeks, nothing used in it yet.
   const currentWeek = (account              , now        )               => {
@@ -1402,12 +1415,12 @@
   const earlierJobs = (board                          )             => jobsOf(board).filter(j => j.closedAt && !isDoneToday(j)).sort(newestClosed).slice(0, EARLIER_MAX)
 
   // By stage. A stage this page does not know (a newer sessions.py) gets a group of its own after intake. Intake is
-  // drawn folded (R40: a project imported ~40 of them).
+  // drawn folded (R40: a project imported ~40 of them); done today too (the user 2026-11-12: it took the space).
   const jobsByStage = (board                          )                                                         => {
     const open = openJobs(board)
     const stages = [...STAGE_GROUPS, ...new Set(open.map(j => j.stage).filter(s => !STAGE_GROUPS.includes(s)))]
     return [...stages.map(stage => ({ stage, jobs: open.filter(j => j.stage === stage).sort(jobOrder), folded: stage === 'intake' })),
-      { stage: 'done', jobs: doneToday(board), folded: false }].filter(g => g.jobs.length)
+      { stage: 'done', jobs: doneToday(board), folded: true }].filter(g => g.jobs.length)
   }
 
   // By session: the coordinator, then sessions in the Sessions order, then owners not running (by name). Set aside:
@@ -1621,7 +1634,7 @@
       open ? h('ul.job-rows', {}, jobs.map(j => jobRow(j, board, showOwner))) : null)
   }
 
-  const stageGroups = (board       )                => jobsByStage(board).map(g => g.folded ? foldedJobs(`stage:${g.stage}`, g.stage, g.jobs, board)
+  const stageGroups = (board       )                => jobsByStage(board).map(g => g.folded ? foldedJobs(`stage:${g.stage}`, g.stage === 'done' ? 'done today' : g.stage, g.jobs, board)
     : h('div.group.job-group', {},
       h('h3.group-title', {}, g.stage === 'done' ? 'done today' : g.stage, ' ', h('span.count', {}, String(g.jobs.length))),
       h('ul.job-rows', {}, g.jobs.map(j => jobRow(j, board)))))
