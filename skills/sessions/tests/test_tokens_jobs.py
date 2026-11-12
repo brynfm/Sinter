@@ -1,6 +1,7 @@
 """Tests for job attribution in the token scan (j71, docs/2026-11-12-tokens-per-job-spec.md items 1-6): the job
 timeline per transcript, calls merged by message.id with their thinking, reads and rereads, agent links resolved at
 report time, the job tables, the backfill of stored reads and the input-equivalent weights."""
+import argparse
 import json
 import os
 import sqlite3
@@ -678,3 +679,56 @@ def test_a_job_line_in_any_case_with_or_without_its_j_or_indented_names_the_job(
     _, state = read(tmp_path, user_text('Job: none\n\nBuild it.', at(0)) + plain_call('a1', at(1)), source('agent'),
                     'agent.jsonl')
     assert state.brief_job == ''
+
+
+def view(**given):
+    """`tokens --jobs` (no --update): a foreground scan, then the report."""
+    values = dict(update=False, detach=False, if_older=None, quiet=False, weekly_checks=False, json=False, weeks=None,
+                  project=None, no_update=False, jobs=True)
+    return argparse.Namespace(**{**values, **given})
+
+
+def test_a_foreground_scan_leaves_the_backfill_to_a_detached_scan(tmp_path, monkeypatch, capsys):
+    # Final review I2: the backfill re-reads every transcript of the window: minutes in a tool call.
+    write(main_path(tmp_path), main_text())
+    write(agent_path(tmp_path), agent_text(), meta())
+    update(tmp_path)
+    to_layout_2(tmp_path)
+    monkeypatch.setattr(store, 'busy_reasons', lambda env: [])
+    monkeypatch.chdir(tmp_path)
+    reads, started = [], []
+    real_read = store.read_file
+
+    def counted(path, offset, state, source, end=None):
+        reads.append(end)
+        return real_read(path, offset, state, source, end=end)
+
+    monkeypatch.setattr(store, 'read_file', counted)
+
+    def start(claude, if_older):
+        started.append((claude, if_older))
+        return True
+
+    line = 'job figures still filling: 2 transcripts waiting (a background scan is reading them)'
+    for arguments in (view(), view(jobs=False)):
+        assert store.run_tokens(tmp_path, {}, NOW, arguments, start_scan=start) == 0
+        assert line in capsys.readouterr().out
+    assert [end for end in reads if end is not None] == []  # no job-only pass ran
+    assert started == [(tmp_path, None)] * 2
+    assert update(tmp_path).backfilled == 2  # the detached scan's update does it
+    started.clear()
+    assert store.run_tokens(tmp_path, {}, NOW, view(), start_scan=start) == 0
+    assert 'still filling' not in capsys.readouterr().out and started == []
+
+
+def test_a_store_too_new_for_a_detached_scan_is_logged(tmp_path, monkeypatch):
+    # Final review M1: a detached scan has no console: the refusal goes to tokens.log.
+    write(main_path(tmp_path), main_text())
+    update(tmp_path)
+    connection = sqlite3.connect(store.db_path(tmp_path))
+    connection.execute(f'PRAGMA user_version = {store.STORE_LAYOUT + 1}')
+    connection.close()
+    monkeypatch.setattr(store, 'busy_reasons', lambda env: [])
+    arguments = argparse.Namespace(update=True, detach=False, if_older=None, quiet=True, weekly_checks=False)
+    assert store.run_tokens(tmp_path, {}, NOW, arguments) == 1
+    assert f'has layout {store.STORE_LAYOUT + 1}' in store.log_path(tmp_path).read_text(encoding='utf-8')

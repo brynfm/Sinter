@@ -22,7 +22,7 @@ import textwrap
 import time
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -36,7 +36,9 @@ DEFINITION_VERSION = 4  # raise when the reader's accounting changes: transcript
 # The tables' layout (PRAGMA user_version): a store from a newer layout is refused, never dropped (it holds the days
 # of transcripts gone from disk). 0 = before layouts (d74ce65): the same tables less transcripts.tail. 1 = less the
 # buckets' TEST_COLUMNS (j752): added at 0, the rows kept. 2 = less JOB_TABLES and transcripts.job_version (j71):
-# added, rows kept; the scan backfills job rows (BACKFILL_WEEKS), never through a DEFINITION_VERSION bump.
+# added, rows kept; the scan backfills job rows (BACKFILL_WEEKS), never through a DEFINITION_VERSION bump. Way down
+# (a rollback to a layout-2 script): `PRAGMA user_version = 2`, tables and column kept; a layout-3 script later
+# backfills what the older one read (its rows' job_version back at 0).
 STORE_LAYOUT = 3
 JOBS_LAYOUT = 3  # the layout that added JOB_TABLES: a read-only store below it has none
 # Input-equivalent tokens per token kind (docs/2026-10-24-capture-and-agent-cost.md): the one source;
@@ -333,10 +335,11 @@ def _log(claude: Path, lines: list[str]) -> None:
 
 
 def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path, row: tuple | None,
-          warm_minutes: int, result: UpdateResult, since: float) -> None:
+          warm_minutes: int, result: UpdateResult, since: float | None) -> None:
     """Read one transcript from where it stopped (or from 0) and store what it added, in one transaction. A stored
     read below JOB_VERSION whose file changed since `since` (epoch seconds) first gets a job-only pass over the lines
-    it read (spec item 5); an older one stays without job rows."""
+    it read (spec item 5); an older one stays without job rows. since None (a foreground scan): no job-only pass, the
+    read stays below JOB_VERSION for a scan with one."""
     status = path.stat()
     fresh = (row is None or row[0] < DEFINITION_VERSION or status.st_size < row[2] or status.st_mtime < row[3])
     backfill = False
@@ -349,7 +352,7 @@ def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path,
         else:
             if unchanged and not row[5]:  # no tail yet (a layout-0 row): written now, so growth resumes
                 connection.execute('UPDATE transcripts SET tail = ? WHERE path = ?', (_tail(path, row[1]), name))
-            backfill = row[6] < JOB_VERSION and status.st_mtime >= since
+            backfill = since is not None and row[6] < JOB_VERSION and status.st_mtime >= since
             if unchanged and not backfill:
                 return
             offset, state = row[1], ReadState.from_json(json.loads(row[4]))
@@ -388,14 +391,15 @@ def _scan(connection: sqlite3.Connection, path: Path, name: str, projects: Path,
     result.backfilled += backfill
 
 
-def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
+def update(claude: Path, now: datetime, warm_minutes: int, backfill: bool = True) -> UpdateResult:
     """Read what each transcript gained since the last scan, one transaction per transcript. A transcript whose read
-    or write raises is counted failed and logged; its rows stay as they were, so the next scan tries it again."""
+    or write raises is counted failed and logged; its rows stay as they were, so the next scan tries it again.
+    backfill False (a foreground scan): no job-only pass (spec item 5: the detached scan's, minutes on a first run)."""
     projects = claude / 'projects'
     result = UpdateResult(files_read=0, bytes_read=0, rescanned=0, vanished=0)
     failures: list[str] = []
     connection = open_store(claude)
-    since = (now - timedelta(weeks=BACKFILL_WEEKS)).timestamp()
+    since = (now - timedelta(weeks=BACKFILL_WEEKS)).timestamp() if backfill else None
     try:
         stored = {row[0]: tuple(row[1:]) for row in connection.execute(
             'SELECT path, version, offset, size, mtime, state, tail, job_version FROM transcripts')}
@@ -414,6 +418,33 @@ def update(claude: Path, now: datetime, warm_minutes: int) -> UpdateResult:
         if failures:
             _log(claude, failures)
     return result
+
+
+def backfill_waiting(claude: Path, now: datetime) -> int:
+    """Transcripts a scan with the backfill would give job rows (spec item 5): stored below JOB_VERSION, on disk,
+    changed inside BACKFILL_WEEKS. 0 before the first scan or on a store not scanned since an older layout."""
+    connection = read_store(claude)
+    if connection is None:
+        return 0
+    try:
+        if connection.execute('PRAGMA user_version').fetchone()[0] < JOBS_LAYOUT:
+            return 0
+        names = [name for (name,) in connection.execute('SELECT path FROM transcripts WHERE job_version < ?',
+                                                         (JOB_VERSION,))]
+    except sqlite3.OperationalError:
+        return 0  # the file there, its tables not yet: a first scan just began
+    finally:
+        connection.close()
+    since, count = (now - timedelta(weeks=BACKFILL_WEEKS)).timestamp(), 0
+    for name in names:
+        with contextlib.suppress(OSError):  # gone: never backfilled
+            count += (claude / 'projects' / name).stat().st_mtime >= since
+    return count
+
+
+def waiting_line(count: int) -> str:
+    return (f"job figures still filling: {count:,} transcript{'s' if count != 1 else ''} waiting (a background scan "
+            'is reading them)')
 
 
 def input_equivalent(row: Mapping[str, float]) -> float:
@@ -955,10 +986,10 @@ def format_tokens(data: dict | None, jobs: str = '') -> list[str]:
     return lines
 
 
-def _scan_now(root: Path, env: Mapping[str, str], now: datetime,
-              if_older: int | None) -> tuple[int, str, UpdateResult | None, float]:
-    """One foreground scan: (exit code, the line when it did not run, its result, seconds). Busy -> MACHINE_BUSY;
-    another scan running -> 0 with its line; fresh enough -> 0, nothing."""
+def _scan_now(root: Path, env: Mapping[str, str], now: datetime, if_older: int | None,
+              backfill: bool = True) -> tuple[int, str, UpdateResult | None, float]:
+    """One scan now: (exit code, the line when it did not run, its result, seconds). Busy -> MACHINE_BUSY;
+    another scan running -> 0 with its line; fresh enough -> 0, nothing. backfill: as update's."""
     if _fresh_enough(root, now, if_older):
         return 0, '', None, 0.0
     reasons = busy_reasons(env)
@@ -973,7 +1004,7 @@ def _scan_now(root: Path, env: Mapping[str, str], now: datetime,
         if _fresh_enough(root, now, if_older):
             return 0, '', None, 0.0  # a scan finished between the first check and the lock
         started = time.monotonic()
-        result = update(root, now, WARM_MINUTES)
+        result = update(root, now, WARM_MINUTES, backfill)
         return 0, '', result, time.monotonic() - started
     finally:
         _release_lock(root)
@@ -993,11 +1024,14 @@ def _failed_line(root: Path, now: datetime, error: Exception) -> str:
     return f'Token scan failed: {line} (logged in {log_path(root)}).'
 
 
-def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
+def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace,
+               start_scan: Callable[[Path, int | None], bool] | None = None) -> int:
     """`tokens [--json] [--weeks N] [--project NAME] [--no-update]`: an update first (busy or another scan running:
     one line, then the stored numbers), then the view. `tokens --jobs [--weeks N] [--json]`: the same update, then
     tokens per finished job of the working folder's project (sessions_tokens_jobs). `tokens --update [--detach]
-    [--if-older MINUTES] [--quiet]`: bring the store up to date only."""
+    [--if-older MINUTES] [--quiet]`: bring the store up to date only, the job backfill too (spec item 5). The views'
+    scan leaves the backfill to a detached scan (start_scan, default start_detached_update), started while any
+    transcript waits for it, and say how many wait."""
     as_json = bool(getattr(args, 'json', False))
     try:
         if args.detach:
@@ -1010,7 +1044,8 @@ def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse
         if args.update:
             try:
                 code, held, result, seconds = _scan_now(root, env, now, args.if_older)
-            except StoreTooNew:
+            except StoreTooNew as error:
+                _log(root, [f'{now.isoformat()} scan: {error}'])  # a detached scan prints to nothing
                 raise
             except Exception as error:
                 print(_failed_line(root, now, error))
@@ -1020,9 +1055,10 @@ def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse
             elif result is not None and not args.quiet:
                 print(_scanned_line(root, result, seconds))
             return code
+        result = None
         if not getattr(args, 'no_update', False):
             try:
-                _, held, result, seconds = _scan_now(root, env, now, None)
+                _, held, result, seconds = _scan_now(root, env, now, None, backfill=False)
             except StoreTooNew:
                 raise
             except Exception as error:
@@ -1030,6 +1066,11 @@ def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse
             line = held or (_scanned_line(root, result, seconds) if result is not None and result.failed else '')
             if line:
                 print(line, file=sys.stderr if as_json else sys.stdout)  # stdout stays one JSON document
+        waiting = backfill_waiting(root, now)
+        if waiting:
+            if result is not None:  # this scan ran: neither busy nor another scan reading
+                (start_scan or start_detached_update)(root, None)
+            print(waiting_line(waiting), file=sys.stderr if as_json else sys.stdout)
         import sessions_tokens_jobs as per_job  # it imports this module: loaded here, not at the top
         if getattr(args, 'jobs', False):
             report = per_job.job_report(root, None, now, getattr(args, 'weeks', None) or per_job.REPORT_WEEKS)
@@ -1038,7 +1079,8 @@ def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse
         project = getattr(args, 'project', None)
         data = summary(root, now, getattr(args, 'weeks', None) or SUMMARY_WEEKS, project)
         unknown = data is None and bool(project) and summary(root, now, 1) is not None
-        jobs = '' if as_json or data is None else per_job.jobs_line(per_job.job_report(root, None, now))
+        own = project is None or project.casefold() == per_job.working_project().name.casefold()
+        jobs = '' if as_json or data is None or not own else per_job.jobs_line(per_job.job_report(root, None, now))
     except StoreTooNew as error:
         print(error)
         return 1

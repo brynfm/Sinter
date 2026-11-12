@@ -28,7 +28,8 @@ KINDS = (('review', re.compile(r'\b(re-?review|review|audit|security)\b', re.IGN
          ('research', re.compile(r'\b(study|research|check|look into|investigate)\b', re.IGNORECASE)))
 INPUT_FLAG_TIMES = 2  # look: input-equivalent over this many times its kind's median in the window...
 INPUT_FLAG_JOBS = 3  # ...once the kind has this many jobs there, overlapped ones left out
-OVERLAP_START_MINUTES = 10  # ~: two jobs' first calls on one transcript at most this far apart
+OVERLAP_START_MINUTES = 10  # ~: two jobs' first calls on one transcript at most this far apart, the first running on
+SMALL_TOKENS = 100_000  # below it a figure shows in thousands (`55k`), so a small job never reads 0.0M
 REREADS_FLAG = 5  # look: rereads over this
 THINKING_FLAG = 0.7  # look: thinking share of output over this
 LINE_CHARS = 100
@@ -49,6 +50,25 @@ def project_key_of(root: PurePath) -> str:
     """The folder under {claude}/projects Claude Code keeps a project's transcripts in: its path with every character
     but a letter or digit as '-' (C:/Dev/CIDE -> C--Dev-CIDE)."""
     return re.sub(r'[^A-Za-z0-9]', '-', str(root))
+
+
+def main_tree(root: Path) -> Path:
+    """A linked worktree's main tree (its `.git` file's gitdir, that folder's commondir: the main `.git`), where its
+    sessions live; any other folder as given."""
+    try:
+        line = (root / '.git').read_text(encoding='utf-8').strip() if (root / '.git').is_file() else ''
+        if not line.startswith('gitdir:'):
+            return root
+        admin = root / line.removeprefix('gitdir:').strip()  # absolute, or relative to the worktree
+        common = Path(os.path.normpath(admin / (admin / 'commondir').read_text(encoding='utf-8').strip()))
+    except OSError:
+        return root  # no commondir: a submodule's or a repository's own gitdir
+    return common.parent if common.name == '.git' else root
+
+
+def working_project() -> Path:
+    """The working folder's project: its root, a worktree's main tree."""
+    return main_tree(project_root(Path.cwd()))
 
 
 def _same_key(stored: str, wanted: str) -> bool:
@@ -91,19 +111,22 @@ def _merged(rows: Iterable[dict]) -> dict[str, dict]:
 
 
 def overlapped(rows: Iterable[dict]) -> set[str]:
-    """Jobs started close together: on a session transcript, another job's first call there at most
-    OVERLAP_START_MINUTES from this job's first call there. Coming back to a job later is no overlap (a coordinator
-    returns to its jobs all day); none ('') is no job. First call, not the go event: the store keeps no go time."""
-    starts: dict[str, list[tuple[str, float]]] = {}
+    """Jobs run together: on a session transcript, two jobs whose first calls there are at most OVERLAP_START_MINUTES
+    apart, the earlier's last call there after the later's first. Back to back (one ended, the next began) or coming
+    back to a job later (a coordinator returns to its jobs all day) is no overlap; none ('') is no job. First call,
+    not the go event: the store keeps no go time. A job resumed later on one transcript keeps a late last call there,
+    so stays marked: exact needs per-run spans (ledger ruling)."""
+    spans: dict[str, list[tuple[str, float, float]]] = {}
     for row in rows:
         if row['job']:
-            for path, first, _ in row['spans']:
-                starts.setdefault(path, []).append((row['job'], first))
+            for path, first, last in row['spans']:
+                spans.setdefault(path, []).append((row['job'], first, last))
     found: set[str] = set()
-    for jobs in starts.values():
-        for index, (job, first) in enumerate(jobs):
-            for other, start in jobs[index + 1:]:
-                if other != job and abs(first - start) <= OVERLAP_START_MINUTES * 60:
+    for jobs in spans.values():
+        for index, (job, first, last) in enumerate(jobs):
+            for other, start, end in jobs[index + 1:]:
+                earlier_last, later_first = (last, start) if first <= start else (end, first)
+                if other != job and abs(first - start) <= OVERLAP_START_MINUTES * 60 and earlier_last > later_first:
                     found |= {job, other}
     return found
 
@@ -114,6 +137,7 @@ def _median(values: list[float]) -> float | None:
 
 def _entry(job: dict, row: dict, week: str, overlap: bool) -> dict:
     output, thought = row['output'], row['thinking'] + row['thinking_estimated']
+    raw_input = row['uncached'] + row['cache_write'] + row['cache_read']  # unweighted, as the tool tokens
     return {'id': job['id'], 'job': f"j{job['id']}",
             'kind': job_kind(job['title'], job['plan_file'], job['plan_total']), 'title': job['title'],
             'closedAt': job['closed_at'], 'week': week,
@@ -122,7 +146,7 @@ def _entry(job: dict, row: dict, week: str, overlap: bool) -> dict:
             'thinking': row['thinking'], 'thinkingEstimated': row['thinking_estimated'],
             'thinkingShare': thought / output if output else None, 'agents': row['agents'], 'reads': row['reads'],
             'rereads': row['rereads'], 'overlap': overlap, 'flags': [],
-            'tools': [{'name': name, 'tokens': tokens}
+            'tools': [{'name': name, 'tokens': tokens, 'share': tokens / raw_input if raw_input else None}
                       for name, tokens in sorted(row['tools'].items(), key=lambda item: (-item[1], item[0]))]}
 
 
@@ -208,7 +232,7 @@ def job_report(claude: Path, project: Path | None, now: datetime, weeks: int = R
     connection = read_store(claude)
     if connection is None:
         return None
-    project = project or project_root(Path.cwd())
+    project = project or working_project()
     wanted = project_key_of(project)
     try:
         stored = {path.split('/', 1)[0] for (path,) in connection.execute('SELECT path FROM transcripts')}
@@ -221,6 +245,10 @@ def job_report(claude: Path, project: Path | None, now: datetime, weeks: int = R
         connection.close()
     data = report_data(rows, finished_jobs(project), jobless, now, weeks)
     return {'project': project.as_posix(), 'projectKeys': keys, **data}
+
+
+def _amount(tokens: float) -> str:
+    return f'{_millions(tokens)}M' if tokens >= SMALL_TOKENS else _thousands(tokens)
 
 
 def _wrapped(text: str, indent: str = '  ') -> list[str]:
@@ -241,9 +269,9 @@ def _job_lines(entry: dict) -> list[str]:
         think = '≈' + think
     title = entry['title'] if len(entry['title']) <= TITLE_CHARS else entry['title'][:TITLE_CHARS - 1] + '…'
     lines = [f"{'~' if entry['overlap'] else ' '}{entry['job']:<7}{entry['kind']:<9}{title:<32}"
-             f"{_millions(entry['inputEquivalent']):>8}{_thousands(entry['output']):>8}{think:>7}"
+             f"{_amount(entry['inputEquivalent']):>8}{_thousands(entry['output']):>8}{think:>7}"
              f"{entry['agents']:>8,}{entry['rereads']:>9,}".rstrip()]
-    tools = ' · '.join(f"{tool['name'].removeprefix('tool:')} {_thousands(tool['tokens'])}"
+    tools = ' · '.join(f"{tool['name'].removeprefix('tool:')} {_share_percent(tool['share'])}"
                        for tool in entry['tools'][:TOOLS_SHOWN])
     if tools:
         lines += _wrapped(f'{INDENT}tools: {tools}', INDENT)
@@ -258,7 +286,7 @@ def _kind_line(row: dict) -> str:
     median = row['medianInputEquivalent']
     rereads = row['medianRereads']
     change = '-' if row['change'] is None else f"{row['change']:+.0%}"
-    return (f"  {row['week']:<10}{row['kind']:<10}{jobs:>8}{'-' if median is None else _millions(median):>13}"
+    return (f"  {row['week']:<10}{row['kind']:<10}{jobs:>8}{'-' if median is None else _amount(median):>13}"
             f"{_share_percent(row['medianThinkingShare']):>11}{'-' if rereads is None else f'{rereads:g}':>13}"
             f"  {change}")
 
@@ -267,13 +295,15 @@ def _footnotes(data: dict) -> list[str]:
     weights = ', '.join(f'{name} {weight:g}' for name, weight in INPUT_EQUIVALENT_WEIGHTS.items())
     none = data['none']
     jobless = data['joblessTranscripts']
-    notes = [f'In-eq M: input-equivalent tokens ({weights}), all of a job\'s calls in any week. Out includes '
-             'thinking; Think = thinking share of output; Rereads = Read calls of a range already read.',
-             f'~ = started within {OVERLAP_START_MINUTES} min of another job on one transcript (first calls): left '
-             'out of the medians and the input flag.',
+    notes = [f"In-eq: input-equivalent tokens ({weights}), the session's and its agents' calls, any week. Out "
+             'includes thinking; Think = thinking share of output; Rereads = Read calls of a range already read.',
+             "tools: a tool's results as a share of the job's input, unweighted (a cache read counts whole), summed "
+             'over every call they stayed in context.',
+             f'~ = started within {OVERLAP_START_MINUTES} min of another job on one transcript (first calls) while '
+             'that one still ran: left out of the medians and the input flag.',
              f"look: input over {INPUT_FLAG_TIMES}x its kind's median (at least {INPUT_FLAG_JOBS} jobs of the kind), "
              f'over {REREADS_FLAG} rereads, thinking over {_share_percent(THINKING_FLAG)}.',
-             f"none (no job current): {_millions(none['inputEquivalent'])}M input-equivalent, "
+             f"none (no job current): {_amount(none['inputEquivalent'])} input-equivalent, "
              f"{_share_percent(none['share'])} of this project's job figures.",
              f"Thinking marked ≈ is estimated from its text: {_share_percent(data['estimatedThinkingShare'])} of the "
              'thinking shown.',
@@ -285,8 +315,12 @@ def _footnotes(data: dict) -> list[str]:
              f'attribution, older than {BACKFILL_WEEKS} weeks or gone.']
     if data['withoutFigures']:
         count = data['withoutFigures']
-        notes.append(f"{count:,} finished job{'s have' if count != 1 else ' has'} no token figures: never current in "
-                     'a transcript of this project.')
+        notes.append(f"{count:,} finished job{'s have' if count != 1 else ' has'} no token figures: no stored call "
+                     'of this project ran while it was current (set by the coordinator mod or `job new` only, its '
+                     f'transcripts older than {BACKFILL_WEEKS} weeks or gone).')
+    if len(data['weeks']) > BACKFILL_WEEKS:
+        notes.append(f'Weeks more than {BACKFILL_WEEKS} back may be partial: transcripts already older than that '
+                     'when job figures began have none.')
     return [line for note in notes for line in _wrapped(note)]
 
 
@@ -303,11 +337,11 @@ def format_job_report(data: dict | None) -> list[str]:
     elif not data['jobs']:
         lines.append('No finished job with token figures in these weeks.')
     else:
-        lines.append(f"{'':1}{'Job':<7}{'Kind':<9}{'Title':<32}{'In-eq M':>8}{'Out':>8}{'Think':>7}{'Agents':>8}"
+        lines.append(f"{'':1}{'Job':<7}{'Kind':<9}{'Title':<32}{'In-eq':>8}{'Out':>8}{'Think':>7}{'Agents':>8}"
                      f"{'Rereads':>9}")
         for entry in data['jobs']:
             lines += _job_lines(entry)
-        lines += ['', f"  {'Week':<10}{'Kind':<10}{'Jobs':>8}{'Med in-eq M':>13}{'Med think':>11}{'Med rereads':>13}"
+        lines += ['', f"  {'Week':<10}{'Kind':<10}{'Jobs':>8}{'Med in-eq':>13}{'Med think':>11}{'Med rereads':>13}"
                       '  In-eq vs week before']
         lines += [_kind_line(row) for row in data['kinds']]
     return lines + [''] + _footnotes(data)
@@ -319,5 +353,5 @@ def jobs_line(data: dict | None) -> str:
         return ''
     median = data['medianInputEquivalent']
     return (f"Jobs done, last {len(data['weeks'])} weeks: {len(data['jobs']):,}, median input-equivalent "
-            f"{'-' if median is None else _millions(median) + 'M'}, look: {data['flags']:,} "
+            f"{'-' if median is None else _amount(median)}, look: {data['flags']:,} "
             '(sessions.py tokens --jobs).')
