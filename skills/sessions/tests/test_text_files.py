@@ -81,11 +81,11 @@ def test_raise_keeps_a_text_file_outside_the_scratch_folders_and_deletes_one_in_
     (claude / 'cide' / 'installed.json').write_text(f'{{"cide": "{cide.as_posix()}"}}', encoding='utf-8')
     cide.mkdir()
     report = written(tmp_path / 'docs' / 'report.md', 'What failed.')
-    assert raised.run_raise(claude, NOW, 'Board: a row is cut off', str(report), 'Acme') == 0
+    assert raised.run_raise(claude, NOW, 'Board: a row is cut off', str(report)) == 0
     assert report.exists()
     assert f'Kept {report}: not a scratch file.' in capsys.readouterr().out
     scratch = written(temp_root / 'body.md', 'What failed.')
-    assert raised.run_raise(claude, NOW, 'Board: another', str(scratch), 'Acme') == 0
+    assert raised.run_raise(claude, NOW, 'Board: another', str(scratch)) == 0
     assert not scratch.exists()
 
 
@@ -166,10 +166,10 @@ def test_raise_reads_a_utf16_body_whole_and_refuses_a_cp1252_one_keeping_it(tmp_
     (claude / 'cide' / 'installed.json').write_text(f'{{"cide": "{cide.as_posix()}"}}', encoding='utf-8')
     cide.mkdir()
     body = written(temp_root / 'body.md', '﻿What failed: café.', 'utf-16-le')
-    assert raised.run_raise(claude, NOW, 'Board: utf16', str(body), 'Acme') == 0
+    assert raised.run_raise(claude, NOW, 'Board: utf16', str(body)) == 0
     issue = next((cide / 'issues').glob('*.md'))
     assert 'What failed: café.' in issue.read_text(encoding='utf-8')
     bad = written(temp_root / 'bad.md', 'What failed: café.', 'cp1252')
     with pytest.raises(sessions.Refusal, match='is not UTF-8 text'):
-        raised.run_raise(claude, NOW, 'Board: cp1252', str(bad), 'Acme')
+        raised.run_raise(claude, NOW, 'Board: cp1252', str(bad))
     assert bad.exists()

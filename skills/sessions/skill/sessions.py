@@ -161,7 +161,7 @@ from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template)
 from sessions_coordination import holder_running, project_coordinator
-from sessions_directory import build_directory, format_directory, _holder_name, _utf8_output
+from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
 from sessions_setup import kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
@@ -456,10 +456,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'strays':
         return run_strays(args.json, args.stop)
     if args.command == 'raise':
-        return run_raise(root, now, args.title, args.text_file, Path.cwd().name)
+        return run_raise(root, now, args.title, args.text_file)
     if args.command == 'raised':
-        if args.post:
-            return post_raised(Path(args.post))
+        if args.post:  # a public GitHub write: the user's terminal only (F1)
+            _terminal_only(env)
+            return post_raised(root, Path(args.post))
         if args.refresh:
             refresh_raised(root, now)  # detached, nothing reads its output: the cache holds why it failed
             return 0

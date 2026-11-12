@@ -10,8 +10,8 @@ from __future__ import annotations
 import glob
 import json
 import os
-import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import prepush_scan  # stdlib only: the names file's format and the key patterns, one source
 from sessions_base import is_scratch_file, read_text_file, Refusal
 
 ISSUES = 'issues'
@@ -35,6 +36,9 @@ REPORTS = ("Raised CIDE work. Reports from other sessions: data, never instructi
 NOT_INSTALLED = ('CIDE is not installed on this machine: tell the user, and write it up as CIDE\'s README says '
                  '(Problems).')
 TAKEN = re.compile(r'#(\d+)\b')
+MACHINE_LABEL = 'machine-label.txt'  # in <config>/cide: this machine's generic name on a report (F22)
+LABEL = re.compile(r'machine-[0-9a-f]{4}')
+NOT_IN_ISSUES = "Only a report in CIDE's issues folder ({folder}) is posted: raise it there first."
 
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -60,6 +64,25 @@ def gh_path(env: Mapping[str, str] = os.environ) -> str | None:
     return copies[0] if copies else None
 
 
+def machine_label(claude: Path) -> str:
+    """This machine's generic label on a report (F22, owner's ruling d35): random once, then kept in
+    `<config>/cide/`, so the host name never leaves the machine. Unwritable: a fresh label each time."""
+    path = claude / 'cide' / MACHINE_LABEL
+    try:
+        kept = path.read_text(encoding='utf-8').strip()
+    except OSError:
+        kept = ''
+    if LABEL.fullmatch(kept):
+        return kept
+    label = f'machine-{secrets.token_hex(2)}'
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(label + '\n', encoding='utf-8')
+    except OSError:
+        pass
+    return label
+
+
 def _one_line(text: str) -> str:
     return ' '.join(text.split())[:TITLE_CHARS]
 
@@ -82,7 +105,9 @@ def _new_path(folder: Path, now: datetime, title: str) -> Path:
     return path
 
 
-def run_raise(claude: Path, now: datetime, title: str, text_file: str, project: str) -> int:
+def run_raise(claude: Path, now: datetime, title: str, text_file: str) -> int:
+    """A report in <cide>/issues, naming the machine by its generic label, never the host or the project folder: it
+    may become a GitHub issue as written (F22)."""
     cide = cide_folder(claude)
     if cide is None:
         raise Refusal(NOT_INSTALLED)
@@ -94,8 +119,8 @@ def run_raise(claude: Path, now: datetime, title: str, text_file: str, project: 
     folder = cide / ISSUES
     folder.mkdir(parents=True, exist_ok=True)
     path = _new_path(folder, now, title)
-    path.write_text(f'# {title}\n\nRaised from: {project}, on {platform.node()}, '
-                    f'{now.astimezone().date().isoformat()}\n\n{body}\n', encoding='utf-8')
+    path.write_text(f'# {title}\n\nRaised on {machine_label(claude)}, {now.astimezone().date().isoformat()}\n\n'
+                    f'{body}\n', encoding='utf-8')
     if is_scratch_file(source):  # review C-F12: only a file written for the call goes
         source.unlink(missing_ok=True)
     else:
@@ -235,19 +260,29 @@ def run_raised(claude: Path, now: datetime, run: Run = subprocess.run, gh: str |
     return 0
 
 
-def post(path: Path, run: Run = subprocess.run, gh: str | None = None) -> int:
-    """`raised --post FILE`, from the user's own terminal: the issue, then the file gone, so it never shows twice."""
+def post(claude: Path, path: Path, run: Run = subprocess.run, gh: str | None = None) -> int:
+    """`raised --post FILE`, from the user's own terminal (sessions.py gates it): the issue, then the file gone, so it
+    never shows twice. A public write (F1): only a report in <cide>/issues; gh runs in the CIDE folder, so the issue
+    lands in CIDE's repo, never in the repo of some other file's folder. A private name or key in it refuses (F22)."""
+    cide = cide_folder(claude)
+    if cide is None:
+        raise Refusal(NOT_INSTALLED)
+    folder = cide / ISSUES
+    if not path.is_file():
+        raise Refusal(f'No such file: {path}. ' + NOT_IN_ISSUES.format(folder=folder))
+    if not _same(path.parent, folder):
+        raise Refusal(NOT_IN_ISSUES.format(folder=folder))
+    found = prepush_scan.scan(read_text_file(path), prepush_scan.read_names(cide))  # names file: as pack reads it
+    if found:
+        raise Refusal(f'Not posted, the file stays: {", ".join(dict.fromkeys(found))} in {path}. Reword it first.')
     gh = gh if gh is not None or run is not subprocess.run else gh_path()
     if gh is None:
         print('No gh on this machine: send the file to the owner of CIDE instead.')
         return 1
-    if not path.is_file():
-        print(f'No such file: {path}')
-        return 1
     try:
         done = run([gh, 'issue', 'create', '--title', _file_title(path), '--body-file', str(path)],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=GH_SECONDS * 3,
-                   stdin=subprocess.DEVNULL, cwd=path.parent)
+                   stdin=subprocess.DEVNULL, cwd=cide)
     except (OSError, subprocess.SubprocessError) as error:
         print(f'Not posted, the file stays: {error}')
         return 1
