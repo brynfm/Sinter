@@ -5,7 +5,9 @@
 // command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
 export type Shell = 'bash' | 'powershell'
-export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell }
+// env: the `NAME=value` assignments the command's own prefix sets (`X=1 cmd`, `env X=1 cmd`, PowerShell `$env:X = 1`);
+// present only when there are any.
+export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell; env?: string[] }
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
 export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
 
@@ -608,12 +610,14 @@ const build = (
     redirectedIn = false
     target = null
     for (const w of ws) for (const body of w.subs) out.push(...run(body, shell, dir, home, false, st))
+    const env: string[] = []
     const argv = normalize(
       ws.map(w => w.v),
       shell,
+      env,
     )
     if (argv.length === 0) return
-    out.push({ argv, stdin, dir, shell })
+    out.push(env.length > 0 ? { argv, stdin, dir, shell, env } : { argv, stdin, dir, shell })
     const name = cmdName(argv[0])
     if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
     else out.push(...nested(name, argv, shell, dir, home, stdin, st))
@@ -701,13 +705,13 @@ const RUNNERS: Record<string, RegExp> = {
 }
 const SUDO_VALUES = /^(-[ugChpDrtUT]|--(user|group|close-from|host|prompt|chdir|role|type|other-user|command-timeout))$/
 
-// The words a launch prefix runs, or null when `a` starts with none.
-const launcher = (a: string[]): string[] | null => {
+// The words a launch prefix runs, or null when `a` starts with none. Assignments it skips go to `env`.
+const launcher = (a: string[], env: string[]): string[] | null => {
   const name = cmdName(a[0])
   if (name === 'sudo' || name === 'doas') {
     const rest = a.slice(pastOptions(a, SUDO_VALUES))
     let i = 0
-    while (i < rest.length && ASSIGN.test(rest[i])) i++
+    while (i < rest.length && ASSIGN.test(rest[i])) env.push(rest[i++])
     return rest.slice(i)
   }
   const values = Object.hasOwn(RUNNERS, name) ? RUNNERS[name] : undefined
@@ -717,30 +721,40 @@ const launcher = (a: string[]): string[] | null => {
   return a.slice(run).slice(pastOptions(a.slice(run), values))
 }
 
-const normalize = (argv: string[], shell: Shell): string[] => {
+// `env` collects the assignments dropped on the way (Command.env).
+const normalize = (argv: string[], shell: Shell, env: string[] = []): string[] => {
   // PowerShell's stop-parsing `--%` hands the rest of the line to the program as it stands: drop the marker so the
   // rules see the arguments (Fable review C2).
   let a = shell === 'powershell' ? argv.filter(word => word !== '--%') : argv.slice()
   while (a.length > 0) {
     const first = a[0]
-    const launched = launcher(a) // D-F6: sudo and the Python runners, real programs in either shell
+    const launched = launcher(a, env) // D-F6: sudo and the Python runners, real programs in either shell
     if (launched !== null) {
       a = launched
       continue
     }
     if (shell === 'powershell') {
       if (first === '&' || first === '.') a = a.slice(1)
-      else if (/^\$[\w:]+$/.test(first) && /^[-+*/%]?=$/.test(a[1] ?? '')) a = a.slice(2)
+      else if (/^\$[\w:]+$/.test(first) && /^[-+*/%]?=$/.test(a[1] ?? '')) {
+        if (/^\$env:/i.test(first) && a[1] === '=') env.push(`${first.slice(5)}=${a[2] ?? ''}`)
+        a = a.slice(2)
+      }
       else if (PS_KEYWORDS.has(first.toLowerCase())) a = a.slice(1)
       else return a
       continue
     }
     const name = cmdName(first)
-    if (BASH_KEYWORDS.has(first) || ASSIGN.test(first)) a = a.slice(1)
+    if (ASSIGN.test(first)) {
+      env.push(first)
+      a = a.slice(1)
+    } else if (BASH_KEYWORDS.has(first)) a = a.slice(1)
     else if (BASH_DROP.has(first)) return []
     else if (name === 'env') {
       let i = 1
-      while (i < a.length && (a[i].startsWith('-') || ASSIGN.test(a[i]))) i += a[i] === '-u' ? 2 : 1
+      while (i < a.length && (a[i].startsWith('-') || ASSIGN.test(a[i]))) {
+        if (ASSIGN.test(a[i])) env.push(a[i])
+        i += a[i] === '-u' ? 2 : 1
+      }
       a = a.slice(i)
     } else if (name === 'command') {
       if (a[1] === '-v' || a[1] === '-V') return []

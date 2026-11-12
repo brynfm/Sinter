@@ -1,7 +1,6 @@
-// The guard's rules (design §4.2). G1, python with no program, and G5, a search over a whole drive (drivesearch.ts),
-// apply everywhere. G2-G4, the git rules, apply only in a project set up for /sessions, where several sessions share
-// one working tree. Pure: the caller says
-// which directories belong to such a project (`sessionsAt`; undefined = not known, rules off) and what an
+// The guard's rules (design §4.2). G1, python with no program, G5, a search over a whole drive (drivesearch.ts), and
+// G8, headless claude without an explicit non-Fable model, apply everywhere. G2-G4, the git rules, apply only in a
+// project set up for /sessions, where several sessions share one working tree. Pure: the caller says which directories belong to such a project (`sessionsAt`; undefined = not known, rules off) and what an
 // absolute path is on disk (`kindOf`; undefined = not known or not there).
 
 import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
@@ -12,10 +11,17 @@ export type KindOf = (path: string) => 'file' | 'dir' | 'other' | undefined
 
 export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = () => undefined): string | null => {
   // An uncertain parse is judged too: what was read is what the shell runs (shell.ts header).
+  const lineEnv = new Map<string, string>() // G8: model variables set so far in this call, by name
   for (const cmd of parsed.commands) {
     const tooWide = driveSearch(cmd, parsed.home)
     if (tooWide) return tooWide
     const name = cmdName(cmd.argv[0])
+    setModelEnv(cmd, lineEnv)
+    if (CLAUDE.test(name)) {
+      const refused = headlessClaude(cmd, lineEnv)
+      if (refused) return refused
+      continue
+    }
     if (PYTHON.test(name)) {
       const refused = python(name, cmd)
       if (refused) return refused
@@ -102,6 +108,71 @@ const python = (name: string, cmd: Command): string | null => {
     "A tool call has no console, so Python's prompt prints errors without end (one such call wrote 266 GB, " +
     '2026-09-30). Give it a program: `python -c "..."`, `python -m <module>`, a script file, or in Bash a heredoc ' +
     "on stdin (`python - <<'EOF'`). In PowerShell a here-string is an argument, not stdin."
+  )
+}
+
+// ---- G8 (j116 D6): headless claude bills usage credits without asking when it runs Fable, and with no --model it
+// runs the default model, which can be Fable. So `-p`/`--print` needs an explicit non-Fable --model.
+
+const CLAUDE = /^claude(\.cmd|\.ps1|\.bat)?$/
+// Variables that choose a model: the main one, subagents', and what an alias (`--model opus`) resolves to.
+const MODEL_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_SUBAGENT_MODEL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL)$/
+const CLAUDE_SUBCOMMANDS = new Set([
+  'mcp', 'plugin', 'plugins', 'config', 'doctor', 'update', 'upgrade', 'install', 'setup-token', 'migrate-installer', 'auth',
+])
+
+// Alias `fable` (any suffix: `fable[1m]`) or an id holding `claude-fable`, any case.
+export const isFable = (model: string): boolean => {
+  const m = model.trim().toLowerCase()
+  return /^fable(\W|$)/.test(m) || m.includes('claude-fable')
+}
+
+// Model variables this command sets for itself or for the commands after it in the call.
+const setModelEnv = (cmd: Command, lineEnv: Map<string, string>) => {
+  const words = [...(cmd.env ?? [])]
+  const first = cmd.argv[0]
+  if (['export', 'declare', 'typeset'].includes(first)) words.push(...cmd.argv.slice(1))
+  else if (/^\$env:/i.test(first)) words.push(first.slice(5)) // PowerShell `$env:X='v'`, one word
+  for (const word of words) {
+    const at = word.indexOf('=')
+    if (at > 0 && MODEL_ENV.test(word.slice(0, at))) lineEnv.set(word.slice(0, at), word.slice(at + 1))
+  }
+}
+
+const headlessClaude = (cmd: Command, lineEnv: Map<string, string>): string | null => {
+  const a = cmd.argv
+  if (CLAUDE_SUBCOMMANDS.has(a[1] ?? '')) return null
+  let print = false
+  let model: string | null = null
+  let fallback: string | null = null
+  for (let i = 1; i < a.length; i++) {
+    const x = a[i]
+    if (x === '--') break
+    if (/^(-h|--help|-v|--version)$/.test(x)) return null
+    if (x === '-p' || x === '--print' || /^-[a-z]*p[a-z]*$/i.test(x)) print = true
+    const attached = /^--(model|fallback-model)=(.*)$/.exec(x)
+    let flag: string | null = null
+    let value: string | null = null
+    if (attached) [flag, value] = [attached[1], attached[2]]
+    else if (x === '--model' || x === '--fallback-model') [flag, value] = [x.slice(2), a[++i] ?? '']
+    if (flag === 'model') model = value
+    else if (flag === 'fallback-model') fallback = value
+  }
+  if (!print) return null
+  const envFable = [...lineEnv].find(([, value]) => isFable(value))
+  let why: string | null = null
+  if (model === null || model.trim() === '')
+    why = envFable
+      ? `${envFable[0]}=${envFable[1]} in the env is Fable; pass --model`
+      : lineEnv.size > 0 ? 'a model set in the env is not checked here; pass --model' : 'no --model'
+  else if (/[$`]/.test(model)) why = `--model ${model} is not readable before it runs`
+  else if (isFable(model)) why = `--model ${model} is Fable`
+  else if (fallback !== null && isFable(fallback)) why = `--fallback-model ${fallback} is Fable`
+  else if (envFable) why = `${envFable[0]}=${envFable[1]} in the env is Fable`
+  if (why === null) return null
+  return (
+    'guard G8: headless claude (-p) bills usage credits without asking when it runs Fable (the default model can be ' +
+    `Fable). Pass an explicit non-Fable model: --model opus. Here: ${why}.`
   )
 }
 

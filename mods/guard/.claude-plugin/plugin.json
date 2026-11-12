@@ -1,7 +1,7 @@
 {
   "name": "guard",
   "version": "0.1.0",
-  "description": "Refuses shell commands that break the shared-tree rules: python with no program and a search over a whole drive anywhere; sweeping git add, pathless commits and tree-wide restores in projects set up for /sessions. Caps each subagent's context: tells it at 80% of its cap, refuses its tool calls at the cap. Tells the main session once at 90% of its autoCompactWindow to rewrite handoff.md. Stops the background commands a subagent left running when it reports. After an Agent call, names agent worktrees that have nothing unmerged, are removable, kept a day or too many.",
+  "description": "Refuses shell commands that break the shared-tree rules: python with no program, a search over a whole drive and headless claude (-p) without an explicit non-Fable --model anywhere; sweeping git add, pathless commits and tree-wide restores in projects set up for /sessions. Caps each subagent's context: tells it at 80% of its cap, refuses its tool calls at the cap. Tells the main session once at 90% of its autoCompactWindow to rewrite handoff.md. Stops the background commands a subagent left running when it reports. After an Agent call, names agent worktrees that have nothing unmerged, are removable, kept a day or too many.",
   "author": {
     "name": "CIDE"
   },
