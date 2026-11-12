@@ -47,7 +47,8 @@ the kind list. An example, placeholders in angle brackets:
    CIDE skill you edited, leave it out of `skills`. Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
    (`vscode_extensions`) and lists the others as `extra`. `--remove-extension <id>` uninstalls one; check first that
-   no other project uses it.
+   no other project uses it. The settings set `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after
+   which CIDE moves work off Fable; set your own value in the list's `settings` `env`.
 5. `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
    `claude plugin install coordinator@cide-mods`; `claude plugin install <each third-party plugin>` the machine
    enables (`settings/shared.json` `enabledPlugins`). Coordinator with no heavy programs: leave out `--config`.
