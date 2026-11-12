@@ -233,7 +233,7 @@ def test_the_lock_is_held_while_a_scan_runs(tmp_path, monkeypatch):
     free(monkeypatch)
     seen = []
 
-    def scan(claude, now, warm):
+    def scan(claude, now, warm, backfill=True):
         seen.append(json.loads((claude / 'cide' / 'tokens.lock').read_text(encoding='utf-8'))['pid'])
         return store.UpdateResult(0, 0, 0, 0)
 

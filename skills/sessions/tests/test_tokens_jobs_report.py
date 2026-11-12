@@ -153,7 +153,7 @@ def test_two_jobs_started_close_together_on_one_transcript_are_marked(tmp_path):
     limit = report.OVERLAP_START_MINUTES * 60
     tokens_db(tmp_path, calls=[
         call('s1', '', (0, 99_999), uncached=M),  # none starts with everything: never an overlap
-        call('s1', 'j1', (0, 50), uncached=10 * M), call('s1', 'j2', (180, 300), uncached=10 * M),  # 3 min apart
+        call('s1', 'j1', (0, 400), uncached=10 * M), call('s1', 'j2', (180, 300), uncached=10 * M),  # 3 min apart
         call('s2', 'j3', (0, 3 * HOUR), uncached=M),  # j3 comes back to s2 after j4: no overlap
         call('s2', 'j4', (2 * HOUR, 2 * HOUR + 60), uncached=2 * M),
         call('s3', 'j5', (0, 10), uncached=2 * M),  # j1's start time on another transcript: no overlap
@@ -172,7 +172,7 @@ def test_two_jobs_started_close_together_on_one_transcript_are_marked(tmp_path):
 def test_a_job_started_on_the_limit_after_another_is_marked_on_any_transcript_it_shares(tmp_path):
     database(tmp_path, [done(n, f'Build {n}') for n in range(1, 4)])
     tokens_db(tmp_path, calls=[
-        call('s1', 'j1', (0, 60), uncached=M), call('s1', 'j2', (report.OVERLAP_START_MINUTES * 60, HOUR), uncached=M),
+        call('s1', 'j1', (0, 700), uncached=M), call('s1', 'j2', (report.OVERLAP_START_MINUTES * 60, HOUR), uncached=M),
         call('s2', 'j3', (0, 60), uncached=M), call('s4', 'j1', (5 * HOUR, 6 * HOUR), uncached=M)])
     assert {job: entry['overlap'] for job, entry in entries(build(tmp_path)).items()} == \
         {'j1': True, 'j2': True, 'j3': False}
@@ -243,6 +243,8 @@ def test_the_footnotes_say_what_none_holds_estimates_and_jobless_transcripts(tmp
     for needle in ('none (no job current): 3.0M input-equivalent, 75% of', '≈40%',
                    'estimated from its text: 25% of the thinking shown', 'read through Bash are not counted',
                    'the coordinator mod set', '`job new` (its id is only in the answer)', 'after /clear counts as none',
+                   "the session's and its agents' calls, any week", "share of the job's input, unweighted",
+                   'set by the coordinator mod or `job new` only',
                    '2 transcripts have no job figures',
                    f'~ = started within {report.OVERLAP_START_MINUTES} min of another job on one transcript',
                    f'older than {store.BACKFILL_WEEKS} weeks', '1 finished job has no token figures',
@@ -280,7 +282,7 @@ def test_jobs_json_has_its_shape_and_null_before_a_scan(tmp_path, monkeypatch, c
     assert set(data['jobs'][0]) == {'id', 'job', 'kind', 'title', 'closedAt', 'week', 'inputEquivalent', 'calls',
                                     'uncached', 'cacheWrite', 'cacheRead', 'output', 'thinking', 'thinkingEstimated',
                                     'thinkingShare', 'agents', 'reads', 'rereads', 'tools', 'overlap', 'flags'}
-    assert data['jobs'][0]['tools'] == [{'name': 'tool:Read', 'tokens': 40}]
+    assert data['jobs'][0]['tools'] == [{'name': 'tool:Read', 'tokens': 40, 'share': 40 / M}]
     assert set(data['kinds'][0]) == {'week', 'kind', 'jobs', 'overlapped', 'medianInputEquivalent',
                                      'medianThinkingShare', 'medianRereads', 'priorMedianInputEquivalent', 'change'}
     assert data['projectKeys'] == [key_of(tmp_path)]
@@ -315,3 +317,72 @@ def test_on_windows_a_drive_letter_in_either_case_is_the_same_project(tmp_path):
     tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M), call('s2', 'j1', (20, 30), key=other, uncached=M)])
     data = build(tmp_path)
     assert entries(data)['j1']['inputEquivalent'] == 2 * M and sorted(data['projectKeys']) == sorted([own, other])
+
+
+# -- final fix pass (.superpowers/j71-final-review.md, ledger)
+
+def test_back_to_back_jobs_are_not_marked_and_interleaved_ones_are(tmp_path):
+    database(tmp_path, [done(n, f'Build {n}') for n in range(1, 5)])
+    tokens_db(tmp_path, calls=[
+        call('s1', 'j1', (0, 50), uncached=M), call('s1', 'j2', (180, 300), uncached=M),  # j1 ended before j2 began
+        call('s2', 'j3', (0, 400), uncached=M), call('s2', 'j4', (180, 300), uncached=M)])  # j3 ran on after j4 began
+    assert {job: entry['overlap'] for job, entry in entries(build(tmp_path)).items()} == \
+        {'j1': False, 'j2': False, 'j3': True, 'j4': True}
+
+
+def test_tools_show_their_share_of_the_jobs_raw_input(tmp_path):
+    database(tmp_path, [done(1, 'Build one')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M, cache_write=M, cache_read=2 * M)],
+              tools=[('s1', 'j1', 'tool:Read', 1_240_000), ('s1', 'j1', 'mcp:x', 40_000)])
+    data = build(tmp_path)
+    assert entries(data)['j1']['tools'] == [{'name': 'tool:Read', 'tokens': 1_240_000, 'share': pytest.approx(0.31)},
+                                            {'name': 'mcp:x', 'tokens': 40_000, 'share': pytest.approx(0.01)}]
+    assert 'tools: Read 31% · mcp:x 1%' in text(data)
+
+
+def test_a_job_under_a_tenth_of_a_million_shows_thousands(tmp_path):
+    database(tmp_path, [done(1, 'Build one')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=45_000, output=2000)])
+    lines = report.format_job_report(build(tmp_path))
+    job = next(line for line in lines if line.startswith(' j1'))
+    kind = next(line for line in lines if line.startswith('  2026-W46'))
+    assert ' 55k ' in job and ' 55k ' in kind  # 45k + 2k output x 5; was 0.1 (0.0 under 50k)
+
+
+def test_weeks_past_the_backfill_window_are_said_to_be_partial(tmp_path):
+    database(tmp_path, [done(1, 'Build one')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M)])
+    note = f'Weeks more than {store.BACKFILL_WEEKS} back may be partial'
+    assert note not in ' '.join(text(build(tmp_path, weeks=store.BACKFILL_WEEKS)).split())
+    assert note in ' '.join(text(build(tmp_path, weeks=store.BACKFILL_WEEKS + 1)).split())
+
+
+def test_a_worktree_reports_its_main_trees_project(tmp_path, monkeypatch):
+    database(tmp_path, [done(1, 'Build one')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M)])
+    main = project_of(tmp_path)
+    tree, admin = main / '.claude' / 'worktrees' / 'agent-x', main / '.git' / 'worktrees' / 'agent-x'
+    admin.mkdir(parents=True)
+    tree.mkdir(parents=True)
+    (admin / 'commondir').write_text('../..\n', encoding='utf-8')
+    (tree / '.git').write_text(f'gitdir: {admin.as_posix()}\n', encoding='utf-8')
+    monkeypatch.chdir(tree)
+    data = report.job_report(claude_of(tmp_path), None, NOW)
+    assert data is not None and data['project'] == main.as_posix() and [e['job'] for e in data['jobs']] == ['j1']
+
+
+def test_the_plain_views_jobs_line_is_the_named_projects_only(tmp_path, monkeypatch, capsys):
+    database(tmp_path, [done(1, 'Build one')])
+    monkeypatch.chdir(project_of(tmp_path))
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M)], bucket=True)
+    connection = store.open_store(claude_of(tmp_path))
+    try:
+        connection.execute("INSERT INTO buckets (path, day, project, kind, model, effort, calls, uncached, "
+                           "cache_write, cache_read, output, compactions, compaction_pre, version) VALUES "
+                           "('c--other/s.jsonl', '2026-11-10', 'other', 'main', 'claude-opus', 'high', 1, 10, 0, 0, 5, "
+                           "0, 0, 4)")
+    finally:
+        connection.close()
+    for project, shown in (('other', False), ('demo', True), (None, True)):
+        assert store.run_tokens(claude_of(tmp_path), {}, NOW, args(project=project)) == 0
+        assert ('Jobs done' in capsys.readouterr().out) is shown, project
