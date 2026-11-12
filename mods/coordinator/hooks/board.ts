@@ -199,7 +199,7 @@ export type Board = {
   usage?: { at: string; fiveHour: Usage | null; sevenDay: Usage | null } | null // newest any session saved (sessions.py usage)
   // The accounts the board tracks, then those it asks about (j276 D8); [] with none, absent in older data.
   accounts?: BoardAccount[]
-  fableGuard?: FableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
+  fableGuard?: BoardFableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
   gates?: string[] // the project's gate patterns (sessions.py gates): a command matching one moves its
   // session's job to gates
   jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
@@ -366,6 +366,7 @@ export type BoardAccount = {
   sevenDay: Usage | null
   fiveHour: Usage | null
   fable?: Usage | null // j74: the Fable weekly window (`sessions.py usage --fable`); absent from an older board
+  fableReadAt?: string | null // j116: when that window was probed (a probe finding none included)
   at: string
   active: boolean
   inUse: boolean
@@ -381,7 +382,7 @@ export type Usage = { percentUsed: number; resetsAt: string | null }
 
 // j116 D2: `sessions.py fable --json`'s verdict on the Fable meter (percent of the in-plan Fable allowance) against the
 // share (CIDE_FABLE_SHARE). Steps and spawns read it per session (hooks/fable.ts); the board carries the attended one.
-export type FableGuard = {
+export type BoardFableGuard = {
   verdict: 'fable' | 'opus'
   state: 'under' | 'over' | 'unknown'
   percentUsed: number | null
