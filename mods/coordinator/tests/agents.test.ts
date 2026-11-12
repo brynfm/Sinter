@@ -107,11 +107,12 @@ test('the conversation total: an id counted once, the last 500 kept, cost added'
   expect([kept.ids[0], kept.ids.at(-1)]).toEqual(['x1', 'new'])
 })
 
-test('a brief gets the job as its first line, unless a line already starts Job:', () => {
+test('a brief gets the job as its first line, unless a line is a Job line (the token reader reads it too)', () => {
   expect(withJobLine('Build T2', 7)).toBe('Job: j7\nBuild T2')
   expect(withJobLine('Build T2', null)).toBe('Build T2')
   expect(withJobLine('Read this.\nJob: j3\nBuild.', 7)).toBe('Read this.\nJob: j3\nBuild.')
   expect(withJobLine('Job:j3', 7)).toBe('Job:j3')
   expect(withJobLine('See Job: j3', 7)).toBe('Job: j7\nSee Job: j3')
-  expect(withJobLine(' Job: j3', 7)).toBe('Job: j7\n Job: j3')
+  for (const line of [' Job: j3', 'Job: J3', 'Job: 3', 'job:j3']) expect(withJobLine(line, 7)).toBe(line)
+  expect(withJobLine('Job: none', 7)).toBe('Job: j7\nJob: none')
 })

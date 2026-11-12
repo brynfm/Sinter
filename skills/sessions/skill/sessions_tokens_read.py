@@ -67,14 +67,18 @@ THINKING_CHARS_PER_TOKEN = 4  # thinking text of a call no entry of which carrie
 JOB_TOOL_PREFIXES = ('tool:', 'mcp:')  # categories that are a job's tool tokens
 SESSIONS_TOOLS = frozenset({'mcp__coordinator__sessions'})  # its input: {"args": [...]}, sessions.py's arguments
 AGENT_TOOLS = frozenset({'Agent', 'Task'})
-# A shell text's commands: shlex words, cut at `;` `&&` `||` `|` `&` or a line end outside quotes. A line continued
-# (Bash: `\` at its end, PowerShell: a backtick) is one line. Escape: Bash `\`, PowerShell backtick.
-SHELL_PUNCTUATION = '();<>|&\n'
-SHELL_SEPARATORS = frozenset(';&|\n')  # a punctuation word holding one, and no `<` `>` (`2>&1`), ends a command
+# A shell text's commands: words cut at `;` `&` `|` or a line end outside quotes (`&` of a redirection `2>&1`, `&>`
+# none); a `#` starting a word comments out its line. A line continued (Bash: `\` at its end, PowerShell: a backtick)
+# is one line. Escape: Bash `\`, PowerShell backtick; in double quotes only before `"` or itself.
+SHELL_SEPARATORS = frozenset(';&|\n')
+SHELL_BREAKS = frozenset(' \t\r()<>')  # end a word, not a command
 CONTINUATION = {'Bash': re.compile(r'\\\r?\n'), 'PowerShell': re.compile(r'`\r?\n')}
 SHELL_ESCAPE = {'Bash': '\\', 'PowerShell': '`'}
 SESSIONS_SCRIPT = re.compile(r'(^|.*[\\/])sessions\.py$')  # the script's word: a test_sessions.py is another file
 INTERPRETER = re.compile(r'(.*[\\/])?(python3?(\.\d+)?|py)(\.exe)?', re.I)  # `python`, `python3`, `py`, a path to one
+INTERPRETER_VALUE_OPTIONS = frozenset({'-X', '-W', '--check-hash-based-pycs'})  # the next word is the option's
+INTERPRETER_NO_SCRIPT = frozenset({'-c', '-m'})  # code or a module runs, no script
+ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')  # Bash `NAME=value` before a command
 JOB_WORD = re.compile(r'j(\d+)')  # a whole word: a plan label (`j90B`) is no job
 PROMOTED = re.compile(r'^Closed j(\d+)\b.*\bCurrent: j(\d+)\.[ \t\r]*$', re.M)  # a close's answer: the job made current
 CLOSE_VERBS = frozenset({'done', 'drop', 'dropped'})  # sessions_base JOB_ACTIONS, `dropped` harmless
@@ -82,7 +86,9 @@ CURRENT_VERBS = frozenset({'current', 'reopen'})  # reopen makes the job current
 GO_ANSWER = re.compile(r'\s*Go\b')  # go's answer when it clears the entry; else (Stop ...) the job stays
 EXIT_LINE = re.compile(r'\(exit (\d+)\)\s*$')  # the coordinator tool's last line for a refused command (never is_error)
 JOB_ID = re.compile(r'\bj(\d+)\b')
-BRIEF_JOB = re.compile(r'^\s*Job:\s*j(\d+)\b', re.M)  # an agent brief's `Job: jN` line
+# An agent brief's `Job: jN` line: any case, the j optional, indented. One rule with the coordinator mod's JOB_LINE
+# (mods/coordinator/hooks/agents.ts): a line either reads as a Job line, the other does too.
+BRIEF_JOB = re.compile(r'^\s*Job:\s*j?(\d+)\b', re.M | re.I)
 WORKTREE = re.compile(r'(^|/)\.(?:claude/)?worktrees/[^/]+/')  # `.claude/worktrees/<x>/`, `.worktrees/<x>/`
 WINDOWS_PATH = re.compile(r'^[A-Za-z]:')
 GIT_BASH_DRIVE = re.compile(r'^/([A-Za-z])/')
@@ -333,32 +339,81 @@ def _words(text: str) -> list[str]:
 
 
 def _shell_commands(shell: str, text: str) -> list[list[str]]:
-    """Each sessions.py command's words in a shell text, in order: a command counts when its script word comes first
-    or right after an interpreter word, so one named inside a quoted word (commit message, echo) runs none. An unclosed
-    quote: none."""
-    lexer = shlex.shlex(CONTINUATION[shell].sub(' ', text), posix=True, punctuation_chars=SHELL_PUNCTUATION)
-    lexer.whitespace, lexer.whitespace_split, lexer.escape = ' \t\r', True, SHELL_ESCAPE[shell]
-    try:
-        words = list(lexer)
-    except ValueError:
-        return []
-    commands, command = [], []
-    for word in words + [';']:
-        if not _separator(word):
+    """Each sessions.py command's arguments in a shell text, in order (_script_arguments): a command naming the
+    script elsewhere (echo, grep, a commit message) runs none."""
+    commands: list[list[str]] = []
+    command: list[str] = []
+    for word in _shell_words(shell, text) + [None]:
+        if word is not None:
             command.append(word)
             continue
-        for index, script in enumerate(command):
-            if SESSIONS_SCRIPT.match(script) and (index == 0 or INTERPRETER.fullmatch(command[index - 1])):
-                commands.append(command[index + 1:])
-                break
+        arguments = _script_arguments(command)
+        if arguments is not None:
+            commands.append(arguments)
         command = []
     return commands
 
 
-def _separator(word: str) -> bool:
-    """A punctuation word ending a command; a quoted word of punctuation alone (`"|"`) reads as one too."""
-    return (bool(word) and set(word) <= set(SHELL_PUNCTUATION) and not set(word) & set('<>')
-            and bool(set(word) & SHELL_SEPARATORS))
+def _shell_words(shell: str, text: str) -> list[str | None]:
+    """A shell text's words in order, None where a command ends (SHELL_SEPARATORS outside quotes; a quoted `"|"` is a
+    word). An unclosed quote (a heredoc's or here-string's apostrophe the shell never reads as one): the words up to
+    the last command end before it."""
+    text, escape = CONTINUATION[shell].sub(' ', text), SHELL_ESCAPE[shell]
+    words: list[str | None] = []
+    word: list[str] = []
+    started, quote, index = False, '', 0  # started: a word begun (`""` is one)
+    while index < len(text):
+        char, following = text[index], text[index + 1:index + 2]
+        if quote:
+            if char == quote:
+                quote = ''
+            elif char == escape and quote == '"' and following in ('"', escape):
+                word.append(following)
+                index += 1
+            else:
+                word.append(char)
+        elif char == escape and following:
+            word.append(following)
+            started, index = True, index + 1
+        elif char in '\'"':
+            quote, started = char, True
+        elif char == '#' and not started:
+            end = text.find('\n', index)
+            index = len(text) if end < 0 else end
+            continue
+        elif char in SHELL_BREAKS or char in SHELL_SEPARATORS:
+            if started:
+                words.append(''.join(word))
+                word, started = [], False
+            redirection = char == '&' and ((index > 0 and text[index - 1] in '<>') or following == '>')
+            if char in SHELL_SEPARATORS and not redirection:
+                words.append(None)
+        else:
+            word.append(char)
+            started = True
+        index += 1
+    if quote:
+        while words and words[-1] is not None:
+            words.pop()
+        return words
+    return words + ([''.join(word)] if started else [])
+
+
+def _script_arguments(command: list[str]) -> list[str] | None:
+    """A command's sessions.py arguments when it runs the script: its first word (past Bash `NAME=value` words) the
+    script, or an interpreter whose first word past its options is; else None."""
+    index = 0
+    while index < len(command) and ASSIGNMENT.match(command[index]):
+        index += 1
+    if index < len(command) and INTERPRETER.fullmatch(command[index]):
+        index += 1
+        while index < len(command) and command[index].startswith('-'):
+            if command[index] in INTERPRETER_NO_SCRIPT:
+                return None
+            index += 2 if command[index] in INTERPRETER_VALUE_OPTIONS else 1
+    if index < len(command) and SESSIONS_SCRIPT.match(command[index]):
+        return command[index + 1:]
+    return None
 
 
 def _job_word(word: str) -> str:

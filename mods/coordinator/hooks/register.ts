@@ -14,7 +14,8 @@ import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, t
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
-  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
+  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
+  type PaneDesk,
 } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
@@ -299,7 +300,9 @@ const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
 
 // j71 spec 9: a new agent's brief names the session's current job, as `here --json` gives it to the pane. Unchanged:
 // a resume (its content is fixed), fork, teammate or workflow agent; a brief with its own Job line; no sessions set-up;
-// no current job; any failure. One run per spawn it changes, before the spawn: a failure never holds it.
+// no current job; any failure. One run per spawn it changes, before the spawn: a failure never holds it. Cost: one
+// here --json, 375-389 ms (measured 2026-11-12, home machine), per new agent of a fan-out; the pane's last answer is
+// not used, as it can name the job before a `go` the session just ran.
 const withCurrentJob = async ($: EngineInterface, e: AgentSpawnInput): Promise<AgentSpawnInput> => {
   try {
     if (e.resume || e.fork || e.isTeammate || e.workflow || hasJobLine(e.prompt)) return e

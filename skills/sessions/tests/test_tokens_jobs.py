@@ -576,9 +576,8 @@ def test_a_continued_line_is_one_command_and_each_line_another():
 
 
 def test_sessions_py_inside_a_quoted_word_runs_no_command_and_the_script_argument_does():
-    # N3: a commit message or an echo naming a command runs none; an unclosed quote reads no event, never raises.
-    for command in ('git commit -m "docs: sessions.py go --entry j6 now"', 'echo "run sessions.py job j6 current now"',
-                    f'{RUN} job j5 done; echo "it'):
+    # N3: a commit message or an echo naming a command runs none.
+    for command in ('git commit -m "docs: sessions.py go --entry j6 now"', 'echo "run sessions.py job j6 current now"'):
         assert tokens.job_events('Bash', {'command': command}) == [], command
     python = windows('C:/Python313/python.exe')
     script = windows('C:/Users/u/.claude/skills/sessions/sessions.py')
@@ -631,3 +630,51 @@ def test_a_job_id_written_with_leading_zeros_is_the_same_job(tmp_path):
     brief = user_text('Job: j07\n\nBuild it.', at(0)) + plain_call('a1', at(1))
     contribution, agent_state = read(tmp_path, brief, source('agent'), 'agent.jsonl')
     assert agent_state.brief_job == 'j7' and contribution.link is not None and contribution.link.brief_job == 'j7'
+
+
+# -- final fix pass (.superpowers/j71-final-review.md, ledger A2, note on B M4)
+
+SCRIPT = RUN.split(' ', 1)[1]
+
+
+def test_a_quoted_separator_alone_is_a_word():
+    for shell in ('Bash', 'PowerShell'):
+        for word in ('"|"', "'|'", '";"', '"&&"'):
+            command = f'{RUN} status --doing {word} --job-done j5'
+            assert tokens.job_events(shell, {'command': command}) == [('clear', 'j5')], (shell, command)
+
+
+def test_interpreter_options_before_the_script_still_run_it():
+    for command in (f'python -X utf8 {SCRIPT} go --entry j6', f'python3 -u -W ignore {SCRIPT} go --entry j6',
+                    f'py -3 {SCRIPT} go --entry j6', f'python -Xutf8 -B {SCRIPT} go --entry j6'):
+        assert tokens.job_events('Bash', {'command': command}) == [('go', 'j6')], command
+    for command in (f'python -m pytest {SCRIPT} go --entry j6', f'python -c "print(1)" {SCRIPT} go --entry j6'):
+        assert tokens.job_events('Bash', {'command': command}) == [], command
+
+
+def test_a_command_whose_first_word_is_not_python_or_the_script_runs_none():
+    for command in (f'echo python {SCRIPT} job j6 current', f'echo {SCRIPT} job j6 current',
+                    f'cd /w && echo {RUN} job j6 current', f'time python {SCRIPT} job j6 current'):
+        assert tokens.job_events('Bash', {'command': command}) == [], command
+    assert tokens.job_events('Bash', {'command': f'X=1 Y=2 {RUN} job j6 current'}) == [('current', 'j6')]
+
+
+def test_an_unclosed_quote_drops_its_own_command_only():
+    cases = {('Bash', f'{RUN} job j5 done; echo "it'): [('clear', 'j5')],
+             ('Bash', f'{RUN} job j5 done --note "it'): [],
+             ('Bash', f"{RUN} job j5 done  # it's done\n{RUN} go --entry j6"): [('clear', 'j5'), ('go', 'j6')],
+             ('PowerShell', f"{RUN} job j5 done\ngit commit -m @'\nIt's done.\n'@"): [('clear', 'j5')],
+             ('PowerShell', f"{RUN} job j5 done # it's done"): [('clear', 'j5')]}
+    for (shell, command), events in cases.items():
+        assert tokens.job_events(shell, {'command': command}) == events, (shell, repr(command))
+
+
+def test_a_job_line_in_any_case_with_or_without_its_j_or_indented_names_the_job(tmp_path):
+    # Note on B M4: one rule with the mod's hasJobLine (mods/coordinator/hooks/agents.ts JOB_LINE).
+    for line in ('Job: J71', 'Job: 71', '  Job: j71', 'job:j71'):
+        brief = user_text(f'{line}\n\nBuild it.', at(0)) + plain_call('a1', at(1))
+        _, state = read(tmp_path, brief, source('agent'), 'agent.jsonl')
+        assert state.brief_job == 'j71', line
+    _, state = read(tmp_path, user_text('Job: none\n\nBuild it.', at(0)) + plain_call('a1', at(1)), source('agent'),
+                    'agent.jsonl')
+    assert state.brief_job == ''
