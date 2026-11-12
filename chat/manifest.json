@@ -670,12 +670,12 @@
     "new-project": {
       "frontmatter": {
         "name": "new-project",
-        "description": "Use when starting or setting up a project in a folder (empty, an existing repo, or a folder of repos: web app, desktop app, game, tool) so it gets its gates first."
+        "description": "Use when starting or setting up a project (empty folder, existing repo, folder of repos; web or desktop app, game, tool, documents, media) so it gets gates first."
       },
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "9cbec967b4bda0c15810c535c8c58b615e353d44ab66d03b4dba285000f0673d",
+        "skills/new-project/skill/SKILL.md": "130026ea6a3e312571a20196f7a2adc7181cf219975b017c8f1aefaf56d40253",
         "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
         "rules/compact-instructions.md": "a13c918a259b9a397b08eee7ea8efdfbc0618593df37dba4091ea94e98702de0"
       },

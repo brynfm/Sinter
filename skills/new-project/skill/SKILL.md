@@ -64,7 +64,7 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
 Kind of project (mix where it spans two):
 
 **Code** (web, desktop, game, tool): the stacks skill's `INDEX.md` picks the stack by realm in step 3; the stack's
-entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` kind per its language. A
+entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 1's list). A
 package it ships (installer, bundle): building it and starting the result is a gate.
 
 **Work system / deployment**: start at project-analysis (need, options, the user's decision), then project-design,

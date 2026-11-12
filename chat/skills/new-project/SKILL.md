@@ -20,7 +20,7 @@ Order, whatever the surface:
 
 Kind of project (mix where it spans two):
 - **Code** (web, desktop, game, tool): the stacks skill's INDEX picks the stack by realm in step 2; the stack's
-  entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` kind per its language. A
+  entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 3's list). A
   package it ships (installer, bundle): building it and starting the result is a gate.
 - **Work system / deployment:** start at the project-analysis skill (need, options, the user's decision), then the
   project-design skill, then the production-change skill for each rollout. Gates are the deployment's own checks:
@@ -36,8 +36,8 @@ Kind of project (mix where it spans two):
 No repository here: build the scaffold in the sandbox and hand it over as one zip in the outputs folder.
 
 - Steps 1 and 2 as above, in the conversation.
-- Make the project folder in the sandbox: every template filled (step 3), and the walking skeleton's files with
-  their gate scripts. Run what the sandbox can run (the gate scripts, the tests) and report each result; what it
+- Make the project folder in the sandbox: every template filled (step 3), and for a code project the walking
+  skeleton's files with their gate scripts (no code: the checkers its branch names). Run what the sandbox can run (the gate scripts, the tests) and report each result; what it
   cannot run is unverified.
 - Zip the folder into the outputs folder and name it in the reply, with the first commands the user runs after
   unzipping (`git init`, the gates).

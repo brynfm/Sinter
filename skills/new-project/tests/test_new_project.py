@@ -40,15 +40,38 @@ def index_stacks(index: str) -> set[str]:
     return set(re.findall(r'^- \[([a-z0-9-]+)\]\(stacks/[a-z0-9-]+\.md\) stack,', index, re.MULTILINE))
 
 
+def named_stacks(text: str, stacks: set[str]) -> set[str]:
+    """Stacks the text names: backticked or linked; a hyphenated id plain too. A one-word id plain is the word."""
+    return {stack for stack in stacks if f'`{stack}`' in text or f'[{stack}](' in text
+            or ('-' in stack and re.search(rf'(?<![\w-]){re.escape(stack)}(?![\w-])', text))}
+
+
+def test_a_plain_or_linked_stack_name_counts_as_named():
+    # j90B M9: an unquoted `local-data-web-app` passed the reachability test unseen
+    stacks = {'local-data-web-app', 'presentation', 'dashboard'}
+    assert named_stacks('Use local-data-web-app here.', stacks) == {'local-data-web-app'}
+    assert named_stacks('See [presentation](stacks/presentation.md).', stacks) == {'presentation'}
+    assert named_stacks('A dashboard, a presentation deck.', stacks) == set()
+
+
 def test_every_stack_in_the_index_is_reachable():
     # Review A-F13: a stack list here drifts behind INDEX.md; name no stack, or all of them.
     for path in (SKILL / 'SKILL.md', CHAT_VARIANT):
         stacks = index_stacks((STACKS / 'INDEX.md').read_text(encoding='utf-8'))
         assert {'media-production', 'presentation', 'unreal-multiplayer-game'} <= stacks
         text = path.read_text(encoding='utf-8')
-        named = {stack for stack in stacks if f'`{stack}`' in text}  # a name, not the word (a dashboard)
+        named = named_stacks(text, stacks)
         assert named in (set(), stacks), (path.name, sorted(stacks - named))
         assert 'INDEX' in text, path
+
+
+def test_the_gitignore_goes_by_kind_and_chat_builds_a_skeleton_only_for_code():
+    # j90B M8: desktop and unreal are kinds, not languages; M6: the No code branch has no walking skeleton
+    for path in (SKILL / 'SKILL.md', CHAT_VARIANT):
+        assert 'per its language' not in path.read_text(encoding='utf-8'), path.name
+    chat = ' '.join(CHAT_VARIANT.read_text(encoding='utf-8').split('## In chat', 1)[1].split('## In Claude Code')[0].split())
+    bullet = next(part for part in chat.split(' - ') if 'walking skeleton' in part)
+    assert 'code project' in bullet, bullet
 
 
 def test_no_code_work_gets_its_own_checks_not_a_code_scaffold():

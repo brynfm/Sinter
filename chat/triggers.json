@@ -60,6 +60,11 @@
     "keyword": "setting up a project"
   },
   {
+    "prompt": "Set up a project for our trailers and other media",
+    "skill": "new-project",
+    "keyword": "media"
+  },
+  {
     "prompt": "We chose the product; run the design phase",
     "skill": "project-design",
     "keyword": "design phase"
