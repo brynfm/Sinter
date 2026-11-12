@@ -27,12 +27,13 @@ No repository or test runner here: choose tests by reading the change.
 - `python <skill folder>/testing.py run --one TARGET TEST`: one named test through the target's `one` command; unrecorded.
 - `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
   it before a long run.
-- `python <skill folder>/testing.py run --full`: every target, at key gates only.
+- `python <skill folder>/testing.py run --full`: every target (a pass on identical code is reused), at key gates only.
 - `python <skill folder>/testing.py check-map`: every file's category; exit 1 while any path matches no target,
   `full_on` or `no_tests`.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
 
-Exit codes: 0 = PASS or REUSED. 1 = a failure or timeout: fix it. 2 = map error, unusable `--since`, or NOT COVERED paths: the reason says which.
+Exit codes: 0 = PASS, REUSED, or NOTHING TO TEST (no target reads the paths: nothing proven). 1 = a failure or
+timeout: fix it. 2 = map error, bad `--since`, nothing changed, or NOT COVERED paths: the reason says which.
 3 = CANNOT RUN (a program missing): unverified, report it, never "fix the tests".
 
 Record: kept in the home folder, outside the repo; nothing to set, and it goes with the machine when the session

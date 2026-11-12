@@ -6,33 +6,32 @@ description: Use when giving a project its test map, when a test run flags OVER 
 # testing: run what a change can affect; reuse a passed run on identical content
 
 Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is absent), from the project folder.
-Tiers (targeted per step and task, full only at key gates): the `testing` rule. Here: the map, the routine.
+Tiers (targeted per step and task, full at key gates): the `testing` rule. Here: the map, the routine.
 
 **Role:** the project's `tests` session (else the only session) owns `.claude/tests.json`, the budgets, slow and flaky
 tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's feature-test findings to their owners.
 
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...` (folder =
-  its files), `--full`, `--target NAME...` (exactly these, never escalates), `--one TARGET TEST` (unrecorded); bare `run`: error.
-  Targets run at low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target at a time. `--fresh` reuses nothing; `--plan` runs nothing; `--json`; `--no-record` (CI).
-- `testing.py status`: last runs, times, slowest, flags (`--json`; `--all`).
-- `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`: ignore untracked).
-- `testing.py checked`: records a routine check (clears CHECK DUE).
+  its files), `--full`, `--target NAME...` (exactly these), `--one TARGET TEST` (unrecorded); bare `run`: error.
+  Low priority (`CIDE_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine; one run per target. `--full` reuses passes on identical code. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
+- `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
+- `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
+- `testing.py checked`: records a check (clears CHECK DUE).
 
-**Exit codes:** 0 = PASS or REUSED. 1 = a failure or timeout: fix it. 2 = map error, bad `--since`, NOT COVERED paths: the reason says.
-3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held,
-not failed: do lighter work.
+**Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST (no target reads the paths). 1 = a failure or timeout: fix it.
+2 = map error, bad `--since`, nothing changed, NOT COVERED paths: the reason says.
+3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`; no `command` = every target), `targets` (name,
-paths, argv `command`, `one`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
-An unmatched path -> NOT COVERED. Placeholders: `{python}` = the running Python; `{junit}` = the report file
+paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
+`tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `CIDE_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine, never committed): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR` overrides): `runs.jsonl`,
-`status.json`, logs. Reuse = same content id, this machine, within `reuse_max_age_hours` (24). `CIDE_TESTS_NOW`: test clock, never in a real run.
+**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`): `runs.jsonl`, `status.json`, logs. Reuse = same content id, this machine, within `reuse_max_age_hours` (24). `CIDE_TESTS_NOW`: test clock, never in a real run.
 
 **Flags** -> check mode: OVER BUDGET (past `budget_minutes` or `budget_seconds`), SLOWER (1.5x
-its recent median), FELL BACK (full_on forced full runs), CHECK DUE (30 days since `checked`, or a raised flag until `checked`).
+its recent median), FELL BACK (full_on forced full runs), CHECK DUE (30 days since `checked`, or a raised flag).
 
 **Modes**, read only the file for the job:
 1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.
