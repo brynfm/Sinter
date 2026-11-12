@@ -17,6 +17,7 @@ from sessions_tokens_read import JOB_COUNTS, JOB_VERSION
 NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)  # a Thursday: this week 2026-W46, last week W45
 THIS_WEEK, LAST_WEEK, WEEK_BEFORE = '2026-11-10T12:00:00Z', '2026-11-04T12:00:00Z', '2026-10-28T12:00:00Z'
 M = 1_000_000
+HOUR = 3600
 
 
 def project_of(tmp_path):
@@ -52,6 +53,11 @@ def database(tmp_path, jobs):
 
 def call(session, job, span=(0, 10), day='2026-11-10', key=None, **figures):
     return session, job, span, day, key, figures
+
+
+def hour(number):
+    """A minute of calls `number` hours in: far from another job's start, so no overlap mark."""
+    return number * HOUR, number * HOUR + 60
 
 
 def tokens_db(tmp_path, calls=(), reads=(), tools=(), transcripts=(), bucket=False):
@@ -142,22 +148,34 @@ def test_only_done_jobs_show_newest_first_in_the_week_they_closed(tmp_path):
 
 # -- overlap
 
-def test_an_overlapped_job_is_marked_and_left_out_of_medians_and_the_input_flag(tmp_path):
-    database(tmp_path, [done(n, f'Build {n}') for n in range(1, 6)])
+def test_two_jobs_started_close_together_on_one_transcript_are_marked(tmp_path):
+    database(tmp_path, [done(n, f'Build {n}') for n in range(1, 7)])
+    limit = report.OVERLAP_START_MINUTES * 60
     tokens_db(tmp_path, calls=[
-        call('s1', '', (0, 100), uncached=M),  # none spans everything: never an overlap
-        call('s1', 'j1', (0, 10), uncached=M), call('s1', 'j2', (10, 20), uncached=2 * M),  # touching: no overlap
-        call('s3', 'j5', (5, 15), uncached=3 * M),  # the same time on another transcript: no overlap
-        call('s2', 'j3', (0, 100), uncached=10 * M), call('s2', 'j4', (50, 60), uncached=10 * M)])
+        call('s1', '', (0, 99_999), uncached=M),  # none starts with everything: never an overlap
+        call('s1', 'j1', (0, 50), uncached=10 * M), call('s1', 'j2', (180, 300), uncached=10 * M),  # 3 min apart
+        call('s2', 'j3', (0, 3 * HOUR), uncached=M),  # j3 comes back to s2 after j4: no overlap
+        call('s2', 'j4', (2 * HOUR, 2 * HOUR + 60), uncached=2 * M),
+        call('s3', 'j5', (0, 10), uncached=2 * M),  # j1's start time on another transcript: no overlap
+        call('s3', 'j6', (limit + 1, limit + 60), uncached=3 * M)])  # 10 min + 1 s after j5: no overlap
     data = build(tmp_path)
     assert {job: entry['overlap'] for job, entry in entries(data).items()} == \
-        {'j1': False, 'j2': False, 'j3': True, 'j4': True, 'j5': False}
-    assert data['medianInputEquivalent'] == 2 * M  # 3 M with j3 and j4 in
-    assert [entry['flags'] for entry in data['jobs']] == [[]] * 5  # j3: 5x the median, but overlapped
+        {'j1': True, 'j2': True, 'j3': False, 'j4': False, 'j5': False, 'j6': False}
+    assert data['medianInputEquivalent'] == 2 * M  # 2.5 M with j1 and j2 in
+    assert [entry['flags'] for entry in data['jobs']] == [[]] * 6  # j1: 5x the median, but marked
     kind = data['kinds'][0]
-    assert (kind['kind'], kind['jobs'], kind['overlapped'], kind['medianInputEquivalent']) == ('build', 5, 2, 2 * M)
+    assert (kind['kind'], kind['jobs'], kind['overlapped'], kind['medianInputEquivalent']) == ('build', 6, 2, 2 * M)
     lines = report.format_job_report(data)
-    assert [line[:3] for line in lines if line[1:2] == 'j'] == [' j5', '~j4', '~j3', ' j2', ' j1']
+    assert [line[:3] for line in lines if line[1:2] == 'j'] == [' j6', ' j5', ' j4', ' j3', '~j2', '~j1']
+
+
+def test_a_job_started_on_the_limit_after_another_is_marked_on_any_transcript_it_shares(tmp_path):
+    database(tmp_path, [done(n, f'Build {n}') for n in range(1, 4)])
+    tokens_db(tmp_path, calls=[
+        call('s1', 'j1', (0, 60), uncached=M), call('s1', 'j2', (report.OVERLAP_START_MINUTES * 60, HOUR), uncached=M),
+        call('s2', 'j3', (0, 60), uncached=M), call('s4', 'j1', (5 * HOUR, 6 * HOUR), uncached=M)])
+    assert {job: entry['overlap'] for job, entry in entries(build(tmp_path)).items()} == \
+        {'j1': True, 'j2': True, 'j3': False}
 
 
 # -- flags
@@ -166,11 +184,11 @@ def test_flags_fire_just_over_their_thresholds(tmp_path):
     database(tmp_path, [done(1, 'Build one'), done(2, 'Build two'), done(3, 'Build three'),
                         done(4, 'Fix one'), done(5, 'Fix two'), done(6, 'Fix three')])
     tokens_db(tmp_path, calls=[
-        call('s1', 'j1', (0, 1), uncached=M, output=100, thinking=70),  # 70%: not over
-        call('s1', 'j2', (2, 3), uncached=M, output=100, thinking=60, thinking_estimated=11),  # 71%
-        call('s1', 'j3', (4, 5), uncached=2 * M + 500, output=100),  # exactly 2x the build median
-        call('s1', 'j4', (6, 7), uncached=M), call('s1', 'j5', (8, 9), uncached=M),
-        call('s1', 'j6', (10, 11), uncached=2 * M + 1)],  # just over 2x the fix median
+        call('s1', 'j1', hour(0), uncached=M, output=100, thinking=70),  # 70%: not over
+        call('s1', 'j2', hour(1), uncached=M, output=100, thinking=60, thinking_estimated=11),  # 71%
+        call('s1', 'j3', hour(2), uncached=2 * M + 500, output=100),  # exactly 2x the build median
+        call('s1', 'j4', hour(3), uncached=M), call('s1', 'j5', hour(4), uncached=M),
+        call('s1', 'j6', hour(5), uncached=2 * M + 1)],  # just over 2x the fix median
         reads=[('s1', 'j1', 6), ('s1', 'j2', 7)])  # 5 rereads, 6 rereads
     found = {job: [(flag['flag'], flag['value']) for flag in entry['flags']]
              for job, entry in entries(build(tmp_path)).items()}
@@ -185,8 +203,8 @@ def test_flags_fire_just_over_their_thresholds(tmp_path):
 
 def test_the_input_flag_needs_three_jobs_of_the_kind(tmp_path):
     database(tmp_path, [done(1, 'Build one'), done(2, 'Build two'), done(3, 'Fix it')])
-    tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 1), uncached=M), call('s1', 'j2', (2, 3), uncached=9 * M),
-                               call('s1', 'j3', (4, 5), uncached=M)])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', hour(0), uncached=M), call('s1', 'j2', hour(1), uncached=9 * M),
+                               call('s1', 'j3', hour(2), uncached=M)])
     assert [entry['flags'] for entry in build(tmp_path)['jobs']] == [[], [], []]
 
 
@@ -195,9 +213,9 @@ def test_the_input_flag_needs_three_jobs_of_the_kind(tmp_path):
 def test_the_kind_week_lines_compare_with_the_week_before(tmp_path):
     database(tmp_path, [done(1, 'Build a'), done(2, 'Build b', '2026-11-11T12:00:00Z'), done(3, 'Build c', LAST_WEEK),
                         done(4, 'Build d', WEEK_BEFORE), done(5, 'Fix a')])
-    tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 1), uncached=M), call('s1', 'j2', (2, 3), uncached=3 * M),
-                               call('s1', 'j3', (4, 5), uncached=M), call('s1', 'j4', (6, 7), uncached=4 * M),
-                               call('s1', 'j5', (8, 9), uncached=M, output=10, thinking=5)],
+    tokens_db(tmp_path, calls=[call('s1', 'j1', hour(0), uncached=M), call('s1', 'j2', hour(1), uncached=3 * M),
+                               call('s1', 'j3', hour(2), uncached=M), call('s1', 'j4', hour(3), uncached=4 * M),
+                               call('s1', 'j5', hour(4), uncached=M, output=10, thinking=5)],
               reads=[('s1', 'j1', 3), ('s1', 'j2', 4)])
     data = build(tmp_path)
     rows = [(row['week'], row['kind'], row['jobs'], row['medianInputEquivalent'], row['medianRereads'],
@@ -224,7 +242,9 @@ def test_the_footnotes_say_what_none_holds_estimates_and_jobless_transcripts(tmp
     shown = ' '.join(text(data).split())
     for needle in ('none (no job current): 3.0M input-equivalent, 75% of', '≈40%',
                    'estimated from its text: 25% of the thinking shown', 'read through Bash are not counted',
-                   'the coordinator mod set', '`job new` (its id is only in the answer)', 'after /clear counts as none', '2 transcripts have no job figures',
+                   'the coordinator mod set', '`job new` (its id is only in the answer)', 'after /clear counts as none',
+                   '2 transcripts have no job figures',
+                   f'~ = started within {report.OVERLAP_START_MINUTES} min of another job on one transcript',
                    f'older than {store.BACKFILL_WEEKS} weeks', '1 finished job has no token figures',
                    'uncached 1, cache_write 1.25, cache_read 0.1, output 5'):
         assert needle in shown, needle
@@ -238,7 +258,7 @@ def test_the_plain_view_has_a_jobs_line_only_when_job_rows_exist(tmp_path, monke
     tokens_db(tmp_path, calls=[call('s1', '', uncached=M)], bucket=True)
     assert store.run_tokens(claude_of(tmp_path), {}, NOW, args()) == 0
     assert 'Jobs done' not in capsys.readouterr().out
-    tokens_db(tmp_path, calls=[call('s1', 'j1', (20, 30), uncached=M), call('s1', 'j2', (40, 50), uncached=3 * M)],
+    tokens_db(tmp_path, calls=[call('s1', 'j1', hour(1), uncached=M), call('s1', 'j2', hour(2), uncached=3 * M)],
               reads=[('s1', 'j2', 9)])
     assert store.run_tokens(claude_of(tmp_path), {}, NOW, args()) == 0
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Jobs done')]
@@ -272,8 +292,8 @@ def test_every_line_fits_100_characters(tmp_path):
     database(tmp_path, [done(1, 'A very long title ' * 6), done(2, 'Fix ' + 'x' * 90), done(3, 'Review it'),
                         done(4, 'Review that'), done(5, 'Review more')])
     tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 10), uncached=123 * M, output=9 * M, thinking=8 * M),
-                               call('s1', 'j2', (5, 20), uncached=M), call('s2', 'j3', (0, 1), uncached=M),
-                               call('s2', 'j4', (2, 3), uncached=M), call('s2', 'j5', (4, 5), uncached=9 * M)],
+                               call('s1', 'j2', (5, 20), uncached=M), call('s2', 'j3', hour(0), uncached=M),
+                               call('s2', 'j4', hour(1), uncached=M), call('s2', 'j5', hour(2), uncached=9 * M)],
               reads=[('s1', 'j1', 40)], transcripts=[('old', 0)],
               tools=[('s1', 'j1', f'mcp:a-very-long-server-name-{n}', 10 ** 9) for n in range(8)])
     data = build(tmp_path)
