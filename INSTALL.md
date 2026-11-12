@@ -46,7 +46,8 @@ the kind list. An example, placeholders in angle brackets:
    of yours by putting your value in the list's `settings`, or leave CIDE's out with `settings_remove`. To keep a
    CIDE skill you edited, leave it out of `skills`. A local list laid over a kind adds to or drops from the kind's
    lists with `<key>_add` and `<key>_remove` (for example `"skills_remove": ["redesign-page"]`), so later additions
-   to the kind still reach you. Your own skills, hooks and agents are never touched; after the
+   to the kind still reach you. They work only for lists the kind has, and an item named in both ends up removed.
+   Your own skills, hooks and agents are never touched; after the
    apply, run `keep-local "<path>"` for each. The apply also installs the VS Code extensions the machine needs
    (`vscode_extensions`) and lists the others as `extra`. `--remove-extension <id>` uninstalls one; check first that
    no other project uses it. The settings set `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after

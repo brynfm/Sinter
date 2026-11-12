@@ -307,9 +307,29 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     if dropped:
         out.append(f'Dropped from this machine\'s rules (the files stay in CIDE): {", ".join(dropped)}')
     if order != rules:
-        target, listed, _ = list_holding(ctx, lambda own: 'rules' in own)
-        _save_json(target, {**listed, 'rules': order})
+        target, listed, _ = list_holding(ctx, _holds_list('rules'))
+        # order is the full list: an overlay's rules_add/rules_remove are redundant now (j114)
+        _save_json(target, {**{key: value for key, value in listed.items() if key not in ('rules_add', 'rules_remove')},
+                            'rules': order})
     return out
+
+
+def _holds_list(key: str):
+    """list_holding's predicate (j114): a local list holds `key` when it names it or edits it (`_add`, `_remove`)."""
+    return lambda own: any(name in own for name in (key, f'{key}_add', f'{key}_remove'))
+
+
+def _with_skill(listed: dict, name: str, in_overlay: bool) -> dict:
+    """`listed` (the file's own data, never the merged view) with skill `name` in it. A local list laid over a kind
+    that has no `skills` of its own gets it in `skills_add` (and out of `skills_remove`): its kind's later skills
+    still arrive."""
+    if in_overlay and 'skills' not in listed:
+        added = listed.get('skills_add', [])
+        out = {key: value for key, value in listed.items() if key != 'skills_remove'}
+        out['skills_add'] = added if name in added else [*added, name]
+        remaining = [each for each in listed.get('skills_remove', []) if each != name]
+        return {**out, 'skills_remove': remaining} if remaining else out
+    return {**listed, 'skills': [*listed.get('skills', []), name]}
 
 
 def _skill_folder(wants: dict, name: str):
@@ -436,8 +456,9 @@ def adopt(ctx, record, item_id: str) -> list:
         elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]):
             source = ctx.cide / 'skills' / parts[1] / 'skill' / Path(rel).relative_to(f'skills/{parts[1]}')
             if parts[1] not in ctx.machine.get('skills', []):
-                target, listed, _ = list_holding(ctx, lambda own: 'skills' in own)
-                _save_json(target, {**listed, 'skills': ctx.machine.get('skills', []) + [parts[1]]})
+                target, listed, _ = list_holding(ctx, _holds_list('skills'))
+                in_overlay = ctx.overlay_path is not None and target == ctx.overlay_path
+                _save_json(target, _with_skill(listed, parts[1], in_overlay))
                 ctx.machine.setdefault('skills', []).append(parts[1])
         elif parts[0] in ('hooks', 'agents') and len(parts) == 2:
             source = ctx.cide / parts[0] / parts[1]
