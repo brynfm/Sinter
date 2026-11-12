@@ -16,7 +16,7 @@
     "production-change",
     "project-report",
     "project-tracker",
-    "redesign-page", "toolbox", "website"
+    "toolbox", "website"
   ],
   "third_party": [
     "mattpocock",

@@ -230,6 +230,7 @@ def test_linux_machine_list_is_work_ubuntu_without_sandbox_root_or_data_cache():
     expected = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
     del expected['root']
     expected['rules'].remove('sandbox')
+    expected['skills'].remove('redesign-page')  # review A-F11: one project's Dash GUI skill, owner's lists only
     expected['settings']['permissions']['additionalDirectories'] = ['{claude}']
     assert linux == expected
     assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.claude-board']

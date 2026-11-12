@@ -169,3 +169,9 @@ def test_no_shipped_text_puts_cide_under_the_projects_folder():
             if path.is_file() and path.suffix in {'.md', '.json', '.py', '.ts', '.txt'} and \
                     not {'tests', 'test', 'node_modules'} & set(path.relative_to(ROOT).parts):
                 assert '<root>/CIDE' not in path.read_text(encoding='utf-8', errors='replace'), path
+
+
+def test_skills_follow_the_template_less_the_one_project_skill():
+    # Review A-F11: redesign-page redesigns one project's Dash GUI; a colleague's list leaves it out.
+    [line] = [line for line in step(4).splitlines() if line.strip().startswith('- `skills`:')]
+    assert 'as the template' in line and 'less `redesign-page`' in line, line
