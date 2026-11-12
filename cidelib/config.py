@@ -46,6 +46,18 @@ LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where th
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
+# Each old list's own bits, which its kind list dropped: an old name's refusal shows them as the local list to write
+# (renamed_refusal). Generic values only; frozen: the old lists no longer change.
+_OLD_PROFILE = {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'TypeScript', 'C++', 'Rust']}
+OLD_LISTS = {
+    'home': {'root': 'C:/Dev', 'profile': _OLD_PROFILE,
+             'vscode_extensions': ['anthropic.claude-code', 'cide.claude-board', 'cide.cide-look',
+                                   'mechatroner.rainbow-csv', 'ms-vscode-remote.remote-wsl']},
+    'work-windows': {'root': 'C:/Dev', 'profile': _OLD_PROFILE},
+    'macbook': {'root': '{home}/dev', 'profile': _OLD_PROFILE},
+    'work-ubuntu': {'root': '/data', 'profile': _OLD_PROFILE,
+                    'settings': {'permissions': {'additionalDirectories': ['{claude}', '/data/.cache']}}},
+}
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
 NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit nor VERSION
@@ -395,6 +407,31 @@ def overlay_source(cide: Path, name: str) -> tuple[Path, dict] | None:
         raise Refusal(f'The local list is not a JSON object: {posix(path)}.')
     base = own.get('base')
     return (path, own) if isinstance(base, str) and list_name(cide, base) == name else None
+
+
+def renamed_refusal(ctx: Context, record) -> str | None:
+    """j104 ruling: an old list name, given or recorded, never quietly changes a machine's projects folder or profile.
+    The text to refuse with when no local list lies over its kind, or when the projects folder would move (the
+    record's --root, else the old list's) without --root now; None: go on."""
+    old, recorded = ctx.renamed_from, getattr(record, 'machine', '')
+    if not old and recorded in LIST_RENAMES and list_name(ctx.cide, recorded) == ctx.machine_name != recorded:
+        old = recorded
+    if not old:
+        return None
+    own = OLD_LISTS[old]
+    path = posix(ctx.cide / LOCAL_LIST_DEFAULT)
+    example = json.dumps({'base': ctx.machine_name, **own}, indent=2)
+    lead = f'Machine list "{old}" is now "{ctx.machine_name}", which holds no projects folder or profile'
+    then = f'then: cide.py install --machine {ctx.machine_name}'
+    if ctx.overlay_path is None:
+        return (f"{lead}: this machine's own (projects folder, profile, extra extensions) now live in {path}. Write "
+                f'it as below, {then}. Nothing was written.\n{example}')
+    before = getattr(record, 'root', '') or expand(own['root'], ctx.values)
+    if ctx.root_from_flag or ctx.values['root'] == before:
+        return None
+    return (f'{lead}, and this install would move the projects folder from {before} to {ctx.values["root"]} (from '
+            f'{ctx.root_source}). Keep it: put its "root" in {path} as below, {then}; or pass --root "<folder>" to '
+            f'change it. Nothing was written.\n{example}')
 
 
 def list_holding(ctx: Context, holds) -> tuple[Path, dict, str]:

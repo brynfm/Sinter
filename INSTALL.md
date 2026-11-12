@@ -19,7 +19,9 @@ A machine list says what a machine gets: `--machine <name>` takes one of CIDE's,
 `windows`, `macos`, `linux` for a remote Linux host, `linux-sandbox` for one whose policy sandboxes Bash and blocks
 marketplaces); `--machine-file "<file>"` takes your own whole list (default `"<cide>/machine.local.json"`, which the
 guided setup writes). `--root "<folder>"` names your projects folder; it must exist, and the install records it. A
-list name CIDE has since renamed still installs the list it became, and the plan says so.
+list name CIDE has since renamed installs the list it became, and the plan says so, once your local list (below)
+holds that machine's projects folder and profile: until then install refuses, writes nothing and shows the file to
+write. It refuses the same way while the projects folder would move, unless `--root` names the new one.
 
 Your own bits on a kind list: a kind list holds no profile (the profile rule's lines stay generic) and no projects
 folder of yours. Put yours in `<cide>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
