@@ -576,6 +576,11 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     const near: Usage = { percentUsed: 92, resetsAt: '2026-10-13T21:30:00Z' }
     expect(decide(inputs(on([account(A, { inUse: true, fiveHour: near })]), { usageSuspect: true })).memory.holdUntil)
       .toBe(Date.parse(near.resetsAt!))
+    // A weekly window near its limit is no reason to hold a transient error to the weekly reset: the back-off.
+    const weekNear: Usage = { percentUsed: 95, resetsAt: '2026-10-17T07:00:00Z' }
+    const weekly = decide(inputs(on([account(A, { inUse: true, sevenDay: weekNear })]), { usageSuspect: true }))
+    expect(weekly.wake).toBeNull()
+    expect(weekly.memory.holdUntil).toBe(NOW + 5 * MIN)
     const switched = on([account(A), account(B, { inUse: true })])
     const later = run([inUse, switched, on([account(A), seen(B)])], { memory: err.memory })
     expect(later.every(d => d.wake === null && d.memory.holdUntil === NOW + 5 * MIN)).toBe(true)

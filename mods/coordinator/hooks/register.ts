@@ -12,7 +12,7 @@ import {
 import type { CoordinatorHeldDone } from '../types'
 import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, type Here, type Notice, type RequestResult, type Usage } from './board.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
-import { decide, freshMemory, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
+import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
 } from './pane.ts'
@@ -149,6 +149,8 @@ const live = {
   // F14: `usage` runs off the measure hook's path, one at a time; a reading measured meanwhile waits, the newest kept.
   usageNext: null as RateLimits | null,
   usageRunning: false,
+  usageRunAt: 0, // when the run started; one older than twice its timeout is taken as lost (callback dropped)
+  usageRun: 0, // run number: a superseded run stops reading
   speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
@@ -859,10 +861,17 @@ const think: Step = async ($, tick) => {
     for (const reason of refused) delete memory.delivered[reason]
     memory.needsSeen = (memory.needsSeen ?? []).filter(sig => !refused.includes(`needs:${sig}`))
     memory.freeSeen = before.freeSeen
-    memory.placeHeld = { ...before.placeHeld }
+    memory.placeHeld ??= {}
+    // Only the places this wake told go back; an entry a newer wake told stays (a late refusal).
+    for (const reason of refused) {
+      if (!reason.startsWith('holding:')) continue
+      const id = reason.slice('holding:'.length)
+      if (before.placeHeld[id]) memory.placeHeld[id] = { ...before.placeHeld[id] }
+      else delete memory.placeHeld[id]
+    }
     if (refused.includes('remote-ended')) memory.remoteWas = true
     const newer = memory.news ?? []
-    memory.news = [...before.news.filter(n => !newer.some(m => m.key === n.key)), ...newer]
+    memory.news = [...before.news.filter(n => !newer.some(m => m.key === n.key)), ...newer].slice(-NEWS_KEPT)
     await note($, `the last wake was refused; telling it again`)
     live.refusedWake = null
   }
@@ -1201,19 +1210,23 @@ const poke = async ($: EngineInterface) => {
 // `sessions.py usage` for the coordinator's usage budget (spec B2, J6). Only in a project set up for /sessions.
 // F14: off the hook's path (`$.clock.after`), as runAsked; one run at a time, bounded by EVENT_TIMEOUT_MS.
 type RateLimits = { kind: string; percentUsed: number; resetsAt?: string }[]
-const writeUsage = ($: EngineInterface, e: { rateLimits: RateLimits; changed: string[] }) => {
+const writeUsage = async ($: EngineInterface, e: { rateLimits: RateLimits; changed: string[] }) => {
   if (!e.changed.includes('rateLimits') || e.rateLimits.length === 0) return
   live.usageNext = e.rateLimits
-  if (live.usageRunning) return
+  const now = await $.clock.now()
+  // N3: the flag is cleared only inside the callback; a dropped callback (session end, reload) must not block every later reading.
+  if (live.usageRunning && now - live.usageRunAt < 2 * EVENT_TIMEOUT_MS) return
+  const run = ++live.usageRun
   live.usageRunning = true
+  live.usageRunAt = now
   $.clock.after(0, async () => {
     try {
-      for (let limits = live.usageNext; limits !== null; limits = live.usageNext) {
+      for (let limits = live.usageNext; limits !== null && live.usageRun === run; limits = live.usageNext) {
         live.usageNext = null
         await saveUsage($, limits).catch(error => note($, `usage failed: ${String(error).slice(0, 160)}`).catch(() => {}))
       }
     } finally {
-      live.usageRunning = false
+      if (live.usageRun === run) live.usageRunning = false
     }
   })
 }
@@ -1600,7 +1613,7 @@ export const register: Register = (on, options) => {
   // Observe only, like session.receive below.
   on('session.measure', async ($, e, next) => {
     try {
-      writeUsage($, e)
+      await writeUsage($, e)
     } catch {
       // Observe only: a reading not saved never holds the measure.
     }

@@ -60,7 +60,7 @@ export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]
 const MIN = 60_000
 export const STALL_MINUTES = 10
 const NUDGE_WAIT_MS = 5 * MIN // a Carry on that changed nothing by then: the coordinator is woken
-const NEWS_KEPT = 10
+export const NEWS_KEPT = 10
 const DAY_MS = 24 * 60 * MIN
 // A cold session whose only ready work is items other sessions filed for it is no free place until it holds this many,
 // or the oldest is this old (warm and cold, D4): a grant then pays one cold write for several.
@@ -260,8 +260,9 @@ export const decide = (inputs: Inputs): Decision => {
   if (memory.holdUntil === null) {
     const reset = usage?.resetsAt ? Date.parse(usage.resetsAt) : NaN
     if (inputs.usageSuspect) {
-      // The soonest reset of a window near its limit: the coordinator's own five-hour, the in-use account's.
-      const near = [usage, ...(inUse ? [NO_FIVE_HOUR_PLANS.includes(inUse.plan ?? '') ? null : inUse.fiveHour, inUse.sevenDay] : [])]
+      // The soonest reset of a window near its limit: the coordinator's own five-hour, the in-use account's five-hour. Never a seven-day: a hold to the weekly reset
+      // for one error is days of silence (the limit hold at LIMIT_PERCENT covers a weekly window at its limit).
+      const near = [usage, ...(inUse && !NO_FIVE_HOUR_PLANS.includes(inUse.plan ?? '') ? [inUse.fiveHour] : [])]
         .filter((window): window is Usage => window != null && window.percentUsed >= SUSPECT_PERCENT)
         .map(window => (window.resetsAt ? Date.parse(window.resetsAt) : NaN))
         .filter(at => at > now)
