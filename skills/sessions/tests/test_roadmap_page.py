@@ -88,6 +88,14 @@ def test_columns_stack_then_sit_three_abreast():
     assert "const WIDE = '(min-width: 720px)'" in (PAGE / 'app.ts').read_text(encoding='utf-8')
 
 
+def test_ghost_draws_the_queued_track_never_text():
+    # j105 D22: the ghost grey is under the text floor; it may fill a mark only.
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    rules = css[css.index('/* tokens:end */'):]
+    readers = [line for line in rules.splitlines() if 'var(--ghost)' in line]
+    assert len(readers) == 1 and readers[0].startswith('.track .next {') and ' color:' not in readers[0], readers
+
+
 def test_the_window_token_is_gone_with_the_boxes():
     for name in SOURCES:
         assert '--window' not in (PAGE / name).read_text(encoding='utf-8'), name
