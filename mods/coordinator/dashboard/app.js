@@ -29,6 +29,7 @@
 
 
 
+
 // The webview's saved state: the motion switch, folded spaces, and each keptChoice field.
 
 
@@ -456,7 +457,7 @@
       rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
     fill(byId('gauges'), rows)
     renderUsage(budget, five, weekPace, counted, advised)
-    renderAccounts(accounts, accountRows, now, weekDays)
+    renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
     renderTokens(board)
     renderWorkWeek(budget, weekDays)
     renderDayMode(board)
@@ -651,7 +652,8 @@
 
   // The Accounts list at the bottom: each tracked account's week and plan, then any account the board does not track
   // yet, with its choices (D3, D8). Hidden with none.
-  const renderAccounts = (accounts                , rows                , now        , weekDays        )       => {
+  const renderAccounts = (accounts                , rows                , now        , weekDays        ,
+    guard                   )       => {
     const el = byId('accounts')
     if (!el) return
     const tracked = accounts.filter(a => a.state === 'tracked')
@@ -668,7 +670,7 @@
       const name = account.name || account.key
       out.push(h('dt', {}, warn ? `→ ${name}` : name), h(`dd${warn ? '.warn' : account.active ? '' : '.muted'}`, {},
         p ? meter(p.used / 100, warn, p.gone === null ? null : p.gone / 100) : null,
-        accountRowText(account, now, weekDays, pool) + (warn && advice ? `; ${advice.text}` : ''),
+        accountRowText(account, now, weekDays, pool, guard) + (warn && advice ? `; ${advice.text}` : ''),
         advice?.kind === 'next' ? h('span.muted', {}, `; ${advice.text}`) : null,
         controls(...accountChoices(account, tracked).map(c => control(c.label, c.title, c.payload, c.pressed)))))
     }
@@ -914,7 +916,21 @@
 
   // `pool`: the counted accounts' total size, so rows are in days of the pool's even pace and add up to the Week line
   // (j497 D4); null: the account's own days. Advice is not here: renderAccounts adds it.
-  const accountRowText = (account              , now        , weekDays        , pool                = null)         => {
+  // j116 D8: the account in use's Fable part from the board's verdict (`fableGuard`): its share, `-> opus` past it, no
+  // window, a share unreadable. No verdict (an older sessions.py): the reading alone, as before.
+  const fableText = (fable                          , guard                   , now        )                => {
+    const opus = guard && guard.verdict === 'opus' ? ' -> opus' : ''
+    if (guard && /no (fable )?window/i.test(guard.reason)) return `no Fable window${opus}`
+    const used = guard ? guard.percentUsed : fable ? fable.percentUsed : null
+    const resetsAt = guard ? guard.resetsAt : fable ? fable.resetsAt : null
+    const head = used === null ? 'Fable' : `Fable ${percent(ms(resetsAt) <= now ? 0 : used)}`
+    if (!guard) return used === null ? null : head
+    const share = guard.shareSource === 'unreadable' ? `share unreadable, using ${guard.share}%` : `share ${guard.share}%`
+    return `${head} (${share})${opus}`
+  }
+
+  const accountRowText = (account              , now        , weekDays        , pool                = null,
+    guard                    = null)         => {
     const parts           = []
     const p = accountPace(account, now, weekDays)
     const week = currentWeek(account, now)
@@ -924,8 +940,8 @@
     }
     const reset = ms(week && week.resetsAt)
     if (Number.isFinite(reset)) parts.push(`resets ${dayClockOf(reset)}`)
-    const fable = account.fable // j74: the Fable weekly window beside the week, once read
-    if (fable) parts.push(`Fable ${percent(ms(fable.resetsAt) <= now ? 0 : fable.percentUsed)}`)
+    const fable = fableText(account.fable, account.inUse ? guard : null, now) // j74: the Fable weekly window, once read
+    if (fable) parts.push(fable)
     const five = account.fiveHour
     if (five && hasFiveHour(account)) parts.push(`5 h ${percent(ms(five.resetsAt) <= now ? 0 : five.percentUsed)}`)
     const at = ms(account.at)
