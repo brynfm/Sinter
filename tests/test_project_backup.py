@@ -158,3 +158,89 @@ def test_record_lines_are_read_and_required():
     assert backup.read_record('Destination: G:\\x\nKeep: 3\n') == (Path('G:\\x'), 3)
     with pytest.raises(RuntimeError):
         backup.read_record('nothing')
+
+
+def test_a_session_is_refused_before_the_project_is_read(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['project_backup.py'])
+    monkeypatch.setenv('CLAUDECODE', '1')
+    monkeypatch.setattr(backup, 'plan', lambda *a, **k: pytest.fail('the project was walked'))
+    monkeypatch.setattr(backup, 'RECORD', ROOT / 'no-such-folder' / 'backup.md')
+    assert backup.main() == 2
+    assert 'own terminal' in capsys.readouterr().out
+
+
+def test_no_terminal_is_refused_before_the_project_is_read(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['project_backup.py'])
+    monkeypatch.delenv('CLAUDECODE', raising=False)
+    monkeypatch.setattr(backup.sys.stdin, 'isatty', lambda: False, raising=False)
+    monkeypatch.setattr(backup, 'plan', lambda *a, **k: pytest.fail('the project was walked'))
+    assert backup.main() == 2
+
+
+def test_a_non_ascii_password_is_refused_at_the_prompt_before_staging(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['project_backup.py'])
+    monkeypatch.delenv('CLAUDECODE', raising=False)
+    monkeypatch.setattr(backup.sys.stdin, 'isatty', lambda: True, raising=False)
+    monkeypatch.setattr(backup, 'plan', lambda *a, **k: [])
+    monkeypatch.setattr(backup, 'read_record', lambda text: (Path('x'), 1))
+    monkeypatch.setattr(backup, 'RECORD', ROOT / 'project_backup.py')
+    monkeypatch.setattr(backup, 'SEVEN_ZIP', ROOT / 'project_backup.py')
+    monkeypatch.setattr(backup.getpass, 'getpass', lambda prompt: 'pässword')
+    monkeypatch.setattr(backup, 'stage', lambda *a, **k: pytest.fail('staging started'))
+    assert backup.main() == 1
+    assert 'ASCII' in capsys.readouterr().out
+
+
+def test_a_password_with_a_line_break_is_refused(monkeypatch):
+    assert backup.password_problem('ok-pw') is None
+    assert backup.password_problem('a\nb') is not None
+    assert backup.password_problem('') is not None
+    assert backup.password_problem('pässword') is not None
+
+
+def test_7_zip_returns_bytes_whether_or_not_a_password_is_given(monkeypatch):
+    seen = []
+    monkeypatch.setattr(backup.subprocess, 'run', lambda command, **options: seen.append(options) or None)
+    backup.seven_zip('l', 'a.7z')
+    backup.seven_zip('l', 'a.7z', password='pw')
+    assert all('errors' not in options and not options.get('text') for options in seen)
+
+
+def test_a_db_that_will_not_open_is_copied_and_warned_in_the_log_text(tmp_path, monkeypatch):
+    source = tmp_path / 'src'
+    source.mkdir()
+    (source / 'locked.db').write_bytes(b'real db stand-in')
+
+    def refuse(*args, **options):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(backup.sqlite3, 'connect', refuse)
+    warnings = backup.stage([(source / 'locked.db', 'project/locked.db')], tmp_path / 'staged')
+    assert (tmp_path / 'staged' / 'project' / 'locked.db').read_bytes() == b'real db stand-in'
+    assert len(warnings) == 1 and warnings[0].startswith('WARNING') and str(source / 'locked.db') in warnings[0]
+
+
+def test_a_db_that_is_not_sqlite_gives_no_warning(tmp_path):
+    source = tmp_path / 'src'
+    source.mkdir()
+    (source / 'x.db').write_bytes(b'not a database')
+    assert backup.stage([(source / 'x.db', 'project/x.db')], tmp_path / 'staged') == []
+
+
+def test_a_db_another_program_holds_exclusively_is_warned_and_the_backup_goes_on(tmp_path, monkeypatch):
+    source = tmp_path / 'src'
+    source.mkdir()
+    (source / 'held.db').write_bytes(b'held')
+    (source / 'z.txt').write_text('after', encoding='utf-8')
+    real_copy = shutil.copy2
+
+    def copy(path, target, *args, **options):
+        if Path(path).name == 'held.db':
+            raise PermissionError(13, 'being used by another process')
+        return real_copy(path, target, *args, **options)
+
+    monkeypatch.setattr(backup.shutil, 'copy2', copy)
+    monkeypatch.setattr(backup.sqlite3, 'connect', lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError('locked')))
+    warnings = backup.stage([(source / 'held.db', 'project/held.db'), (source / 'z.txt', 'project/z.txt')], tmp_path / 'staged')
+    assert (tmp_path / 'staged' / 'project' / 'z.txt').read_text(encoding='utf-8') == 'after'
+    assert any('not in the backup' in line and str(source / 'held.db') in line for line in warnings)

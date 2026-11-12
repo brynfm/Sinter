@@ -20,7 +20,8 @@ Take its method, not its numbers.
      `Keep`, never after a failed verify. Elsewhere the copy stays by hand.
 3. Prove it: a restore into a temporary folder, checking every file and the repository (`git fsck`). Tests pin the
    rules (what goes in, what stays out).
-4. Write `docs/backup.md`: the method, in and out, restore steps, how it is proven, how the password reaches 7-Zip (stdin, never argv),
+4. Write `docs/backup.md`: the method, in and out, restore steps, how it is proven, how the password reaches 7-Zip
+   (stdin, never argv),
    and last a `## Record` block, one `Key: value` per line, for `backup.py check`:
 
 ```

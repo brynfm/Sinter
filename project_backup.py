@@ -53,7 +53,9 @@ def plan(project: Path, home: Path) -> list[tuple[Path, str]]:
     return files
 
 
-def stage(files: list[tuple[Path, str]], target: Path) -> None:
+def stage(files: list[tuple[Path, str]], target: Path) -> list[str]:
+    """Copies into target. Returns WARNING lines for the delivered log: a real database copied as bytes, or left out."""
+    warnings: list[str] = []
     for source, name in files:
         copy = target / name
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -62,11 +64,19 @@ def stage(files: list[tuple[Path, str]], target: Path) -> None:
                 with contextlib.closing(sqlite3.connect(f'file:{source}?mode=ro', uri=True)) as database, \
                         contextlib.closing(sqlite3.connect(copy)) as out:
                     database.backup(out)
-            except sqlite3.Error:  # not SQLite, or locked: one odd file never stops the backup
-                shutil.copy2(source, copy)
+            except sqlite3.Error as error:  # one odd file never stops the backup
+                try:
+                    shutil.copy2(source, copy)
+                except OSError as copy_error:  # held exclusively by another program
+                    warnings.append(f'WARNING: {source} is not in the backup ({copy_error})')
+                    print(f'not copied: {source}')
+                    continue
                 print(f'copied as bytes: {source}')
+                if getattr(error, 'sqlite_errorcode', None) != sqlite3.SQLITE_NOTADB:  # a real db: the copy may be torn
+                    warnings.append(f'WARNING: {source} would not open or lock ({error}); copied as bytes, possibly torn')
         else:
             shutil.copy2(source, copy)
+    return warnings
 
 
 def file_digest(path: Path) -> str:
@@ -81,21 +91,33 @@ def tree(folder: Path) -> dict[str, str]:
     return {path.relative_to(folder).as_posix(): file_digest(path) for path in folder.rglob('*') if path.is_file()}
 
 
-def seven_zip(*args: str, password: str | None = None) -> subprocess.CompletedProcess:
+def seven_zip(*args: str, password: str | None = None) -> subprocess.CompletedProcess[bytes]:
     """The password goes on stdin, never argv (a command line is readable by every process of the user). 7-Zip prompts
     for it: `a` needs a bare -p (asks twice: enter, verify), every other command prompts by itself and a bare -p there
     means an empty password. Proven on 7-Zip 26.01 (tests pin it)."""
     if password is None:
-        return subprocess.run([str(SEVEN_ZIP), *args], capture_output=True, errors='replace', stdin=subprocess.DEVNULL)
+        return subprocess.run([str(SEVEN_ZIP), *args], capture_output=True, stdin=subprocess.DEVNULL)
     command = [str(SEVEN_ZIP), *args[:1], *(['-p'] if args[0] == 'a' else []), *args[1:]]
     return subprocess.run(command, capture_output=True, input=f'{password}\n{password}\n'.encode('ascii'))
+
+
+def password_problem(password: str) -> str | None:
+    """Why 7-Zip's stdin cannot carry this password, else None. Stdin has the console code page, a restore by hand types
+    it in the GUI: ASCII keeps both the same key; a line break would split the two answers."""
+    if not password:
+        return 'The password is empty.'
+    if not password.isascii():
+        return 'The password must be ASCII.'
+    if '\r' in password or '\n' in password:
+        return 'The password must not hold a line break.'
+    return None
 
 
 def archive_and_prove(staged: Path, archive: Path, password: str, work: Path) -> None:
     """Raises on any failed check: wrong password accepted, or a restored file that differs. -mhe=on without -p writes
     plaintext, so a refused wrong password is the proof it applied."""
-    if not password.isascii():  # stdin carries the console code page; a restore by hand types it in the GUI
-        raise RuntimeError('the password must be ASCII')
+    if password_problem(password):  # main checks at the prompt; this guards a direct call
+        raise RuntimeError('the password must be ASCII, with no line break')
     if seven_zip('a', '-t7z', '-mhe=on', str(archive), f'{staged}{os.sep}*', password=password).returncode != 0:
         raise RuntimeError('7-Zip could not write the archive')
     if seven_zip('t', str(archive), password=password).returncode != 0:
@@ -144,30 +166,37 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan-only', action='store_true')
     args = parser.parse_args()
+    if not args.plan_only and (os.environ.get('CLAUDECODE') or not sys.stdin.isatty()):  # before the project is read
+        print('Run this in your own terminal: the password is never typed in a session.')
+        return 2
     files = plan(ROOT, Path.home())
     size = sum(source.stat().st_size for source, _ in files)
     print(f'{len(files)} files, {size / 1e6:.1f} MB')
     if args.plan_only:
         return 0
-    if os.environ.get('CLAUDECODE') or not sys.stdin.isatty():
-        print('Run this in your own terminal: the password is never typed in a session.')
-        return 2
     destination, keep = read_record(RECORD.read_text(encoding='utf-8'))
     if not SEVEN_ZIP.is_file():
         print(f'No 7-Zip at {SEVEN_ZIP}.')
         return 1
     password = getpass.getpass('Backup password: ')
-    if not password or password != getpass.getpass('Again: '):
-        print('The passwords differ or are empty.')
+    problem = password_problem(password)
+    if problem:
+        print(problem)
+        return 1
+    if password != getpass.getpass('Again: '):
+        print('The passwords differ.')
         return 1
     stamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
     with tempfile.TemporaryDirectory(prefix='cide-backup-') as temporary:
         work = Path(temporary)
         staged = work / 'staged'
-        stage(files, staged)
+        warnings = stage(files, staged)
         archive = work / f'{ARCHIVE_PREFIX}{stamp}.7z'
         archive_and_prove(staged, archive, password, work)
-        deliver(archive, destination, keep, f'{len(files)} files, restored and compared {stamp}\n')
+        deliver(archive, destination, keep, f'{len(files)} files, restored and compared {stamp}\n'
+                + ''.join(f'{line}\n' for line in warnings))
+    for line in warnings:
+        print(line)
     print(f'Verified and restored, then copied to {destination}. Tell the session: restore proof {stamp[:10]}.')
     return 0
 

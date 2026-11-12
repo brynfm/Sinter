@@ -20,12 +20,12 @@ description: Scripted 7-Zip encrypted archive copied to a synced folder, for dat
 
 ## Cons
 
-- 7-Zip takes the password only on its command line: readable while it runs.
 - Sync client must be running; a synced folder = a single off-machine copy.
 - User runs it, types the password in their own terminal: not unattended.
 
 ## Lessons
 
+- 7-Zip reads the password from stdin (bare `-p` on write, none on read), never the command line.
 - Slow runs blamed on git history; real cost a large data file, fix the compression level: level 5 ~5x the time for a quarter less space vs level 1 (a data web app, by 2026-10).
 - Runtime lock files restored with the archive make a restored service think another runs -> leave them out (a data web app, by 2026-10).
 
