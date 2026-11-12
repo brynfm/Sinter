@@ -101,24 +101,13 @@ def _state(reading: Reading | None, share: int, now: datetime) -> tuple[str, str
     return 'under', f'{used} < share {share}%'
 
 
-def _cause(verdict: str, state: str, share: int, headless: bool) -> str | None:
-    """Why the verdict is opus (j108 D2), first match: zero, headless, share (over), unknown; None when fable. Added
-    by `verdict()`, not `decide()`: the board's fableGuard and j116's pinned verdict object stay as they were."""
-    if verdict == 'fable':
-        return None
-    if share == 0:
-        return 'zero'
-    if headless:
-        return 'headless'
-    return 'share' if state == 'over' else 'unknown' if state == 'unknown' else None
-
-
 def decide(reading: Reading | None, share: int, source: str, unattended: bool, now: datetime,
            headless: bool = False) -> dict:
     """The verdict (D2): over -> opus; under -> fable; unknown -> attended fable (Claude Code asks before credits),
     unattended opus. Share 0 (M2) or a headless session (C1: no person, no credit prompt) -> opus whatever the
     reading, the state as read. Share 100 (I4): an attended session past the meter keeps Fable (Claude Code's own
-    credit prompt asks the person); unattended stays opus."""
+    credit prompt asks the person); unattended stays opus. `cause` (j108 D2): why the verdict is opus, first match
+    zero, headless, share (over), unknown; None when fable."""
     state, why = _state(reading, share, now)
     if share == 0:
         verdict, why = 'opus', f'{SHARE_SETTING} is 0: Fable off'
@@ -131,11 +120,14 @@ def decide(reading: Reading | None, share: int, source: str, unattended: bool, n
         verdict, why = 'fable', why + f'; share {SHARE_ASKS}, attended: Claude Code asks before credits'
     else:
         verdict = 'opus' if state == 'over' else 'fable'
+    cause = None
+    if verdict == 'opus':
+        cause = 'zero' if share == 0 else 'headless' if headless else 'share' if state == 'over' else 'unknown'
     if source != 'setting':  # M10: the default in force says why
         why += f"; {SHARE_SETTING} {'not set' if source == 'default' else 'unreadable'}: {SHARE_DEFAULT}"
     return {'verdict': verdict, 'state': state, 'percentUsed': reading.percent if reading else None, 'share': share,
             'shareSource': source, 'readAt': reading.read_at if reading else None,
-            'resetsAt': reading.resets_at if reading else None, 'unattended': unattended or headless, 'reason': why}
+            'resetsAt': reading.resets_at if reading else None, 'unattended': unattended or headless, 'cause': cause, 'reason': why}
 
 
 def headless(env: Mapping[str, str], arguments_of: Callable[[int], list[str] | None] | None = None) -> bool:
@@ -230,28 +222,30 @@ def _autonomous_key(root: Path, env: Mapping[str, str]) -> tuple[bool, bool]:
     except Exception:
         return False, False
     try:
-        return True, caller is not None and is_key(project, caller.session_id or None)
+        return True, caller is not None and is_key(project, caller.session_id or None, caller.records)
     except Exception:
         return True, False
 
 
 def _verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool,
-             arguments_of: Callable[[int], list[str] | None] | None) -> tuple[dict, Reading | None, bool]:
-    """The verdict, its reading, and whether the caller's project is in mode autonomous (the text line's suffix)."""
+             arguments_of: Callable[[int], list[str] | None] | None,
+             with_key: bool = True) -> tuple[dict, Reading | None, bool]:
+    """The verdict, its reading, and whether the caller's project is in mode autonomous (the text line's suffix).
+    `with_key` False (the hook, 5 s limit): no key lookup; `key` False, `mainLoop` opus, `autonomous` False."""
     reading = reading_of(load_accounts(accounts_path(env)))
     share, source = read_share(env)
     gone = headless(env, arguments_of)
     result = decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone)
-    result['cause'] = _cause(result['verdict'], result['state'], share, gone)
-    autonomous, key = _autonomous_key(root, env)
-    result['key'] = key  # j108 R1: added here, never in decide()'s dict (the board's fableGuard)
+    autonomous, key = _autonomous_key(root, env) if with_key else (False, False)
+    result['key'] = key  # j108 R1: added here, never in decide()'s dict
     result['mainLoop'] = 'fable' if key and not gone and result['verdict'] == 'fable' else 'opus'
     return result, reading, autonomous
 
 
 def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = False,
-            arguments_of: Callable[[int], list[str] | None] | None = None) -> tuple[dict, Reading | None]:
-    result, reading, _ = _verdict(root, env, now, flag, arguments_of)
+            arguments_of: Callable[[int], list[str] | None] | None = None,
+            with_key: bool = True) -> tuple[dict, Reading | None]:
+    result, reading, _ = _verdict(root, env, now, flag, arguments_of, with_key)
     return result, reading
 
 
@@ -279,7 +273,7 @@ def _hook_answer(root: Path, env: Mapping[str, str], now: datetime, text: str,
     data = json.loads(text)
     if not isinstance(data, dict) or not any(is_fable(data.get(key)) for key in ('to_model', 'requested_model')):
         return None
-    result, _ = verdict(root, env, now, arguments_of=arguments_of)
+    result, _ = verdict(root, env, now, arguments_of=arguments_of, with_key=False)
     if result['verdict'] != 'opus':
         return None
     why = (f"CIDE's Fable guard ({SHARE_SETTING}): {result['reason']}. Stay on Opus: /model opus; the share is read "

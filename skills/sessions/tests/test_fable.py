@@ -89,7 +89,7 @@ def test_the_verdict_object_carries_the_reading_and_the_share():
     result = decide(reading(85.0), share=80, source='setting')
     assert result == {'verdict': 'opus', 'state': 'over', 'percentUsed': 85.0, 'share': 80, 'shareSource': 'setting',
                       'readAt': ago(minutes=10), 'resetsAt': AHEAD, 'unattended': False,
-                      'reason': result['reason']}
+                      'cause': 'share', 'reason': result['reason']}
     assert '85% >= share 80%' in result['reason'] and 'CIDE_FABLE_SHARE' in result['reason']
     assert decide(None)['percentUsed'] is None and decide(None)['readAt'] is None
 
@@ -366,6 +366,20 @@ def test_the_hook_denies_a_switch_to_fable_past_the_share(tmp_path, capsys, quie
     assert json.loads(hook(tmp_path, capsys, switch(to_model='claude-fable-5[1m]', requested=None))[1])
 
 
+def test_the_hook_never_runs_the_key_lookup(tmp_path, capsys, quiet, monkeypatch):
+    """M3: the hook's 5 s limit blocks a switch when it times out; it needs only the verdict."""
+    fresh_registry(85.0)
+
+    def lookup(*args, **kwargs):
+        raise AssertionError('the hook ran the key lookup')
+
+    monkeypatch.setattr(fable, '_autonomous_key', lookup)
+    code, out = hook(tmp_path, capsys, switch())
+    assert code == 0 and json.loads(out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    with pytest.raises(AssertionError):
+        fable.verdict(tmp_path, me(tmp_path), NOW)  # the default still runs it
+
+
 def test_the_hook_is_silent_under_the_share_for_other_models_and_on_any_error(tmp_path, capsys, quiet, monkeypatch):
     fresh_registry(40.0)
     assert hook(tmp_path, capsys, switch()) == (0, '')
@@ -453,7 +467,7 @@ def test_shared_settings_carry_the_share_and_the_model_switch_hook():
 ])
 def test_cause_per_verdict(found, share, unattended, headless, verdict, cause):
     result = decide(found, share=share, unattended=unattended, headless=headless)
-    assert (result['verdict'], fable._cause(result['verdict'], result['state'], share, headless)) == (verdict, cause)
+    assert (result['verdict'], result['cause']) == (verdict, cause)
 
 
 def test_the_command_object_carries_the_cause(tmp_path, capsys, quiet):

@@ -336,6 +336,30 @@ def test_upgrade_14_to_15_adds_key_flag_null_for_existing_rows(tmp_path):
     assert store.key_flags(conn) == {SID_B: True}
 
 
+def test_a_v14_file_opened_for_writing_is_backed_up_and_upgraded_with_key_flag_null(tmp_path):
+    """M6: the real write path: the copy before the lock, the upgrade inside it, key_flag NULL for the old rows."""
+    folder = project(tmp_path)
+    path = folder / sessions.DATABASE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = store.connect(path)
+    store.begin_write(conn)
+    store.create(conn)
+    store.party(conn, SID_A, 'guns')
+    conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
+    conn.execute('PRAGMA user_version = 14')
+    store.commit(conn)
+    conn.close()
+    with sessions._writing(folder) as writing:
+        assert store.version(writing) == store.SCHEMA_VERSION
+        assert writing.execute('SELECT key_flag FROM sessions').fetchone()[0] is None
+    [backup] = (path.parent / 'backup').glob('pre-v15-*.db')
+    copy = store.connect(backup)
+    assert store.version(copy) == 14
+    copy.close()
+    with sessions._writing(folder) as again:  # a second open: nothing to upgrade, nothing to break
+        assert store.key_flags(again) == {}
+
+
 def test_open_project_leads_names_each_open_projects_lead(tmp_path):
     conn = store.connect(tmp_path / store.DB_NAME)
     store.begin_write(conn)
