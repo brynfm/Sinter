@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   agentMeta, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
-  deskSpawned, deskStarted, deskStepped, deskTotal, type Desk, type Running,
+  deskSpawned, deskStarted, deskStepped, deskTotal, type Desk, type Running, withJobLine,
 } from '../hooks/agents.ts'
 
 const MIN = 60_000
@@ -105,4 +105,13 @@ test('the conversation total: an id counted once, the last 500 kept, cost added'
   const kept = deskTotal({ ids: many, cost: 0 }, ['new'], 0)
   expect(kept.ids.length).toBe(500)
   expect([kept.ids[0], kept.ids.at(-1)]).toEqual(['x1', 'new'])
+})
+
+test('a brief gets the job as its first line, unless a line already starts Job:', () => {
+  expect(withJobLine('Build T2', 7)).toBe('Job: j7\nBuild T2')
+  expect(withJobLine('Build T2', null)).toBe('Build T2')
+  expect(withJobLine('Read this.\nJob: j3\nBuild.', 7)).toBe('Read this.\nJob: j3\nBuild.')
+  expect(withJobLine('Job:j3', 7)).toBe('Job:j3')
+  expect(withJobLine('See Job: j3', 7)).toBe('Job: j7\nSee Job: j3')
+  expect(withJobLine(' Job: j3', 7)).toBe('Job: j7\n Job: j3')
 })

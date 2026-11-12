@@ -202,7 +202,7 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   }
   const byId = new Map(here.jobs.map(job => [job.id, job]))
   const isOpen = (job: BoardJob) => job.closedAt === null
-  section('Current task', here.jobs.filter(job => job.current && isOpen(job)), true)
+  section('Current task', currentJobs(here), true)
 
   const next = status?.next ?? []
   const nextJobs = status?.nextJobs ?? []
@@ -251,6 +251,9 @@ export const paneReadError = (ran: { exitCode: number; stderr: string }) => {
 export const paneSessionId = (here: Here | null) => here?.session?.id ?? here?.coordinator?.id ?? null
 
 // `here --json`'s answer: the data, null outside a set-up project, undefined for anything that is not JSON.
+// The session's current job: open and current (the pane's Current task; a new agent's Job line, j71).
+export const currentJobs = (here: Here): BoardJob[] => here.jobs.filter(job => job.current && job.closedAt === null)
+
 export const parseHere = (text: string): Here | null | undefined => {
   try {
     const value: unknown = JSON.parse(text)

@@ -156,3 +156,10 @@ export const deskTotal = (prev: DeskTotal | undefined, ids: string[], cost: numb
   const seen = (prev?.ids ?? []).filter(id => !ids.includes(id))
   return { ids: [...seen, ...ids].slice(-DESK_IDS_KEPT), cost: (prev?.cost ?? 0) + cost }
 }
+
+// j71 spec 9: a new agent's brief names the session's current job on a `Job: j<id>` first line (rules/agents.md); a
+// brief with a line starting `Job:` keeps its own.
+export const hasJobLine = (prompt: string): boolean => /^Job:/m.test(prompt)
+
+export const withJobLine = (prompt: string, job: number | null): string =>
+  job === null || hasJobLine(prompt) ? prompt : `Job: j${job}\n${prompt}`

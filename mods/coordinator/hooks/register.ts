@@ -5,7 +5,7 @@
 // seen to die silently). One tick at a time, one timer for the next. What to do is decide.ts's; this file only
 // talks to the engine.
 
-import type { EngineInterface, Register } from 'claude-code'
+import type { AgentSpawnInput, EngineInterface, Register } from 'claude-code'
 import {
   addressKey, deliveryOf, digestText, heldKey, isRoutineDone, leaksPlace, parseAdvance, senderOf, type Advance,
 } from './advance.ts'
@@ -14,7 +14,7 @@ import { dataScript, readBoard, type Board, type BoardJob, type DashboardData, t
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
-  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
+  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere, type PaneDesk,
 } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
@@ -26,7 +26,7 @@ import { refreshesStatusLine } from './statusline.ts'
 import {
   agentEnded, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
   deskRows, deskSpawned,
-  deskStarted, deskStepped, deskTotal, type Desk, type Running,
+  deskStarted, deskStepped, deskTotal, hasJobLine, type Desk, type Running, withJobLine,
 } from './agents.ts'
 import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Platform, type Program } from './toast.ts'
 
@@ -295,6 +295,23 @@ const agentMetaFile = async ($: EngineInterface, id: string) => {
 const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
   if (!deskMetaDue(live.desk, id, now)) return
   deskMetaRead(live.desk, id, await agentMetaFile($, id), now)
+}
+
+// j71 spec 9: a new agent's brief names the session's current job, as `here --json` gives it to the pane. Unchanged:
+// a resume (its content is fixed), fork, teammate or workflow agent; a brief with its own Job line; no sessions set-up;
+// no current job; any failure. One run per spawn it changes, before the spawn: a failure never holds it.
+const withCurrentJob = async ($: EngineInterface, e: AgentSpawnInput): Promise<AgentSpawnInput> => {
+  try {
+    if (e.resume || e.fork || e.isTeammate || e.workflow || hasJobLine(e.prompt)) return e
+    if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return e
+    const ran = await runSessions($, ['here', '--json'], EVENT_TIMEOUT_MS)
+    const here = ran.exitCode === 0 ? parseHere(ran.stdout) : null
+    const job = here ? currentJobs(here)[0]?.id ?? null : null
+    return job === null ? e : { ...e, prompt: withJobLine(e.prompt, job) }
+  } catch (error) {
+    await note($, `job line not added: ${String(error).slice(0, 120)}`).catch(() => {})
+    return e
+  }
 }
 
 // j25: the roadmap's difficulty. An agent's first step with a readable meta file reports to the session's current
@@ -1658,9 +1675,9 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // j775 D1: the helper desk's description; a resume keeps the first.
+  // j775 D1: the helper desk's description; a resume keeps the first. j71: the brief gets its Job line first.
   on('agent.spawn', async ($, e, next) => {
-    const spawned = await next(e)
+    const spawned = await next(await withCurrentJob($, e))
     const id = e.resume?.agentId ?? spawned.agentId
     if (id !== undefined) deskSpawned(live.desk, id, e.description)
     return spawned
