@@ -12,10 +12,10 @@ const LONG_HEADING = 40;  // a heading over this many characters starts unticked
 
 // Wording after the humanizer pass; meanings fixed by the spec. None quotes a cell; P5 shows no exception text.
 const MESSAGES = {
-  P1: 'Download this page and open it from your computer. It only reads files when opened from your own disk.',
+  P1: 'Download this page and open it from your computer. It can only read files when it is opened from there.',
   P2: 'This page reads Excel workbooks (.xlsx, .xlsm). Open your file in Excel, save it as .xlsx, then pick the saved copy.',
   P3: megabytes => 'This file is too big for the page (limit ' + megabytes + ' MB). '
-    + 'Data this size suits Power BI or a database; ask in chat for the options.',
+    + 'Data this size suits Power BI or a database. Ask in chat for your options.',
   P4: 'This workbook is protected. Save an unprotected copy first, then pick the copy.',
   P5: 'The page could not read this file. Nothing was sent anywhere. Open it in Excel, save a fresh copy as .xlsx, '
     + 'and try again.',

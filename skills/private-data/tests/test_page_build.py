@@ -213,7 +213,7 @@ def test_footer_names_versions_and_browsers():
     page = PAGE.read_bytes().decode('utf-8')
     assert 'Maker version ' + maker_version() in page
     assert 'SheetJS Community Edition 0.20.3 (Apache-2.0)' in page
-    assert 'Tested on Edge and Chrome on Windows; other browsers not tested' in page
+    assert 'Tested in Edge and Chrome on Windows. Other browsers were not tested.' in page
 
 
 def copy_parts(tmp: Path) -> None:

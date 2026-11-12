@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-BGvIqlUVryFu9SrJMXJol3IAksRfUHsMk/68H7IWLj0='; style-src 'sha256-X6uzqK/T5ZqUyiqPT0dHkwzEMy6NnjtMyds1llTLKNQ='; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DLNT+DDXKIOFSSyD0newWN3qxmTKUc8Tk6of0+K3CTk=' 'sha256-BMwB4NDvazS8j1ECF3sYg1v7MoD8CGl+3tk0/DSM8oc='; style-src 'sha256-X6uzqK/T5ZqUyiqPT0dHkwzEMy6NnjtMyds1llTLKNQ='; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stand-in maker</title>
 <style>
@@ -80,7 +80,7 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line);
 <footer>
 <p>Maker version 1.0.0</p>
 <p>Reads Excel files with SheetJS Community Edition 0.20.3 (Apache-2.0)</p>
-<p>Tested on Edge and Chrome on Windows; other browsers not tested</p>
+<p>Tested in Edge and Chrome on Windows. Other browsers were not tested.</p>
 </footer>
 </main>
 <script>/*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -108,10 +108,10 @@ const LONG_HEADING = 40;  // a heading over this many characters starts unticked
 
 // Wording after the humanizer pass; meanings fixed by the spec. None quotes a cell; P5 shows no exception text.
 const MESSAGES = {
-  P1: 'Download this page and open it from your computer. It only reads files when opened from your own disk.',
+  P1: 'Download this page and open it from your computer. It can only read files when it is opened from there.',
   P2: 'This page reads Excel workbooks (.xlsx, .xlsm). Open your file in Excel, save it as .xlsx, then pick the saved copy.',
   P3: megabytes => 'This file is too big for the page (limit ' + megabytes + ' MB). '
-    + 'Data this size suits Power BI or a database; ask in chat for the options.',
+    + 'Data this size suits Power BI or a database. Ask in chat for your options.',
   P4: 'This workbook is protected. Save an unprotected copy first, then pick the copy.',
   P5: 'The page could not read this file. Nothing was sent anywhere. Open it in Excel, save a fresh copy as .xlsx, '
     + 'and try again.',

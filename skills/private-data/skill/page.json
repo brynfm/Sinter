@@ -1,8 +1,8 @@
 {
   "name": "stand-in-maker.html",
   "version": "1.0.0",
-  "bytes": 324340,
-  "sha256": "9db874006e72018c53d8acc44ef024c5115ee90c777a81cea521ed1931077390",
+  "bytes": 324348,
+  "sha256": "ae38810ddd1686e6a36a13c49967740e7322782964f2bade3a70758a368cb05e",
   "sheetjs": {
     "version": "0.20.3",
     "sha256": "0cb353f830d7288385492c83d277b058ddeac664ca51cf1393aa1fd3e2b70939"
