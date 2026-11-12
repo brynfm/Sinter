@@ -1,5 +1,5 @@
-// The guard (design §4): refuses Bash and PowerShell commands that break the shared-tree rules. Parsing and
-// judging are pure (shell.ts, rules.ts); this file reads the session's directory and which repositories are set
+// The guard (design §4): refuses shell commands (SHELL_TOOLS: Bash, PowerShell, Monitor) that break the shared-tree
+// rules. Parsing and judging are pure (shell.ts, rules.ts); this file reads the session's directory and which repositories are set
 // up for /sessions. It fails open: any error lets the command through and leaves a line in the error log.
 
 import type { EngineInterface, Register } from 'claude-code'
@@ -167,7 +167,10 @@ export const register: Register = (on, options) => {
     on('tool.call', { tool }, async ($, e, next) => {
       const command = (e as { command?: unknown }).command
       if (typeof command !== 'string') return next(e)
-      for (const shell of shells) {
+      // M9: a tool read as two shells judges only the shells that read the text for certain, when some do (a Bash
+      // heredoc body is not PowerShell commands); none certain -> every reading is judged.
+      const certain = shells.filter(shell => !parse(command, shell, { cwd: null }).uncertain)
+      for (const shell of certain.length > 0 ? certain : shells) {
         const deny = await verdict($, command, shell)
         if (deny) return { deny }
       }

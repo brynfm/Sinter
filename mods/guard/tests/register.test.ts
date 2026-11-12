@@ -84,6 +84,20 @@ test('a Monitor command meets the same rules, read as Bash and as PowerShell', a
   expect(seen).toEqual(['until [ -f done.txt ]; do sleep 5; done', '(no command)'])
 })
 
+// M9: Monitor is read as both shells; when one reading is certain and the other is not, only the certain one counts.
+test('a Monitor Bash heredoc body is not read as PowerShell commands; a sweep before it still is', async ($, on) => {
+  const { seen } = world(on)
+  const call = (command: string) =>
+    $.tool.call({ tool: 'Monitor', description: 'watch', timeout_ms: 1000, command } as never) as Promise<{ deny?: string }>
+  const heredoc = await call("cat > x.sh <<'EOF'\ngit add -A\nEOF")
+  const unclosed = await call('git add -A\necho "x')
+  const swept = await call("git add -A && cat > x.sh <<'EOF'\nmsg\nEOF")
+  expect(heredoc.deny).toBe('reached the tool')
+  expect(unclosed.deny).toContain('guard G2')
+  expect(swept.deny).toContain('guard G2')
+  expect(seen).toEqual(["cat > x.sh <<'EOF'\ngit add -A\nEOF"])
+})
+
 test('refuses python with no program in a Bash call, naming the rule', async ($, on) => {
   const { seen } = world(on)
   const result = await $.tool.call({ tool: 'Bash', command: 'python' })

@@ -115,27 +115,52 @@ const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"\\\u000
 type HeredocOp = { start: number; end: number; strip: boolean; word: string }
 
 const heredocOps = (line: string): HeredocOp[] => {
-  // A `<<` inside single quotes is text; one inside double quotes may sit in a `$(...)`, so it counts.
-  // A `<<` inside `$((...))` or `((...))` is a shift, not a heredoc.
+  // `<<` is text inside single quotes, inside double quotes (M6: `python -c "print(1<<20)"`) and inside `((...))`
+  // or `$((...))` (a shift). Inside `$(...)` it counts again, whatever quotes surround the `$(`: a substitution
+  // opens a fresh quote state (`"$(cat <<EOF`). An arithmetic `((` that never closes on the line is a subshell or
+  // text (M7), not a skip.
   const quoted: boolean[] = []
   let single = false
   let double = false
-  let arithmetic = 0
+  const subs: { savedDouble: boolean; depth: number }[] = [] // open `$(`
+  const opens: { start: number; depth: number }[] = [] // open `((` / `$((`
+  const shifts: [number, number][] = [] // closed arithmetic spans
   for (let i = 0; i < line.length; i++) {
-    quoted[i] = single || arithmetic > 0
+    quoted[i] = single || double
     const c = line[i]
+    const arithmetic = opens.length > 0 ? opens[opens.length - 1] : undefined
     if (c === '\\' && !single) {
-      quoted[i + 1] = single
+      quoted[i + 1] = single || double
       i++
-    } else if (!single && c === '(' && line[i + 1] === '(') {
-      arithmetic++
+    } else if (single) {
+      if (c === "'") single = false
+    } else if (c === '$' && line[i + 1] === '(' && line[i + 2] === '(') {
+      opens.push({ start: i, depth: 0 })
+      i += 2
+    } else if (c === '(' && line[i + 1] === '(' && !double && !arithmetic) {
+      opens.push({ start: i, depth: 0 })
       i++
-    } else if (!single && arithmetic > 0 && c === ')' && line[i + 1] === ')') {
-      arithmetic--
+    } else if (arithmetic && !double && c === '(') arithmetic.depth++
+    else if (arithmetic && !double && c === ')') {
+      if (arithmetic.depth > 0) arithmetic.depth--
+      else if (line[i + 1] === ')') {
+        shifts.push([arithmetic.start, i + 1])
+        opens.pop()
+        i++
+      }
+    } else if (c === '$' && line[i + 1] === '(') {
+      subs.push({ savedDouble: double, depth: 0 })
+      double = false
       i++
-    } else if (c === "'" && !double) single = !single
-    else if (c === '"' && !single) double = !double
+    } else if (subs.length > 0 && !double && c === '(') subs[subs.length - 1].depth++
+    else if (subs.length > 0 && !double && c === ')') {
+      const top = subs[subs.length - 1]
+      if (top.depth > 0) top.depth--
+      else double = subs.pop()!.savedDouble
+    } else if (c === "'" && !double) single = true
+    else if (c === '"') double = !double
   }
+  for (const [from, to] of shifts) for (let i = from; i <= to; i++) quoted[i] = true
   const found: HeredocOp[] = []
   for (const m of line.matchAll(HEREDOC)) {
     const at = m.index ?? 0
@@ -668,7 +693,7 @@ const RUNNERS: Record<string, RegExp> = {
   poetry: /^(-[CP]|--(directory|project))$/,
   pipenv: /^$/,
   pdm: /^(-p|--(project|venv))$/,
-  hatch: /^$/,
+  hatch: /^(-e|--env|--data-dir|--cache-dir|--config)$/,
   rye: /^--pyproject$/,
   conda: /^(-[np]|--(name|prefix|cwd))$/,
   mamba: /^(-[np]|--(name|prefix|cwd))$/,
@@ -686,8 +711,10 @@ const launcher = (a: string[]): string[] | null => {
     return rest.slice(i)
   }
   const values = Object.hasOwn(RUNNERS, name) ? RUNNERS[name] : undefined
-  if (values === undefined || a[1] !== 'run') return null
-  return a.slice(1).slice(pastOptions(a.slice(1), values))
+  if (values === undefined) return null
+  const run = pastOptions(a, values) // M5: the runner's own options may come before `run` (`uv --directory x run python`)
+  if (a[run] !== 'run') return null
+  return a.slice(run).slice(pastOptions(a.slice(run), values))
 }
 
 const normalize = (argv: string[], shell: Shell): string[] => {

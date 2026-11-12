@@ -308,6 +308,50 @@ describe('heredoc and here-string spellings', () => {
     allowed(['$m=@"\nsay "it" and git add -A\n"@\ngit commit -m $m -- a.ts'], { shell: 'powershell' })
     blocked('G2', ['$m=@"\nmsg\n"@\ngit add -A'], { shell: 'powershell' })
   })
+
+  // M1: each case fails with only its own D-F8 change reverted (old word class: `END` never closes and swallows the
+  // last line; old here-string condition: an odd quote in the body folds the body into one word).
+  test('a dashed heredoc word closes before the line after it', () => {
+    blocked('G2', ['git commit -F - -- a.ts <<END-MSG\nmsg\nEND-MSG\ngit add -A'])
+  })
+
+  test('a here-string after = with an odd quote in its body stays out of the commands', () => {
+    allowed(['$m=@"\nsay "x\ngit add -A\n"@\ngit commit -m $m -- a.ts'], { shell: 'powershell' })
+  })
+})
+
+// M2/M6/M7: `<<` that is a shift or text is no heredoc, so the line after it is still read.
+describe('<< that is no heredoc', () => {
+  test('a shift inside $(( )) or (( )) is skipped', () => {
+    blocked('G2', ['echo $((1<<20))\ngit add -A', '((x = 1<<20))\ngit add -A', 'echo $((1+(2)<<3))\ngit add -A'])
+  })
+
+  test('a shift inside python -c "..." does not swallow the lines after it', () => {
+    blocked('G2', ['python -c "print(1<<20)"\ngit add -A', 'python -c "print(1 << 2)"\ngit add -A', 'echo "a <<EOF b"\ngit add -A'])
+    blocked('G1', ['python -c "print(1<<20)"\npython'])
+  })
+
+  test('a heredoc inside "$(...)" still closes and hides its body', () => {
+    allowed([
+      'git commit -m "$(cat <<\'EOF\'\ngit add -A\nEOF\n)" -- a.ts',
+      'git commit -m "$(cat <<EOF\npython\nEOF\n)" -- a.ts',
+    ])
+    blocked('G2', ['git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)" -- a.ts\ngit add -A'])
+  })
+
+  test('common safe forms with parentheses, shifts and heredocs still pass', () => {
+    allowed([
+      'git status', 'git add src/a.ts && git commit -m "fix (a) <<b" -- src/a.ts', 'echo $((1<<2))', 'python -c "print(1<<2)"',
+      'x=$(( (1+2) << 3 ))\ngit status', 'for i in 1 2; do echo $((i<<1)); done', '(cd a && make)\ngit log -1',
+      'cat <<EOF > n.md\ngit add -A\npython\nEOF', 'git commit -m "$(cat <<\'EOF\'\nmsg (x)\nEOF\n)" -- a.ts', '[ -f x ] && git status',
+      'uv run pytest -q', 'uv --directory x run pytest', 'out=$(git diff -- a.ts)\necho "$out"',
+    ])
+  })
+
+  test('an unclosed (( on a line does not turn heredoc detection off', () => {
+    allowed(['((cd a && make) || true) && cat <<EOF > notes.md\npython\nEOF', 'echo "see ((x" && cat <<EOF > n.md\ngit add -A\nEOF'])
+    blocked('G2', ['((cd a && make) || true) && cat <<EOF > notes.md\nmsg\nEOF\ngit add -A'])
+  })
 })
 
 // D-F6: launch prefixes the guard unwraps.
@@ -319,6 +363,16 @@ describe('launch prefixes', () => {
       'mamba run -n x python', 'sudo python', 'sudo -u bob python3', 'doas python',
     ])
     blocked('G1', ['uv run python', 'conda run -n x python', 'sudo python'], { shell: 'powershell' })
+  })
+
+  test('a global option of the runner before run still unwraps (M5)', () => {
+    blocked('G1', [
+      'uv --directory x run python', 'uv --project x run python', 'uv --directory=x run python', 'uv -q run python',
+      'uv --directory x run --with rich python', 'poetry -C x run python', 'hatch -e dev run python', 'hatch run -e dev python',
+      'pdm -p x run python', 'conda -n x run python',
+    ])
+    blocked('G1', ['uv --directory x run python'], { shell: 'powershell' })
+    allowed(['uv --directory x run pytest', 'uv --directory x pip install x', 'poetry -C x run pytest', 'hatch -e dev run pytest', 'uv --version'])
   })
 
   test('a runner with a program passes', () => {
@@ -368,6 +422,13 @@ describe('more git forms that sweep or discard', () => {
     blocked('G3', ["git commit -m x -- 'src/*'", 'git commit -m x -- "*.ts"', "git commit -m x -- 'a?.txt'", "git commit -m x -- 'f[12].ts'"])
     allowed(['git commit -m "fix [x]? *now*" -- a.ts'])
     expect(verdict("git commit -m x -- 'src/*'")).toContain('wildcard')
+  })
+
+  test('a literal bracket path that is a file on disk is no wildcard (M4)', () => {
+    const kinds = { 'C:/Dev/Acme/app/[id]/page.tsx': 'file', 'C:/Dev/Acme/app/[slug].tsx': 'file' } as const
+    allowed(["git commit -m x -- 'app/[id]/page.tsx'", "git commit -m x -- 'app/[slug].tsx' a.ts"], { kinds })
+    blocked('G3', ["git commit -m x -- 'app/[id]/page.tsx'"]) // unknown on disk: read as a class
+    blocked('G3', ["git commit -m x -- 'app/[id]/*.tsx'"], { kinds }) // a `*` is always a wildcard
   })
 })
 

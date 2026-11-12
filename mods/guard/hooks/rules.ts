@@ -294,7 +294,9 @@ const COMMIT_LONG_VALUES = [
 const commit = (args: string[], dir: string | null, kindOf: KindOf): string | null => {
   const o = options(args, 'mFCct', COMMIT_LONG_VALUES)
   if (has(o, '--dry-run')) return null
-  const wildcard = o.paths.find(p => /[*?[]/.test(p)) // D-F7: matches files in any folder, unknown on disk
+  // D-F7: matches files in any folder, unknown on disk. `[` is a class only when the path is not a file on disk (M4:
+  // `app/[id]/page.tsx`; git matches a pathspec literally as well as by glob).
+  const wildcard = o.paths.find(p => /[*?]/.test(p) || (p.includes('[') && kindAt(kindOf, dir, p) !== 'file'))
   const folder = wildcard ?? o.paths.find(p => kindAt(kindOf, dir, p) === 'dir')
   let why: string | null = null
   if (has(o, '-a', '--all')) why = 'takes every tracked change in the shared tree (`-a`)'
