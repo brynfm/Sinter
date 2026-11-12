@@ -277,9 +277,10 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
             continue
         if heading == PROFILE_HEADING and PROFILE_RULE not in order:  # A-F9: rendered from the list, never a rules/ file
             order.append(PROFILE_RULE)
-            if chunk.encode('utf-8') != render_profile(ctx):
+            if chunk.encode('utf-8') != render_profile(ctx):  # review M5: a local list on top holds the profile
+                holder = posix(ctx.overlay_path) if ctx.overlay_path is not None else context_list_label(ctx)
                 out.append(f'Not adopted: the {PROFILE_HEADING} section is rendered from "profile" in '
-                           f'{context_list_label(ctx)}: change it there; install puts the rendered text back.')
+                           f'{holder}: change it there; install puts the rendered text back.')
             continue
         name = by_heading.get(heading)
         if name is None or name in order:

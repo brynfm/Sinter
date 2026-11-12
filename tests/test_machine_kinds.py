@@ -193,3 +193,79 @@ def test_an_old_name_with_the_local_list_plans_what_its_old_list_did(tmp_path, m
     assert [line for line in after[2:] if 'cide.py install' not in line] == \
         [line for line in before[1:] if 'cide.py install' not in line], (before, after)
     assert any(line.startswith('  same ') for line in after), after
+
+
+# -- Fix 2 (review M2, M3, M5, M7, M8, M9)
+
+def old_world(tmp_path, old='home', root=None):
+    """A World installed under an old list name, then that list renamed to its kind (as CIDE did)."""
+    world = World(tmp_path)
+    if old != 'home':
+        (world.cide / 'machines' / 'home.json').rename(world.cide / 'machines' / f'{old}.json')
+    flags = ('--root', str(root)) if root is not None else ()
+    assert world.run('install', '--machine', old, *flags, '--apply', now=NOW)[0] == 0
+    (world.cide / 'machines' / f'{old}.json').rename(world.cide / 'machines' / 'windows.json')
+    return world
+
+
+def test_an_old_name_with_a_local_list_holding_no_profile_is_refused(tmp_path, monkeypatch):
+    old_root_here(monkeypatch)
+    world = kind_world(tmp_path, {'base': 'windows', 'root': '{home}/projects'})
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and nothing_written(world) and '"profile"' in out and 'Nothing was written.' in out, out
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
+    assert world.run('install', '--machine', 'home')[0] == 0
+
+
+def test_a_broken_or_baseless_local_list_is_never_laid_over_a_kind(tmp_path):
+    for name, text in (('broken', '{not json'), ('list', '[1]'), ('baseless', json.dumps({'root': '{home}/x'}))):
+        world = kind_world(tmp_path / name)
+        world.cide_file(config.LOCAL_LIST_DEFAULT, text)
+        code, out = world.run('install', '--machine', 'windows')
+        assert code == 0 and out.startswith('Machine "windows": '), (name, out)
+
+
+def test_adopt_of_an_edited_profile_names_the_local_list(tmp_path):
+    world = kind_world(tmp_path, OWN)
+    assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
+    live = world.live_bytes('CLAUDE.md').decode('utf-8')
+    world.live_file('CLAUDE.md', live.replace('knows: Python.', 'knows: Rust.'))
+    out = world.run('adopt', 'CLAUDE.md')[1]
+    assert f'rendered from "profile" in {posix(world.cide)}/{config.LOCAL_LIST_DEFAULT}' in out, out
+
+
+def test_one_old_name_passes_on_a_machine_recorded_under_another_of_the_same_kind(tmp_path, monkeypatch):
+    for old, given in (('work-windows', 'home'), ('home', 'work-windows')):
+        for each in ('home', 'work-windows'):
+            monkeypatch.setitem(config.OLD_LISTS[each], 'root', '{home}/projects')
+        world = old_world(tmp_path / old, old)
+        (world.home / 'projects').mkdir()
+        world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
+        code, out = world.run('install', '--machine', given)
+        assert code == 0 and out.startswith(f'Machine list "{given}" is now "windows".'), out
+
+
+def test_a_projects_folder_written_another_way_is_the_same_folder(tmp_path, monkeypatch):
+    old_root_here(monkeypatch, '{home}/Projects')
+    trailing = '{home}/projects/' if config.sys.platform == 'win32' else '{home}/Projects/'  # case: Windows only
+    world = kind_world(tmp_path, {**OWN, 'root': trailing})
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0, out
+
+
+def test_a_recorded_root_wins_over_a_local_list_on_another_folder(tmp_path):
+    projects = tmp_path / 'projects'
+    projects.mkdir()
+    world = old_world(tmp_path / 'w', root=projects)
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, 'root': '{home}/other'}))
+    code, out = world.run('install')
+    assert code == 0 and f'projects folder {posix(projects)} (from the install record)' in out, out
+
+
+def test_status_and_adopt_on_an_old_name_record_with_no_local_list(tmp_path):
+    world = old_world(tmp_path)
+    code, out = world.run('status')
+    assert code == 0 and out.splitlines()[0] == NOTICE, out
+    world.live_file('skills/new/SKILL.md', 'N')
+    assert world.run('adopt', 'skills/new')[0] == 0
+    assert read(world, 'machines/windows.json')['skills'] == ['new']
