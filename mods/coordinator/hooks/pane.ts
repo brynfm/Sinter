@@ -250,10 +250,10 @@ export const paneReadError = (ran: { exitCode: number; stderr: string }) => {
 // The session the pane shows, as the board names it: a coordinator's row is the board's coordinator.
 export const paneSessionId = (here: Here | null) => here?.session?.id ?? here?.coordinator?.id ?? null
 
-// `here --json`'s answer: the data, null outside a set-up project, undefined for anything that is not JSON.
 // The session's current job: open and current (the pane's Current task; a new agent's Job line, j71).
 export const currentJobs = (here: Here): BoardJob[] => here.jobs.filter(job => job.current && job.closedAt === null)
 
+// `here --json`'s answer: the data, null outside a set-up project, undefined for anything that is not JSON.
 export const parseHere = (text: string): Here | null | undefined => {
   try {
     const value: unknown = JSON.parse(text)

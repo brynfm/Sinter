@@ -158,8 +158,11 @@ export const deskTotal = (prev: DeskTotal | undefined, ids: string[], cost: numb
 }
 
 // j71 spec 9: a new agent's brief names the session's current job on a `Job: j<id>` first line (rules/agents.md); a
-// brief with a line starting `Job:` keeps its own.
-export const hasJobLine = (prompt: string): boolean => /^Job:/m.test(prompt)
+// brief with a Job line keeps its own. JOB_LINE = the token reader's BRIEF_JOB (sessions_tokens_read.py): any case,
+// the j optional, indented; a line either reads as a Job line, the other does too.
+export const JOB_LINE = /^\s*Job:\s*j?(\d+)\b/im
+
+export const hasJobLine = (prompt: string): boolean => JOB_LINE.test(prompt)
 
 export const withJobLine = (prompt: string, job: number | null): string =>
   job === null || hasJobLine(prompt) ? prompt : `Job: j${job}\n${prompt}`
