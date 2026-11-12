@@ -258,6 +258,47 @@ def deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
+LIST_SUFFIXES = ('_add', '_remove')
+SETTINGS_REMOVE = 'settings_remove'  # its own meaning (desired_settings), not a list edit
+
+
+def _suffix_keys(data: dict) -> list[str]:
+    return [key for key in data if key.endswith(LIST_SUFFIXES) and key != SETTINGS_REMOVE]
+
+
+def refuse_list_suffixes(machine: dict, label: str) -> None:
+    """j114: `<key>_add`/`<key>_remove` only in a local list laid over its kind; anywhere else a whole list."""
+    for key in _suffix_keys(machine):
+        raise Refusal(f'"{key}" in {label}: only a local list laid over its kind takes `<key>_add` / `<key>_remove`; '
+                      'a list given whole names every item itself.')
+
+
+def apply_list_suffixes(kind: dict, own: dict, label: str) -> dict:
+    """`own` (the local list) laid over `kind` (j114): objects merge, a list `own` gives replaces, then each
+    `<key>_add` appends the items not yet there (kind order kept, added in given order), then `<key>_remove` drops
+    the listed ones; the suffix keys are gone from the result. `<key>` must be a list of strings in `kind`."""
+    plain = {key: value for key, value in own.items() if key not in _suffix_keys(own)}
+    out = deep_merge(kind, plain)
+    for suffix in LIST_SUFFIXES:  # all adds, then all removes: a remove wins over an add of the same item
+        for key in _suffix_keys(own):
+            if not key.endswith(suffix):
+                continue
+            target, items = key[:-len(suffix)], own[key]
+            if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+                raise Refusal(f'"{key}" in {label} must be a list of strings.')
+            held = kind.get(target)
+            if not isinstance(held, list) or not all(isinstance(item, str) for item in held):
+                raise Refusal(f'"{key}" in {label}: "{target}" is not a list of strings in the machine list this one '
+                              'lies over.')
+            if not isinstance(out[target], list) or not all(isinstance(item, str) for item in out[target]):
+                raise Refusal(f'"{target}" in {label} must be a list of strings to take "{key}".')
+            if suffix == '_add':
+                out[target] = [*out[target], *[item for item in dict.fromkeys(items) if item not in out[target]]]
+            else:
+                out[target] = [item for item in out[target] if item not in items]
+    return out
+
+
 def managed_folders() -> list[Path]:
     return [Path(folder) for folder in MANAGED_FOLDERS.get('linux' if sys.platform.startswith('linux') else sys.platform,
                                                            ())]
@@ -530,7 +571,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
         if 'profile' in overlay[1]:
             check_profile(overlay[1]['profile'], own_label)
         root_label = own_label if 'root' in overlay[1] else label
-        machine = deep_merge(machine, overlay[1])
+        machine = apply_list_suffixes(machine, overlay[1], own_label)
+    else:
+        refuse_list_suffixes(machine, label)
     selected = choice.name
     if 'harness' in machine:
         listed = machine['harness']
