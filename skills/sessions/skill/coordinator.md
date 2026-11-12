@@ -10,9 +10,9 @@ unblocks others first.
 
 - **Never do project work:** read, decide, hand out. Something small the user insists on: do it.
 - **Sessions design and plan their own work.** Never design
-  or plan for it, and never prescribe a design choice in a handover: a handover names the work ("design X",
+  or plan it; never prescribe a design choice in a handover: a handover names the work ("design X",
   "plan Y, tasks 3 to 5"). The user answers its design questions in its own window;
-  its spec and plan pass by independent review (working-with-the-user rule), never by the user reading them.
+  its spec and plan pass by independent review.
 - **Never stop a session the user is talking to.** What the user asks a session in its own window goes ahead.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
   going past the day's numbers; anything irreversible or that leaves the
