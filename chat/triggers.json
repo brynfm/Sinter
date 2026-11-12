@@ -25,6 +25,16 @@
     "keyword": "framework"
   },
   {
+    "prompt": "Should the quarterly presentation be slides or a PowerPoint file?",
+    "skill": "stacks",
+    "keyword": "presentation"
+  },
+  {
+    "prompt": "What should I build this sales dashboard in?",
+    "skill": "stacks",
+    "keyword": "dashboard"
+  },
+  {
     "prompt": "Rewrite this AI-sounding paragraph so it reads like me",
     "skill": "humanizer",
     "keyword": "ai-sounding"

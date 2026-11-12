@@ -764,6 +764,7 @@ def test_the_stacks_index_lists_the_packed_entries_only(real):
 STACKS_EXCLUDED = {'stacks/claude-tooling.md', 'pieces/shared-tree-sessions.md', 'stacks/local-data-web-app.md',
                    'pieces/dash.md', 'pieces/plotly.md', 'pieces/clientside-js-module.md',
                    'pieces/design-tokens-mirror.md', 'pieces/thin-callbacks-pure-core.md'}  # + contribute, integrate
+SESSIONS_KEPT = {'stacks/dashboard.md', 'stacks/presentation.md'}
 
 
 def test_stacks_packs_every_entry_but_the_excluded(real):
@@ -776,8 +777,9 @@ def test_stacks_packs_every_entry_but_the_excluded(real):
     assert packed == source - STACKS_EXCLUDED
     for name in ('contribute.md', 'integrate.md'):
         assert f'skills/stacks/{name}' not in files
-    for path in packed:
-        assert not re.search(r'(?m)^## Sessions', files[f'skills/stacks/{path}'].decode('utf-8')), path
+    for path in packed:  # a stack's sessions are CIDE's /sessions map, but for the office stacks one chat Project each
+        holds = bool(re.search(r'(?m)^## Sessions', files[f'skills/stacks/{path}'].decode('utf-8')))
+        assert holds == (path in SESSIONS_KEPT), path
     dropped = {entry['source']: entry['why'] for entry in manifest['skills']['stacks']['files']
                if entry['action'] == 'drop'}
     for name in STACKS_EXCLUDED | {'contribute.md', 'integrate.md'}:
@@ -858,6 +860,14 @@ def test_the_private_data_zip_holds_its_files(real):
     assert inner['stand-in-maker.html'] == (ROOT / 'skills/private-data/skill/stand-in-maker.html').read_bytes()
     assert inner['LICENSE-sheetjs.txt'] == (ROOT / 'third-party/sheetjs/LICENSE').read_bytes()
     assert 'private-data' not in manifest['dropped']
+
+
+def test_private_data_needs_stacks(real):
+    # its step 5 builds by the stacks skill's dashboard and presentation entries: a zip installed alone lacks them
+    files, manifest, made = real
+    assert manifest['skills']['private-data']['needs'] == ['stacks']
+    for entry in ('stacks/dashboard.md', 'stacks/presentation.md', 'pieces/excel-workbook.md'):
+        assert f'skills/stacks/{entry}' in files, entry
 
 
 def test_hand_out_runs_from_the_extracted_private_data_zip(real, tmp_path):

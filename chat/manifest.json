@@ -142,13 +142,13 @@
     "stacks": {
       "frontmatter": {
         "name": "stacks",
-        "description": "Use when choosing a project's language, framework, database, test tool or hosting, or moving a single-file app to hosting. Starter stacks and swappable pieces with pros, cons and lessons."
+        "description": "Use when choosing a project's language, framework, database, test tool or hosting, a presentation or dashboard format, or moving a single-file app to hosting. Stacks and pieces: pros, cons, lessons."
       },
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "9d97d856791b3eb00b5e396133f04d4e1a5c9159213767d62cfac4533a7848b7",
-        "skills/stacks/skill/choose.md": "695306f55d0765e0714aa70f0d8e693d4511816d38ed7f397b008c471f456c98",
+        "skills/stacks/skill/SKILL.md": "536b71ae41e27c1411b5d99960229649991626426f2280c4fe1958b0f5635a40",
+        "skills/stacks/skill/choose.md": "d2f3ee3a0dd84a6d9bff3cb586caac95a9be4e475bd44da9d12caf5f960cc478",
         "skills/stacks/skill/pieces/ci-pipelines.md": "c35158b28ef99c225971511fc04b8b384a851cd65f2136933a7cdb42238f5b55",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
         "skills/stacks/skill/stacks/public-web-site.md": "bf090d8fc11b3d8ebca34fb7c566e2b07f0aa25dbfbe559d5a6f00888db77cfe",
@@ -493,6 +493,46 @@
           "path": "pieces/windows-service-and-tasks.md",
           "source": "skills/stacks/skill/pieces/windows-service-and-tasks.md",
           "action": "copy"
+        },
+        {
+          "path": "stacks/dashboard.md",
+          "source": "skills/stacks/skill/stacks/dashboard.md",
+          "action": "copy"
+        },
+        {
+          "path": "stacks/presentation.md",
+          "source": "skills/stacks/skill/stacks/presentation.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/data-artifact.md",
+          "source": "skills/stacks/skill/pieces/data-artifact.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/excel-workbook.md",
+          "source": "skills/stacks/skill/pieces/excel-workbook.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/power-bi.md",
+          "source": "skills/stacks/skill/pieces/power-bi.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/pptx-file.md",
+          "source": "skills/stacks/skill/pieces/pptx-file.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/slides-artifact.md",
+          "source": "skills/stacks/skill/pieces/slides-artifact.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/stand-in-data.md",
+          "source": "skills/stacks/skill/pieces/stand-in-data.md",
+          "action": "copy"
         }
       ],
       "project_files": {
@@ -741,7 +781,7 @@
               "count": 1
             },
             {
-              "old": "Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/architecture-review-<timestamp>.html` so each run gets a fresh file. Open it for the user — `xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows — and tell them the absolute path.",
+              "old": "Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/architecture-review-<timestamp>.html` so each run gets a fresh file. Open it for the user \u2014 `xdg-open <path>` on Linux, `open <path>` on macOS, `start <path>` on Windows \u2014 and tell them the absolute path.",
               "new": "Write the report as a self-contained HTML file; the part for your surface says where it goes and how the user opens it.",
               "count": 1
             }
@@ -1265,12 +1305,12 @@
               "count": 1
             },
             {
-              "old": "brief `…/task-N-brief.md`",
+              "old": "brief `\u2026/task-N-brief.md`",
               "new": "brief `<workspace>/task-N-brief.md`",
               "count": 1
             },
             {
-              "old": "report `…/task-N-report.md`",
+              "old": "report `\u2026/task-N-report.md`",
               "new": "report `<workspace>/task-N-report.md`",
               "count": 1
             },
@@ -1775,6 +1815,9 @@
       "pins": {
         "skills/private-data/skill/SKILL.md": "518d23f548e3f9c6ca2a8e816c7fe172ff7c825ba46f709895a5164d37aa34c7"
       },
+      "needs": [
+        "stacks"
+      ],
       "files": [
         {
           "path": "stand-in-maker.html",

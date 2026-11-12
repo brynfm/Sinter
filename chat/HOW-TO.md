@@ -32,7 +32,7 @@ Menu names may differ slightly as Claude's app changes.
 Web pages and projects:
 - website builds or checks a web page or HTML app: layout, accessibility and design problems, and no made-up facts.
 - design-direction picks a visual direction (type, colour, layout) for a new or reshaped page.
-- stacks helps you choose a language, framework, database or hosting, and moves a single HTML file to hosting.
+- stacks helps you choose a language, framework, database or hosting, or a format for a deck or a dashboard, and moves a single HTML file to hosting.
 - new-project sets up a project folder with its tests and checks from the start.
 - project-analysis compares options for a need, including doing nothing, and writes up a recommendation.
 - project-design takes a project through its design, one area at a time, then into ordered build tasks.
@@ -69,7 +69,7 @@ Knowledge and tests:
 - testing gives a project a test map and runs only the tests a change can affect.
 
 Office work:
-- private-data makes a stand-in of a confidential workbook on your computer, so Claude can build a dashboard or deck without seeing your real data.
+- private-data makes a stand-in of a confidential workbook on your computer, so Claude can build a dashboard or deck without seeing your real data. Install it with stacks.
 
 For Word, Excel, PowerPoint and PDF files, use Claude's own built-in skills for those formats.
 

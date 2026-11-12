@@ -41,6 +41,7 @@ missing here = not packed; say so, never guess its content.
 ## Choosing
 
 1. Read `INDEX.md`. Starting a project: the stack for this kind of app. One piece: the pieces of its realm and `any`.
+   An office output (a deck, a dashboard): the office realm.
 2. Read that stack or piece, then only the pieces it needs. By the work:
    - A single-file HTML app that must call an API or be shared: "HTML app -> hosted" below; checks with the website
      skill.
@@ -76,6 +77,11 @@ missing here = not packed; say so, never guess its content.
      [mcp-thin-adapter](pieces/mcp-thin-adapter.md).
    - Unattended work on a machine: [windows-service-and-tasks](pieces/windows-service-and-tasks.md); a backup of data
      git does not hold: [encrypted-archive-backup](pieces/encrypted-archive-backup.md).
+   - A presentation or a dashboard: [presentation](stacks/presentation.md), [dashboard](stacks/dashboard.md);
+     pieces [slides-artifact](pieces/slides-artifact.md), [pptx-file](pieces/pptx-file.md),
+     [data-artifact](pieces/data-artifact.md), [excel-workbook](pieces/excel-workbook.md),
+     [power-bi](pieces/power-bi.md), [stand-in-data](pieces/stand-in-data.md). Confidential data: the
+     private-data skill first.
    - A 3D multiplayer game: [unreal-multiplayer-game](stacks/unreal-multiplayer-game.md) and the pieces it lists
      (Unreal, Blender, audio, assets, tuning: [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md),
      [csv-datatables](pieces/csv-datatables.md), [editor-python-recipes](pieces/editor-python-recipes.md),

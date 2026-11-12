@@ -1,6 +1,6 @@
 ---
 name: stacks
-description: Use when starting a project, or choosing its language, framework, library, database, UI toolkit, test tool, hosting or packaging (a new piece too), or to contribute a project's pieces or lessons. The user's starter stacks and swappable pieces, each with pros, cons, lessons and proof.
+description: Use when starting a project, or choosing its language, framework, library, database, UI toolkit, test tool, hosting or packaging (a new piece too), a presentation or dashboard format, or to contribute pieces or lessons. Starter stacks and swappable pieces with pros, cons, lessons and proof.
 ---
 
 # stacks: what has worked for the user, per kind of app
@@ -25,7 +25,7 @@ Read the mode file for the job, only that one:
 
 Entry rules (contributions and integration follow them; CIDE's `skills/stacks/tests/test_stacks.py` checks them):
 - Frontmatter: `name` (= file stem), `kind` (`stack` | `piece`), `realm` (`web` | `desktop` | `game` | `tools` |
-  `media` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
+  `media` | `office` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).
 - Piece sections: Pick it when, Pros, Cons, Lessons (trap -> fix, each with a generic project description and
   month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Sessions, Tools (skills, plugins,

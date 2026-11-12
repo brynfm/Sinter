@@ -5,7 +5,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 FOLDERS = {'stack': 'stacks', 'piece': 'pieces'}
-REALMS = {'web', 'desktop', 'game', 'tools', 'media', 'any'}
+REALMS = {'web', 'desktop', 'game', 'tools', 'media', 'office', 'any'}
 STATUSES = {'proven', 'tried', 'suggested', 'gap'}
 KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
 SECTIONS = {
@@ -151,3 +151,34 @@ def test_ci_pipelines_runs_the_full_suite_before_merge():
     assert 'before merge' in text and 'rules:changes' in text and 'early' in text
     # a skipped required workflow blocks the PR: paths-ignore stays off the required full job
     assert 'paths-ignore' in text and 'required' in text and 'no path filter' in text
+
+
+OFFICE_PIECES = {'dashboard': ['data-artifact', 'excel-workbook', 'power-bi', 'stand-in-data'],
+                 'presentation': ['pptx-file', 'slides-artifact', 'stand-in-data']}
+
+
+def test_office_entries():
+    # j77 spec, stack entries: the private-data skill builds by these; stage 2's offline HTML dashboard is a gap.
+    names = [f'stacks/{name}.md' for name in OFFICE_PIECES] + [
+        f'pieces/{name}.md' for name in sorted({piece for pieces in OFFICE_PIECES.values() for piece in pieces})]
+    assert len(names) == 8
+    assert '`office`' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')  # the realm list
+    bodies = {}
+    for name in names:
+        fields, body = split_front(SKILL / name)
+        assert fields['realm'] == 'office' and fields['status'] == 'suggested', name
+        bodies[name] = ' '.join(body.split())
+    for stack, pieces in OFFICE_PIECES.items():
+        _, body = split_front(SKILL / 'stacks' / f'{stack}.md')
+        assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == pieces, stack
+        assert re.search(r'(?m)^- Fallback', body), stack  # A50: a surface without the artifact type
+        assert 'one chat Project per output' in section(body, '## Sessions'), stack
+    _, dashboard = split_front(SKILL / 'stacks/dashboard.md')
+    _, presentation = split_front(SKILL / 'stacks/presentation.md')
+    assert 'offline HTML dashboard' in section(dashboard, '## Gaps')
+    assert 'real figures filled by code' in section(presentation, '## Gaps')
+    not_for = section(dashboard, '## Not for')
+    assert 'public pages' in not_for and 'live monitoring' in not_for
+    assert '`private-data` skill' in bodies['pieces/stand-in-data.md']
+    assert 'Claude advises and builds nothing' in bodies['pieces/power-bi.md']
+    assert '[[' in bodies['pieces/pptx-file.md'] and 'STAND-IN' in bodies['pieces/pptx-file.md']  # D6
