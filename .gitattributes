@@ -31,3 +31,8 @@
 # Byte-exact on every checkout: both are sha256-pinned (page.json, the vendored copy's record).
 /third-party/sheetjs/xlsx.mini.min.js -text
 /skills/private-data/skill/stand-in-maker.html -text
+# CIDE's own development rules: never in a colleague's zip (setup-cide ships from .claude/skills).
+/CLAUDE.md export-ignore
+/.claude/rules/knowledge.md export-ignore
+/.claude/rules/areas export-ignore
+/.claude/rules/areas/** export-ignore
