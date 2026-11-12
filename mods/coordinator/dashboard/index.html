@@ -12,7 +12,7 @@
      minutes. Opened as a file the page loads that file by script tag; in the VS Code side bar the extension
      posts the same data in. -->
 <main class="board" id="board">
-  <header class="win w-head" id="head">
+  <header class="w-head" id="head">
     <div class="head-top">
       <h1 class="display" id="project">Session board</h1>
       <a class="roadmap-link" id="roadmap" href="../roadmap/index.html">[roadmap]</a>
@@ -22,57 +22,63 @@
       <span class="stale-flag" id="stale-flag" title="The coordinator mod has missed two updates: check that the coordinator session is open and the mod is enabled."></span>
     </div>
     <p class="head-line" id="coordinator"></p>
+    <p class="head-line" id="trouble" role="status" hidden></p>
     <p class="head-line" id="day"></p>
-    <p class="head-line" id="tests" hidden></p>
-    <figure class="graph" id="graph">
-      <div class="graph-box" id="bars" role="list" aria-label="Running sessions, newest work tallest"><i class="graph-cold" aria-hidden="true"></i></div>
-      <div class="graph-agents" id="agents-strip" aria-hidden="true"></div>
-      <figcaption class="readout" id="readout"></figcaption>
-    </figure>
     <dl class="gauges" id="gauges"></dl>
     <div class="filter-row"><input class="filter" id="filter" type="search" placeholder="filter sessions and tasks"
       aria-label="Filter sessions and tasks" spellcheck="false" autocomplete="off"></div>
     <div class="beat" id="beat" aria-hidden="true"><span class="beat-fill" id="beat-fill"></span></div>
   </header>
 
-  <section class="win w-needs" id="needs" aria-labelledby="needs-title">
+  <section class="w-needs" id="needs" aria-labelledby="needs-title">
     <h2 class="label" id="needs-title">Needs you</h2>
     <ul class="rows" id="needs-rows"></ul>
   </section>
 
-  <section class="win w-jobs" id="jobs" aria-labelledby="jobs-title">
+  <section class="w-sessions" id="sessions" aria-labelledby="sessions-title">
+    <h2 class="label" id="sessions-title">Sessions</h2>
+    <div class="groups" id="groups"></div>
+    <figure class="graph" id="graph">
+      <div class="graph-box" id="bars" role="list" aria-label="Running sessions, newest work tallest"><i class="graph-cold" aria-hidden="true"></i></div>
+      <div class="graph-agents" id="agents-strip" aria-hidden="true"></div>
+      <figcaption class="readout" id="readout"></figcaption>
+    </figure>
+    <details class="fold" id="gone-box" hidden>
+      <summary id="gone-title">Not running</summary>
+      <ul class="gone" id="gone"></ul>
+    </details>
+  </section>
+
+  <section class="w-jobs" id="jobs" aria-labelledby="jobs-title">
+    <h2 class="label" id="jobs-title">Tasks</h2>
+    <div id="jobs-body"></div>
     <div class="projects" id="projects" hidden>
       <h2 class="label" id="projects-title">Projects</h2>
       <ul class="rows" id="projects-rows"></ul>
     </div>
-    <h2 class="label" id="jobs-title">Tasks</h2>
-    <div id="jobs-body"></div>
   </section>
 
-  <section class="win w-sessions" id="sessions" aria-labelledby="sessions-title">
-    <h2 class="label" id="sessions-title">Sessions</h2>
-    <div class="groups" id="groups"></div>
-  </section>
-
-  <section class="win w-side" id="side" aria-labelledby="side-title">
-    <h2 class="label" id="side-title">Heartbeat</h2>
-    <dl class="facts" id="mod"></dl>
-    <details class="log" id="log-box">
-      <summary>Mod log</summary>
-      <ol class="log-lines" id="log"></ol>
-    </details>
-    <button class="toggle" id="motion" type="button" aria-pressed="true">[x] Motion</button>
-    <p class="setting" id="work-week" hidden></p>
-    <p class="setting" id="day-mode" hidden></p>
-    <p class="setting" id="open-all" hidden></p>
-    <h2 class="label sub" id="usage-title" hidden>Usage</h2>
+  <section class="w-side" id="side" aria-label="Usage and system">
+    <h2 class="label" id="usage-title" hidden>Usage</h2>
     <dl class="gauges" id="usage" hidden></dl>
-    <h2 class="label sub" id="accounts-title" hidden>Accounts</h2>
-    <dl class="gauges" id="accounts" hidden></dl>
     <h2 class="label sub" id="tokens-title" hidden>Tokens</h2>
     <dl class="gauges" id="tokens" hidden></dl>
-    <h2 class="label sub" id="gone-title">Not running</h2>
-    <ul class="gone" id="gone"></ul>
+    <details class="fold" id="system">
+      <summary id="system-title">System</summary>
+      <dl class="facts" id="mod"></dl>
+      <p class="setting" id="tests" hidden></p>
+      <details class="log" id="log-box">
+        <summary>Mod log</summary>
+        <ol class="log-lines" id="log"></ol>
+      </details>
+      <button class="toggle" id="motion" type="button" aria-pressed="true">[x] Motion</button>
+      <p class="setting" id="work-week" hidden></p>
+      <p class="setting" id="day-mode" hidden></p>
+      <p class="setting" id="open-all" hidden></p>
+      <p class="setting" id="theme-row" hidden></p>
+      <h2 class="label sub" id="accounts-title" hidden>Accounts</h2>
+      <dl class="gauges" id="accounts" hidden></dl>
+    </details>
   </section>
 
   <footer class="w-foot" id="foot"></footer>
