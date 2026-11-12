@@ -69,6 +69,13 @@ describe('bash', () => {
     expect(argvs('command exec xargs -0 python')).toEqual([['python']])
   })
 
+  test('the assignments a prefix sets are kept as the command env, absent when none (j116 G8)', () => {
+    expect(bash('FOO=1 env BAR=2 sudo BAZ=3 python f.py').commands[0].env).toEqual(['FOO=1', 'BAR=2', 'BAZ=3'])
+    expect(bash('python f.py').commands[0]).not.toHaveProperty('env')
+    expect(ps("$env:FOO = 'x'").commands[0].env).toEqual(['FOO=x'])
+    expect(ps('$v = python').commands[0]).not.toHaveProperty('env')
+  })
+
   test('shell keywords lead into the command, for loops are not commands', () => {
     expect(argvs('if git add -A; then echo; fi')).toEqual([['git', 'add', '-A'], ['echo']])
     expect(argvs('for i in a b; do echo $i; done')).toEqual([['echo', '$i']])

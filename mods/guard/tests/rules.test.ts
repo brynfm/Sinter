@@ -504,3 +504,73 @@ describe('on Linux', () => {
     blocked('G3', ['git commit -m x -- src'], { linux: true, sessions: project, kinds: { '/home/robin/proj/src': 'dir' } })
   })
 })
+
+describe('G8 headless claude without an explicit non-Fable model (j116 D6)', () => {
+  test('blocks -p or --print with no --model, a Fable --model, or one that cannot be read', () => {
+    blocked('G8', [
+      'claude -p "hi"', 'claude --print "hi"', 'claude -p --model fable x', 'claude -p --model=fable x',
+      'claude -p --model claude-fable-5-2 x', "claude -p --model 'Fable[1m]' x", 'claude -p --model "FABLE" x',
+      'claude -p --model=claude-fable-5-2[1m] x', 'claude --model opus --model fable -p x', 'claude -p --model= x',
+      'claude -p --model $MODEL x', 'claude -cp hi', 'claude -p --model opus --fallback-model fable x',
+      'claude.exe -p x', 'claude.cmd -p x', '/c/Users/Robin/.local/bin/claude -p x',
+      'C:/Users/Robin/.local/bin/claude.exe -p --model fable x',
+    ])
+  })
+
+  test('blocks it through wrappers the parser unwraps', () => {
+    blocked('G8', [
+      'bash -c "claude -p hi"', 'env FOO=1 claude -p hi', 'timeout 60 claude -p hi', 'echo x | claude -p',
+      'cd sub && claude -p hi', 'sudo claude -p hi', 'nohup claude -p --model fable x',
+    ])
+  })
+
+  test('blocks a model given only by the env, or a Fable model the env sets beside --model', () => {
+    blocked('G8', [
+      'ANTHROPIC_MODEL=fable claude -p hi', 'ANTHROPIC_MODEL=opus claude -p hi',
+      'CLAUDE_CODE_SUBAGENT_MODEL=fable claude -p --model opus x',
+      'env CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 claude -p --model opus x',
+      'export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-fable-5-2 && claude -p --model opus x',
+    ])
+    blocked('G8', [
+      "$env:CLAUDE_CODE_SUBAGENT_MODEL = 'fable'; claude -p --model opus hi",
+      "$env:ANTHROPIC_DEFAULT_OPUS_MODEL='claude-fable-5-2'; claude -p --model opus hi",
+    ], { shell: 'powershell' })
+  })
+
+  test('blocks it in PowerShell spellings', () => {
+    blocked('G8', [
+      'claude.exe -p hi', '& claude -p hi', "& 'C:/Users/Robin/.local/bin/claude.exe' -p --model fable hi",
+      'claude -p --model=fable hi', 'claude --print --model "Fable[1m]" hi', 'powershell -Command "claude -p hi"',
+      'claude -p --% --model fable hi',
+    ], { shell: 'powershell' })
+  })
+
+  test('blocks it in every project, set up for /sessions or not', () => {
+    blocked('G8', ['claude -p hi'], { sessions: false })
+    blocked('G8', ['claude -p hi'], { shell: 'powershell', sessions: false })
+  })
+
+  test('the refusal names the cost and the fix; an env model says pass --model', () => {
+    const message = verdict('claude -p hi') ?? ''
+    expect(message).toContain(
+      'guard G8: headless claude (-p) bills usage credits without asking when it runs Fable (the default model can be ' +
+        'Fable). Pass an explicit non-Fable model: --model opus.',
+    )
+    expect(verdict('ANTHROPIC_MODEL=opus claude -p hi') ?? '').toContain('pass --model')
+  })
+
+  const fine = [
+    'claude --help', 'claude -h', 'claude -p --model opus "x"', 'claude -p --model=opus x', "claude -p --model 'sonnet[1m]' x",
+    'claude --print --model claude-opus-4-7 x', 'claude plugin test .', 'claude plugin validate .', 'claude --version',
+    'claude -v', 'claude', 'claude --model fable', 'claude -p --help', 'echo "claude -p"', "grep -- '--print' file",
+    'git log --grep claude', 'git commit -m "run claude -p" -- a.md', 'claude mcp add x -- npx -p pkg',
+    'ANTHROPIC_MODEL=opus claude -p --model opus x', 'claude -p --model opus --fallback-model sonnet x',
+    'claude -p --model opus "write about fable"', "claude -p --model opus -- '--model fable'",
+    'CLAUDE_CODE_SUBAGENT_MODEL=sonnet claude -p --model opus x',
+  ]
+  test('allows interactive claude, subcommands, help, an explicit non-Fable model, and text that only names it', () => {
+    allowed(fine)
+    allowed(fine, { shell: 'powershell' })
+    allowed(['claude.exe -p --model opus hi', '& claude -p --model opus hi', 'Write-Output "claude -p"'], { shell: 'powershell' })
+  })
+})
