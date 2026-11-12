@@ -380,6 +380,25 @@ def test_rules_agents_md_is_rewritten_concatenation(tmp_path):
     assert installed(world, 'rules/AGENTS.md') == b'A\nsee ~/.gemini/cide/x\n'
 
 
+def test_a_snapshot_from_before_the_profile_renders_the_generic_profile_first(tmp_path):
+    # j93 gap: the snapshot (gemini/cide/machine.json) predates the profile rule: rules name agents, no "profile" key.
+    world = World(tmp_path)
+    harness_files(world)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('rules/agents.md', '# Agents\n\nA.\n')
+    snapshot = gemini(world) / 'cide' / 'machine.json'
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(json.dumps({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['agents'], 'harness': 'antigravity'}),
+                        encoding='utf-8')
+    code, out = world.run('install', '--machine', 'local', '--harness', 'antigravity', '--apply', now=NOW)
+    assert code == 0 and 'names no profile rule' in out, out
+    text = ' '.join(installed(world, 'rules/AGENTS.md').decode('utf-8').split())
+    assert text.startswith('# Profile ') and '# Agents' in text and text.index('# Profile') < text.index('# Agents'), text
+    assert 'Unknown whether the user reviews code' in text and 'Plan tier: standard' in text
+    assert 'Languages: those the project already uses; ask before a new one.' in text
+    assert 'The user reads code' not in text and 'does not write or review code' not in text
+
+
 def test_every_rewrite_target_is_an_antigravity_path():
     for old, new in config.ANTIGRAVITY_REWRITES:
         assert not config.CLAUDE_PATH_LEFTOVER.search(new) and '.claude' not in new and 'CLAUDE' not in new, new
