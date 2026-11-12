@@ -68,6 +68,7 @@ export type BoardSession = {
   // j78: cleared, idle 30+ min, no wait, ask or stuck line, holding a place while another waits for one
   // (sessions_advance.place_holders); absent in older data: not flagged
   holdsPlace?: boolean
+  fableMark?: string | null // j108 D3: `Fable (key)` | `Fable -> opus (<cause>)` for a key session in an autonomous project
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -294,6 +295,7 @@ export type BoardCoordinator = {
   state: string | null
   stuck: string
   stuckKind?: StuckKind
+  fableMark?: string | null // j108 D3: as BoardSession's
   open: BoardRequest[]
   waitsOn: BoardWait | null
   asks?: BoardAsk[]
@@ -394,6 +396,7 @@ export type BoardFableGuard = {
   cause?: FableCause | null // j108 D2: why the verdict is opus; null when fable; absent from an older sessions.py
   key?: boolean // j108 D2: the caller is a key session; absent on the board's guard (no caller), older sessions.py
   mainLoop?: 'fable' | 'opus' // j108 D2: the caller's main loop; absent as `key`
+  aheadOfPace?: boolean // j108 D3: the board's guard only: Fable meter at or over the even pace; an indication, no verdict reads it
   reason: string
 }
 

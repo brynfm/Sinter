@@ -39,7 +39,7 @@ from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
-from sessions_fable import board_guard
+from sessions_fable import board_guard, board_marks
 from sessions_pace import places_now
 from sessions_park import Park, park_of
 from sessions_spend import spend_advice
@@ -805,6 +805,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
     data['fableGuard'] = board_guard(os.environ if env is None else env, now)  # j116 D8: the attended verdict
+    # j108 D3: the marker of each key session (autonomous project); {} otherwise
+    marks = board_marks(caller.root, os.environ if env is None else env, now, caller.records, state_of)
     limits = project_limits(caller.root)
     agents = project_agents(caller.root)
     data['gates'] = project_gates(caller.root)
@@ -823,6 +825,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'name': _holder_name(root, coordinator, caller.records),
             'id': holder.session_id if holder is not None else coordinator.holder,
             'running': holder_running(coordinator, caller.records, state_of),
+            'fableMark': marks.get(holder.session_id if holder is not None else coordinator.holder),
             'state': holder.status if holder is not None else None,
             'stuck': own.status.stuck if own is not None and own.status is not None else '',
             'stuckKind': _stuck_kind(_file_status(own)),
@@ -885,7 +888,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'queued': [_queued_data(item, directory) for item in _queued_of(coordinator, row.session_id, file)],
             'countsAsWorking': row.session_id in working, 'place': place if row.session_id in working else None,
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
-            'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place})
+            'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place,
+            'fableMark': marks.get(row.session_id)})
     for entry in directory.dormant:
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)

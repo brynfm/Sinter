@@ -12,7 +12,8 @@ import sessions
 import sessions_accounts as accounts
 import sessions_fable as fable
 from sessions_base import _stamp
-from helpers import NOW, SID_A, SID_B, cli, me, patch_all, project, write_record
+from helpers import (NOW, SID_A, SID_B, START, cli, coordinated, coordinator_file, jsonl, me, message, patch_all, project,
+                     write_record, write_transcript)
 
 RESETS = '2026-10-09T15:00:00Z'  # the account's seven-day reset
 AHEAD = _stamp(NOW + timedelta(days=3))  # a Fable reset still ahead
@@ -437,8 +438,8 @@ def test_the_board_carries_the_attended_verdict_or_null_without_a_registry(tmp_p
     assert board(tmp_path, env)['fableGuard'] is None
     fresh_registry(85.0)
     guard = board(tmp_path, env)['fableGuard']
-    assert guard == fable.decide(fable.reading_of(accounts.load(accounts.accounts_path({}))), 80, 'unreadable', False,
-                                 NOW)
+    assert {key: value for key, value in guard.items() if key != 'aheadOfPace'} == fable.decide(
+        fable.reading_of(accounts.load(accounts.accounts_path({}))), 80, 'unreadable', False, NOW)
     assert guard['verdict'] == 'opus' and guard['shareSource'] == 'unreadable' and guard['unattended'] is False
 
 
@@ -537,3 +538,72 @@ def test_attended_text_line_unchanged(tmp_path, capsys, quiet):
     capsys.readouterr()
     assert cli(tmp_path, 'fable', CIDE_FABLE_SHARE='80', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
     assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (CIDE_FABLE_SHARE))\n'
+
+
+# -- j108 D3: the board's marker per key session, and the pace indication ---------------------------
+
+def test_board_marks_key_sessions(tmp_path):
+    autonomous_project(tmp_path)  # session A leads p1
+    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    assert fable.board_marks(project(tmp_path), env, NOW) == {}  # no accounts registry
+    fresh_registry(40.0)
+    assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
+    fresh_registry(85.0, read=ago(minutes=5))
+    assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable -> opus (share)'}
+    with sessions._writing(project(tmp_path)) as conn:
+        sessions.store.set_setting(conn, 'mode', 'attended')
+    assert fable.board_marks(project(tmp_path), env, NOW) == {}
+
+
+def test_board_entries_carry_the_mark_of_a_key_session_only(tmp_path):
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    write_record(tmp_path, 101, SID_B)  # B leads nothing
+    for sid in (SID_A, SID_B):  # a transcript each: not an empty tab
+        write_transcript(tmp_path, sid, jsonl(message('hello', sid)))
+    data = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})
+    marks = {entry['id']: entry['fableMark'] for entry in data['sessions']}
+    assert marks == {SID_A: 'Fable (key)', SID_B: None}
+
+
+@pytest.mark.parametrize('percent, share, days, ahead', [
+    (57.0, 80, 4, False),  # 80 x 5 / 7 = 57.14
+    (58.0, 80, 4, True),
+    (11.5, 80, 0, True),  # 80 x 1 / 7 = 11.43
+    (11.0, 80, 0, False),
+    (80.0, 80, 6, True),  # the last day: the whole share
+    (79.0, 80, 6, False),
+    (0.0, 0, 3, True),  # share 0: any reading is at or over
+])
+def test_ahead_of_even_pace_table(percent, share, days, ahead):
+    resets = NOW + timedelta(days=7 - days) - timedelta(hours=1)  # `days` whole days past the week's start, plus 1 h
+    assert fable.ahead_of_even_pace(percent, share, _stamp(resets), NOW) is ahead
+
+
+def test_ahead_of_even_pace_needs_a_window_and_a_reset_still_ahead():
+    assert fable.ahead_of_even_pace(90.0, 80, None, NOW) is False
+    assert fable.ahead_of_even_pace(90.0, 80, 'soon', NOW) is False
+    assert fable.ahead_of_even_pace(None, 80, AHEAD, NOW) is False
+    assert fable.ahead_of_even_pace(90.0, 80, PASSED, NOW) is False
+
+
+def test_the_board_guard_carries_the_pace_note_and_the_verdict_never_reads_it(tmp_path):
+    write_record(tmp_path, 100, SID_A)
+    fresh_registry(60.0)  # AHEAD: 4 days in -> 80 x 5 / 7 = 57.1: ahead, still under the share
+    guard = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})['fableGuard']
+    assert guard['aheadOfPace'] is True and guard['verdict'] == 'fable' and guard['cause'] is None
+    fresh_registry(50.0, read=ago(minutes=5))
+    guard = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})['fableGuard']
+    assert guard['aheadOfPace'] is False and guard['verdict'] == 'fable'
+    assert 'aheadOfPace' not in decide(reading(60.0))  # the verdict's own dict has no pace
+
+
+def test_board_coordinator_entry_carries_the_mark_when_it_is_the_key_session(tmp_path):
+    fresh_registry(85.0)
+    write_record(tmp_path, 100, SID_A)
+    with sessions._writing(project(tmp_path)) as conn:
+        sessions.store.set_setting(conn, 'mode', 'autonomous')  # no project open: the coordinator is key
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_A, 100, START + 100)
+    data = board(tmp_path, {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'})
+    assert data['coordinator']['fableMark'] == 'Fable -> opus (share)'
