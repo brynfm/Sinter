@@ -10,8 +10,9 @@ import pytest
 import sessions
 import sessions_files
 import sessions_store as store
-from helpers import NOW, SID_C, alive, cli, git_project, me, project
+from helpers import NOW, SID_A, SID_C, alive, cli, git_project, me, project, no_record, read_file
 from test_advance_autonomous import setting as autonomous_setting
+from test_go import go, GRANT, paced
 
 RESETS = '2026-10-10T07:00:00.000Z'
 NEXT_RESETS = '2026-10-17T07:00:00.000Z'
@@ -304,7 +305,9 @@ def test_past_the_share_a_grant_can_still_be_taken_back(tmp_path, capsys):
     two_days_of_30(tmp_path)
     capsys.readouterr()
     assert grant(tmp_path, 0, tasks=None) == 0
-    assert 'ships' in capsys.readouterr().out
+    assert capsys.readouterr().out == ('ships is no longer cleared; it holds a place only while busy or while the user talks to it.\n')
+    assert not any(value.get('name') == 'ships'
+                   for value in sessions.load_coordinator(project(tmp_path)).data.get('grants', {}).values())
 
 
 @pytest.mark.parametrize('mode, share', [('autonomous', 70), (None, 50)])
@@ -315,3 +318,26 @@ def test_under_the_share_or_attended_grant_clears(tmp_path, capsys, mode, share)
     capsys.readouterr()
     assert grant(tmp_path, 1) == 0
     assert 'ships is cleared for its next task' in capsys.readouterr().out
+
+
+# -- go: a grant made before the share ran out does not start tasks past it (j85 closing pass) --------------------------
+
+def test_past_the_share_go_says_stop_in_one_line_and_starts_nothing(tmp_path, capsys):
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 50)
+    paced(tmp_path, grants={SID_A: GRANT})  # cleared while the share still had room
+    two_days_of_30(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5') == sessions.STOP
+    assert capsys.readouterr().out == SPENT + '\n'
+    assert no_record(tmp_path) or read_file(tmp_path)['starts'] == []
+
+
+def test_under_the_share_go_starts_a_granted_task(tmp_path, capsys):
+    autonomous_setting(tmp_path)
+    put(project(tmp_path), 'share', 70)
+    paced(tmp_path, grants={SID_A: GRANT})
+    two_days_of_30(tmp_path)
+    capsys.readouterr()
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out.startswith('Go:')

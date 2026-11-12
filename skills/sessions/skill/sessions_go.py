@@ -16,7 +16,9 @@ from sessions_agreement import _agreement_owner
 from sessions_coordination import (
     clearance, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text, project_coordinator)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller, _waits_on
+from sessions_day import past_share
 from sessions_handover import _job_ref, _write_own
+from sessions_mode import SHARE_SPENT
 from sessions_board import _caller_grant
 from sessions_park import park_of
 
@@ -174,6 +176,10 @@ def _go_answer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
     grant = _caller_grant(coordinator, caller, mine)
     left = clearance(grant, mine.starts if mine is not None else ()) if is_open else 0
     if left and grant is not None:
+        spent_share = past_share(caller.root, now)  # a grant made before the share ran out stops here too (j85 review)
+        if spent_share is not None:
+            print(SHARE_SPENT.format(share=spent_share))
+            return STOP
         named = _granted_jobs(grant)  # j199: a grant naming jobs clears those only; one naming none, any
         if number is not None and named and number not in named:
             handles = ', '.join(f'j{job}' for job in named)

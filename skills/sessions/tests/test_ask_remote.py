@@ -12,6 +12,8 @@ import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, cli, me, project,
                      put_file, read_coordinator, read_file, write_record)
 from sessions_base import Refusal, State
+from test_advance_autonomous import setting as autonomous_setting
+from test_shares import put, SPENT, two_days_of_30
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 GRANTED = '2026-10-06T13:00:00Z'
@@ -261,6 +263,21 @@ def test_a_grant_refused_keeps_the_answer(crewed, capsys):
         f"Recorded the user's answer to guns a1. Wake guns: send to uds:{PIPE} the line: {WAKE}\n")
     assert asks(crewed)[0]['answer'] == WORDS
     assert read_coordinator(crewed)['grants'][SID_A]['granted'] == GRANTED
+
+
+def test_past_the_projects_share_the_answer_is_kept_and_no_place_is_given_back(crewed, capsys):
+    autonomous_setting(crewed)
+    put(project(crewed), 'share', 50)
+    two_days_of_30(crewed)  # the week's use is 60 against a share of 50
+    ask(crewed, why=QUESTION)
+    capsys.readouterr()
+    grants_before = read_coordinator(crewed).get('grants')
+    assert relay(crewed, 'a1') == 0
+    first, second = capsys.readouterr().out.splitlines()  # the wake address differs under autonomous; not this test's
+    assert first == f"No place given back ({SPENT.rstrip('.')}): guns goes on when it gets one."
+    assert second.startswith("Recorded the user's answer to guns a1.")
+    assert asks(crewed)[0]['answer'] == WORDS
+    assert read_coordinator(crewed).get('grants') == grants_before  # no grant saved
 
 
 def test_a_parked_session_gets_its_answer_and_no_place_back(crewed, capsys):
