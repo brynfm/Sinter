@@ -12,7 +12,7 @@ import sessions
 import sessions_accounts as accounts
 import sessions_fable as fable
 from sessions_base import _stamp
-from helpers import NOW, SID_A, cli, me, patch_all, project, write_record
+from helpers import NOW, SID_A, SID_B, cli, me, patch_all, project, write_record
 
 RESETS = '2026-10-09T15:00:00Z'  # the account's seven-day reset
 AHEAD = _stamp(NOW + timedelta(days=3))  # a Fable reset still ahead
@@ -463,3 +463,63 @@ def test_the_command_object_carries_the_cause(tmp_path, capsys, quiet):
     assert json.loads(capsys.readouterr().out)['cause'] == 'share'
     assert cli(tmp_path, 'fable', '--json', CIDE_FABLE_SHARE='90') == 0
     assert json.loads(capsys.readouterr().out)['cause'] is None
+
+
+# -- j108 D1/D2: key sessions and the main loop ----------------------------------------------------
+
+def autonomous_project(root, lead=SID_A, autonomous=True):
+    """Session A (process 100) in a project whose p1 has `lead`; mode autonomous unless told otherwise."""
+    write_record(root, 100, SID_A)
+    with sessions._writing(project(root)) as conn:
+        if autonomous:
+            sessions.store.set_setting(conn, 'mode', 'autonomous')
+        sessions.store.new_project(conn, 'One', sessions.store.party(conn, lead, None), '2026-10-01', None, '',
+                                   '2026-10-06T19:00:00Z', 'session')
+
+
+@pytest.mark.parametrize('autonomous, lead, arguments, key, main_loop, cause', [
+    (True, SID_A, ['claude.exe'], True, 'fable', None),
+    (True, SID_B, ['claude.exe'], False, 'opus', None),
+    (False, SID_A, ['claude.exe'], False, 'opus', None),
+    (True, SID_A, ['claude', '-p'], True, 'opus', 'headless'),
+])
+def test_main_loop_table(tmp_path, autonomous, lead, arguments, key, main_loop, cause):
+    fresh_registry(40.0)
+    autonomous_project(tmp_path, lead, autonomous)
+    result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: arguments)
+    assert (result['key'], result['mainLoop'], result['cause']) == (key, main_loop, cause)
+
+
+def test_no_caller_is_not_key(tmp_path, capsys, quiet, monkeypatch):
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+
+    def lost(*args, **kwargs):
+        raise RuntimeError('no record, no stamp')
+
+    monkeypatch.setattr(fable, 'find_caller', lost)
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', '--json', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data['key'], data['mainLoop']) == (False, 'opus')
+
+
+def test_autonomous_text_line_names_key_and_cause(tmp_path, capsys, quiet):
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Fable: fable (') and out.endswith('); key session: yes; cause: none; main loop: fable\n')
+    fresh_registry(85.0, read=ago(minutes=5))  # newer than the first: it replaces it
+    write_record(tmp_path, 101, SID_B)  # B leads nothing: not key
+    assert cli(tmp_path, 'fable', CLAUDE_CODE_SESSION_ID=SID_B, CLAUDE_PID='101') == 0
+    assert capsys.readouterr().out.endswith('); key session: no; cause: share; main loop: opus\n')
+
+
+def test_attended_text_line_unchanged(tmp_path, capsys, quiet):
+    fresh_registry(85.0)
+    autonomous_project(tmp_path, autonomous=False)
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', CIDE_FABLE_SHARE='80', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (CIDE_FABLE_SHARE))\n'
