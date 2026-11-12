@@ -1381,6 +1381,46 @@ def _busy_reason(env: Mapping[str, str]) -> str | None:
     return lines[0] if lines else 'sessions.py busy'
 
 
+LOCK_GRACE_SECONDS = 60
+
+
+def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
+    """One run of a target at a time on this machine: locks/<unit>.lock, created exclusively. None = taken; else who
+    holds it. A lock older than the target's timeout plus a grace is a crashed run's: replaced."""
+    path = folder / 'locks' / f'{unit}.lock'
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    age = time.time() - path.stat().st_mtime
+                    holder = path.read_text(encoding='utf-8', errors='replace').strip() or 'another run'
+                except OSError:
+                    continue  # released between the two calls
+                if age <= timeout + LOCK_GRACE_SECONDS:
+                    return holder
+                try:
+                    path.unlink()
+                except OSError:
+                    return holder
+                continue
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+                handle.write(f'pid {os.getpid()}')
+            return None
+    except OSError:
+        return None  # a record folder that cannot take a lock: run without one, as without a record
+    return 'another run'
+
+
+def _release_lock(folder: Path, unit: str) -> None:
+    try:
+        (folder / 'locks' / f'{unit}.lock').unlink()
+    except OSError:
+        pass
+
+
 def _start_cpu_probe(env: Mapping[str, str]) -> subprocess.Popen | None:
     """`sessions.py busy --json` alongside the run: asked in the background, so the tests never wait for its sample.
     None without that skill: the run records no load."""
@@ -1494,6 +1534,9 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         names = list(args.target)
         scope, source = f'target {", ".join(names)} (--target)', '--target'
         not_running = {t.name: 'not named by --target' for t in config.targets if t.name not in names}
+    elif args.since is None and args.files is None:  # a bare `run` guessed a base: the last full run, whatever it was
+        error = 'nothing picked'
+        scope = 'nothing picked'
     else:
         changed = changed_paths(root, args.since, args.files, last_head)
         if changed is None:
@@ -1924,8 +1967,16 @@ def _run(args: argparse.Namespace) -> int:
                     if busy is not None:
                         return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine')
                 argv, junit = _unit_command(config, unit)
+                locked = work == folder  # no record folder, no machine-wide lock
+                holder = _take_lock(folder, unit, _timeout(config, unit)) if locked else None
+                if holder is not None:
+                    return paused(f'PAUSED: {unit} is already running ({holder}): rerun when that run ends')
                 probe = _start_cpu_probe(os.environ) if recordable else None
-                outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
+                try:
+                    outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
+                finally:
+                    if locked:
+                        _release_lock(folder, unit)
                 outcome.cpu_percent = _read_cpu_probe(probe)
                 if outcome.word == 'CANNOT RUN':
                     report.say(f'{"CANNOT RUN":<11}{unit}  ({outcome.reason})')
