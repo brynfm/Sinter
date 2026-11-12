@@ -1764,6 +1764,49 @@
       "changes": [
         "SKILL.md modified: title renamed, surface parts added."
       ]
+    },
+    "private-data": {
+      "frontmatter": {
+        "name": "private-data",
+        "description": "Use when a file's data is confidential: a stand-in is made on the user's PC and Claude builds on it."
+      },
+      "variant": "chat/skills/private-data/SKILL.md",
+      "variant_of": "skills/private-data/skill/SKILL.md",
+      "pins": {
+        "skills/private-data/skill/SKILL.md": "518d23f548e3f9c6ca2a8e816c7fe172ff7c825ba46f709895a5164d37aa34c7"
+      },
+      "files": [
+        {
+          "path": "stand-in-maker.html",
+          "source": "skills/private-data/skill/stand-in-maker.html",
+          "action": "copy"
+        },
+        {
+          "path": "page.json",
+          "source": "skills/private-data/skill/page.json",
+          "action": "copy"
+        },
+        {
+          "path": "guide.md",
+          "source": "skills/private-data/skill/guide.md",
+          "action": "copy"
+        },
+        {
+          "path": "scripts/hand_out.py",
+          "source": "skills/private-data/skill/scripts/hand_out.py",
+          "action": "copy"
+        },
+        {
+          "path": "scripts/check_stand_in.py",
+          "source": "skills/private-data/skill/scripts/check_stand_in.py",
+          "action": "copy"
+        },
+        {
+          "path": "LICENSE-sheetjs.txt",
+          "source": "third-party/sheetjs/LICENSE",
+          "action": "copy"
+        }
+      ]
     }
   },
   "origins": {
@@ -1862,9 +1905,6 @@
     "frontend-design": {
       "why": "packed as design-direction: Anthropic ships an example skill named frontend-design",
       "for": "design-direction"
-    },
-    "private-data": {
-      "why": "being built; packed when wired into the pack"
     }
   },
   "project_files": {

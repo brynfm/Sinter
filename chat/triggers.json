@@ -213,5 +213,10 @@
     "prompt": "Choose the typography and look for the new dashboard",
     "skill": "design-direction",
     "keyword": "typography"
+  },
+  {
+    "prompt": "This spreadsheet is confidential: make a summary workbook from it",
+    "skill": "private-data",
+    "keyword": "confidential"
   }
 ]

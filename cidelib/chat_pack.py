@@ -26,6 +26,8 @@ CHAT = 'chat'
 MANIFEST = 'chat/manifest.json'
 PLUGIN = 'chat/plugin.json'
 TOP_FILES = ('INSTRUCTIONS.md', 'HOW-TO.md')  # beside the zips: for a Project and for people, never in a skill
+# pack-folder name -> packed path: a skill's file also beside HOW-TO.md, for a person to take without unzipping
+TOP_COPIES = {'stand-in-maker.html': 'skills/private-data/stand-in-maker.html'}
 PLUGIN_ZIP = 'cide-chat.zip'
 ACTIONS = ('copy', 'chat', 'drop', 'generate')
 NAME = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')  # claude.ai skill name
@@ -1088,9 +1090,13 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None = None) -
     if private:
         raise Refusal(f'Chat pack files hold a private name ({pack.PRIVATE_NAMES}): reword them first '
                       f'({pack.shown_paths(private)}).')
+    for packed in TOP_COPIES.values():
+        if packed not in files:
+            raise Refusal(f'No packed {packed} for the pack folder.')
     checked = _validate(claude, files)
     made = zips(files)
-    output = {**made, **{top: files[top] for top in TOP_FILES}}
+    output = {**made, **{top: files[top] for top in TOP_FILES},
+              **{top: files[packed] for top, packed in TOP_COPIES.items()}}
     final = out_dir / f'cide-chat-{now.date().isoformat()}-{sha[:7]}'
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1100,4 +1106,4 @@ def build(cide: Path, out_dir: Path, now: datetime, claude: str | None = None) -
     skills = sorted(skills_of(files))
     digest = hashlib.sha256(made[PLUGIN_ZIP]).hexdigest()
     return [f'Chat pack {posix(final)}: {PLUGIN_ZIP} ({len(skills)} skills: {", ".join(skills)}), skills/<name>.zip '
-            f'each, {", ".join(TOP_FILES)}. Plugin {checked}.', f'SHA-256 {PLUGIN_ZIP} {digest}']
+            f'each, {", ".join((*TOP_FILES, *TOP_COPIES))}. Plugin {checked}.', f'SHA-256 {PLUGIN_ZIP} {digest}']

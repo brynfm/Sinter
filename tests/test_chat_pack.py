@@ -29,7 +29,7 @@ SKILLS = {'website', 'stacks', 'production-change', 'project-analysis', 'humaniz
           'verification-before-completion', 'requesting-code-review', 'receiving-code-review',
           'finishing-a-development-branch', 'subagent-driven-development', 'dispatching-parallel-agents',
           'codebase-design', 'diagnosing-bugs', 'domain-modeling', 'grilling', 'writing-for-agents', 'security-audit',
-          'design-direction'}
+          'design-direction', 'private-data'}
 DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'systematic-debugging': 'diagnosing-bugs',
                    'improve-codebase-architecture': 'improve-codebase-architecture-cide',
                    'grill-with-docs': 'brainstorming', 'writing-skills': 'writing-for-agents',
@@ -836,10 +836,49 @@ def test_every_chat_or_drop_entry_says_why_and_every_chat_copy_is_pinned(real):
 
 def test_the_pack_fits_the_listing_budget(real):
     files, manifest, made = real
-    assert len(chat_pack.skills_of(files)) == len(SKILLS) == 29 <= chat_pack.SKILL_LIMIT == 30
+    assert len(chat_pack.skills_of(files)) == len(SKILLS) == 30 <= chat_pack.SKILL_LIMIT == 30
     total = sum(len(chat_pack.frontmatter(inner['SKILL.md'].decode('utf-8'))['description'])
                 for inner in chat_pack.skills_of(files).values())
     assert total <= chat_pack.DESCRIPTION_SUM_LIMIT and chat_pack.budget_problems(files) == []
+
+
+PRIVATE_DATA_FILES = {'stand-in-maker.html', 'page.json', 'guide.md', 'scripts/hand_out.py', 'scripts/check_stand_in.py',
+                      'LICENSE-sheetjs.txt'}
+PRIVATE_DATA_RULES = ('before any file is asked for', 'no answer = yes', 'never opens, lists or previews', 'No AI run',
+                      'hold no real value', 'compared locally', 'column names only',
+                      'outside every folder Claude was given', 'already reached the server',
+                      'after real data went into it')  # T9's ten rule phrases (skills/private-data/tests/test_skill.py)
+
+
+def test_the_private_data_zip_holds_its_files(real):
+    files, manifest, made = real
+    inner = chat_pack.skills_of(files)['private-data']
+    assert set(inner) == {'SKILL.md', *PRIVATE_DATA_FILES}  # no origin: no NOTICE.txt, no LICENSE.txt
+    assert set(entries(made['skills/private-data.zip'])) == {f'private-data/{path}' for path in inner}
+    assert inner['stand-in-maker.html'] == (ROOT / 'skills/private-data/skill/stand-in-maker.html').read_bytes()
+    assert inner['LICENSE-sheetjs.txt'] == (ROOT / 'third-party/sheetjs/LICENSE').read_bytes()
+    assert 'private-data' not in manifest['dropped']
+
+
+def test_hand_out_runs_from_the_extracted_private_data_zip(real, tmp_path):
+    extract(real[2]['skills/private-data.zip'], tmp_path / 'zip')
+    target = tmp_path / 'outputs'
+    target.mkdir()
+    ran = subprocess.run([sys.executable, str(tmp_path / 'zip/private-data/scripts/hand_out.py'), str(target)],
+                         capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0 and ran.stdout.rstrip().endswith('Checked: unchanged.'), ran
+    assert (target / 'stand-in-maker.html').read_bytes() == real[0]['skills/private-data/stand-in-maker.html']
+
+
+def test_private_data_variant_carries_the_rules(real):
+    text = real[0]['skills/private-data/SKILL.md'].decode('utf-8')
+    both, chat = section(text, chat_pack.BOTH_SURFACES), section(text, chat_pack.IN_CHAT)
+    for phrase in (*PRIVATE_DATA_RULES, 'never reads, prints or edits'):
+        assert phrase in both, phrase
+    assert 'outputs folder' in chat and 'outside any folder Claude was given' in chat
+    for script in ('hand_out.py', 'check_stand_in.py'):
+        assert f'python {chat_pack.SKILL_FOLDER}scripts/{script}' in text, script
+    assert chat_pack.ban_hits({'SKILL.md': real[0]['skills/private-data/SKILL.md']}, []) == []
 
 
 def descriptions(files: dict[str, bytes]) -> dict[str, str]:
@@ -1678,10 +1717,29 @@ def test_a_pack_writes_the_zips_and_the_texts(tmp_path, seed):
     lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
     final = tmp_path / 'out' / f'cide-chat-2026-11-06-{sha[:7]}'
     assert sorted(path.relative_to(final).as_posix() for path in final.rglob('*') if path.is_file()) == sorted(
-        ['cide-chat.zip', 'INSTRUCTIONS.md', 'HOW-TO.md', *(f'skills/{name}.zip' for name in SKILLS)])
+        ['cide-chat.zip', 'INSTRUCTIONS.md', 'HOW-TO.md', 'stand-in-maker.html',
+         *(f'skills/{name}.zip' for name in SKILLS)])
     assert (final / 'INSTRUCTIONS.md').read_bytes() == seed['chat/INSTRUCTIONS.md']
     assert 'Not run' in lines[0] and lines[1].startswith('SHA-256 cide-chat.zip ')
     assert sorted(path.name for path in (tmp_path / 'out').iterdir()) == [final.name]  # no temp sibling left
+
+
+def test_the_pack_folder_page_is_the_zips_and_the_repos(tmp_path, seed):
+    folder = repo(tmp_path, seed)
+    sha = git(folder, 'rev-parse', 'HEAD')
+    lines = chat_pack.build(folder, tmp_path / 'out', NOW, None)
+    final = tmp_path / 'out' / f'cide-chat-2026-11-06-{sha[:7]}'
+    zipped = entries((final / 'skills/private-data.zip').read_bytes())['private-data/stand-in-maker.html']
+    repo_page = (ROOT / 'skills/private-data/skill/stand-in-maker.html').read_bytes()
+    assert (final / 'stand-in-maker.html').read_bytes() == zipped == repo_page
+    assert ', INSTRUCTIONS.md, HOW-TO.md, stand-in-maker.html. Plugin ' in lines[0]
+
+
+def test_a_top_copy_not_packed_refuses(tmp_path, seed, monkeypatch):
+    folder = repo(tmp_path, seed)
+    monkeypatch.setattr(chat_pack, 'TOP_COPIES', {'page.html': 'skills/none/page.html'})
+    assert refusal(folder, tmp_path / 'out') == 'No packed skills/none/page.html for the pack folder.'
+    assert not (tmp_path / 'out').exists()
 
 
 def test_an_uncommitted_manifest_source_refuses(tmp_path, seed):

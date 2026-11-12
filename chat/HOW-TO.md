@@ -68,14 +68,25 @@ Knowledge and tests:
 - knowledge researches a question and keeps what was learned where it can be found and checked again.
 - testing gives a project a test map and runs only the tests a change can affect.
 
+Office work:
+- private-data makes a stand-in of a confidential workbook on your computer, so Claude can build a dashboard or deck without seeing your real data.
+
 For Word, Excel, PowerPoint and PDF files, use Claude's own built-in skills for those formats.
+
+## Confidential workbooks
+
+The stand-in maker, `stand-in-maker.html`, is in the same folder as this file. Open it in Edge or Chrome on your own computer; it works offline. It reads your workbook on your computer and saves `stand-in.xlsx`, which has the same sheets and columns filled with made-up values. You upload the stand-in and Claude builds on it. Afterwards you paste your real data into the result on your computer. In chat, Claude can also hand you the same page.
 
 ## First try
 
 In chat, upload your HTML file and write "check my HTML app". Claude runs the checker and lists what to fix, with line numbers. Ask it to make the fixes, then check again.
+
+For a confidential workbook, do not attach your file yet. Write "this spreadsheet is confidential: make a summary workbook from it", and Claude walks you through making a stand-in.
 
 ## What they cannot do
 
 - In chat, open a page in a browser. Check it yourself at phone and desktop width, and look at colour contrast on screen. Claude Code can do these checks only where Playwright and a browser are installed for it.
 - In chat, reach files on your computer, run your app, or deploy it. You upload files and download what Claude makes.
 - Check WordPress PHP templates. Give it the HTML the site produces instead.
+- Read your real file when it is confidential. Claude works only on the stand-in and never sees your real figures, so you compare its check sheet with your own data on your computer.
+- Fill your real figures into slides. A deck comes back with a marked place for each figure, and you type the figures in PowerPoint yourself.
