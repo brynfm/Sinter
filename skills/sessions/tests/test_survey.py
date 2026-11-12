@@ -2,6 +2,7 @@
 (spec 2026-10-14-spaces-design §4)."""
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -263,8 +264,19 @@ def test_a_repository_over_the_loose_object_flag_gets_a_slow_git_line_with_the_c
     result = sessions.survey_repository(here, slow, 90)
     assert result.loose_objects == 6 and result.loose_kib is not None and result.loose_kib >= 0
     out = survey(tmp_path, capsys)
-    assert f'  slow git: 6 loose objects (0.0 MB); pack them: git -C {slow.as_posix()} gc --prune=never\n' in out
+    # The size is on-disk KiB: a volume with large clusters shows more than 0.0 MB for six blobs.
+    assert re.search(rf'  slow git: 6 loose objects \(\d+\.\d MB\); pack them: git -C {re.escape(slow.as_posix())} '
+                     r'gc --prune=never\n', out)
     assert git_in(slow, 'count-objects', '-v').split('count: ')[1].startswith('6\n')  # survey packed nothing
+
+
+def test_the_printed_command_quotes_a_repository_path_with_a_space(tmp_path, capsys, monkeypatch):
+    import sessions_spaces
+    monkeypatch.setattr(sessions_spaces, 'LOOSE_OBJECTS_FLAG', 3)
+    here = project(tmp_path)
+    slow = repo(here / 'slow repo')
+    loose_blobs(slow, 6)
+    assert f'git -C "{slow.as_posix()}" gc --prune=never' in survey(tmp_path, capsys)
 
 
 def test_a_repository_under_the_loose_object_flag_gets_no_line(tmp_path, capsys, monkeypatch):

@@ -446,8 +446,9 @@ def _repo_block(survey: RepoSurvey, display: str) -> list[str]:
         return [f'{display}: {survey.problem}']
     lines = [f'{display} ({survey.remote}, last commit {survey.last or "none"})']
     if survey.loose_objects is not None and survey.loose_objects > LOOSE_OBJECTS_FLAG:
+        place = f'"{survey.location}"' if ' ' in survey.location else survey.location  # pastes whole in any shell
         lines.append(f'  slow git: {survey.loose_objects} loose objects ({(survey.loose_kib or 0) / 1024:.1f} MB); '
-                     f'pack them: git -C {survey.location} gc --prune=never')
+                     f'pack them: git -C {place} gc --prune=never')
     elif survey.loose_problem:
         lines.append(f'  loose objects: unknown ({survey.loose_problem})')
     if survey.readme:
