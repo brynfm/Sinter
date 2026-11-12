@@ -688,7 +688,13 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .row.job.aside::before { box-shadow: inset 0 0 0 1px var(--accent); }
 .row.job.intake::before { box-shadow: inset 0 0 0 1px var(--text-muted); }
 .row.job.needs::before { background: var(--amber); }
-.row.job.closed { opacity: .6; }
+/* Closed: a finished task or project, a session gone from its space. Its line reads in the muted grey, which holds
+   the contrast floor in every theme; opacity took each colour in it under. A control and an opened detail keep
+   their own colours. */
+:is(.row.job.closed, .row.project.closed, .row.gone),
+:is(.row.job.closed, .row.project.closed, .row.gone) > :not(.job-detail, .ctl),
+:is(.row.job.closed, .row.project.closed, .row.gone) > :not(.job-detail, .ctl) :not(.ctl) { color: var(--text-muted); }
+:is(.row.job.closed, .row.project.closed, .row.gone) .name.link:hover { color: var(--accent); }
 .handle { flex: none; font-weight: var(--bold); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .owner { display: flex; min-width: 0; overflow: hidden; } /* a long name shrinks with an ellipsis (review F3) */
 .owner .name { font-weight: 400; color: var(--text-dim); }
@@ -712,7 +718,6 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 .projects { margin-top: 24px; }
 .projects[hidden] { display: none; }
 .row.project { cursor: pointer; }
-.row.project.closed { opacity: .6; }
 .dots { display: inline-flex; gap: 3px; align-items: center; }
 .dot { width: 6px; height: 6px; border: 1px solid var(--ghost); border-radius: 1px; }
 .dot.filled { background: var(--ghost); } /* dark: the current stage alone is bright */
@@ -910,8 +915,8 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .board.still .bar, .board.still .meter > i, .board.still .row.flash, .board.still .row.unflash { transition: none; }
 .board.still .bar.busy::after, .board.still .row.changed, .board.still .row.arrived, .board.still .need-item.arrived, .board.still .cursor { animation: none; }
 
-/* Spaces (spec 2026-10-14-spaces-design §3): a closed session inside its space, a need's space tag, the fold toggle. */
-.row.gone { opacity: .6; }
+/* Spaces (spec 2026-10-14-spaces-design §3): a need's space tag, the fold toggle; a closed session inside its space
+   reads as a closed row (above). */
 .space-tag { color: var(--text-muted); margin-left: .5em; }
 .view-switch { color: var(--text-muted); margin: 0 0 8px; }
 .view-switch .ctl { margin-left: 4px; }
