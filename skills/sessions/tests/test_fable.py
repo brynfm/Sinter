@@ -612,6 +612,18 @@ def test_board_marks_key_sessions(tmp_path):
     assert fable.board_marks(project(tmp_path), env, NOW) == {}
 
 
+def test_board_marks_follow_the_main_loop_rule_for_a_headless_key_session(tmp_path):
+    """j108 final L2: a key session started with -p never runs Fable: its mark says so, as its verdict does."""
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)  # session A (process 100) leads p1
+    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    records = sessions.find_caller(tmp_path, me(tmp_path)).records
+    marks = lambda arguments: fable.board_marks(project(tmp_path), env, NOW, records, arguments_of=lambda pid: arguments)
+    assert marks(['claude', '-p']) == {SID_A: 'Fable -> opus (headless)'}
+    assert marks(['claude.exe']) == {SID_A: 'Fable (key)'}
+    assert marks(None) == {SID_A: 'Fable (key)'}  # unreadable: as the verdict, not headless
+
+
 def test_board_entries_carry_the_mark_of_a_key_session_only(tmp_path):
     fresh_registry(40.0)
     autonomous_project(tmp_path)
@@ -630,7 +642,8 @@ def test_board_entries_carry_the_mark_of_a_key_session_only(tmp_path):
     (11.0, 80, 0, False),
     (80.0, 80, 6, True),  # the last day: the whole share
     (79.0, 80, 6, False),
-    (0.0, 0, 3, True),  # share 0: any reading is at or over
+    (0.0, 0, 3, False),  # share 0: no pace note, Fable is off (j108 final L3)
+    (50.0, 0, 6, False),
 ])
 def test_ahead_of_even_pace_table(percent, share, days, ahead):
     resets = NOW + timedelta(days=7 - days) - timedelta(hours=1)  # `days` whole days past the week's start, plus 1 h

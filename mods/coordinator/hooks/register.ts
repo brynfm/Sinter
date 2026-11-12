@@ -598,12 +598,24 @@ const readFable: Step = async ($, tick) => {
   if (!live.dashboard) return undefined
   const now = await $.clock.now()
   if (live.fableReadAt !== null && now - live.fableReadAt < fableReadEvery(tick.board?.fableGuard, FABLE_READ_MS)) return undefined
+  startFableReading($, now)
+  return undefined
+}
+
+// j108 final I1: a held main-loop step, any session: a reading every FABLE_NEAR_MS while the hold steps, so the share
+// stops it before overshoot; the stamp is the coordinator's too (one reading serves both). Not awaited.
+const heldReading = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+  if (live.fableReadAt !== null && now - live.fableReadAt < fableReadEvery(null, FABLE_READ_MS, true)) return
+  startFableReading($, now)
+}
+
+const startFableReading = ($: EngineInterface, now: number) => {
   live.fableReadAt = now
   runSessions($, ['usage', '--fable'], FABLE_TIMEOUT_MS).then(
     ran => ran.exitCode === 0 ? undefined : fableFailed($, `(exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim()}`),
     error => fableFailed($, `: ${String(error)}`),
   ).catch(() => {})
-  return undefined
 }
 
 // j116 D3-D4: the Fable spend guard, every session. A Fable step or spawn asks `sessions.py fable` for the verdict (one
@@ -699,9 +711,11 @@ const fableMain = async ($: EngineInterface, e: TurnStepInput): Promise<{ step: 
     live.fableHold = null
     return { step: e, reading }
   }
+  if (e.model !== hold.ownModel) return { step: e, reading } // final I2: a side call, not the main loop: j116 per step
   reading ??= await fableReading($)
   const model = upRewrite(hold.ownModel, reading.verdict, true)
   if (model === null) live.fableHold = null
+  else await heldReading($)
   return { step: model === null ? e : { ...e, model }, reading }
 }
 

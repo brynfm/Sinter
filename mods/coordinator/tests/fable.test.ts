@@ -134,6 +134,14 @@ test('fableReadEvery: every FABLE_NEAR_MS just under the share, else the normal 
   expect(FABLE_NEAR_BAND).toBe(15)
 })
 
+test('fableReadEvery: a session holding its main loop on Fable reads every FABLE_NEAR_MS, whatever the share distance (j108 final I1)', () => {
+  const normal = 30 * 60_000
+  expect(fableReadEvery({ ...UNDER, percentUsed: 10 } as never, normal, true)).toBe(FABLE_NEAR_MS)
+  expect(fableReadEvery({ ...UNDER, percentUsed: 95 } as never, normal, true)).toBe(FABLE_NEAR_MS)
+  expect(fableReadEvery(null, normal, true)).toBe(FABLE_NEAR_MS)
+  expect(fableReadEvery({ ...UNDER, percentUsed: 10 } as never, normal, false)).toBe(normal)
+})
+
 // j108: a key session's verdict in an autonomous project (sessions.py fable --json, D2).
 const KEY_FABLE = { ...UNDER, unattended: true, cause: null, key: true, mainLoop: 'fable' } as const
 const KEY_SHARE = { ...OVER, unattended: true, cause: 'share', key: true, mainLoop: 'opus' } as const

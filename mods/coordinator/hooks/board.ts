@@ -68,7 +68,7 @@ export type BoardSession = {
   // j78: cleared, idle 30+ min, no wait, ask or stuck line, holding a place while another waits for one
   // (sessions_advance.place_holders); absent in older data: not flagged
   holdsPlace?: boolean
-  fableMark?: string | null // j108 D3: `Fable (key)` | `Fable -> opus (<cause>)` for a key session in an autonomous project
+  fableMark?: string | null // j108 D3: `Fable (key)` (main loop may run on Fable) | `Fable -> opus (<cause>)`; key sessions, autonomous
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
