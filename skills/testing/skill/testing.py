@@ -62,6 +62,8 @@ class Target:
     budget_seconds: float | None
     timeout_seconds: float | None
     junit: bool
+    one: tuple[str, ...] | None = None  # argv for one named test, with {test}; run by `run --one`
+    full_only: bool = False             # whole-tree target: never selected by a change, runs in the full tier only
 
 
 @dataclass(frozen=True)
@@ -103,7 +105,7 @@ class Config:
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
                       'reuse_max_age_hours', 'tool_versions', 'env_keys'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
-TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit'})
+TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one', 'tier'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -212,8 +214,14 @@ def load_config(root: Path) -> Config:
             raise _fail(where, 'paths is empty')
         junit = _flag(raw, 'junit', where)
         _check_junit(command, junit, where)
+        one = _argv(raw['one'], f'{where}.one') if 'one' in raw else None
+        tier = raw.get('tier', 'targeted')
+        if tier not in ('targeted', 'full'):
+            raise _fail(f'{where}.tier', 'must be "targeted" or "full"')
+        if one is not None and not any('{test}' in element for element in one):
+            raise _fail(f'{where}.one', 'needs {test}')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
-                              _optional_positive(raw, 'timeout_seconds', where), junit))
+                              _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full'))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -541,7 +549,7 @@ def no_changes_reason(root: Path, since: str | None, files: Sequence[str] | None
     """Why changed_paths gave None, for the output."""
     ref = since if since is not None else last_full_head
     if files is not None or ref is None:
-        return 'no --since, --files or passed full run to compare with: the full tier'
+        return 'no --since, --files or passed full run to compare with'
     label = f'--since {ref}' if since is not None else f'the last full run ({ref[:12]})'
     if RANGE_SYNTAX.search(ref):
         return f'{label} is a range: give one commit (a range would leave out uncommitted files)'
@@ -941,7 +949,8 @@ class Selection:
     full: bool                   # the full tier: every target (with a full command, `beside` run next to it)
     targets: tuple[str, ...]     # map order; every target when full
     not_running: dict[str, str]  # unselected target -> why (empty when full)
-    forced_full_by: tuple[str, ...]  # unmatched paths that fell back to the full tier
+    forced_full_by: tuple[str, ...]  # unmatched paths seen beside a full_on path (the full tier covers them)
+    uncovered: tuple[str, ...] = ()  # unmatched paths no target covers: reported, never a full tier
 
 
 def _category(config: Config, path: str) -> tuple[str, tuple[str, ...]]:
@@ -950,7 +959,7 @@ def _category(config: Config, path: str) -> tuple[str, tuple[str, ...]]:
         return 'full_on', ()
     names = tuple(t.name for t in config.targets if matches(t.inputs, path))
     if names:
-        return 'targets', names
+        return 'targets', tuple(n for n in names if not config.target(n).full_only)
     if matches(config.no_tests, path):
         return 'no_tests', ()
     return 'unmatched', ()
@@ -965,7 +974,6 @@ def select(config: Config, paths: Sequence[str]) -> Selection:
         if category == 'full_on':
             full = True
         elif category == 'unmatched':
-            full = True
             if path not in forced:
                 forced.append(path)
         hit.update(names)
@@ -973,7 +981,8 @@ def select(config: Config, paths: Sequence[str]) -> Selection:
         return Selection(True, tuple(t.name for t in config.targets), {}, tuple(forced))
     reason = 'no changed path matches its paths or inputs' if paths else 'nothing changed'
     return Selection(False, tuple(t.name for t in config.targets if t.name in hit),
-                     {t.name: reason for t in config.targets if t.name not in hit}, ())
+                     {t.name: ('full tier only (tier: full)' if t.full_only else reason)
+                      for t in config.targets if t.name not in hit}, (), tuple(forced))
 
 
 # --- record ---------------------------------------------------------------------------------------------------------
@@ -1463,6 +1472,8 @@ class RunPlan:
     extras: str
     full_id: str | None
     target_ids: dict[str, str | None]
+    uncovered: tuple[str, ...] = ()     # unmatched changed paths no target covers: reported, exit 2
+    error: str | None = None            # the changes cannot be listed: exit 2, never the full tier
 
 
 def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], args: argparse.Namespace,
@@ -1474,6 +1485,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     last_head = passed_full[-1]['head'] if passed_full else None
     full, names, source = bool(args.full), [], ''
     forced: tuple[str, ...] = ()
+    uncovered: tuple[str, ...] = ()
+    error: str | None = None
     not_running: dict[str, str] = {}
     if args.full:
         scope = 'full tier (--full)'
@@ -1484,7 +1497,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     else:
         changed = changed_paths(root, args.since, args.files, last_head)
         if changed is None:
-            full, scope = True, f'full tier: {no_changes_reason(root, args.since, args.files, last_head)}'
+            error = no_changes_reason(root, args.since, args.files, last_head)
+            scope = f'cannot tell what changed: {error}'
         else:
             selection = select(config, changed.paths)
             source = 'from --files' if changed.source == 'files' else changed.source
@@ -1496,6 +1510,9 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
                 scope += f'; full tier: {f"unmatched {shown}" if forced else "a full_on path changed"}'
             else:
                 names, not_running = list(selection.targets), dict(selection.not_running)
+                uncovered = selection.uncovered
+                if uncovered:
+                    scope += f'; {len(uncovered)} not covered by any target'
     entries = tree_entries(root)
     if args.plan and config.tool_versions:  # a dry run runs none of a project's commands; the id needs their output
         notes.append('tool_versions not checked: --plan runs no command, so no id and nothing shows as reused')
@@ -1508,8 +1525,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     if entries is None:
         notes.append('no content id (git failed, or a submodule or nested repository changed): nothing is reused')
     reuse = not args.fresh
-    if not full and not names:  # nothing selected (C1): free only when passed runs cover all the code
-        lacking = [t.name for t in config.targets
+    if not full and not names and not uncovered and error is None:  # nothing selected (C1): free only when passed runs cover all the code
+        lacking = [t.name for t in config.targets if not t.full_only
                    if not (reuse and target_reuse(config, records, t.name, tids[t.name], now))]
         whole = config.full.command is not None and reuse and full_reuse(config, records, fid, tids, now) is not None
         if whole or (config.targets and not lacking):
@@ -1522,7 +1539,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
             covered = config.full.covers or ()
             full = (not config.targets or any(name in covered for name in lacking)
                     or not any(r.get('kind') == 'run' and r.get('passed') is True for r in records))
-        names, not_running = [t.name for t in config.targets], {}
+        names, not_running = [t.name for t in config.targets if not t.full_only], \
+            {t.name: 'full tier only (tier: full)' for t in config.targets if t.full_only}
     reused: dict[str, Mapping[str, Any]] = {}
     if full:
         excepted = set(args.except_names or ())  # only with --full --no-record and no full command (except_problem)
@@ -1537,7 +1555,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
             found = target_reuse(config, records, name, tids[name], now) if reuse else None
             if found is not None:
                 reused[name] = found
-    return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids)
+    return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error)
 
 
 def except_problem(config: Config, args: argparse.Namespace) -> str | None:
@@ -1669,6 +1687,8 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--files', nargs='+', metavar='P', help='these changed paths')
     pick.add_argument('--full', action='store_true', help='the full tier')
     pick.add_argument('--target', nargs='+', metavar='NAME', help='exactly these targets: no selection, no full-tier fallback')
+    pick.add_argument('--one', nargs=2, metavar=('TARGET', 'TEST'),
+                      help="one named test through the target's `one` command: never escalates, reuses and records nothing")
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
     run.add_argument('--plan', action='store_true', help='print selection, reuse and expected time; run nothing')
     run.add_argument('--no-record', action='store_true', help='write no record (CI)')
@@ -1809,10 +1829,18 @@ def _run(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': problem}))
         return 2
+    if getattr(args, 'one', None):
+        return _run_one(config, root, args, report)
     folder = record_dir(root, os.environ)
     records = read_records(folder)
     now = now_utc()
     plan = plan_run(config, root, records, args, now)
+    if plan.error is not None:
+        message = f'{plan.error}; pick --since REF, --files, --target NAME or --full'
+        print(message, file=sys.stderr)
+        if args.json:
+            print(json.dumps({'exit': 2, 'error': message}))
+        return 2
     to_run = [unit for unit in plan.units if unit not in plan.reused]
     if plan.full and to_run and not args.plan:  # --full or a fallback: the same heavy run
         busy = _busy_reason(os.environ)
@@ -1847,6 +1875,9 @@ def _run(args: argparse.Namespace) -> int:
         else:
             expected = f'  expected {_seconds_text(_expected(records, unit))}' if args.plan else ''
             report.say(f'{"RUN":<11}{unit}{expected.replace("?", "unknown")}')
+    if plan.uncovered:
+        report.say('NOT COVERED (no target reads these; add them to the map, or run --full): '
+                   + ', '.join(plan.uncovered[:8]) + (f', ... ({len(plan.uncovered)})' if len(plan.uncovered) > 8 else ''))
     report.say('NOT RUNNING:' + ('' if plan.not_running else ' none'))
     for name, why in plan.not_running.items():
         report.say(f'  {name}  {why}')
@@ -1902,6 +1933,12 @@ def _run(args: argparse.Namespace) -> int:
             report.result(outcome, keep_log=work == folder)
             if outcome.word == 'PAUSED':  # the machine asked to wait: stop at once
                 return paused(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run')
+            if outcome.word == 'FAIL' and outcome.reason == 'timeout':  # a hang or a starved machine: more runs add load
+                skipped = [u for u in to_run[index + 1:] if u not in cannot]
+                if skipped:
+                    report.note(f'STOPPED: {unit} timed out; not run: {", ".join(skipped)}')
+                    del to_run[index + 1:]
+                break
         lines = _record_lines(config, root, plan, to_run, outcomes, report)
 
     main_folder = main_root(root)
@@ -1918,7 +1955,9 @@ def _run(args: argparse.Namespace) -> int:
     code = 1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words else 0
     proved = bool(plan.units) and all(u in plan.reused or (u in outcomes and outcomes[u].word == 'PASS')
                                       for u in plan.units)
-    if code == 0 and not proved:  # never green with nothing run or reused
+    if code == 0 and plan.uncovered:  # a path no target covers is never green
+        code = 2
+    elif code == 0 and not proved:  # never green with nothing run or reused
         report.note('nothing ran or was reused for this code')
         code = 1
     counts = ', '.join(f'{words.count(word)} {word.lower()}' for word in ('PASS', 'FAIL', 'CANNOT RUN')
@@ -1928,6 +1967,35 @@ def _run(args: argparse.Namespace) -> int:
                f'{counts + ", " if counts else ""}{len(plan.reused)} reused; flags: '
                + ('; '.join(flags) if flags else 'none'))
     return report.finish(code)
+
+
+def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Report) -> int:
+    """`run --one TARGET TEST`: one test through the target's `one` command. No selection, no full-tier fallback, no
+    reuse, no record (a one-test pass says nothing about the target's code)."""
+    name, test = args.one
+    target = next((t for t in config.targets if t.name == name), None)
+    problem = (f'--one names no such target: {name}' if target is None
+               else f'target {name} has no "one" command in the map' if target.one is None else None)
+    if problem is not None:
+        print(problem, file=sys.stderr)
+        if args.json:
+            print(json.dumps({'exit': 2, 'error': problem}))
+        return 2
+    argv = [element.replace('{test}', test) for element in target.one or ()]
+    report.data.update(scope=f'one test {test} via target {name} (--one)', full=False, selected=[name], not_running={})
+    report.say(f'testing.py run: one test {test} via target {name}; nothing reused or recorded')
+    if resolve_argv(argv, os.environ, None, root) is None:
+        outcome = Outcome(name, 'CANNOT RUN', None, 0.0, now_utc(), _cannot_start_reason(argv, os.environ))
+        report.say(f'{"CANNOT RUN":<11}{name}  ({outcome.reason})')
+        return report.finish(3)
+    with tempfile.TemporaryDirectory(prefix='cide-tests-') as temp:
+        work = Path(temp)
+        for sub in ('logs', 'junit'):
+            (work / sub).mkdir(exist_ok=True)
+        outcome = run_command(name, argv, root, work, _timeout(config, name), False)
+        report.result(outcome, keep_log=False)
+    return report.finish(1 if outcome.word == 'FAIL' else 3 if outcome.word == 'CANNOT RUN'
+                         else PAUSED_EXIT if outcome.word == 'PAUSED' else 0)
 
 
 def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[str],

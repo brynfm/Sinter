@@ -6,14 +6,15 @@ a project with `.claude/tests.json`.
 - Targeted = tests the change can affect: `testing.py run --since <BASE>`; no map -> the touched files' own test files
   plus the dependents a grep names, in the report; never the project's gate script. Per step, task end, fix; a reviewer
   reads the record, never re-runs.
-- One named test or target ("run test X") is targeted, never a key gate: `testing.py run --target NAME`, else the stack's
+- One named test or target ("run test X") is targeted, never a key gate: `testing.py run --one TARGET TEST` (a target), `--target NAME`, else the stack's
   runner on that test alone. Never `--files <a test file>`: it selects every target that reads the file.
 - Full = `testing.py run --full` (no map: the project's full gate), only at a key gate: end of a plan or stage (after its
   final fix pass), before merge to main, milestone close, the user asks for the full suite by name. Release, deploy,
   go-live: `--full --fresh`.
 - Never twice on the same code: REUSED = the runner checked this code's id now, same machine, within the age cap. The
   controller quotes `testing.py status --json` record lines by `who`, runs only what changed since.
-- Cannot place a change -> full. Docs-only -> none, unless a test reads the doc.
+- Runner exit 2 NOT COVERED = paths no target reads: run the affected targets by name (`--target`) or add the paths
+  to the map; full only when the change cannot be placed at all. Docs-only -> none, unless a test reads the doc.
 - Long run: `run --plan` first; foreground, tool timeout covering its expected time; never backgrounded and polled.
   In a background agent a command past 3 min moves to the background by itself (2.1.318): wait for its notice.
 - A test: one behaviour, least cost: injected clock, small input, whole-system tests in the full tier only.

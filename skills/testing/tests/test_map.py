@@ -179,9 +179,9 @@ def test_select_order(repo, simple_map):
     assert set(docs.not_running) == {'a', 'b', 'c'}
 
     unmatched = testing.select(config, ['b/x.py', 'stray/file.txt'])
-    assert unmatched.full
-    assert unmatched.forced_full_by == ('stray/file.txt',)
-    assert unmatched.targets == ('a', 'b', 'c') and unmatched.not_running == {}
+    assert not unmatched.full and unmatched.forced_full_by == ()  # an unmatched path no longer forces the full tier
+    assert unmatched.uncovered == ('stray/file.txt',)
+    assert unmatched.targets == ('b',) and set(unmatched.not_running) == {'a', 'c'}
 
     ordered = testing.select(config, ['c/x.py', 'a/x.py'])
     assert ordered.targets == ('a', 'c')

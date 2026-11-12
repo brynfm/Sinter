@@ -450,16 +450,21 @@ def test_busy_pauses_full(project, tmp_path):
 
 
 def test_busy_pauses_a_fallback_full_tier(project, tmp_path):
-    """Final review M2: an unmatched path, or no ref to compare with, falls back to the full tier: the same heavy run
-    as --full, so it waits for a free machine too. --plan never waits."""
+    """Final review M2: a full_on path falls back to the full tier: the same heavy run as --full, so it waits for a
+    free machine too. --plan never waits. No ref to compare with, or an unusable one, is an error."""
     stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
     stub.parent.mkdir(parents=True)
     stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
-    project.repo.write('other/z.txt', 'new\n')  # matches no glob
-    unmatched = project.run('--since', 'HEAD')
-    assert unmatched.code == 75 and 'PAUSED' in unmatched.out, unmatched.out
-    no_ref = project.run()  # no passed full run to compare with
-    assert no_ref.code == 75 and 'PAUSED' in no_ref.out, no_ref.out
+    project.repo.write('ci/f.txt', 'new\n')
+    data = copy.deepcopy(project.data)
+    data['full_on'] = ['ci/**']
+    project.set_map(data)
+    full_on = project.run('--since', 'HEAD')
+    assert full_on.code == 75 and 'PAUSED' in full_on.out, full_on.out
+    no_ref = project.run()  # no passed full run to compare with: an error, never a full run
+    assert no_ref.code == 2 and 'pick --since' in no_ref.err and project.ran() == [], no_ref.err
+    bad = project.run('--since', 'no-such-ref')
+    assert bad.code == 2 and 'no-such-ref' in bad.err and project.ran() == [], bad.err
     assert project.run('--plan', '--since', 'HEAD').code == 0
     assert project.ran() == [] and not (project.folder / 'runs.jsonl').exists()
 
@@ -815,3 +820,88 @@ def test_target_names_must_exist_and_exclude_other_picks(project):
     with pytest.raises(SystemExit) as err:  # argparse refuses two picks
         project.run('--target', 'a', '--full')
     assert err.value.code == 2 and project.ran() == []
+
+
+def with_one(project, **extra):
+    data = copy.deepcopy(project.data)
+    for target in data['targets']:
+        if target['name'] == 'a':
+            target['one'] = ['{python}', 'a/t.py', '{test}']
+    project.set_map(data)
+    project.repo.write('a/t.py', script('a', body="print('arg', sys.argv[1:])"))
+    project.repo.commit()
+
+
+def test_one_runs_a_single_named_test_through_the_targets_one_command(project):
+    with_one(project)
+    result = project.run('--one', 'a', 'a/x.py')
+    assert result.code == 0 and project.ran() == ['a'], result.out
+    assert "arg ['a/x.py']" in result.out or 'a/x.py' in result.out, result.out
+    assert 'full tier' not in result.out and project.lines() == []  # never recorded, so never reused
+
+
+def test_one_never_reuses_and_never_escalates(project):
+    with_one(project)
+    project.repo.write('other/z.txt', 'new\n')  # unmatched path: --since would go full
+    assert project.run('--one', 'a', 'a/x.py').code == 0
+    assert project.run('--one', 'a', 'a/x.py').code == 0
+    assert project.ran() == ['a', 'a']
+
+
+def test_one_failure_exits_1(project):
+    with_one(project)
+    project.repo.write('a/t.py', script('a', code=1))
+    project.repo.commit()
+    assert project.run('--one', 'a', 'a/x.py').code == 1
+
+
+def test_one_needs_a_target_with_a_one_command(project):
+    missing = project.run('--one', 'b', 'b/y.py')
+    assert missing.code == 2 and 'one' in missing.err and project.ran() == []
+    unknown = project.run('--one', 'nope', 'x')
+    assert unknown.code == 2 and 'nope' in unknown.err
+
+
+def test_an_unmatched_path_runs_the_matched_targets_and_reports_the_rest_not_covered(project):
+    project.repo.write('a/new.py', 'x\n')
+    project.repo.write('other/z.txt', 'new\n')
+    result = project.run('--since', 'HEAD')
+    assert project.ran() == ['a'] and 'full tier' not in result.out, result.out
+    assert result.code == 2 and 'NOT COVERED' in result.out and 'other/z.txt' in result.out, result.out
+    assert line_of('PASS', 'a', result.out)
+
+
+def test_an_unmatched_path_alone_runs_nothing_and_exits_2(project):
+    project.repo.write('other/z.txt', 'new\n')
+    result = project.run('--files', 'other/z.txt')
+    assert project.ran() == [] and result.code == 2 and 'NOT COVERED' in result.out, result.out
+
+
+def test_a_failing_matched_target_still_exits_1_with_unmatched_paths(project):
+    project.repo.write('a/t.py', script('a', code=1))
+    project.repo.write('other/z.txt', 'new\n')
+    assert project.run('--since', 'HEAD').code == 1
+
+
+def test_a_timeout_stops_the_remaining_targets(project):
+    project.repo.write('a/t.py', script('a', body='time.sleep(60)'))
+    project.data['targets'][0]['timeout_seconds'] = 2
+    project.set_map()
+    project.repo.write('b/y.py', 'changed\n')
+    started = time.monotonic()
+    result = project.run('--files', 'a/x.py', 'b/y.py')
+    assert result.code == 1 and 'timed out' in (line_of('FAIL', 'a', result.out) or ''), result.out
+    assert 'STOPPED' in result.out and 'b' in result.out.split('not run:')[1], result.out
+    assert project.ran() == ['a'] and time.monotonic() - started < 30
+
+
+def test_a_tier_full_target_is_never_picked_by_a_change_but_runs_in_the_full_tier(project):
+    project.data['targets'][1]['tier'] = 'full'
+    project.set_map()
+    project.repo.write('b/y.py', 'changed\n')
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--since', 'HEAD')
+    assert project.ran() == ['a'] and result.code == 0, result.out
+    assert 'full tier only' in result.out and 'NOT COVERED' not in result.out, result.out
+    full = project.run('--full', '--fresh')
+    assert full.code == 0 and sorted(project.ran()) == ['a', 'a', 'b'], full.out

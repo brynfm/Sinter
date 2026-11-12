@@ -609,7 +609,8 @@ def test_every_testing_py_line_in_the_testing_skill_parses(real, tmp_path):
 
 def test_the_testing_runner_plans_from_the_extracted_pack_with_no_claude_folder(real, tmp_path):
     project, home = repo_with_a_test_map(tmp_path), tmp_path / 'home'
-    done = run_python(runner_from_pack(real[2], tmp_path), 'run', '--plan', cwd=project, env=home_env(home))
+    done = run_python(runner_from_pack(real[2], tmp_path), 'run', '--plan', '--full', cwd=project,
+                      env=home_env(home))
     assert done.returncode == 0, done.stdout + done.stderr
     assert not (home / '.claude' / 'skills').exists()
 
@@ -634,7 +635,7 @@ def test_the_testing_runner_names_a_shallow_clone(real, tmp_path):
     assert known.returncode == 0 and 'shallow clone' not in known.stdout + known.stderr
     cut = run_python(script, 'run', '--plan', '--since', 'HEAD~1', cwd=shallow, env=env)
     output = cut.stdout + cut.stderr
-    assert cut.returncode == 0 and 'shallow clone' in output and 'full tier' in output, output
+    assert cut.returncode == 2 and 'shallow clone' in output and 'pick --since' in output, output
     assert 'Traceback' not in output
 
 
