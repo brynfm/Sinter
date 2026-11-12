@@ -129,6 +129,70 @@ def test_a_retired_settings_key_is_removed_and_the_other_keys_stay(tmp_path):
     assert 'settings:extraKnownMarketplaces.ponytail' not in items_of(world)
 
 
+PONYTAIL = 'extraKnownMarketplaces.ponytail'
+
+
+def ponytail_record(world, repo='x/ponytail'):
+    """The record owns both leaves of the retired marketplace (installed when CIDE still set them)."""
+    recorded(world, settings={
+        f'{PONYTAIL}.source.source': {'path': PONYTAIL.split('.') + ['source', 'source'], 'hook': False, 'value': 'github'},
+        f'{PONYTAIL}.source.repo': {'path': PONYTAIL.split('.') + ['source', 'repo'], 'hook': False, 'value': repo}})
+
+
+def test_a_retired_object_whose_every_leaf_is_recorded_goes_by_its_leaves_alone(tmp_path):
+    # j96 M2: the covered branch; the recorded leaves are planned, so no second line for the parent.
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    ponytail_record(world)
+    world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'}}}})
+    items = items_of(world)
+    assert items[f'settings:{PONYTAIL}.source.source'].action == 'remove'
+    assert items[f'settings:{PONYTAIL}.source.repo'].action == 'remove'
+    assert f'settings:{PONYTAIL}' not in items
+
+
+def test_an_edited_recorded_leaf_keeps_the_retired_object_out_of_the_plan(tmp_path):
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    ponytail_record(world)
+    world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'mine/ponytail'}}}})
+    items = items_of(world)
+    assert items[f'settings:{PONYTAIL}.source.repo'].action == 'edited'
+    assert f'settings:{PONYTAIL}' not in items
+
+
+def test_a_retired_object_with_a_key_the_record_does_not_own_is_retired_too(tmp_path):
+    # j96 M1: {source, autoUpdate}: the leaves go, then the object, else a sourceless stub waits for the next install.
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    ponytail_record(world)
+    world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'},
+                                                            'autoUpdate': True}}})
+    items = list(items_of(world))
+    assert items.index(f'settings:{PONYTAIL}') > items.index(f'settings:{PONYTAIL}.source.repo')  # leaves first
+
+
+def test_a_sibling_key_a_non_dict_parent_and_no_settings_file_add_no_retire_line(tmp_path):
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': [PONYTAIL]}})
+    assert not [each for each in items_of(world) if each.startswith('settings:')]  # no settings.json
+    world.settings({'extraKnownMarketplaces': {'ponytail-x': {'source': {'source': 'github', 'repo': 'x/y'}}}})
+    assert not [each for each in items_of(world) if each.startswith('settings:')]
+    world.settings({'extraKnownMarketplaces': 'not an object'})
+    assert not [each for each in items_of(world) if each.startswith('settings:')]
+    world.settings({'extraKnownMarketplaces': ['ponytail']})
+    assert not [each for each in items_of(world) if each.startswith('settings:')]
+
+
+@pytest.mark.parametrize('bad', ['extraKnownMarketplaces.ponytail', [1], {'a': 'b'}])
+def test_a_retire_settings_field_that_is_not_a_list_of_strings_is_refused_by_name(tmp_path, bad):
+    # j96 M3: a string would split into characters, a number would raise AttributeError at split.
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': bad}})
+    with pytest.raises(config.Refusal, match='cide:retire.*settings.*list of'):
+        items_of(world)
+
+
 def test_a_retired_file_outside_the_config_dir_is_refused(tmp_path):
     world = World(tmp_path)
     world.shared({'cide:retire': {'files': ['{home}/elsewhere.txt']}})

@@ -455,6 +455,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     machine, profile_added = with_profile_rule(machine)
     shared = read_json(cide / 'settings' / 'shared.json', 'The shared settings')
     retire = shared.pop(RETIRE_KEY, {})
+    listed = retire.get('settings', []) if isinstance(retire, dict) else []
+    if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
+        raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
               'cide': posix(cide)}
     values['root'], root_source = _root(machine, values, record, root, label)

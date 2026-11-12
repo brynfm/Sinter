@@ -133,6 +133,21 @@ def test_a_retired_settings_key_goes_after_the_backup_and_cide_mods_stays(tmp_pa
     assert json.loads(backup.read_text(encoding='utf-8')) == before
 
 
+def test_one_install_leaves_no_retired_object_when_it_holds_a_key_the_record_does_not_own(tmp_path):
+    # j96 M1: recorded leaves + an extra sibling key; a sibling marketplace stays.
+    world = World(tmp_path)
+    world.shared({'cide:retire': {'settings': ['extraKnownMarketplaces.ponytail']}})
+    path = ['extraKnownMarketplaces', 'ponytail', 'source']
+    world.live_file('cide/installed.json', plan.record_json(plan.Record(machine='home', settings={
+        'extraKnownMarketplaces.ponytail.source.source': {'path': path + ['source'], 'hook': False, 'value': 'github'},
+        'extraKnownMarketplaces.ponytail.source.repo': {'path': path + ['repo'], 'hook': False, 'value': 'x/ponytail'}})))
+    other = {'source': {'source': 'github', 'repo': 'x/other'}}
+    world.settings({'extraKnownMarketplaces': {'ponytail': {'source': {'source': 'github', 'repo': 'x/ponytail'},
+                                                            'autoUpdate': True}, 'ponytail-x': other}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert world.settings() == {'extraKnownMarketplaces': {'ponytail-x': other}}
+
+
 def test_only_twenty_backups_are_kept(tmp_path):
     world = World(tmp_path)
     for day in range(25):

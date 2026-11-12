@@ -158,10 +158,26 @@ def build(ctx, record: Record) -> list:
     for dotted in ctx.retire['settings']:  # a key (or object) CIDE no longer sets: gone when present
         entry = owned_settings.Entry(dotted, tuple(dotted.split('.')), None)
         live = owned_settings.read(live_settings, entry)
-        covered = any(item.entry is not None and item.id.startswith(f'settings:{dotted}.') for item in items)
-        if live is not owned_settings.MISSING and dotted not in entries and not covered:  # recorded leaves already go
+        if live is not owned_settings.MISSING and dotted not in entries and not _leaves_planned(items, entry.path, live):
             items.append(Item('settings:' + dotted, RETIRE, live, None, '', entry))
     return items
+
+
+def _leaves_planned(items: list, path: tuple, live) -> bool:
+    """True when every leaf of the live object at `path` sits at or under a planned settings entry (j96 M1): the
+    retire line is then redundant. A live key nothing plans (a toggle added by hand) would be left as a stub."""
+    planned = [item.entry.path for item in items if item.entry is not None and not item.entry.hook]
+    leaves = []
+
+    def walk(node, here: tuple):
+        if isinstance(node, dict) and node:
+            for key, value in node.items():
+                walk(value, here + (key,))
+        else:
+            leaves.append(here)
+
+    walk(live, path)
+    return all(any(len(each) > len(path) and leaf[:len(each)] == each for each in planned) for leaf in leaves)
 
 
 def _shown(value) -> str:
