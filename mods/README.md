@@ -188,10 +188,13 @@ code colours stay. The first time it runs on a machine it sets itself in VS Code
 `cide-look/extension.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
 from those, not `editor.fontFamily`. Once only: change either as usual after that. It is a UI extension, so in a
 remote window it runs, and writes, on the machine whose window you look at. Restart VS Code
-after a first font install. Preferences: Color Theme also offers **CIDE Light** (blue accents) and
-**CIDE Dark** (green accents), in standard fonts: the chat goes to VS Code's font and the side bar's board follows.
+after a first font install. Preferences: Color Theme also offers **CIDE Light** and **CIDE Dark**, in standard
+fonts: the chat goes to VS Code's font and the side bar's board follows. All three share one steel-blue accent, so a
+state colour means the same in each.
 A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
-text and icon colour to a contrast floor against the ground it sits on.
+text and icon colour to a contrast floor against the ground it sits on, and `cide-look/test/tokens.test.js` does the
+same for the two pages. To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
+the three theme files and the colour block at the top of each page's `style.css`.
 
 ## Updating
 

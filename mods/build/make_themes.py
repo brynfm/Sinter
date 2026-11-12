@@ -1,55 +1,141 @@
-"""CIDE Light (blue accent) and CIDE Dark (green accent), made from CIDE's own keys so all three carry the
-same settings. Run after changing CIDE; cide-look/test/contrast.test.js judges all three."""
+"""CIDE, CIDE Light and CIDE Dark, and both pages' colour tokens, from one palette by role name.
+
+palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha).
+theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
+Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css and coordinator/roadmap/style.css, the text
+from the begin marker to the end marker. Run after changing the palette or the template; never edit an output.
+
+    python make_themes.py           write what changed
+    python make_themes.py --check   write nothing; exit 1 when a file differs from what a run would write
+    --root <folder>                 another mods folder (the tests' copy)
+
+cide-look/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
+import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
-THEMES = Path(__file__).resolve().parent.parent / 'cide-look' / 'themes'
-HEX = re.compile(r'#[0-9a-fA-F]{6}')
-
-LIGHT = {
-    '#050505': '#ffffff', '#0d0d0d': '#f6f7f9', '#151515': '#e9ebef', '#161616': '#eef0f3', '#242832': '#dfe4ea',
-    '#2f3542': '#d0d7de', '#2a2a2a': '#d0d5db', '#ffffff': '#14171a', '#c2c2c2': '#2f353d', '#808080': '#5f6773',
-    '#8b93a7': '#5c6470', '#4a4a4a': '#a3a9b2', '#9fb3c8': '#0b5cc2', '#ffdd7c': '#8a5a00', '#f96c59': '#c62828',
-    '#9cc9a4': '#166b2e', '#b9a4cc': '#6f42c1', '#93c4c4': '#0f7470', '#ff9a8c': '#a61b1b', '#c0e3c6': '#116329',
-    '#ffe9a8': '#6f4700', '#c4d2e0': '#0a4a9c', '#d6c8e3': '#5a32a3', '#bfe0e0': '#0b5f5b',
-}
-DARK = {
-    '#050505': '#15191e', '#0d0d0d': '#1b2027', '#151515': '#262c34', '#161616': '#20262d', '#242832': '#2c333c',
-    '#2f3542': '#38414c', '#2a2a2a': '#38404a', '#ffffff': '#f2f4f7', '#c2c2c2': '#cdd3da', '#808080': '#98a1ac',
-    '#8b93a7': '#a2abb6', '#4a4a4a': '#59626d', '#9fb3c8': '#3fb950', '#ffdd7c': '#e3b341', '#f96c59': '#ff7b72',
-    '#9cc9a4': '#7ee787', '#b9a4cc': '#d2a8ff', '#93c4c4': '#79c0ff', '#ff9a8c': '#ffa198', '#c0e3c6': '#aff5b4',
-    '#ffe9a8': '#f2cc60', '#c4d2e0': '#7ee787', '#d6c8e3': '#e2c5ff', '#bfe0e0': '#a5d6ff',
-}
-# Text on an accent fill reads light on the blue and dark on the green; strings stay apart from green keywords.
-LIGHT_KEYS: dict[str, str] = {}
-DARK_KEYS: dict[str, str] = {}
-DARK_STRING = '#a5d6ff'
+MODS = Path(__file__).resolve().parent.parent
+# palette key, theme file, VS Code name, type (also the page's color-scheme), the page's selector
+THEMES = (
+    ('cide', 'cide-color-theme.json', 'CIDE', 'dark', ':root'),
+    ('light', 'cide-light-color-theme.json', 'CIDE Light', 'light', ':root[data-theme="light"]'),
+    ('dark', 'cide-dark-color-theme.json', 'CIDE Dark', 'dark', ':root[data-theme="dark"]'),
+)
+PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
+BEGIN = '/* tokens:begin (generated: make_themes.py) */'
+END = '/* tokens:end */'
+MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace'
+SANS = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif'
+# CIDE is the monospace look; the plain themes take the system's font and a lighter bold.
+TYPOGRAPHY = {'cide': {'--font': MONO, '--bold': '700'}, 'light': {'--font': SANS, '--bold': '600'},
+             'dark': {'--font': SANS, '--bold': '600'}}
+PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
+HEX = re.compile(r'#[0-9a-f]{6}')
 
 
-def recolour(value: str, palette: dict[str, str]) -> str:
-    return HEX.sub(lambda found: palette.get(found.group().lower(), found.group()), value)
+class Refused(Exception):
+    """An input this script will not build from; nothing is written."""
 
 
-def made(source: dict, name: str, kind: str, palette: dict[str, str], keys: dict[str, str]) -> dict:
-    theme = json.loads(recolour(json.dumps(source), palette))
-    theme['name'], theme['type'] = name, kind
-    theme['colors'].update(keys)
-    return theme
+def role_colour(roles: dict, role: str, theme: str, where: str) -> str:
+    colour = roles.get(role, {}).get(theme, '')
+    if not HEX.fullmatch(colour):
+        raise Refused(f'{where}: role {role!r} has no #rrggbb colour for {theme} in palette.json')
+    return colour
 
 
-def main() -> None:
-    text = (THEMES / 'cide-color-theme.json').read_text(encoding='utf-8')
-    source = json.loads(text)
-    light = made(source, 'CIDE Light', 'light', LIGHT, LIGHT_KEYS)
-    dark = made(source, 'CIDE Dark', 'dark', DARK, DARK_KEYS)
-    for rule in dark['tokenColors']:
-        if 'string' in rule['scope'] and rule['settings'].get('foreground'):
-            rule['settings']['foreground'] = DARK_STRING
-    outputs = {'cide-light-color-theme.json': light, 'cide-dark-color-theme.json': dark}
-    for filename, theme in outputs.items():
-        (THEMES / filename).write_text(json.dumps(theme, indent=2) + '\n', encoding='utf-8', newline='\n')
+def coloured(node, roles: dict, theme: str):
+    """The template with every `{role}` / `{role}aa` string replaced by that theme's colour."""
+    if isinstance(node, dict):
+        return {key: coloured(value, roles, theme) for key, value in node.items()}
+    if isinstance(node, list):
+        return [coloured(value, roles, theme) for value in node]
+    if not isinstance(node, str) or '{' not in node:
+        return node
+    found = PLACEHOLDER.fullmatch(node)
+    if not found:
+        raise Refused(f'theme-template.json: {node!r} is neither {{role}} nor {{role}}aa')
+    return role_colour(roles, found.group(1), theme, 'theme-template.json') + (found.group(2) or '')
+
+
+def theme_text(template: dict, roles: dict, theme: str, name: str, kind: str) -> str:
+    made = coloured(template, roles, theme)
+    made['name'], made['type'] = name, kind
+    return json.dumps(made, indent=2) + '\n'
+
+
+def token_value(spec, roles: dict, theme: str, token: str) -> str:
+    where = f'palette.json page {token}'
+    if isinstance(spec, str):
+        return role_colour(roles, spec, theme, where)
+    if isinstance(spec, dict) and set(spec) == {'role', 'alpha'}:
+        colour = role_colour(roles, spec['role'], theme, where)
+        red, green, blue = (int(colour[at:at + 2], 16) for at in (1, 3, 5))
+        return f'rgba({red}, {green}, {blue}, {spec["alpha"]})'
+    if isinstance(spec, dict) and set(spec) == {key for key, *_ in THEMES}:
+        return role_colour(roles, spec[theme], theme, where)
+    raise Refused(f'{where}: a role, a role per theme, or {{"role", "alpha"}}')
+
+
+def token_block(palette: dict) -> str:
+    """Both pages' block, markers included: one rule per theme, the same tokens in each."""
+    rules = []
+    for theme, _file, _name, kind, selector in THEMES:
+        lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
+                 for token, spec in palette['page'].items()]
+        lines += [f'  {token}: {value};' for token, value in TYPOGRAPHY[theme].items()]
+        rules.append('\n'.join([f'{selector} {{', *lines, f'  color-scheme: {kind};', '}']))
+    return '\n'.join([BEGIN, *rules, END])
+
+
+def with_block(css: str, block: str, name: str) -> str:
+    """The style file with its generated block replaced; refuses unless each marker is there once, begin first."""
+    if css.count(BEGIN) != 1 or css.count(END) != 1 or css.index(BEGIN) > css.index(END):
+        raise Refused(f'{name}: needs exactly one "{BEGIN}" and, after it, one "{END}"')
+    return css[:css.index(BEGIN)] + block + css[css.index(END) + len(END):]
+
+
+def read(path: Path) -> str:
+    return path.read_bytes().decode('utf-8')  # bytes: a line ending is never translated
+
+
+def outputs(root: Path) -> dict[str, str]:
+    """Every output file (path under root, as posix) -> its whole new text. Raises before anything is written."""
+    try:
+        palette = json.loads(read(root / 'build' / 'palette.json'))
+        template = json.loads(read(root / 'build' / 'theme-template.json'))
+        pages = {page: read(root / page) for page in PAGES}
+    except (OSError, ValueError) as error:
+        raise Refused(f'cannot read an input: {error}') from error
+    if not all(isinstance(palette.get(part), dict) for part in ('roles', 'page')) or not isinstance(template, dict):
+        raise Refused('palette.json needs "roles" and "page"; theme-template.json an object')
+    made = {f'cide-look/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
+            for theme, file, name, kind, _selector in THEMES}
+    block = token_block(palette)
+    made.update({page: with_block(css, block, page) for page, css in pages.items()})
+    return made
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--check', action='store_true', help='write nothing; exit 1 when a file would change')
+    parser.add_argument('--root', type=Path, default=MODS, help='the mods folder (default: this one)')
+    options = parser.parse_args(argv)
+    try:
+        made = outputs(options.root)
+    except Refused as refused:
+        print(refused, file=sys.stderr)
+        return 2
+    drifted = [name for name, text in made.items()
+               if not (options.root / name).is_file() or read(options.root / name) != text]
+    for name, text in made.items():
+        if name in drifted and not options.check:
+            (options.root / name).write_bytes(text.encode('utf-8'))
+        print(f'{"same" if name not in drifted else "drifted" if options.check else "written"}: {name}')
+    return 1 if drifted and options.check else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
