@@ -17,6 +17,8 @@ Before a Fable agent: `sessions.py fable` (`--unattended` when no person is ther
 Its share, `CIDE_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
 Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
+Autonomous project: spec/plan review and final review run `fable` `xhigh`; a stand-in answering for the user runs `fable` `high` (`xhigh` when irreversible or hard to see); `opus` when Fable refuses or is unavailable (say it fell back): the same brief once, same effort, never reworded for Fable; `opus` refuses too -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.
+
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
 | Agent | Model | Effort to pass |
