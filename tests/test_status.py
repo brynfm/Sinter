@@ -412,6 +412,17 @@ def test_a_session_not_on_fable_never_asks_for_the_verdict(tmp_path):
     assert not marker.exists()
 
 
+# M3: one Fable rule in all four predicates; the same rows as skills/sessions/tests/test_fable.py FABLE_ROWS.
+@pytest.mark.parametrize('model, expected', [
+    ('fable', True), ('Fable', True), (' FABLE ', True), ('fable[1m]', True), ('fable-5-2', True), ('Fable-5-2[1m]', True),
+    ('claude-fable-5', True), ('CLAUDE-FABLE-5-2[1m]', True), ('us.anthropic.claude-fable-5-v1', True),
+    ('fables', False), ('fable5', False), ('fable_x', False), ('fable.x', False), ('xfable', False), ('not-fable', False),
+    ('fable[1m]x', False), ('opus', False), ('claude-opus-5-5', False), ('inherit', False), ('', False), (None, False),
+    (5, False)])
+def test_the_hook_fable_predicate(model, expected):
+    assert load_hook().is_fable(model) is expected
+
+
 @pytest.mark.parametrize('model', ['fable', 'Fable[1m]', 'claude-fable-5-2'])
 def test_a_fable_session_past_its_share_is_told_to_switch(tmp_path, model):
     world = World(tmp_path)

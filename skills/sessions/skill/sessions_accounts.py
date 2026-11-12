@@ -30,6 +30,9 @@ NAME_MAX = 40
 REGISTRY_VERSION = 1
 REGISTRY_BUSY = 'The accounts registry is busy (another write holds it): try again in a moment.'
 DAY_NAMES = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')  # fixed: strftime's %a follows the locale
+# j116 M8: a Fable read time this far ahead of now is a clock since set back: stale, and a new reading replaces it.
+# Above a probe's run (60 s answer + exit wait), so two probes racing still keep the newer one.
+FABLE_CLOCK_SLACK = timedelta(minutes=10)
 
 
 class RegistryUnreadable(Refusal):
@@ -362,13 +365,20 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
         return accounts[index]
 
 
+def _clock_set_back(moment: datetime, read_at: str | None) -> bool:
+    """j116 M8: a stored read time further ahead of `moment` than FABLE_CLOCK_SLACK: a clock since set back."""
+    stored = _parse_moment(read_at)
+    return stored is not None and stored - moment > FABLE_CLOCK_SLACK
+
+
 def record_fable(path: Path, fable: dict | None, week_resets: str | None, at: str) -> Account | None:
     """Put the Fable weekly window, read at `at`, on the probed account (`usage --fable`, j74; read time j116 I1):
     the one whose anchor matches the reply's seven-day reset, else the registry's newest. `fable` None: the probe
-    found no Fable window, recorded as such. A reading older than the account's is dropped. Never names the account
-    in use: the reading is not the session's. None when no account matches, `fable` is malformed or `at` is no
-    moment. Raises Refusal when the registry stays locked, RegistryUnreadable when it cannot be read, OSError when
-    it cannot be written."""
+    found no Fable window, recorded as such, unless the account holds a window whose reset is still ahead (j116 I3:
+    a degraded reply never hands a held week back). A reading older than the account's is dropped, unless that read
+    time is past the slack ahead (M8). Never names the account in use: the reading is not the session's. None when
+    no account matches, `fable` is malformed or `at` is no moment. Raises Refusal when the registry stays locked,
+    RegistryUnreadable when it cannot be read, OSError when it cannot be written."""
     window, anchor, moment = _window(fable), anchor_of(week_resets), _parse_moment(at)
     if (fable is not None and window is None) or moment is None:
         return None
@@ -379,8 +389,12 @@ def record_fable(path: Path, fable: dict | None, week_resets: str | None, at: st
             (place for place, item in enumerate(accounts) if item.anchor == registry.newest_anchor), None)
         if index is None:
             return None
-        if not _after(moment, accounts[index].fable_read_at):
-            return accounts[index]  # another probe's newer reading stands
+        current = accounts[index]
+        if not _after(moment, current.fable_read_at) and not _clock_set_back(moment, current.fable_read_at):
+            return current  # another probe's newer reading stands
+        held_until = _parse_moment(current.fable.get('resetsAt')) if current.fable is not None else None
+        if window is None and held_until is not None and held_until > moment:
+            return current  # I3: the window in force stays, with its read time
         accounts[index] = dataclasses.replace(accounts[index], fable=window, fable_read_at=at)
         _save(path, Registry(tuple(accounts), registry.newest_anchor, registry.newest_at))
         return accounts[index]

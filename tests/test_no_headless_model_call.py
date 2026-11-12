@@ -21,7 +21,8 @@ ARGV = re.compile(r"""\[\s*(?:str\(\s*)?(?:['"]claude(?:\.exe)?['"]|\w*(?:claude
                   r"""\s*(?P<rest>[^\n]*)""", re.IGNORECASE)
 # A command string: `"claude ...` or a shell line starting with claude.
 COMMAND = re.compile(r"""(?:['"]|^\s*(?:&\s*)?)claude(?:\.exe)?\s+(?P<rest>\S[^\n]*)""", re.IGNORECASE | re.MULTILINE)
-NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|config|auth|install|--version|-v|--help|-h)['"\s,]""")
+# claude's subcommands that call no model; `config` is none (guard G8 CLAUDE_SUBCOMMANDS: it runs as a prompt).
+NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|auth|install|--version|-v|--help|-h)['"\s,]""")
 PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
 
 
@@ -56,7 +57,8 @@ def test_no_cide_source_starts_a_model_calling_claude():
 
 def test_the_scan_catches_a_start_with_or_without_print():
     for text in ("run(['claude', '-p', 'hi'])", 'run([claude_program(env), "do it"])', "os.system('claude -p hi')",
-                 '& claude --model fable "go"', "subprocess.run(['claude.exe', '--print'])"):
+                 '& claude --model fable "go"', "subprocess.run(['claude.exe', '--print'])",
+                 "run(['claude', 'config', 'x'])"):  # M4: `config` is no subcommand (G8): a prompt
         assert starts('x.py', text), text
     for text in ("run([claude, 'plugin', 'validate', x])", "run([str(local_bin), '--version'])", "[claude / 'CLAUDE.md']",
                  "f'claude did not start: {error}'", '`claude -p` in a docstring'):
