@@ -76,8 +76,9 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
 ## Claude chat
 
 Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take CIDE as a pack of its
-skills. In the CIDE folder, run `python cide.py chat-pack`. It writes a `cide-chat-<date>-<commit>` folder next to the
-CIDE folder. Install it as `chat/HOW-TO.md` says, which also lists the skills and what to turn on in chat first.
+skills. The owner builds the pack: `python cide.py chat-pack` on a clone writes a `cide-chat-<date>-<commit>` folder
+next to the CIDE folder, and the owner passes that folder on. You install it as its `HOW-TO.md` (`chat/HOW-TO.md` here)
+says, which also lists the skills and what to turn on in chat first.
 
 ## Google Antigravity
 

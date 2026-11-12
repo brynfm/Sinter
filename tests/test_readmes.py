@@ -50,6 +50,7 @@ def test_the_readme_names_every_surface_and_how_each_installs():
     for surface in SURFACES:
         assert any(surface in row.split('|')[1] for row in rows), surface
     assert '`cide.py chat-pack`' in table and 'chat/HOW-TO.md' in table
+    assert table.count('The owner builds the pack with `cide.py chat-pack` and gives you the folder') == 2
     assert '"Coder workspaces"' in table and '"Google Antigravity"' in table
     for heading in ('Coder workspaces', 'Google Antigravity', 'Claude chat'):
         assert f'\n## {heading}\n' in (ROOT / 'INSTALL.md').read_text(encoding='utf-8'), heading
@@ -67,5 +68,7 @@ def test_install_md_has_a_claude_chat_section_pointing_at_the_pack():
     text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
     chat = section(text, 'Claude chat')
     assert 'cide.py chat-pack`' in chat, chat
+    # Review j90 I1: chat-pack needs a git clone and the owner's names list; the owner builds it and hands it over.
+    assert 'The owner builds the pack' in chat and 'the owner passes that folder on' in ' '.join(chat.split()), chat
     assert 'chat/HOW-TO.md' in chat
     assert text.index('## Claude chat') < text.index('## Google Antigravity')

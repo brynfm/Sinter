@@ -102,7 +102,8 @@ f. Fields the template fixes; name each and its answer in one message:
    - `vscode_extensions`: c.
    - `settings.enabledPlugins`: plugins path: d's three mods, `true` or `false`. Copies path: every plugin `false`,
      the three mods and the official ones (`work-ubuntu`'s list, mods turned off too).
-   - `third_party`: plugins path: the template's; copies path: `work-ubuntu`'s packs.
+   - `third_party`: plugins path: the template's (Linux with plugins: `linux`'s packs, superpowers and frontend-design
+     copies included; their plugins stay off); copies path: `work-ubuntu`'s packs.
    - `settings_remove`: Copies path: `extraKnownMarketplaces.cide-mods` and `extraKnownMarketplaces.ponytail` (no
      marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
    - `skills`: as the template, less `redesign-page` (one project's Dash GUI).

@@ -1,6 +1,6 @@
 # CIDE
 
-CIDE is a working setup for Claude. All of it runs in Claude Code, in a terminal or VS Code, on Windows, macOS and
+CIDE is a working setup for Claude. The full setup runs in Claude Code, in a terminal or VS Code, on Windows, macOS and
 Linux, Coder workspaces included. You install it on each of your machines, and a team of Claude sessions then works
 the same way on all of them. Claude chat (claude.ai and the desktop app) and Claude Code on the web get its skills as a
 pack, and Google Antigravity gets its skills and rules. "Where it runs" below shows what each one gets.
@@ -33,10 +33,10 @@ a merge or a release. Usage is spent evenly across the week, on the cheapest met
 | Where | Rules | Skills | Sessions | Mods | How to install |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
-| Claude Code on the web | As the working-habits skill | Most | No | No | `cide.py chat-pack`, then chat/HOW-TO.md |
-| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | `cide.py chat-pack`, then chat/HOW-TO.md |
-| Coder workspaces (Linux) | Yes | Yes | Yes | Yes, though the side bar is untried in code-server | INSTALL.md, "Coder workspaces" |
-| Google Antigravity | Yes, in one AGENTS.md | Most | No | A guard only, on macOS and Linux | INSTALL.md, "Google Antigravity" |
+| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
+| Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
+| Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
+| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (macOS and Linux, not yet checked live) | INSTALL.md, "Google Antigravity" |
 
 Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
 chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.
