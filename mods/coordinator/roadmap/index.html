@@ -8,20 +8,19 @@
 </head>
 <body>
 <div class="page">
-  <header class="win w-head">
-    <h1 class="display" id="title"></h1>
+  <header class="head">
+    <h1 id="title"></h1>
     <p class="summary" id="summary"></p>
     <p class="generated" id="generated"></p>
   </header>
-  <section class="win w-map radial">
-    <h2 class="label"><span id="maplabel"></span> <span class="count" id="mapcount"></span></h2>
-    <div id="radial"></div>
-    <p id="picked" aria-live="polite"></p>
+  <section class="whole" id="whole"></section>
+  <div class="projects" id="projects"></div>
+  <section class="finished" id="finished"></section>
+  <section class="per-day">
+    <h2 class="label" id="dayslabel"></h2>
+    <div class="days" id="days" role="img"></div>
+    <p class="scale" id="scale"></p>
   </section>
-  <section class="win w-now"><h2 class="label">Now <span class="count" id="nowcount"></span></h2><p class="tally" id="tally"></p><div id="now"></div></section>
-  <section class="win w-ahead"><h2 class="label">Ahead, in order</h2><ul id="ahead"></ul></section>
-  <section class="win w-line"><h2 class="label">Timeline: done with dates, then open in order</h2><div class="transit" id="transit"></div></section>
-  <section class="win w-days"><h2 class="label"><span id="dayslabel"></span></h2><div class="weeks" id="weeks"></div><p class="scale" id="scale"></p></section>
 </div>
 <script src="roadmap-data.js"></script>
 <script src="theme.js"></script>

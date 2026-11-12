@@ -29,7 +29,6 @@
   },
   "page": {
     "--scrim": "chrome",
-    "--window": "chrome",
     "--raised": { "cide": "raised", "dark": "raised", "light": "ground" },
     "--track": "hover",
     "--hover": "select",
