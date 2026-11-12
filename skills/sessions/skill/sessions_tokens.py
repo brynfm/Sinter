@@ -878,10 +878,10 @@ def older_definition_line(count: int) -> str:
     return f'{count:,} transcripts counted under an older definition (their files are gone).'
 
 
-def format_tokens(data: dict | None) -> list[str]:
-    """The text view (spec Display), one screen: this week so far, the weekly table, markers, content categories this
-    week and last (the top positives, then every negative, signed), the cache view, who, skipped kinds, the
-    footnotes."""
+def format_tokens(data: dict | None, jobs: str = '') -> list[str]:
+    """The text view (spec Display), one screen: this week so far (then `jobs`, the jobs line, when given), the weekly
+    table, markers, content categories this week and last (the top positives, then every negative, signed), the cache
+    view, who, skipped kinds, the footnotes."""
     if not data:
         return [NO_TRANSCRIPTS]
     weeks = data['weeks']
@@ -892,7 +892,7 @@ def format_tokens(data: dict | None) -> list[str]:
              f"  Input {_millions(now['input'])}M, output {_millions(now['output'])}M, {now['calls']:,} calls; "
              f"input per call {_thousands(now['inputPerCallMedian'], True)} median, "
              f"{_thousands(now['inputPerCallP90'], True)} p90.",
-             FOOTNOTES[0], '',
+             FOOTNOTES[0], *([jobs] if jobs else []), '',
              f"{'Week':<10}{'Ratio':>6}{'In M':>9}{'Out M':>7}{'Calls':>7}{'≈Med':>7}{'≈P90':>7}{'Cold M':>7}"
              f"{'Oth M':>7}{'Cmp':>4}{'AgSt':>6}{'AgIn':>8}{'Instr':>6}  {'Top model':<16}Top effort"]
     lines += [_week_line(week) for week in weeks]
@@ -995,8 +995,9 @@ def _failed_line(root: Path, now: datetime, error: Exception) -> str:
 
 def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`tokens [--json] [--weeks N] [--project NAME] [--no-update]`: an update first (busy or another scan running:
-    one line, then the stored numbers), then the view. `tokens --update [--detach] [--if-older MINUTES] [--quiet]`:
-    bring the store up to date only."""
+    one line, then the stored numbers), then the view. `tokens --jobs [--weeks N] [--json]`: the same update, then
+    tokens per finished job of the working folder's project (sessions_tokens_jobs). `tokens --update [--detach]
+    [--if-older MINUTES] [--quiet]`: bring the store up to date only."""
     as_json = bool(getattr(args, 'json', False))
     try:
         if args.detach:
@@ -1029,15 +1030,21 @@ def run_tokens(root: Path, env: Mapping[str, str], now: datetime, args: argparse
             line = held or (_scanned_line(root, result, seconds) if result is not None and result.failed else '')
             if line:
                 print(line, file=sys.stderr if as_json else sys.stdout)  # stdout stays one JSON document
+        import sessions_tokens_jobs as per_job  # it imports this module: loaded here, not at the top
+        if getattr(args, 'jobs', False):
+            report = per_job.job_report(root, None, now, getattr(args, 'weeks', None) or per_job.REPORT_WEEKS)
+            print(json.dumps(report) if as_json else '\n'.join(per_job.format_job_report(report)))
+            return 0
         project = getattr(args, 'project', None)
         data = summary(root, now, getattr(args, 'weeks', None) or SUMMARY_WEEKS, project)
         unknown = data is None and bool(project) and summary(root, now, 1) is not None
+        jobs = '' if as_json or data is None else per_job.jobs_line(per_job.job_report(root, None, now))
     except StoreTooNew as error:
         print(error)
         return 1
     if unknown and not as_json:
         print(f'No calls for project {project}.')
         return 0
-    print(json.dumps(data) if as_json else '\n'.join(format_tokens(data)))
+    print(json.dumps(data) if as_json else '\n'.join(format_tokens(data, jobs)))
     return 0
 

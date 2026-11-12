@@ -54,6 +54,7 @@ Design: docs/ in the source folder.
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
     sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
+    sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
     sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
@@ -99,6 +100,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
+    sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
 """
 
@@ -146,6 +148,7 @@ import sessions_worktrees
 import sessions_tokens_read
 import sessions_raised
 import sessions_tokens
+import sessions_tokens_jobs
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -846,7 +849,8 @@ def build_parser() -> argparse.ArgumentParser:
     tokens.add_argument('--quiet', action='store_true', help='print nothing on success')
     tokens.add_argument('--weekly-checks', action='store_true', help=argparse.SUPPRESS)
     tokens.add_argument('--json', action='store_true', help='the summary as JSON (null before the first scan)')
-    tokens.add_argument('--weeks', type=int, default=12, metavar='N', help='weeks in the table (default 12)')
+    tokens.add_argument('--weeks', type=int, metavar='N', help='weeks in the table (default 12; with --jobs 2)')
+    tokens.add_argument('--jobs', action='store_true', help='tokens per finished job of this project (j71)')
     tokens.add_argument('--project', metavar='NAME', help="one project's rows only")
     tokens.add_argument('--no-update', action='store_true', help='show the stored numbers without reading first')
     return parser
@@ -906,8 +910,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_handover, sessions_digest, sessions_work, sessions_busy,
-          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_advance, sessions_board, sessions_publish,
-          sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
+          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
+          sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

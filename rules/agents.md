@@ -58,10 +58,11 @@ Worktrees (each holds its own build output; only an unchanged one is removed by 
   --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes only those idle a day. It reports what it keeps, never deletes that. The guard mod says after
   an Agent call what is removable.
 
-An agent's brief carries every decision (it has no conversation) and bounds its context: files and line ranges it needs,
-the targeted test command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read
-its tail. The guard mod caps context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused
-and it reports. Another cap: `Context cap: Nk` on a line of the brief or a resume. Every file an agent reads loads the
+An agent's brief carries every decision (it has no conversation), a `Job: j<id>` line when on a job, and bounds its
+context: files and line ranges it needs, the targeted test command with its BASE; grep first, each range once, at most
+150 lines, test output to a file and read its tail. The guard mod caps context (`agentContextCap`): at 80% the agent
+hears it, at the cap its tool calls are refused and it reports. Another cap: `Context cap: Nk` on a line of the brief
+or a resume. Every file an agent reads loads the
 project rule files whose `paths:` match, whole, again after each compaction; no agent setting skips them: never "explore the plugin"; size a job to
 finish before its agent compacts, else split it; a project keeps that load small (`knowledge.py check`, `budget:` lines).
 Watch a long-running agent's usage and stop it early. On a usage-limit stop, resume the same agent, not a new one.

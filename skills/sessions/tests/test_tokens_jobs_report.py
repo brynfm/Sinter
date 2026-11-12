@@ -1,0 +1,297 @@
+"""tokens --jobs (j71 Task B, spec items 7-8): tokens per finished job, from a synthetic token store and sessions.db in
+tmp_path. The scan itself: test_tokens_jobs.py."""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import PurePosixPath, PureWindowsPath
+
+import pytest
+
+import sessions_store as sstore
+import sessions_tokens as store
+import sessions_tokens_jobs as report
+from sessions_tokens_read import JOB_COUNTS, JOB_VERSION
+
+NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)  # a Thursday: this week 2026-W46, last week W45
+THIS_WEEK, LAST_WEEK, WEEK_BEFORE = '2026-11-10T12:00:00Z', '2026-11-04T12:00:00Z', '2026-10-28T12:00:00Z'
+M = 1_000_000
+
+
+def project_of(tmp_path):
+    return tmp_path / 'work' / 'demo'
+
+
+def key_of(tmp_path):
+    return report.project_key_of(project_of(tmp_path))
+
+
+def claude_of(tmp_path):
+    return tmp_path / 'claude'
+
+
+def done(number, title, closed_at=THIS_WEEK, how='done', plan_file=None, plan_total=None):
+    return number, title, closed_at, how, plan_file, plan_total
+
+
+def database(tmp_path, jobs):
+    """The project's sessions.db holding jobs (id, title, closed_at, closed_how, plan_file, plan_total); a .git
+    marks the folder a project root."""
+    (project_of(tmp_path) / '.git').mkdir(parents=True, exist_ok=True)
+    conn = sstore.connect(project_of(tmp_path) / '.claude' / 'session-roles' / 'sessions.db')
+    sstore.begin_write(conn)
+    sstore.create(conn)
+    for number, title, closed_at, how, plan_file, plan_total in jobs:
+        conn.execute("INSERT INTO jobs (id, owner, title, text, origin, created_at, closed_at, closed_how, plan_file, "
+                     "plan_total) VALUES (?, 1, ?, '', 'request', '2026-10-01T00:00:00Z', ?, ?, ?, ?)",
+                     (number, title, closed_at, how, plan_file, plan_total))
+    sstore.commit(conn)
+    conn.close()
+
+
+def call(session, job, span=(0, 10), day='2026-11-10', key=None, **figures):
+    return session, job, span, day, key, figures
+
+
+def tokens_db(tmp_path, calls=(), reads=(), tools=(), transcripts=(), bucket=False):
+    """The token store: job_tokens rows (call()), job_reads (session, job, count), job_tool_tokens (session, job,
+    category, tokens), transcripts (session, job_version); bucket: one buckets row, so the plain view has a week."""
+    claude, own = claude_of(tmp_path), key_of(tmp_path)
+    connection = store.open_store(claude)
+    try:
+        for session, job, (first_at, last_at), day, key, figures in calls:
+            key = key or own
+            connection.execute(
+                f"INSERT INTO job_tokens (path, project_key, job, day, {', '.join(JOB_COUNTS)}, first_at, last_at) "
+                f"VALUES (?, ?, ?, ?, {', '.join('?' * len(JOB_COUNTS))}, ?, ?)",
+                (f'{key}/{session}.jsonl', key, job, day, *[figures.get(name, 0) for name in JOB_COUNTS],
+                 first_at, last_at))
+            connection.execute("INSERT OR IGNORE INTO transcripts (path, version, offset, size, mtime, state, "
+                               "job_version) VALUES (?, 4, 0, 0, 0, '{}', ?)", (f'{key}/{session}.jsonl', JOB_VERSION))
+        for session, job, count in reads:
+            connection.execute("INSERT INTO job_reads VALUES (?, ?, ?, 0, 'a.py', '', ?)",
+                               (f'{own}/{session}.jsonl', own, job, count))
+        for session, job, category, amount in tools:
+            connection.execute("INSERT INTO job_tool_tokens VALUES (?, ?, ?, '2026-11-10', ?, ?)",
+                               (f'{own}/{session}.jsonl', own, job, category, amount))
+        for session, job_version in transcripts:
+            connection.execute("INSERT OR REPLACE INTO transcripts (path, version, offset, size, mtime, state, "
+                               "job_version) VALUES (?, 4, 0, 0, 0, '{}', ?)", (f'{own}/{session}.jsonl', job_version))
+        if bucket:
+            connection.execute("INSERT INTO buckets (path, day, project, kind, model, effort, calls, uncached, "
+                               "cache_write, cache_read, output, compactions, compaction_pre, version) VALUES "
+                               "(?, '2026-11-10', 'demo', 'main', 'claude-opus', 'high', 1, 10, 0, 0, 5, 0, 0, 4)",
+                               (f'{own}/s1.jsonl',))
+    finally:
+        connection.close()
+
+
+def build(tmp_path, weeks=report.REPORT_WEEKS):
+    return report.job_report(claude_of(tmp_path), project_of(tmp_path), NOW, weeks)
+
+
+def entries(data):
+    return {entry['job']: entry for entry in data['jobs']}
+
+
+def text(data):
+    return '\n'.join(report.format_job_report(data))
+
+
+def args(**given):
+    values = dict(update=False, detach=False, if_older=None, quiet=False, weekly_checks=False, json=False, weeks=None,
+                  project=None, no_update=True, jobs=False)
+    return argparse.Namespace(**{**values, **given})
+
+
+# -- kind (spec item 7)
+
+def test_the_kind_rule_is_the_first_match_review_before_fix():
+    cases = [('Security review of the guard', None, None, 'review'),
+             ('Review fixes for the board', None, None, 'review'),
+             ('Re-review the fix', None, None, 'review'), ('Audit the hooks', None, None, 'review'),
+             ('fix the login', None, None, 'fix'), ('Fixes for the pane', None, None, 'fix'),
+             ('Fixed the scan', None, None, 'fix'), ('Study the cache', None, None, 'research'),
+             ('Look into the stall', None, None, 'research'), ('Check the gate', 'p.md', None, 'research'),
+             ('Tokens per job', 'docs/plan.md', None, 'plan'), ('Tokens per job', None, 4, 'plan'),
+             ('Tokens per job', None, None, 'build'), ('Prefix the line', None, None, 'build'),
+             ('Reviewer page', None, None, 'build')]
+    assert [report.job_kind(title, plan_file, total) for title, plan_file, total, _ in cases] == \
+        [kind for *_, kind in cases]
+
+
+# -- which jobs, which week (spec item 8)
+
+def test_only_done_jobs_show_newest_first_in_the_week_they_closed(tmp_path):
+    database(tmp_path, [done(1, 'One'), done(2, 'Two', '2026-11-11T09:00:00Z'), done(3, 'Dropped', how='dropped'),
+                        done(4, 'Merged', how='merged'), done(5, 'Five', LAST_WEEK), done(6, 'Six', WEEK_BEFORE),
+                        done(7, 'Seven', '2026-10-01T12:00:00Z')])
+    tokens_db(tmp_path, calls=[call('s1', f'j{n}', uncached=M) for n in range(1, 8)]
+              + [call('s1', 'j1', day='2026-10-20', uncached=M),  # an older day of j1: its total counts it
+                 call('s9', 'j1', key='c--work-other', uncached=5 * M)])  # another project's j1: not this one
+    data = build(tmp_path)
+    assert data['weeks'] == ['2026-W46', '2026-W45']
+    assert [entry['job'] for entry in data['jobs']] == ['j2', 'j1', 'j5']
+    assert entries(data)['j5']['week'] == '2026-W45' and entries(data)['j1']['week'] == '2026-W46'
+    assert entries(data)['j1']['inputEquivalent'] == 2 * M
+    assert [entry['job'] for entry in build(tmp_path, weeks=1)['jobs']] == ['j2', 'j1']
+    lines = report.format_job_report(data)
+    assert [line[1:].split()[0] for line in lines if line[1:2] == 'j'] == ['j2', 'j1', 'j5']
+
+
+# -- overlap
+
+def test_an_overlapped_job_is_marked_and_left_out_of_medians_and_the_input_flag(tmp_path):
+    database(tmp_path, [done(n, f'Build {n}') for n in range(1, 6)])
+    tokens_db(tmp_path, calls=[
+        call('s1', '', (0, 100), uncached=M),  # none spans everything: never an overlap
+        call('s1', 'j1', (0, 10), uncached=M), call('s1', 'j2', (10, 20), uncached=2 * M),  # touching: no overlap
+        call('s3', 'j5', (5, 15), uncached=3 * M),  # the same time on another transcript: no overlap
+        call('s2', 'j3', (0, 100), uncached=10 * M), call('s2', 'j4', (50, 60), uncached=10 * M)])
+    data = build(tmp_path)
+    assert {job: entry['overlap'] for job, entry in entries(data).items()} == \
+        {'j1': False, 'j2': False, 'j3': True, 'j4': True, 'j5': False}
+    assert data['medianInputEquivalent'] == 2 * M  # 3 M with j3 and j4 in
+    assert [entry['flags'] for entry in data['jobs']] == [[]] * 5  # j3: 5x the median, but overlapped
+    kind = data['kinds'][0]
+    assert (kind['kind'], kind['jobs'], kind['overlapped'], kind['medianInputEquivalent']) == ('build', 5, 2, 2 * M)
+    lines = report.format_job_report(data)
+    assert [line[:3] for line in lines if line[1:2] == 'j'] == [' j5', '~j4', '~j3', ' j2', ' j1']
+
+
+# -- flags
+
+def test_flags_fire_just_over_their_thresholds(tmp_path):
+    database(tmp_path, [done(1, 'Build one'), done(2, 'Build two'), done(3, 'Build three'),
+                        done(4, 'Fix one'), done(5, 'Fix two'), done(6, 'Fix three')])
+    tokens_db(tmp_path, calls=[
+        call('s1', 'j1', (0, 1), uncached=M, output=100, thinking=70),  # 70%: not over
+        call('s1', 'j2', (2, 3), uncached=M, output=100, thinking=60, thinking_estimated=11),  # 71%
+        call('s1', 'j3', (4, 5), uncached=2 * M + 500, output=100),  # exactly 2x the build median
+        call('s1', 'j4', (6, 7), uncached=M), call('s1', 'j5', (8, 9), uncached=M),
+        call('s1', 'j6', (10, 11), uncached=2 * M + 1)],  # just over 2x the fix median
+        reads=[('s1', 'j1', 6), ('s1', 'j2', 7)])  # 5 rereads, 6 rereads
+    found = {job: [(flag['flag'], flag['value']) for flag in entry['flags']]
+             for job, entry in entries(build(tmp_path)).items()}
+    assert found == {'j1': [], 'j2': [('rereads', 6), ('thinking', pytest.approx(0.71))], 'j3': [], 'j4': [], 'j5': [],
+                     'j6': [('input', pytest.approx(2.000001))]}
+    data = build(tmp_path)
+    assert data['flags'] == 3
+    assert entries(data)['j2']['thinkingShare'] == pytest.approx(0.71)
+    shown = text(data)
+    assert 'look: 6 rereads; thinking 71%' in shown and 'look: input 2.0x the fix median' in shown
+
+
+def test_the_input_flag_needs_three_jobs_of_the_kind(tmp_path):
+    database(tmp_path, [done(1, 'Build one'), done(2, 'Build two'), done(3, 'Fix it')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 1), uncached=M), call('s1', 'j2', (2, 3), uncached=9 * M),
+                               call('s1', 'j3', (4, 5), uncached=M)])
+    assert [entry['flags'] for entry in build(tmp_path)['jobs']] == [[], [], []]
+
+
+# -- per kind per week
+
+def test_the_kind_week_lines_compare_with_the_week_before(tmp_path):
+    database(tmp_path, [done(1, 'Build a'), done(2, 'Build b', '2026-11-11T12:00:00Z'), done(3, 'Build c', LAST_WEEK),
+                        done(4, 'Build d', WEEK_BEFORE), done(5, 'Fix a')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 1), uncached=M), call('s1', 'j2', (2, 3), uncached=3 * M),
+                               call('s1', 'j3', (4, 5), uncached=M), call('s1', 'j4', (6, 7), uncached=4 * M),
+                               call('s1', 'j5', (8, 9), uncached=M, output=10, thinking=5)],
+              reads=[('s1', 'j1', 3), ('s1', 'j2', 4)])
+    data = build(tmp_path)
+    rows = [(row['week'], row['kind'], row['jobs'], row['medianInputEquivalent'], row['medianRereads'],
+             row['change']) for row in data['kinds']]
+    assert rows == [('2026-W46', 'build', 2, 2 * M, 2.5, pytest.approx(1.0)),
+                    ('2026-W46', 'fix', 1, M + 50, 0, None),
+                    ('2026-W45', 'build', 1, M, 0, pytest.approx(-0.75))]
+    assert data['kinds'][1]['medianThinkingShare'] == 0.5
+    shown = text(data)
+    assert '+100%' in shown and '-75%' in shown and 'j4' not in shown
+
+
+# -- footnotes
+
+def test_the_footnotes_say_what_none_holds_estimates_and_jobless_transcripts(tmp_path):
+    database(tmp_path, [done(1, 'Build one'), done(9, 'Never current')])
+    tokens_db(tmp_path, calls=[call('s1', '', (0, 1), uncached=3 * M),
+                               call('s1', 'j1', (2, 3), uncached=M - 500, output=100, thinking=30,
+                                    thinking_estimated=10)],
+              transcripts=[('s1', JOB_VERSION), ('old1', 0), ('old2', 0)])
+    data = build(tmp_path)
+    assert (data['none']['inputEquivalent'], data['none']['share']) == (3 * M, 0.75)
+    assert data['estimatedThinkingShare'] == 0.25 and data['joblessTranscripts'] == 2 and data['withoutFigures'] == 1
+    shown = ' '.join(text(data).split())
+    for needle in ('none (no job current): 3.0M input-equivalent, 75% of', '≈40%',
+                   'estimated from its text: 25% of the thinking shown', 'read through Bash are not counted',
+                   'the coordinator mod set', 'after /clear counts as none', '2 transcripts have no job figures',
+                   f'older than {store.BACKFILL_WEEKS} weeks', '1 finished job has no token figures',
+                   'uncached 1, cache_write 1.25, cache_read 0.1, output 5'):
+        assert needle in shown, needle
+
+
+# -- the plain view's line, the JSON, the width
+
+def test_the_plain_view_has_a_jobs_line_only_when_job_rows_exist(tmp_path, monkeypatch, capsys):
+    database(tmp_path, [done(1, 'Build one'), done(2, 'Build two')])
+    monkeypatch.chdir(project_of(tmp_path))
+    tokens_db(tmp_path, calls=[call('s1', '', uncached=M)], bucket=True)
+    assert store.run_tokens(claude_of(tmp_path), {}, NOW, args()) == 0
+    assert 'Jobs done' not in capsys.readouterr().out
+    tokens_db(tmp_path, calls=[call('s1', 'j1', (20, 30), uncached=M), call('s1', 'j2', (40, 50), uncached=3 * M)],
+              reads=[('s1', 'j2', 9)])
+    assert store.run_tokens(claude_of(tmp_path), {}, NOW, args()) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Jobs done')]
+    assert lines == ['Jobs done, last 2 weeks: 2, median input-equivalent 2.0M, look: 1 (sessions.py tokens --jobs).']
+
+
+def test_jobs_json_has_its_shape_and_null_before_a_scan(tmp_path, monkeypatch, capsys):
+    project_of(tmp_path).mkdir(parents=True)
+    monkeypatch.chdir(project_of(tmp_path))
+    assert store.run_tokens(claude_of(tmp_path), {}, NOW, args(jobs=True, json=True)) == 0
+    assert capsys.readouterr().out.strip() == 'null'
+    database(tmp_path, [done(1, 'Build one')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M, output=10)], tools=[('s1', 'j1', 'tool:Read', 40)])
+    assert store.run_tokens(claude_of(tmp_path), {}, NOW, args(jobs=True, json=True)) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) == {'project', 'projectKeys', 'weeks', 'hasJobRows', 'database', 'jobs', 'kinds',
+                         'medianInputEquivalent', 'none', 'estimatedThinkingShare', 'joblessTranscripts',
+                         'withoutFigures', 'flags'}
+    assert set(data['jobs'][0]) == {'id', 'job', 'kind', 'title', 'closedAt', 'week', 'inputEquivalent', 'calls',
+                                    'uncached', 'cacheWrite', 'cacheRead', 'output', 'thinking', 'thinkingEstimated',
+                                    'thinkingShare', 'agents', 'reads', 'rereads', 'tools', 'overlap', 'flags'}
+    assert data['jobs'][0]['tools'] == [{'name': 'tool:Read', 'tokens': 40}]
+    assert set(data['kinds'][0]) == {'week', 'kind', 'jobs', 'overlapped', 'medianInputEquivalent',
+                                     'medianThinkingShare', 'medianRereads', 'priorMedianInputEquivalent', 'change'}
+    assert data['projectKeys'] == [key_of(tmp_path)]
+    assert store.run_tokens(claude_of(tmp_path), {}, NOW, args(jobs=True)) == 0
+    assert capsys.readouterr().out.startswith('Tokens per finished job, ')
+
+
+def test_every_line_fits_100_characters(tmp_path):
+    database(tmp_path, [done(1, 'A very long title ' * 6), done(2, 'Fix ' + 'x' * 90), done(3, 'Review it'),
+                        done(4, 'Review that'), done(5, 'Review more')])
+    tokens_db(tmp_path, calls=[call('s1', 'j1', (0, 10), uncached=123 * M, output=9 * M, thinking=8 * M),
+                               call('s1', 'j2', (5, 20), uncached=M), call('s2', 'j3', (0, 1), uncached=M),
+                               call('s2', 'j4', (2, 3), uncached=M), call('s2', 'j5', (4, 5), uncached=9 * M)],
+              reads=[('s1', 'j1', 40)], transcripts=[('old', 0)],
+              tools=[('s1', 'j1', f'mcp:a-very-long-server-name-{n}', 10 ** 9) for n in range(8)])
+    data = build(tmp_path)
+    assert all(entry['flags'] for entry in data['jobs'] if entry['job'] in ('j1', 'j5'))
+    lines = report.format_job_report(data) + [report.jobs_line(data)]
+    assert max(len(line) for line in lines) <= report.LINE_CHARS, max(lines, key=len)
+
+
+def test_a_project_key_is_its_path_with_every_other_character_a_dash():
+    assert report.project_key_of(PureWindowsPath('C:/Dev/CIDE')) == 'C--Dev-CIDE'
+    assert report.project_key_of(PurePosixPath('/home/a/my.project')) == '-home-a-my-project'
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows folders fold case')
+def test_on_windows_a_drive_letter_in_either_case_is_the_same_project(tmp_path):
+    database(tmp_path, [done(1, 'Build one')])
+    own = key_of(tmp_path)
+    other = own[0].swapcase() + own[1:]
+    tokens_db(tmp_path, calls=[call('s1', 'j1', uncached=M), call('s2', 'j1', (20, 30), key=other, uncached=M)])
+    data = build(tmp_path)
+    assert entries(data)['j1']['inputEquivalent'] == 2 * M and sorted(data['projectKeys']) == sorted([own, other])
