@@ -446,7 +446,7 @@ def test_a_writer_never_saves_over_a_registry_it_cannot_read(path):
         with pytest.raises(Refusal, match='accounts registry .* cannot be read'):
             read(path, RESET_A, at=stamp())
         with pytest.raises(Refusal, match='cannot be read'):
-            accounts.record_fable(path, window(10.0, RESET_A), RESET_A)
+            accounts.record_fable(path, window(10.0, RESET_A), RESET_A, stamp())
         assert path.read_bytes() == garbage
     assert read(path.parent / 'missing.json', RESET_A, at=stamp()) is not None
 

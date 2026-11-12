@@ -39,6 +39,7 @@ from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
+from sessions_fable import board_guard
 from sessions_pace import places_now
 from sessions_park import Park, park_of
 from sessions_spend import spend_advice
@@ -803,6 +804,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
+    data['fableGuard'] = board_guard(os.environ if env is None else env, now)  # j116 D8: the attended verdict
     limits = project_limits(caller.root)
     agents = project_agents(caller.root)
     data['gates'] = project_gates(caller.root)

@@ -1,0 +1,337 @@
+"""The Fable spend guard's verdict (j116, spec docs/2026-11-12-fable-spend-guard-spec.md D1, D2, D7, D8): the share
+setting, the reading's record (read time, a probe that found no window), the verdict table, who counts as
+unattended, `--refresh`, `--hook`, the board's `fableGuard` and the settings entries. Injected clock throughout."""
+import io
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_accounts as accounts
+import sessions_fable as fable
+from sessions_base import _stamp
+from helpers import NOW, SID_A, cli, me, patch_all, project, write_record
+
+RESETS = '2026-10-09T15:00:00Z'  # the account's seven-day reset
+AHEAD = _stamp(NOW + timedelta(days=3))  # a Fable reset still ahead
+PASSED = _stamp(NOW - timedelta(minutes=1))
+REPO = Path(__file__).resolve().parents[3]
+
+
+def ago(**delta):
+    return _stamp(NOW - timedelta(**delta))
+
+
+def reading(percent, resets=AHEAD, read=None):
+    return fable.Reading(percent=percent, resets_at=resets, read_at=ago(minutes=10) if read is None else read)
+
+
+def decide(found, share=80, source='setting', unattended=False):
+    return fable.decide(found, share, source, unattended, NOW)
+
+
+# -- the share setting (D1) ----------------------------------------------------------------------
+
+@pytest.mark.parametrize('value, expected', [
+    (None, (80, 'default')), ('', (80, 'default')), ('80', (80, 'setting')), (' 50 ', (50, 'setting')),
+    ('0', (0, 'setting')), ('100', (100, 'setting')), ('abc', (80, 'unreadable')), ('101', (80, 'unreadable')),
+    ('-5', (80, 'unreadable')), ('50%', (80, 'unreadable')), ('8.5', (80, 'unreadable'))])
+def test_the_share_reads_the_setting_and_falls_back_to_the_default(value, expected):
+    env = {} if value is None else {'CIDE_FABLE_SHARE': value}
+    assert fable.read_share(env) == expected
+
+
+def test_an_unreadable_share_says_so_in_the_reason():
+    said = decide(reading(40.0), source='unreadable')['reason']
+    assert said.endswith('share unreadable, using 80')
+    assert 'unreadable' not in decide(reading(40.0), source='default')['reason']
+
+
+# -- the Fable predicate (Python twin of the mod's isFable) ----------------------------------------
+
+@pytest.mark.parametrize('model, expected', [
+    ('fable', True), ('Fable', True), ('fable[1m]', True), ('claude-fable-5', True), ('CLAUDE-FABLE-5-2[1m]', True),
+    ('us.anthropic.claude-fable-5-v1', True), ('opus', False), ('claude-opus-5-5', False), ('inherit', False),
+    ('fables', False), ('', False), (None, False), (5, False)])
+def test_the_fable_predicate(model, expected):
+    assert fable.is_fable(model) is expected
+
+
+# -- the verdict table (D2) -----------------------------------------------------------------------
+
+@pytest.mark.parametrize('found, attended, unattended, state', [
+    (reading(40.0), 'fable', 'fable', 'under'),  # fresh, under the share
+    (reading(85.0), 'opus', 'opus', 'over'),  # fresh, over
+    (reading(80.0), 'opus', 'opus', 'over'),  # at the share counts as over
+    (reading(85.0, read=ago(hours=5)), 'opus', 'opus', 'over'),  # over and stale: held until its reset
+    (reading(85.0, resets=PASSED, read=ago(days=5)), 'fable', 'opus', 'unknown'),  # over, but the week reset since
+    (reading(40.0, read=ago(hours=3)), 'fable', 'opus', 'unknown'),  # stale
+    (reading(40.0, read=ago(hours=2)), 'fable', 'fable', 'under'),  # exactly FABLE_FRESH old: still fresh
+    (reading(40.0, read=ago(hours=2, seconds=1)), 'fable', 'opus', 'unknown'),
+    (reading(40.0, resets=PASSED), 'fable', 'opus', 'unknown'),  # reset passed
+    (fable.Reading(40.0, AHEAD, None), 'fable', 'opus', 'unknown'),  # an old record: no read time = stale
+    (fable.Reading(None, None, ago(minutes=10)), 'fable', 'opus', 'unknown'),  # probed, no Fable window
+    (None, 'fable', 'opus', 'unknown'),  # never read
+])
+def test_the_verdict_table(found, attended, unattended, state):
+    for who, verdict in ((False, attended), (True, unattended)):
+        result = decide(found, unattended=who)
+        assert (result['verdict'], result['state'], result['unattended']) == (verdict, state, who), result
+
+
+def test_the_verdict_object_carries_the_reading_and_the_share():
+    result = decide(reading(85.0), share=80, source='setting')
+    assert result == {'verdict': 'opus', 'state': 'over', 'percentUsed': 85.0, 'share': 80, 'shareSource': 'setting',
+                      'readAt': ago(minutes=10), 'resetsAt': AHEAD, 'unattended': False,
+                      'reason': result['reason']}
+    assert '85% >= share 80%' in result['reason'] and 'CIDE_FABLE_SHARE' in result['reason']
+    assert decide(None)['percentUsed'] is None and decide(None)['readAt'] is None
+
+
+def test_the_reasons_say_why():
+    assert 'no Fable window' in decide(fable.Reading(None, None, ago(minutes=10)))['reason']
+    assert 'no Fable reading' in decide(None)['reason']
+    assert 'stale' in decide(reading(40.0, read=ago(hours=3)))['reason']
+    assert 'reset' in decide(reading(40.0, resets=PASSED))['reason']
+    assert 'unattended' in decide(None, unattended=True)['reason']
+
+
+def test_share_0_is_opus_always_before_any_reading():
+    for found in (None, reading(10.0), fable.Reading(None, None, ago(minutes=1))):
+        result = decide(found, share=0)
+        assert result['verdict'] == 'opus' and 'CIDE_FABLE_SHARE' in result['reason'], result
+
+
+def test_share_100_lets_fable_run_until_the_meter_is_full():
+    assert decide(reading(99.0), share=100)['verdict'] == 'fable'
+    assert decide(reading(100.0), share=100)['verdict'] == 'opus'
+
+
+# -- the reading's record (I1): read time, and a probe that found no window -------------------------
+
+def seed(at='2026-10-06T19:00:00Z'):
+    return accounts.record_reading(accounts.accounts_path({}), {'percentUsed': 40.0, 'resetsAt': RESETS}, None, at,
+                                   None)
+
+
+FABLE_WINDOW = {'percentUsed': 15.0, 'resetsAt': '2026-10-10T08:00:00Z'}
+
+
+def newest():
+    registry = accounts.load(accounts.accounts_path({}))
+    return next(item for item in registry.accounts if item.anchor == registry.newest_anchor)
+
+
+def test_a_fable_reading_is_recorded_with_its_read_time(tmp_path):
+    seed()
+    accounts.record_fable(accounts.accounts_path({}), FABLE_WINDOW, RESETS, _stamp(NOW))
+    account = newest()
+    assert account.fable == FABLE_WINDOW and account.fable_read_at == _stamp(NOW)
+    stored = json.loads(accounts.accounts_path({}).read_text(encoding='utf-8'))['accounts'][0]
+    assert stored['fableReadAt'] == _stamp(NOW)
+    assert fable.reading_of(accounts.load(accounts.accounts_path({}))) == fable.Reading(15.0, FABLE_WINDOW['resetsAt'],
+                                                                                       _stamp(NOW))
+
+
+def test_a_probe_that_found_no_window_is_recorded_and_clears_the_old_one(tmp_path):
+    seed()
+    path = accounts.accounts_path({})
+    accounts.record_fable(path, FABLE_WINDOW, RESETS, ago(hours=1))
+    assert accounts.record_fable(path, None, RESETS, _stamp(NOW)) is not None
+    account = newest()
+    assert account.fable is None and account.fable_read_at == _stamp(NOW)
+    assert fable.reading_of(accounts.load(path)) == fable.Reading(None, None, _stamp(NOW))
+
+
+def test_an_older_fable_reading_never_overwrites_a_newer_one(tmp_path):
+    seed()
+    path = accounts.accounts_path({})
+    accounts.record_fable(path, FABLE_WINDOW, RESETS, _stamp(NOW))
+    accounts.record_fable(path, None, RESETS, ago(hours=1))
+    assert newest().fable == FABLE_WINDOW and newest().fable_read_at == _stamp(NOW)
+
+
+def test_an_old_record_without_a_read_time_reads_stale(tmp_path):
+    seed()
+    path = accounts.accounts_path({})
+    accounts.record_fable(path, FABLE_WINDOW, RESETS, _stamp(NOW))
+    document = json.loads(path.read_text(encoding='utf-8'))
+    del document['accounts'][0]['fableReadAt']
+    path.write_text(json.dumps(document), encoding='utf-8')
+    found = fable.reading_of(accounts.load(path))
+    assert found == fable.Reading(15.0, FABLE_WINDOW['resetsAt'], None)
+    assert decide(found)['state'] == 'unknown'
+
+
+def test_usage_fable_records_the_read_time_and_a_reply_with_no_window(tmp_path, capsys):
+    seed()
+    reply = {'limits': [{'kind': 'weekly_scoped', 'group': 'weekly', 'percent': 15.0,
+                         'resets_at': FABLE_WINDOW['resetsAt'],
+                         'scope': {'model': {'display_name': 'Fable', 'id': None}, 'surface': None}}]}
+    assert sessions.run_usage_fable(tmp_path, me(tmp_path), NOW - timedelta(hours=1), read=lambda env: reply) == 0
+    assert newest().fable_read_at == ago(hours=1)
+    assert sessions.run_usage_fable(tmp_path, me(tmp_path), NOW, read=lambda env: {'limits': []}) == 0
+    assert capsys.readouterr().out.splitlines()[-1].startswith('Fable week: none (')
+    assert (newest().fable, newest().fable_read_at) == (None, _stamp(NOW))
+
+
+def test_no_registry_reads_no_reading(tmp_path):
+    assert fable.reading_of(accounts.load(accounts.accounts_path({}))) is None
+
+
+# -- unattended (I3): the flag, an autonomous project, a headless session -------------------------
+
+def test_unattended_by_flag_autonomous_project_or_headless_session(tmp_path):
+    env = me(tmp_path)
+    write_record(tmp_path, 100, SID_A)
+    attended = lambda pid: ['claude.exe']  # noqa: E731
+    assert fable.unattended(tmp_path, env, False, attended) is False
+    assert fable.unattended(tmp_path, env, True, attended) is True
+    assert fable.unattended(tmp_path, env, False, lambda pid: ['claude', '-p', 'go']) is True
+    assert fable.unattended(tmp_path, env, False, lambda pid: None) is False
+    write_record(tmp_path, 100, SID_A, kind='sdk-cli')
+    assert fable.unattended(tmp_path, env, False, attended) is True
+    write_record(tmp_path, 100, SID_A)
+    with sessions._writing(project(tmp_path)) as conn:
+        sessions.store.set_setting(conn, 'mode', 'autonomous')
+    assert fable.unattended(tmp_path, env, False, attended) is True
+
+
+def test_unattended_outside_a_session_or_a_set_up_project_reads_attended(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert fable.unattended(tmp_path / 'nowhere', {}, False, lambda pid: None) is False
+
+
+# -- the command ----------------------------------------------------------------------------------
+
+def fresh_registry(percent=40.0, read=None):
+    seed()
+    accounts.record_fable(accounts.accounts_path({}), {'percentUsed': percent, 'resetsAt': AHEAD}, RESETS,
+                          read or ago(minutes=10))
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """The session reads attended, and no reading starts for real."""
+    patch_all(monkeypatch, 'process_arguments', lambda pid: ['claude.exe'])
+    started = []
+    monkeypatch.setattr(fable, '_start_reading', lambda: started.append(1) or True)
+    return started
+
+
+def test_the_command_prints_one_line_and_json_and_exits_0_on_any_verdict(tmp_path, capsys, quiet):
+    fresh_registry(85.0)
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', CIDE_FABLE_SHARE='80') == 0
+    assert capsys.readouterr().out == 'Fable: opus (Fable week 85% >= share 80% (CIDE_FABLE_SHARE))\n'
+    assert cli(tmp_path, 'fable', '--json', CIDE_FABLE_SHARE='90') == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data['verdict'], data['state'], data['share'], data['shareSource']) == ('fable', 'under', 90, 'setting')
+    assert cli(tmp_path, 'fable', '--json', '--unattended') == 0
+    assert json.loads(capsys.readouterr().out)['unattended'] is True
+
+
+def test_refresh_starts_a_reading_for_a_stale_one_at_most_once_per_period(tmp_path, quiet):
+    fresh_registry(40.0, read=ago(hours=3))
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    for minutes, starts in ((0, 1), (0, 1), (4, 1), (5, 2), (6, 2)):
+        assert fable.run_fable(tmp_path, env, NOW + timedelta(minutes=minutes), refresh=True) == 0
+        assert len(quiet) == starts, minutes
+    assert (accounts.accounts_path({}).parent / fable.REFRESH_STAMP).is_file()
+
+
+def test_refresh_leaves_a_fresh_reading_and_one_held_over_the_share_alone(tmp_path, quiet):
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    fresh_registry(40.0)
+    assert fable.run_fable(tmp_path, env, NOW, refresh=True) == 0
+    accounts.accounts_path({}).unlink()
+    fresh_registry(85.0, read=ago(hours=5))  # over and stale: held until the reset, no probing (D5)
+    assert fable.decide(fable.reading_of(accounts.load(accounts.accounts_path({}))), 80, 'default', False,
+                        NOW)['state'] == 'over'
+    assert fable.run_fable(tmp_path, env, NOW, refresh=True) == 0
+    assert quiet == []
+    assert fable.run_fable(tmp_path, env, NOW, refresh=False) == 0
+    accounts.accounts_path({}).unlink()  # never read: a reading starts
+    assert fable.run_fable(tmp_path, env, NOW, refresh=True) == 0
+    assert quiet == [1]
+
+
+# -- --hook: the PreModelSwitch hook (D7) -----------------------------------------------------------
+
+def switch(to_model='claude-fable-5', requested='fable'):
+    return json.dumps({'session_id': SID_A, 'hook_event_name': 'PreModelSwitch', 'from_model': 'claude-opus-5-5',
+                       'to_model': to_model, 'requested_model': requested, 'source': 'command'})
+
+
+def hook(tmp_path, capsys, text, **env):
+    capsys.readouterr()
+    code = fable.run_fable(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), **env}, NOW, hook=text)
+    return code, capsys.readouterr().out
+
+
+def test_the_hook_denies_a_switch_to_fable_past_the_share(tmp_path, capsys, quiet):
+    fresh_registry(85.0)
+    code, out = hook(tmp_path, capsys, switch())
+    assert code == 0 and out.endswith('\n')
+    answer = json.loads(out)
+    assert set(answer) == {'hookSpecificOutput'}
+    said = answer['hookSpecificOutput']
+    assert (said['hookEventName'], said['permissionDecision']) == ('PreModelSwitch', 'deny')
+    assert 'CIDE_FABLE_SHARE' in said['permissionDecisionReason'] and '/model opus' in said['permissionDecisionReason']
+    assert json.loads(hook(tmp_path, capsys, switch(to_model='claude-fable-5[1m]', requested=None))[1])
+
+
+def test_the_hook_is_silent_under_the_share_for_other_models_and_on_any_error(tmp_path, capsys, quiet, monkeypatch):
+    fresh_registry(40.0)
+    assert hook(tmp_path, capsys, switch()) == (0, '')
+    fresh_registry(85.0)
+    assert hook(tmp_path, capsys, switch(to_model='claude-opus-5-5', requested='opus')) == (0, '')
+    for text in ('', 'not json', '[1]', '{}', '{"to_model": 5}'):
+        assert hook(tmp_path, capsys, text) == (0, '')
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('boom')
+    monkeypatch.setattr(fable, 'decide', broken)
+    assert hook(tmp_path, capsys, switch()) == (0, '')
+
+
+def test_the_hook_reads_stdin_through_the_command(tmp_path, capsys, quiet, monkeypatch):
+    fresh_registry(85.0)
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(switch().encode('utf-8'))))
+    capsys.readouterr()
+    assert cli(tmp_path, 'fable', '--hook') == 0
+    assert json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+# -- the board (D8 data) ----------------------------------------------------------------------------
+
+def board(tmp_path, env):
+    caller = sessions.find_caller(tmp_path, me(tmp_path))
+    directory = sessions.build_directory(tmp_path, me(tmp_path), NOW, lambda pid, start: sessions.State.RUNNING,
+                                         caller=caller)
+    return sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(caller.root), NOW,
+                               lambda pid, start: sessions.State.RUNNING, env)
+
+
+def test_the_board_carries_the_attended_verdict_or_null_without_a_registry(tmp_path):
+    write_record(tmp_path, 100, SID_A)
+    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': 'lots'}
+    assert board(tmp_path, env)['fableGuard'] is None
+    fresh_registry(85.0)
+    guard = board(tmp_path, env)['fableGuard']
+    assert guard == fable.decide(fable.reading_of(accounts.load(accounts.accounts_path({}))), 80, 'unreadable', False,
+                                 NOW)
+    assert guard['verdict'] == 'opus' and guard['shareSource'] == 'unreadable' and guard['unattended'] is False
+
+
+# -- the settings that ship it (D1, D7) -------------------------------------------------------------
+
+def test_shared_settings_carry_the_share_and_the_model_switch_hook():
+    shared = json.loads((REPO / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    assert shared['env']['CIDE_FABLE_SHARE'] == str(fable.SHARE_DEFAULT)
+    [entry] = shared['hooks']['PreModelSwitch']
+    assert 'matcher' not in entry
+    assert entry['hooks'] == [{'type': 'command', 'command': '{python} "{claude}/skills/sessions/sessions.py" fable --hook',
+                               'timeout': 5}]

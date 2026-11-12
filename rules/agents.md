@@ -13,6 +13,9 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
+Before a Fable agent: `sessions.py fable` (`--unattended` when no person is there); `opus` -> spawn `opus`, say it fell back.
+Its share, `CIDE_FABLE_SHARE`, is read at session start: a change needs new sessions.
+
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
 | Agent | Model | Effort to pass |

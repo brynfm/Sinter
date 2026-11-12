@@ -1,0 +1,236 @@
+"""The Fable spend guard's verdict (j116, spec docs/2026-11-12-fable-spend-guard-spec.md D1, D2, D7, D8 data):
+`fable` says whether a Fable request goes ahead (`fable`) or runs on `opus`, from the newest Fable reading
+(`usage --fable`, sessions_accounts.record_fable), the share setting and whether anyone is there to answer Claude
+Code's credit prompt. `--hook`: the PreModelSwitch hook; `--refresh`: a stale reading starts a new one, detached.
+The coordinator mod's step guard and the board read the same verdict. Part of sessions.py, one module per area (j207)."""
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sessions_accounts import Registry, accounts_path, load as load_accounts
+from sessions_base import (
+    DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, started_to_print)
+from sessions_directory import find_caller
+from sessions_files import project_root, write_atomic
+from sessions_mode import AUTONOMOUS, read_mode
+
+SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
+SHARE_DEFAULT = 80  # absent or unreadable setting
+FRESH = timedelta(hours=2)  # FABLE_FRESH: a reading this young counts (D2)
+NEAR = timedelta(minutes=5)  # FABLE_NEAR_MS: `--refresh` starts a reading at most this often (I4)
+REFRESH_STAMP = 'fable-refresh.stamp'  # beside the accounts registry: when `--refresh` last started a reading
+FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'
+_SUFFIX = re.compile(r'\[[^\]]*\]$')  # `[1m]` and the like
+_WHOLE = re.compile(r'\d{1,3}')
+
+
+def is_fable(model: object) -> bool:
+    """Alias `fable` or an id holding `claude-fable`, any case, any `[...]` suffix (the mod's isFable, M9)."""
+    if not isinstance(model, str):
+        return False
+    name = model.strip().casefold()
+    return _SUFFIX.sub('', name) == FABLE_ALIAS or FABLE_ID in name
+
+
+def read_share(env: Mapping[str, str]) -> tuple[int, str]:
+    """The share and where it came from: 'setting' (0-100), 'default' (absent or empty), 'unreadable' (else)."""
+    raw = (env.get(SHARE_SETTING) or '').strip()
+    if not raw:
+        return SHARE_DEFAULT, 'default'
+    if _WHOLE.fullmatch(raw) and int(raw) <= 100:
+        return int(raw), 'setting'
+    return SHARE_DEFAULT, 'unreadable'
+
+
+@dataclasses.dataclass(frozen=True)
+class Reading:
+    """The newest Fable reading: `percent` None = the probe found no Fable window; `read_at` None = an older
+    record, read stale."""
+    percent: float | None
+    resets_at: str | None
+    read_at: str | None
+
+
+def reading_of(registry: Registry) -> Reading | None:
+    """The registry newest account's Fable reading (one account in use per machine, M6); None when never read."""
+    account = next((item for item in registry.accounts if item.anchor == registry.newest_anchor), None)
+    if account is None:
+        return None
+    if account.fable is not None:
+        return Reading(account.fable['percentUsed'], account.fable.get('resetsAt'), account.fable_read_at)
+    return None if account.fable_read_at is None else Reading(None, None, account.fable_read_at)
+
+
+def _percent(value: float) -> str:
+    return f'{value:.0f}' if value == int(value) else f'{value:.1f}'
+
+
+def _fresh(reading: Reading, now: datetime) -> bool:
+    read = _parse_moment(reading.read_at)
+    return read is not None and now - read <= FRESH
+
+
+def _state(reading: Reading | None, share: int, now: datetime) -> tuple[str, str]:
+    """under | over | unknown, and why. Over the share holds until that reading's reset, stale or not (I2)."""
+    if reading is None:
+        return 'unknown', 'no Fable reading yet'
+    if reading.percent is None:
+        return 'unknown', f'no Fable window (probed {reading.read_at})'
+    reset = _parse_moment(reading.resets_at)
+    if reset is not None and reset <= now:
+        return 'unknown', 'the Fable week reset since the last reading'
+    fresh = _fresh(reading, now)
+    used = f'Fable week {_percent(reading.percent)}%'
+    if reading.percent >= share and (reset is not None or fresh):
+        return 'over', f'{used} >= share {share}% ({SHARE_SETTING})' + ('' if fresh else ', held until its reset')
+    if not fresh:
+        return 'unknown', f'Fable reading stale (read {reading.read_at or "at no recorded time"})'
+    return 'under', f'{used} < share {share}%'
+
+
+def decide(reading: Reading | None, share: int, source: str, unattended: bool, now: datetime) -> dict:
+    """The verdict (D2): over -> opus; under -> fable; unknown -> attended fable (Claude Code asks before credits),
+    unattended opus. Share 0 -> opus whatever the reading (M2)."""
+    state, why = _state(reading, share, now)
+    if share == 0:
+        verdict, why = 'opus', f'{SHARE_SETTING} is 0: Fable off'
+    elif state == 'unknown':
+        verdict = 'opus' if unattended else 'fable'
+        why += '; unattended: opus' if unattended else '; attended: Claude Code asks before credits'
+    else:
+        verdict = 'opus' if state == 'over' else 'fable'
+    if source == 'unreadable':
+        why += f'; share unreadable, using {SHARE_DEFAULT}'
+    return {'verdict': verdict, 'state': state, 'percentUsed': reading.percent if reading else None, 'share': share,
+            'shareSource': source, 'readAt': reading.read_at if reading else None,
+            'resetsAt': reading.resets_at if reading else None, 'unattended': unattended, 'reason': why}
+
+
+def unattended(root: Path, env: Mapping[str, str], flag: bool = False,
+               arguments_of: Callable[[int], list[str] | None] | None = None) -> bool:
+    """No person to answer the credit prompt (I3), one definition: `--unattended` (the mod: a background, teammate
+    or headless session), an autonomous project, or a headless session: its record's kind is not `interactive`, else
+    its process started with -p/--print. Limit: a claude started from a tool call without -p runs headless too and
+    reads attended here (spec D6). Anything unreadable reads attended."""
+    if flag:
+        return True
+    try:
+        caller = find_caller(root, env, need_records=False)
+    except Exception:  # never in the verdict's way: no records, no stamp, no folder
+        caller = None
+    with contextlib.suppress(Exception):
+        if read_mode(caller.root if caller is not None else project_root(Path.cwd())) == AUTONOMOUS:
+            return True
+    if caller is not None and caller.own is not None and caller.own.kind != 'interactive':
+        return True
+    pid = _int_or_none(env.get('CLAUDE_PID'))
+    if pid is None:
+        return False
+    arguments = (arguments_of or process_arguments)(pid)
+    return arguments is not None and started_to_print(arguments)
+
+
+def _wants_reading(reading: Reading | None, share: int, now: datetime) -> bool:
+    """A new reading is worth starting: none yet, a new week, or stale; never while one over the share holds (D5)."""
+    if reading is None:
+        return True
+    reset = _parse_moment(reading.resets_at)
+    if reset is not None and reset <= now:
+        return True
+    if reading.percent is not None and reading.percent >= share and reset is not None:
+        return False
+    return not _fresh(reading, now)
+
+
+def _start_reading() -> bool:
+    """`usage --fable`, detached: the caller never waits on the probe."""
+    command = [sys.executable, str(Path(__file__).with_name('sessions.py')), 'usage', '--fable']
+    options: dict = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL,
+                     'close_fds': True}
+    if sys.platform == 'win32':
+        options['creationflags'] = DETACHED_PROCESS | NO_WINDOW
+    else:
+        options['start_new_session'] = True
+    try:
+        subprocess.Popen(command, **options)
+    except OSError:
+        return False
+    return True
+
+
+def refresh_when_stale(env: Mapping[str, str], reading: Reading | None, share: int, now: datetime) -> bool:
+    """Start a reading when one is wanted and none started within NEAR (machine-wide stamp, marked before the start
+    so a failure waits too). True when one started."""
+    if not _wants_reading(reading, share, now):
+        return False
+    stamp = accounts_path(env).parent / REFRESH_STAMP
+    with contextlib.suppress(OSError, ValueError):
+        last = _parse_moment(stamp.read_text(encoding='utf-8').strip())
+        if last is not None and timedelta(0) <= now - last < NEAR:
+            return False
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(stamp, _stamp(now) + '\n')
+    except OSError:
+        return False
+    return _start_reading()
+
+
+def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = False,
+            arguments_of: Callable[[int], list[str] | None] | None = None) -> tuple[dict, Reading | None]:
+    reading = reading_of(load_accounts(accounts_path(env)))
+    share, source = read_share(env)
+    return decide(reading, share, source, unattended(root, env, flag, arguments_of), now), reading
+
+
+def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:
+    """The board's `fableGuard` (D8): the attended verdict; None when this machine has no accounts registry."""
+    path = accounts_path(env)
+    if not path.is_file():
+        return None
+    share, source = read_share(env)
+    return decide(reading_of(load_accounts(path)), share, source, False, now)
+
+
+def _hook_answer(root: Path, env: Mapping[str, str], now: datetime, text: str,
+                 arguments_of: Callable[[int], list[str] | None] | None) -> str | None:
+    """PreModelSwitch (D7): a deny when the switch goes to Fable and the verdict is opus; else None."""
+    data = json.loads(text)
+    if not isinstance(data, dict) or not any(is_fable(data.get(key)) for key in ('to_model', 'requested_model')):
+        return None
+    result, _ = verdict(root, env, now, arguments_of=arguments_of)
+    if result['verdict'] != 'opus':
+        return None
+    why = (f"CIDE's Fable guard ({SHARE_SETTING}): {result['reason']}. Stay on Opus: /model opus; the share is read "
+           'at session start.')
+    return json.dumps({'hookSpecificOutput': {'hookEventName': 'PreModelSwitch', 'permissionDecision': 'deny',
+                                              'permissionDecisionReason': why}})
+
+
+def run_fable(root: Path, env: Mapping[str, str], now: datetime, flag: bool = False, as_json: bool = False,
+              refresh: bool = False, hook: str | None = None,
+              arguments_of: Callable[[int], list[str] | None] | None = None) -> int:
+    """`fable [--unattended] [--json] [--refresh]`: the verdict, one line or one JSON object; exit 0 on any verdict.
+    `--hook`: `hook` is the PreModelSwitch input; prints a deny or nothing, and any failure prints nothing (a broken
+    guard never blocks a switch)."""
+    if hook is not None:
+        try:
+            answer = _hook_answer(root, env, now, hook, arguments_of)
+        except Exception:
+            answer = None
+        if answer is not None:
+            print(answer)
+        return 0
+    result, reading = verdict(root, env, now, flag, arguments_of)
+    if refresh:
+        refresh_when_stale(env, reading, result['share'], now)
+    print(json.dumps(result) if as_json else f"Fable: {result['verdict']} ({result['reason']})")
+    return 0

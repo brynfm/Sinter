@@ -1,0 +1,69 @@
+"""j116 D6: no CIDE source starts claude's main command in a way that makes a model call. From a tool call there
+is no terminal, so `claude` runs a model turn headless with or without -p, and headless Fable bills usage credits
+without asking. Allowed: claude's subcommands that call no model, and the usage probe (one `get_usage` control
+request, no prompt, no --model)."""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'skills' / 'sessions' / 'skill'))
+
+import sessions_usage_probe as probe  # noqa: E402
+
+CODE = ('.py', '.ts', '.mts', '.js', '.mjs', '.ps1', '.sh', '.cmd', '.bat')
+SKIPPED = ('tests/', 'docs/', 'third-party/', 'benchmark/tests/')
+# An argv list or tuple whose first element is a claude program: a quoted name, or a name holding `claude` or
+# `program`, not a path join (`claude / 'x'`).
+ARGV = re.compile(r"""\[\s*(?:str\(\s*)?(?:['"]claude(?:\.exe)?['"]|\w*(?:claude|program)\w*(?:\([^()\n]*\))?)\s*\)?\s*,"""
+                  r"""\s*(?P<rest>[^\n]*)""", re.IGNORECASE)
+# A command string: `"claude ...` or a shell line starting with claude.
+COMMAND = re.compile(r"""(?:['"]|^\s*(?:&\s*)?)claude(?:\.exe)?\s+(?P<rest>\S[^\n]*)""", re.IGNORECASE | re.MULTILINE)
+NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|config|auth|install|--version|-v|--help|-h)['"\s,]""")
+PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
+
+
+def sources() -> list[str]:
+    listed = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return [rel for rel in listed.splitlines() if rel.endswith(CODE) and not rel.endswith('.d.ts')
+            and not rel.startswith(SKIPPED) and '/tests/' not in rel and '/test/' not in rel
+            and not rel.endswith(('.test.ts', '.test.js'))]
+
+
+def starts(rel: str, text: str) -> list[str]:
+    """Each claude main-command start in a file's text: `file:line: text`."""
+    found = []
+    for pattern in (ARGV, COMMAND):
+        for match in pattern.finditer(text):
+            rest = match.group('rest')
+            if NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE:
+                continue
+            if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
+                continue  # prose ("claude did not start"), not a command
+            if pattern is ARGV and 'claude' not in match.group(0).lower() and rel != PROBE[0]:
+                continue  # a `program` that is no claude
+            line = text.count('\n', 0, match.start()) + 1
+            found.append(f'{rel}:{line}: {match.group(0).strip()[:100]}')
+    return found
+
+
+def test_no_cide_source_starts_a_model_calling_claude():
+    found = [hit for rel in sources() for hit in starts(rel, (ROOT / rel).read_text(encoding='utf-8', errors='replace'))]
+    assert not found, 'headless claude bills Fable credits without asking: ' + '; '.join(found)
+
+
+def test_the_scan_catches_a_start_with_or_without_print():
+    for text in ("run(['claude', '-p', 'hi'])", 'run([claude_program(env), "do it"])', "os.system('claude -p hi')",
+                 '& claude --model fable "go"', "subprocess.run(['claude.exe', '--print'])"):
+        assert starts('x.py', text), text
+    for text in ("run([claude, 'plugin', 'validate', x])", "run([str(local_bin), '--version'])", "[claude / 'CLAUDE.md']",
+                 "f'claude did not start: {error}'", '`claude -p` in a docstring'):
+        assert not starts('x.py', text), text
+
+
+def test_the_usage_probe_makes_no_model_call():
+    assert '--model' not in probe.ARGUMENTS
+    request = json.loads(probe.REQUEST)
+    assert request['type'] == 'control_request' and request['request']['subtype'] == 'get_usage'

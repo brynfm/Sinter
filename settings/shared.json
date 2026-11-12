@@ -1,6 +1,7 @@
 {
   "env": {
-    "PYTHON_BASIC_REPL": "1"
+    "PYTHON_BASIC_REPL": "1",
+    "CIDE_FABLE_SHARE": "80"
   },
   "attribution": {
     "commit": "",
@@ -75,6 +76,17 @@
           {
             "type": "command",
             "command": "{python} \"{claude}/skills/sessions/sessions.py\" remote --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/skills/sessions/sessions.py\" fable --hook",
             "timeout": 5
           }
         ]
