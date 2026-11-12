@@ -455,6 +455,8 @@
     if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, 'pending: waiting for the coordinator mod'))
     for (const r of recentResults(data && data.mod && data.mod.requests, now))
       rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
+    const fableLine = gaugeFableText(accounts, board && board.fableGuard, now)
+    if (fableLine) rows.push(h('dt', {}, 'Fable'), h(`dd${board && board.fableGuard && board.fableGuard.verdict === 'opus' ? '.warn' : ''}`, {}, fableLine))
     fill(byId('gauges'), rows)
     renderUsage(budget, five, weekPace, counted, advised)
     renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
@@ -926,9 +928,16 @@
     const resetsAt = guard ? guard.resetsAt : fable ? fable.resetsAt : null
     const head = used === null ? 'Fable' : `Fable ${percent(ms(resetsAt) <= now ? 0 : used)}`
     if (!guard) return used === null ? null : head
-    const share = guard.shareSource === 'unreadable' ? `share unreadable, using ${guard.share}%` : `share ${guard.share}%`
+    // sessions_fable.py's wording: the setting named, what it fell back to
+    const share = guard.shareSource === 'setting' ? `share ${guard.share}%`
+      : `CIDE_FABLE_SHARE ${guard.shareSource === 'default' ? 'not set' : 'unreadable'}: ${guard.share}`
     return `${head} (${share})${opus}`
   }
+
+  // j116 M6: the Fable line in the gauges when no tracked account is in use (its row carries the text otherwise), so the
+  // `-> opus` marker shows on a machine without tracked accounts. No verdict (an older board): none.
+  const gaugeFableText = (accounts                , guard                               , now        )                =>
+    guard && !accounts.some(a => a.inUse && a.state === 'tracked') ? fableText(null, guard, now) : null
 
   const accountRowText = (account              , now        , weekDays        , pool                = null,
     guard                    = null)         => {
@@ -2339,7 +2348,7 @@
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
+      accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
