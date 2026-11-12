@@ -12,10 +12,12 @@ const printable = (text: string) => text.replace(ESCAPES, '').replace(/\r\n?/g, 
 const KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g
 const TOKEN = new RegExp(`(?<![A-Za-z0-9])(?:${[
-  '(?:sk-ant-|sk-|gh[a-z]_|github_pat_|glpat-|xox[abeprs]-|ya29\\.|pypi-Ag|dop_v1_)[A-Za-z0-9_-]{16,}',
+  '(?:sk-ant-|sk-|gh[a-z]_|github_pat_|glpat-|xox[abeprs]-|xapp-|ya29\\.|pypi-Ag|dop_v1_|whsec_)[A-Za-z0-9_-]{16,}',
   'SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}',
   '[rs]k_(?:live|test)_[A-Za-z0-9]{16,}', 'npm_[A-Za-z0-9]{36}', 'hf_[A-Za-z0-9]{34}',
   '(?:AKIA|ASIA)[0-9A-Z]{16}', 'AIza[0-9A-Za-z_-]{35}',
+  // D-F13: age key, Shopify, Twilio API key, Telegram bot token.
+  'AGE-SECRET-KEY-1[0-9A-Z]{58}', 'shp(?:at|ss)_[0-9a-fA-F]{32}', 'SK[0-9a-fA-F]{32}', '[0-9]{8,10}:[A-Za-z0-9_-]{35}',
 ].join('|')})(?![A-Za-z0-9])`, 'g')
 const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g
 const BEARER = /(\b[Bb]earer\s+)[A-Za-z0-9._~+/=-]{16,}/g
@@ -72,12 +74,17 @@ const DATABASE_FLAG =
 // (`APP_KEY`, `AccountKey`), unless the part before it names a database or public key.
 const KEY_WORDS = new Set(['password', 'passwd', 'pwd', 'pass', 'passphrase', 'secret', 'token', 'apikey', 'secretkey',
   'privatekey', 'accesskey', 'clientsecret', 'authorization', 'auth', 'session', 'sessionid', 'cookie',
-  'credential', 'credentials', 'cred', 'creds'])
+  'credential', 'credentials', 'cred', 'creds', 'sig'])
 const KEY_ENDING = /(?:password|passwd|secret|token)$/
+// D-F13: a name holding one of these takes a value of any length in a setting shape (quoted, `=` with no space, a
+// `--flag`); other key names and prose shapes keep MINIMUM_VALUE.
+const STRONG_WORDS = new Set(['password', 'passwd', 'pwd', 'passphrase', 'secret', 'token'])
 const HARMLESS_KEY = new Set(['foreign', 'sort', 'partition', 'public', 'cache', 'unique', 'composite'])
+const nameParts = (name: string) =>
+  name.split(/[_.-]+|(?<=[a-z0-9])(?=[A-Z])/).map(part => part.toLowerCase().replace(/\d+$/, '')).filter(part => part)
+const isStrongName = (name: string) => nameParts(name).some(part => STRONG_WORDS.has(part) || KEY_ENDING.test(part))
 const isKeyName = (name: string) => {
-  const parts = name.split(/[_.-]+|(?<=[a-z0-9])(?=[A-Z])/).map(part => part.toLowerCase().replace(/\d+$/, ''))
-    .filter(part => part)
+  const parts = nameParts(name)
   const beforeLast = parts.at(-2)
   if (parts.at(-1) === 'key' && beforeLast && !HARMLESS_KEY.has(beforeLast)) return true
   return parts.some((part, i) => KEY_WORDS.has(part) || KEY_ENDING.test(part)
@@ -97,27 +104,30 @@ const backslashesBefore = (text: string, at: number, floor: number) => {
   while (at - count - 1 >= floor && text[at - count - 1] === '\\') count += 1
   return count
 }
-// Where the value at `at` lies: [start, end] past any opening quote and before any closing one; null when under 8.
-const findValue = (text: string, at: number) => {
+// Where the value at `at` lies: [start, end] past any opening quote and before any closing one; null when shorter
+// than the minimum: 1 for a strong name quoted, or unquoted in a tight shape (`--flag`, `=` with no space); else 8.
+const findValue = (text: string, at: number, strong: boolean, tight: boolean) => {
   let start = at
   while (text[start] === '\\') start += 1
   const quote = text[start]
   if (quote === '"' || quote === "'") {
+    const minimum = strong ? 1 : MINIMUM_VALUE
     const opening = start - at
     start += 1
     let scan = start
     for (;;) {
       if (scan >= text.length || text[scan] === '\n') {
-        return scan - start < MINIMUM_VALUE ? null : { start, end: scan, resume: scan }
+        return scan - start < minimum ? null : { start, end: scan, resume: scan }
       }
       if (text[scan] === quote && endsValue(text[scan + 1])
         && backslashesBefore(text, scan, start) === opening) {
         const end = scan - opening
-        return end - start < MINIMUM_VALUE ? null : { start, end, resume: scan + 1 }
+        return end - start < minimum ? null : { start, end, resume: scan + 1 }
       }
       scan += 1
     }
   }
+  const minimum = strong && tight ? 1 : MINIMUM_VALUE
   start = at
   let scan = start
   while (scan < text.length && !/\s/.test(text[scan])) {
@@ -125,15 +135,17 @@ const findValue = (text: string, at: number) => {
     scan += 1
   }
   const end = scan - backslashesBefore(text, scan, start)
-  return end - start < MINIMUM_VALUE ? null : { start, end, resume: end }
+  return end - start < minimum ? null : { start, end, resume: end }
 }
 const hideKeyValues = (text: string): string => {
   let out = ''
   let last = 0
   KEY_NAME.lastIndex = 0
   for (let name = KEY_NAME.exec(text); name; name = KEY_NAME.exec(text)) {
-    if (!isKeyName(name[1] ?? name[2])) continue
-    const value = findValue(text, KEY_NAME.lastIndex)
+    const keyName = name[1] ?? name[2]
+    if (!isKeyName(keyName)) continue
+    const tight = name[1] !== undefined || name[0].endsWith('=')
+    const value = findValue(text, KEY_NAME.lastIndex, isStrongName(keyName), tight)
     if (!value || CODE_VALUE.test(text.slice(value.start, value.end + 1))) continue
     out += `${text.slice(last, value.start)}[secret]${text.slice(value.end, value.resume)}`
     last = value.resume

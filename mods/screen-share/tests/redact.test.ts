@@ -38,6 +38,19 @@ test('secrets: PGP blocks, npm, Hugging Face, AWS temporary, Slack refresh, Stri
   ])
 })
 
+test('secrets: Slack app, Stripe webhook, age, Shopify, Twilio, Telegram tokens; an Azure SAS sig (D-F13)', () => {
+  table([
+    ['use xapp-1-A0123456789-0123456789012-abcdef now', 'use [secret] now'],
+    ['whsec_abcdefghijklmnopqrstuvwxyz012345', '[secret]'],
+    [`key ${'AGE-SECRET-KEY-1'}${'QPZRY9X8'.repeat(7)}GF end`, 'key [secret] end'],
+    ['shpat_0123456789abcdef0123456789abcdef', '[secret]'],
+    ['shpss_0123456789abcdef0123456789abcdef', '[secret]'],
+    ['id SK0123456789abcdef0123456789abcdef end', 'id [secret] end'],
+    [`bot 123456789:AA${'Bc1dEf2gHi3'.repeat(3)} end`, 'bot [secret] end'],
+    ['blob?sv=1&sig=AbCdEf0123456789xyz', 'blob?sv=1&sig=[secret]'],
+  ], [])
+})
+
 test('secrets: a key then : or = then 8+ characters keeps the key and hides the value', () => {
   table([
     ['export GITHUB_TOKEN=abc123def456', 'export GITHUB_TOKEN=[secret]'],
@@ -78,8 +91,26 @@ test('secrets: short values, prose and look-alike names stay', () => {
     ['max_tokens_per_request: 100000000', 'max_tokens_per_request: 100000000'],
     ['the password reset instructions', 'the password reset instructions'],
     ['--token --verbose', '--token --verbose'],
-    ['password: "none"', 'password: "none"'],
+    ['a token = short one', 'a token = short one'],
+    ['password: none', 'password: none'],
   ])
+})
+
+// D-F13: password, passwd, pwd, passphrase, secret, token keys in a setting shape (quoted, `=` with no space, a
+// `--flag`): any length hides. A quoted value is a setting, so `"none"` hides too; prose above stays.
+test('secrets: a short value after a strong key word in a setting, JSON or flag shape hides (D-F13)', () => {
+  table([
+    ['Server=db;User Id=sa;Password=abc123;', 'Server=db;User Id=sa;Password=[secret]'],
+    ['{"password": "hunter2"}', '{"password": "[secret]"}'],
+    ['"passphrase":"open"', '"passphrase":"[secret]"'],
+    ['password: "none"', 'password: "[secret]"'],
+    ["db.secret='s3'", "db.secret='[secret]'"],
+    ['mysql --password hunter2 -h db', 'mysql --password [secret] -h db'],
+    ['login --pwd=abc1 x', 'login --pwd=[secret] x'],
+    ['get?a=1&token=ab12 next', 'get?a=1&token=[secret] next'],
+    ['set passwd=x', 'set passwd=[secret]'],
+    ['"password": ""', '"password": ""'],
+  ], [])
 })
 
 test('secrets: bearer and basic credentials, JWTs, a password in a URL (I4)', () => {
@@ -441,9 +472,10 @@ test('secrets: JSON-escaped pairs, a quote early in a value (unit 9 F1)', () => 
     ['run password="pa\\"ss word1" x', 'run password="[secret]" x'],
     ["run secret='a'bcdefghij' x", "run secret='[secret]' x"],
     ['x password=\\abcdefghijkl', 'x password=[secret]'],
-    ['{"token":"abc","model":"claude"}', '{"token":"abc","model":"claude"}'],
-    ['{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}', '{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}'],
-    ['run token="abc" other="abcdefghij"', 'run token="abc" other="abcdefghij"'],
+    // D-F13: a short quoted token now hides; the scan still stops at its closing quote, so the next pair stays.
+    ['{"token":"abc","model":"claude"}', '{"token":"[secret]","model":"claude"}'],
+    ['{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}', '{\\"token\\":\\"[secret]\\",\\"model\\":\\"claude\\"}'],
+    ['run token="abc" other="abcdefghij"', 'run token="[secret]" other="abcdefghij"'],
   ], [])
 })
 

@@ -103,7 +103,9 @@ Each hidden piece is replaced by a label:
 - phone numbers: `[phone]`
 
 Some harmless text gets hidden too: a shell `$10` reads as an amount, a four-part version such as `is 1.2.3.4` as
-an IP address, and a zero-padded id as a phone number.
+an IP address, and a zero-padded id as a phone number. After a password, secret or token name, a value of any
+length hides when it is quoted, follows `=` with no space or follows a flag (`--token x`), so `password: "none"`
+hides too; in prose (`secret: none`) a value shorter than 8 characters stays.
 
 Names come from your git `user.name` and `user.email`, both the global ones and a project's own when it sets
 others, plus the words in the option `screenShareWords`: names,
