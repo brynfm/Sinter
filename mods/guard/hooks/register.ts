@@ -11,12 +11,13 @@ import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { registerLeftovers } from './leftovers.ts'
-import { crashStreak } from './crash.ts'
+import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 
 const CACHE_MS = 60_000
 const LOG_LINES = 50
 const known = new Map<string, { at: number; value: boolean }>()
-const streak = crashStreak()
+const streaks = crashStreaks()
+const CRASH = Symbol('the check failed') // judgeCommand threw: the reading went unjudged (crash.ts)
 
 const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`)
 
@@ -98,15 +99,13 @@ const log = async ($: EngineInterface, command: string, error: unknown) => {
 }
 
 // Each disk piece fails open on its own: no directory or no disk turns the git rules off, never the python rule.
-// A throw anywhere else is a bug in the check: the command is refused (crash.ts).
-const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null> => {
+// A throw anywhere else is a bug in the check: CRASH, and the dispatch refuses the command (crash.ts).
+const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null | typeof CRASH> => {
   try {
-    const deny = await judgeCommand($, command, shell)
-    streak.judged()
-    return deny
+    return await judgeCommand($, command, shell)
   } catch (error) {
     await log($, command, error)
-    return streak.failed('throw')
+    return CRASH
   }
 }
 
@@ -181,19 +180,23 @@ export const register: Register = (on, options) => {
       // M9: a tool read as two shells judges only the shells that read the text for certain, when some do (a Bash
       // heredoc body is not PowerShell commands); none certain -> every reading is judged.
       const certain = shells.filter(shell => !parse(command, shell, { cwd: null }).uncertain)
+      // j112: one failed reading makes the whole dispatch a failure; only a dispatch judged whole ends the streak.
       for (const shell of certain.length > 0 ? certain : shells) {
         const deny = await verdict($, command, shell)
-        if (deny) return { deny }
+        if (deny === CRASH) {
+          const refusal = streaks(tool).failed(command)
+          return refusal ? { deny: refusal } : next(e)
+        }
+        if (deny) {
+          streaks(tool).judged()
+          return { deny }
+        }
       }
+      streaks(tool).judged()
       return next(e)
     }).catch(async ($, e, next) => {
-      // The check threw outside `verdict` or overran its budget (crash.ts): a throw refuses, a timeout passes.
-      // Once the tool was reached (`called`) nothing is refused after the fact.
-      if (next.called) return next(e)
-      const deny = streak.failed(next.error.kind)
-      const command = (e as { command?: unknown }).command
-      await log($, typeof command === 'string' ? command : '', next.error.message ?? next.error.kind)
-      return deny ? { deny } : next(e)
+      await log($, commandOf(e), next.error.message ?? next.error.kind)
+      return shellCatch(tool, streaks, e, next)
     })
   }
 }
