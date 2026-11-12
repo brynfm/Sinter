@@ -23,6 +23,7 @@ SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed
 # Review A-F9: rule `profile` = no rules/ file; rendered from the list's "profile" (who the user is, plan tier,
 # languages), so no per-person text is tracked. A missing field -> its generic line; a missing tier -> standard.
 PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
+PROFILE_READERS = ('agents', 'working-with-the-user', 'languages')  # rules pointing at it: a list naming one gets it
 TIERS = ('full', 'standard')  # rules/agents.md's row sets
 PROFILE_SHAPE = '{"reviews_code": true or false, "tier": "full" or "standard", "languages": ["Python", ...]}'
 REVIEWS_CODE_LINES = {
@@ -32,9 +33,9 @@ REVIEWS_CODE_LINES = {
     True: ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as unverified. "
            "At a\n  job's close, point them at the diff and the review file; never ask them to approve a spec or plan "
            "line by line:\n  its independent review stays."),
-    None: ('Whether the user reads or reviews code: unknown. Ask them once, then record the answer: setup-cide writes'
-           '\n  `profile.reviews_code` in the machine list. Done = proven by checks Claude ran and read; anything else '
-           'is\n  reported as unverified.'),
+    None: ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
+           'and\n  read; anything else is reported as unverified; never ask them to review code, a spec or a plan) '
+           'until they\n  say they do.'),
 }
 GENERIC_LANGUAGES_LINE = 'Languages: those the project already uses; ask before a new one.'
 MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
@@ -93,6 +94,7 @@ class Context:
     root_from_flag: bool = False  # install --root named it: --apply records it
     harness: str = CLAUDE
     data: Path | None = None  # folder holding cide/ (record, local list, backups); load always sets it
+    profile_added: bool = False  # with_profile_rule added the profile rule its list did not name
 
 
 @dataclass(frozen=True)
@@ -344,6 +346,15 @@ def with_sandbox_rule(machine: dict, source: str | None) -> tuple[dict, str | No
     return {**machine, 'rules': [*rules, SANDBOX_RULE]}, source
 
 
+def with_profile_rule(machine: dict) -> tuple[dict, bool]:
+    """Review I1: a list from before A-F9 names rules that point at the profile, not the profile: it goes first, as
+    the lists put it; (machine, whether added)."""
+    rules = list(machine.get('rules', []))
+    if PROFILE_RULE in rules or not set(PROFILE_READERS) & set(rules):
+        return machine, False
+    return {**machine, 'rules': [PROFILE_RULE, *rules]}, True
+
+
 def local_list(claude: Path) -> Path:
     return claude / 'cide' / 'machine.json'
 
@@ -439,6 +450,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     sandbox = None
     if selected == CLAUDE:  # rules/sandbox.md is about Claude Code's sandboxed Bash
         machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
+    if 'profile' in machine:  # checked whether or not a rule renders it (review I1)
+        check_profile(machine['profile'], label)
+    machine, profile_added = with_profile_rule(machine)
     shared = read_json(cide / 'settings' / 'shared.json', 'The shared settings')
     retire = shared.pop(RETIRE_KEY, {})
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
@@ -447,7 +461,7 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     return Context(cide, claude, machine_name, machine, shared,
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
                     'settings': list(retire.get('settings', []))}, values, sandbox,
-                   path, root_source, root is not None, selected, data)
+                   path, root_source, root is not None, selected, data, profile_added)
 
 
 def _without(node: dict, dotted: str) -> dict:
@@ -577,7 +591,10 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
 
 def machine_profile(ctx: Context) -> dict:
     """The list's "profile", checked field by field; {} when it has none (every line generic)."""
-    profile = ctx.machine.get('profile', {})
+    return check_profile(ctx.machine.get('profile', {}), context_list_label(ctx))
+
+
+def check_profile(profile, label: str) -> dict:
     problem = None
     unknown = sorted(set(profile) - {'reviews_code', 'tier', 'languages'}) if isinstance(profile, dict) else []
     if not isinstance(profile, dict):
@@ -592,7 +609,7 @@ def machine_profile(ctx: Context) -> dict:
             isinstance(each, str) and each.strip() for each in profile['languages'])):
         problem = '"languages" must be a list of language names'
     if problem:
-        raise Refusal(f'"profile" in {context_list_label(ctx)}: {problem} ({PROFILE_SHAPE}). Nothing was written.')
+        raise Refusal(f'"profile" in {label}: {problem} ({PROFILE_SHAPE}). Nothing was written.')
     return profile
 
 

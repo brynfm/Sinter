@@ -50,8 +50,8 @@ the script in this folder, as in SKILL.md.
    commitment: it weighs the current stack on today's versions, keeping nothing because it exists. Not: building
    pieces, pacing, audits, the test map. It closes once the pieces are handed out; adopt it again for the next such
    decision. One session in the project: that session leads instead. Starter prompt: the trigger and the capability;
-   `/project-analysis`; an independent review of the draft (Fable at `xhigh` for money or security work); the user
-   decides; `/project-design`; hand pieces out by job; offer the stacks contribution.
+   `/project-analysis`; an independent review of the draft (the agents table's most-demanding row for money or
+   security work); the user decides; `/project-design`; hand pieces out by job; offer the stacks contribution.
    **Brand, every project with a public name, outside the sizing rule** (a site, app, store, game or published tool;
    not an internal tool): a `brand` session opens before the first public release or domain purchase, or on a
    naming or renaming. It owns the name's viability (trademark registers and name clashes in each market it sells

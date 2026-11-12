@@ -112,8 +112,8 @@ g. Working language: "Which language should Claude write to you in?" English = l
 h. Profile (the profile rule renders from it): ONE message, three questions, into `profile`:
    - "Do you read or review code Claude writes?" -> `"reviews_code"`: true or false.
    - "Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?" -> `"tier"`:
-     `"full"` for Max 20x, Team premium, Enterprise, API with budget; else `"standard"`.
-   - "Which programming languages do you know?" -> `"languages"`: a list of names.
+     `"full"` for Max 20x, Team premium, Enterprise, API; else `"standard"`.
+   - "Which programming languages do you know?" -> `"languages"`: a list of names; none -> leave `languages` out.
 
 ## 5. Write and plan
 

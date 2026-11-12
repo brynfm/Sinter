@@ -49,8 +49,10 @@ def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
 def test_no_profile_renders_the_generic_one(tmp_path):
     text = rendered(tmp_path)
     assert 'Plan tier: standard: use that row set in the agents rule.' in text
-    assert 'Whether the user reads or reviews code: unknown. Ask them once' in text and 'setup-cide' in text
-    assert 'Done = proven by checks Claude ran and read' in text
+    assert ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
+            'and read; anything else is reported as unverified; never ask them to review code, a spec or a plan) until '
+            'they say they do.') in text
+    assert 'Ask them' not in text
     assert 'Languages: those the project already uses; ask before a new one.' in text
     assert 'does not write or review code' not in text and 'The user reads code' not in text
 
@@ -63,6 +65,30 @@ def test_each_missing_field_falls_back_alone(tmp_path):
 def test_no_tier_line_without_the_agents_rule(tmp_path):
     text = rendered(tmp_path, {'tier': 'full'}, rules=('profile',))
     assert 'Plan tier' not in text and text.startswith('# Profile ')
+
+
+@pytest.mark.parametrize('rules', [('agents',), ('working-with-the-user',), ('languages',)])
+def test_a_list_from_before_the_profile_gets_it_first(tmp_path, rules):
+    # Review I1: a local list written before A-F9 names no profile rule; its pointers need the section.
+    world = World(tmp_path)
+    for name in ('agents', 'working-with-the-user', 'languages'):
+        world.cide_file(f'rules/{name}.md', f'# {name}\n\nA.\n')
+    world.machine({'root': '{home}/dev', 'rules': list(rules)})
+    text = flat(config.assemble_rules(config.load(world.cide, world.env, 'home')))
+    assert text.startswith('# Profile ') and 'Unknown whether the user reviews code' in text, text
+    code, out = world.run('install', '--machine', 'home', now=NOW)
+    assert code == 0 and 'names no profile rule' in out, out
+
+
+def test_a_list_naming_none_of_its_readers_gets_no_profile(tmp_path):
+    assert not rendered(tmp_path, rules=()).startswith('# Profile')
+
+
+@pytest.mark.parametrize('rules', [(), ('agents',)])
+def test_a_wrong_profile_is_refused_without_the_rule_named(tmp_path, rules):
+    with pytest.raises(config.Refusal) as refused:
+        rendered(tmp_path, 'junk', rules=rules)
+    assert '"profile"' in str(refused.value) and 'an object' in str(refused.value), str(refused.value)
 
 
 @pytest.mark.parametrize('profile, problem', [

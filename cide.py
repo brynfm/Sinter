@@ -234,6 +234,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, policy)
             if context.sandbox:
                 lines.insert(0, f'Sandboxed Bash ({context.sandbox}): CLAUDE.md takes rules/sandbox.md.')
+            if context.profile_added:
+                lines.insert(0, 'The machine list names no profile rule: CLAUDE.md takes the rendered # Profile first.')
             if dirty and not args.apply:
                 lines.insert(0, f'Uncommitted shipped files: {packing.shown_paths(dirty)}. --apply refuses until they are committed.')
             worktree = config.worktree_text(cide_dir, applying=False)
