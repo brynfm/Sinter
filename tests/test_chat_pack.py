@@ -632,7 +632,8 @@ def test_the_testing_runner_names_a_shallow_clone(real, tmp_path):
     git(tmp_path, 'clone', '-q', '--depth', '1', project.as_uri(), 'shallow')
     script, env, shallow = runner_from_pack(real[2], tmp_path), home_env(home), tmp_path / 'shallow'
     known = run_python(script, 'run', '--plan', '--since', 'origin/main', cwd=shallow, env=env)
-    assert known.returncode == 0 and 'shallow clone' not in known.stdout + known.stderr
+    assert known.returncode == 2 and 'nothing changed' in known.stderr  # origin/main is HEAD: nothing to compare
+    assert 'shallow clone' not in known.stdout + known.stderr
     cut = run_python(script, 'run', '--plan', '--since', 'HEAD~1', cwd=shallow, env=env)
     output = cut.stdout + cut.stderr
     assert cut.returncode == 2 and 'shallow clone' in output and 'pick --since' in output, output

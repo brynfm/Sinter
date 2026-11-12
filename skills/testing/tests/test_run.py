@@ -125,51 +125,28 @@ def test_reuse_survives_commit_and_worktree(project, tmp_path):
     assert project.ran() == ['a']
 
 
-def test_nothing_changed_needs_a_record(project):
+def test_no_changed_path_is_a_wrong_base_not_a_green_run(project):
     first = project.run('--since', 'HEAD')
-    assert 'no passed run covers this code' in first.out
-    assert first.code == 0, first.out
-    assert sorted(project.ran()) == ['a', 'b']
-    assert [line['target'] for line in project.lines()] == ['a', 'b', 'full']  # the full tier ran
-    again = project.run('--since', 'HEAD')
-    assert again.code == 0, again.out
-    assert line_of('REUSED', 'a', again.out) and line_of('REUSED', 'b', again.out)
-    assert 'no passed run covers this code' not in again.out
-    assert len(project.ran()) == 2 and len(project.lines()) == 3
-
-    project.use_record('failing')  # exit 0 only after it passed
+    assert first.code == 2 and 'nothing changed' in first.err and 'base is wrong' in first.err, first.err
+    assert project.ran() == [] and project.lines() == []
+    project.use_record('failing')
     project.repo.write('b/t.py', script('b', code=1))
     project.repo.commit()
-    failed = project.run('--since', 'HEAD')
+    failed = project.run('--since', 'HEAD~1')
     assert failed.code == 1 and line_of('FAIL', 'b', failed.out)
 
 
-def test_nothing_selected_needs_a_record(project):
-    repo = project.repo
-    repo.write('docs/x.md', 'edited by another session\n')  # dirty, no_tests
-    since = project.run('--since', 'HEAD')
-    assert 'no passed run covers this code' in since.out and since.code == 0
-    assert sorted(project.ran()) == ['a', 'b']
-
-    project.use_record('second')
-    files = project.run('--files', 'docs/x.md')
-    assert 'no passed run covers this code' in files.out and files.code == 0
-    assert len(project.ran()) == 4
-    count = len(project.lines())
-    covered = project.run('--files', 'docs/x.md')
-    assert covered.code == 0, covered.out
-    assert line_of('REUSED', 'a', covered.out) and line_of('REUSED', 'b', covered.out)
-    assert 'no passed run covers this code' not in covered.out
-    assert len(project.ran()) == 4 and len(project.lines()) == count
-
-    project.use_record('third')  # a passed for a only: b runs, a is reused, no full tier
-    repo.write('a/x.py', 'changed\n')
-    assert project.run('--since', 'HEAD').code == 0
-    partial = project.run('--files', 'docs/x.md')
-    assert partial.code == 0 and 'no passed run covers this code' in partial.out
-    assert line_of('REUSED', 'a', partial.out) and line_of('RUN', 'b', partial.out)
-    assert project.ran()[-2:] == ['a', 'b']
-    assert [line['target'] for line in project.lines()] == ['a', 'b']
+def test_nothing_selected_runs_nothing_and_exits_0(project):
+    project.repo.write('docs/x.md', 'edited by another session\n')  # dirty, no_tests
+    for args in (('--since', 'HEAD'), ('--files', 'docs/x.md')):
+        result = project.run(*args)
+        assert result.code == 0 and 'NOTHING TO TEST' in result.out, result.out
+        assert 'REUSED' not in result.out and 'RUN ' not in result.out
+    assert project.ran() == [] and project.lines() == []
+    as_json = project.run('--since', 'HEAD', '--json')
+    assert json.loads(as_json.out).get('nothing_to_test') is True
+    plan = project.run('--plan', '--since', 'HEAD')
+    assert plan.code == 0 and 'NOTHING TO TEST' in plan.out
 
 
 def test_reused_writes_no_line(project):
@@ -185,9 +162,9 @@ def test_reused_writes_no_line(project):
     project.at(hours=25)
     targeted = project.run('--since', 'HEAD')
     assert line_of('RUN', 'a', targeted.out) and len(project.ran()) == 3
-    full = project.run('--full')  # a's fresh line is never reused inside the full tier
-    assert full.code == 0 and line_of('RUN', 'a', full.out) and line_of('RUN', 'b', full.out)
-    assert len(project.ran()) == 5 and len(project.lines()) == 7
+    full = project.run('--full')  # a's fresh pass is reused one by one; b's is past the age cap
+    assert full.code == 0 and line_of('REUSED', 'a', full.out) and line_of('RUN', 'b', full.out), full.out
+    assert len(project.ran()) == 4 and len(project.lines()) == 6
 
 
 def test_reuse_refused_on_changed_command(project):
@@ -261,9 +238,9 @@ def test_full_reuse_keys_on_the_whole_tree(project):
     project.repo.write('other/z.txt', 'new\n')  # in the full id, in no target's inputs
     targeted = project.run('--files', 'a/x.py')
     assert targeted.code == 0 and line_of('REUSED', 'a', targeted.out), targeted.out
-    full = project.run('--full')
-    assert full.code == 0 and line_of('RUN', 'a', full.out), full.out
-    assert project.ran() == ['a', 'b', 'a', 'b']
+    full = project.run('--full')  # the whole tree changed (no whole-tier reuse), but each target's id did not
+    assert full.code == 0 and line_of('REUSED', 'a', full.out) and line_of('REUSED', 'b', full.out), full.out
+    assert project.ran() == ['a', 'b'] and project.lines()[-1]['target'] == 'full'
 
 
 def test_fresh_reuses_nothing(project):
@@ -446,7 +423,7 @@ def test_busy_pauses_full(project, tmp_path):
     targeted = project.run('--since', 'HEAD')
     assert targeted.code == 0 and project.ran() == ['a']
     stub.write_text("import sys\nsys.exit(1)\n")  # any other answer: proceed
-    assert project.run('--full').code == 0 and project.ran() == ['a', 'a', 'b']
+    assert project.run('--full').code == 0 and project.ran() == ['a', 'b']  # a rests on its pass above
 
 
 def test_busy_pauses_a_fallback_full_tier(project, tmp_path):
@@ -500,23 +477,19 @@ def test_relative_program_resolves_against_the_root(project, monkeypatch):
     assert result.code == 0 and line_of('PASS', 'a', result.out), result.out
 
 
-def test_nothing_selected_with_no_targets_uses_the_full_tier(project):
-    """Review I2: a map whose only coverage is the full command (`targets: []`) runs or reuses the full tier."""
+def test_nothing_selected_with_no_targets_runs_nothing(project):
+    """A map whose only coverage is the full command (`targets: []`): a docs-only change still runs nothing."""
     data = {'version': 1, 'targets': [], 'no_tests': ['docs/**', '.claude/**'], 'full_on': ['ci/**', 'a/**', 'b/**'],
             'full': {'command': ['{python}', 'ci/full.py'], 'covers': 'all', 'budget_minutes': 5}}
     project.set_map(data)
     project.repo.write('ci/full.py', script('full'))
     project.repo.commit()
-    first = project.run('--since', 'HEAD')
-    assert first.code == 0 and line_of('RUN', 'full', first.out), first.out
-    assert 'no passed run covers this code' in first.out and project.ran() == ['full']
-    count = len(project.lines())
-    again = project.run('--since', 'HEAD')
-    assert again.code == 0 and line_of('REUSED', 'full', again.out), again.out
     project.repo.write('docs/x.md', 'docs only\n')
     docs = project.run('--since', 'HEAD')
-    assert docs.code == 0 and line_of('REUSED', 'full', docs.out), docs.out
-    assert project.ran() == ['full'] and len(project.lines()) == count
+    assert docs.code == 0 and 'NOTHING TO TEST' in docs.out and project.ran() == [], docs.out
+    project.repo.write('a/x.py', 'changed\n')  # a full_on path: the full command
+    full = project.run('--since', 'HEAD')
+    assert full.code == 0 and line_of('RUN', 'full', full.out) and project.ran() == ['full'], full.out
 
 
 def test_each_run_keeps_its_own_log(project):
@@ -546,20 +519,12 @@ def test_json_on_config_error(project):
     assert json.loads(status.out)['budget_minutes'] is None
 
 
-def test_nothing_selected_reuses_per_target_passes_under_a_full_command(project):
-    """Re-review N1: a full command covering every target; each target passed on its own; docs-only -> free."""
+def test_nothing_selected_under_a_full_command_runs_nothing(project):
     with_full_command(project, 'all')
-    project.repo.write('a/x.py', 'changed a\n')
-    project.repo.write('b/y.py', 'changed b\n')
-    assert project.run('--since', 'HEAD').code == 0
-    assert sorted(project.ran()) == ['a', 'b']
-    project.repo.commit()
     project.repo.write('docs/x.md', 'docs only\n')
-    count = len(project.lines())
     result = project.run('--since', 'HEAD')
-    assert result.code == 0, result.out
-    assert line_of('REUSED', 'a', result.out) and line_of('REUSED', 'b', result.out), result.out
-    assert sorted(project.ran()) == ['a', 'b'] and len(project.lines()) == count
+    assert result.code == 0 and 'NOTHING TO TEST' in result.out, result.out
+    assert project.ran() == [] and project.lines() == []
 
 
 def test_prune_goes_on_past_a_locked_file(tmp_path, monkeypatch):
@@ -586,7 +551,7 @@ def test_prune_goes_on_past_a_locked_file(tmp_path, monkeypatch):
 
 def test_full_on_bump_outside_the_range_is_not_reused(project):
     """Final review C1: a full_on file (a lockfile) changed and committed with no run, then a docs-only --since the
-    new head: the target runs, never REUSED from its pass before the bump."""
+    new head: nothing runs, and a later --target a runs: never REUSED from its pass before the bump."""
     project.data['full_on'] = ['lock.txt']
     project.set_map()
     project.repo.write('lock.txt', 'v1\n')
@@ -597,8 +562,9 @@ def test_full_on_bump_outside_the_range_is_not_reused(project):
     project.repo.write('lock.txt', 'v2\n')
     head = project.repo.commit()  # another session's commit, a pull: no run here
     project.repo.write('docs/x.md', 'docs only\n')
-    result = project.run('--since', head)
-    assert result.code == 0, result.out
+    docs = project.run('--since', head)
+    assert docs.code == 0 and 'NOTHING TO TEST' in docs.out and project.ran() == ['a'], docs.out
+    result = project.run('--target', 'a')
     assert line_of('REUSED', 'a', result.out) is None and line_of('RUN', 'a', result.out), result.out
 
 
@@ -895,17 +861,21 @@ def test_a_timeout_stops_the_remaining_targets(project):
     assert project.ran() == ['a'] and time.monotonic() - started < 30
 
 
-def test_a_tier_full_target_is_never_picked_by_a_change_but_runs_in_the_full_tier(project):
-    project.data['targets'][1]['tier'] = 'full'
+def test_a_tier_full_target_waits_for_the_full_tier_on_its_inputs_but_its_own_paths_select_it(project):
+    project.data['targets'][1].update(tier='full', inputs=['shared/**'])
     project.set_map()
-    project.repo.write('b/y.py', 'changed\n')
-    project.repo.write('a/x.py', 'changed\n')
-    result = project.run('--since', 'HEAD')
-    assert project.ran() == ['a'] and result.code == 0, result.out
-    assert 'full tier only' in result.out and 'NOT COVERED' not in result.out, result.out
+    project.repo.write('shared/s.txt', 'changed\n')
+    shared = project.run('--since', 'HEAD')
+    assert shared.code == 0 and project.ran() == [] and 'NOT COVERED' not in shared.out, shared.out
+    assert 'waits for the full tier' in shared.out
+    project.repo.write('b/y.py', 'changed\n')  # its own paths: selected
+    own = project.run('--since', 'HEAD')
+    assert own.code == 0 and project.ran() == ['b'], own.out
     full = project.run('--full', '--fresh')
-    assert full.code == 0 and sorted(project.ran()) == ['a', 'a', 'b'], full.out
-
+    assert full.code == 0 and sorted(project.ran()) == ['a', 'b', 'b'], full.out
+    assert line_of('REUSED', 'b', project.run('--target', 'b').out)  # the pass above is for this content
+    project.repo.write('shared/s.txt', 'again\n')  # an input changed: an old pass is not reused
+    assert line_of('RUN', 'b', project.run('--target', 'b').out)
 
 def test_a_bare_run_picks_nothing_so_it_is_an_error(project):
     assert project.run('--full').code == 0
@@ -931,3 +901,74 @@ def test_a_stale_lock_is_replaced_and_a_finished_run_leaves_none(project):
     result = project.run('--target', 'a')
     assert result.code == 0 and project.ran() == ['a'], result.out
     assert not lock.exists()
+
+
+def full_line(project):
+    return [line for line in project.lines() if line['target'] == 'full'][-1]
+
+
+def test_a_full_tier_reuses_the_targets_with_a_pass_and_records_which(project):
+    assert project.run('--target', 'a').code == 0
+    result = project.run('--full')
+    assert result.code == 0 and line_of('REUSED', 'a', result.out) and line_of('RUN', 'b', result.out), result.out
+    assert project.ran() == ['a', 'b']
+    line = full_line(project)
+    assert line['reused'] == ['a'] and 'time' in line['covers_ids']['a'] and 'time' not in line['covers_ids']['b']
+    assert line['passed'] is True
+
+
+def test_a_rerun_after_one_failing_target_runs_only_that_one(project):
+    project.repo.write('b/t.py', script('b', code=1))
+    first = project.run('--full')
+    assert first.code == 1 and project.ran() == ['a', 'b']
+    project.repo.write('b/t.py', script('b'))
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out) and project.ran() == ['a', 'b', 'b'], again.out
+
+
+def test_a_partly_reused_full_line_is_reused_whole_by_the_next_full_run(project):
+    assert project.run('--target', 'a').code == 0
+    assert project.run('--full').code == 0
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) and project.ran() == ['a', 'b'], again.out
+
+
+def test_a_full_line_cannot_carry_an_old_pass_past_the_age_cap(project):
+    assert project.run('--target', 'a').code == 0
+    project.at(hours=20)
+    assert project.run('--full').code == 0  # a reused (20 h old); b runs now
+    project.at(hours=30)  # the full line is 10 h old, a's pass 30 h: a must rerun, b (10 h) is reused
+    result = project.run('--full')
+    assert line_of('RUN', 'a', result.out) and line_of('REUSED', 'b', result.out), result.out
+
+
+def test_a_pass_followed_by_a_failure_on_the_same_code_is_not_reused(project):
+    assert project.run('--target', 'a').code == 0
+    flaky = dict(project.lines()[-1], passed=False, exit=1, time='2026-10-01T12:30:00Z')
+    testing._append_lines(project.folder, [flaky])
+    project.at(hours=1)
+    result = project.run('--target', 'a')
+    assert line_of('RUN', 'a', result.out) and line_of('REUSED', 'a', result.out) is None, result.out
+
+
+def test_fresh_full_runs_every_target(project):
+    assert project.run('--target', 'a').code == 0
+    result = project.run('--full', '--fresh')
+    assert line_of('RUN', 'a', result.out) and line_of('RUN', 'b', result.out) and project.ran() == ['a', 'a', 'b']
+
+
+def test_a_paused_full_tier_keeps_its_passed_targets_for_the_rerun(project, tmp_path):
+    busy_stub(tmp_path, [0, 75])  # free for the tier, busy before its second target
+    heavy(project)
+    first = project.run('--full')
+    assert first.code == 75 and project.ran() == ['a'], first.out
+    busy_stub(tmp_path, [0])
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out) and project.ran() == ['a', 'b'], again.out
+
+
+def test_the_plan_estimate_ignores_partly_reused_full_lines(project):
+    assert project.run('--target', 'a').code == 0
+    assert project.run('--full').code == 0
+    records = project.lines()
+    assert testing._expected(records, 'full') is None

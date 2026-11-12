@@ -39,7 +39,9 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    that on a loaded machine, or a known hang to kill sooner. A target slower than a minute: tier it (cheap targeted
    part, slow part in the full tier only) or record why.
    Each target may carry `one`: an argv with `{test}` (pytest: `... -m pytest {test} -q`), so `run --one TARGET TEST`
-   runs one named test: no selection, no full fallback, nothing reused or recorded.
+   runs one named test: no selection, no full fallback, nothing reused or recorded. A target reading much of the
+   tree (a pack build, an install from a bare clone) takes `"tier": "full"`: its `paths` still select it, its
+   `inputs` only wait for the full tier; give its cheap drift check (pins, lists) a target of its own.
 9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates
    (its `run --full`); a REUSED line replaces a re-run.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

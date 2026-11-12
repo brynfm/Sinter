@@ -958,8 +958,9 @@ def _category(config: Config, path: str) -> tuple[str, tuple[str, ...]]:
     if matches(config.full_on, path):
         return 'full_on', ()
     names = tuple(t.name for t in config.targets if matches(t.inputs, path))
-    if names:
-        return 'targets', tuple(n for n in names if not config.target(n).full_only)
+    if names:  # a tier: full target is picked by its own paths only; its other inputs wait for the full tier
+        return 'targets', tuple(n for n in names if not config.target(n).full_only
+                                or matches(config.target(n).paths, path))
     if matches(config.no_tests, path):
         return 'no_tests', ()
     return 'unmatched', ()
@@ -981,7 +982,7 @@ def select(config: Config, paths: Sequence[str]) -> Selection:
         return Selection(True, tuple(t.name for t in config.targets), {}, tuple(forced))
     reason = 'no changed path matches its paths or inputs' if paths else 'nothing changed'
     return Selection(False, tuple(t.name for t in config.targets if t.name in hit),
-                     {t.name: ('full tier only (tier: full)' if t.full_only else reason)
+                     {t.name: ('inputs changed: waits for the full tier (tier: full)' if t.full_only else reason)
                       for t in config.targets if t.name not in hit}, (), tuple(forced))
 
 
@@ -1462,6 +1463,34 @@ def _cover(record: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
     return entry if isinstance(entry, dict) else None
 
 
+def _entry_young(config: Config, entry: Mapping[str, Any], now: datetime) -> bool:
+    """A covers_ids entry that rests on an older pass (a full tier that reused the target) carries that pass's `time`:
+    it must itself be inside the age cap. No `time`: the line's own, already checked."""
+    if 'time' not in entry:
+        return True
+    moment = parse_time(entry.get('time'))
+    return moment is not None and -CLOCK_SKEW <= now - moment < timedelta(hours=config.reuse_max_age_hours)
+
+
+def pass_time(record: Mapping[str, Any], name: str) -> Any:
+    """When the pass that `record` gives `name` happened: a full line's entry `time` if it reused the target, else
+    the line's own time."""
+    entry = _cover(record, name) if record.get('target') == 'full' else None
+    return entry.get('time') if entry is not None and 'time' in entry else record.get('time')
+
+
+def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str, since: Any) -> bool:
+    """A failed run of `name` on this very id and config after the pass at `since`: the pass is not trusted."""
+    start = parse_time(since)
+    for record in records:
+        if record.get('kind') == 'run' and record.get('target') == name and record.get('passed') is False \
+                and record.get('target_id') == tid and record.get('config') == config.hashes[name]:
+            moment = parse_time(record.get('time'))
+            if moment is not None and start is not None and moment > start:
+                return True
+    return False
+
+
 def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str | None,
                  now: datetime) -> Mapping[str, Any] | None:
     """The passed record a targeted run reuses for `name`: its own line (same command, config hash, target id) or a
@@ -1470,13 +1499,18 @@ def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str
         return None
     command = list(config.target(name).command)
     for record in _young_passes(config, records, now):
+        found = None
         if record.get('target') == name and record.get('target_id') == tid \
                 and record.get('config') == config.hashes[name] and record.get('command') == command:
-            return record
-        full_line = record.get('target') == 'full' and record.get('config') == config.hashes['full']
-        entry = _cover(record, name) if full_line else None
-        if entry is not None and entry.get('id') == tid and entry.get('config') == config.hashes[name]:
-            return record
+            found = record
+        else:
+            full_line = record.get('target') == 'full' and record.get('config') == config.hashes['full']
+            entry = _cover(record, name) if full_line else None
+            if entry is not None and entry.get('id') == tid and entry.get('config') == config.hashes[name] \
+                    and _entry_young(config, entry, now):
+                found = record
+        if found is not None and not _failed_since(config, records, name, tid, pass_time(found, name)):
+            return found
     return None
 
 
@@ -1494,7 +1528,7 @@ def full_reuse(config: Config, records: Sequence[Mapping[str, Any]], fid: str | 
             continue
         entries = [_cover(record, name) for name in own]
         if all(e is not None and e.get('config') == config.hashes[n] and e.get('id') == tids.get(n)
-               for n, e in zip(own, entries)):
+               and _entry_young(config, e, now) for n, e in zip(own, entries)):
             return record
     return None
 
@@ -1514,6 +1548,8 @@ class RunPlan:
     target_ids: dict[str, str | None]
     uncovered: tuple[str, ...] = ()     # unmatched changed paths no target covers: reported, exit 2
     error: str | None = None            # the changes cannot be listed: exit 2, never the full tier
+    nothing_to_test: bool = False       # paths changed that no target reads: run nothing, exit 0
+    partial_reuse: bool = False         # a full tier that reuses some targets one by one (no whole-tier pass)
 
 
 def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], args: argparse.Namespace,
@@ -1527,6 +1563,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     forced: tuple[str, ...] = ()
     uncovered: tuple[str, ...] = ()
     error: str | None = None
+    changed_count = 0
     not_running: dict[str, str] = {}
     if args.full:
         scope = 'full tier (--full)'
@@ -1545,7 +1582,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         else:
             selection = select(config, changed.paths)
             source = 'from --files' if changed.source == 'files' else changed.source
-            count = len(changed.paths)
+            count = changed_count = len(changed.paths)
             scope = f'{count} changed path{"" if count == 1 else "s"} {source}'
             if selection.full:
                 full, forced = True, selection.forced_full_by
@@ -1568,23 +1605,17 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     if entries is None:
         notes.append('no content id (git failed, or a submodule or nested repository changed): nothing is reused')
     reuse = not args.fresh
-    if not full and not names and not uncovered and error is None:  # nothing selected (C1): free only when passed runs cover all the code
-        lacking = [t.name for t in config.targets if not t.full_only
-                   if not (reuse and target_reuse(config, records, t.name, tids[t.name], now))]
-        whole = config.full.command is not None and reuse and full_reuse(config, records, fid, tids, now) is not None
-        if whole or (config.targets and not lacking):
-            full = whole  # the full tier reused whole, or every target reused on its own: nothing runs
-        else:
-            notes.append(f'nothing selected {source}, but no passed run covers this code' if reuse
-                         else f'nothing selected {source}; --fresh: every target runs')
-            # The full tier when the full command must run (it covers a target lacking a pass, or there are no
-            # targets) or the record holds no passed run at all; else only the targets lacking one.
-            covered = config.full.covers or ()
-            full = (not config.targets or any(name in covered for name in lacking)
-                    or not any(r.get('kind') == 'run' and r.get('passed') is True for r in records))
-        names, not_running = [t.name for t in config.targets if not t.full_only], \
-            {t.name: 'full tier only (tier: full)' for t in config.targets if t.full_only}
+    nothing_to_test = False
+    if not full and not names and not uncovered and error is None:  # only from --since / --files
+        if changed_count == 0:  # no changed path: usually a wrong base, and green would hide untested code
+            error = f'nothing changed {source}: nothing to test; if code changed, the base is wrong'
+        else:  # paths changed that no target reads: nothing can be affected, nothing is proven
+            nothing_to_test = True
+            not_running = {t.name: ('inputs changed: waits for the full tier (tier: full)' if t.full_only
+                                                        else 'no changed path reaches it')
+                           for t in config.targets}
     reused: dict[str, Mapping[str, Any]] = {}
+    partial_reuse = False
     if full:
         excepted = set(args.except_names or ())  # only with --full --no-record and no full command (except_problem)
         units = ['full', *config.beside] if config.full.command is not None \
@@ -1592,13 +1623,19 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         record = full_reuse(config, records, fid, tids, now) if reuse else None
         reused = dict.fromkeys(units, record) if record is not None else {}
         not_running = {t.name: 'left out (--except)' for t in config.targets if t.name in excepted}
+        if record is None and reuse and config.full.command is None:  # a target with a pass on this code is not rerun
+            for unit in units:
+                found = target_reuse(config, records, unit, tids.get(unit), now)
+                if found is not None:
+                    reused[unit] = found
+            partial_reuse = bool(reused)
     else:
         units = names
         for name in names:
             found = target_reuse(config, records, name, tids[name], now) if reuse else None
             if found is not None:
                 reused[name] = found
-    return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error)
+    return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error, nothing_to_test, partial_reuse)
 
 
 def except_problem(config: Config, args: argparse.Namespace) -> str | None:
@@ -1645,7 +1682,7 @@ def _timeout(config: Config, unit: str) -> float:
 def _expected(records: Sequence[Mapping[str, Any]], unit: str) -> float | None:
     """Median wall seconds of the unit's last 10 passed runs ('full': the whole tier's); None without history."""
     seconds = [s for r in records if r.get('kind') == 'run' and r.get('target') == unit and r.get('passed') is True
-               and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
+               and not r.get('reused') and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
     return round(statistics.median(seconds), 3) if seconds else None
 
 
@@ -1884,6 +1921,15 @@ def _run(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': message}))
         return 2
+    if plan.nothing_to_test:
+        report.data.update(scope=plan.scope, full=False, selected=[], not_running=plan.not_running,
+                           nothing_to_test=True)
+        report.say(f'testing.py run: {plan.scope}')
+        report.say('NOTHING TO TEST: no target reads the changed paths (nothing run, nothing proven)')
+        for name, why in plan.not_running.items():
+            if 'full tier' in why:
+                report.say(f'  {name}  {why}')
+        return report.finish(0)
     to_run = [unit for unit in plan.units if unit not in plan.reused]
     if plan.full and to_run and not args.plan:  # --full or a fallback: the same heavy run
         busy = _busy_reason(os.environ)
@@ -1907,10 +1953,10 @@ def _run(args: argparse.Namespace) -> int:
         if record is not None:
             report.data['reused'].append({'name': unit, 'time': record.get('time'), 'head': record.get('head'),
                                           'who': record.get('who')})
-            if plan.full and id(record) not in seen:
+            if plan.full and not plan.partial_reuse and id(record) not in seen:
                 labels = ['full command' if u == 'full' else u for u in plan.units]
                 report.say(f'{"REUSED":<11}full tier: {", ".join(labels)}  {_reuse_text(record, now)}')
-            elif not plan.full:
+            elif not plan.full or plan.partial_reuse:
                 report.say(f'{"REUSED":<11}{unit}  {_reuse_text(record, now)}')
             seen.add(id(record))
         elif unit in cannot:
@@ -1951,9 +1997,9 @@ def _run(args: argparse.Namespace) -> int:
         def paused(note: str) -> int:
             """Stop for a busy machine; a targeted run keeps the targets that already ran (the rerun reuses them)."""
             report.note(note)
-            if recordable and not plan.full:
+            if recordable:
                 done = [u for u in to_run if u in outcomes and outcomes[u].word in ('PASS', 'FAIL')]
-                lines = _record_lines(config, root, plan, done, outcomes, report)
+                lines = _record_lines(config, root, plan, done, outcomes, report, tier_line=False)
                 if lines and _append_lines(folder, lines):
                     rebuild_status(folder, config, main_root(root), now)
             return report.finish(PAUSED_EXIT)
@@ -2050,11 +2096,11 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
 
 
 def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[str],
-                  outcomes: Mapping[str, Outcome], report: _Report) -> list[dict[str, Any]]:
+                  outcomes: Mapping[str, Outcome], report: _Report, tier_line: bool = True) -> list[dict[str, Any]]:
     """A line per executed target, and a full line when the full tier executed a command. An id whose content
     changed while the tests ran (another session's edit) is recorded as None: that run is never reused."""
     executed = [outcomes[u] for u in to_run if outcomes[u].word in ('PASS', 'FAIL')]
-    if not executed:
+    if not executed and not (tier_line and plan.full and plan.partial_reuse):
         return []
     fid, tids = None, dict.fromkeys(plan.target_ids)
     if plan.entries is not None:
@@ -2079,20 +2125,27 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
-    if plan.full:
-        tier = [outcomes[u] for u in to_run]  # nothing inside the tier was reused
+    if plan.full and tier_line:
+        tier = [outcomes[u] for u in to_run]  # the targets run now; the others (partial_reuse) rest on their passes
         passed = all(o.word == 'PASS' for o in tier)
         first_bad = next((o for o in tier if o.word != 'PASS'), None)
         timed = [o.test_seconds for o in executed]
+        started = tier[0].started if tier else now_utc()
         summary = Outcome('full', 'PASS' if passed else 'FAIL', 0 if first_bad is None else first_bad.exit,
-                          round(sum(o.seconds for o in tier), 3), tier[0].started,
+                          round(sum(o.seconds for o in tier), 3), started,
                           first_bad.reason if first_bad is not None and first_bad.reason == 'timeout' else None,
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
-                          cpu_percent=tier[0].cpu_percent)
+                          cpu_percent=tier[0].cpu_percent if tier else None)
         covers = None if plan.entries is None else \
             {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None}
+        if covers is not None and plan.partial_reuse:  # a reused target keeps the time of the pass it rests on
+            for name, found in plan.reused.items():
+                if name in covers:
+                    covers[name]['time'] = pass_time(found, name)
         lines.append(line('full', config.full.command or (), config.hashes['full'], None, covers, summary, passed))
+        if plan.partial_reuse:
+            lines[-1]['reused'] = sorted(plan.reused)
     return lines
 
 

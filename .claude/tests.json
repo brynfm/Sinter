@@ -21,14 +21,16 @@
                  "mods/build/**",
                  "mods/cide-look/**", "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/vscode-board/**"],
       "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider",
-                  "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py", "--junitxml={junit}"],
+                  "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py", "--ignore=tests/test_chat_pins.py",
+                  "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "chat-pack",
       "budget_seconds": 75,
-      "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py"],
+      "tier": "full",
+      "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json"],
       "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider",
@@ -37,9 +39,20 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "chat-pins",
+      "budget_seconds": 15,
+      "paths": ["tests/test_chat_pins.py", "chat/manifest.json", "cidelib/chat_pack.py"],
+      "inputs": ["skills/**", "third-party/**", "rules/**", "chat/**", "tests/helpers.py"],
+      "command": ["{python}", "-m", "pytest", "tests/test_chat_pins.py", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "coder-start",
       "budget_seconds": 65,
-      "paths": ["scripts/**", "tests/test_coder_start.py"],
+      "tier": "full",
+      "paths": ["scripts/**", "tests/test_coder_start.py", "tests/helpers.py"],
       "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
                  "skills/**", "mods/**", "tests/helpers.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider",
