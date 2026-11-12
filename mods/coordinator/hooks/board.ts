@@ -381,6 +381,7 @@ export type Usage = { percentUsed: number; resetsAt: string | null }
 
 // j116 D2: `sessions.py fable --json`'s verdict on the Fable meter (percent of the in-plan Fable allowance) against the
 // share (CIDE_FABLE_SHARE). Steps and spawns read it per session (hooks/fable.ts); the board carries the attended one.
+export type FableCause = 'share' | 'unknown' | 'zero' | 'headless' // j108 owner change: every cause hard
 export type BoardFableGuard = {
   verdict: 'fable' | 'opus'
   state: 'under' | 'over' | 'unknown'
@@ -390,7 +391,9 @@ export type BoardFableGuard = {
   readAt: string | null
   resetsAt: string | null
   unattended: boolean
-  cause: 'zero' | 'headless' | 'share' | 'unknown' | null // j108 D2: why the verdict is opus; null when fable
+  cause?: FableCause | null // j108 D2: why the verdict is opus; null when fable; absent from an older sessions.py
+  key?: boolean // j108 D2: the caller is a key session; absent on the board's guard (no caller), older sessions.py
+  mainLoop?: 'fable' | 'opus' // j108 D2: the caller's main loop; absent as `key`
   reason: string
 }
 

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
-  FABLE_AGAIN, FABLE_NEAR_BAND, FABLE_NEAR_MS, FABLE_VERDICT_STALE_MS, agentIdOf, fableOutcome, fableReadEvery, heldVerdict, isFable,
-  opusFor, opusLine, parseVerdict, presenceOf, telling,
+  FABLE_AGAIN, FABLE_NEAR_BAND, FABLE_NEAR_MS, FABLE_VERDICT_STALE_MS, agentIdOf, fableFor, fableOutcome, fableReadEvery, heldVerdict,
+  isFable, opusFor, opusLine, parseVerdict, presenceOf, telling, upRewrite,
 } from '../hooks/fable.ts'
 
 const UNDER = {
@@ -132,6 +132,77 @@ test('fableReadEvery: every FABLE_NEAR_MS just under the share, else the normal 
   expect(fableReadEvery(undefined, normal)).toBe(normal)
   expect(FABLE_NEAR_MS).toBe(5 * 60_000)
   expect(FABLE_NEAR_BAND).toBe(15)
+})
+
+// j108: a key session's verdict in an autonomous project (sessions.py fable --json, D2).
+const KEY_FABLE = { ...UNDER, unattended: true, cause: null, key: true, mainLoop: 'fable' } as const
+const KEY_SHARE = { ...OVER, unattended: true, cause: 'share', key: true, mainLoop: 'opus' } as const
+const KEY_DROPPED = { ...KEY_FABLE, key: false, mainLoop: 'opus' } as const // mode attended again, or the key flag off
+
+test('fableFor keeps a context suffix: opus[1m] -> fable[1m], else fable', () => {
+  expect(fableFor('opus')).toBe('fable')
+  expect(fableFor('opus[1m]')).toBe('fable[1m]')
+  expect(fableFor('claude-opus-5-5[1M]')).toBe('fable[1m]')
+  expect(fableFor('sonnet')).toBe('fable')
+  expect(fableFor(undefined)).toBe('fable')
+})
+
+test("parseVerdict reads the verdict's cause, key and main loop; an older sessions.py's verdict has none", () => {
+  expect(parseVerdict(JSON.stringify(KEY_FABLE))).toEqual(KEY_FABLE)
+  expect(parseVerdict(JSON.stringify(KEY_SHARE))).toEqual(KEY_SHARE)
+  for (const cause of ['zero', 'headless', 'unknown'] as const)
+    expect(parseVerdict(JSON.stringify({ ...KEY_SHARE, cause }))?.cause).toBe(cause)
+  // Absent (an older sessions.py): left out, read as no cause, not key, main loop opus.
+  const older = parseVerdict(JSON.stringify(UNDER))!
+  expect(['cause' in older, 'key' in older, 'mainLoop' in older]).toEqual([false, false, false])
+  // Present but no value this mod knows: no cause, not key, main loop opus.
+  expect(parseVerdict(JSON.stringify({ ...KEY_SHARE, cause: 'later' }))?.cause).toBeNull()
+  expect(parseVerdict(JSON.stringify({ ...KEY_SHARE, cause: 'pace' }))?.cause).toBeNull() // owner change: no pace cause
+  expect(parseVerdict(JSON.stringify({ ...KEY_FABLE, key: 'yes' }))?.key).toBe(false)
+  expect(parseVerdict(JSON.stringify({ ...KEY_FABLE, mainLoop: 'haiku' }))?.mainLoop).toBe('opus')
+})
+
+test('upRewrite: a turn is held on Fable only when the main loop is; a held turn ends only when the main loop is opus with no cause', () => {
+  const read = (verdict: object) => parseVerdict(JSON.stringify(verdict))
+  // Not holding: the verdict's main loop decides; none, or an older sessions.py's, never holds.
+  expect(upRewrite('opus[1m]', read(KEY_FABLE), false)).toBe('fable[1m]')
+  expect(upRewrite('opus', read(KEY_SHARE), false)).toBeNull()
+  expect(upRewrite('opus', read(KEY_DROPPED), false)).toBeNull()
+  expect(upRewrite('opus', null, false)).toBeNull()
+  expect(upRewrite('opus', read(UNDER), false)).toBeNull()
+  // Holding: Fable on, j116's guard takes a step down on any cause; mode attended or key off ends the hold.
+  expect(upRewrite('opus[1m]', read(KEY_FABLE), true)).toBe('fable[1m]')
+  expect(upRewrite('opus[1m]', read(KEY_SHARE), true)).toBe('fable[1m]')
+  expect(upRewrite('opus[1m]', null, true)).toBe('fable[1m]') // the run failed, nothing held: j116's unattended rule
+  expect(upRewrite('opus[1m]', read(KEY_DROPPED), true)).toBeNull()
+  expect(upRewrite('opus[1m]', read(UNDER), true)).toBeNull() // an older sessions.py now: main loop opus, no cause
+})
+
+test('telling in an autonomous project: each cause told once per reset, the line ending with it', () => {
+  const share = parseVerdict(JSON.stringify(KEY_SHARE))
+  const unknown = parseVerdict(JSON.stringify({ ...KEY_SHARE, state: 'unknown', percentUsed: null, cause: 'unknown',
+    reason: 'no Fable reading' }))
+  const first = telling(null, 'opus', unknown, RESET - 2000, 'unattended', true)
+  expect(first.line).toBe(`${opusLine(unknown, 'unattended')} [unknown]`)
+  const second = telling(first.told, 'opus', share, RESET - 1000, 'unattended', true)
+  expect(second.line).toBe(`${opusLine(share, 'unattended')} [share]`)
+  expect(second.line?.endsWith(' [share]')).toBe(true)
+  expect(telling(second.told, 'opus', share, RESET - 500, 'unattended', true)).toEqual({ line: null, told: second.told })
+  // Fable back after the reset: j116's line.
+  expect(telling(second.told, 'fable', parseVerdict(JSON.stringify(KEY_FABLE)), RESET + 1000, 'unattended', true))
+    .toEqual({ line: FABLE_AGAIN, told: null })
+})
+
+test('telling with no cause, or not in an autonomous project, is j116 telling byte for byte (I3)', () => {
+  const share = parseVerdict(JSON.stringify(KEY_SHARE))
+  const over = parseVerdict(JSON.stringify(OVER)) // an older sessions.py: no cause
+  for (const [verdict, presence, autonomous] of [
+    [share, 'attended', false], [share, 'unattended', false], [over, 'unattended', true], [null, 'unattended', true],
+    [{ ...share!, cause: null }, 'unattended', true], [null, 'headless', true],
+  ] as const) {
+    expect(telling(null, 'opus', verdict, RESET - 1000, presence, autonomous))
+      .toEqual(telling(null, 'opus', verdict, RESET - 1000, presence))
+  }
 })
 
 test("agentIdOf reads an Agent call's record, finished or launched", () => {

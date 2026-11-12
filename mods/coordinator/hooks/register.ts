@@ -16,7 +16,7 @@ import {
 } from './board.ts'
 import {
   FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, agentIdOf, fableOutcome, fableReadEvery, heldVerdict, isFable, opusFor, parseVerdict,
-  presenceOf, telling, type Held, type Presence, type Told,
+  presenceOf, telling, upRewrite, type Held, type Presence, type Told,
 } from './fable.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
@@ -155,6 +155,8 @@ const live = {
   fableTold: null as Told | null, // the last "-> opus" line given (I7: once per reset)
   fableLines: new Map<string, string[]>(), // lines waiting for their loop: FABLE_MAIN's, or an agent's by its id
   fableForeground: new Set<string>(), // agents this load started in the foreground: their Agent call answers once they end
+  fableHold: null as { ownModel: string } | null, // j108 D3: this turn's main loop goes out on Fable; the model it began on
+  fableHoldDecided: false, // j108 D3: this turn's first main step decided the hold; both reset at a main turn.start
   budgetNotedAt: null as number | null, // the last failed budget run noted
   requests: [] as RequestResult[], // the last side-bar requests, as `sessions.py requests` answered them
   requesting: false,
@@ -651,18 +653,55 @@ const fableVerdict = async ($: EngineInterface, presence: Presence): Promise<Fab
 
 // A Fable step's or spawn's outcome, and the line telling it (I7) when one is due. The process id is read outside the
 // verdict run: its failure is the guard's own, which the hooks turn into "untouched".
-const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
+const fableReading = async ($: EngineInterface): Promise<{ presence: Presence; verdict: FableGuard | null }> => {
   const presence = presenceOf(await $.session.surfaces(), live.mode === 'autonomous')
-  let verdict: FableGuard | null = null
-  if (presence !== 'headless') { // C1: headless needs no verdict
-    await readPid($)
-    verdict = await fableVerdict($, presence)
-  }
-  const outcome = fableOutcome(verdict, presence)
-  const told = telling(live.fableTold, outcome, verdict, await $.clock.now(), presence)
-  live.fableTold = told.told
-  return { outcome, line: told.line }
+  if (presence === 'headless') return { presence, verdict: null } // C1: headless needs no verdict
+  await readPid($)
+  return { presence, verdict: await fableVerdict($, presence) }
 }
+
+const fableTell = async ($: EngineInterface, outcome: 'fable' | 'opus', verdict: FableGuard | null, presence: Presence) => {
+  const told = telling(live.fableTold, outcome, verdict, await $.clock.now(), presence, live.mode === 'autonomous')
+  live.fableTold = told.told
+  return told.line
+}
+
+const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
+  const { presence, verdict } = await fableReading($)
+  const outcome = fableOutcome(verdict, presence)
+  return { outcome, line: await fableTell($, outcome, verdict, presence) }
+}
+
+// j108 D3: in an autonomous project a key session's main loop goes out on Fable for the turn: decided at the turn's
+// first main step by the verdict's main loop, then each step up before j116's guard (fableStep), which takes it down
+// on any cause. A key session kept on its own model by a cause is told. Agent steps, a Fable main loop: as they were.
+const fableMain = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => {
+  if (e.agentId !== undefined) return e
+  if (!live.fableHoldDecided) {
+    live.fableHoldDecided = true
+    if (live.mode === 'autonomous' && !isFable(e.model)) {
+      const { presence, verdict } = await fableReading($)
+      if (presence !== 'headless' && upRewrite(e.model, verdict, false) !== null) live.fableHold = { ownModel: e.model }
+      else if (presence !== 'headless' && verdict?.key === true && (verdict.cause ?? null) !== null) {
+        const line = await fableTell($, 'opus', verdict, presence)
+        if (line !== null) fableQueue(FABLE_MAIN, line)
+      }
+    }
+  }
+  const hold = live.fableHold
+  if (hold === null) return e
+  const model = upRewrite(hold.ownModel, (await fableReading($)).verdict, true)
+  if (model === null) live.fableHold = null
+  return model === null ? e : { ...e, model }
+}
+
+// Order per step (j108 D3): up first, then j116's guard on the rewritten step. Either's failure: the step as it was.
+const fableSteps = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => fableStep($, await fableMain($, e))
+
+// j108 D3, review I2: in a held turn an `inherit` spawn would get the main loop's Fable: it starts on the session's own
+// model, no verdict asked. No model: the agent definition's own stands (its Fable steps pass j116's guard).
+const heldSpawn = (e: AgentSpawnInput): AgentSpawnInput =>
+  live.fableHold !== null && e.model === 'inherit' && !e.resume && !e.fork ? { ...e, model: live.fableHold.ownModel } : e
 
 // M11: an agent that ended waits on no Agent call any more; its lines no call took go to the main loop (an Agent
 // result naming no agent would lose them). A nested agent's line its parent agent's call took stays there (ruling).
@@ -1803,6 +1842,8 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     live.busySince = now
     live.lastActiveMs = now
+    live.fableHold = null // j108 D3: each main turn decides its own hold
+    live.fableHoldDecided = false
     ensureStarted($)
     return next(e)
   })
@@ -1811,9 +1852,10 @@ export const register: Register = (on, options) => {
   // a Fable spawn past the share starts on opus; its line waits for its Agent call's result (a workflow agent's, which
   // names no agent, for the main loop). The guard's own failure leaves the spawn as it was.
   on('agent.spawn', async ($, e, next) => {
-    const fable = await fableSpawn($, e).catch(async error => {
+    const pinned = heldSpawn(e)
+    const fable = await fableSpawn($, pinned).catch(async error => {
       await note($, `Fable guard failed on a spawn: ${String(error).slice(0, 120)}`).catch(() => {})
-      return { spawn: e, line: null }
+      return { spawn: pinned, line: null }
     })
     const spawned = await next(await withCurrentJob($, fable.spawn))
     const id = e.resume?.agentId ?? spawned.agentId
@@ -1829,7 +1871,7 @@ export const register: Register = (on, options) => {
   // in flight across a mod reload is known again from its first step here, and the 30 s redraw runs for it. j116 D3:
   // first, any loop's Fable step past the share goes out on opus; the guard's own failure sends it as it was (M13).
   on('turn.step', async function* ($, e, next) {
-    const step = await fableStep($, e).catch(async error => {
+    const step = await fableSteps($, e).catch(async error => {
       await note($, `Fable guard failed on a step: ${String(error).slice(0, 120)}`).catch(() => {})
       return e
     })

@@ -2,7 +2,7 @@
 // the engine. The verdict is sessions.py's (`fable --json`, D2: mod first, never mod only); the mod caches it, applies
 // it to Fable steps and spawns, and says so once per reset.
 
-import type { BoardFableGuard as FableGuard } from './board.ts'
+import type { BoardFableGuard as FableGuard, FableCause } from './board.ts'
 
 export const FABLE_VERDICT_MS = 60_000 // one `sessions.py fable` per session per period (M5)
 export const FABLE_VERDICT_TIMEOUT_MS = 5_000
@@ -28,6 +28,20 @@ export const opusFor = (model: unknown): string => {
   return suffix ? `opus${suffix.toLowerCase()}` : 'opus'
 }
 
+// j108 D3: a key session's main-loop step held on Fable, keeping its context suffix (`opus[1m]` -> `fable[1m]`).
+export const fableFor = (model: unknown): string => {
+  const suffix = typeof model === 'string' ? SUFFIX.exec(model.trim())?.[0] : undefined
+  return suffix ? `fable${suffix.toLowerCase()}` : 'fable'
+}
+
+// j108 D3: the model a main-loop step goes out on before j116's guard; null = as it was. Not holding: the verdict's
+// main loop decides. Holding: Fable until the main loop is opus with no cause (mode attended, key off); any cause
+// leaves the hold and j116's guard takes the step down (owner change: every cause hard).
+export const upRewrite = (own: string, verdict: FableGuard | null, holding: boolean): string | null => {
+  if (!holding) return verdict?.mainLoop === 'fable' ? fableFor(own) : null
+  return verdict !== null && (verdict.mainLoop ?? 'opus') === 'opus' && (verdict.cause ?? null) === null ? null : fableFor(own)
+}
+
 // Who answers Claude Code's credit prompt, read from the surfaces at each step. None attached (a plain -p run, an SDK
 // host drawing nowhere) = headless (C1): never Fable. A terminal, the VS Code panel or the desktop app = a person
 // there (I1: not isInteractive, false for every panel session). Only other surfaces (the phone: Remote Control,
@@ -38,7 +52,9 @@ export const presenceOf = (surfaces: readonly string[], autonomous: boolean): Pr
   surfaces.length === 0 ? 'headless'
     : autonomous || !surfaces.some(surface => AT_HAND.includes(surface)) ? 'unattended' : 'attended'
 
-// `sessions.py fable --json`'s last line; null when it is no verdict (an older sessions.py, a crash's text).
+// `sessions.py fable --json`'s last line; null when it is no verdict (an older sessions.py, a crash's text). j108's
+// fields are left out when absent (an older sessions.py): read as no cause, not key, main loop opus.
+const CAUSES: readonly FableCause[] = ['share', 'unknown', 'zero', 'headless']
 export const parseVerdict = (stdout: string): FableGuard | null => {
   let raw: unknown
   try {
@@ -60,6 +76,9 @@ export const parseVerdict = (stdout: string): FableGuard | null => {
     readAt: text(v.readAt),
     resetsAt: text(v.resetsAt),
     unattended: v.unattended === true,
+    ...('cause' in v ? { cause: CAUSES.find(cause => cause === v.cause) ?? null } : {}),
+    ...('key' in v ? { key: v.key === true } : {}),
+    ...('mainLoop' in v ? { mainLoop: v.mainLoop === 'fable' ? 'fable' as const : 'opus' as const } : {}),
     reason: text(v.reason) ?? '',
   }
 }
@@ -102,14 +121,18 @@ const HEADLESS_KEY = 'headless'
 
 // One step's or spawn's telling: the line to give (null: none) and what stands told after it. Fable back is told only
 // once the reset the "-> opus" line waited for has passed (M7); a flip before that (one failed verdict) says nothing.
+// j108 D3: in an autonomous project the key and the line carry the verdict's cause; no cause: j116 byte for byte (I3).
 export const telling = (told: Told | null, outcome: 'fable' | 'opus', verdict: FableGuard | null, now: number,
-  presence: Presence = 'attended'): { line: string | null; told: Told | null } => {
+  presence: Presence = 'attended', autonomous = false): { line: string | null; told: Told | null } => {
   if (outcome === 'opus') {
     const reset = presence === 'headless' ? NaN : Date.parse(verdict?.resetsAt ?? '')
-    const key = presence === 'headless' ? HEADLESS_KEY
+    const cause = autonomous ? verdict?.cause ?? null : null
+    const base = presence === 'headless' ? HEADLESS_KEY
       : Number.isFinite(reset) ? new Date(Math.round(reset / HOUR_MS) * HOUR_MS).toISOString() : ''
+    const key = cause === null ? base : `${base}|${cause}`
     if (told !== null && told.key === key) return { line: null, told }
-    return { line: opusLine(verdict, presence), told: { key, resetsAt: Number.isFinite(reset) ? reset : null } }
+    const line = opusLine(verdict, presence)
+    return { line: cause === null ? line : `${line} [${cause}]`, told: { key, resetsAt: Number.isFinite(reset) ? reset : null } }
   }
   if (told !== null && told.resetsAt !== null && now >= told.resetsAt) return { line: FABLE_AGAIN, told: null }
   return { line: null, told }
