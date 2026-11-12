@@ -366,7 +366,6 @@ export type BoardAccount = {
   sevenDay: Usage | null
   fiveHour: Usage | null
   fable?: Usage | null // j74: the Fable weekly window (`sessions.py usage --fable`); absent from an older board
-  fableReadAt?: string | null // j116: when that window was probed (a probe finding none included)
   at: string
   active: boolean
   inUse: boolean
