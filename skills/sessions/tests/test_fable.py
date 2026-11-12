@@ -505,6 +505,63 @@ def test_main_loop_table(tmp_path, autonomous, lead, arguments, key, main_loop, 
     assert (result['key'], result['mainLoop'], result['cause']) == (key, main_loop, cause)
 
 
+def test_the_verdict_reads_the_mode_and_finds_the_caller_once(tmp_path, quiet, monkeypatch):
+    """j108 final M1: one caller lookup and one mode read per verdict, shared by unattended and the key lookup."""
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    calls = []
+    for name in ('find_caller', 'read_mode'):
+        original = getattr(fable, name)
+        monkeypatch.setattr(fable, name, lambda *args, _name=name, _original=original, **kwargs:
+                            calls.append(_name) or _original(*args, **kwargs))
+    result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: ['claude.exe'])
+    assert (result['key'], result['mainLoop']) == (True, 'fable')
+    assert sorted(calls) == ['find_caller', 'read_mode']
+
+
+@pytest.mark.parametrize('stale', [False, True])
+def test_a_key_session_without_a_fresh_reading_stays_on_opus_unknown(tmp_path, stale):
+    """j108 final T1: no reading, or a stale one, unattended in mode autonomous: opus, cause unknown, no flag."""
+    seed()
+    if stale:
+        accounts.record_fable(accounts.accounts_path({}), {'percentUsed': 40.0, 'resetsAt': AHEAD}, RESETS,
+                              ago(hours=3))
+    autonomous_project(tmp_path)
+    result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: ['claude.exe'])
+    assert (result['key'], result['verdict'], result['mainLoop'], result['cause']) == (True, 'opus', 'opus', 'unknown')
+
+
+def test_key_set_and_board_marks_on_a_v14_database_do_not_raise(tmp_path):
+    """j108 final M6/T5: a database before key_flag, first met by a read, is brought forward; no flags, no failure."""
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    path = project(tmp_path) / sessions.DATABASE
+    conn = sessions.store.connect(path)
+    sessions.store.begin_write(conn)
+    conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
+    conn.execute('PRAGMA user_version = 14')
+    sessions.store.commit(conn)
+    conn.close()
+    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    write_transcript(tmp_path, SID_A, jsonl(message('hello', SID_A)))
+    assert {entry['id']: entry['fableMark'] for entry in board(tmp_path, env)['sessions']} == {SID_A: 'Fable (key)'}
+    assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
+
+
+def test_a_file_without_the_flag_column_reads_no_flags(tmp_path):
+    """j108 final M6: the column gone under a current version number: the key set falls back to the defaults."""
+    fresh_registry(40.0)
+    autonomous_project(tmp_path)
+    path = project(tmp_path) / sessions.DATABASE
+    conn = sessions.store.connect(path)
+    sessions.store.begin_write(conn)
+    conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
+    sessions.store.commit(conn)
+    conn.close()
+    env = {**me(tmp_path), 'CIDE_FABLE_SHARE': '80'}
+    assert fable.board_marks(project(tmp_path), env, NOW) == {SID_A: 'Fable (key)'}
+
+
 def test_no_caller_is_not_key(tmp_path, capsys, quiet, monkeypatch):
     fresh_registry(40.0)
     autonomous_project(tmp_path)

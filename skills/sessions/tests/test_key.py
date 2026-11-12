@@ -108,6 +108,28 @@ def test_flag_on_adds_and_flag_off_removes(tmp_path):
     assert whys(tmp_path) == [(SID_A, 'lead of p1'), (SID_C, 'flag')]
 
 
+def test_the_listing_shows_the_coordinators_current_id_after_a_clear(tmp_path, capsys):
+    """j108 final L1: the listing passes the records, as the verdict does: /clear keeps the role under a new id."""
+    setting(tmp_path, leads=())
+    write_record(tmp_path, 102, SID_D)
+    capsys.readouterr()
+    assert run(tmp_path, sid=SID_B, pid=101) == 0
+    assert capsys.readouterr().out.splitlines() == [f'{SID_D[:8]}: coordinator']
+
+
+def test_a_lead_after_a_clear_is_still_key_and_may_flag_the_coordinator(tmp_path):
+    """j108 final T4: the store re-points the lead's row to the new id; the verdict and `key` follow it."""
+    setting(tmp_path)
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute('UPDATE sessions SET conversation_id = ? WHERE conversation_id = ?', (SID_D, SID_A))
+    write_record(tmp_path, 100, SID_D)
+    env = me(tmp_path, sid=SID_D, pid=100)
+    result, _ = fable.verdict(tmp_path, env, NOW, arguments_of=lambda pid: ['claude.exe'])
+    assert result['key'] is True
+    assert run(tmp_path, 'terrain', 'on', sid=SID_D, pid=100) == 0
+    assert flags(tmp_path) == {SID_C: True}
+
+
 # -- the command ----------------------------------------------------------------------------------
 
 def test_bare_key_lists_why(tmp_path, capsys):
