@@ -26,6 +26,8 @@ def test_frontmatter():
     assert fields['name'] == 'website'
     assert 0 < len(fields['description']) <= 400
     assert 'Hallmark' in fields['description']  # the heavier option is named, so a session can offer it
+    # j90B M4: the description cut its Not-for; the body keeps it so a loaded skill still routes app screens away
+    assert 'Not for app screens, dashboards or game UI.' in read('SKILL.md').split('---\n', 2)[2]
 
 
 def test_each_file_stays_under_its_cap():

@@ -10,8 +10,8 @@ CIDE lists it so a session that meets the need proposes it. Installing one is th
 
 | Tool | Use when | Entry |
 |---|---|---|
-| REA (Reverse Engineer Anything) | a claim depends on shipped software with no source to read | [tools/rea.md](tools/rea.md) |
-| Playwright CLI | the session must see or work a web page itself | [tools/playwright-cli.md](tools/playwright-cli.md) |
+| REA (Reverse Engineer Anything) | a claim depends on shipped software with no source to read (binary, installer, Electron app, APK, game build, firmware, capture) | [tools/rea.md](tools/rea.md) |
+| Playwright CLI | the session must see or work a web page itself (click, screenshot, console, network, record a test) | [tools/playwright-cli.md](tools/playwright-cli.md) |
 | claude-code-setup | which Claude Code automations suit a codebase CIDE did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |

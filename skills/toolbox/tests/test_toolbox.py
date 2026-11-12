@@ -43,6 +43,17 @@ def test_skill_frontmatter_names_each_tool_use_case():
     assert not missing  # a tool the description never names is never proposed
 
 
+def test_the_rows_keep_the_routing_cues_the_description_cut():
+    # j90B M4: the 300-char description dropped these; the body rows still route by them once the skill loads
+    _, body = split_front(SKILL / 'SKILL.md')
+    rows = {line.split(' | ')[0].removeprefix('| '): line for line in body.splitlines() if line.startswith('| ')}
+    for tool, cues in {'REA (Reverse Engineer Anything)': ['installer', 'Electron app', 'game build', 'capture'],
+                       'Playwright CLI': ['network', 'record a test'],
+                       'archify': ['one-page explainer'],
+                       'Hallmark': ['with Node']}.items():
+        assert [cue for cue in cues if cue not in rows[tool]] == [], tool
+
+
 def test_every_entry_has_a_row_and_every_row_an_entry():
     _, body = split_front(SKILL / 'SKILL.md')
     assert sorted(ROW.findall(body)) == [path.stem for path in entries()]
