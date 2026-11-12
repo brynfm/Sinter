@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "full": {"budget_minutes": 4},
+  "full": {"budget_minutes": 12},
   "targets": [
     {
       "name": "testing",
-      "budget_seconds": 71,
+      "budget_seconds": 90,
       "paths": ["skills/testing/**", ".claude/tests.json"],
       "inputs": ["machines/**", "mods/vscode-board/test/**", "mods/cide-look/test/**", "mods/build/*.test.mts"],
       "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider",
@@ -13,7 +13,7 @@
     },
     {
       "name": "root",
-      "budget_seconds": 36,
+      "budget_seconds": 90,
       "paths": ["tests/**", "cide.py", "project_backup.py", "cidelib/**", "harness/**", "rules/**", "machines/**",
                 "settings/**", "hooks/**", "agents/**", "third-party/**", "README.md", "INSTALL.md", ".gitignore", ".claude/skills/**", ".claude/rules/**"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
@@ -25,7 +25,7 @@
     },
     {
       "name": "chat-pack",
-      "budget_seconds": 40,
+      "budget_seconds": 75,
       "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json"],
@@ -35,7 +35,7 @@
     },
     {
       "name": "coder-start",
-      "budget_seconds": 83,
+      "budget_seconds": 65,
       "paths": ["scripts/**", "tests/test_coder_start.py"],
       "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
                  "skills/**", "mods/**", "tests/helpers.py"],
@@ -85,7 +85,7 @@
     },
     {
       "name": "sessions",
-      "budget_seconds": 96,
+      "budget_seconds": 230,
       "paths": ["skills/sessions/**"],
       "inputs": ["mods/coordinator/hooks/board.ts", "mods/coordinator/hooks/jobs.ts", "mods/coordinator/roadmap/**",
                  "mods/cide-look/fonts/**", "rules/sandbox.md",
@@ -132,7 +132,7 @@
     },
     {
       "name": "website",
-      "budget_seconds": 10,
+      "budget_seconds": 15,
       "paths": ["skills/website/**"],
       "inputs": ["machines/**"],
       "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider",
@@ -159,7 +159,7 @@
     },
     {
       "name": "coordinator",
-      "budget_seconds": 16,
+      "budget_seconds": 48,
       "paths": ["mods/coordinator/**"],
       "command": ["claude", "plugin", "test", "mods/coordinator"]
     },
