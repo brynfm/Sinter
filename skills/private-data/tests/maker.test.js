@@ -142,6 +142,40 @@ test('readWorkbook: a password error from the reader -> P4; any other error -> P
   assert.deepEqual(maker.readWorkbook(throwing('Bad cell "Abernethy Supplies"'), bytes), {ok: false, message: 'P5'});
 });
 
+/** Calls run() with every console method recording; returns what was printed. */
+function printedBy(run) {
+  const printed = [];
+  const methods = ['log', 'info', 'warn', 'error', 'debug'];
+  const saved = methods.map(name => console[name]);
+  for (const name of methods) console[name] = (...args) => printed.push(name + ': ' + args.join(' '));
+  try {
+    run();
+  } finally {
+    methods.forEach((name, i) => { console[name] = saved[i]; });
+  }
+  return printed;
+}
+
+test('readWorkbook: an OpenDocument sheet renamed .xlsx -> P5, nothing printed (only xlsx and xlsm are read)', () => {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['Customer'], ['Abernethy Supplies']]), 'Sales');
+  const ods = new Uint8Array(XLSX.write(book, {type: 'array', bookType: 'ods'}));
+  assert.ok(Object.keys(unzip(ods)).includes('content.xml'), 'expected an OpenDocument zip');
+  assert.equal(maker.checkPick('renamed.xlsx', ods.length, ods), null);  // passes the pick checks: zip head
+  let result;
+  assert.deepEqual(printedBy(() => { result = maker.readWorkbook(XLSX, ods); }), []);
+  assert.deepEqual(result, {ok: false, message: 'P5'});
+});
+
+test('readWorkbook: a reader that names any book type but xlsx or xlsm -> P5', () => {
+  const reading = bookType => ({read: () => ({SheetNames: ['S'], Sheets: {S: {}}, bookType}), SSF: XLSX.SSF});
+  const bytes = fixture('planted.xlsx');
+  for (const bookType of ['ods', 'xlsb', 'fods', 'html', 'csv', undefined]) {
+    assert.deepEqual(maker.readWorkbook(reading(bookType), bytes), {ok: false, message: 'P5'}, String(bookType));
+  }
+  for (const bookType of ['xlsx', 'xlsm']) assert.equal(maker.readWorkbook(reading(bookType), bytes).ok, true, bookType);
+});
+
 test('readWorkbook passes the read options that keep formats and leave dates as numbers', () => {
   let seen;
   const spy = {read(bytes, options) { seen = {...options}; return XLSX.read(bytes, options); }, SSF: XLSX.SSF};
@@ -262,6 +296,13 @@ test('describe: a date is a number with a date format', () => {
   assert.equal(onlyColumn([date(46000), date(46000), date(46031)]).distinct, 2);
 });
 
+test('describe: a date-typed cell counts as a date only when it holds a serial number, else as text', () => {
+  assert.equal(onlyColumn([{t: 'd', v: 46000}, {t: 'd', v: 46001}]).type, 'date');
+  const objects = [{t: 'd', v: new Date(Date.UTC(2026, 0, 15))}, {t: 'd', v: new Date(Date.UTC(2026, 0, 16))}];
+  assert.equal(onlyColumn(objects).type, 'text');
+  assert.equal(onlyColumn([{t: 'd', v: '2026-01-15'}, {t: 'd', v: '2026-01-16'}]).type, 'text');
+});
+
 test('describe: different values keep their kinds apart, by the exported key', () => {
   assert.equal(onlyColumn([number(1), text('1'), text('1'), text('a')]).distinct, 3);
   assert.equal(onlyColumn([date(46000), number(46000), date(46000)]).distinct, 2);
@@ -289,7 +330,7 @@ test('describe: a sparse sheet as wide and tall as Excel allows reads fast and s
   for (const row of [1, 3, 1048576]) maker.describe(XLSX, workbook, {0: row});
   const [described] = maker.describe(XLSX, workbook, {});
   const elapsed = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(elapsed < 200, 'took ' + elapsed + ' ms');
+  assert.ok(elapsed < 1000, 'took ' + elapsed + ' ms');  // red was 2,276 ms; 1 s leaves room on a loaded machine
   assert.equal(described.rowsFound, 2);
   assert.equal(described.columns.length, 2);
   assert.equal(described.firstRows.length, 3);  // XFC5 lies past the grid's 200 columns: rows 1..3
@@ -319,6 +360,15 @@ test('describe: headings that start unticked', () => {
   assert.deepEqual(sheet.columns.map(column => column.ticked),
     [true, false, false, false, false, false, true, false, true]);
   assert.equal(sheet.columns[1].heading, '');
+});
+
+test('describe: a very long digits-then-letter heading starts unticked at once (length checked first)', () => {
+  const heading = '1'.repeat(60000) + 'x';
+  const started = process.hrtime.bigint();
+  const [sheet] = maker.describe(XLSX, bookOf([[text(heading)], [number(1)]]), {});
+  const elapsed = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(sheet.columns[0].ticked, false);
+  assert.ok(elapsed < 1000, 'took ' + elapsed + ' ms');
 });
 
 test('describe: digits and dates stored as text start unticked, like numbers and dates', () => {
@@ -527,7 +577,7 @@ test('choicesFrom: an empty sheet is out whatever its tick', () => {
 });
 
 test('choicesFrom: column ticks keep headings; hide more and heading rows pass through', () => {
-  const choices = plantedChoices({hideMore: true, columnTicks: {[SALES]: [false, true]}});
+  const choices = plantedChoices({hideMore: true, columnTicks: {[SALES]: {row: 3, ticks: [false, true]}}});
   assert.equal(choices.hideMore, true);
   assert.deepEqual(choices.sheets[SALES].columns.slice(0, 3).map(column => column.keepName), [false, true, true]);
   assert.equal(choices.sheets[SALES].headingRow, 3);
@@ -581,11 +631,24 @@ test('makeStandIn: equal-width rows A..C and B..D, choice moved to row 3 by hand
 test('choicesFrom: column ticks from another heading row are ignored -> defaults (I1)', () => {
   const book = equalWidthBook();
   const sheets = maker.describe(XLSX, book, {0: 3});
-  const choices = maker.choicesFrom(sheets, {headingRows: {0: 1}, columnTicks: {0: [true, true, true]}});
+  const choices = maker.choicesFrom(sheets, {headingRows: {0: 1}, columnTicks: {0: {row: 1, ticks: [true, true, true]}}});
   assert.deepEqual(choices.sheets[0].columns.map(tick => tick.keepName), [true, false, false]);
   assert.deepEqual(leaksIn(maker.makeStandIn(XLSX, book, choices, seeded()), UNTICKED_AT_ROW_3), []);
-  const same = maker.choicesFrom(sheets, {headingRows: {0: 3}, columnTicks: {0: [false, true]}});
+  const same = maker.choicesFrom(sheets, {headingRows: {0: 3}, columnTicks: {0: {row: 3, ticks: [false, true]}}});
   assert.deepEqual(same.sheets[0].columns.map(tick => tick.keepName), [false, true, false]);
+});
+
+test('choicesFrom: column ticks made on another row are ignored even when headingRows matches the sheets (M1)', () => {
+  const book = equalWidthBook();
+  const sheets = maker.describe(XLSX, book, {0: 3});  // row 3: Region, the email and the long heading
+  const defaults = [true, false, false];
+  const stale = maker.choicesFrom(sheets, {headingRows: {0: 3}, columnTicks: {0: {row: 1, ticks: [true, true, true]}}});
+  assert.deepEqual(stale.sheets[0].columns.map(tick => tick.keepName), defaults);
+  assert.deepEqual(leaksIn(maker.makeStandIn(XLSX, book, stale, seeded()), UNTICKED_AT_ROW_3), []);
+  for (const given of [[true, true, true], {ticks: [true, true, true]}, {row: '3', ticks: [true, true, true]}]) {
+    const loose = maker.choicesFrom(sheets, {headingRows: {0: 3}, columnTicks: {0: given}});
+    assert.deepEqual(loose.sheets[0].columns.map(tick => tick.keepName), defaults, JSON.stringify(given));
+  }
 });
 
 // --- roundOutward ------------------------------------------------------------------------------------------------
@@ -672,6 +735,13 @@ test('dates: ascending stays ascending, descending stays descending (M3)', () =>
   const down = oneColumnOut(dayColumn(-2)).map(cell => cell.value);
   assert.deepEqual(down, [...down].sort((a, b) => b - a));
   assert.ok(new Set(up).size > 1 && new Set(down).size > 1);
+});
+
+test('firstRows: a 1904-system workbook shows its real dates in the grid', () => {
+  const [sheet] = maker.describe(XLSX, readOk(fixture('dates1904.xlsx')), {});
+  assert.equal(sheet.firstRows[0][0], 'Day');
+  assert.equal(sheet.firstRows[1][0], '2026-02-24');
+  assert.equal(sheet.firstRows[9][0], '2026-03-04');
 });
 
 test('dates: a 1904-system workbook gives the right days, written in the 1900 system', () => {
@@ -810,7 +880,7 @@ test('Review Focus 2: clashing and invalid names come out unique and valid, _abo
   add('x'.repeat(40), ['c']);
   add('a/b', ['d']);
   const choices = maker.choicesFrom(maker.describe(XLSX, book, {}),
-    {sheetTicks: {2: false}, columnTicks: {0: [true, true, true, false]}});
+    {sheetTicks: {2: false}, columnTicks: {0: {row: 1, ticks: [true, true, true, false]}}});
   const out = outputSheets(maker.makeStandIn(XLSX, book, choices, seeded()));
   assert.deepEqual(out.map(sheet => sheet.name), ['_about', '_about (2)', 'Sheet 2', 'Sheet 3', 'Sheet 4', 'Sheet 5']);
   assert.deepEqual(['A1', 'B1', 'C1', 'D1'].map(address => out[1].cells[address].value),

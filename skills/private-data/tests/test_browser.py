@@ -98,7 +98,32 @@ def folder(tmp_path_factory):
     encrypted[6] |= 1  # local header flag
     encrypted[encrypted.find(b'PK\x01\x02') + 8] |= 1  # central directory flag
     (where / 'encrypted.xlsx').write_bytes(bytes(encrypted))
+    (where / 'renamed-ods.xlsx').write_bytes(opendocument_sheet())
     return where
+
+
+def opendocument_sheet() -> bytes:
+    """An OpenDocument sheet SheetJS reads (bookType 'ods'): a zip the pick checks pass; the page reads xlsx/xlsm only."""
+    office = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
+    row = ('<table:table-row><table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>'
+           '</table:table-row>')
+    content = (f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {office}'
+               ' xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"'
+               ' xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">'
+               '<office:body><office:spreadsheet><table:table table:name="Sales">'
+               + row.format('Customer') + row.format(html.escape(SECRETS[0]))
+               + '</table:table></office:spreadsheet></office:body></office:document-content>')
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?><manifest:manifest'
+                ' xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">'
+                '<manifest:file-entry manifest:full-path="/"'
+                ' manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/></manifest:manifest>')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr('mimetype', 'application/vnd.oasis.opendocument.spreadsheet')
+        archive.writestr('META-INF/manifest.xml', manifest)
+        archive.writestr('styles.xml', f'<?xml version="1.0" encoding="UTF-8"?><office:document-styles {office}/>')
+        archive.writestr('content.xml', content)
+    return buffer.getvalue()
 
 
 @pytest.fixture(scope='module')
@@ -530,7 +555,8 @@ def test_with_its_scripts_blocked_the_picker_stays_off(opener, folder):
 
 
 @pytest.mark.parametrize('name, key', [('a.xls', 'P2'), ('protected.xlsx', 'P4'),
-                                       ('encrypted.xlsx', 'P4'), ('garbage.xlsx', 'P5')])
+                                       ('encrypted.xlsx', 'P4'), ('garbage.xlsx', 'P5'),
+                                       ('renamed-ods.xlsx', 'P5')])
 def test_a_refused_pick_shows_its_message_on_the_start_screen_only(maker, folder, name, key):
     pick(maker, folder / name, '#message')
     at_start_with(maker, maker.page.evaluate(f'MESSAGES.{key}'))

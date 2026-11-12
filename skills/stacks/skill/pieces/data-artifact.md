@@ -18,8 +18,8 @@ description: Data artifact: Claude's dashboard type, shared by link; the default
 ## Cons
 
 - The data lives on Claude's side: never for confidential data.
-- Readers need Claude access; no use offline.
-- Not on every surface: the dashboard stack's Fallback.
+- Readers need Claude access.
+- Not on every account: the dashboard stack's Fallback.
 
 ## Lessons
 

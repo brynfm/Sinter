@@ -13,7 +13,7 @@ description: Slides for a meeting or to send: a Slides artifact by default; a Po
 - Slides artifact: the default. Not confidential, no company template; shared by link, downloads as .pptx or PDF (check the download's layout on first use).
 - PowerPoint file: company template, colleagues edit in PowerPoint, shown offline or with no sign-in. Always when confidential.
 - HTML click-through: only for interactive content (a demo, a clickable prototype); colleagues cannot edit it.
-- Fallback: no Slides artifact on the surface -> the built-in pptx skill.
+- Fallback: Slides artifact missing on the account -> the built-in pptx skill.
 
 ## Not for
 

@@ -291,6 +291,36 @@ def test_check_refuses_a_version_that_is_not_three_numbers(tmp_path):
         assert_refused(make_book(tmp_path / 'book.xlsx', a2=a2))
 
 
+def test_check_refuses_a_version_number_over_four_digits_so_no_long_number_is_echoed(tmp_path):
+    assert check_stand_in.check(make_book(tmp_path / 'ok.xlsx', a2='Maker version: 9999.10.0')) == (
+        0, 'Stand-in from maker 9999.10.0.')
+    for a2 in ('Maker version: ' + '4' * 100 + '.0.0', 'Maker version: 1.' + '7' * 5 + '.0',
+               'Maker version: 1.0.' + '8' * 60):
+        assert_refused(make_book(tmp_path / 'book.xlsx', a2=a2))
+
+
+def test_check_refuses_a_zip_holding_one_part_name_twice(tmp_path):
+    sheet2 = SHEET.format(rows='<row r="1"><c r="A1"><v>1</v></c></row>')
+    with pytest.warns(UserWarning, match='Duplicate name'):
+        book = make_book(tmp_path / 'twice.xlsx', extra={'xl/worksheets/sheet2.xml': sheet2})
+    assert_refused(book)
+
+
+def test_check_refuses_a_shared_string_index_that_is_negative_or_not_plain_digits(tmp_path):
+    items = f'<si><t>{VERSION_TEXT}</t></si><si><t>{MARKER}</t></si>'
+    head = SHEET.split('<sheetData>')[0]
+
+    def book_with(a1_index: str, name: str) -> Path:
+        rows = (f'<row r="1"><c r="A1" t="s"><v>{a1_index}</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>0</v></c></row>')
+        return make_book(tmp_path / name, sheet_xml=f'{head}<sheetData>{rows}</sheetData></worksheet>',
+                         extra={'xl/sharedStrings.xml': SHARED.format(items=items)})
+
+    assert check_stand_in.check(book_with('1', 'ok.xlsx'))[0] == 0
+    for index, name in (('-1', 'negative.xlsx'), ('+1', 'plus.xlsx'), (' 1', 'space.xlsx')):
+        assert_refused(book_with(index, name))
+
+
 def test_check_refuses_with_no_arguments_or_two():
     for args in ([], ['a', 'b']):
         done = subprocess.run([sys.executable, '-I', str(SKILL / 'scripts' / 'check_stand_in.py'), *args],

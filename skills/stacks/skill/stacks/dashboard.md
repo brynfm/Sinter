@@ -14,7 +14,7 @@ description: Figures read at a glance from a table, once or on a refresh: a Data
 - Excel workbook: readers filter in Excel themselves; or the data is confidential -> built on the stand-in, real rows pasted in locally by the user. Travels with its data.
 - Hand HTML page (one self-contained file): must open with no account. Confidential with no Excel work -> the offline HTML dashboard, a gap (below).
 - Power BI: advice only. Source large or live, many viewers, row-level access.
-- Fallback: no Data artifact on the surface -> an Excel workbook or a plain HTML page.
+- Fallback: Data artifact missing on the account -> an Excel workbook or a plain HTML page.
 
 ## Not for
 

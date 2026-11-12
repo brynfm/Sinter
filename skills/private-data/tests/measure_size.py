@@ -20,6 +20,8 @@ EVIDENCE = ROOT / 'docs' / 'evidence' / 'j77' / 'max-file-bytes.md'
 SIZES_MB = (5, 10, 25, 50, 100)
 LIMIT_SECONDS = 60
 MEGABYTE = 1024 * 1024
+ROWS_PER_WRITE = 500
+HEADROOM = 512 * 1024  # stop this far under the target: deflate's buffer, the last rows and the zip directory
 COLUMNS = ('Customer', 'Region', 'Units', 'Price', 'Order date', 'Status', 'Notes', 'Amount')
 WORDS = ('north', 'south', 'east', 'west', 'harbour', 'mill', 'farm', 'supplies', 'holdings', 'trading', 'stock',
          'delivery', 'invoice', 'pallet', 'credit', 'site', 'office', 'order', 'shipped', 'awaiting', 'gate')
@@ -83,7 +85,10 @@ def row_xml(row: int, draw: random.Random) -> str:
 
 
 def build(path: Path, target_bytes: int) -> int:
-    """Streams rows into a level-6 deflated sheet until the file reaches target_bytes; returns the data rows."""
+    """Streams rows into a level-6 deflated sheet up to just under target_bytes; returns the data rows.
+
+    The file stays at or under target_bytes: the page refuses a file over its cap, so a size over it is never timed.
+    """
     draw = random.Random(target_bytes)
     rows = 0
     with open(path, 'wb') as handle:
@@ -95,10 +100,12 @@ def build(path: Path, target_bytes: int) -> int:
                                for c, name in enumerate(COLUMNS, start=1))
                 sheet.write((f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NS}">'
                              f'<sheetData><row r="1">{head}</row>').encode())
-                while handle.tell() < target_bytes:
-                    sheet.write(''.join(row_xml(rows + 2 + k, draw) for k in range(2000)).encode())
-                    rows += 2000
+                while handle.tell() < target_bytes - HEADROOM:
+                    sheet.write(''.join(row_xml(rows + 2 + k, draw) for k in range(ROWS_PER_WRITE)).encode())
+                    rows += ROWS_PER_WRITE
                 sheet.write(b'</sheetData></worksheet>')
+    if path.stat().st_size > target_bytes:
+        raise RuntimeError(f'{path.name}: {path.stat().st_size:,} bytes, over the {target_bytes:,} measured')
     return rows
 
 

@@ -2,6 +2,7 @@
 
 `python skills/private-data/build_page.py` writes the page and page.json under skill/;
 `--check` rebuilds in memory and exits 1 naming each differing file. `--root` = another tree (tests).
+Any other argument -> exit 2, nothing written.
 Stdlib only. Output bytes computed first, then written; LF; no BOM; same inputs -> same bytes.
 """
 import base64
@@ -74,31 +75,43 @@ def build(root: Path) -> dict[str, bytes]:
     if not version_match:
         raise BuildError(f'{MAKER} lacks const VERSION')
     version = version_match.group(1).decode('ascii')
-    if b'Maker version ' + version.encode('ascii') not in shell:
-        raise BuildError(f'{SHELL} footer must read "Maker version {version}"')
+    if shell.count(b'<p>Maker version ' + version.encode('ascii') + b'</p>') != 1:
+        raise BuildError(f'{SHELL} footer must read "<p>Maker version {version}</p>" once')
     styles = re.findall(rb'<style>(.*?)</style>', shell, re.DOTALL)
     if len(styles) != 1 or shell.count(b'<style') != 1:
         raise BuildError(f'{SHELL} must hold exactly one style block')
     policy = ("default-src 'none'; script-src 'sha256-%s' 'sha256-%s'; style-src 'sha256-%s'; img-src data:; "
               "form-action 'none'; base-uri 'none'" % (sha256_base64(sheetjs), sha256_base64(maker),
                                                        sha256_base64(styles[0]))).encode('ascii')
-    page = shell.replace(PLACEHOLDERS[0], b'<script>' + sheetjs + b'</script>')
+    # Policy into the shell first: a later replace over the whole page would also rewrite placeholder text inside a
+    # script and break its hash. Neither script holds `<script` (checked above), so the script replaces stay in the shell.
+    page = shell.replace(PLACEHOLDERS[2], b'content="' + policy + b'"')
+    page = page.replace(PLACEHOLDERS[0], b'<script>' + sheetjs + b'</script>')
     page = page.replace(PLACEHOLDERS[1], b'<script>' + maker + b'</script>')
-    page = page.replace(PLACEHOLDERS[2], b'content="' + policy + b'"')
+    for name, script in ((SHEETJS, sheetjs), (MAKER, maker)):
+        if page.count(b'<script>' + script + b'</script>') != 1:
+            raise BuildError(f'{name} is not inlined exactly as read')
     info = {'name': PAGE_NAME, 'version': version, 'bytes': len(page), 'sha256': hashlib.sha256(page).hexdigest(),
             'sheetjs': {'version': version_line.group(1), 'sha256': sheetjs_sha256}}
     return {PAGE: page, PAGE_JSON: (json.dumps(info, indent=2) + '\n').encode('utf-8')}
 
 
 def main(argv: list[str]) -> int:
-    check = '--check' in argv
+    check = False
     root = DEFAULT_ROOT
-    if '--root' in argv:
-        position = argv.index('--root')
-        if position + 1 >= len(argv):
+    remaining = list(argv)
+    while remaining:  # any argument but --check and --root <folder> -> exit 2 before anything is written
+        argument = remaining.pop(0)
+        if argument == '--check':
+            check = True
+        elif argument == '--root' and remaining:
+            root = Path(remaining.pop(0))
+        elif argument == '--root':
             print('--root needs a folder')
             return 2
-        root = Path(argv[position + 1])
+        else:
+            print(f'build_page: unknown argument {argument!r}; use --check, --root <folder>')
+            return 2
     try:
         outputs = build(root)
     except BuildError as error:

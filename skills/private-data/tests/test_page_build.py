@@ -247,6 +247,73 @@ def test_build_refuses_a_vendored_file_that_differs_from_its_recorded_hash(tmp_p
         build_page.build(tmp_path)
 
 
+def edit_part(tmp: Path, relative: str, old: bytes, new: bytes) -> None:
+    part = tmp / relative
+    data = part.read_bytes()
+    assert data.count(old) >= 1, f'{old!r} not in {relative}'
+    part.write_bytes(data.replace(old, new, 1))
+
+
+SHELL_PART = 'skills/private-data/page/shell.html'
+MAKER_PART = 'skills/private-data/page/maker.js'
+SOURCE_PART = 'third-party/sheetjs/SOURCE.md'
+
+
+@pytest.mark.parametrize('relative, old, new, said', [
+    (SHELL_PART, b'</head>', b'\r\n</head>', 'holds CR'),
+    (MAKER_PART, b"'use strict';", b"'use strict';\r", 'holds CR'),
+    (MAKER_PART, b"'use strict';", b"'use strict'; // <script>", 'holds a script tag'),
+    (MAKER_PART, b"'use strict';", b"'use strict'; // </SCRIPT", 'holds a script tag'),
+    (MAKER_PART, b"'use strict';", b"'use strict';\x00", 'holds NUL or CR'),
+    (SHELL_PART, b'<script>/*MAKER*/</script>', b'', 'exactly once'),
+    (SHELL_PART, b'content="/*CSP*/"', b'content="/*CSP*/" content="/*CSP*/"', 'exactly once'),
+    (SHELL_PART, b'</body>', b'<script></script></body>', 'exactly the two script placeholders'),
+    (SOURCE_PART, b'Version: ', b'Release: ', 'lacks the sha256 or Version line'),
+    (MAKER_PART, b"const VERSION = '", b"let VERSION = '", 'lacks const VERSION'),
+    (SHELL_PART, b'<p>Maker version 1.0.0</p>', b'<p>Maker version 1.0.0.1</p>', 'footer must read'),
+    (SHELL_PART, b'<p>Maker version 1.0.0</p>', b'<p>Maker version 1.0.01</p>', 'footer must read'),
+    (SHELL_PART, b'</head>', b'<style></style></head>', 'exactly one style block'),
+])
+def test_build_refuses_each_bad_input_with_its_reason(tmp_path, relative, old, new, said):
+    copy_parts(tmp_path)
+    edit_part(tmp_path, relative, old, new)
+    with pytest.raises(build_page.BuildError, match=re.escape(said)):
+        build_page.build(tmp_path)
+
+
+def test_build_refuses_a_missing_part_and_the_scripts_out_of_order(tmp_path):
+    copy_parts(tmp_path)
+    (tmp_path / SOURCE_PART).unlink()
+    with pytest.raises(build_page.BuildError, match='cannot read'):
+        build_page.build(tmp_path)
+    copy_parts(tmp_path)
+    shell = tmp_path / SHELL_PART
+    data = shell.read_bytes().replace(b'<script>/*SHEETJS*/</script>', b'<script>/*SWAP*/</script>')
+    data = data.replace(b'<script>/*MAKER*/</script>', b'<script>/*SHEETJS*/</script>')
+    shell.write_bytes(data.replace(b'<script>/*SWAP*/</script>', b'<script>/*MAKER*/</script>'))
+    with pytest.raises(build_page.BuildError, match='must come before'):
+        build_page.build(tmp_path)
+
+
+def test_a_policy_placeholder_inside_maker_js_stays_as_written_and_its_hash_holds(tmp_path):
+    copy_parts(tmp_path)
+    edit_part(tmp_path, MAKER_PART, b"'use strict';", b"'use strict'; // content=\"/*CSP*/\"")
+    maker = (tmp_path / MAKER_PART).read_bytes()
+    page = build_page.build(tmp_path)[build_page.PAGE]
+    assert page.count(b'<script>' + maker + b'</script>') == 1
+    assert ("'sha256-" + build_page.sha256_base64(maker) + "'").encode('ascii') in page
+
+
+@pytest.mark.parametrize('argv', [['--chek'], ['--check', '--extra'], ['-c'], ['check']])
+def test_an_unknown_argument_exits_2_and_writes_nothing(tmp_path, argv, capsys):
+    copy_parts(tmp_path)
+    page = tmp_path / 'skills' / 'private-data' / 'skill' / 'stand-in-maker.html'
+    page.write_bytes(b'old')
+    assert build_page.main(argv + ['--root', str(tmp_path)]) == 2
+    assert page.read_bytes() == b'old'
+    assert 'wrote' not in capsys.readouterr().out
+
+
 def test_write_mode_writes_the_two_files(tmp_path):
     copy_parts(tmp_path)
     for name in ('stand-in-maker.html', 'page.json'):

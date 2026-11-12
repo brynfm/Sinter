@@ -18,7 +18,8 @@ MAX_PART_BYTES = 50 * 1024 * 1024  # by ZipInfo.file_size, before any read; the 
 MAX_PARTS = 2000
 MAX_TOTAL_BYTES = 200 * 1024 * 1024  # declared sizes of all parts together
 MAX_TEXT_CHARS = 200  # a cell read here: longer is never a marker
-VERSION_LINE = re.compile(r'Maker version: ([0-9]+\.[0-9]+\.[0-9]+)')
+VERSION_LINE = re.compile(r'Maker version: ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})')  # bounded: the number is printed
+SHARED_INDEX = re.compile(r'[0-9]{1,9}')  # plain digits: no sign, no space, so no index from the end
 MAIN = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 RELATIONSHIPS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
 REL_ID = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
@@ -99,6 +100,8 @@ def cell_text(book: zipfile.ZipFile, cell: ET.Element, shared: list[str] | None)
     if kind == 's':
         if shared is None:
             raise Refused
+        if SHARED_INDEX.fullmatch(value.text) is None:
+            raise Refused
         return shared[int(value.text)]
     raise Refused
 
@@ -108,6 +111,8 @@ def check(path: Path) -> tuple[int, str]:
     try:
         with zipfile.ZipFile(path) as book:
             infos = book.infolist()
+            if len({info.filename for info in infos}) != len(infos):  # a name twice: readers may take either copy
+                raise Refused
             if len(infos) > MAX_PARTS or any(info.file_size > MAX_PART_BYTES for info in infos):
                 raise Refused
             if sum(info.file_size for info in infos) > MAX_TOTAL_BYTES:

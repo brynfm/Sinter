@@ -90,6 +90,8 @@ function checkPick(name, size, head) {
   return null;
 }
 
+const BOOK_TYPES = ['xlsx', 'xlsm'];  // SheetJS names an .xlsm 'xlsx'; an OpenDocument or .xlsb zip -> P5 (spec v1 input)
+
 /** {ok: true, workbook} or {ok: false, message: 'P4' | 'P5'}. Never passes on the reader's error text. */
 function readWorkbook(XLSX, bytes) {
   if (startsWith(bytes, PROTECTED_HEAD)) return {ok: false, message: 'P4'};
@@ -102,6 +104,7 @@ function readWorkbook(XLSX, bytes) {
     return {ok: false, message: /password|encrypt/i.test(said) ? 'P4' : 'P5'};
   }
   if (!workbook || !Array.isArray(workbook.SheetNames) || !workbook.Sheets) return {ok: false, message: 'P5'};
+  if (!BOOK_TYPES.includes(workbook.bookType)) return {ok: false, message: 'P5'};  // only the proven parser's output
   return {ok: true, workbook};
 }
 
@@ -112,7 +115,7 @@ function cellKind(XLSX, cell) {
   if (!cell || cell.t === 'z' || cell.t === 'e' || cell.v === undefined || cell.v === null) return null;
   if (cell.t === 's') return cell.v === '' ? null : 'text';
   if (cell.t === 'n') return typeof cell.z === 'string' && XLSX.SSF.is_date(cell.z) ? 'date' : 'number';
-  if (cell.t === 'd') return 'date';
+  if (cell.t === 'd') return typeof cell.v === 'number' ? 'date' : 'text';  // a Date object: no serial, fail closed
   if (cell.t === 'b') return 'boolean';
   return 'text';  // unknown: fail closed
 }
@@ -177,9 +180,9 @@ function displayText(XLSX, cell, date1904) {
 
 function headingStartsTicked(kind, heading) {
   const trimmed = heading.trim();
-  if (trimmed === '' || kind === 'number' || kind === 'date') return false;
-  if (DIGITS.test(trimmed) || NUMERIC_DATE.test(trimmed) || MONTH_DATE.test(trimmed)) return false;
-  return !trimmed.includes('@') && trimmed.length <= LONG_HEADING;
+  if (trimmed === '' || kind === 'number' || kind === 'date' || trimmed.length > LONG_HEADING) return false;
+  if (DIGITS.test(trimmed) || NUMERIC_DATE.test(trimmed) || MONTH_DATE.test(trimmed)) return false;  // after the length test: DIGITS is quadratic on long text
+  return !trimmed.includes('@');
 }
 
 function columnType(counts) {
@@ -587,12 +590,18 @@ function previewRows(XLSX, standIn) {
   });
 }
 
+/** A sheet's screen column ticks {row, ticks}: the booleans when made on its described heading row, else none. */
+function ticksOnRow(sheet, given) {
+  return given && given.row === sheet.headingRow && Array.isArray(given.ticks) ? given.ticks : [];
+}
+
 /**
  * The confirm screen's ticks -> makeStandIn's choices. Visible sheet: always in, tick = keep its name. Hidden
  * sheet: tick = in with its name, else left out everywhere. Empty sheet: out. Column tick = keep its heading.
  * Anything the screen does not say -> describe's default. Heading row = the one `sheets` were described at: a new
- * row means describe again. Column ticks belong to one row: screen headingRows naming another row for a sheet ->
- * its columnTicks are ignored (defaults). Each tick carries its row and heading text; makeStandIn checks both (I1).
+ * row means describe again. Column ticks belong to one row: screen columnTicks[index] = {row, ticks}; a row other
+ * than the sheet's described one, or screen headingRows naming another row -> ticks ignored (defaults). Each choice
+ * tick carries its row and heading text; makeStandIn checks both (I1).
  */
 function choicesFrom(sheets, screen) {
   const given = screen || {};
@@ -606,7 +615,7 @@ function choicesFrom(sheets, screen) {
       const include = sheet.state === 'visible' || (sheet.state === 'hidden' && tick);
       const screenRow = headingRows[sheet.index];
       const otherRow = screenRow !== undefined && validHeadingRow(screenRow) !== sheet.headingRow;
-      const ticks = (!otherRow && columnTicks[sheet.index]) || [];
+      const ticks = otherRow ? [] : ticksOnRow(sheet, columnTicks[sheet.index]);
       return {
         index: sheet.index, include, keepName: include && tick,
         headingRow: validHeadingRow(sheet.headingRow),
@@ -742,7 +751,7 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     return typeof tick === 'boolean' ? tick : sheet.ticked;
   };
   const columnTicksOf = sheet => {
-    const given = state.screen.columnTicks[sheet.index] || [];
+    const given = ticksOnRow(sheet, state.screen.columnTicks[sheet.index]);
     return sheet.columns.map((column, c) => (typeof given[c] === 'boolean' ? given[c] : column.ticked));
   };
   const checkbox = (className, data, checked) => {
@@ -839,9 +848,10 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     if (box.classList.contains('sheet-tick')) {
       state.screen.sheetTicks[index] = box.checked;
     } else if (box.classList.contains('column-tick')) {
-      const ticks = columnTicksOf(sheetOf(index));
+      const sheet = sheetOf(index);
+      const ticks = columnTicksOf(sheet);
       ticks[Number(box.dataset.column)] = box.checked;
-      state.screen.columnTicks[index] = ticks;
+      state.screen.columnTicks[index] = {row: sheet.headingRow, ticks};  // ticks stand for this row only (M1)
     }
   };
 

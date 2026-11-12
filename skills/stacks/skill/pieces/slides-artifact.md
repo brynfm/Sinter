@@ -20,7 +20,7 @@ description: Slides artifact: Claude's deck type, fast and shared by link, downl
 
 - The download's layout may shift: check it on first use.
 - Never for confidential figures: stand-in work gives a PowerPoint file only (the private-data skill).
-- No company template or masters.
+- A company template: `pptx-file`.
 
 ## Lessons
 
