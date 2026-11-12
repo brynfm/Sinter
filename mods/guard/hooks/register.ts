@@ -1,6 +1,7 @@
 // The guard (design §4): refuses shell commands (SHELL_TOOLS: Bash, PowerShell, Monitor) that break the shared-tree
 // rules. Parsing and judging are pure (shell.ts, rules.ts); this file reads the session's directory and which repositories are set
-// up for /sessions. It fails open: any error lets the command through and leaves a line in the error log.
+// up for /sessions. A disk it cannot read lets the command through; a crash in its own check refuses the command
+// (crash.ts, j112). Either leaves a line in the error log.
 
 import type { EngineInterface, Register } from 'claude-code'
 import { parse, resolvePath, SHELL_TOOLS, type Shell } from './shell.ts'
@@ -10,10 +11,12 @@ import { registerWorktrees } from './worktrees.ts'
 import { driveTool } from './drivesearch.ts'
 import { sessionsMode } from './sessionsmode.ts'
 import { registerLeftovers } from './leftovers.ts'
+import { crashStreak } from './crash.ts'
 
 const CACHE_MS = 60_000
 const LOG_LINES = 50
 const known = new Map<string, { at: number; value: boolean }>()
+const streak = crashStreak()
 
 const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`)
 
@@ -94,48 +97,56 @@ const log = async ($: EngineInterface, command: string, error: unknown) => {
   }
 }
 
-// Each piece fails open on its own: no directory or no disk turns the git rules off, never the python rule.
+// Each disk piece fails open on its own: no directory or no disk turns the git rules off, never the python rule.
+// A throw anywhere else is a bug in the check: the command is refused (crash.ts).
 const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null> => {
-  const switched = sessionsMode(command) // G6: raw text, needs no parse or disk
-  if (switched) return switched
   try {
-    let cwd: string | null = null
-    try {
-      cwd = absolute(await $.session.cwd())
-    } catch (error) {
-      await log($, command, error)
-    }
-    const parsed = parse(command, shell, { cwd, home: await home($).catch(() => undefined) })
-    for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject($, dir)) return AUTONOMOUS_PUSH
-    const projects = new Map<string, boolean>()
-    for (const dir of gitDirs(parsed)) {
-      try {
-        projects.set(dir, await sessionsProject($, dir))
-      } catch (error) {
-        await log($, command, error)
-      }
-    }
-    const sessionsAt = (dir: string) => projects.get(dir)
-    // The rules ask what paths are (folder or file); each pass answers the paths the last one asked, until a
-    // pass asks nothing new. A path that cannot be read stays unknown.
-    const kinds = new Map<string, ReturnType<KindOf>>()
-    for (let pass = 0; pass < 4; pass++) {
-      const asked: string[] = []
-      const deny = judge(parsed, sessionsAt, path => {
-        if (!kinds.has(path)) asked.push(path)
-        return kinds.get(path)
-      })
-      if (asked.length === 0) return deny
-      for (const path of asked) kinds.set(path, (await $.fs.stat(path).catch(() => undefined))?.kind)
-    }
-    return judge(parsed, sessionsAt, path => kinds.get(path))
+    const deny = await judgeCommand($, command, shell)
+    streak.judged()
+    return deny
   } catch (error) {
     await log($, command, error)
-    return null
+    return streak.failed('throw')
   }
 }
 
-// G5 for the search tools. Fails open as `verdict` does.
+const judgeCommand = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null> => {
+  const switched = sessionsMode(command) // G6: raw text, needs no parse or disk
+  if (switched) return switched
+  let cwd: string | null = null
+  try {
+    cwd = absolute(await $.session.cwd())
+  } catch (error) {
+    await log($, command, error)
+  }
+  const parsed = parse(command, shell, { cwd, home: await home($).catch(() => undefined) })
+  for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject($, dir)) return AUTONOMOUS_PUSH
+  const projects = new Map<string, boolean>()
+  for (const dir of gitDirs(parsed)) {
+    try {
+      projects.set(dir, await sessionsProject($, dir))
+    } catch (error) {
+      await log($, command, error)
+    }
+  }
+  const sessionsAt = (dir: string) => projects.get(dir)
+  // The rules ask what paths are (folder or file); each pass answers the paths the last one asked, until a
+  // pass asks nothing new. A path that cannot be read stays unknown.
+  const kinds = new Map<string, ReturnType<KindOf>>()
+  for (let pass = 0; pass < 4; pass++) {
+    const asked: string[] = []
+    const deny = judge(parsed, sessionsAt, path => {
+      if (!kinds.has(path)) asked.push(path)
+      return kinds.get(path)
+    })
+    if (asked.length === 0) return deny
+    for (const path of asked) kinds.set(path, (await $.fs.stat(path).catch(() => undefined))?.kind)
+  }
+  return judge(parsed, sessionsAt, path => kinds.get(path))
+}
+
+// G5 for the search tools. Fails open on any error, a crash too: a search the check could not judge runs (j112 kept
+// the crash refusal to shell commands).
 const walkVerdict = async ($: EngineInterface, tool: string, path?: string, pattern?: string): Promise<string | null> => {
   try {
     const cwd = absolute(await $.session.cwd())
@@ -175,6 +186,14 @@ export const register: Register = (on, options) => {
         if (deny) return { deny }
       }
       return next(e)
-    }).catch(($, e, next) => next(e))
+    }).catch(async ($, e, next) => {
+      // The check threw outside `verdict` or overran its budget (crash.ts): a throw refuses, a timeout passes.
+      // Once the tool was reached (`called`) nothing is refused after the fact.
+      if (next.called) return next(e)
+      const deny = streak.failed(next.error.kind)
+      const command = (e as { command?: unknown }).command
+      await log($, typeof command === 'string' ? command : '', next.error.message ?? next.error.kind)
+      return deny ? { deny } : next(e)
+    })
   }
 }
