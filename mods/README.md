@@ -144,8 +144,8 @@ browser for the full page. The side bar shows the same page for the first worksp
 setting `claudeBoard.dashboardFolder` names another. Click a session to go to its tab in VS Code.
 
 In the side bar the header's gauges are controls: the day's limit and total (`−` `+`, or `set` when there is no
-total), and the daily usage budget (`5 d` `7 d` `off`: a fifth or a seventh of the seven-day window a day, or
-none). Each click writes a request beside the page; the coordinator mod applies it within ten seconds
+total). The System fold holds the daily usage budget (`5 d` `7 d` `off`: a fifth or a seventh of the seven-day
+window a day, or none). Each click writes a request beside the page; the coordinator mod applies it within ten seconds
 (`sessions.py requests`), and the side bar says `pending` until it has. Once today's share is spent, the coordinator
 mod tells you and the coordinator once: a warning, the day runs on; only you or the coordinator pause it. Every
 session's mod saves its usage reading for this in the project's sessions database (`sessions.py usage`).
@@ -193,7 +193,7 @@ fonts: the chat goes to VS Code's font and the side bar's board follows. All thr
 state colour means the same in each.
 A board or roadmap page in a browser shows the theme chosen in VS Code; its switch overrides that until VS Code's changes. Dim text stays readable on a poor screen: `cide-look/test/contrast.test.js` holds every
 text and icon colour to a contrast floor against the ground it sits on, and `cide-look/test/tokens.test.js` does the
-same for the two pages. To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
+same for the two pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run `python build/make_themes.py`: it writes
 the three theme files, the colour block at the top of each page's `style.css`, and the same block in the board view's
 waiting note (`vscode-board/extension.ts`: build after it).
 
