@@ -221,16 +221,17 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return out
   }
 
-  const idleOf = (s: BoardSession, board: Board): number => since(s.idleMinutes, board) ?? Infinity
-
   const sorted = (board: Board): BoardSession[] => {
     const rank = (s: BoardSession): number => {
       if (busyNow(s)) return 0
       if (needsYou(s)) return 1
       return { busy: 0, cleared: 2, queued: 3, empty: 4, unknown: 5 }[kindOf(s)]
     }
+    // The idle time as the board gave it: the time since then is the same for every session, and a clock read per
+    // session put two equally idle ones in either order.
+    const idle = (s: BoardSession): number => s.idleMinutes ?? Infinity
     return [...board.sessions].sort(
-      (a, b) => rank(a) - rank(b) || idleOf(a, board) - idleOf(b, board) || nameOf(a).localeCompare(nameOf(b)),
+      (a, b) => rank(a) - rank(b) || idle(a) - idle(b) || nameOf(a).localeCompare(nameOf(b)),
     )
   }
 
@@ -2029,8 +2030,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // A closed session: its name, reopen in the side bar, what it holds. `tag` is plain `li` in the Not running list
   // (its markup as before spaces), `li.row.gone` inside a space.
-  // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden.
-  const goneSummary = (count: number): string => (count > 0 ? `Not running ${count}` : '')
+  // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden. `holding`: how many hold
+  // open or queued work, so the shut fold says what waits inside it (D8).
+  const goneSummary = (count: number, holding: number): string =>
+    count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
   const goneRow = (g: BoardGone, tag = 'li'): HTMLElement => h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
     vscode ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
       onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
@@ -2160,7 +2163,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const inSpaces = Boolean(board && boardView(board, sessionsView.read()) === 'space')
     const goneBox = document.getElementById('gone-box') // an older index.html has none
     if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
-    byId('gone-title').textContent = goneSummary(gone.length)
+    byId('gone-title').textContent = goneSummary(gone.length, gone.filter(g => g.open || g.queued).length)
     fill(byId('gone'), inSpaces ? [] : gone.map(g => goneRow(g)))
   }
 
@@ -2205,24 +2208,25 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     setIcon(needs > 0 ? 'needs' : data && stale ? 'stale' : 'ok')
   }
 
-  // The tab icon's colours: the page tokens of the theme showing (`read`: a token's value, any spacing); a token
-  // that reads empty (no stylesheet yet) takes the hex beside it.
-  const ICON_COLOURS: [key: 'ground' | 'mark' | 'needs' | 'stale', token: string, fallback: string][] =
-    [['ground', '--scrim', '#000'], ['mark', '--accent', '#9fb3c8'], ['needs', '--amber', '#ffdd7c'], ['stale', '--red', '#f96c59']]
-  const iconColours = (read: (token: string) => string | null | undefined): Record<'ground' | 'mark' | 'needs' | 'stale', string> => {
+  // The tab icon's colours: the page tokens of the theme showing (`read`: a token's value, any spacing). A token that
+  // reads empty (no stylesheet yet): null, no icon; the page writes no colour of its own.
+  const ICON_COLOURS: [key: 'ground' | 'mark' | 'needs' | 'stale', token: string][] =
+    [['ground', '--scrim'], ['mark', '--accent'], ['needs', '--amber'], ['stale', '--red']]
+  const iconColours = (read: (token: string) => string | null | undefined): Record<'ground' | 'mark' | 'needs' | 'stale', string> | null => {
     const out = { ground: '', mark: '', needs: '', stale: '' }
-    for (const [key, token, fallback] of ICON_COLOURS) out[key] = (read(token) ?? '').trim() || fallback
-    return out
+    for (const [key, token] of ICON_COLOURS) out[key] = (read(token) ?? '').trim()
+    return Object.values(out).every(Boolean) ? out : null
   }
 
   let iconState: string | null = null
   const setIcon = (state: 'needs' | 'stale' | 'ok'): void => {
     if (state === iconState || vscode) return
+    const colours = iconColours(name => getComputedStyle(document.documentElement).getPropertyValue(name))
+    if (!colours) return // the state is not kept: the next tick draws it
     iconState = state
     const c = document.createElement('canvas')
     c.width = c.height = 32
     const g = c.getContext('2d')! // a new canvas always has a 2d context
-    const colours = iconColours(name => getComputedStyle(document.documentElement).getPropertyValue(name))
     g.fillStyle = colours.ground
     g.fillRect(0, 0, 32, 32)
     g.fillStyle = colours.mark
