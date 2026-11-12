@@ -7,10 +7,11 @@ handing each other work).
   of the whole index, a revert that can discard another session's edits, Python started with no program. It acts
   only in projects /sessions has set up. In every project it refuses a search over a whole drive or home folder
   (`find /`, `grep -r x ~`, `Get-ChildItem -Recurse C:\`, Glob or Grep there), which can run for hours and slow the
-  whole machine, and says where to look instead. In every project it also refuses headless `claude -p` without an
-  explicit non-Fable `--model` (`--model opus`): run on Fable, it bills usage credits without asking. When a
-  subagent reports, it stops any background command that agent left running. It also caps each subagent's context in every project: past 80% of the
-  cap the agent is told its context, at the cap its tool calls are refused and it reports (option
+  whole machine, and says where to look instead. In every project it also refuses `claude` (with `-p` or without:
+  a tool call has no terminal, so every run there is headless) without an explicit non-Fable `--model`
+  (`--model opus`): run on Fable, it bills usage credits without asking. The model must be written out: a
+  `--model $VAR` is refused as unreadable. When a subagent reports, it stops any background command that agent
+  left running. It also caps each subagent's context in every project: past 80% of the cap the agent is told its context, at the cap its tool calls are refused and it reports (option
   `agentContextCap`; a brief's `Context cap: Nk` line overrides it). After each Agent call of the main conversation
   it tells the controller when agent worktrees (`.claude/worktrees/agent-*`) have nothing unmerged, are removable,
   kept a day or too many, with the command that removes the merged ones (`sessions.py worktrees --clean [NAME]`;

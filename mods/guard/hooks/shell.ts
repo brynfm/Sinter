@@ -620,7 +620,9 @@ const build = (
     out.push(env.length > 0 ? { argv, stdin, dir, shell, env } : { argv, stdin, dir, shell })
     const name = cmdName(argv[0])
     if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
-    else out.push(...nested(name, argv, shell, dir, home, stdin, st))
+    // A prefix's assignments reach what the command starts (`X=1 bash -c "..."`).
+    else for (const child of nested(name, argv, shell, dir, home, stdin, st))
+      out.push(env.length > 0 ? { ...child, env: [...env, ...(child.env ?? [])] } : child)
   }
 
   for (const tok of toks) {
