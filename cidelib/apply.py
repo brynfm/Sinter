@@ -232,15 +232,21 @@ def _save_json(path: Path, data):
 def record_sandbox_rule(ctx, record) -> None:
     """`install --sandbox --apply`, after the apply: the machine's list names rules/sandbox.md from now on (CIDE #21).
     A local machine's is its own copy (machine_source), never a repo list named local. A local list laid over a kind
-    takes it: this machine's own, never every machine of its kind (j104)."""
+    takes it as `rules_add` (j114), so a rule added to the kind later still arrives; a `rules` key the local list
+    already has is appended to as before (it names every rule itself)."""
     path, name = machine_source(record, ctx.cide, ctx.data)
     listed = read_json(path, f'The machine list "{name}"')
     rules = list(listed.get('rules', []))
-    if ctx.overlay_path is not None:
-        path, own = ctx.overlay_path, read_json(ctx.overlay_path, 'The local list')
-        rules, listed = list(own.get('rules', rules)), own
-    if SANDBOX_RULE not in rules:
-        _save_json(path, {**listed, 'rules': [*rules, SANDBOX_RULE]})
+    if ctx.overlay_path is None:
+        if SANDBOX_RULE not in rules:
+            _save_json(path, {**listed, 'rules': [*rules, SANDBOX_RULE]})
+        return
+    path, own = ctx.overlay_path, read_json(ctx.overlay_path, 'The local list')
+    if 'rules' in own:
+        if SANDBOX_RULE not in own['rules']:
+            _save_json(path, {**own, 'rules': [*own['rules'], SANDBOX_RULE]})
+    elif SANDBOX_RULE not in rules and SANDBOX_RULE not in own.get('rules_add', []):
+        _save_json(path, {**own, 'rules_add': [*own.get('rules_add', []), SANDBOX_RULE]})
 
 
 def _slug(heading: str) -> str:

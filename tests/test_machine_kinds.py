@@ -174,7 +174,17 @@ def test_install_sandbox_records_the_rule_in_the_local_list_not_the_kind(tmp_pat
     code, out = world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)
     assert code == 0, out
     assert read(world, 'machines/windows.json') == KIND
-    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules': ['profile', 'one', 'sandbox']}
+    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}
+    world.machine({**KIND, 'rules': ['profile', 'one', 'later']}, 'windows')  # a rule added to the kind later
+    assert config.load(world.cide, world.env, 'windows').machine['rules'] == ['profile', 'one', 'later', 'sandbox']
+
+
+def test_install_sandbox_leaves_a_rules_key_the_local_list_already_has(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    world = kind_world(tmp_path, {**OWN, 'rules': ['one']})
+    world.cide_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
+    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules': ['one', 'sandbox']}
 
 
 def test_an_old_name_with_the_local_list_plans_what_its_old_list_did(tmp_path, monkeypatch):
@@ -269,3 +279,91 @@ def test_status_and_adopt_on_an_old_name_record_with_no_local_list(tmp_path):
     world.live_file('skills/new/SKILL.md', 'N')
     assert world.run('adopt', 'skills/new')[0] == 0
     assert read(world, 'machines/windows.json')['skills'] == ['new']
+
+
+# -- j114: `<key>_add` / `<key>_remove` in the local list
+
+def merged(world, **own):
+    """The machine dict as load builds it: the windows kind with the local list (OWN + `own`) laid over."""
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+    return config.load(world.cide, world.env, 'windows').machine
+
+
+def refusal(world, **own):
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+    try:
+        config.load(world.cide, world.env, 'windows')
+    except config.Refusal as error:
+        return str(error)
+    raise AssertionError('no Refusal')
+
+
+def test_add_appends_to_the_kinds_list_in_given_order(tmp_path):
+    world = kind_world(tmp_path)
+    assert merged(world, rules_add=['b', 'a'])['rules'] == ['profile', 'one', 'b', 'a']
+
+
+def test_remove_drops_listed_items_and_an_absent_one_is_no_error(tmp_path):
+    world = kind_world(tmp_path)
+    assert merged(world, rules_remove=['one', 'nothing'])['rules'] == ['profile']
+
+
+def test_add_and_remove_together_and_an_item_already_there_is_not_doubled(tmp_path):
+    world = kind_world(tmp_path)
+    assert merged(world, rules_add=['one', 'new', 'new'], rules_remove=['profile'])['rules'] == ['one', 'new']
+
+
+def test_a_remove_wins_over_an_add_of_the_same_item(tmp_path):
+    world = kind_world(tmp_path)
+    assert merged(world, rules_add=['new'], rules_remove=['new'])['rules'] == ['profile', 'one']
+
+
+def test_the_local_list_own_key_replaces_then_add_then_remove_apply(tmp_path):
+    world = kind_world(tmp_path)
+    got = merged(world, rules=['x', 'y'], rules_add=['z'], rules_remove=['x'])
+    assert got['rules'] == ['y', 'z']
+
+
+def test_any_string_list_key_of_the_kind_takes_them(tmp_path):
+    world = kind_world(tmp_path)
+    world.machine({**KIND, 'skills': ['s1', 's2'], 'vscode_extensions': ['a.b']}, 'windows')
+    got = merged(world, skills_remove=['s1'], vscode_extensions_add=['c.d'])
+    assert got['skills'] == ['s2'] and got['vscode_extensions'] == ['a.b', 'c.d']
+
+
+def test_the_suffix_keys_never_reach_the_merged_machine(tmp_path):
+    world = kind_world(tmp_path)
+    got = merged(world, rules_add=['a'], rules_remove=['one'])
+    assert not [key for key in got if key.endswith(('_add', '_remove'))]
+
+
+def test_a_suffix_key_that_is_not_a_list_of_strings_is_refused_naming_key_and_file(tmp_path):
+    world = kind_world(tmp_path)
+    for bad in ('one', [1], {'a': 'b'}):
+        text = refusal(world, rules_add=bad)
+        assert '"rules_add"' in text and posix(world.cide / config.LOCAL_LIST_DEFAULT) in text, text
+    assert '"rules_remove"' in refusal(world, rules_remove='one')
+
+
+def test_a_suffix_key_for_a_key_the_kind_has_no_list_for_is_refused(tmp_path):
+    world = kind_world(tmp_path)
+    assert '"nothing_add"' in refusal(world, nothing_add=['a'])
+    assert '"system_remove"' in refusal(world, system_remove=['a'])  # a string in the kind
+    assert '"settings_add"' in refusal(world, settings_add=['a'])  # an object in the kind
+
+
+def test_settings_remove_keeps_its_own_meaning(tmp_path):
+    world = kind_world(tmp_path)
+    assert merged(world, settings_remove=['a.b'])['settings_remove'] == ['a.b']
+
+
+def test_a_machine_file_with_a_suffix_key_is_refused(tmp_path):
+    world = kind_world(tmp_path)
+    source = tmp_path / 'mine.json'
+    source.write_text(json.dumps({**KIND, 'rules_add': ['a']}), encoding='utf-8')
+    try:
+        config.load(world.cide, world.env, 'local', machine_file=source)
+    except config.Refusal as error:
+        assert 'only a local list laid over its kind' in str(error) and '"rules_add"' in str(error), error
+    else:
+        raise AssertionError('no Refusal')
