@@ -1331,6 +1331,8 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
   return coldRefusal(reach, number, e.text.length)
 }
 
+const paneIsPlaced = async ($: EngineInterface) => (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
+
 // The session's own line above its chat box (user 2026-10-15): `sessions.py here` prints it (job, clearance, next;
 // the coordinator's day), nothing outside a /sessions project. Off the hook's path, one run at a time; asked for
 // during a run, once more after it. An empty answer or a failed run clears the line.
@@ -1355,7 +1357,7 @@ const refreshStatusLine = ($: EngineInterface) => {
           continue
         }
         await readPid($)
-        const pane = (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
+        const pane = await paneIsPlaced($)
         live.paneShown = pane
         let ran = await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
         let line = ''
@@ -1370,10 +1372,11 @@ const refreshStatusLine = ($: EngineInterface) => {
           live.paneError = error
           ran = await runSessions($, ['here'], STATUS_LINE_TIMEOUT_MS)
         }
+        live.screenShare = await screenShareOn($) // j88 N2: the run above can take seconds; the flag may have flipped in it
         if (pane) $.ui.invalidate('ui.render')
         if (here === undefined && ran.exitCode === 0) line = ran.stdout.split('\n')[0].trim()
         live.lineShown = !live.screenShare && line !== ''
-        $.ui.status(live.lineShown ? line : undefined) // turned on during the run: the poll cleared it
+        $.ui.status(live.lineShown ? line : undefined)
         await pollScreenShare($) // drawn now: looks while there is something to hide
         if (pane) schedulePaneRead($)
       } while (live.statusLineAgain)
@@ -1422,6 +1425,8 @@ const lookAtScreenShare = async ($: EngineInterface, chain: number) => {
       }
     }
   } finally {
+    // j88 N3: the kit gives no close event; a look asks whether the pane is still placed, so a closed one lets the looks rest.
+    if (live.paneShown) live.paneShown = await paneIsPlaced($).catch(() => true)
     const drawn = live.screenShare === true || live.lineShown || live.paneShown
     live.screenSharePolled = drawn && armScreenShareLook($, await $.clock.now().catch(() => live.screenShareArmedAt))
   }
