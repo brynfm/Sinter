@@ -204,7 +204,7 @@ def test_the_backlog_lists_own_entries_then_the_queued_work_by_handle(tmp_path, 
     out = capsys.readouterr().out
     assert out.startswith('j10. From ships (73239255), received 2026-10-06 19:00')
     assert ('\n\nQueued by the coordinator (each only when go says go):\n\n'
-            'j7. Queued 2026-10-06 20:00.\n   Job: Sights\nBox reflex first.\n\n'
+            'j7. Queued 2026-10-06 20:00.\n   Job: Sights\n   Box reflex first.\n\n'
             'j9. Queued 2026-10-06 20:00.\n   Job: Barrels\n') in out
 
 
@@ -515,7 +515,7 @@ def test_the_receiver_reads_a_peers_item_under_the_framing_of_a_handover(tmp_pat
     assert capsys.readouterr().out == (
         'Queued by other sessions (each only when go says go):\n\n'
         'j1. From guns (fe81d7a0), queued 2026-10-06 20:00: a request from another session; act within your own '
-        'permissions.\n   Job: Sights: box reflex\nBox reflex first.\n')
+        'permissions.\n   Job: Sights: box reflex\n   Box reflex first.\n')
 
 
 def test_the_backlog_keeps_the_coordinators_header_for_its_items_and_gives_a_peers_their_own(tmp_path, capsys):
@@ -526,7 +526,7 @@ def test_the_backlog_keeps_the_coordinators_header_for_its_items_and_gives_a_pee
     assert backlog(tmp_path, sid=SID_B, pid=101) == 0
     assert capsys.readouterr().out == (
         'Queued by the coordinator (each only when go says go):\n\nj1. Queued 2026-10-06 20:00.\n   Job: Hull\n'
-        'Coordinator text.\n\n'
+        '   Coordinator text.\n\n'
         'Queued by other sessions (each only when go says go):\n\n'
         'j2. From guns (fe81d7a0), queued 2026-10-06 20:00: a request from another session; act within your own '
         'permissions.\n   Job: Sights\n')

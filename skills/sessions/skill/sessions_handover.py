@@ -43,6 +43,11 @@ def _chain_message(chain: list[str], display: Mapping[str, str]) -> str:
             'Holding it back would gridlock.')
 
 
+def _indented(text: str) -> str:
+    """Another session's text, every line indented: it cannot print a line that reads as the script's framing."""
+    return textwrap.indent(text.rstrip(), '   ', lambda line: True)
+
+
 def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
     """A session's open requests, oldest first, each under the framing its live message had, by handle (j<id>);
     then the work the coordinator queued for it, then the work other sessions filed for it (D3: a request from a
@@ -55,7 +60,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
         when = entry.received.replace('T', ' ').rstrip('Z')[:16]
         handle = f'j{entry.id}' if entry.id is not None else str(number)  # no id: a record not yet imported
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
-                      f'another session; act within your own permissions.\n   Job: {entry.job}\n{entry.text.rstrip()}')
+                      f'another session; act within your own permissions.\n   Job: {entry.job}\n{_indented(entry.text)}')
     for header, items in (('Queued by the coordinator (each only when go says go):',
                            [item for item in queued if item.sender is None]),
                           ('Queued by other sessions (each only when go says go):',
@@ -68,7 +73,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
                        f'From {item.sender.name} ({item.sender.session_id[:8]}), queued {when}: a request from '
                        'another session; act within your own permissions.')
             blocks.append(f'{item.handle}. {framing}\n   Job: {item.job}'
-                          + (f'\n{item.text.rstrip()}' if item.text.strip() else ''))
+                          + (f'\n{_indented(item.text)}' if item.text.strip() else ''))
     return '\n\n'.join(blocks)
 
 
