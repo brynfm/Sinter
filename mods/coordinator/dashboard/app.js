@@ -316,7 +316,7 @@
     return known(follow) ? follow           : 'cide'
   }
 
-  // The header's [roadmap]. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
+  // The header's Roadmap link. `missing`: no page yet, the click says so. No board or older data: unknown, it just opens.
   const roadmapLink = (board                                 )                                      => {
     if (board && board.roadmapAt === null) return { missing: true, title: ROADMAP_MISSING }
     if (!board || !board.roadmapAt) return { missing: false, title: 'Open the roadmap page' }
@@ -329,7 +329,7 @@
     const roadmap = byId('roadmap')
     const roadmapState = roadmapLink(board)
     roadmap.title = roadmapState.title
-    if (!roadmapState.missing) roadmap.textContent = '[roadmap]' // a page has come since a click said to run it
+    if (!roadmapState.missing) roadmap.textContent = 'Roadmap' // a page has come since a click said to run it
 
     const coLine = byId('coordinator')
     const co = board ? coordinatorLine(board) : null
@@ -384,7 +384,9 @@
     renderGauges(data && data.board)
   }
 
-  // A bracketed button posting one request; disabled past an edge (`payload` null). Nothing on the browser page.
+  // A fold toggle's text (j105 D11): plus shut, the minus sign (U+2212) open; its state is aria-expanded.
+  const foldMark = (open         )         => (open ? '−' : '+')
+  // An outlined button posting one request; disabled past an edge (`payload` null). Nothing on the browser page.
   const control = (label        , title        , payload                       , pressed          )                     =>
     vscode
       ? h('button.ctl', { type: 'button', title, disabled: payload === null, 'aria-pressed': pressed === undefined ? null : String(pressed),
@@ -398,10 +400,10 @@
   // The day's total in the side bar (j364, the user 2026-10-20): a number or unlimited, each chosen by a click; never unset.
   const totalChoices = (total               , started        )                                                                     =>
     total
-      ? [{ label: '[-]', title: 'Lower the total', payload: step('total', total, -1) },
-        { label: '[+]', title: 'Raise the total', payload: step('total', total, 1) },
-        { label: '[unlimited]', title: 'No total: the day may start any number of tasks', payload: { total: null } }]
-      : [{ label: '[set]', title: 'Set a total: what started plus five', payload: step('total', null, 0, started) }]
+      ? [{ label: '−', title: 'Lower the total', payload: step('total', total, -1) },
+        { label: '+', title: 'Raise the total', payload: step('total', total, 1) },
+        { label: 'unlimited', title: 'No total: the day may start any number of tasks', payload: { total: null } }]
+      : [{ label: 'set', title: 'Set a total: what started plus five', payload: step('total', null, 0, started) }]
 
   const renderGauges = (board                          )       => {
     const rows                = []
@@ -421,8 +423,8 @@
       const holders = board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`).join('\n')
       rows.push(h('dt', {}, 'Places'), h('dd', { title: holders || null }, h('span.slots', { 'aria-hidden': 'true' }, slots),
         `${day.working} of ${limit}${note ? ` (${note})` : ''}`,
-        controls(control('[-]', 'Lower the limit', step('atOnce', base, -1)), control('[+]', 'Raise the limit', step('atOnce', base, 1)),
-          control('[pace]', "Follow the week's pace: places scale with the pace the allowance left can keep until the resets",
+        controls(control('−', 'Lower the limit', step('atOnce', base, -1)), control('+', 'Raise the limit', step('atOnce', base, 1)),
+          control('pace', "Follow the week's pace: places scale with the pace the allowance left can keep until the resets",
             { pace: !pace }, pace))))
       const total = 'total' in asked ? asked.total ?? null : day.total
       const tasks = dayTasks({ ...day, total })
@@ -465,9 +467,9 @@
 
   // The work week (user 2026-10-14): one setting at the bottom, by the Motion switch, for the daily budget's share and
   // the Week line's even pace. Shown when the board carries a budget; the browser page shows the value alone.
-  const WORK_WEEKS                             = [[5, '[5 d]', 'Monday to Friday: a fifth of the week a day; even pace counts weekdays only'],
-    [7, '[7 d]', 'Every day: a seventh of the week a day; even pace over all seven days'],
-    [0, '[off]', 'No daily budget; even pace over all seven days']]
+  const WORK_WEEKS                             = [[5, '5 d', 'Monday to Friday: a fifth of the week a day; even pace counts weekdays only'],
+    [7, '7 d', 'Every day: a seventh of the week a day; even pace over all seven days'],
+    [0, 'off', 'No daily budget; even pace over all seven days']]
   // The day's mode, by the work week at the bottom (j104): a pair of switches in the side bar, the word on a page.
   // Remote on (j631): " · remote" after the mode; with no day open the line is "Remote: on" alone.
   const remoteMark = (board                          )         => board && board.remote ? ' · remote' : ''
@@ -486,12 +488,12 @@
     if (!day || !day.open) return fill(el, text)
     const mode = asked.mode ?? day.mode
     if (!vscode) return fill(el, text)
-    fill(el, 'Day mode', controls(control('[manual]', 'The coordinator hands out work when you say', modeRequest(day, 'normal'), mode !== 'auto'),
-      control('[autonomous]', "The coordinator hands out the day's work by itself, up to the total",
+    fill(el, 'Day mode', controls(control('manual', 'The coordinator hands out work when you say', modeRequest(day, 'normal'), mode !== 'auto'),
+      control('autonomous', "The coordinator hands out the day's work by itself, up to the total",
         modeRequest(day, 'auto'), mode === 'auto')), remoteMark(board))
   }
 
-  // [open all] (side bar only): every session tab in this window shown in turn, so each loads after a reload. The
+  // open all (side bar only): every session tab in this window shown in turn, so each loads after a reload. The
   // extension says how far it got; pressed again while it runs, nothing happens.
   const openAllText = (progress                 )         => !progress ? ''
     : progress.total === 0 ? 'no session tabs in this window'
@@ -504,7 +506,7 @@
     const running = Boolean(openAllProgress && openAllProgress.done < openAllProgress.total)
     fill(el, 'Sessions', h('span.ctls', {}, h('button.ctl', { type: 'button', disabled: running,
       title: 'Show every session tab in this window in turn, so each loads (after a reload)',
-      onclick: () => vscode.postMessage({ type: 'openAll' }) }, '[open all]')),
+      onclick: () => vscode.postMessage({ type: 'openAll' }) }, 'open all')),
     openAllProgress ? h('span.muted', {}, ` ${openAllText(openAllProgress)}`) : null)
   }
 
@@ -832,7 +834,7 @@
       h('dt', {}), h('dd', {}, h('button.ctl.fold', { type: 'button', 'aria-expanded': String(tokensOpen),
         'data-focus': 'fold:tokens', onclick: () => { tokensOpen = !tokensOpen
           keepFocus(document, () => byId('tokens'), () => renderTokens(tokensBoard)) } },
-        tokensOpen ? '[-]' : '[+]'), ' More detail'),
+        foldMark(tokensOpen)), ' More detail'),
       ...(tokensOpen ? tokenDetail(view, footnote, categories) : []))
   }
 
@@ -940,19 +942,19 @@
     const anchor = account.anchor
     if (account.state === 'tracked')
       return PLAN_KEYS.map(plan => ({
-        label: `[${PLAN_LABELS[plan]}]`, title: `Its plan is ${PLAN_LABELS[plan]}: sets its size unless set by hand`,
+        label: PLAN_LABELS[plan], title: `Its plan is ${PLAN_LABELS[plan]}: sets its size unless set by hand`,
         payload: planOf(account) === plan ? null : asking({ action: 'set', anchor, plan }), pressed: planOf(account) === plan }))
     const nameOfAccount = (a              )         => {
       const plan = PLAN_KEYS.find(key => key === planOf(a))
       return a.name || (plan ? PLAN_LABELS[plan] : a.key)
     }
     return [
-      ...PLAN_KEYS.map(plan => ({ label: `[track: ${PLAN_LABELS[plan]}]`, title: `Track this account on the ${PLAN_LABELS[plan]} plan`,
+      ...PLAN_KEYS.map(plan => ({ label: `track: ${PLAN_LABELS[plan]}`, title: `Track this account on the ${PLAN_LABELS[plan]} plan`,
         payload: asking({ action: 'track', anchor, plan }) })),
-      ...tracked.map(into => ({ label: `[moved: ${nameOfAccount(into)}]`, title: `This is ${nameOfAccount(into)}, whose weekly reset moved`,
+      ...tracked.map(into => ({ label: `moved: ${nameOfAccount(into)}`, title: `This is ${nameOfAccount(into)}, whose weekly reset moved`,
         payload: asking({ action: 'moved', anchor, into: into.anchor }) })),
-      { label: '[not now]', title: 'Ask again when this account is switched to next', payload: asking({ action: 'notNow', anchor }) },
-      { label: '[never]', title: 'Never ask about this account (sessions.py account can undo it)', payload: asking({ action: 'never', anchor }) },
+      { label: 'not now', title: 'Ask again when this account is switched to next', payload: asking({ action: 'notNow', anchor }) },
+      { label: 'never', title: 'Never ask about this account (sessions.py account can undo it)', payload: asking({ action: 'never', anchor }) },
     ]
   }
 
@@ -1007,7 +1009,7 @@
 
   // The day's mode at the top (j104, user 2026-10-15): one letter, the words on hover; none with no day open.
   // The day's places (j440): the number set (`base`, a click's ask shown at once), and with the week's pace on, the
-  // places now, moved as sessions.py moved them (`atOnceNow`) and why; a [-]/[+] ask keeps the move until the board's
+  // places now, moved as sessions.py moved them (`atOnceNow`) and why; a −/+ ask keeps the move until the board's
   // next data.
   const placesOf = (day          , asked                )                                                                      => {
     const base = asked.atOnce ?? day.atOnce
@@ -1304,7 +1306,7 @@
           onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
       : h('p.run', {}, h('code', {}, n.run))
 
-  // What a card opens on a click (j389): the session its [term] shows, the coordinator included, as its bar does; the
+  // What a card opens on a click (j389): the session its term shows, the coordinator included, as its bar does; the
   // session's own name, as a bar passes it. Null when that session is not running.
   const needOpens = (board                          , n      )                                             => {
     const target = termTarget(board, n.term)
@@ -1313,7 +1315,7 @@
     return { id: target.id, name: s ? s.name : target.name }
   }
 
-  // T2 (the user, 2026-11-04: one session's name, [term], age and job typed once, not on each item): needs grouped by
+  // T2 (the user, 2026-11-04: one session's name, term, age and job typed once, not on each item): needs grouped by
   // holder in needsOf's order, so coordinator first and `now` first still hold; raised work under its own header.
   const needGroups = (needs        )              => {
     const groups = new Map                   ()
@@ -1339,10 +1341,10 @@
     ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised']]
   const needKind = (n      )         => n.raised ? 'raised' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
     : n.waiting ? 'waiting' : 'stuck'
-  const needCount = (needs        )         => `${needs.length}: ${NEED_KINDS.map(([kind, one, more]) => {
+  const needCount = (needs        )         => NEED_KINDS.map(([kind, one, more]) => {
     const count = needs.filter(n => needKind(n) === kind).length
     return count ? `${count} ${count === 1 ? one : more}` : ''
-  }).filter(Boolean).join(', ')}`
+  }).filter(Boolean).join(', ')
 
   // A viewer's choice for a group: open or shut, and the keys of its items waiting now when made. Default: open up to
   // NEED_GROUP_OPEN_MOST items or when one waits now. A shut choice gives way to an item waiting now that came after it
@@ -1381,9 +1383,9 @@
       isCommand(n) ? runLine(n) : null)
   }
 
-  // A group's header (name, [term], space, newest age, count and reasons, a shared job) and, open, its items with only
+  // A group's header (name, term, space, newest age, count and reasons, a shared job) and, open, its items with only
   // what differs: the question, its job when the items' jobs differ, a `now` mark, the run button. A header click or
-  // its [+]/[-] toggles; an item's click opens its session, as a row's does.
+  // its +/− toggles; an item's click opens its session, as a row's does.
   const needGroupRow = (board              , group           , arrived             , open         )              => {
     const opens = needOpens(board, group.needs[0])
     const toggle = ()       => toggleNeedGroup(group)
@@ -1399,7 +1401,7 @@
       h('div.need-head', { onclick: toggle },
         h('div.row-name', {}, h('span.name', {}, group.name)),
         h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
-          title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, open ? '[-]' : '[+]'),
+          title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, foldMark(open)),
           termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
           h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),
           group.job ? h('span.muted', {}, group.job) : null)),
@@ -1662,17 +1664,20 @@
       open ? jobDetail(j) : null)
   }
 
+  // A stage as a task group's title: sentence case; the done group holds today's only.
+  const stageTitle = (stage        )         => (stage === 'done' ? 'Done today' : stage.charAt(0).toUpperCase() + stage.slice(1))
+
   const foldedJobs = (key        , title        , jobs            , board       , showOwner = true)              => {
     const open = unfolded.has(key) || filterText.trim() !== '' // a filter's matches are never behind a fold
     return h('div.group.job-fold', {},
       h('h3.group-title', {}, h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open),
-        'data-focus': `fold:${key}`, onclick: () => toggleIn(unfolded, key) }, open ? '[-]' : '[+]'), ' ', title, ' ', h('span.count', {}, String(jobs.length))),
+        'data-focus': `fold:${key}`, onclick: () => toggleIn(unfolded, key) }, foldMark(open)), ' ', title, ' ', h('span.count', {}, String(jobs.length))),
       open ? h('ul.job-rows', {}, jobs.map(j => jobRow(j, board, showOwner))) : null)
   }
 
-  const stageGroups = (board       )                => jobsByStage(board).map(g => g.folded ? foldedJobs(`stage:${g.stage}`, g.stage === 'done' ? 'done today' : g.stage, g.jobs, board)
+  const stageGroups = (board       )                => jobsByStage(board).map(g => g.folded ? foldedJobs(`stage:${g.stage}`, stageTitle(g.stage), g.jobs, board)
     : h('div.group.job-group', {},
-      h('h3.group-title', {}, g.stage === 'done' ? 'done today' : g.stage, ' ', h('span.count', {}, String(g.jobs.length))),
+      h('h3.group-title', {}, stageTitle(g.stage), ' ', h('span.count', {}, String(g.jobs.length))),
       h('ul.job-rows', {}, g.jobs.map(j => jobRow(j, board)))))
 
   const sessionGroups = (board       )                => jobsBySession(board).map(g => {
@@ -1682,8 +1687,8 @@
         ' ', h('span.count', {}, String(g.current.length + g.aside.length + g.intake.length)),
         g.cleared && g.cleared.left > 0 ? h('span', {}, ` cleared ${g.cleared.left} of ${g.cleared.count}`) : null),
       g.current.length ? h('ul.job-rows', {}, g.current.map(j => jobRow(j, board, false))) : null,
-      g.folded.length ? foldedJobs(`queued:${g.id}`, 'queued', g.folded, board, false) : null,
-      g.done.length ? foldedJobs(`done:${g.id}`, 'done today', g.done, board, false) : null)
+      g.folded.length ? foldedJobs(`queued:${g.id}`, 'Queued', g.folded, board, false) : null,
+      g.done.length ? foldedJobs(`done:${g.id}`, 'Done today', g.done, board, false) : null)
   })
 
   const renderJobs = (whole                          )       => {
@@ -1697,7 +1702,7 @@
     const switcher = h('div.view-switch', {}, 'Group by ', ['stage', 'session'].map(choice => h('button.ctl', {
       type: 'button', 'aria-pressed': String(view === choice),
       title: choice === 'stage' ? 'Group tasks by stage' : 'Group tasks by session',
-      'data-focus': `view:${choice}`, onclick: () => { jobsView.write(choice); redrawJobs() } }, `[${choice}]`)))
+      'data-focus': `view:${choice}`, onclick: () => { jobsView.write(choice); redrawJobs() } }, choice)))
     const groups = view === 'session' ? sessionGroups(board) : stageGroups(board)
     const earlier = earlierJobs(board)
     fill(body, switcher, groups.length ? h('div.job-groups', {}, groups) : h('p.nothing', {}, 'No open tasks.'),
@@ -1766,7 +1771,7 @@
 
   let terminalIds = new Set        () // sessions with a terminal open in this window, as the extension reports them
 
-  // The running session or coordinator a [term] beside this id would open; null for a closed one or none.
+  // The running session or coordinator a term beside this id would open; null for a closed one or none.
   const termTarget = (board                          , id               )                                      => {
     if (!board || !id) return null
     const s = board.sessions.find(x => x.id === id)
@@ -1775,7 +1780,7 @@
     return co && co.running && co.id === id ? { id: co.id, name: co.name || 'coordinator' } : null
   }
 
-  // The side bar's [term], beside a running session's name wherever it appears (user, 2026-10-14: no scrolling to
+  // The side bar's term, beside a running session's name wherever it appears (user, 2026-10-14: no scrolling to
   // Sessions): the extension brings the session's Claude tab forward and opens or shows its terminal in its project
   // folder. Accent-filled while that terminal is open. Inside a clickable row, the click stays the button's.
   const termControl = (board                          , id               )                     => {
@@ -1785,7 +1790,7 @@
     return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button',
       title: open ? `Show ${s.name} and its terminal` : `Show ${s.name} and open a terminal in its project folder`,
       onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'terminal', id: s.id }) },
-      onkeydown: e => e.stopPropagation() }, '[term]')
+      onkeydown: e => e.stopPropagation() }, 'term')
   }
   // The coordinator's row (j363, the user 2026-10-20: they run commands in its window): first in Sessions, in a group of its
   // own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
@@ -1811,7 +1816,7 @@
           h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text), termControl(board, co.id)))))
   }
 
-  // A name and its [term] as one item of the row, so the row lays out as it did with the name alone.
+  // A name and its term as one item of the row, so the row lays out as it did with the name alone.
   const withTerm = (name             , term                    )              => (term ? h('span.who', {}, name, term) : name)
 
   // The status line's age on a row: amber when the session worked past it (`stale`, board truth §4), muted from two
@@ -1873,7 +1878,7 @@
     const counts = folded ? foldedCounts(s) : []
     const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
       title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
-      folded ? '[+]' : '[-]')
+      foldMark(!folded))
     const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
       h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state,
         termControl(board, s.id))]
@@ -2023,13 +2028,13 @@
     }
   }
 
-  // A closed session: its name, [reopen] in the side bar, what it holds. `tag` is plain `li` in the Not running list
+  // A closed session: its name, reopen in the side bar, what it holds. `tag` is plain `li` in the Not running list
   // (its markup as before spaces), `li.row.gone` inside a space.
   // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden.
   const goneSummary = (count        )         => (count > 0 ? `Not running ${count}` : '')
   const goneRow = (g           , tag = 'li')              => h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
     vscode ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
-      onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, '[reopen]') : null,
+      onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
     g.open ? h('span.warn', {}, `${g.open} open `) : null,
     g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
     ...withHandle(doingOf({ doing: g.doing, currentJob: g.currentJob })),
@@ -2048,7 +2053,7 @@
     return h('div.group.space', {},
       h('h3.group-title', { title: g.purpose || '' },
         h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
-          onclick: toggle }, open ? '[-]' : '[+]'), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
+          onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
         g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
       open ? h('ul.group-rows', {}, [...g.running.map(s => sessionRow(s, board, changed)), ...g.gone.map(x => goneRow(x, 'li.row.gone'))]) : null)
   }
@@ -2061,7 +2066,7 @@
         sessionsView.write(choice)
         renderSessions(data && data.board, new Set())
         renderSide(data && data.board)
-      } }, `[${choice}]`)))
+      } }, choice)))
 
   const renderSessions = (whole                          , changed             )       => {
     const groups = byId('groups')
@@ -2149,7 +2154,7 @@
     const summary = byId('log-box').querySelector('summary')
     if (summary) summary.textContent = `Mod log (${lines.length})`
 
-    // In the side bar, [reopen] opens a closed session's conversation in a Claude tab: the extension asks
+    // In the side bar, reopen opens a closed session's conversation in a Claude tab: the extension asks
     // sessions.py state first, and opens nothing for a session running anywhere. In the space view, each closed
     // session sits in its own space instead (spec §3). A fold at the foot of Sessions, hidden with none (j105 D9).
     const gone = (board && board.notRunning) || []
@@ -2318,7 +2323,7 @@
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-      troubleLines, goneSummary, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours }
+      troubleLines, goneSummary, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
   if (typeof document === 'undefined') return
 
   // ---- Filter box (j92): typing filters Jobs and Sessions; Esc clears it ------------------------------------------
@@ -2344,7 +2349,7 @@
   byId('roadmap').addEventListener('click', e => {
     if (roadmapLink(data ? data.board : null).missing) {
       e.preventDefault()
-      byId('roadmap').textContent = '[run sessions.py roadmap]'
+      byId('roadmap').textContent = 'Run sessions.py roadmap'
     }
   })
 
@@ -2409,7 +2414,7 @@
   const showStill = ()       => {
     byId('board').classList.toggle('still', still)
     const button = byId('motion')
-    button.textContent = `${still ? '[ ]' : '[x]'} Motion`
+    button.textContent = 'Motion' // its state is aria-pressed alone; set here for an older index.html's bracketed text
     button.setAttribute('aria-pressed', String(!still))
   }
   still = readStill()
