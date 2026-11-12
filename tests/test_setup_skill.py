@@ -159,7 +159,7 @@ def test_every_path_after_keep_local_is_quoted():
 
 
 SHIPPED_TEXT = ['README.md', 'INSTALL.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md',
-                'docs/macbook-clone.md']
+                'docs/macos-clone.md']
 
 
 def test_no_shipped_text_puts_cide_under_the_projects_folder():
@@ -179,7 +179,7 @@ def test_skills_follow_the_template_less_the_one_project_skill():
 
 
 def test_linux_with_plugins_starts_from_the_linux_list():
-    # Review A-F18: machines/linux.json is the Linux list; work-windows with "system": "linux" was a stand-in for it.
+    # Review A-F18: machines/linux.json is the Linux list; a Windows list with "system": "linux" was a stand-in for it.
     template = ' '.join(step(4)[step(4).index('a. Template'):step(4).index('\nb. ')].split())
     assert 'Linux with plugins `linux`' in template, template
     assert '"system": "linux"' not in template, template

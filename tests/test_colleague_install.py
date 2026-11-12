@@ -34,7 +34,7 @@ def test_no_test_here_reads_the_hosts_managed_settings():
 
 def colleague_list(world, path=None, **extra) -> Path:
     """A local machine list as the setup writes it: a repo list's shape plus `base`, no `root`."""
-    data = {'base': 'work-windows', 'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [],
+    data = {'base': 'windows', 'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [],
             'rules': ['one'], 'settings': {}, **extra}
     path = path or world.cide / 'machine.local.json'
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -245,7 +245,7 @@ def test_a_machine_file_is_copied_recorded_local_and_reused(tmp_path):
     source = colleague_list(world, tmp_path / 'notes' / 'my list.json')
     code, out = world.run('install', '--machine-file', str(source))
     assert code == 0, out
-    assert out.splitlines()[0].startswith(f'Machine "local" ({posix(source)}, base work-windows): CIDE ')
+    assert out.splitlines()[0].startswith(f'Machine "local" ({posix(source)}, base windows): CIDE ')
     assert f'cide.py install --machine-file "{posix(source)}" --apply' in out
     assert not (world.claude / 'cide').exists()
     code, out = world.run('install', '--machine-file', str(source), '--apply', now=NOW)
@@ -257,7 +257,7 @@ def test_a_machine_file_is_copied_recorded_local_and_reused(tmp_path):
     code, out = world.run('install')
     assert code == 0 and 'Nothing to write.' in out, out
     assert out.splitlines()[0].startswith(
-        f'Machine "local" ({posix(world.claude)}/cide/machine.json, base work-windows): CIDE ')
+        f'Machine "local" ({posix(world.claude)}/cide/machine.json, base windows): CIDE ')
 
 
 def test_reapplying_a_machine_file_shows_the_copy_and_backs_up_the_old_one(tmp_path):
@@ -316,7 +316,7 @@ def test_the_machine_file_defaults_to_machine_local_json_which_git_ignores(tmp_p
     colleague_list(world)
     code, out = world.run('install', '--machine-file')
     assert code == 0 and out.startswith(
-        f'Machine "local" ({posix(world.cide)}/machine.local.json, base work-windows): '), out
+        f'Machine "local" ({posix(world.cide)}/machine.local.json, base windows): '), out
     ignored = [line.strip() for line in (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()]
     assert '/machine.local.json' in ignored
 
@@ -359,7 +359,7 @@ def test_a_relative_machine_file_is_named_in_full(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     code, out = world.run('install', '--machine-file', 'mine.json')
     assert code == 0, out
-    assert out.splitlines()[0].startswith(f'Machine "local" ({posix(tmp_path)}/mine.json, base work-windows): '), out
+    assert out.splitlines()[0].startswith(f'Machine "local" ({posix(tmp_path)}/mine.json, base windows): '), out
     assert f'--machine-file "{posix(tmp_path)}/mine.json" --apply' in out
 
 
@@ -436,7 +436,7 @@ def test_one_list_path_one_list_line_a_root_flag_and_no_git_in_config(tmp_path):
     context = config.load(world.cide, world.env, 'local', plan.load_record(world.claude))
     assert getattr(config, 'list_path', None) is not None and not hasattr(applying, '_list_path')
     assert config.list_path(context) == world.claude / 'cide' / 'machine.json'
-    assert config.list_line(context) == f'{posix(world.claude)}/cide/machine.json, base work-windows'
+    assert config.list_line(context) == f'{posix(world.claude)}/cide/machine.json, base windows'
     assert getattr(context, 'root_from_flag', None) is False
     flagged = config.load(world.cide, world.env, 'home', root=str(tmp_path))
     assert flagged.root_from_flag is True and flagged.root_source == '--root'
@@ -447,7 +447,7 @@ def test_one_list_path_one_list_line_a_root_flag_and_no_git_in_config(tmp_path):
 def test_status_names_a_local_list_and_its_base(tmp_path):
     world = local_world(tmp_path)
     assert world.run('status')[1].splitlines() == [
-        f'Machine list: {posix(world.claude)}/cide/machine.json, base work-windows.', 'This machine matches CIDE.']
+        f'Machine list: {posix(world.claude)}/cide/machine.json, base windows.', 'This machine matches CIDE.']
 
 
 def test_adopt_of_claude_md_on_a_local_list_is_refused(tmp_path):

@@ -1,0 +1,70 @@
+{
+  "system": "linux",
+  "remote": true,
+  "python": "python3",
+  "skills": [
+    "sessions",
+    "knowledge",
+    "backup",
+    "testing",
+    "token-audit",
+    "new-project",
+    "stacks",
+    "private-data",
+    "project-analysis",
+    "project-design",
+    "production-change",
+    "project-report",
+    "project-tracker",
+    "redesign-page", "toolbox", "website"
+  ],
+  "third_party": [
+    "mattpocock",
+    "superpowers",
+    "frontend-design",
+    "cloudflare",
+    "humanizer"
+  ],
+  "vscode_extensions": [
+    "anthropic.claude-code",
+    "cide.claude-board"
+  ],
+  "rules": [
+    "profile",
+    "compacting",
+    "agents",
+    "python",
+    "compact-instructions",
+    "writing",
+    "values",
+    "budget",
+    "attribution",
+    "languages",
+    "heavy-work",
+    "testing",
+    "working-with-the-user",
+    "sandbox"
+  ],
+  "settings": {
+    "enabledPlugins": {
+      "guard@cide-mods": true,
+      "screen-share@cide-mods": true,
+      "coordinator@cide-mods": true,
+      "playwright@claude-plugins-official": false,
+      "superpowers@claude-plugins-official": false,
+      "frontend-design@claude-plugins-official": false,
+      "code-simplifier@claude-plugins-official": false,
+      "claude-code-setup@claude-plugins-official": false,
+      "claude-security@claude-plugins-official": false
+    },
+    "permissions": {
+      "additionalDirectories": [
+        "{claude}"
+      ],
+      "deny": [
+        "Read(~/.claude/.credentials.json)",
+        "Read(~/.claude/history*)"
+      ]
+    }
+  }
+}

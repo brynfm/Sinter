@@ -43,6 +43,9 @@ MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Applicat
 MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
 LOCAL = 'local'  # the machine whose list is its own copy, <claude>/cide/machine.json, never a repo list (j786)
 LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where the setup writes one; gitignored
+# j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
+LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
+RENAMED = 'Machine list "{old}" is now "{new}".'
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
 NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit nor VERSION
@@ -95,6 +98,8 @@ class Context:
     harness: str = CLAUDE
     data: Path | None = None  # folder holding cide/ (record, local list, backups); load always sets it
     profile_added: bool = False  # with_profile_rule added the profile rule its list did not name
+    renamed_from: str = ''  # the old list name asked for (LIST_RENAMES), shown as RENAMED
+    overlay_path: Path | None = None  # <cide>/machine.local.json laid over the repo list (overlay_source)
 
 
 @dataclass(frozen=True)
@@ -303,7 +308,7 @@ def marketplace_policy(ctx) -> str | None:
         return None
     return (f'Marketplace policy ({posix(limiting[0])}): {MARKETPLACE_POLICY} has no directory entry for {mods}, so '
             "CIDE's mods and the plugins cannot be installed here: take the copies path (plugins off, their skills as "
-            'third_party packs, as machines/work-ubuntu.json does).')
+            'third_party packs, as machines/linux-sandbox.json does).')
 
 
 def worktree_of(cide: Path) -> Path | None:
@@ -362,17 +367,50 @@ def local_list(claude: Path) -> Path:
 def machine_source(record, cide: Path, claude: Path, machine_file=None, machine=None) -> tuple[Path, str]:
     """The one place a machine list is found (review I1), (file, machine name): the --machine-file given now (recorded
     `local` on --apply); `local`, named or recorded: this machine's own copy, <claude>/cide/machine.json; else the repo
-    list machines/<name>.json. `machine`: the name given now, else the record's."""
+    list machines/<name>.json, an old name's kind (list_name). `machine`: the name given now, else the record's."""
     if machine_file is not None:
         return Path(machine_file).absolute(), LOCAL  # in full wherever it is shown (review M6)
     name = machine or getattr(record, 'machine', '')
     if name == LOCAL:
         return local_list(claude), LOCAL
+    name = list_name(cide, name)
     return cide / 'machines' / f'{name}.json', name
 
 
+def list_name(cide: Path, name: str) -> str:
+    """The repo list a name reads: an old one (LIST_RENAMES) -> its kind, unless machines/<name>.json still exists."""
+    if name in LIST_RENAMES and not (cide / 'machines' / f'{name}.json').exists():
+        return LIST_RENAMES[name]
+    return name
+
+
+def overlay_source(cide: Path, name: str) -> tuple[Path, dict] | None:
+    """<cide>/machine.local.json and its data when its `base` names the repo list `name` (an old name counts): this
+    machine's own bits (profile, root, extensions) laid over its kind (j104); else None."""
+    path = cide / LOCAL_LIST_DEFAULT
+    if name == LOCAL or not path.is_file():
+        return None
+    own = read_json(path, 'The local list')
+    if not isinstance(own, dict):
+        raise Refusal(f'The local list is not a JSON object: {posix(path)}.')
+    base = own.get('base')
+    return (path, own) if isinstance(base, str) and list_name(cide, base) == name else None
+
+
+def list_holding(ctx: Context, holds) -> tuple[Path, dict, str]:
+    """Where a write to the machine list goes, with that file's own data and label. A local list laid on top takes it
+    when `holds(its data)`, else the repo list with its own data: never the merged view, so a tracked kind list never
+    takes a machine's own bits (j104)."""
+    if ctx.overlay_path is None:
+        return list_path(ctx), dict(ctx.machine), context_list_label(ctx)
+    own = read_json(ctx.overlay_path, 'The local list')
+    if holds(own):
+        return ctx.overlay_path, own, posix(ctx.overlay_path)
+    return list_path(ctx), read_json(list_path(ctx), 'The machine list'), context_list_label(ctx)
+
+
 def list_label(path: Path, name: str, cide: Path) -> str:
-    """A machine list as the user finds it: a repo list CIDE-relative (machines/home.json), a local one in full."""
+    """A machine list as the user finds it: a repo list CIDE-relative (machines/windows.json), a local one in full."""
     if name != LOCAL:
         try:
             return posix(path.relative_to(cide))
@@ -391,7 +429,10 @@ def context_list_label(ctx: Context) -> str:
 
 
 def list_line(ctx: Context) -> str:
-    """A local list as the plan and status name it: its file, and its base when it names one."""
+    """A local list as the plan and status name it: its file, and its base when it names one; a repo list with the
+    local list laid on top: both files."""
+    if ctx.overlay_path is not None:
+        return f'{context_list_label(ctx)} + {posix(ctx.overlay_path)}'
     base = ctx.machine.get('base')
     return context_list_label(ctx) + (f', base {base}' if base else '')
 
@@ -427,7 +468,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     if machine_file is None and not NAME.fullmatch(machine_name or ''):
         raise Refusal(f'"{machine_name}" is not a machine name: letters, digits, "-", "_" and ".".')
     choice = harness or HarnessChoice(CLAUDE, True)
+    asked = machine_name or getattr(record, 'machine', '')
     path, machine_name = machine_source(record, cide, harness_dirs(env, choice.name)[1], machine_file, machine_name)
+    renamed_from = asked if machine_file is None and asked != machine_name else ''
     what = 'The machine file' if machine_file is not None else f'The machine list "{machine_name}"'
     if machine_file is None and machine_name == LOCAL and not path.exists():  # review M5: the way back
         flag = f' --harness {ANTIGRAVITY}' if choice.name == ANTIGRAVITY else ''
@@ -437,6 +480,14 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     if not isinstance(machine, dict):
         raise Refusal(f'{what} is not a JSON object: {posix(path)}.')
     label = list_label(path, machine_name, cide)
+    overlay = overlay_source(cide, machine_name) if machine_file is None else None
+    root_label = label
+    if overlay is not None:
+        own_label = posix(overlay[0])
+        if 'profile' in overlay[1]:
+            check_profile(overlay[1]['profile'], own_label)
+        root_label = own_label if 'root' in overlay[1] else label
+        machine = deep_merge(machine, overlay[1])
     selected = choice.name
     if 'harness' in machine:
         listed = machine['harness']
@@ -460,11 +511,12 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
               'cide': posix(cide)}
-    values['root'], root_source = _root(machine, values, record, root, label)
+    values['root'], root_source = _root(machine, values, record, root, root_label)
     return Context(cide, claude, machine_name, machine, shared,
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
                     'settings': list(retire.get('settings', []))}, values, sandbox,
-                   path, root_source, root is not None, selected, data, profile_added)
+                   path, root_source, root is not None, selected, data, profile_added, renamed_from,
+                   overlay[0] if overlay is not None else None)
 
 
 def _without(node: dict, dotted: str) -> dict:

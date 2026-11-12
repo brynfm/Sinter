@@ -1,0 +1,52 @@
+{
+  "system": "macos",
+  "python": "python3",
+  "skills": [
+    "sessions",
+    "knowledge",
+    "backup",
+    "testing",
+    "token-audit",
+    "new-project",
+    "stacks",
+    "private-data",
+    "project-analysis",
+    "project-design",
+    "production-change",
+    "project-report",
+    "project-tracker",
+    "redesign-page", "toolbox", "website"
+  ],
+  "third_party": [
+    "mattpocock",
+    "cloudflare",
+    "humanizer"
+  ],
+  "vscode_extensions": [
+    "anthropic.claude-code",
+    "cide.claude-board",
+    "cide.cide-look"
+  ],
+  "rules": [
+    "profile",
+    "compacting",
+    "agents",
+    "python",
+    "compact-instructions",
+    "writing",
+    "values",
+    "budget",
+    "attribution",
+    "languages",
+    "heavy-work",
+    "testing",
+    "working-with-the-user"
+  ],
+  "settings": {
+    "enabledPlugins": {
+      "guard@cide-mods": true,
+      "screen-share@cide-mods": true,
+      "coordinator@cide-mods": true
+    }
+  }
+}

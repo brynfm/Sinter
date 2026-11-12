@@ -3,8 +3,8 @@ import re
 
 from cidelib import plan as planning
 from cidelib.antigravity import short_commit
-from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, UNMANAGED_SKILLS, context_list_label,
-                            harness_flag, ignored, list_line, only_caches, posix)
+from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS,
+                            context_list_label, harness_flag, ignored, list_line, only_caches, posix)
 
 GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object name
 
@@ -110,12 +110,12 @@ def lists(ctx, record, items, python_ok) -> dict:
 def header(ctx, record) -> list:
     """Lines before the lists, only where they say something: a version read from VERSION (no git there), and a local
     list's file and base. A clone's machine on a repo list gets none."""
-    out = []
+    out = [RENAMED.format(old=ctx.renamed_from, new=ctx.machine_name)] if ctx.renamed_from else []
     if ctx.harness == ANTIGRAVITY:
         out.append(f'Harness: antigravity ({posix(ctx.claude)}), plugin cide {short_commit(record.commit)}')
     if record.commit and record.commit != NO_GIT and not GIT_COMMIT.fullmatch(record.commit):
         out.append(f'CIDE version {record.commit} (from its VERSION file).')
-    if ctx.machine_name == LOCAL:
+    if ctx.machine_name == LOCAL or ctx.overlay_path is not None:
         out.append(f'Machine list: {list_line(ctx)}.')
     return out
 

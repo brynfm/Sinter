@@ -213,26 +213,23 @@ def test_every_machine_needs_claude_code_and_cides_own_two():
         assert ('cide.cide-look' in needed) is not bool(machine.get('remote')), path.name
 
 
-def test_the_ubuntu_work_host_is_remote_with_its_own_root_and_reads_the_claude_folder():
-    # CIDE #4: repos under /data; no Node for playwright's MCP server; blockReadsOutsideWorkingDirectories there.
-    # CIDE #15: the workspace scratch folder too, else each prompt adds a one-off path that install then undoes.
-    machine = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
-    assert machine['remote'] is True and machine['root'] == '/data'
+def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
+    # CIDE #4: no Node for playwright's MCP server; blockReadsOutsideWorkingDirectories there. j104: its projects
+    # folder and scratch folder (CIDE #15) are the machine's own: its local list, not the kind list.
+    machine = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
+    assert machine['remote'] is True and 'root' not in machine
     assert machine['settings']['enabledPlugins']['playwright@claude-plugins-official'] is False
-    assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}', '/data/.cache']
+    assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}']
     # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
     assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
 
 
-def test_linux_machine_list_is_work_ubuntu_without_sandbox_root_or_data_cache():
-    # j48 spec 1: a headless Linux host (Coder, Remote-SSH, WSL) with no /data and the sandbox opt-in (install --sandbox).
+def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():
+    # j48 spec 1: a headless Linux host (Coder, Remote-SSH, WSL) with the sandbox opt-in (install --sandbox).
     linux = json.loads((ROOT / 'machines' / 'linux.json').read_text(encoding='utf-8'))
-    expected = json.loads((ROOT / 'machines' / 'work-ubuntu.json').read_text(encoding='utf-8'))
-    del expected['root']
+    expected = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
     expected['rules'].remove('sandbox')
-    expected['skills'].remove('redesign-page')  # review A-F11: one project's Dash GUI skill, owner's lists only
-    del expected['profile']  # review A-F9: the owner's profile, owner's lists only; linux renders the generic one
-    expected['settings']['permissions']['additionalDirectories'] = ['{claude}']
+    expected['skills'].remove('redesign-page')  # review A-F11: one project's Dash GUI skill
     assert linux == expected
     assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.claude-board']
 

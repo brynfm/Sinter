@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not 
 
 NOW = datetime(2026, 10, 30, 9, 15, 0)
 SHIPPED = ['cide.py', 'cidelib/pack.py', 'skills/alpha/SKILL.md', 'skills/alpha/skill/tool.py', 'mods/guard/hook.py',
-           'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macbook-clone.md']  # the two colleague docs
+           'rules/one.md', 'README.md', 'docs/linux-team-sandbox.md', 'docs/macos-clone.md']  # the two colleague docs
 LEFT_OUT = ['docs/2026-10-01-notes.md', 'docs/scan/data.json', 'skills/alpha/docs/design.md',
             'skills/alpha/tests/test_tool.py', 'mods/docs/guide.md', 'mods/guard/tests/test_hook.py',
             'tests/test_cide.py', 'mods/look/test/look.test.js', 'machine.local.json',
@@ -72,7 +72,7 @@ def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
     # j786 review M8: a zip colleague follows README's pointers; the real README and .gitattributes, real git archive
     readme = ''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md'))
     named = sorted({rel for rel in README_PATH.findall(readme) if (ROOT / rel).is_file()})
-    assert 'docs/linux-team-sandbox.md' in named and 'docs/macbook-clone.md' in named
+    assert 'docs/linux-team-sandbox.md' in named and 'docs/macos-clone.md' in named
     folder = tmp_path / 'CIDE'
     for rel in named + ['cide.py', 'docs/2026-10-01-notes.md']:
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)

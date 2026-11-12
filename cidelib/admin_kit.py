@@ -19,7 +19,7 @@ from cidelib.config import Refusal, home_dir, posix
 TEXT = Path(__file__).parent / 'admin_kit_text'
 TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
-DENY_SOURCE = 'machines/work-ubuntu.json'  # the machine list that holds CIDE's deny rules
+DENY_SOURCE = 'machines/linux-sandbox.json'  # the machine list that holds CIDE's deny rules
 ENGINE_CALL = re.compile(r'\$\.[a-z]+\.[A-Za-z]+')
 VALIDATE_TIMEOUT_S = 120
 # Beside each system's managed settings file, whose folder is already writable only by an administrator.

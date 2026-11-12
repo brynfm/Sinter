@@ -7,7 +7,7 @@ the folder holding `cide.py`, wherever it is; keep the quotes.
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
-2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macbook-clone.md. The first
+2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macos-clone.md. The first
    clone of the private repository opens a GitHub sign-in window.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
@@ -15,9 +15,27 @@ The machine list's `"python"` is what the hooks run. A machine whose policy sand
 docs/linux-team-sandbox.md says which steps run from your own terminal. Its CLAUDE.md takes `rules/sandbox.md`. A
 policy kept on the server leaves nothing to find, so pass `--sandbox` to `install` once there.
 
-A machine list says what a machine gets: `--machine <name>` takes one of the owner's (`machines/*.json`);
-`--machine-file "<file>"` takes your own (default `"<cide>/machine.local.json"`, which the guided setup writes).
-`--root "<folder>"` names your projects folder; it must exist, and the install records it.
+A machine list says what a machine gets: `--machine <name>` takes one of CIDE's, named by kind (`machines/*.json`:
+`windows`, `macos`, `linux` for a remote Linux host, `linux-sandbox` for one whose policy sandboxes Bash and blocks
+marketplaces); `--machine-file "<file>"` takes your own whole list (default `"<cide>/machine.local.json"`, which the
+guided setup writes). `--root "<folder>"` names your projects folder; it must exist, and the install records it. A
+list name CIDE has since renamed still installs the list it became, and the plan says so.
+
+Your own bits on a kind list: a kind list holds no profile (the profile rule's lines stay generic) and no projects
+folder of yours. Put yours in `<cide>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
+`--machine <kind>`: the file lies over that list, each key it names replacing the list's (a list whole, an object key by
+key). `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else into
+the kind list. An example, placeholders in angle brackets:
+
+```json
+{
+  "base": "windows",
+  "root": "<your projects folder>",
+  "profile": {"reviews_code": false, "tier": "full", "languages": ["<language>", "<language>"]},
+  "vscode_extensions": ["anthropic.claude-code", "cide.claude-board", "cide.cide-look", "<extension id>"],
+  "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
+}
+```
 
 3. `python "<cide>/cide.py" install --machine <name> --root "<folder>"` (or `--machine-file`). Read the plan.
 4. `python "<cide>/cide.py" install --machine <name> --root "<folder>" --apply` (the plan's last line prints it).
@@ -44,7 +62,7 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    entry for `"<cide>/mods"` and `anthropics/claude-plugins-official`: else `marketplace add` and the installs
    fail ("No external marketplaces are allowed"), and the mods do not run there though install enables them.
    Such a machine takes the plugins' skills as copies instead: its list names the packs in `third_party` and turns
-   the plugins off (`machines/work-ubuntu.json`); only the packs of plugins `shared.json` turns on, the others (off
+   the plugins off (`machines/linux-sandbox.json`); only the packs of plugins `shared.json` turns on, the others (off
    by default, such as claude-code-setup) the `toolbox` skill sets up per project. Refresh the copies where the plugins are installed:
    `cide.py copy-plugins`, then commit `third-party/`. `cide.py packs` says whether every copy in `third-party/`
    (plugin copies and the GitHub ones: mattpocock, cloudflare, humanizer) is still its source's current text; install
@@ -65,7 +83,7 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    (`mods/README.md`, "The look"). VS Code on one machine, Claude Code on another (Remote-SSH, any OS either side):
    on the VS Code machine `python "<cide>/mods/vscode-board/install.py" --part look`; on the remote host, steps
    1-5 and 7 there, then `--part board` from a VS Code terminal connected to it. A remote host's machine list says
-   `"remote": true` and leaves the look out (`machines/work-ubuntu.json`); install there says where the look goes.
+   `"remote": true` and leaves the look out (`machines/linux.json`); install there says where the look goes.
    An install on the remote host alone never shows the look: it is drawn, and its fonts installed, where the window
    is.
 7. `python "<cide>/cide.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
