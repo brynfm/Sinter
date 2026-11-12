@@ -505,8 +505,8 @@ describe('on Linux', () => {
   })
 })
 
-describe('G8 headless claude without an explicit non-Fable model (j116 D6)', () => {
-  test('blocks -p or --print with no --model, a Fable --model, or one that cannot be read', () => {
+describe('G8 claude from a tool call without an explicit non-Fable model (j116 D6)', () => {
+  test('blocks no --model, a Fable --model, or one that cannot be read', () => {
     blocked('G8', [
       'claude -p "hi"', 'claude --print "hi"', 'claude -p --model fable x', 'claude -p --model=fable x',
       'claude -p --model claude-fable-5-2 x', "claude -p --model 'Fable[1m]' x", 'claude -p --model "FABLE" x',
@@ -514,6 +514,28 @@ describe('G8 headless claude without an explicit non-Fable model (j116 D6)', () 
       'claude -p --model $MODEL x', 'claude -cp hi', 'claude -p --model opus --fallback-model fable x',
       'claude.exe -p x', 'claude.cmd -p x', '/c/Users/Robin/.local/bin/claude -p x',
       'C:/Users/Robin/.local/bin/claude.exe -p --model fable x',
+    ])
+  })
+
+  test('blocks it without -p too: a tool call has no terminal, so every claude run is headless (review I2)', () => {
+    blocked('G8', [
+      'claude', 'claude "hi"', 'claude --model fable', 'claude --model fable "hi"', 'echo x | claude', 'claude < f.txt',
+      'claude -c', 'claude --resume abc "go on"', 'claude --bg "x"', 'claude config',
+    ])
+    blocked('G8', ['claude', '& claude "hi"', 'claude.exe --model fable "hi"'], { shell: 'powershell' })
+  })
+
+  test('blocks an alias it cannot prove is not Fable, default and best included (review I1)', () => {
+    blocked('G8', [
+      'claude -p --model default x', 'claude -p --model best x', 'claude --model Default x', 'claude --model gizmo x',
+      'claude --model=best[1m] x',
+    ])
+  })
+
+  test('blocks when any --model or --fallback-model value is Fable, whichever wins (review M7)', () => {
+    blocked('G8', [
+      'claude -p --model fable --model opus x', 'claude -p --model opus --fallback-model sonnet,fable x',
+      'claude -p --fallback-model=claude-fable-5-2 --model opus x',
     ])
   })
 
@@ -530,10 +552,18 @@ describe('G8 headless claude without an explicit non-Fable model (j116 D6)', () 
       'CLAUDE_CODE_SUBAGENT_MODEL=fable claude -p --model opus x',
       'env CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 claude -p --model opus x',
       'export ANTHROPIC_DEFAULT_OPUS_MODEL=claude-fable-5-2 && claude -p --model opus x',
+      'CLAUDE_CODE_SUBAGENT_MODEL=fable bash -c "claude -p --model opus x"',
     ])
     blocked('G8', [
       "$env:CLAUDE_CODE_SUBAGENT_MODEL = 'fable'; claude -p --model opus hi",
       "$env:ANTHROPIC_DEFAULT_OPUS_MODEL='claude-fable-5-2'; claude -p --model opus hi",
+    ], { shell: 'powershell' })
+  })
+
+  test('env names are read in any case, as Windows does (review M4)', () => {
+    blocked('G8', [
+      "$env:claude_code_subagent_model = 'fable'; claude -p --model opus hi",
+      "$env:Anthropic_Default_Opus_Model='claude-fable-5-2'; claude --model opus hi",
     ], { shell: 'powershell' })
   })
 
@@ -550,27 +580,38 @@ describe('G8 headless claude without an explicit non-Fable model (j116 D6)', () 
     blocked('G8', ['claude -p hi'], { shell: 'powershell', sessions: false })
   })
 
-  test('the refusal names the cost and the fix; an env model says pass --model', () => {
+  test('the refusal names the cost, why every run here is headless, and the fix; an env model says pass --model', () => {
     const message = verdict('claude -p hi') ?? ''
     expect(message).toContain(
-      'guard G8: headless claude (-p) bills usage credits without asking when it runs Fable (the default model can be ' +
-        'Fable). Pass an explicit non-Fable model: --model opus.',
+      'guard G8: headless claude bills usage credits without asking when it runs Fable (a tool call has no terminal, ' +
+        'so any claude run here is headless',
     )
+    expect(message).toContain('Pass an explicit non-Fable model: --model opus.')
+    expect(message).not.toContain('(-p)')
     expect(verdict('ANTHROPIC_MODEL=opus claude -p hi') ?? '').toContain('pass --model')
   })
 
   const fine = [
     'claude --help', 'claude -h', 'claude -p --model opus "x"', 'claude -p --model=opus x', "claude -p --model 'sonnet[1m]' x",
-    'claude --print --model claude-opus-4-7 x', 'claude plugin test .', 'claude plugin validate .', 'claude --version',
-    'claude -v', 'claude', 'claude --model fable', 'claude -p --help', 'echo "claude -p"', "grep -- '--print' file",
-    'git log --grep claude', 'git commit -m "run claude -p" -- a.md', 'claude mcp add x -- npx -p pkg',
-    'ANTHROPIC_MODEL=opus claude -p --model opus x', 'claude -p --model opus --fallback-model sonnet x',
+    'claude --print --model claude-opus-4-7 x', 'claude --model opus "x"', 'claude --model haiku', 'claude --model opusplan x',
+    "claude --model 'opus[1m]' x", 'claude --model us.anthropic.claude-sonnet-4-6-v1 x', 'claude --version', 'claude -v',
+    'claude -p --help', 'claude plugin test .', 'claude plugin validate .', 'claude plugins list', 'claude mcp list',
+    'claude update', 'claude upgrade', 'claude doctor', 'claude agents', 'claude stop abc', 'claude kill abc',
+    'claude logs abc', 'claude auth', 'claude auto-mode', 'claude setup-token', 'claude install stable',
+    'echo "claude -p"', "grep -- '--print' file", 'git log --grep claude', 'git commit -m "run claude -p" -- a.md',
+    'claude mcp add x -- npx -p pkg', 'ANTHROPIC_MODEL=opus claude -p --model opus x',
+    'claude -p --model opus --fallback-model sonnet x', 'claude -p --model opus --fallback-model sonnet,haiku x',
     'claude -p --model opus "write about fable"', "claude -p --model opus -- '--model fable'",
     'CLAUDE_CODE_SUBAGENT_MODEL=sonnet claude -p --model opus x',
+    'ANTHROPIC_MODEL=fable echo hi; claude -p --model opus x',
   ]
-  test('allows interactive claude, subcommands, help, an explicit non-Fable model, and text that only names it', () => {
+  test('allows subcommands, help, an explicit non-Fable model, and text that only names it', () => {
     allowed(fine)
     allowed(fine, { shell: 'powershell' })
     allowed(['claude.exe -p --model opus hi', '& claude -p --model opus hi', 'Write-Output "claude -p"'], { shell: 'powershell' })
+  })
+
+  test("a prefix assignment reaches only its own command and what that command starts (review M3)", () => {
+    allowed(['CLAUDE_CODE_SUBAGENT_MODEL=fable echo hi; claude -p --model opus x', 'X=1 claude -p --model opus x'])
   })
 })
