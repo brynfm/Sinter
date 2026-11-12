@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import {
-  FABLE_AGAIN, FABLE_NEAR_BAND, FABLE_NEAR_MS, agentIdOf, fableOutcome, fableReadEvery, isFable, opusLine, parseVerdict, telling,
+  FABLE_AGAIN, FABLE_NEAR_BAND, FABLE_NEAR_MS, FABLE_VERDICT_STALE_MS, agentIdOf, fableOutcome, fableReadEvery, heldVerdict, isFable,
+  opusFor, opusLine, parseVerdict, presenceOf, telling,
 } from '../hooks/fable.ts'
 
 const UNDER = {
@@ -10,14 +11,35 @@ const UNDER = {
 const OVER = { ...UNDER, verdict: 'opus', state: 'over', percentUsed: 85.25, reason: 'Fable week 85% at or over share 80%' } as const
 const RESET = Date.parse(UNDER.resetsAt)
 
-test('isFable: the alias, any case, any suffix; an id holding claude-fable; nothing else', () => {
+// M3: one Fable rule in all four predicates; the same rows as skills/sessions/tests/test_fable.py FABLE_ROWS.
+test('isFable: trimmed, any case, a trailing [..] dropped; fable, fable-..., or holding claude-fable', () => {
   const table: [unknown, boolean][] = [
-    ['fable', true], ['Fable', true], ['FABLE', true], ['fable[1m]', true], [' fable ', true],
-    ['claude-fable-5-2', true], ['claude-fable-5-2[1m]', true], ['CLAUDE-FABLE-5-2', true], ['us.anthropic.claude-fable-5-2-v1:0', true],
-    ['opus', false], ['claude-opus-4-1', false], ['sonnet', false], ['inherit', false], ['fabled', false], ['not-fable', false],
-    ['', false], [undefined, false], [null, false], [42, false],
+    ['fable', true], ['Fable', true], [' FABLE ', true], ['fable[1m]', true], ['fable-5-2', true], ['Fable-5-2[1m]', true],
+    ['claude-fable-5', true], ['CLAUDE-FABLE-5-2[1m]', true], ['us.anthropic.claude-fable-5-v1', true],
+    ['fables', false], ['fable5', false], ['fable_x', false], ['fable.x', false], ['xfable', false], ['not-fable', false],
+    ['fable[1m]x', false], ['opus', false], ['claude-opus-5-5', false], ['inherit', false], ['', false],
+    [undefined, false], [null, false], [42, false],
   ]
   for (const [model, fable] of table) expect([model, isFable(model)]).toEqual([model, fable])
+})
+
+test('opusFor keeps a context suffix: fable[1m] -> opus[1m], else opus (M2)', () => {
+  expect(opusFor('fable[1m]')).toBe('opus[1m]')
+  expect(opusFor('claude-fable-5-2[1M]')).toBe('opus[1m]')
+  expect(opusFor('fable')).toBe('opus')
+  expect(opusFor('claude-fable-5-2')).toBe('opus')
+  expect(opusFor(undefined)).toBe('opus')
+})
+
+test('presenceOf: no surface = headless; a terminal, the VS Code panel or the desktop app = attended; else unattended', () => {
+  expect(presenceOf([], false)).toBe('headless') // a plain -p run, an SDK host drawing nowhere (C1)
+  expect(presenceOf([], true)).toBe('headless')
+  expect(presenceOf(['vscode'], false)).toBe('attended') // the panel: an SDK process, isInteractive false (I1)
+  expect(presenceOf(['terminal'], false)).toBe('attended')
+  expect(presenceOf(['desktop'], false)).toBe('attended')
+  expect(presenceOf(['terminal', 'mobile'], false)).toBe('attended')
+  expect(presenceOf(['mobile'], false)).toBe('unattended') // Remote Control only (M13)
+  expect(presenceOf(['vscode'], true)).toBe('unattended') // an autonomous project
 })
 
 test("parseVerdict reads sessions.py fable --json's last line; anything else is no verdict", () => {
@@ -31,18 +53,36 @@ test("parseVerdict reads sessions.py fable --json's last line; anything else is 
   expect(parseVerdict('[1, 2]')).toBeNull()
 })
 
-test("fableOutcome: sessions.py's verdict; none (it failed) is unknown: attended Fable, unattended opus", () => {
-  expect(fableOutcome(parseVerdict(JSON.stringify(UNDER)), false)).toBe('fable')
-  expect(fableOutcome(parseVerdict(JSON.stringify(OVER)), false)).toBe('opus')
-  expect(fableOutcome(null, false)).toBe('fable')
-  expect(fableOutcome(null, true)).toBe('opus')
+test("fableOutcome: sessions.py's verdict; none (it failed) is unknown: attended Fable, unattended opus; headless opus always", () => {
+  expect(fableOutcome(parseVerdict(JSON.stringify(UNDER)), 'attended')).toBe('fable')
+  expect(fableOutcome(parseVerdict(JSON.stringify(OVER)), 'attended')).toBe('opus')
+  expect(fableOutcome(null, 'attended')).toBe('fable')
+  expect(fableOutcome(null, 'unattended')).toBe('opus')
+  expect(fableOutcome(parseVerdict(JSON.stringify(UNDER)), 'headless')).toBe('opus') // C1: whatever the reading
+  expect(fableOutcome(null, 'headless')).toBe('opus')
 })
 
-test('opusLine names the setting and the share in force; no reading says why', () => {
+test('heldVerdict (I2): a failed run keeps opus until its reset, fable at most FABLE_VERDICT_STALE_MS, then none', () => {
+  const over = parseVerdict(JSON.stringify(OVER))!
+  const under = parseVerdict(JSON.stringify(UNDER))!
+  const at = RESET - 3 * 3_600_000
+  expect(heldVerdict(null, at)).toBeNull()
+  expect(heldVerdict({ verdict: over, at }, RESET - 1)).toBe(over) // hours later, still before the reset
+  expect(heldVerdict({ verdict: over, at }, RESET)).toBeNull() // the reset came: unknown
+  expect(heldVerdict({ verdict: { ...over, share: 0, resetsAt: null }, at }, at + 86_400_000)?.verdict).toBe('opus') // share 0: for good
+  expect(heldVerdict({ verdict: { ...over, resetsAt: null }, at }, at + FABLE_VERDICT_STALE_MS)?.verdict).toBe('opus')
+  expect(heldVerdict({ verdict: { ...over, resetsAt: null }, at }, at + FABLE_VERDICT_STALE_MS + 1)).toBeNull()
+  expect(heldVerdict({ verdict: under, at }, at + FABLE_VERDICT_STALE_MS)).toBe(under)
+  expect(heldVerdict({ verdict: under, at }, at + FABLE_VERDICT_STALE_MS + 1)).toBeNull()
+  expect(FABLE_VERDICT_STALE_MS).toBe(10 * 60_000)
+})
+
+test('opusLine names the setting and the share in force; no reading says why; headless says so', () => {
   expect(opusLine(parseVerdict(JSON.stringify(OVER)))).toBe('Fable -> opus: Fable week 85.3% >= share 80% (CIDE_FABLE_SHARE)')
   expect(opusLine(parseVerdict(JSON.stringify({ ...OVER, state: 'unknown', percentUsed: null, reason: 'share 0: opus always' }))))
     .toBe('Fable -> opus: share 0: opus always (CIDE_FABLE_SHARE)')
   expect(opusLine(null)).toBe('Fable -> opus: no Fable verdict (sessions.py fable failed) in an unattended session (CIDE_FABLE_SHARE)')
+  expect(opusLine(null, 'headless')).toBe("Fable -> opus: headless session, no one to answer Claude Code's credit prompt")
 })
 
 test('telling: once per reset; Fable back after that reset is told once; a flip before it says nothing', () => {
@@ -62,6 +102,21 @@ test('telling: once per reset; Fable back after that reset is told once; a flip 
   expect(telling(blind.told, 'opus', null, RESET + 1).line).toBeNull()
   expect(telling(blind.told, 'fable', null, RESET + 2).line).toBeNull()
   expect(telling(null, 'fable', null, RESET).line).toBeNull()
+})
+
+test('telling keys on the reset rounded to the hour: a jittered stamp per probe is the same reset (M1)', () => {
+  const at = (resetsAt: string) => parseVerdict(JSON.stringify({ ...OVER, resetsAt }))
+  const first = telling(null, 'opus', at('2026-10-17T07:59:59.848611Z'), RESET - 3_600_000)
+  expect(first.line).not.toBeNull()
+  expect(telling(first.told, 'opus', at('2026-10-17T08:00:00.055388Z'), RESET - 1_800_000).line).toBeNull()
+  expect(telling(first.told, 'opus', at('2026-10-24T08:00:00.1Z'), RESET + 1000).line).not.toBeNull() // a new week
+})
+
+test('telling a headless session: once, and no Fable back to promise', () => {
+  const first = telling(null, 'opus', null, RESET, 'headless')
+  expect(first.line).toBe(opusLine(null, 'headless'))
+  expect(telling(first.told, 'opus', null, RESET + 1, 'headless').line).toBeNull()
+  expect(telling(first.told, 'opus', null, RESET + 86_400_000, 'headless').line).toBeNull()
 })
 
 test('fableReadEvery: every FABLE_NEAR_MS just under the share, else the normal period', () => {

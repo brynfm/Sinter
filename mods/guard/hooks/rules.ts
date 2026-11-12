@@ -129,10 +129,11 @@ const CLAUDE_SUBCOMMANDS = new Set([
 const NOT_FABLE_ALIAS = /^(opus|sonnet|haiku|opusplan)(\[[^\]]*\])?$/
 const NOT_FABLE_ID = /claude-(opus|sonnet|haiku)/
 
-// Alias `fable` (any suffix: `fable[1m]`) or an id holding `claude-fable`, any case.
+// j116 M3, one rule in all four predicates (sessions_fable.py is_fable, cide-notice.py is_fable, coordinator fable.ts
+// isFable): trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`.
 export const isFable = (model: string): boolean => {
-  const m = model.trim().toLowerCase()
-  return /^fable(\W|$)/.test(m) || m.includes('claude-fable')
+  const m = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, '')
+  return m === 'fable' || m.startsWith('fable-') || m.includes('claude-fable')
 }
 
 const provenNotFable = (model: string): boolean => {

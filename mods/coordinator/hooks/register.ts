@@ -15,7 +15,8 @@ import {
   type Usage,
 } from './board.ts'
 import {
-  FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, agentIdOf, fableOutcome, fableReadEvery, isFable, parseVerdict, telling, type Told,
+  FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, agentIdOf, fableOutcome, fableReadEvery, heldVerdict, isFable, opusFor, parseVerdict,
+  presenceOf, telling, type Held, type Presence, type Told,
 } from './fable.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
 import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
@@ -146,8 +147,8 @@ const live = {
   fableReadAt: null as number | null, // the last `usage --fable` start
   fableNotedAt: null as number | null, // the last failed Fable reading noted
   // j116 Fable spend guard (fable.ts), every session:
-  notInteractive: false, // session.start said no person is at the prompt (`-p`, the SDK): unattended (D2)
-  fableVerdict: null as FableGuard | null, // `sessions.py fable --json`'s last verdict; null: none yet, or that run failed
+  fableGood: null as Held | null, // I2: the last verdict a run gave, and when: it stands while later runs fail
+  fableVerdict: null as FableGuard | null, // the verdict in force: the last run's, or held (heldVerdict); null: none
   fableVerdictAt: null as number | null, // when that run started: one per FABLE_VERDICT_MS
   fableAsking: null as Promise<FableGuard | null> | null, // the run in flight: steps meanwhile wait on it
   fableVerdictNotedAt: null as number | null, // the last failed verdict run noted
@@ -604,18 +605,16 @@ const readFable: Step = async ($, tick) => {
 }
 
 // j116 D3-D4: the Fable spend guard, every session. A Fable step or spawn asks `sessions.py fable` for the verdict (one
-// run per FABLE_VERDICT_MS, shared by the steps meanwhile) and goes out on opus when it says so. Unattended (D2, I3): a
-// session started with no person at the prompt (session.start's isInteractive false: `-p`, the SDK) or an autonomous
-// project. The engine marks no session background or teammate (types 2.1.319); sessions.py's own checks cover the rest.
+// run per FABLE_VERDICT_MS, shared by the steps meanwhile) and goes out on opus when it says so. Who is there is read
+// from the surfaces at each step (fable.ts presenceOf: headless -> opus always, C1; unattended, I1/M13); sessions.py's
+// own checks cover the rest.
 const FABLE_MAIN = '' // the main loop's key in live.fableLines; an agent's is its id
 
-const fableUnattended = () => live.notInteractive || live.mode === 'autonomous'
-
 // The verdict run; null when it failed (noted at most once an hour): unknown by D2.
-const askFable = async ($: EngineInterface): Promise<FableGuard | null> => {
+const askFable = async ($: EngineInterface, presence: Presence): Promise<FableGuard | null> => {
   let said: string
   try {
-    const args = ['fable', '--json', '--refresh', ...(fableUnattended() ? ['--unattended'] : [])]
+    const args = ['fable', '--json', '--refresh', ...(presence === 'unattended' ? ['--unattended'] : [])]
     const ran = await runSessions($, args, FABLE_VERDICT_TIMEOUT_MS)
     const verdict = ran.exitCode === 0 ? parseVerdict(ran.stdout) : null
     if (verdict !== null) return verdict
@@ -631,13 +630,16 @@ const askFable = async ($: EngineInterface): Promise<FableGuard | null> => {
   return null
 }
 
-const fableVerdict = async ($: EngineInterface): Promise<FableGuard | null> => {
+const fableVerdict = async ($: EngineInterface, presence: Presence): Promise<FableGuard | null> => {
   if (live.fableAsking !== null) return live.fableAsking
   const now = await $.clock.now()
   if (live.fableAsking !== null) return live.fableAsking // another step started the run while this one read the clock
   if (live.fableVerdictAt !== null && now - live.fableVerdictAt < FABLE_VERDICT_MS) return live.fableVerdict
   live.fableVerdictAt = now
-  const asking = askFable($)
+  const asking = askFable($, presence).then(fresh => {
+    if (fresh !== null) live.fableGood = { verdict: fresh, at: now }
+    return fresh ?? heldVerdict(live.fableGood, now) // I2: a failed run keeps the last good verdict
+  })
   live.fableAsking = asking
   try {
     live.fableVerdict = await asking
@@ -650,12 +652,25 @@ const fableVerdict = async ($: EngineInterface): Promise<FableGuard | null> => {
 // A Fable step's or spawn's outcome, and the line telling it (I7) when one is due. The process id is read outside the
 // verdict run: its failure is the guard's own, which the hooks turn into "untouched".
 const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
-  await readPid($)
-  const verdict = await fableVerdict($)
-  const outcome = fableOutcome(verdict, fableUnattended())
-  const told = telling(live.fableTold, outcome, verdict, await $.clock.now())
+  const presence = presenceOf(await $.session.surfaces(), live.mode === 'autonomous')
+  let verdict: FableGuard | null = null
+  if (presence !== 'headless') { // C1: headless needs no verdict
+    await readPid($)
+    verdict = await fableVerdict($, presence)
+  }
+  const outcome = fableOutcome(verdict, presence)
+  const told = telling(live.fableTold, outcome, verdict, await $.clock.now(), presence)
   live.fableTold = told.told
   return { outcome, line: told.line }
+}
+
+// M11: an agent that ended waits on no Agent call any more; its lines no call took go to the main loop (an Agent
+// result naming no agent would lose them). A nested agent's line its parent agent's call took stays there (ruling).
+const fableAgentEnded = (id: string) => {
+  live.fableForeground.delete(id)
+  const lines = live.fableLines.get(id) ?? []
+  live.fableLines.delete(id)
+  if (lines.length > 0) live.fableLines.set(FABLE_MAIN, [...(live.fableLines.get(FABLE_MAIN) ?? []), ...lines])
 }
 
 const fableQueue = (key: string, line: string) => live.fableLines.set(key, [...(live.fableLines.get(key) ?? []), line])
@@ -689,7 +704,7 @@ const fableStep = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStep
   if (!isFable(e.model)) return e
   const { outcome, line } = await fableJudge($)
   if (line !== null) fableQueue(e.agentId !== undefined && live.fableForeground.has(e.agentId) ? e.agentId : FABLE_MAIN, line)
-  return outcome === 'opus' ? { ...e, model: 'opus' } : e
+  return outcome === 'opus' ? { ...e, model: opusFor(e.model) } : e // M2: a context suffix carries over
 }
 
 // D4: a spawn naming Fable, or inheriting from a Fable parent, starts on opus when the verdict says so. No model: its
@@ -698,7 +713,7 @@ const fableSpawn = async ($: EngineInterface, e: AgentSpawnInput): Promise<{ spa
   if (e.resume || e.fork) return { spawn: e, line: null }
   if (!isFable(e.model) && !(e.model === 'inherit' && isFable(e.parentModel))) return { spawn: e, line: null }
   const { outcome, line } = await fableJudge($)
-  return { spawn: outcome === 'opus' ? { ...e, model: 'opus' } : e, line }
+  return { spawn: outcome === 'opus' ? { ...e, model: opusFor(isFable(e.model) ? e.model : e.parentModel) } : e, line }
 }
 
 // j68: in an autonomous project the mod rolls the day itself at the project's start hour, before it reads the board,
@@ -1719,7 +1734,6 @@ export const register: Register = (on, options) => {
   live.paneOption = options.pane !== false
   live.holdDone = options.holdDone !== false
   on('session.start', async ($, e, next) => {
-    live.notInteractive = e.isInteractive === false // j116: unattended (D2)
     // j74: `usage --fable`'s headless claude is no session of the user's: no tick, status line or tool there.
     if ((await $.env.get('CIDE_USAGE_PROBE')) === '1') return next(e)
     ensureStarted($)
@@ -1958,6 +1972,7 @@ export const register: Register = (on, options) => {
       if (question !== null) questionAsked($, question)
       refreshStatusLine($)
     } else {
+      fableAgentEnded(e.agentId)
       agentEnded(live.agents, e.agentId)
       deskEnded(live.desk, live.agents, e.agentId)
       deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw

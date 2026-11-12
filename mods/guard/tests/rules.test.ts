@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { parse } from '../hooks/shell.ts'
-import { gitDirs, hookSkippingPushes, judge } from '../hooks/rules.ts'
+import { gitDirs, hookSkippingPushes, isFable, judge } from '../hooks/rules.ts'
 
 const CWD = 'C:/Dev/Acme'
 const HOME = 'C:/Users/Robin'
@@ -506,6 +506,17 @@ describe('on Linux', () => {
 })
 
 describe('G8 claude from a tool call without an explicit non-Fable model (j116 D6)', () => {
+  // M3: one Fable rule in all four predicates; the same rows as skills/sessions/tests/test_fable.py FABLE_ROWS.
+  test('isFable: trimmed, any case, a trailing [..] dropped; fable, fable-..., or holding claude-fable', () => {
+    const table: [string, boolean][] = [
+      ['fable', true], ['Fable', true], [' FABLE ', true], ['fable[1m]', true], ['fable-5-2', true], ['Fable-5-2[1m]', true],
+      ['claude-fable-5', true], ['CLAUDE-FABLE-5-2[1m]', true], ['us.anthropic.claude-fable-5-v1', true],
+      ['fables', false], ['fable5', false], ['fable_x', false], ['fable.x', false], ['xfable', false], ['not-fable', false],
+      ['fable[1m]x', false], ['opus', false], ['claude-opus-5-5', false], ['inherit', false], ['', false],
+    ]
+    for (const [model, fable] of table) expect([model, isFable(model)]).toEqual([model, fable])
+  })
+
   test('blocks no --model, a Fable --model, or one that cannot be read', () => {
     blocked('G8', [
       'claude -p "hi"', 'claude --print "hi"', 'claude -p --model fable x', 'claude -p --model=fable x',
