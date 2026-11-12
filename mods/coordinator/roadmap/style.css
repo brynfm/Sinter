@@ -1,5 +1,5 @@
-@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono"), url("fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
-@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), url("fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "JetBrains Mono"; src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
 /* Graphite Steel: the board's tokens (coordinator/dashboard/style.css). Data hues: app.ts, this page's maps only. */
 :root {
   --scrim: #000; --window: #050505; --track: #161616; --line: #151515; --outline: #2a2a2a;

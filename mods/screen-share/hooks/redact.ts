@@ -90,9 +90,10 @@ const isKeyName = (name: string) => {
   return parts.some((part, i) => KEY_WORDS.has(part) || KEY_ENDING.test(part)
     || KEY_WORDS.has(part + (parts[i + 1] ?? '')))
 }
-// Name and separator only; the value is read after, so a name that is no key costs nothing past it.
+// Name and separator only; the value is read after, so a name that is no key costs nothing past it. M2: an `=`
+// starting `==`, `===` or `=>` is code (a comparison, an arrow), no separator.
 const KEY_NAME = new RegExp('(?<![A-Za-z0-9_.-])(?:--([A-Za-z][A-Za-z0-9-]*)(?:\\s+|=)(?![-\\s])' +
-  '|([A-Za-z][A-Za-z0-9_.-]*)\\\\*["\']?\\s*[:=]\\s*)', 'g')
+  '|([A-Za-z][A-Za-z0-9_.-]*)\\\\*["\']?\\s*(?::|=(?![=>]))\\s*)', 'g')
 const MINIMUM_VALUE = 8
 // Final M5: code reading a secret (`os.environ["SECRET"]`, `getenv('TOKEN')`): a bracket opened just before a quote.
 const CODE_VALUE = /^[^\s"']*[([{]["']/

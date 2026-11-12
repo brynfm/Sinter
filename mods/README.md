@@ -119,8 +119,7 @@ shows no more. A row it cannot draw shows `[hidden]`.
 
 The coordinator mod follows the same switch. While screen share is on, its notifications wait and come as one
 after you turn it off, its line under the prompt (your job and what comes next) is gone, and the session pane
-shows only `Screen share on: details hidden`. The line and the pane follow a change within two seconds, or
-within a minute the first time screen share is turned on on a computer.
+shows only `Screen share on: details hidden`. The line and the pane follow a change within two seconds.
 
 It cannot hide:
 

@@ -240,7 +240,12 @@ def test_the_text_names_what_an_admin_must_weigh():
     readme = (admin_kit.TEXT / 'README.md').read_text(encoding='utf-8')
     mods = (admin_kit.TEXT / 'MODS.md').read_text(encoding='utf-8')
     assert 'sessions.py' in readme and 'can submit a prompt' in readme and '`gh`' in readme
-    assert 'Google' not in readme and 'googleapis' not in mods and 'installed font' in readme
+    assert 'Google' not in readme and 'googleapis' not in mods
+    # D-F16, review M4: the font fallback as it is: installed, bundled where the page can read it, system; no network.
+    for text in (readme, mods):
+        assert 'installed JetBrains Mono' in text and 'system monospace font' in text
+        assert 'loads nothing from the internet' in text
+    assert 'side bar' in mods
     assert 'cleanupPeriodDays' in mods and 'toast.ps1' in mods
     assert (ROOT / 'mods' / 'coordinator' / 'scripts' / 'toast.ps1').is_file()
     assert 'https://' not in (ROOT / 'mods' / 'coordinator' / 'dashboard' / 'index.html').read_text(encoding='utf-8')

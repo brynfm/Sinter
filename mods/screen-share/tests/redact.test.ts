@@ -93,6 +93,11 @@ test('secrets: short values, prose and look-alike names stay', () => {
     ['--token --verbose', '--token --verbose'],
     ['a token = short one', 'a token = short one'],
     ['password: none', 'password: none'],
+    // M2: a comparison or an arrow is code, no setting: `==`, `===`, `=>` start no value.
+    ['if (token === null) return', 'if (token === null) return'],
+    ['tokens.map(token => x)', 'tokens.map(token => x)'],
+    ['if (password == "") fail()', 'if (password == "") fail()'],
+    ['ok = token==expected', 'ok = token==expected'],
   ])
 })
 
@@ -476,6 +481,8 @@ test('secrets: JSON-escaped pairs, a quote early in a value (unit 9 F1)', () => 
     ['{"token":"abc","model":"claude"}', '{"token":"[secret]","model":"claude"}'],
     ['{\\"token\\":\\"abc\\",\\"model\\":\\"claude\\"}', '{\\"token\\":\\"[secret]\\",\\"model\\":\\"claude\\"}'],
     ['run token="abc" other="abcdefghij"', 'run token="[secret]" other="abcdefghij"'],
+    // M3: a key word not strong keeps a short quoted value (under 8, as prose), and the next pair still reads right.
+    ['{"api_key":"abc","model":"claude"}', '{"api_key":"abc","model":"claude"}'],
   ], [])
 })
 

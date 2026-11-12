@@ -157,7 +157,11 @@ const live = {
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
   screenShare: null as boolean | null, // D-F5: the switch at the last read; null: none yet
-  screenSharePolled: false,
+  screenSharePolled: false, // a look at the switch is armed
+  screenShareArmedAt: 0, // when it was armed
+  screenShareChain: 0, // the armed chain's number: a look of an older one (re-armed as lost) ends it
+  lineShown: false, // D-F5: the line above the chat box holds text
+  paneShown: false, // the pane was placed at the last line read, or drew since
   here: null as Here | null, // `here --json`'s last answer, which the pane draws
   paneError: null as string | null, // why the last `here --json` gave no data; null once one did
   paneRows: new Set<number>(), // the job rows the person opened
@@ -332,7 +336,7 @@ const paneDesk = async ($: EngineInterface): Promise<PaneDesk | null> => {
 
 const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
 const SCREEN_SHARE_POLL_MS = 2_000 // screen-share's own poll: turned on, the line and pane hide as its rows do
-const SCREEN_SHARE_UNUSED_POLL_MS = 60_000 // no flag file: never switched on here; a slower look keeps the timer cheap
+const SCREEN_SHARE_LOST_MS = 3 * SCREEN_SHARE_POLL_MS // an armed look this overdue was refused (M1): armed again
 const SCREEN_SHARE_HIDDEN = 'Screen share on: details hidden'
 const TERMINAL_ASK_WAIT_MS = 10_000 // the extension looks every 3 s: an ask still there 10 s on was taken by none
 const PANE_OPENED_KEY = 'paneOpened' // the conversations whose pane opened by itself: never again, a reload included
@@ -1342,15 +1346,17 @@ const refreshStatusLine = ($: EngineInterface) => {
         live.statusLineAgain = false
         if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
         await openPaneUnasked($)
-        pollScreenShare($)
+        await pollScreenShare($)
         live.screenShare = await screenShareOn($)
         if (live.screenShare) { // D-F5: the line and the pane hold job titles and requests
           $.ui.status(undefined)
+          live.lineShown = false
           $.ui.invalidate('ui.render')
           continue
         }
         await readPid($)
         const pane = (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
+        live.paneShown = pane
         let ran = await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
         let line = ''
         const here = pane && ran.exitCode === 0 ? parseHere(ran.stdout) : undefined
@@ -1366,7 +1372,9 @@ const refreshStatusLine = ($: EngineInterface) => {
         }
         if (pane) $.ui.invalidate('ui.render')
         if (here === undefined && ran.exitCode === 0) line = ran.stdout.split('\n')[0].trim()
-        $.ui.status((!live.screenShare && line) || undefined) // turned on during the run: the poll cleared it
+        live.lineShown = !live.screenShare && line !== ''
+        $.ui.status(live.lineShown ? line : undefined) // turned on during the run: the poll cleared it
+        await pollScreenShare($) // drawn now: looks while there is something to hide
         if (pane) schedulePaneRead($)
       } while (live.statusLineAgain)
     } catch (error) {
@@ -1377,26 +1385,46 @@ const refreshStatusLine = ($: EngineInterface) => {
   })
 }
 
-// D-F5: from a set-up project's first line on, a look at the switch every SCREEN_SHARE_POLL_MS; a change hides or
-// brings back the line and the pane within a look. No flag file yet: SCREEN_SHARE_UNUSED_POLL_MS.
-const pollScreenShare = ($: EngineInterface) => {
-  if (live.screenSharePolled) return
-  live.screenSharePolled = true
-  const look = async () => {
-    let text: string | null | undefined
-    try {
-      text = await readText($).catch(() => undefined)
-      const on = onFromText(text)
-      if (on === live.screenShare) return
-      live.screenShare = on
-      if (!on) return refreshStatusLine($)
-      $.ui.status(undefined)
-      $.ui.invalidate('ui.render')
-    } finally {
-      $.clock.after(text === null ? SCREEN_SHARE_UNUSED_POLL_MS : SCREEN_SHARE_POLL_MS, look)
-    }
+// D-F5: a look at the switch every SCREEN_SHARE_POLL_MS while there is something to hide (a line, a pane) or the
+// switch is on; a change hides or brings back the line and the pane within a look. Nothing drawn: the looks rest, and
+// the next line read or pane draw starts them (a session with no line pays no timer).
+const pollScreenShare = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+  if (live.screenSharePolled && now - live.screenShareArmedAt <= SCREEN_SHARE_LOST_MS) return
+  live.screenSharePolled = armScreenShareLook($, now)
+}
+
+// M1: the engine can refuse timers for a period: a refused `after` never fires (or throws). The next line read or pane
+// draw past SCREEN_SHARE_LOST_MS arms a new chain; a late look of the old one then ends there.
+const armScreenShareLook = ($: EngineInterface, now: number): boolean => {
+  const chain = ++live.screenShareChain
+  try {
+    $.clock.after(SCREEN_SHARE_POLL_MS, () => lookAtScreenShare($, chain))
+    live.screenShareArmedAt = now
+    return true
+  } catch {
+    return false
   }
-  $.clock.after(SCREEN_SHARE_POLL_MS, look)
+}
+
+const lookAtScreenShare = async ($: EngineInterface, chain: number) => {
+  if (chain !== live.screenShareChain) return
+  try {
+    const on = onFromText(await readText($).catch(() => undefined))
+    if (on !== live.screenShare) {
+      live.screenShare = on
+      if (on) {
+        $.ui.status(undefined)
+        live.lineShown = false
+        $.ui.invalidate('ui.render')
+      } else {
+        refreshStatusLine($) // its line read starts the looks again
+      }
+    }
+  } finally {
+    const drawn = live.screenShare === true || live.lineShown || live.paneShown
+    live.screenSharePolled = drawn && armScreenShareLook($, await $.clock.now().catch(() => live.screenShareArmedAt))
+  }
 }
 
 // The pane's Open terminal (user, 2026-10-16): an ask beside the board's data, which the claude-board extension takes
@@ -1578,6 +1606,8 @@ export const register: Register = (on, options) => {
   // j116: the session pane. Drawn from `here --json`'s last answer; a job row's press opens or closes it.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     // D-F5: jobs, requests and agents' work are session text.
+    live.paneShown = true
+    await pollScreenShare($)
     if (await screenShareOn($)) return drawPane($.ui.resolve(e), [{ text: SCREEN_SHARE_HIDDEN, tone: 'dim' }], () => {})
     const desk = await paneDesk($)
     const id = paneSessionId(live.here)

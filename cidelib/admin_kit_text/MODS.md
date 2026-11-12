@@ -40,7 +40,7 @@ Processes it starts:
 - `uname -s`, and `python -c` to read a process id
 - a notification command: on Windows `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File scripts/toast.ps1` from its folder; elsewhere the system's own
 
-Network: none from the mod's own code. The page `dashboard/index.html` uses the installed JetBrains Mono, else the copy bundled with the roadmap page; it loads nothing from the internet.
+Network: none from the mod's own code. The page `dashboard/index.html` uses the installed JetBrains Mono. If that font is missing, the page uses the copy bundled with the roadmap page where it can read it (a browser tab, after the roadmap page has been written). Anywhere else, the VS Code side bar included, it uses a system monospace font. The page loads nothing from the internet.
 
 Files: reads and writes under the Claude folder and the project's `.claude/`. Writes nothing to its install folder.
 
