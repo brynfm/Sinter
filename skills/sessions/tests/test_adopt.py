@@ -197,3 +197,24 @@ def test_a_leftover_record_of_an_adopted_session_is_forgotten_from_the_adopter(t
     setting(tmp_path, mine={'formerIds': [SID_E]})
     assert sessions.run_forget(tmp_path, me(tmp_path), NOW, 'weapons', state_of=alive) == 0
     assert SID_E not in sessions.load_session_files(project(tmp_path))
+
+
+# Review B-F8: a carried question keeps its job tie and the answer relayed for it; a dropped one is named by its why.
+def test_a_carried_question_keeps_its_job_its_hold_and_its_answer(tmp_path):
+    question = {'id': 3, 'run': '', 'why': 'Which scope?', 'at': '2026-10-06T15:00:00Z', 'job': 5, 'blocks': 5}
+    setting(tmp_path, mine={'asks': [{**ASK, 'id': 1, 'run': 'npm ci'}], 'askLast': 1},
+            theirs={'asks': [question], 'askLast': 3})
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_E, 3, 'The long one.', '2026-10-06T16:00:00Z', SID_C)
+    assert adopt(tmp_path) == 0
+    carried = read_file(tmp_path)['asks'][1]
+    assert (carried['id'], carried['job'], carried['blocks']) == (2, 5, 5)
+    assert carried['answer'] == 'The long one.'
+
+
+def test_a_question_not_carried_is_named_by_its_why(tmp_path, capsys):
+    mine = {'asks': [{**ASK, 'id': n, 'run': f'run {n}'} for n in range(1, 6)], 'askLast': 5}
+    theirs = {'asks': [{**ASK, 'id': 1, 'run': '', 'why': 'Which scope?'}], 'askLast': 1}
+    setting(tmp_path, mine=mine, theirs=theirs)
+    adopt(tmp_path)
+    assert 'Not carried (at most 5 wait): Which scope?. Tell the user.' in capsys.readouterr().out

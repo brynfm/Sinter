@@ -105,10 +105,10 @@ def _job_ref(project: Path, now: datetime, text: int | str | None, entries: list
 
 
 def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, kept: str = '',
-               absorbs: str | None = None) -> None:
+               absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None) -> None:
     """Write the caller's own record. A failed write changes nothing, and says so in one line (WriteFailed)."""
     try:
-        write_session_file(caller.root, payload, previous, absorbs)
+        write_session_file(caller.root, payload, previous, absorbs, carried_asks=carried_asks)
     except OSError as error:
         raise WriteFailed(f'Could not {what} ({error}). Nothing changed{kept}; try again in a moment.') from error
 

@@ -119,6 +119,8 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     carried, dropped = theirs.asks[:room], theirs.asks[room:]
     for number, item in enumerate(carried, last + 1):
         payload['asks'].append({'id': number, 'run': item.run, 'why': item.why, 'at': item.at,
+                                **({'job': item.job} if item.job is not None else {}),
+                                **({'blocks': item.blocks} if item.blocks is not None else {}),  # job ids survive adopt
                                 **({'detail': item.detail} if item.detail else {}),
                                 **({'atPc': True} if item.at_pc else {})})
     if carried:
@@ -133,10 +135,11 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         said.append(_plural(len(starts), 'start') + ' today')
     former = [sid for sid in (*theirs.former_ids, theirs.session_id) if sid != caller.session_id]
     payload['formerIds'] = ([sid for sid in payload['formerIds'] if sid not in former] + former)[-FORMER_IDS_MAX:]
-    _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id)
+    _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id,
+               carried_asks={item.id: number for number, item in enumerate(carried, last + 1)})
     lines = [f'Adopted {who.name} ({theirs.session_id[:8]}): {"; ".join(said) or "its ids alone"}.']
     if dropped:
-        lines.append(f'Not carried (at most {ASKS_MAX} wait): {"; ".join(item.run for item in dropped)}. Tell the '
+        lines.append(f'Not carried (at most {ASKS_MAX} wait): {"; ".join(item.run or item.why for item in dropped)}. Tell the '
                      'user.')
     if coordinator is not None and coordinator.holder == theirs.session_id:
         lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")

@@ -505,9 +505,13 @@ def party(conn: Connection, conversation_id: str, name: str | None) -> int:
                             (conversation_id, name or None)).lastrowid
 
 
-def _merge(conn: Connection, gone: int, into: int, stamp: str) -> None:
+def _merge(conn: Connection, gone: int, into: int, stamp: str,
+           carried_asks: Mapping[int, int] | None = None) -> None:
     """Row `gone` becomes row `into`: what names it names `into`; its own rows and itself go. Of two current jobs,
-    `into`'s stays current and `gone`'s is set aside at `stamp` (one current job a session)."""
+    `into`'s stays current and `gone`'s is set aside at `stamp` (one current job a session). `carried_asks`: its ask
+    id -> the adopter's new id; their relayed answers move with them (review B-F8)."""
+    conn.executemany('UPDATE OR REPLACE ask_answers SET session = ?, id = ? WHERE session = ? AND id = ?',
+                     [(into, new, gone, old) for old, new in (carried_asks or {}).items()])
     conn.execute('UPDATE jobs SET current = 0, set_aside = ? WHERE owner = ? AND current = 1 '
                  'AND EXISTS (SELECT 1 FROM jobs WHERE owner = ? AND current = 1)', (stamp, gone, into))
     conn.execute('UPDATE jobs SET next_rank = next_rank + (SELECT COALESCE(MAX(next_rank) + 1, 0) FROM jobs '
@@ -610,20 +614,21 @@ def _queue_ids(numbers: Iterable[object]) -> list[int]:
 
 
 def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: str | None = None,
-                  absorbs: str | None = None) -> None:
+                  absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None) -> None:
     """A session's payload (sessions.py's `_payload` shape) as rows, in the open write transaction; `stamp`: now,
     for the jobs it closes.
 
     `previous_id`: the id its conversation had before (/clear, a fork); that row takes the new id. `absorbs`: an
-    adopted session's id, whose rows become this one's first, so its jobs keep their ids (spec J22). Ids in
-    queueDone close those queued jobs done."""
+    adopted session's id, whose rows become this one's first, so its jobs keep their ids (spec J22);
+    `carried_asks`: its ask ids -> their new ids here, for their answers. Ids in queueDone close those queued jobs
+    done."""
     conversation_id = payload['sessionId']
     with classified(conn.path):
         key = _own_row(conn, conversation_id, previous_id, stamp)
         if absorbs is not None:
             theirs = _key_of(conn, absorbs)
             if theirs is not None and theirs != key:
-                _merge(conn, theirs, key, stamp)
+                _merge(conn, theirs, key, stamp, carried_asks)
         extra = {name: value for name, value in payload.items() if name not in _PAYLOAD_KEYS}
         done = _queue_ids(payload.get('queueDone') or [])
         conn.execute('UPDATE sessions SET has_file = 1, note = ?, name = ?, pid = ?, proc_start = ?, cwd = ?, '
