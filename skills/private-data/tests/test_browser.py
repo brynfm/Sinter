@@ -9,6 +9,7 @@ import http.server
 import json
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import zipfile
@@ -26,6 +27,7 @@ import make_fixtures  # noqa: E402
 PAGE = HERE.parent / 'skill' / 'stand-in-maker.html'
 PAGE_FACTS = json.loads((HERE.parent / 'skill' / 'page.json').read_text('utf-8'))
 FIXTURES = HERE / 'fixtures'
+CHECK_STAND_IN = HERE.parent / 'skill' / 'scripts' / 'check_stand_in.py'
 FACTS = json.loads((FIXTURES / 'markers.json').read_text('utf-8'))
 SECRETS = FACTS['markers'] + FACTS['texts']
 SALES, TARGETS, HIDDEN = 0, 1, 2  # planted.xlsx sheet indexes; Sales headings on row 3 from column B
@@ -380,6 +382,9 @@ def download(opened: Opened, where: Path, how=None) -> Workbook:
     assert taken.suggested_filename == 'stand-in.xlsx'
     target = where / f'stand-in-{len(list(where.iterdir()))}.xlsx'
     taken.save_as(target)
+    checked = subprocess.run([sys.executable, '-I', str(CHECK_STAND_IN), str(target)],
+                             capture_output=True, text=True, timeout=60)
+    assert (checked.returncode, checked.stdout.strip()) == (0, f'Stand-in from maker {PAGE_FACTS["version"]}.')
     return read_workbook(target)
 
 
