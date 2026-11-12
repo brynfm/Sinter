@@ -22,6 +22,7 @@ from sessions_base import (
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth, Who)
 from sessions_files import _claim, _continued, _key, load_session_files, project_root, SessionFile
 from sessions_agreement import _coordinator_part, _heading_at
+from sessions_strays import claude_above, Process, read_processes
 from sessions_coordination import (
     Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
 
@@ -500,13 +501,28 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".'
 
 
-def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
-    """The project of a command only the user's terminal may run: a Claude Code session sets CLAUDE_CODE_SESSION_ID
-    (so does the coordinator mod's sessions tool), a terminal does not. Present-but-empty counts as a session (a
-    stripped value is still a session's shell). Returns the project root, claimed for the command's write; refuses
-    in a session, and outside a project set up for /sessions."""
+def _process_rows() -> list[Process] | None:
+    """The machine's processes; the seam tests replace (none reads the real list)."""
+    return read_processes()
+
+
+def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
+                   pid: int | None = None) -> None:
+    """Refuses a command only the user's terminal may run. First test: CLAUDE_CODE_SESSION_ID, set by a session (and
+    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell). Then
+    (F2) a Claude Code process above this one: a child can drop the variable, not its parents. List unreadable (a
+    sandbox, no `ps`) -> the variable alone. Limit: a process whose parent has exited is cut off from the tree."""
     if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(TERMINAL_ONLY)
+    rows = (processes or _process_rows)()
+    if rows is not None and claude_above(os.getpid() if pid is None else pid, rows) is not None:
+        raise Refusal(TERMINAL_ONLY)
+
+
+def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
+    """The project of a command only the user's terminal may run (`_terminal_only`). Returns the project root,
+    claimed for the command's write; refuses in a session, and outside a project set up for /sessions."""
+    _terminal_only(env)
     project = find_caller(root, env, need_records=False).root
     if not (project / AGREEMENT).is_file():
         raise Refusal(NOT_SET_UP)

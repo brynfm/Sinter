@@ -1,10 +1,15 @@
 """Tests for `mode` (j68 T1, spec 2026-11-10 D1, D2): autonomous project mode is switched from the user's own terminal
 only; anyone may show it; attended (the default) changes nothing."""
+import os
+
 import pytest
 
+import sessions_directory
 import sessions_files
 import sessions_store as store
 from helpers import cli, git_project, me, project
+from sessions_base import Refusal
+from sessions_strays import Process
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".\n'
 
@@ -106,6 +111,61 @@ def test_switching_outside_a_set_up_project_is_refused(tmp_path, monkeypatch, ca
 def test_a_present_but_empty_session_id_is_still_a_session(here, capsys):
     root, folder = here
     assert cli(root, 'mode', 'autonomous', CLAUDE_CODE_SESSION_ID='') == 2
+    assert capsys.readouterr().out == TERMINAL_ONLY
+    assert setting(folder, 'mode') is None
+
+
+# -- F2: a Claude Code process above the caller refuses, whatever the environment says -------------------------------
+
+
+def chain(*names_commands):
+    """Processes from the oldest down, each the next one's parent; the last is this script. (pid, rows)."""
+    rows, parent = [], 1
+    for number, (name, command) in enumerate(names_commands):
+        pid = 10 * (number + 1)
+        rows.append(Process(pid, parent, name, 1000.0 - number * 100, None, command))
+        parent = pid
+    return parent, rows
+
+
+def gate(rows, pid, env=None):
+    return sessions_directory._terminal_only(env or {}, processes=lambda: rows, pid=pid)
+
+
+@pytest.mark.parametrize('above', [('claude.exe', 'claude.exe --output-format stream-json'),
+                                   ('node', 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'),
+                                   ('claude', '/home/u/.local/bin/claude')])
+def test_a_claude_code_ancestor_is_refused_with_no_session_variable(above):
+    pid, rows = chain(('Code.exe', 'Code.exe'), above, ('bash.exe', 'bash -c x'), ('python.exe', 'python -c x'))
+    with pytest.raises(Refusal, match='own terminal'):
+        gate(rows, pid)
+
+
+def test_a_terminal_under_vs_code_or_pwsh_is_allowed():
+    pid, rows = chain(('Code.exe', 'Code.exe'), ('pwsh.exe', 'pwsh'), ('python.exe', 'python sessions.py'))
+    gate(rows, pid)
+    pid, rows = chain(('explorer.exe', 'explorer'), ('WindowsTerminal.exe', 'wt'), ('pwsh.exe', 'pwsh'),
+                      ('python.exe', 'python sessions.py'))
+    gate(rows, pid)
+
+
+def test_an_unreadable_process_list_leaves_the_variable_check_alone():
+    gate(None, 40)
+    with pytest.raises(Refusal, match='own terminal'):
+        gate(None, 40, {'CLAUDE_CODE_SESSION_ID': ''})
+
+
+def test_a_reused_parent_id_is_no_ancestor():
+    pid, rows = chain(('pwsh.exe', 'pwsh'), ('python.exe', 'python sessions.py'))
+    rows.append(Process(1, 0, 'claude.exe', 5.0, None, 'claude.exe'))  # id 1 now a younger Claude Code: not the parent
+    gate(rows, pid)
+
+
+def test_the_switch_reads_the_process_list(here, monkeypatch, capsys):
+    root, folder = here
+    rows = [Process(7, 1, 'claude.exe', 100.0, None, 'claude.exe'), Process(os.getpid(), 7, 'python.exe', 1.0, None, '')]
+    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: rows)
+    assert cli(root, 'mode', 'autonomous') == 2
     assert capsys.readouterr().out == TERMINAL_ONLY
     assert setting(folder, 'mode') is None
 

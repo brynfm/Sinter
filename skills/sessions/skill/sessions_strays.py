@@ -136,6 +136,13 @@ def _owner(root: Process, by_id: dict[int, Process]) -> int | None:
     return None
 
 
+def claude_above(pid: int, rows: list[Process]) -> int | None:
+    """The nearest Claude Code process above `pid` (`_owner`'s test and id-reuse rule); None: none, or `pid` unlisted."""
+    by_id = {row.pid: row for row in rows}
+    own = by_id.get(pid)
+    return None if own is None else _owner(own, by_id)
+
+
 def _tool_call_roots(rows: list[Process]) -> list[Process]:
     marked = {row.pid for row in rows if TOOL_CALL.search(row.command)}
     return [row for row in rows if row.pid in marked and row.parent not in marked]

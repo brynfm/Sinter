@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import board_contract  # noqa: E402
 import sessions  # noqa: E402
+import sessions_directory  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
 
@@ -29,6 +30,13 @@ def accounts_registry(tmp_path, monkeypatch):
 def tests_record(tmp_path, monkeypatch):
     """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
     monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'tests-record'))
+
+
+@pytest.fixture(autouse=True)
+def no_process_list(monkeypatch):
+    """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
+    would not. A test that needs rows sets its own."""
+    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
 
 
 @pytest.fixture(autouse=True)

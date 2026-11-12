@@ -3,6 +3,7 @@ autonomous project's sessions from the coordinator mod's `.claude/session-roles/
 coordinator last, 3 s apart. Attended: the list only. A stale list: dry run only. The opener and sleeper are
 injected: no test runs `code` or `schtasks`."""
 import json
+import os
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -10,7 +11,9 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_directory
 import sessions_restore
+from sessions_strays import Process
 import sessions_store as store
 from sessions_base import Refusal, State
 from helpers import NOW, SID_A, SID_B, SID_C, alive, cli, me, project, write_record
@@ -76,6 +79,19 @@ def test_a_session_is_refused(here, capsys):
     put_list(folder)
     assert cli(root, 'restore', **me(root)) == 2
     assert capsys.readouterr().out == TERMINAL_ONLY
+
+
+def test_a_claude_code_ancestor_is_refused_with_no_session_variable(here, monkeypatch, capsys):
+    """F2: a session that drops CLAUDE_CODE_SESSION_ID is still under its Claude Code process."""
+    root, folder = here
+    put_list(folder)
+    set_mode(folder, 'autonomous')
+    rows = [Process(7, 1, 'claude.exe', 100.0, None, 'claude.exe'), Process(os.getpid(), 7, 'python.exe', 1.0, None, '')]
+    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: rows)
+    calls = Calls()
+    with pytest.raises(Refusal, match='own terminal'):
+        restore(root, calls)
+    assert calls.seen == []
 
 
 def test_no_live_list_opens_nothing(here, capsys):
