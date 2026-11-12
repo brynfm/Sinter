@@ -394,7 +394,8 @@ def _matches(source: str, sources: dict[str, bytes]) -> list[str]:
                   and fnmatch.fnmatchcase(path, source) and not _junk(path))
 
 
-def _check_pins(name: str, skill: dict, sources: dict[str, bytes]) -> None:
+def _pin_problems(name: str, skill: dict, sources: dict[str, bytes]) -> list[str]:
+    problems = []
     chat_copies = {entry['source']: f"chat/skills/{name}/{entry['path']}" for entry in skill.get('files', [])
                    if entry.get('action') == 'chat'}
     for entry in skill.get('files', []):  # a replace-edited copy is rewritten in the manifest, not in chat/skills
@@ -402,23 +403,37 @@ def _check_pins(name: str, skill: dict, sources: dict[str, bytes]) -> None:
             chat_copies.setdefault(entry['source'], f"{MANIFEST} skill {name}, {entry['path']} replace")
     for source, pinned in sorted(skill.get('pins', {}).items()):
         if source not in sources:
-            raise Refusal(f'Skill {name}: missing source {source} (pinned in {MANIFEST}).')
+            problems.append(f'Skill {name}: missing source {source} (pinned in {MANIFEST}).')
+            continue
         actual = hashlib.sha256(sources[source]).hexdigest()
         if actual != pinned:
             rewrite = chat_copies.get(source) or skill.get('variant') or f'{MANIFEST} frontmatter'
-            raise Refusal(f'Pin mismatch: {rewrite} rewrites {source}, which changed since: re-read it, update '
-                          f'{rewrite}, re-pin it in {MANIFEST} (sha256 now {actual}).')
+            problems.append(f'Pin mismatch: {rewrite} rewrites {source}, which changed since: re-read it, update '
+                            f'{rewrite}, re-pin it in {MANIFEST} (sha256 now {actual}).')
+    return problems
 
 
-def _check_instruction_pins(manifest: dict, sources: dict[str, bytes]) -> None:
+def _instruction_pin_problems(manifest: dict, sources: dict[str, bytes]) -> list[str]:
     copy = f'{CHAT}/INSTRUCTIONS.md'
+    problems = []
     for source, pinned in sorted(_instruction_pins(manifest).items()):
         if source not in sources:
-            raise Refusal(f'{copy}: missing source {source} (pinned in {MANIFEST} instructions).')
+            problems.append(f'{copy}: missing source {source} (pinned in {MANIFEST} instructions).')
+            continue
         actual = hashlib.sha256(sources[source]).hexdigest()
         if actual != pinned:
-            raise Refusal(f'Pin mismatch: {copy} rewrites {source}, which changed since: re-read it, update {copy}, '
-                          f're-pin it in {MANIFEST} instructions (sha256 now {actual}).')
+            problems.append(f'Pin mismatch: {copy} rewrites {source}, which changed since: re-read it, update {copy}, '
+                            f're-pin it in {MANIFEST} instructions (sha256 now {actual}).')
+    return problems
+
+
+def _check_pins(manifest: dict, sources: dict[str, bytes]) -> None:
+    """Every stale or missing pin in one refusal: a rule two copies pin (INSTRUCTIONS.md, working-habits) names both."""
+    problems = _instruction_pin_problems(manifest, sources)
+    for name, skill in sorted(manifest['skills'].items()):
+        problems += _pin_problems(name, skill, sources)
+    if problems:
+        raise Refusal('\n'.join(problems))
 
 
 def _split_front(text: str) -> tuple[str, str] | None:
@@ -600,9 +615,8 @@ def contents(read: Reader, version: str) -> dict[str, bytes]:
         if f'{CHAT}/{top}' not in chat:
             raise Refusal(f'No {CHAT}/{top}.')
         files[top] = chat[f'{CHAT}/{top}']
-    _check_instruction_pins(manifest, sources)
+    _check_pins(manifest, sources)
     for name, skill in sorted(manifest['skills'].items()):
-        _check_pins(name, skill, sources)
         prefix = f'skills/{name}/'
 
         def put(path: str, data: bytes) -> None:

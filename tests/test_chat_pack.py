@@ -1805,6 +1805,18 @@ def test_a_changed_pinned_source_refuses_naming_it(tmp_path, seed, source, rewri
     assert hashlib.sha256((folder / source).read_bytes()).hexdigest() in said
 
 
+def test_every_stale_pin_refuses_in_one_message(tmp_path, seed):
+    # j90B M10: a rule both INSTRUCTIONS.md and working-habits copy, plus a skill's source: one refusal names all three
+    folder = repo(tmp_path, seed)
+    commit(folder, 'rules/values.md', '\nA new line.\n')
+    commit(folder, 'skills/website/skill/SKILL.md', '\nA new line.\n')
+    said = refusal(folder, tmp_path / 'out')
+    assert said.startswith('Pin mismatch')
+    assert 'chat/INSTRUCTIONS.md rewrites rules/values.md' in said
+    assert 'chat/skills/working-habits/SKILL.md rewrites rules/values.md' in said
+    assert 'chat/skills/website/SKILL.md rewrites skills/website/skill/SKILL.md' in said
+
+
 def test_a_private_name_in_chat_refuses(tmp_path, seed):
     folder = repo(tmp_path, seed)
     commit(folder, 'chat/HOW-TO.md', f'Ask {PRIVATE.lower()} for access.\n')
