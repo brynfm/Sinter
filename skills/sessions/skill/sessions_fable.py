@@ -19,7 +19,7 @@ from sessions_accounts import FABLE_CLOCK_SLACK, Registry, accounts_path, load a
 from sessions_base import (
     DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, Record, started_to_print,
     State)
-from sessions_directory import find_caller
+from sessions_directory import Caller, find_caller
 from sessions_files import project_root, write_atomic
 from sessions_key import is_key, key_sessions
 from sessions_mode import AUTONOMOUS, read_mode
@@ -142,20 +142,31 @@ def headless(env: Mapping[str, str], arguments_of: Callable[[int], list[str] | N
     return arguments is not None and started_to_print(arguments)
 
 
+def _caller_and_mode(root: Path, env: Mapping[str, str]) -> tuple[Caller | None, bool]:
+    """The caller (None when not found) and whether its project is in mode autonomous: the one lookup and the one mode
+    read per verdict (j108 final M1). No caller: the project of the current folder for the mode. Unreadable: False."""
+    try:
+        caller = find_caller(root, env, need_records=False)
+    except Exception:  # never in the verdict's way: no records, no stamp, no folder
+        caller = None
+    try:
+        project = caller.root if caller is not None else project_root(Path.cwd())
+        return caller, read_mode(project) == AUTONOMOUS
+    except Exception:
+        return caller, False
+
+
+def _unattended_from(flag: bool, caller: Caller | None, autonomous: bool) -> bool:
+    return flag or autonomous or (caller is not None and caller.own is not None and caller.own.kind != 'interactive')
+
+
 def unattended(root: Path, env: Mapping[str, str], flag: bool = False) -> bool:
     """No person to answer the credit prompt (I3), one definition: `--unattended` (the mod: no local surface
     attached, or an autonomous project), an autonomous project, or a record whose kind is not `interactive`.
     Anything unreadable reads attended."""
     if flag:
         return True
-    try:
-        caller = find_caller(root, env, need_records=False)
-    except Exception:  # never in the verdict's way: no records, no stamp, no folder
-        caller = None
-    with contextlib.suppress(Exception):
-        if read_mode(caller.root if caller is not None else project_root(Path.cwd())) == AUTONOMOUS:
-            return True
-    return caller is not None and caller.own is not None and caller.own.kind != 'interactive'
+    return _unattended_from(flag, *_caller_and_mode(root, env))
 
 
 def _wants_reading(reading: Reading | None, share: int, now: datetime) -> bool:
@@ -209,21 +220,15 @@ def refresh_when_stale(env: Mapping[str, str], reading: Reading | None, share: i
     return _start_reading()
 
 
-def _autonomous_key(root: Path, env: Mapping[str, str]) -> tuple[bool, bool]:
-    """(mode autonomous, the caller is a key session) for the caller's project (j108 D1). No caller found: the
-    project of the current folder for the mode, and never key; anything unreadable reads (False, False)."""
-    try:
-        caller = find_caller(root, env, need_records=False)
-    except Exception:  # never in the verdict's way: no records, no stamp, no folder
-        caller = None
-    try:
-        project = caller.root if caller is not None else project_root(Path.cwd())
-        if read_mode(project) != AUTONOMOUS:
-            return False, False
-    except Exception:
+def _autonomous_key(root: Path, env: Mapping[str, str],
+                    seen: tuple[Caller | None, bool] | None = None) -> tuple[bool, bool]:
+    """(mode autonomous, the caller is a key session) for the caller's project (j108 D1). `seen`: the caller and mode
+    the verdict already read. No caller found: never key; anything unreadable reads (False, False)."""
+    caller, autonomous = seen if seen is not None else _caller_and_mode(root, env)
+    if not autonomous:
         return False, False
     try:
-        return True, caller is not None and is_key(project, caller.session_id or None, caller.records)
+        return True, caller is not None and is_key(caller.root, caller.session_id or None, caller.records)
     except Exception:
         return True, False
 
@@ -236,10 +241,11 @@ def _verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool,
     reading = reading_of(load_accounts(accounts_path(env)))
     share, source = read_share(env)
     gone = headless(env, arguments_of)
-    result = decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone)
-    autonomous, key = _autonomous_key(root, env) if with_key else (False, False)
+    seen = _caller_and_mode(root, env)
+    result = decide(reading, share, source, gone or _unattended_from(flag, *seen), now, headless=gone)
+    autonomous, key = _autonomous_key(root, env, seen) if with_key else (False, False)
     result['key'] = key  # j108 R1: added here, never in decide()'s dict
-    result['mainLoop'] = 'fable' if key and not gone and result['verdict'] == 'fable' else 'opus'
+    result['mainLoop'] = 'fable' if key and not gone and result['unattended'] and result['verdict'] == 'fable' else 'opus'
     return result, reading, autonomous
 
 

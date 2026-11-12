@@ -22,9 +22,10 @@ handing each other work).
   passes the share in `CIDE_FABLE_SHARE`, each Fable step and agent runs on Opus until the week resets; the
   session is told once and the board marks it. At a share of 100 a session someone is watching keeps Fable, and
   Claude Code asks before it spends extra usage. In an autonomous project it also runs each key session's main loop
-  on Fable while the share allows (`sessions.py key` shows or changes which sessions are key); the board marks them
-  and notes when use is ahead of an even pace, which changes nothing. Without this mod the main loop keeps the
-  session's own model; on a plan with no Fable window there is no effect.
+  on Fable while the share allows (`sessions.py key` shows or changes which sessions are key; your own terminal
+  can always change a flag, a session only in an autonomous project: the coordinator for another session, a lead
+  for the coordinator); the board marks them and notes when use is ahead of an even pace, which changes nothing.
+  Without this mod the main loop keeps the session's own model; on a plan with no Fable window there is no effect.
 - **screen-share**: screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides
   personal and secret text in what Claude Code draws, in every session on the computer; the model still reads
   everything. See "Screen share" below.

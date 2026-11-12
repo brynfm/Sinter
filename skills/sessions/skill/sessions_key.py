@@ -39,7 +39,10 @@ def key_sessions(project: Path, records: Iterable[Record] = (),
     session's record's, else None."""
     with _reading(project) as conn:
         leads = store.open_project_leads(conn) if conn is not None else {}
-        flags = store.key_flags(conn) if conn is not None else {}
+        try:
+            flags = store.key_flags(conn) if conn is not None else {}
+        except store.StoreError:  # a file without the flag column (j108 final M6): no flags, the defaults stand
+            flags = {}
     found = {session_id: f'lead of p{number}' for session_id, number in leads.items()}
     if not found:
         coordinator = project_coordinator(project)
@@ -79,11 +82,12 @@ def _coordinator_ids(caller: Caller, state_of: Callable[[int, int | None], State
     return {coordinator.holder} | ({holder.session_id} if holder is not None else set())
 
 
-def _list(root: Path, env: Mapping[str, str]) -> int:
-    project = find_caller(root, env, need_records=False).root
+def _list(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State]) -> int:
+    caller = find_caller(root, env, need_records=False)
+    project = caller.root
     if not (project / AGREEMENT).is_file():
         raise Refusal(NOT_SET_UP)
-    for key in key_sessions(project):
+    for key in key_sessions(project, caller.records, state_of):  # records: /clear keeps the coordinator role (L1)
         print(f'{_shown_name(root, key)}: {key.why}')
     if read_mode(project) != AUTONOMOUS:
         print('(no effect: mode attended)')
@@ -94,9 +98,11 @@ def run_key(root: Path, env: Mapping[str, str], now: datetime, target: str | Non
             state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`key [<session> on|off]`: bare lists the key sessions with why; a change is the terminal's, or in mode
     autonomous the coordinator's for another session or a lead's for the coordinator. Never a session's own flag.
-    Each change writes a decided row."""
+    Each change writes a decided row. No `CLAUDE_CODE_SESSION_ID` and no Claude Code process above (`_terminal_only`,
+    j68's check, used whole) = the terminal: no caller == target check, the row says `user`; the same strength as the
+    mode switch."""
     if target is None and action is None:
-        return _list(root, env)
+        return _list(root, env, state_of)
     if target is None or action not in ACTIONS:
         raise Refusal('key <session> on|off: name the session and on or off.')
     session = 'CLAUDE_CODE_SESSION_ID' in env

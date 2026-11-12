@@ -21,10 +21,11 @@ a merge or a release. Usage is spent evenly across the week, on the cheapest met
 
 - Skills: written instructions for a kind of work, such as testing, backups, new projects and project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
-- Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context, the coordinator
-  keeps the session board and moves work off Fable once the week's Fable use passes its share (`CIDE_FABLE_SHARE`) and, in an autonomous project, runs its key
-  sessions (leads, else the coordinator) on Fable; without the mod they keep their own model. Others add screen share,
-  the VS Code side bar and the look ([mods/README.md](mods/README.md)).
+- Mods: changes to Claude Code itself. Guard refuses unsafe commands and caps each agent's context. The coordinator
+  keeps the session board. It moves work off Fable once the week's Fable use passes its share (`CIDE_FABLE_SHARE`).
+  In an autonomous project it also runs the key sessions (the leads, else the coordinator) on Fable; without the mod
+  those sessions keep their own model. Other mods add screen share, the VS Code side bar and the look
+  ([mods/README.md](mods/README.md)).
 - Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
 - Benchmarks: the owner's kit in `benchmark/` for measuring what CIDE costs and whether a change improved it. A clone
