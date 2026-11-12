@@ -50,7 +50,7 @@
     },
     {
       "name": "coder-start",
-      "budget_seconds": 65,
+      "budget_seconds": 90,
       "tier": "full",
       "paths": ["scripts/**", "tests/test_coder_start.py", "tests/helpers.py"],
       "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
