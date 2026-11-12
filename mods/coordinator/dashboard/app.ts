@@ -342,6 +342,15 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     fill(dayEl, mark ? h(`span.mode${mark.letter === 'A' ? '.auto' : ''}`, { title: mark.title }, mark.letter) : null,
       day ? h(`span${day.warn ? '.warn' : ''}`, {}, day.text) : null)
 
+    // A warning never sits behind a closed fold (j105 D8): the wake hold and a failed read, here, not under System.
+    const troubleEl = document.getElementById('trouble') // an older index.html has none
+    if (troubleEl) {
+      const trouble = troubleLines(data ? data.mod : null, data ? data.error : null, Date.now())
+      troubleEl.hidden = trouble.length === 0
+      fill(troubleEl, trouble.flatMap((line, i) => [i ? h('br') : null, h('span.warn', {}, line)]))
+    }
+
+    // In the System fold (j105 D5): the testing role's line, not the owner's.
     const testsEl = byId('tests')
     const tests = board ? testsLine(board.tests, Date.now()) : null
     testsEl.hidden = !tests
@@ -435,6 +444,9 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       usage && (usage.fiveHour || usage.sevenDay) ? h('span.as-of', { title: usageAsOf(usage.readAt) }, Number.isFinite(ms(usage.readAt)) ? clockOf(ms(usage.readAt)) : '?') : null))
     const note = accountsNote(accounts)
     if (note) rows.push(h('dt', {}, 'Account'), h('dd.warn', {}, note))
+    const system = document.getElementById('system') // an older index.html has none
+    if (system && systemOpens(accountsNoteShown, note)) system.setAttribute('open', '')
+    accountsNoteShown = note
     if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, 'pending: waiting for the coordinator mod'))
     for (const r of recentResults(data && data.mod && data.mod.requests, now))
       rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
@@ -626,6 +638,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // The top's one line about accounts (the user, 2026-10-22: the top shows usage; accounts and plans sit below, with
   // the settings): an account the board does not track waits there.
+  // The System fold opens itself when that note appears (it says "below"), once: shut by the viewer it stays shut,
+  // and nothing closes it (j105).
+  const systemOpens = (before: string | null, now: string | null): boolean => before === null && now !== null
+  let accountsNoteShown: string | null = null
   const accountsNote = (accounts: BoardAccount[]): string | null =>
     accounts.some(a => a.prompt) ? 'New account: track it under Accounts below' : null
 
@@ -960,11 +976,22 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const out: Child[] = [full ? `tests: full ${full.minutes} min` : 'tests: no full run']
     if (full && !full.passed) out.push(' ', h('span.warn', {}, 'FAIL'))
     out.push(budget + (Number.isFinite(age) ? `, ${span(age)} ago` : ''))
-    const f = tests.flags
-    const flags = [f.overBudget.length ? 'OVER BUDGET' : '', f.slower.length ? `SLOWER ${f.slower.join(' ')}` : '',
-      f.fellBack ? `FELL BACK ${f.fellBack}` : '', f.checkDue ? 'CHECK DUE' : ''].filter(Boolean)
-    for (const flag of flags) out.push(' · ', h('span.warn', {}, flag))
+    for (const flag of testFlags(tests)) out.push(' · ', h('span.warn', {}, flag))
     return out
+  }
+  const testFlags = (tests: TestsStatus): string[] => {
+    const f = tests.flags
+    return [f.overBudget.length ? 'OVER BUDGET' : '', f.slower.length ? `SLOWER ${f.slower.join(' ')}` : '',
+      f.fellBack ? `FELL BACK ${f.fellBack}` : '', f.checkDue ? 'CHECK DUE' : ''].filter(Boolean)
+  }
+  // The System fold's summary (j105 D5): the tests line is inside it, so the summary says when that line is flagged.
+  const systemTitle = (tests: TestsStatus | null | undefined): string =>
+    `System${tests && ((tests.lastFull && !tests.lastFull.passed) || testFlags(tests).length) ? ', tests flagged' : ''}`
+  // The header's warnings (j105 D8), a line each: wakes held by a usage limit, the board's last read failed.
+  const troubleLines = (mod: Pick<ModState, 'holdUntil'> | null | undefined, error: string | null | undefined, now: number): string[] => {
+    const hold = mod ? ms(mod.holdUntil) : NaN
+    return [Number.isFinite(hold) && hold > now ? `Wakes held until ${clockOf(hold)}, usage limit` : '', error ? `Board: ${error}` : '']
+      .filter(Boolean)
   }
 
   const testsTitle = (tests: TestsStatus): string => [
@@ -1520,8 +1547,17 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     }
     return facts
   }
-  // A project's documents folder (analysis and design spec), first in its detail; null when unset or in a board
-  // from before schema 6.
+  // A project's row (j105 D10): its counts beside the name, the other facts under it; "no date" says nothing.
+  // Nothing counted: no counts fact, every fact stays under the name.
+  const projectRowFacts = (p: BoardProject): { counts: string; meta: string[] } => {
+    const facts = projectFacts(p).filter(f => f !== 'no date')
+    const counted = Number.isInteger(p.percent)
+    return { counts: counted ? facts[0] : '', meta: counted ? facts.slice(1) : facts }
+  }
+  // First in a project's detail: who leads it.
+  const projectLeadLine = (p: BoardProject): string => (p.lead ? `Lead: ${p.lead.name}` : 'No lead')
+  // A project's documents folder (analysis and design spec), after the lead in its detail; null when unset or in a
+  // board from before schema 6.
   const projectDocsLine = (p: BoardProject | null | undefined): string | null => (p && p.docs ? `Docs: ${p.docs}` : null)
   // Amber is the page's attention colour (R39): at risk and late. No red.
   const projectStateClass = (state: string): string => (state === 'at risk' || state === 'late' ? 'warn' : '')
@@ -1693,6 +1729,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // An open project: its tasks by session, held ones tagged, then its history.
   const projectDetail = (p: BoardProject, board: Board): HTMLElement => h('div.job-detail', { onclick: keep },
+    h('div.muted', {}, projectLeadLine(p)),
     projectDocsLine(p) ? h('div.muted', {}, projectDocsLine(p)) : null,
     projectTasks(board, p).map(g => h('div.group', {}, h('h3.group-title', {}, g.name, ' ', h('span.count', {}, String(g.jobs.length))),
       h('ul.job-rows', {}, g.jobs.map(j => projectTaskRow(j, board))))),
@@ -1702,17 +1739,19 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   const projectRow = (p: BoardProject, board: Board): HTMLElement => {
     const open = readProjectsOpen().has(p.id)
     const tone = projectStateClass(p.state)
+    const { counts, meta } = projectRowFacts(p)
     return h(`li.row.project${p.closedAt ? '.closed' : ''}`, { onclick: () => toggleProject(p.id) },
       h('div.row-top', {}, h('span.handle', {}, p.handle),
         h('button.job-title', { type: 'button', 'data-focus': `project:${p.id}`, 'aria-expanded': String(open),
           title: open ? 'Hide its tasks and history' : 'Show its tasks and history',
           onclick: e => { keep(e); toggleProject(p.id) } }, p.name),
-        h('span.state', {}, p.lead ? `lead ${p.lead.name}` : 'no lead')),
-      h('div.meta', {}, projectFacts(p).map(f => h(f === p.state && tone ? `span.${tone}` : 'span', {}, f))),
+        counts ? h('span.state', {}, counts) : null),
+      meta.length ? h('div.meta', {}, meta.map(f => h(f === p.state && tone ? `span.${tone}` : 'span', {}, f))) : null,
       open ? projectDetail(p, board) : null)
   }
 
-  // Above Tasks, in its window; shown only when the board has a project (projects spec: no project, nothing new).
+  // Under Tasks, in its section (j105 D10); shown only when the board has a project (projects spec: no project,
+  // nothing new).
   const renderProjects = (board: Board | null | undefined): void => {
     const box = byId('projects')
     if (!box) return // an older index.html, for the one poll while the mod copies the page's files
@@ -1985,6 +2024,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // A closed session: its name, [reopen] in the side bar, what it holds. `tag` is plain `li` in the Not running list
   // (its markup as before spaces), `li.row.gone` inside a space.
+  // The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden.
+  const goneSummary = (count: number): string => (count > 0 ? `Not running ${count}` : '')
   const goneRow = (g: BoardGone, tag = 'li'): HTMLElement => h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
     vscode ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
       onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, '[reopen]') : null,
@@ -2085,15 +2126,14 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const mod = data && data.mod
     const facts: HTMLElement[] = []
     if (mod) {
-      const hold = ms(mod.holdUntil)
       if (mod.lastWake)
         facts.push(h('dt', {}, 'Last wake'), h('dd', {}, clockOf(ms(mod.lastWake.at)), h('br'),
           h('span.muted', {}, mod.lastWake.reasons.join('; '))))
       else facts.push(h('dt', {}, 'Last wake'), h('dd.muted', {}, 'None since the mod loaded.'))
-      if (Number.isFinite(hold) && hold > Date.now())
-        facts.push(h('dt', {}, 'Wakes held'), h('dd.warn', {}, `until ${clockOf(hold)}, usage limit`))
     }
-    if (data && data.error) facts.push(h('dt', {}, 'Board'), h('dd.warn', {}, data.error))
+    // The wake hold and a failed read: the header's #trouble (troubleLines), never behind this fold.
+    const systemTitleEl = document.getElementById('system-title') // an older index.html has none
+    if (systemTitleEl) systemTitleEl.textContent = systemTitle(board && board.tests)
     fill(byId('mod'), h('dt', {}, 'Updated'), h('dd', { id: 'updated' }), h('dt', {}, 'Next beat'),
       h('dd', { id: 'next-beat' }), facts)
 
@@ -2110,14 +2150,25 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
     // In the side bar, [reopen] opens a closed session's conversation in a Claude tab: the extension asks
     // sessions.py state first, and opens nothing for a session running anywhere. In the space view, each closed
-    // session sits in its own space instead (spec §3).
+    // session sits in its own space instead (spec §3). A fold at the foot of Sessions, hidden with none (j105 D9).
     const gone = (board && board.notRunning) || []
-    const inSpaces = board && boardView(board, sessionsView.read()) === 'space'
-    for (const id of ['gone-title', 'gone']) byId(id).style.display = inSpaces ? 'none' : '' // .label's display beats [hidden]
-    fill(byId('gone'), gone.length ? gone.map(g => goneRow(g)) : h('li', {}, 'Every registered session is running.'))
+    const inSpaces = Boolean(board && boardView(board, sessionsView.read()) === 'space')
+    const goneBox = document.getElementById('gone-box') // an older index.html has none
+    if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
+    byId('gone-title').textContent = goneSummary(gone.length)
+    fill(byId('gone'), inSpaces ? [] : gone.map(g => goneRow(g)))
   }
 
   // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
+
+  // The footer (j105): the alarm and what to check while the data is stale; nothing while it is fresh (the time is
+  // under System, Updated) or missing (the notice says it).
+  const footLines = (hasData: boolean, stale: boolean, minutes: number | null): { flag: string; text: string } | null =>
+    hasData && stale
+      ? { flag: minutes === null ? 'No data yet' : `No update for ${span(minutes)}`,
+          text: 'The coordinator mod writes this at least every two minutes from the coordinator’s session. ' +
+            'Check that the session is open and the mod is enabled.' }
+      : null
 
   const live = (): void => {
     const now = Date.now()
@@ -2140,19 +2191,23 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const nextBeat = byId('next-beat')
     if (nextBeat) nextBeat.textContent = !Number.isFinite(next) ? 'unknown' : next > now ? `in ${seconds(next - now)}` : 'due now'
 
-    const foot = byId('foot')
-    if (!data) fill(foot)
-    else if (stale)
-      fill(foot, h('span.stale', {}, minutes === null ? 'No data yet' : `No update for ${span(minutes)}`), h('br'),
-        'The coordinator mod writes this at least every two minutes from the coordinator’s session. ' +
-        'Check that the session is open and the mod is enabled.')
-    else fill(foot, `Data from ${secondsClockOf(written)}, written by the coordinator mod. `,
-      vscode ? 'Shown by the VS Code side bar.' : 'The page re-reads it every 10 s.')
+    const foot = footLines(Boolean(data), stale, minutes)
+    fill(byId('foot'), foot ? [h('span.stale', {}, foot.flag), h('br'), foot.text] : null)
 
     const needs = data && data.board ? needsOf(data.board).length : 0
     const project = data && data.board ? data.board.projectName : 'Session'
     document.title = needs ? `(${needs}) needs you – ${project}` : `${project} board`
     setIcon(needs > 0 ? 'needs' : data && stale ? 'stale' : 'ok')
+  }
+
+  // The tab icon's colours: the page tokens of the theme showing (`read`: a token's value, any spacing); a token
+  // that reads empty (no stylesheet yet) takes the hex beside it.
+  const ICON_COLOURS: [key: 'ground' | 'mark' | 'needs' | 'stale', token: string, fallback: string][] =
+    [['ground', '--scrim', '#000'], ['mark', '--accent', '#9fb3c8'], ['needs', '--amber', '#ffdd7c'], ['stale', '--red', '#f96c59']]
+  const iconColours = (read: (token: string) => string | null | undefined): Record<'ground' | 'mark' | 'needs' | 'stale', string> => {
+    const out = { ground: '', mark: '', needs: '', stale: '' }
+    for (const [key, token, fallback] of ICON_COLOURS) out[key] = (read(token) ?? '').trim() || fallback
+    return out
   }
 
   let iconState: string | null = null
@@ -2162,13 +2217,14 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const c = document.createElement('canvas')
     c.width = c.height = 32
     const g = c.getContext('2d')! // a new canvas always has a 2d context
-    g.fillStyle = '#000'
+    const colours = iconColours(name => getComputedStyle(document.documentElement).getPropertyValue(name))
+    g.fillStyle = colours.ground
     g.fillRect(0, 0, 32, 32)
-    g.fillStyle = '#9fb3c8'
+    g.fillStyle = colours.mark
     g.fillRect(3, 3, 12, 3); g.fillRect(3, 3, 3, 12) // top-left bracket
     g.fillRect(17, 26, 12, 3); g.fillRect(26, 17, 3, 12) // bottom-right bracket
     if (state !== 'ok') {
-      g.fillStyle = state === 'needs' ? '#ffdd7c' : '#f96c59'
+      g.fillStyle = state === 'needs' ? colours.needs : colours.stale
       g.beginPath(); g.arc(21, 11, 7, 0, Math.PI * 2); g.fill()
     }
     let link = document.querySelector('link[rel="icon"]')
@@ -2261,7 +2317,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-      projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens }
+      projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
+      troubleLines, goneSummary, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours }
   if (typeof document === 'undefined') return
 
   // ---- Filter box (j92): typing filters Jobs and Sessions; Esc clears it ------------------------------------------
@@ -2293,7 +2350,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // ---- Theme (j23): the side bar follows VS Code's; a browser tab has its own switch ----------------------------------
 
-  const showTheme = (name: string): void => { document.documentElement.dataset.theme = name }
+  const showTheme = (name: string): void => {
+    document.documentElement.dataset.theme = name
+    iconState = null // the tab icon wears the theme's tokens: drawn again at the next tick
+  }
   let paintTheme = (): void => {} // a browser tab's, again after each theme.js read
   if (vscode) {
     const follow = (): void => showTheme(themeForVsCode(document.body.dataset.vscodeThemeName, document.body.classList.contains('vscode-light')))
@@ -2322,7 +2382,11 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       for (const button of Array.from(box.children) as HTMLElement[]) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
     }
     paintTheme()
-    byId('roadmap').after(box)
+    const row = document.getElementById('theme-row') // in the System fold (j105 D5); an older index.html has none
+    if (row) {
+      row.hidden = false
+      row.append('Theme', box)
+    } else byId('roadmap').after(box)
   }
 
   // ---- Motion switch -------------------------------------------------------------------------------------------------

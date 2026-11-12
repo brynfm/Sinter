@@ -172,7 +172,7 @@ A closed session under Not running has `[reopen]`: the side bar opens its conver
 after `sessions.py state` says it runs nowhere at that moment, since opening a running one would start a second copy.
 
 After a window reload the Claude tabs come back, but each session loads only once its tab is shown. `[open all]`,
-under Heartbeat, shows every session tab in this window in turn, a second apart, and ends on the tab you were on.
+in the System fold, shows every session tab in this window in turn, a second apart, and ends on the tab you were on.
 Sessions with no tab in this window are left alone.
 
 Each session also has a pane beside its chat in VS Code: its tasks, what it is doing, and an `Open terminal` button
