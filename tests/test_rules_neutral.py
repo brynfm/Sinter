@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,7 +15,8 @@ WRITING_COPIES = ['rules/writing.md', 'chat/skills/working-habits/SKILL.md']
 def test_global_rules_hold_no_one_projects_examples():
     for path in NEUTRAL_FILES:
         text = (ROOT / path).read_text(encoding='utf-8').lower()
-        assert [name for name in PROJECT_EXAMPLES if name in text] == [], path
+        # whole words: 'engine' must not hit 'engineer' (j100 review M3)
+        assert [name for name in PROJECT_EXAMPLES if re.search(rf'{re.escape(name)}', text)] == [], path
 
 
 def test_humanizer_skill_only_for_a_page_or_more():

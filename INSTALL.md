@@ -70,7 +70,7 @@ A machine list says what a machine gets: `--machine <name>` takes one of the own
    is.
 7. `python "<cide>/cide.py" status` reads clean: done. `recorded but missing here: settings:...` after step 5:
    that Claude Code rewrote settings.json without a key it does not know (2.1.146 dropped `attribution.sessionUrl`,
-   CIDE #18; 2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
+   2.1.296 keeps it). Run step 4 again; a later `claude plugin` command can do it again, so check status
    after one.
 
 ## Claude chat

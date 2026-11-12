@@ -522,8 +522,11 @@ def test_a_deleted_file_name_is_not_scanned(repo, monkeypatch):
     assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 0
 
 
-def test_a_non_ascii_path_is_named_as_written(repo):
-    """T3-M2: the session needs the path to remove the key; git's default quotes it in octal."""
+def test_a_non_ascii_path_is_named_as_written(repo, monkeypatch):
+    """T3-M2: the session needs the path to remove the key; git's default quotes it in octal. A cp1252 parent
+    (j100 review M2) still gets UTF-8 from the hook, whatever shell runs the tests."""
+    monkeypatch.setenv('PYTHONIOENCODING', 'cp1252')
+    monkeypatch.setenv('PYTHONUTF8', '0')
     _, folder = repo
     auto.install_hook(folder)
     commit(folder, 'café.txt', f'aws = {AWS}\n')
