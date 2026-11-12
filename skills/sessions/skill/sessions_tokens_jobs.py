@@ -28,6 +28,7 @@ KINDS = (('review', re.compile(r'\b(re-?review|review|audit|security)\b', re.IGN
          ('research', re.compile(r'\b(study|research|check|look into|investigate)\b', re.IGNORECASE)))
 INPUT_FLAG_TIMES = 2  # look: input-equivalent over this many times its kind's median in the window...
 INPUT_FLAG_JOBS = 3  # ...once the kind has this many jobs there, overlapped ones left out
+OVERLAP_START_MINUTES = 10  # ~: two jobs' first calls on one transcript at most this far apart
 REREADS_FLAG = 5  # look: rereads over this
 THINKING_FLAG = 0.7  # look: thinking share of output over this
 LINE_CHARS = 100
@@ -90,18 +91,19 @@ def _merged(rows: Iterable[dict]) -> dict[str, dict]:
 
 
 def overlapped(rows: Iterable[dict]) -> set[str]:
-    """Jobs whose time on a session transcript (first to last call) overlapped another job's there; none ('') is
-    no job. Spans that only touch do not overlap."""
-    on: dict[str, list[tuple[str, float, float]]] = {}
+    """Jobs started close together: on a session transcript, another job's first call there at most
+    OVERLAP_START_MINUTES from this job's first call there. Coming back to a job later is no overlap (a coordinator
+    returns to its jobs all day); none ('') is no job. First call, not the go event: the store keeps no go time."""
+    starts: dict[str, list[tuple[str, float]]] = {}
     for row in rows:
         if row['job']:
-            for path, first, last in row['spans']:
-                on.setdefault(path, []).append((row['job'], first, last))
+            for path, first, _ in row['spans']:
+                starts.setdefault(path, []).append((row['job'], first))
     found: set[str] = set()
-    for spans in on.values():
-        for index, (job, first, last) in enumerate(spans):
-            for other, start, end in spans[index + 1:]:
-                if other != job and first < end and start < last:
+    for jobs in starts.values():
+        for index, (job, first) in enumerate(jobs):
+            for other, start in jobs[index + 1:]:
+                if other != job and abs(first - start) <= OVERLAP_START_MINUTES * 60:
                     found |= {job, other}
     return found
 
@@ -267,7 +269,8 @@ def _footnotes(data: dict) -> list[str]:
     jobless = data['joblessTranscripts']
     notes = [f'In-eq M: input-equivalent tokens ({weights}), all of a job\'s calls in any week. Out includes '
              'thinking; Think = thinking share of output; Rereads = Read calls of a range already read.',
-             '~ = its time on a transcript overlapped another job\'s: left out of the medians and the input flag.',
+             f'~ = started within {OVERLAP_START_MINUTES} min of another job on one transcript (first calls): left '
+             'out of the medians and the input flag.',
              f"look: input over {INPUT_FLAG_TIMES}x its kind's median (at least {INPUT_FLAG_JOBS} jobs of the kind), "
              f'over {REREADS_FLAG} rereads, thinking over {_share_percent(THINKING_FLAG)}.',
              f"none (no job current): {_millions(none['inputEquivalent'])}M input-equivalent, "
