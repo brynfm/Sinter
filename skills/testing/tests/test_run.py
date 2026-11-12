@@ -4,6 +4,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -886,10 +888,30 @@ def test_a_bare_run_picks_nothing_so_it_is_an_error(project):
 def test_a_target_already_running_in_another_session_pauses_the_run(project):
     lock = project.folder / 'locks' / 'a.lock'
     lock.parent.mkdir(parents=True)
-    lock.write_text('pid 1', encoding='utf-8')
+    lock.write_text(f'pid {os.getpid()}', encoding='utf-8')  # a live holder: this test process
     result = project.run('--target', 'a')
     assert result.code == 75 and 'already running' in result.out and project.ran() == [], result.out
     assert lock.exists()  # not ours: left alone
+
+
+def test_a_lock_whose_holder_has_ended_is_taken_at_once(project):
+    # j120: a builder's backgrounded run ended, its lock stayed fresh and paused the next run until deleted by hand.
+    ended = subprocess.Popen([sys.executable, '-c', 'pass'])
+    ended.wait()
+    lock = project.folder / 'locks' / 'a.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f'pid {ended.pid}', encoding='utf-8')  # fresh mtime: age alone would hold it
+    result = project.run('--target', 'a')
+    assert result.code == 0 and project.ran() == ['a'], result.out
+    assert not lock.exists()
+
+
+def test_a_lock_with_no_readable_pid_is_judged_by_age_only(project):
+    lock = project.folder / 'locks' / 'a.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text('another run', encoding='utf-8')
+    result = project.run('--target', 'a')
+    assert result.code == 75 and project.ran() == [], result.out
 
 
 def test_a_stale_lock_is_replaced_and_a_finished_run_leaves_none(project):
