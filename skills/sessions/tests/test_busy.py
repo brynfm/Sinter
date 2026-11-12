@@ -3,6 +3,7 @@
 import json
 
 import sessions
+import sessions_busy
 
 LOW = {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}
 
@@ -123,3 +124,13 @@ def test_macos_load_unreadable_is_unknown():
         raise FileNotFoundError(command[0])
 
     assert sessions.darwin_load(run=run) == (None, None)
+
+
+# Review C-F19: Linux `ps -o comm=` cuts a name at 15 characters; a longer exact name still matches it there.
+def test_a_long_heavy_name_matches_its_cut_name_where_ps_cuts_it(tmp_path, monkeypatch):
+    settings(tmp_path, 'UnrealEditor-Cmd')
+    monkeypatch.setattr(sessions_busy, 'NAMES_CUT', True)
+    assert busy(tmp_path, running=['UnrealEditor-Cm']) == sessions.MACHINE_BUSY
+    assert busy(tmp_path, running=['UnrealEditor-C']) == 0  # under 15: not cut, so not this program
+    monkeypatch.setattr(sessions_busy, 'NAMES_CUT', False)
+    assert busy(tmp_path, running=['UnrealEditor-Cm']) == 0  # tasklist cuts nothing

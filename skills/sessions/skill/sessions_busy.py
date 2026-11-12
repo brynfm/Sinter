@@ -23,6 +23,8 @@ MACHINE_BUSY = 75  # EX_TEMPFAIL: try again later, as a project's own gate pause
 BUSY_AT = {'cpu': 85.0, 'memory': 95.0, 'gpu': 85.0}
 LOAD_NAMES = {'cpu': 'CPU', 'memory': 'memory', 'gpu': 'GPU'}
 SAMPLE_SECONDS = 0.5  # CPU use is measured over this long
+NAMES_CUT = sys.platform.startswith('linux')  # `ps -o comm=` there cuts a name at COMM_CHARS (review C-F19)
+COMM_CHARS = 15  # Linux TASK_COMM_LEN 16, less the closing NUL
 
 
 def heavy_programs(env: Mapping[str, str]) -> list[tuple[str, bool]]:
@@ -153,13 +155,21 @@ def machine_load() -> dict[str, float | None]:
     return {'cpu': cpu, 'memory': memory, 'gpu': _gpu_load()}
 
 
+def _is_heavy(name: str, want: str, prefix: bool) -> bool:
+    """A process name (lower case) is a heavy program named `want` (`want*` when prefix). Where names are cut, a name
+    of exactly COMM_CHARS matches a longer exact `want` by its start: `UnrealEditor-Cmd` lists as `UnrealEditor-Cm`."""
+    if prefix:
+        return name.startswith(want) or (NAMES_CUT and len(name) == COMM_CHARS and want.startswith(name))
+    return name == want or (NAMES_CUT and len(name) == COMM_CHARS and want[:COMM_CHARS] == name)
+
+
 def _measure(env: Mapping[str, str], processes: Callable[[], list[str] | None],
              load: Callable[[], dict[str, float | None]]) -> tuple[list[str], dict[str, float | None], list[str]]:
     """(heavy programs running, load measured, reasons busy). Reads no process list when no heavy program is named."""
     wanted = heavy_programs(env)
     names = (processes() or []) if wanted else []
-    running = list(dict.fromkeys(name for name in names if any(
-        name.lower().startswith(want) if prefix else name.lower() == want for want, prefix in wanted)))
+    running = list(dict.fromkeys(name for name in names if any(_is_heavy(name.lower(), want, prefix)
+                                                                for want, prefix in wanted)))
     measured = load()
     reasons = [f'{name} runs' for name in running] + [
         f'{LOAD_NAMES[key]} at {measured[key]:g}%' for key in BUSY_AT
