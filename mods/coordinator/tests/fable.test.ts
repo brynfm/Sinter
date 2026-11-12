@@ -197,11 +197,18 @@ test('telling with no cause, or not in an autonomous project, is j116 telling by
   const share = parseVerdict(JSON.stringify(KEY_SHARE))
   const over = parseVerdict(JSON.stringify(OVER)) // an older sessions.py: no cause
   for (const [verdict, presence, autonomous] of [
-    [share, 'attended', false], [share, 'unattended', false], [over, 'unattended', true], [null, 'unattended', true],
+    [over, 'unattended', true], [null, 'unattended', true],
     [{ ...share!, cause: null }, 'unattended', true], [null, 'headless', true],
   ] as const) {
     expect(telling(null, 'opus', verdict, RESET - 1000, presence, autonomous))
       .toEqual(telling(null, 'opus', verdict, RESET - 1000, presence))
+  }
+  // A cause outside an autonomous project: j116's key and line, no cause on either (M-3: literal, not self-compared).
+  for (const presence of ['attended', 'unattended'] as const) {
+    expect(telling(null, 'opus', share, RESET - 1000, presence, false)).toEqual({
+      line: 'Fable -> opus: Fable week 85.3% >= share 80% (CIDE_FABLE_SHARE)',
+      told: { key: '2026-10-17T08:00:00.000Z', resetsAt: RESET },
+    })
   }
 })
 

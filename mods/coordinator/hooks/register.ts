@@ -653,7 +653,8 @@ const fableVerdict = async ($: EngineInterface, presence: Presence): Promise<Fab
 
 // A Fable step's or spawn's outcome, and the line telling it (I7) when one is due. The process id is read outside the
 // verdict run: its failure is the guard's own, which the hooks turn into "untouched".
-const fableReading = async ($: EngineInterface): Promise<{ presence: Presence; verdict: FableGuard | null }> => {
+type FableReading = { presence: Presence; verdict: FableGuard | null }
+const fableReading = async ($: EngineInterface): Promise<FableReading> => {
   const presence = presenceOf(await $.session.surfaces(), live.mode === 'autonomous')
   if (presence === 'headless') return { presence, verdict: null } // C1: headless needs no verdict
   await readPid($)
@@ -666,8 +667,9 @@ const fableTell = async ($: EngineInterface, outcome: 'fable' | 'opus', verdict:
   return told.line
 }
 
-const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
-  const { presence, verdict } = await fableReading($)
+// M-5: a held step passes the reading it took; else one is taken here.
+const fableJudge = async ($: EngineInterface, reading: FableReading | null = null): Promise<{ outcome: 'fable' | 'opus'; line: string | null }> => {
+  const { presence, verdict } = reading ?? await fableReading($)
   const outcome = fableOutcome(verdict, presence)
   return { outcome, line: await fableTell($, outcome, verdict, presence) }
 }
@@ -675,12 +677,15 @@ const fableJudge = async ($: EngineInterface): Promise<{ outcome: 'fable' | 'opu
 // j108 D3: in an autonomous project a key session's main loop goes out on Fable for the turn: decided at the turn's
 // first main step by the verdict's main loop, then each step up before j116's guard (fableStep), which takes it down
 // on any cause. A key session kept on its own model by a cause is told. Agent steps, a Fable main loop: as they were.
-const fableMain = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => {
-  if (e.agentId !== undefined) return e
+// Mode no longer autonomous mid-turn (M-2): the hold clears. Returns the reading it took, for j116's guard (M-5).
+const fableMain = async ($: EngineInterface, e: TurnStepInput): Promise<{ step: TurnStepInput; reading: FableReading | null }> => {
+  if (e.agentId !== undefined) return { step: e, reading: null }
+  let reading: FableReading | null = null
   if (!live.fableHoldDecided) {
     live.fableHoldDecided = true
     if (live.mode === 'autonomous' && !isFable(e.model)) {
-      const { presence, verdict } = await fableReading($)
+      reading = await fableReading($)
+      const { presence, verdict } = reading
       if (presence !== 'headless' && upRewrite(e.model, verdict, false) !== null) live.fableHold = { ownModel: e.model }
       else if (presence !== 'headless' && verdict?.key === true && (verdict.cause ?? null) !== null) {
         const line = await fableTell($, 'opus', verdict, presence)
@@ -689,19 +694,33 @@ const fableMain = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStep
     }
   }
   const hold = live.fableHold
-  if (hold === null) return e
-  const model = upRewrite(hold.ownModel, (await fableReading($)).verdict, true)
+  if (hold === null) return { step: e, reading }
+  if (live.mode !== 'autonomous') {
+    live.fableHold = null
+    return { step: e, reading }
+  }
+  reading ??= await fableReading($)
+  const model = upRewrite(hold.ownModel, reading.verdict, true)
   if (model === null) live.fableHold = null
-  return model === null ? e : { ...e, model }
+  return { step: model === null ? e : { ...e, model }, reading }
 }
 
 // Order per step (j108 D3): up first, then j116's guard on the rewritten step. Either's failure: the step as it was.
-const fableSteps = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => fableStep($, await fableMain($, e))
+// An up-rewritten step the guard takes down goes out as it came (M-1: the session's own model), never opus for it;
+// one that came on Fable keeps the guard's opus.
+const fableSteps = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => {
+  const { step: up, reading } = await fableMain($, e)
+  const step = await fableStep($, up, reading)
+  return up !== e && !isFable(step.model) && !isFable(e.model) ? e : step
+}
 
-// j108 D3, review I2: in a held turn an `inherit` spawn would get the main loop's Fable: it starts on the session's own
-// model, no verdict asked. No model: the agent definition's own stands (its Fable steps pass j116's guard).
+// j108 D3, review I2: in a held turn the main loop's `inherit` spawn would get its Fable: it starts on the session's
+// own model, no verdict asked. A nested agent's spawn (parentAgentId set, I-1): its parent's model, j116 D4 as before.
+// No model: the agent definition's own stands (its Fable steps pass j116's guard).
 const heldSpawn = (e: AgentSpawnInput): AgentSpawnInput =>
-  live.fableHold !== null && e.model === 'inherit' && !e.resume && !e.fork ? { ...e, model: live.fableHold.ownModel } : e
+  live.fableHold !== null && e.model === 'inherit' && e.parentAgentId === undefined && !e.resume && !e.fork
+    ? { ...e, model: live.fableHold.ownModel }
+    : e
 
 // M11: an agent that ended waits on no Agent call any more; its lines no call took go to the main loop (an Agent
 // result naming no agent would lose them). A nested agent's line its parent agent's call took stays there (ruling).
@@ -739,9 +758,9 @@ const withFableLines = <R extends { deny?: unknown; context?: readonly string[] 
 // D3: a Fable step goes out on opus when the verdict says so. Its line goes where it is read soonest: a foreground
 // agent's own Agent call (its parent reads that result), else the main loop (a background agent's call answered at
 // its start).
-const fableStep = async ($: EngineInterface, e: TurnStepInput): Promise<TurnStepInput> => {
+const fableStep = async ($: EngineInterface, e: TurnStepInput, reading: FableReading | null = null): Promise<TurnStepInput> => {
   if (!isFable(e.model)) return e
-  const { outcome, line } = await fableJudge($)
+  const { outcome, line } = await fableJudge($, reading)
   if (line !== null) fableQueue(e.agentId !== undefined && live.fableForeground.has(e.agentId) ? e.agentId : FABLE_MAIN, line)
   return outcome === 'opus' ? { ...e, model: opusFor(e.model) } : e // M2: a context suffix carries over
 }
