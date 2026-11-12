@@ -19,42 +19,42 @@
         "coordinator/dashboard/app.ts": "f8f95ddfd4a2e777be4dd84b3d844014a411694548c894fe24505146ae20abef",
         "coordinator/dashboard/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7",
         "coordinator/hooks/board.ts": "1354136eef5dc0fc06787e0af0ab75cc0f80cfc2b309492026c9ea8dd4e6f14f",
-        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b"
+        "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13"
       }
     },
     "coordinator/roadmap/app.js": {
-      "sha256": "12b5b18297e574802b9ef1eee62afe06ca99808c9ddb49a2d16a9a9bc6e0f926",
+      "sha256": "5ae3a6d5a733d2b8b821e0dab1463d84cc7ac289449aae2f798df8ca217b56e2",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/roadmap/app.ts": "a4f9f8a05395cf9c8a6685853dff46c47851ca81c142ec96ba7bc28823a657ed",
+        "coordinator/roadmap/app.ts": "ef860f7b9b1e58c75ee6b9fb83253b2c3c190cd48819374f454bff72a811f09f",
         "coordinator/roadmap/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7"
       }
     },
     "vscode-board/board.js": {
-      "sha256": "6a99d0f9dd5a5a9e3a3dffbc60af18d9c7c34dba15fe5cca7bc2bd67f145178e",
+      "sha256": "c1c0c7a322118fbf8fa955423d4148817f38fc13809bc9d48c5681dc99bf715d",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "1354136eef5dc0fc06787e0af0ab75cc0f80cfc2b309492026c9ea8dd4e6f14f",
-        "vscode-board/board.ts": "7156350fd2e4f6a738ab8c86c0265854a39742b396277698d776d864ee3ef7ff",
-        "vscode-board/extension.ts": "453fa85ae5e0cc5a2ee8d8457d2f6cc23174d5ca860fc09a9edb66f97bdf3f0a",
-        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b",
+        "vscode-board/board.ts": "a657bd7664b1cc5f9be4c622770aa8b69c6b5e4c6060274b9a903eddbb270090",
+        "vscode-board/extension.ts": "892248d375ad01ccf330d0b70076c4e20a1aa3c7f2114a2426f8a15f2ec088e5",
+        "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13",
         "vscode-board/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
       }
     },
     "vscode-board/extension.js": {
-      "sha256": "a8dfa726ceac605fc3ce5be29760776a5562c33ba8150aea57e9c9b740a2d2a5",
+      "sha256": "caf96c2f541f3c3d963ad276b73fb354d532883016e505a950d76b90ee6f9dbf",
       "inputs": {
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/hooks/board.ts": "1354136eef5dc0fc06787e0af0ab75cc0f80cfc2b309492026c9ea8dd4e6f14f",
-        "vscode-board/board.ts": "7156350fd2e4f6a738ab8c86c0265854a39742b396277698d776d864ee3ef7ff",
-        "vscode-board/extension.ts": "453fa85ae5e0cc5a2ee8d8457d2f6cc23174d5ca860fc09a9edb66f97bdf3f0a",
-        "vscode-board/messages.ts": "dc498ae0fa683d20c31e0f45214cb457f716f8316143be79a7385d412a20483b",
+        "vscode-board/board.ts": "a657bd7664b1cc5f9be4c622770aa8b69c6b5e4c6060274b9a903eddbb270090",
+        "vscode-board/extension.ts": "892248d375ad01ccf330d0b70076c4e20a1aa3c7f2114a2426f8a15f2ec088e5",
+        "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13",
         "vscode-board/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9"
       }
     }

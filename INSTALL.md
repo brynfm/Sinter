@@ -5,7 +5,7 @@ the folder holding `cide.py`, wherever it is; keep the quotes.
 
 
 1. Install Git, Python 3.10+, Claude Code (VS Code for the side bar). Ubuntu: also tmux (`sudo apt install tmux`),
-   so the side bar's `[term]` keeps each session's shell alive between visits. macOS: Git comes with Apple's
+   so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
 2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macbook-clone.md. The first
    clone of the private repository opens a GitHub sign-in window.

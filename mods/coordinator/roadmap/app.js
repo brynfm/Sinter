@@ -77,10 +77,13 @@
     return line
   }
 
-  // The title wraps, clamped to two lines by style.css: the whole of it is the tooltip.
+  // The title wraps, clamped to two lines by style.css; the text is whole for a reader that speaks it. The tooltip
+  // is for a pointer, and only while the clamp cuts: as an attribute at all times it was the same text said twice.
   const titled = (job            )              => {
     const title = element('span', 'title', job.title)
-    title.title = job.title
+    title.addEventListener('mouseenter', () => {
+      title.title = title.scrollHeight > title.clientHeight ? job.title : ''
+    })
     return title
   }
   const item = (...parts               )              => {
@@ -112,14 +115,16 @@
     box.append(more)
   }
 
-  // Done columns: a fold, closed while the columns stack, open beside the others. No width query: closed.
+  // Done columns: a fold, closed while the columns stack, open beside the others. No width query: closed. A query
+  // that cannot tell of a change (an old Safari has only addListener): as the width stood when the page was drawn.
   const wide = typeof window.matchMedia === 'function' ? window.matchMedia(WIDE) : null
   const doneColumns                       = []
-  wide?.addEventListener('change', () => {
+  wide?.addEventListener?.('change', () => {
     for (const column of doneColumns) column.open = wide.matches
   })
 
-  // Document order = the narrow order: Now, Next, Done. style.css puts Done first when wide.
+  // Document order = the reading order at every width: Now, Next, Done. style.css puts Done first for the eye when
+  // wide (past, present, queued); the tab order stays the document's (design D30).
   const columns = (jobs        )              => {
     const box = element('div', 'columns')
     const now = element('div', 'column now')
@@ -178,6 +183,8 @@
   // A bar per day, the last DAYS_SHOWN up to the newest day in the data; a day's height is its share of the busiest.
   const drawDays = (data             )       => {
     const box = byId('days'), span = `last ${DAYS_SHOWN / 7} weeks`
+    const section = document.getElementById('per-day') // hidden in index.html until there is data; an older one has no id
+    if (section) section.hidden = false
     byId('dayslabel').textContent = `Finished per day, ${span}`
     box.setAttribute('aria-label', `Tasks finished per day, ${span}`) // role img: the scale line below says the rest
     box.textContent = ''

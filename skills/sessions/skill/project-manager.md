@@ -26,7 +26,7 @@ order (coordinator.md §4 Pacing).
 4. Refresh `docs/project-overview.md`: its first plain line is the page's header; keep it one line of purpose. Edit only what changed; missing: write
    it from the notes, README and project docs.
 5. `sessions.py roadmap` writes the page (`.claude/session-roles/roadmap/index.html`), prints its path. The board's
-   `[roadmap]` opens it.
+   `Roadmap` link opens it.
 6. Reply in a line or two: jobs grouped, ranks changed, anything for the user. Update your status line.
 
 ## 3. Not yours
