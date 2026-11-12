@@ -9,10 +9,14 @@ const ROW_CAP = 1000;  // rows written per sheet
 const HIDE_MORE_ROWS = 500;  // rows per sheet under "Hide more"
 const FIRST_ROWS = 10;  // rows shown in the heading-row grid
 const LONG_HEADING = 40;  // a heading over this many characters starts unticked
+const SMALL_NUMBERS = 20;  // at most this many different numbers -> whole numbers 1..n; Hide more labels cap
+const HIDE_MORE_HIGH = 1000;  // Hide more numbers: 1..1,000
+const HIDE_MORE_MONTHS = 24;  // Hide more dates: the 24 months before today
+const thousands = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-// Wording after the humanizer pass; meanings fixed by the spec. None quotes a cell; P5 shows no exception text.
+// Hand-edited; P1, W1_START, N1, KEPT and SCREEN had a humanizer pass (T6 fix round 1). Meanings fixed by the spec. None quotes a cell; P5 shows no exception text.
 const MESSAGES = {
-  P1: 'Download this page and open it from your computer. It can only read files when it is opened from there.',
+  P1: 'Save this page to your computer, then open the saved copy. Opened from a website, it cannot read files.',
   P2: 'This page reads Excel workbooks (.xlsx, .xlsm). Open your file in Excel, save it as .xlsx, then pick the saved copy.',
   P3: megabytes => 'This file is too big for the page (limit ' + megabytes + ' MB). '
     + 'Data this size suits Power BI or a database. Ask in chat for your options.',
@@ -20,23 +24,40 @@ const MESSAGES = {
   P5: 'The page could not read this file. Nothing was sent anywhere. Open it in Excel, save a fresh copy as .xlsx, '
     + 'and try again.',
   W1: 'Names can still give things away. Look at what is ticked, and read the stand-in before you upload it.',
-  N1: 'Open stand-in.xlsx in Excel. Read the _about sheet. If it looks safe, upload stand-in.xlsx to Claude. '
-    + 'Never upload your real file, and never upload a workbook after real data went into it.',
+  W1_START: 'Names can still give things away. On the next screen you choose which names the stand-in keeps.',
+  N1: 'Open stand-in.xlsx in Excel and read its _about sheet. If it looks safe, upload stand-in.xlsx to Claude. '
+    + 'Never upload your real file, or any workbook you have typed real data into.',
 };
 
 // What each rule keeps, in words for the confirm screen. No value from the file.
 const KEPT = {
   'labels': 'Made-up labels, one for each different value',
-  'small-numbers': 'Whole numbers from 1 up, one for each different value',
-  'range-numbers': 'Random numbers between rounded-out limits',
-  'dates': 'Random days within the same months, in the same order when sorted',
-  'true-false': 'Random true or false',
+  'small-numbers': 'Numbers 1, 2, 3 and so on, one for each different value',
+  'range-numbers': 'Made-up numbers in the same rough range',
+  'dates': 'Made-up dates in the same months, in the same order if the column was sorted',
+  'true-false': 'True or false, picked at random',
+};
+
+// The same under Hide more: what makeStandIn writes when hideMore is on (I1).
+const KEPT_HIDDEN = {
+  'labels': 'Made-up labels, at most ' + SMALL_NUMBERS + ' different ones',
+  'small-numbers': 'Made-up numbers from 1 to ' + thousands(HIDE_MORE_HIGH),
+  'range-numbers': 'Made-up numbers from 1 to ' + thousands(HIDE_MORE_HIGH),
+  'dates': 'Made-up dates from the last ' + HIDE_MORE_MONTHS + ' months, in the same order if the column was sorted',
+  'true-false': 'True or false, picked at random',
 };
 
 // Confirm and preview screen wording, built by the page part. Only names, headings and counts go beside it.
 const SCREEN = {
-  sheetVisible: 'Untick to hide this sheet\'s name. The stand-in then calls it Sheet 1, Sheet 2 and so on.',
-  sheetHidden: 'Hidden sheet. Left out unless you tick it.',
+  sheetVisible: 'Ticked, the stand-in keeps this sheet\'s name. Unticked, it calls the sheet Sheet 1, Sheet 2 and so on.',
+  sheetHidden: 'This sheet is hidden in Excel, so it is left out. Tick it to put it in with its real name.',
+  hideMoreIn: 'Hide more is on, so you cannot change the ticks. This sheet becomes Sheet 1, Sheet 2 and so on, '
+    + 'and its columns Column 1, Column 2 and so on.',
+  hideMoreOut: 'Hide more is on, so you cannot change the ticks. This sheet stays out.',
+  hideMoreHelp: 'Every sheet and column gets a plain name, and each sheet gets ' + HIDE_MORE_ROWS + ' rows. Labels '
+    + 'repeat more, numbers run from 1 to ' + thousands(HIDE_MORE_HIGH) + ', and dates fall in the last '
+    + HIDE_MORE_MONTHS + ' months.',
+  columnTickName: (n, heading) => 'Keep heading ' + n + ': ' + heading,
   sheetEmpty: 'Empty sheet. Left out.',
   pickHeading: 'Click the row that holds the headings. Until you do, row 1 is used.',
   rowNumber: 'Row',
@@ -46,7 +67,7 @@ const SCREEN = {
   noHeading: '(no heading)',
   rows: (found, written) => 'Rows found: ' + found + '. Rows in the stand-in: ' + written + '.',
   types: {text: 'Text', number: 'Number', date: 'Date', boolean: 'True or false'},
-  previewEmpty: 'The stand-in holds no sheets apart from _about.',
+  previewEmpty: 'The stand-in has no sheets of data. It holds only _about, the sheet that says how it was made.',
   previewNoColumns: 'No columns.',
 };
 
@@ -54,7 +75,6 @@ const PICK_EXTENSIONS = ['.xlsx', '.xlsm'];
 const ZIP_HEAD = [0x50, 0x4b, 0x03, 0x04];
 const PROTECTED_HEAD = [0xd0, 0xcf, 0x11, 0xe0];  // compound file: password- or rights-protected workbook
 const READ_OPTIONS = {type: 'array', cellDates: false, cellNF: true};  // cellNF keeps `.z` for SSF.is_date
-const SMALL_NUMBERS = 20;  // at most this many different numbers -> whole numbers 1..n
 
 function startsWith(bytes, head) {
   if (!bytes || bytes.length < head.length) return false;
@@ -298,8 +318,6 @@ const MAX_DECIMALS = 4;
 const MAX_FINE_DECIMALS = 300;  // narrow bounds: finer steps up to here (10^300 stays finite)
 const SHEET_NAME_LENGTH = 31;
 const BAD_SHEET_NAME = /[:\\/?*[\]]/;
-const HIDE_MORE_HIGH = 1000;  // Hide more numbers: 1..1,000
-const HIDE_MORE_MONTHS = 24;  // Hide more dates: the 24 months before today
 const PREVIEW_ROWS = 5;
 const UNIX_SERIAL = 25569;  // 1900-system serial of 1970-01-01
 const SERIAL_1904_OFFSET = 1462;  // 1904-system serial + this = 1900-system serial
@@ -476,12 +494,12 @@ function validSheetName(name) {
     && !BAD_SHEET_NAME.test(name) && !name.startsWith("'") && !name.endsWith("'");
 }
 
-/** One data sheet: grid from the heading cell on, and its _about rows. */
 /** Data rows a described sheet gets in the stand-in; the confirm screen shows the same number. */
 function rowsToWrite(sheet, hideMore) {
   return sheet.columns.length === 0 || sheet.rowsFound === 0 ? 0 : hideMore ? HIDE_MORE_ROWS : sheet.rowsWritten;
 }
 
+/** One data sheet: grid from the heading cell on, and its _about rows. */
 function standInSheet(XLSX, facts, choice, outputName, random, hideMore, today) {
   const {sheet, byColumn, date1904} = facts;
   const rows = rowsToWrite(sheet, hideMore);
@@ -600,15 +618,34 @@ function choicesFrom(sheets, screen) {
   };
 }
 
+/** "What the stand-in holds" for one column, as makeStandIn will write it (I1). */
+function keptText(column, hideMore) {
+  return hideMore ? KEPT_HIDDEN[column.rule] : column.kept;
+}
+
+/** Ticks the confirm screen locks: Hide more locks all (names are plain whatever they say); an empty sheet's. */
+function tickLocks(sheet, hideMore) {
+  return {sheet: hideMore || sheet.state === 'empty', columns: hideMore};
+}
+
+/** A sheet card's notes: its state, then under Hide more what it becomes. included = choicesFrom's include. */
+function sheetNotes(sheet, included, hideMore) {
+  if (sheet.state === 'empty') return [SCREEN.sheetEmpty];
+  const notes = [sheet.state === 'hidden' ? SCREEN.sheetHidden : SCREEN.sheetVisible];
+  if (hideMore) notes.push(included ? SCREEN.hideMoreIn : SCREEN.hideMoreOut);
+  return notes;
+}
+
 if (typeof module !== 'undefined') {
   module.exports = {
-    VERSION, MARKER, MAX_FILE_BYTES, ROW_CAP, HIDE_MORE_ROWS, MESSAGES, KEPT,
+    VERSION, MARKER, MAX_FILE_BYTES, ROW_CAP, HIDE_MORE_ROWS, MESSAGES, KEPT, KEPT_HIDDEN, SCREEN,
+    keptText, tickLocks, sheetNotes,
     checkPick, readWorkbook, describe, valueKey, makeStandIn, previewRows, roundOutward, choicesFrom,
   };
 }
 
 // --- The page: browser only, never at load without a document. Screen state reaches makeStandIn only through
-// choicesFrom (I3). Text from the file reaches the page by textContent only; classes, never inline styles; no console:
+// choicesFrom (I3). Text from the file reaches the page by textContent only; classes, never inline styles; no logging:
 // any exception shows P5 and nothing else (M1).
 if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
   const WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -621,6 +658,7 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
   };
   let state = null;  // {workbook, sheets: describe's output, screen: what choicesFrom reads}
   let blobUrl = null;
+  const REVOKE_DELAY_MS = 60000;
 
   const element = (tag, className, text) => {
     const made = document.createElement(tag);
@@ -636,7 +674,8 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     for (const each of [ui.start, ui.confirm, ui.previewScreen, ui.next]) each.hidden = each !== screen;
   };
   const dropDownload = () => {
-    if (blobUrl !== null) URL.revokeObjectURL(blobUrl);
+    const dropped = blobUrl;  // a download already started may still be reading it: revoke later (M10)
+    if (dropped !== null) setTimeout(() => URL.revokeObjectURL(dropped), REVOKE_DELAY_MS);
     blobUrl = null;
     ui.download.removeAttribute('href');
   };
@@ -684,6 +723,7 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     const early = checkPick(file.name, file.size, null);  // extension and size before reading any bytes
     if (early !== null) return refuse(early);
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (ui.picker.files[0] !== file) return;  // a newer pick (or Pick another file) overtook this one: it wins (M5)
     const late = checkPick(file.name, file.size, bytes);
     if (late !== null) return refuse(late);
     const read = readWorkbook(XLSX, bytes);
@@ -744,11 +784,14 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     const ticks = columnTicksOf(sheet);
     sheet.columns.forEach((column, c) => {
       const tickCell = element('td');
-      tickCell.append(checkbox('column-tick', {sheet: String(sheet.index), column: String(c)}, ticks[c]));
+      const box = checkbox('column-tick', {sheet: String(sheet.index), column: String(c)}, ticks[c]);
+      box.ariaLabel = SCREEN.columnTickName(c + 1, column.heading || SCREEN.noHeading);
+      box.disabled = tickLocks(sheet, state.screen.hideMore).columns;
+      tickCell.append(box);
       const row = element('tr');
       row.append(tickCell, element('td', column.heading === '' ? 'quiet' : '', column.heading || SCREEN.noHeading),
         element('td', '', SCREEN.types[column.type] || SCREEN.types.text), element('td', '', count(column.distinct)),
-        element('td', '', column.kept));
+        element('td', '', keptText(column, state.screen.hideMore)));
       body.append(row);
     });
     const table = element('table', 'columns');
@@ -760,11 +803,11 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     const card = element('div', 'card sheet');
     const empty = sheet.state === 'empty';
     const tick = checkbox('sheet-tick', {sheet: String(sheet.index)}, !empty && sheetTicked(sheet));
-    tick.disabled = empty;
+    tick.disabled = tickLocks(sheet, state.screen.hideMore).sheet;
     const name = element('label', 'sheet-name');
     name.append(tick, element('strong', '', sheet.name));
-    const note = empty ? SCREEN.sheetEmpty : sheet.state === 'hidden' ? SCREEN.sheetHidden : SCREEN.sheetVisible;
-    card.append(name, element('p', 'quiet', note));
+    const included = sheet.state === 'visible' || (sheet.state === 'hidden' && sheetTicked(sheet));
+    card.append(name, ...sheetNotes(sheet, included, state.screen.hideMore).map(note => element('p', 'quiet', note)));
     if (empty) return card;
     card.append(element('p', '', SCREEN.pickHeading), headingGrid(sheet));
     if (sheet.columns.length === 0) card.append(element('p', '', SCREEN.noColumns));
@@ -848,14 +891,16 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
 
   // --- Start ---
   const start = () => {
-    for (const id of ['warning-start', 'warning-preview']) byId(id).textContent = MESSAGES.W1;
+    byId('warning-start').textContent = MESSAGES.W1_START;
+    byId('warning-preview').textContent = MESSAGES.W1;
+    byId('hide-more-help').textContent = SCREEN.hideMoreHelp;
     byId('next').textContent = MESSAGES.N1;
     show(ui.start);
     if (location.protocol !== 'file:') {
       say(MESSAGES.P1);
-      ui.picker.disabled = true;
-      return;
+      return;  // the picker stays off, as the shell has it
     }
+    ui.picker.disabled = false;  // only once the script has run on a file: page (M4)
     ui.picker.addEventListener('change', () => {
       pick().catch(fail);
     });
@@ -873,13 +918,20 @@ if (typeof document !== 'undefined' && typeof XLSX !== 'undefined') {
     ui.make.addEventListener('click', guarded(make));
     ui.confirmBack.addEventListener('click', guarded(() => backToStart('')));
     ui.download.addEventListener('click', guarded(downloaded));
+    ui.download.addEventListener('keydown', guarded(event => {
+      if (event.key !== ' ') return;  // Enter already follows the link; role=button promises Space too (M9)
+      event.preventDefault();
+      ui.download.click();
+    }));
     ui.back.addEventListener('click', guarded(() => {
       dropDownload();
       show(ui.confirm);
     }));
   };
 
+  const pageAddress = document.URL.split('#')[0];
   window.addEventListener('error', event => {
+    if (event.filename && event.filename.split('#')[0] !== pageAddress) return;  // not the page's own code (M6)
     event.preventDefault();
     fail();
   });

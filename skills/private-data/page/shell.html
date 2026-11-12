@@ -43,18 +43,19 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line);
 
 <section id="screen-start" class="card">
 <h2>Turn a private workbook into made-up data</h2>
-<p>This page reads an Excel workbook on your own computer and writes a stand-in with the same shape and made-up values.</p>
-<p>Nothing leaves your computer. The page has no connection to anything else.</p>
+<p>This page reads an Excel workbook on your computer and makes a stand-in: a copy with the same sheets and columns, filled with made-up values.</p>
+<p>Nothing leaves your computer.</p>
 <p>Check the stand-in first, then upload it to Claude. Never upload your real file.</p>
 <p id="warning-start" class="warning"></p>
 <p><label for="picker" class="block">Pick the workbook (.xlsx or .xlsm)</label>
-<input id="picker" type="file" accept=".xlsx,.xlsm"></p>
+<input id="picker" type="file" accept=".xlsx,.xlsm" disabled></p>
 </section>
 
 <section id="screen-confirm" class="card" hidden>
 <h2>Claude will be able to read these</h2>
+<p>Ticked names go into the stand-in exactly as they are.</p>
 <p><label><input id="hide-more" type="checkbox"> Hide more</label></p>
-<p class="quiet">Plain names for every sheet and column, 500 rows per sheet, and fewer different values.</p>
+<p id="hide-more-help" class="quiet"></p>
 <div id="sheets"></div>
 <div class="buttons">
 <button id="make" type="button">Make the stand-in</button>
@@ -67,7 +68,7 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line);
 <div id="preview"></div>
 <p id="warning-preview" class="warning"></p>
 <div class="buttons">
-<a id="download" class="button" download="stand-in.xlsx">Download stand-in.xlsx</a>
+<a id="download" class="button" role="button" download="stand-in.xlsx">Download stand-in.xlsx</a>
 <button id="back" type="button" class="plain">Back</button>
 </div>
 </section>

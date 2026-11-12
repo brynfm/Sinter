@@ -171,7 +171,7 @@ def test_shell_has_no_link_target_and_no_refresh():
 def test_the_download_link_gets_only_a_blob_address():
     """The anchor's href is set in one place, to a URL.createObjectURL result, and removed when dropped."""
     shell = SHELL.read_text(encoding='utf-8')
-    assert re.findall(r'<a [^>]*>', shell) == ['<a id="download" class="button" download="stand-in.xlsx">']
+    assert re.findall(r'<a [^>]*>', shell) == ['<a id="download" class="button" role="button" download="stand-in.xlsx">']
     maker = MAKER.read_text(encoding='utf-8')
     uses = re.findall(r'[^\n]*href[^\n]*', maker)
     sets = [line for line in uses if re.fullmatch(r'\s*ui\.download\.href = blobUrl;', line)]
@@ -253,3 +253,74 @@ def test_write_mode_writes_the_two_files(tmp_path):
     assert build_page.main(['--root', str(tmp_path)]) == 0
     assert build_page.main(['--check', '--root', str(tmp_path)]) == 0
     assert (tmp_path / 'skills' / 'private-data' / 'skill' / 'stand-in-maker.html').read_bytes() == PAGE.read_bytes()
+
+
+# --- T6 review fixes: static checks on the page part (real-browser proof: T7) -----------------------------------
+
+def page_part() -> str:
+    source = MAKER.read_text(encoding='utf-8')
+    parts = source.split("\nif (typeof document !== 'undefined'")
+    assert len(parts) == 2
+    return parts[1]
+
+
+@pytest.mark.parametrize('path', [MAKER, SHELL], ids=lambda path: path.name)
+def test_own_code_logs_nothing_and_sets_no_style_or_attribute(path):
+    text = path.read_text(encoding='utf-8')
+    for ban in ('console', '.style', 'setAttribute'):
+        assert ban not in text, f'{path.name}: {ban}'
+
+
+def test_no_docblock_sits_on_another():
+    lines = MAKER.read_text(encoding='utf-8').splitlines()
+    for number, (line, after) in enumerate(zip(lines, lines[1:]), 1):
+        assert not (line.strip().endswith('*/') and after.lstrip().startswith('/**')), number
+
+
+def test_the_picker_starts_off_and_only_a_file_page_turns_it_on():
+    assert re.search(r'<input id="picker" type="file" accept="\.xlsx,\.xlsm" disabled>', SHELL.read_text(encoding='utf-8'))
+    page = page_part()
+    on = page.index('ui.picker.disabled = false;')
+    assert page.count('ui.picker.disabled = false;') == 1
+    assert page.index("location.protocol !== 'file:'") < on
+
+
+def test_a_pick_overtaken_by_a_newer_one_is_dropped():
+    page = page_part()
+    read = page.index('await file.arrayBuffer()')
+    assert page.index('if (ui.picker.files[0] !== file) return;', read) > read
+
+
+def test_the_window_error_handler_takes_only_the_page_own_errors():
+    handler = re.search(r"window\.addEventListener\('error', event => \{(.*?)\n  \}\);", page_part(), re.DOTALL)
+    assert handler and 'event.filename' in handler.group(1)
+    body = handler.group(1)
+    assert body.index('event.filename') < body.index('event.preventDefault()')
+
+
+def test_download_is_a_button_that_space_and_enter_press():
+    shell = SHELL.read_text(encoding='utf-8')
+    assert '<a id="download" class="button" role="button" download="stand-in.xlsx">' in shell
+    page = page_part()
+    keys = re.search(r"ui\.download\.addEventListener\('keydown', guarded\(event => \{(.*?)\}\)\);", page, re.DOTALL)
+    assert keys and "' '" in keys.group(1) and 'ui.download.click()' in keys.group(1)
+
+
+def test_a_dropped_download_address_is_revoked_later_not_at_once():
+    page = page_part()
+    revokes = re.findall(r'[^\n]*URL\.revokeObjectURL[^\n]*', page)
+    assert len(revokes) == 1 and 'setTimeout(' in revokes[0], revokes
+
+
+def test_each_column_tick_has_a_name_a_screen_reader_says():
+    page = page_part()
+    assert re.search(r'\.ariaLabel = SCREEN\.columnTickName\(', page)
+    assert 'columnTickName' in MAKER.read_text(encoding='utf-8').split('const SCREEN = {')[1].split('\n};')[0]
+
+
+def test_hide_more_locks_the_ticks_and_words_the_cards_as_made():
+    page = page_part()
+    assert 'tickLocks(sheet, state.screen.hideMore)' in page
+    assert 'sheetNotes(sheet,' in page
+    assert 'keptText(column, state.screen.hideMore)' in page
+    assert 'column.kept' not in page

@@ -1052,3 +1052,49 @@ test('Hide more on a headings-only sheet writes its headings and no rows', () =>
   const sheetRow = Object.keys(sheets[0].cells).find(address => sheets[0].cells[address].value === 'Sheet 2');
   assert.equal(sheets[0].cells['E' + /\d+/.exec(sheetRow)[0]].value, 0);
 });
+
+// --- confirm screen under Hide more (T6 review I1) ---------------------------------------------------------------
+
+test('keptText: off -> describe\'s words; Hide more on -> the Hide more rule for every type (I1)', () => {
+  const sales = plantedSheets()[SALES];
+  for (const column of sales.columns) assert.equal(maker.keptText(column, false), column.kept);
+  const byRule = rule => maker.keptText({type: 'x', rule, kept: maker.KEPT[rule]}, true);
+  assert.match(byRule('labels'), /at most 20 different/);
+  for (const rule of ['small-numbers', 'range-numbers']) assert.match(byRule(rule), /from 1 to 1,000/);
+  assert.match(byRule('dates'), /last 24 months/);
+  assert.equal(byRule('true-false'), maker.KEPT['true-false']);
+  for (const rule of RULES) assert.notEqual(byRule(rule), undefined, rule);
+  for (const rule of RULES.filter(rule => rule !== 'true-false')) assert.notEqual(byRule(rule), maker.KEPT[rule], rule);
+});
+
+test('tickLocks: Hide more locks every sheet and column tick; off, only an empty sheet\'s tick is locked (I1)', () => {
+  const [sales, , hidden] = plantedSheets();
+  const empty = {state: 'empty', columns: []};
+  assert.deepEqual(maker.tickLocks(sales, false), {sheet: false, columns: false});
+  assert.deepEqual(maker.tickLocks(hidden, false), {sheet: false, columns: false});
+  assert.deepEqual(maker.tickLocks(empty, false), {sheet: true, columns: false});
+  for (const sheet of [sales, hidden, empty]) assert.deepEqual(maker.tickLocks(sheet, true), {sheet: true, columns: true});
+});
+
+test('sheetNotes: one Hide more line on each card that is not empty, saying what the sheet becomes (I1)', () => {
+  const [sales, , hidden] = plantedSheets();
+  const empty = {state: 'empty', columns: []};
+  assert.deepEqual(maker.sheetNotes(sales, true, false), [maker.SCREEN.sheetVisible]);
+  assert.deepEqual(maker.sheetNotes(hidden, false, false), [maker.SCREEN.sheetHidden]);
+  assert.deepEqual(maker.sheetNotes(empty, false, true), [maker.SCREEN.sheetEmpty]);
+  const [, on] = maker.sheetNotes(sales, true, true);
+  assert.match(on, /Hide more is on/);
+  assert.match(on, /Sheet 1/);
+  assert.match(on, /Column 1/);
+  assert.equal(maker.sheetNotes(sales, true, true).length, 2);
+  const [, hiddenIn] = maker.sheetNotes(hidden, true, true);
+  assert.equal(hiddenIn, on);  // a ticked hidden sheet goes in, under a plain name too
+  const [, hiddenOut] = maker.sheetNotes(hidden, false, true);
+  assert.match(hiddenOut, /Hide more is on/);
+  assert.match(hiddenOut, /stays out/);
+});
+
+test('messages: the start screen has its own W1, shorter than the one beside the stand-in', () => {
+  assert.equal(typeof maker.MESSAGES.W1_START, 'string');
+  assert.ok(maker.MESSAGES.W1_START.length > 20 && !/ticked/.test(maker.MESSAGES.W1_START));
+});
