@@ -120,7 +120,9 @@ button { font: inherit; color: inherit; }
   padding: var(--gutter);
 }
 
-.board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions, .board.no-data .w-side { display: none; }
+.board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions { display: none; }
+/* The System fold stays: a browser tab's theme switch is in it. */
+.board.no-data #usage-title, .board.no-data #usage, .board.no-data #tokens-title, .board.no-data #tokens { display: none; }
 
 .w-head { grid-area: head; min-width: 0; }
 .w-needs { grid-area: needs; }
@@ -167,7 +169,7 @@ button { font: inherit; color: inherit; }
 .w-needs.has-items .label, .w-needs.has-items .label .count { color: var(--amber); }
 .label.sub { margin-top: 16px; }
 /* A display rule beats the hidden attribute: an empty side list (Accounts, Tokens) hides with its title. */
-.label[hidden], .gauges[hidden], .fold[hidden] { display: none; }
+.label[hidden], .gauges[hidden], details.fold[hidden] { display: none; }
 .label + .gauges { margin-top: 0; }
 
 .muted { color: var(--text-muted); }
@@ -735,11 +737,12 @@ button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px
 
 /* ---- System and not running ----------------------------------------------------------------------------- */
 
-/* Folds (j105 D5, D9): System, Not running. Native details: no stored state, the keyboard works. */
-.fold { margin-top: 16px; font-size: 12px; }
-.fold > summary { width: max-content; cursor: pointer; font-weight: var(--bold); color: var(--text-dim); }
-.fold > summary:hover { color: var(--text); }
-.fold[open] > summary { margin-bottom: 8px; }
+/* Folds (j105 D5, D9): System, Not running. Native details: no stored state, the keyboard works.
+   `details.fold`, never bare `.fold`: the fold toggles are `button.ctl.fold`. */
+details.fold { margin-top: 16px; font-size: 12px; }
+details.fold > summary { width: max-content; cursor: pointer; font-weight: var(--bold); color: var(--text-dim); }
+details.fold > summary:hover { color: var(--text); }
+details.fold[open] > summary { margin-bottom: 8px; }
 summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* The tests line: the testing role's, so its flags are bold text; amber is the owner's colour alone (D4). */
 #tests .warn { color: var(--text); font-weight: var(--bold); }
@@ -877,10 +880,12 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
     display: grid;
     grid-template-columns: minmax(260px, 1fr) minmax(0, 1.4fr) minmax(160px, 320px);
     column-gap: 28px;
+    /* The first column's lines take a row each; the last row takes what the gauges stand taller, so no gap opens. */
+    grid-template-rows: repeat(5, auto) 1fr;
     align-items: start;
   }
   .head-top, .stale-row, .head-line { grid-column: 1; }
-  .w-head > .gauges { grid-column: 2; grid-row: 1 / span 5; margin-top: 0; }
+  .w-head > .gauges { grid-column: 2; grid-row: 1 / -1; margin-top: 0; }
   .filter-row { grid-column: 3; grid-row: 1; margin-top: 0; }
   .w-head .notice { grid-column: 1 / -1; }
   .group-rows {
