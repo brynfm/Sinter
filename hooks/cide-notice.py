@@ -4,6 +4,7 @@ Runs the installed copy of the status code under -I, <cide> only data: a hook ru
 sandboxed Bash may write <cide>, so code from there would escape it. No copy yet: nothing.
 
 Then, after that line, one more when cwd is a git work tree without a CIDE marker, or an empty folder (project_nudge).
+Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
 Data only on cwd: stat and scandir, nothing in it is opened, read or run.
 
 Never in a session's way: any failure, or a status slower than the budget, prints nothing (the entry's own
@@ -22,6 +23,8 @@ WALK_LEVELS = 32  # cwd and this many parents
 ROOT_DEFAULT = '{home}/dev'  # = cidelib/config.py ROOT_DEFAULT (a test pins it): this hook imports nothing from <cide>
 MACHINE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 LIST_READ_BYTES = 64 * 1024
+FABLE_SECONDS = 2.0  # `sessions.py fable --json`: a Python start and a registry read; the entry's timeout is 5 s
+FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'  # = sessions_fable.py is_fable (this hook imports nothing)
 
 
 def _real(path: Path) -> str:
@@ -80,6 +83,32 @@ def projects_root(claude: Path, home: Path, record) -> Path | None:
         return None
 
 
+def is_fable(model: object) -> bool:
+    if not isinstance(model, str):
+        return False
+    lowered = model.strip().lower()
+    return lowered.split('[', 1)[0].strip() == FABLE_ALIAS or FABLE_ID in lowered
+
+
+def fable_line(claude: Path, model: object) -> str | None:
+    """j116 D7 (no-mod path): a session starting on Fable past its share hears it once. A non-Fable session never
+    runs anything here. The installed sessions.py gives the verdict; any failure or a slow answer: None."""
+    if not is_fable(model):
+        return None
+    try:
+        script = claude / 'skills' / 'sessions' / 'sessions.py'
+        if not script.is_file():
+            return None
+        done = subprocess.run([sys.executable, str(script), 'fable', '--json'], capture_output=True,
+                              timeout=FABLE_SECONDS, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        verdict = json.loads(done.stdout.decode('utf-8', 'replace'))
+        if not isinstance(verdict, dict) or verdict.get('verdict') != 'opus':
+            return None
+        return f"Fable is past its share ({verdict.get('reason', '')}): switch with /model opus."
+    except Exception:
+        return None
+
+
 def emit(line: str) -> None:
     sys.stdout.buffer.write((line + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
@@ -88,6 +117,12 @@ def emit(line: str) -> None:
 def main() -> int:
     if os.environ.get('CIDE_USAGE_PROBE') == '1':
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to say
+    started = {}
+    try:
+        loaded = json.loads(sys.stdin.read() or '{}')
+        started = loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        pass
     try:
         record = None
         claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
@@ -104,6 +139,9 @@ def main() -> int:
         # independent of the notice: its failure or timeout does not stop the nudge
         home = Path.home()
         line = project_nudge(Path(os.getcwd()), home, projects_root(claude, home, record) if record else None)
+        if line:
+            emit(line)
+        line = fable_line(claude, started.get('model'))
         if line:
             emit(line)
     except Exception:

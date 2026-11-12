@@ -392,3 +392,48 @@ def test_the_hook_nudges_with_a_garbage_install_record(tmp_path):
     world = World(tmp_path)
     world.live_file('cide/installed.json', '{broken')
     assert run_hook(world, git_tree(world.home)).stdout.decode().splitlines() == [NUDGE]
+
+
+# j116 D7: a session that starts on Fable past its share hears it once; any other session pays nothing.
+
+def fake_sessions(world, said, marker=None):
+    """A stand-in sessions.py under the claude folder: prints `said` for `fable --json`, touches `marker` when run."""
+    touch = f"open({str(marker)!r}, 'w').close()\n" if marker else ''
+    world.live_file('skills/sessions/sessions.py', f"import sys\n{touch}sys.stdout.write({said!r})\n")
+
+
+def test_a_session_not_on_fable_never_asks_for_the_verdict(tmp_path):
+    world = World(tmp_path)
+    marker = tmp_path / 'ran'
+    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'x'}), marker)
+    hook = load_hook()
+    for model in (None, '', 'opus', 'claude-opus-5-5', 5):
+        assert hook.fable_line(world.claude, model) is None
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize('model', ['fable', 'Fable[1m]', 'claude-fable-5-2'])
+def test_a_fable_session_past_its_share_is_told_to_switch(tmp_path, model):
+    world = World(tmp_path)
+    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (CIDE_FABLE_SHARE)'}))
+    line = load_hook().fable_line(world.claude, model)
+    assert line is not None and '/model opus' in line and 'CIDE_FABLE_SHARE' in line
+
+
+@pytest.mark.parametrize('said', [json.dumps({'verdict': 'fable', 'reason': 'under'}), '{broken', '', '[]'])
+def test_a_fable_session_under_its_share_or_without_a_verdict_hears_nothing(tmp_path, said):
+    world = World(tmp_path)
+    fake_sessions(world, said)
+    assert load_hook().fable_line(world.claude, 'fable') is None
+
+
+def test_no_sessions_script_means_no_fable_line(tmp_path):
+    assert load_hook().fable_line(World(tmp_path).claude, 'fable') is None
+
+
+def test_the_hook_reads_the_model_from_its_input_and_says_the_fable_line(tmp_path):
+    world = World(tmp_path)
+    fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (CIDE_FABLE_SHARE)'}))
+    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{"model": "fable"}',
+                          capture_output=True, env=hook_env(world), cwd=world.home, timeout=30)
+    assert any('/model opus' in line for line in done.stdout.decode().splitlines())
