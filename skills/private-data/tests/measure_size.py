@@ -102,8 +102,8 @@ def build(path: Path, target_bytes: int) -> int:
     return rows
 
 
-def run_through_page(page, path: Path) -> float | None:
-    """Seconds from pick to download ready, or None past the limit or on a refusal."""
+def run_through_page(page, path: Path) -> float | str:
+    """Seconds from pick to download ready, else why not: the page's refusal text, or past the time limit."""
     page.goto(PAGE.as_uri())
     began = time.monotonic()
     page.set_input_files('#picker', str(path))
@@ -113,7 +113,9 @@ def run_through_page(page, path: Path) -> float | None:
         left = LIMIT_SECONDS - (time.monotonic() - began)
         page.wait_for_selector('#download[href^="blob:"]', state='attached', timeout=max(left, 0.1) * 1000)
     except Exception:  # Playwright's TimeoutError: the page refused the file or ran past the limit
-        return None
+        said = page.evaluate("document.getElementById('message').hidden ? '' : "
+                             "document.getElementById('message').textContent")
+        return f'refused: {said}' if said else f'past {LIMIT_SECONDS} s'
     return time.monotonic() - began
 
 
@@ -133,11 +135,11 @@ def main() -> int:
             path = Path(folder) / f'size-{megabytes}.xlsx'
             rows = build(path, megabytes * MEGABYTE)
             seconds = run_through_page(page, path)
-            shown = 'over the limit or refused' if seconds is None else f'{seconds:.1f}'
+            shown = seconds if isinstance(seconds, str) else f'{seconds:.1f}'
             lines.append(f'| {megabytes} | {path.stat().st_size:,} | {rows:,} | {shown} |')
             print(lines[-1], flush=True)
             path.unlink()
-            if seconds is None:
+            if isinstance(seconds, str):
                 break
             largest = megabytes
         version = browser.version
