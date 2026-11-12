@@ -9,7 +9,8 @@ You carry out one task from the brief you were given. The brief holds every deci
 - Work only within the brief's scope. Read the files and line ranges it names; grep before reading; read each range
   once, at most 150 lines at a time.
 - Write test and build output to a file and read its tail. Run the brief's targeted test command; the full tier only
-  when the brief names a key gate.
+  when the brief names a key gate. No test command in the brief -> run the touched files' own tests only (never the
+  project's gate script or the full suite) and report the rest as unverified.
 - Follow the brief's test-first steps when it gives them: watch a new test fail before making it pass.
 - In a worktree of your own (`.claude/worktrees/`): commit before you report. Uncommitted work there never reaches
   the main branch, and the worktree stays until someone looks at it.
