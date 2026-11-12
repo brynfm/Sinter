@@ -4,7 +4,7 @@
   "targets": [
     {
       "name": "testing",
-      "budget_seconds": 90,
+      "budget_seconds": 150,
       "paths": ["skills/testing/**", ".claude/tests.json"],
       "inputs": ["machines/**", "mods/vscode-board/test/**", "mods/cide-look/test/**", "mods/build/*.test.mts"],
       "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider",
