@@ -23,6 +23,7 @@ No repository or test runner here: choose tests by reading the change.
 
 - `python <skill folder>/testing.py run --since <BASE>`: the targets the paths changed since BASE (dirty and untracked
   included) can affect; per step and at task end. BASE = the commit the work started from.
+- `python <skill folder>/testing.py run --target NAME...`: exactly these targets, never escalates; one named test.
 - `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
   it before a long run.
 - `python <skill folder>/testing.py run --full`: every target, at key gates only.
