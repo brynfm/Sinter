@@ -54,6 +54,7 @@ Design: docs/ in the source folder.
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
     sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (CIDE_FABLE_SHARE); --hook: PreModelSwitch
+    sessions.py key [<session> on|off]                the key sessions and why; on|off flags one (j108)
     sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
     sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
     sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
@@ -103,6 +104,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
+    sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
 """
 
@@ -137,6 +139,7 @@ import sessions_project_commands
 import sessions_handover
 import sessions_work
 import sessions_day
+import sessions_key
 import sessions_fable
 import sessions_board
 import sessions_publish
@@ -182,6 +185,7 @@ from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
+from sessions_key import run_key
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -424,6 +428,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_budget(root, env, now, args.percent, args.resets_at, args.at)
     if args.command == 'usage' and args.fable:
         return run_usage_fable(root, env, now)
+    if args.command == 'key':
+        return run_key(root, env, now, args.session, args.action)
     if args.command == 'fable':
         return run_fable(root, env, now, args.unattended, args.json, args.refresh,
                          hook=_hook_input() if args.hook else None)
@@ -612,6 +618,12 @@ def build_parser() -> argparse.ArgumentParser:
                           help='a stale reading starts `usage --fable` detached, at most once in 5 minutes')
     guarding.add_argument('--hook', action='store_true',
                           help="Claude Code's PreModelSwitch hook: denies a switch to Fable past the share")
+    keying = commands.add_parser('key', help='the key sessions of an autonomous project and why (j108); on|off '
+                                             'flags one: your terminal, or the coordinator, or a lead for the '
+                                             'coordinator')
+    keying.add_argument('session', nargs='?', help='the session: its name, or the start of its id')
+    keying.add_argument('action', nargs='?', choices=('on', 'off'), help='on adds it to the key sessions, off '
+                                                                         'removes it')
     counting = commands.add_parser('agents', help="a session's mod saves how many of its agents run now (the board "
                                                   'draws one box per agent under its bar)')
     counting.add_argument('--running', type=int, required=True, help='agents running in this session now')
@@ -911,6 +923,8 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
     now = now or datetime.now(timezone.utc)
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == 'key' and args.session is not None and args.action is None:
+        parser.error('key <session> needs on or off')
     root = config_root(env)
     as_json = getattr(args, 'json', False)
 
@@ -957,7 +971,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_fable, sessions_handover, sessions_digest, sessions_work, sessions_busy,
+          sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_handover, sessions_digest, sessions_work, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.

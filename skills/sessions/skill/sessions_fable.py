@@ -20,6 +20,7 @@ from sessions_base import (
     DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, started_to_print)
 from sessions_directory import find_caller
 from sessions_files import project_root, write_atomic
+from sessions_key import is_key
 from sessions_mode import AUTONOMOUS, read_mode
 
 SHARE_SETTING = 'CIDE_FABLE_SHARE'  # percent of the Fable meter (D1); shipped in settings/shared.json `env`
@@ -215,14 +216,52 @@ def refresh_when_stale(env: Mapping[str, str], reading: Reading | None, share: i
     return _start_reading()
 
 
-def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = False,
-            arguments_of: Callable[[int], list[str] | None] | None = None) -> tuple[dict, Reading | None]:
+def _autonomous_key(root: Path, env: Mapping[str, str]) -> tuple[bool, bool]:
+    """(mode autonomous, the caller is a key session) for the caller's project (j108 D1). No caller found: the
+    project of the current folder for the mode, and never key; anything unreadable reads (False, False)."""
+    try:
+        caller = find_caller(root, env, need_records=False)
+    except Exception:  # never in the verdict's way: no records, no stamp, no folder
+        caller = None
+    try:
+        project = caller.root if caller is not None else project_root(Path.cwd())
+        if read_mode(project) != AUTONOMOUS:
+            return False, False
+    except Exception:
+        return False, False
+    try:
+        return True, caller is not None and is_key(project, caller.session_id or None)
+    except Exception:
+        return True, False
+
+
+def _verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool,
+             arguments_of: Callable[[int], list[str] | None] | None) -> tuple[dict, Reading | None, bool]:
+    """The verdict, its reading, and whether the caller's project is in mode autonomous (the text line's suffix)."""
     reading = reading_of(load_accounts(accounts_path(env)))
     share, source = read_share(env)
     gone = headless(env, arguments_of)
     result = decide(reading, share, source, gone or unattended(root, env, flag), now, headless=gone)
     result['cause'] = _cause(result['verdict'], result['state'], share, gone)
+    autonomous, key = _autonomous_key(root, env)
+    result['key'] = key  # j108 R1: added here, never in decide()'s dict (the board's fableGuard)
+    result['mainLoop'] = 'fable' if key and not gone and result['verdict'] == 'fable' else 'opus'
+    return result, reading, autonomous
+
+
+def verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool = False,
+            arguments_of: Callable[[int], list[str] | None] | None = None) -> tuple[dict, Reading | None]:
+    result, reading, _ = _verdict(root, env, now, flag, arguments_of)
     return result, reading
+
+
+def text_line(result: dict, autonomous: bool) -> str:
+    """`fable`'s line; attended: unchanged since j116. Mode autonomous adds the key, the cause and the main loop."""
+    line = f"Fable: {result['verdict']} ({result['reason']})"
+    if not autonomous:
+        return line
+    return (f"{line}; key session: {'yes' if result['key'] else 'no'}; cause: {result['cause'] or 'none'}; "
+            f"main loop: {result['mainLoop']}")
 
 
 def board_guard(env: Mapping[str, str], now: datetime) -> dict | None:
@@ -263,8 +302,8 @@ def run_fable(root: Path, env: Mapping[str, str], now: datetime, flag: bool = Fa
         if answer is not None:
             print(answer)
         return 0
-    result, reading = verdict(root, env, now, flag, arguments_of)
+    result, reading, autonomous = _verdict(root, env, now, flag, arguments_of)
     if refresh:
         refresh_when_stale(env, reading, result['share'], now)
-    print(json.dumps(result) if as_json else f"Fable: {result['verdict']} ({result['reason']})")
+    print(json.dumps(result) if as_json else text_line(result, autonomous))
     return 0

@@ -1,0 +1,130 @@
+"""`key` (j108 spec D1): the key sessions of an autonomous project, the ones whose main loop may run on Fable.
+Default: the lead of each open project; no lead -> the coordinator. A per-session flag (`sessions.key_flag`) changes
+that: on adds, off removes. Attended mode: the set is shown, and changes nothing."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import _stamp, AGREEMENT, find_transcript, NOT_SET_UP, process_state, read_title, Refusal, State
+from sessions_coordination import holder_record, project_coordinator
+from sessions_directory import (build_directory, Caller, find_caller, resolve_session, _session_caller,
+                                _terminal_caller)
+from sessions_files import _reading, _writing, load_session_files
+from sessions_mode import AUTONOMOUS, read_mode
+
+ACTIONS = ('on', 'off')
+WHO_MAY = ('Only your own terminal changes a key flag; in mode autonomous also the coordinator, for another session, '
+           'and a lead, for the coordinator.')
+
+
+@dataclasses.dataclass(frozen=True)
+class KeySession:
+    session_id: str
+    name: str | None
+    why: str  # `lead of p<id>` | `coordinator` | `flag`
+
+
+def key_sessions(project: Path) -> list[KeySession]:
+    """Leads of open projects in project order (none -> the coordinator's holder), then the flags: on adds (why
+    `flag`), off removes. Name: the session's record's, else None."""
+    with _reading(project) as conn:
+        leads = store.open_project_leads(conn) if conn is not None else {}
+        flags = store.key_flags(conn) if conn is not None else {}
+    found = {session_id: f'lead of p{number}' for session_id, number in leads.items()}
+    if not found:
+        coordinator = project_coordinator(project)
+        if coordinator is not None and coordinator.holder:
+            found[coordinator.holder] = 'coordinator'
+    for session_id, on in flags.items():
+        if on:
+            found.setdefault(session_id, 'flag')
+        else:
+            found.pop(session_id, None)
+    files = load_session_files(project)
+    return [KeySession(session_id, files[session_id].name if session_id in files else None, why)
+            for session_id, why in found.items()]
+
+
+def is_key(project: Path, session_id: str | None) -> bool:
+    return bool(session_id) and any(key.session_id == session_id for key in key_sessions(project))
+
+
+def _shown_name(root: Path, key: KeySession) -> str:
+    """The record's name, else the conversation's title, else the id's start."""
+    if key.name:
+        return key.name
+    transcript = find_transcript(root, key.session_id)
+    return (read_title(transcript, key.session_id) if transcript else None) or key.session_id[:8]
+
+
+def _is_coordinator(caller: Caller, state_of: Callable[[int, int | None], State]) -> bool:
+    """The caller is the running holder of its project's coordinator role (as sessions_day's)."""
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        return False
+    holder = holder_record(coordinator, caller.records, state_of)
+    return holder is not None and caller.own is not None and holder.pid == caller.own.pid
+
+
+def _coordinator_ids(caller: Caller, state_of: Callable[[int, int | None], State]) -> set[str]:
+    """The coordinator's conversation ids: the one that took the role and its process's current one."""
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        return set()
+    holder = holder_record(coordinator, caller.records, state_of)
+    return {coordinator.holder} | ({holder.session_id} if holder is not None else set())
+
+
+def _list(root: Path, env: Mapping[str, str]) -> int:
+    project = find_caller(root, env, need_records=False).root
+    if not (project / AGREEMENT).is_file():
+        raise Refusal(NOT_SET_UP)
+    for key in key_sessions(project):
+        print(f'{_shown_name(root, key)}: {key.why}')
+    if read_mode(project) != AUTONOMOUS:
+        print('(no effect: mode attended)')
+    return 0
+
+
+def run_key(root: Path, env: Mapping[str, str], now: datetime, target: str | None, action: str | None,
+            state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`key [<session> on|off]`: bare lists the key sessions with why; a change is the terminal's, or in mode
+    autonomous the coordinator's for another session or a lead's for the coordinator. Never a session's own flag.
+    Each change writes a decided row."""
+    if target is None and action is None:
+        return _list(root, env)
+    if target is None or action not in ACTIONS:
+        raise Refusal('key <session> on|off: name the session and on or off.')
+    session = 'CLAUDE_CODE_SESSION_ID' in env
+    if session:
+        caller = _session_caller(root, env)
+        project = caller.root
+    else:
+        project = _terminal_caller(root, env)
+        caller = find_caller(root, env, need_records=False)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    who = resolve_session(directory, target, include_closed=True, files=load_session_files(project))
+    by = 'user'
+    if session:
+        own = directory.aliases.get(caller.session_id, caller.session_id)
+        if directory.aliases.get(who.session_id, who.session_id) == own:
+            raise Refusal(f'A session never changes its own key flag: {WHO_MAY}')
+        if read_mode(project) != AUTONOMOUS:
+            raise Refusal(WHO_MAY)
+        with _reading(project) as conn:
+            leads = store.open_project_leads(conn) if conn is not None else {}
+        allowed = _is_coordinator(caller, state_of) or (
+            caller.session_id in leads and who.session_id in _coordinator_ids(caller, state_of))
+        if not allowed:
+            raise Refusal(WHO_MAY)
+        by = directory.display.get(own) or caller.session_id[:8]
+    with _writing(project) as conn:
+        store.set_key_flag(conn, who.session_id, action == 'on')
+        store.add_decision(conn, _stamp(now), by, f'key {who.name} {action}', '', False, None)
+    print(f'{who.name}: key flag {action}.')
+    return 0
