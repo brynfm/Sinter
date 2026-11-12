@@ -365,5 +365,70 @@ def test_a_machine_file_with_a_suffix_key_is_refused(tmp_path):
         config.load(world.cide, world.env, 'local', machine_file=source)
     except config.Refusal as error:
         assert 'only a local list laid over its kind' in str(error) and '"rules_add"' in str(error), error
+        assert '--machine <kind>' in str(error) and 'machine.local.json' in str(error), error
     else:
         raise AssertionError('no Refusal')
+
+
+# -- j114 review fix: adopt and install --sandbox with a local list that only edits the kind's lists
+
+def adopt_world(tmp_path, own, kind=None):
+    """Installed world: `kind` (default KIND + skills a, b) with the local list `own` over it, a skill `new` live."""
+    world = kind_world(tmp_path, own)
+    world.machine(kind or {**KIND, 'skills': ['a', 'b']}, 'windows')
+    for name in ('a', 'b', 'mine'):
+        world.cide_file(f'skills/{name}/skill/SKILL.md', name)
+    assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/new/SKILL.md', 'N')
+    return world
+
+
+def test_adopt_new_skill_goes_to_the_local_skills_add_and_never_into_the_kind_list(tmp_path):
+    world = adopt_world(tmp_path, {**OWN, 'skills_add': ['mine']})
+    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    assert world.run('adopt', 'skills/new')[0] == 0
+    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'skills_add': ['mine', 'new']}
+    assert config.load(world.cide, world.env, 'windows').machine['skills'] == ['a', 'b', 'mine', 'new']
+
+
+def test_adopt_new_skill_comes_out_of_the_local_skills_remove(tmp_path):
+    world = adopt_world(tmp_path, {**OWN, 'skills_remove': ['new', 'b']})
+    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    assert world.run('adopt', 'skills/new')[0] == 0
+    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'skills_add': ['new'], 'skills_remove': ['b']}
+    only = adopt_world(tmp_path / 'again', {**OWN, 'skills_remove': ['new']})
+    assert only.run('adopt', 'skills/new')[0] == 0
+    assert read(only, config.LOCAL_LIST_DEFAULT) == {**OWN, 'skills_add': ['new']}  # an emptied remove goes
+
+
+def test_adopt_new_skill_with_no_local_skills_key_goes_to_the_kind_alone(tmp_path):
+    world = adopt_world(tmp_path, {**OWN, 'rules_add': ['one']})
+    local_before = (world.cide / config.LOCAL_LIST_DEFAULT).read_bytes()
+    assert world.run('adopt', 'skills/new')[0] == 0
+    assert read(world, 'machines/windows.json') == {**KIND, 'skills': ['a', 'b', 'new']}
+    assert (world.cide / config.LOCAL_LIST_DEFAULT).read_bytes() == local_before
+
+
+def test_adopt_claude_md_with_a_local_rules_add_writes_rules_to_the_local_list(tmp_path):
+    world = kind_world(tmp_path, {**OWN, 'rules_add': ['two']})
+    world.cide_file('rules/two.md', '# Two\n\nB.\n')
+    assert world.run('install', '--machine', 'windows', '--apply', now=NOW)[0] == 0
+    kind_before = (world.cide / 'machines' / 'windows.json').read_bytes()
+    live = (world.claude / 'CLAUDE.md').read_text(encoding='utf-8')
+    assert '# Two' in live
+    world.live_file('CLAUDE.md', live[:live.index('# Two')])  # the Two section deleted
+    assert world.run('adopt', 'CLAUDE.md')[0] == 0
+    assert (world.cide / 'machines' / 'windows.json').read_bytes() == kind_before
+    own = read(world, config.LOCAL_LIST_DEFAULT)
+    assert 'rules_add' not in own and 'two' not in own['rules'] and 'one' in own['rules'], own
+
+
+def test_a_second_install_sandbox_leaves_rules_add_as_it_is(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    world = kind_world(tmp_path, OWN)
+    world.cide_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    for _ in range(2):
+        assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
+    assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}
