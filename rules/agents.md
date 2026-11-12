@@ -14,7 +14,8 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
 Before a Fable agent: `sessions.py fable` (`--unattended` when no person is there); `opus` -> spawn `opus`, say it fell back.
-Its share, `CIDE_FABLE_SHARE`, is read at session start: a change needs new sessions.
+Its share, `CIDE_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
+Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
