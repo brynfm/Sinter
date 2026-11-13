@@ -69,10 +69,12 @@ mod adds it; without the mod, write it), and bounds its context: files and line 
 command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail. The
 guard mod caps context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused and it
 reports. Another cap: `Context cap: Nk` on a line of the brief or a resume. Every file an agent reads loads the project
-rule files whose `paths:` match, whole, again after each compaction; no agent setting skips them: never "explore the
-plugin"; size a job to finish before its agent compacts, else split it; a project keeps that load small
+rule files whose `paths:` match, whole, again after each compaction; no agent setting skips them: a brief names files,
+not a folder to explore; size a job to finish before its agent compacts, else split it; a project keeps that load small
 (`knowledge.py check`, `budget:` lines). Watch a long-running agent's usage and stop it early. On a usage-limit stop,
-resume the same agent, not a new one.
+resume the same agent, not a new one. A brief for an agent type other than `lean-worker` (which carries them) adds:
+finish the whole task (ordinary obstacles worked through, deliberate blockers left and reported); a one-line update
+every few tool calls; a report for an intelligent reader who has not seen its tool calls (Fable prompting guide).
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
