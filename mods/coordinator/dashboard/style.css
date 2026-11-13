@@ -113,15 +113,16 @@ button { font: inherit; color: inherit; }
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "head" "needs" "sessions" "jobs" "side" "foot";
+  grid-template-areas: "head" "live" "needs" "sessions" "jobs" "side" "foot";
   padding: var(--gutter);
 }
 
-.board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions { display: none; }
+.board.no-data .w-live, .board.no-data .w-needs, .board.no-data .w-jobs, .board.no-data .w-sessions { display: none; }
 /* The System fold stays: a browser tab's theme switch is in it. */
 .board.no-data #usage-title, .board.no-data #usage, .board.no-data #tokens-title, .board.no-data #tokens { display: none; }
 
 .w-head { grid-area: head; min-width: 0; }
+.w-live { grid-area: live; min-width: 0; }
 .w-needs { grid-area: needs; }
 .w-jobs { grid-area: jobs; }
 .w-sessions { grid-area: sessions; }
@@ -222,8 +223,9 @@ button { font: inherit; color: inherit; }
 .head-line .on { color: var(--accent); }
 .head-line .warn { color: var(--amber); }
 
-/* The board graph, at the foot of Sessions (j105 D6): one column per running session, its height how recently it
-   worked, its fill its state. Unframed: gridlines, faint axis labels, one height at every width. */
+/* The board graph, a full-width band under the header (the user, 2026-11-13, j127; was the foot of Sessions, j105
+   D6): one column per running session, its height how recently it worked, its fill its state. Unframed: gridlines,
+   faint axis labels, one height at every width. */
 .graph { margin-top: 16px; }
 
 .graph-box {
@@ -871,6 +873,7 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
     column-gap: 28px;
     grid-template-areas:
       "head head"
+      "live live"
       "needs sessions"
       "side sessions"
       "side jobs"
