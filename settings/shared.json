@@ -92,6 +92,17 @@
           }
         ]
       }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/skills/sessions/sessions.py\" permission --hook",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   },
   "extraKnownMarketplaces": {
