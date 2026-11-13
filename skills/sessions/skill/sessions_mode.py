@@ -13,7 +13,7 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import config_root, Refusal
 from sessions_coordination import file_lock
-from sessions_files import _reading, write_atomic
+from sessions_files import _reading, project_root, write_atomic
 
 ATTENDED, AUTONOMOUS = 'attended', 'autonomous'
 DEFAULT_DAY_START = '08:00'
@@ -25,6 +25,28 @@ def read_mode(project: Path) -> str:
     with _reading(project) as conn:
         value = store.get_setting(conn, 'mode') if conn is not None else None
     return AUTONOMOUS if value == AUTONOMOUS else ATTENDED
+
+
+PERMISSION_DENIAL = ('denied: this is an autonomous project and nobody is there to answer a permission prompt. Name this '
+                     'step as denied in your report, then carry on with the rest of the task another way, or record it '
+                     'with sessions.py ask if it cannot be done without the user.')
+_ASKS_THE_USER = ('AskUserQuestion', 'ExitPlanMode')  # their prompt is the point of the tool: left to show
+
+
+def permission_denial(hook_text: str) -> str:
+    """j123, `permission --hook`: the PermissionRequest deny JSON when the hook's `cwd` is in an autonomous project and
+    the tool is not one that asks the user; else '' (the prompt shows). Any failure -> '': fail open."""
+    try:
+        asked = json.loads(hook_text)
+        folder, tool = asked['cwd'], asked['tool_name']
+        if not isinstance(folder, str) or not folder or not isinstance(tool, str) or tool in _ASKS_THE_USER:
+            return ''
+        if read_mode(project_root(Path(folder))) != AUTONOMOUS:
+            return ''
+        return json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {
+            'behavior': 'deny', 'message': PERMISSION_DENIAL}}})
+    except Exception:
+        return ''
 
 
 def read_day_start(project: Path) -> str:

@@ -54,6 +54,7 @@ Design: docs/ in the source folder.
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
     sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
     sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (CIDE_FABLE_SHARE); --hook: PreModelSwitch
+    sessions.py permission --hook                     PermissionRequest hook: autonomous project, a prompt is refused (j123)
     sessions.py key [<session> on|off]                the key sessions and why; on|off flags one (j108)
     sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
     sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
@@ -186,6 +187,7 @@ from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
 from sessions_key import run_key
+from sessions_mode import permission_denial
 from sessions_board import run_board, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -428,6 +430,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_budget(root, env, now, args.percent, args.resets_at, args.at)
     if args.command == 'usage' and args.fable:
         return run_usage_fable(root, env, now)
+    if args.command == 'permission':
+        denial = permission_denial(_hook_input())
+        if denial:
+            print(denial)
+        return 0
     if args.command == 'key':
         return run_key(root, env, now, args.session, args.action)
     if args.command == 'fable':
@@ -619,6 +626,10 @@ def build_parser() -> argparse.ArgumentParser:
                           help='a stale reading starts `usage --fable` detached, at most once in 5 minutes')
     guarding.add_argument('--hook', action='store_true',
                           help="Claude Code's PreModelSwitch hook: denies a switch to Fable past the share")
+    asking = commands.add_parser('permission', help='the PermissionRequest hook: in an autonomous project, refuse a step '
+                                                    'that would wait on a permission prompt')
+    asking.add_argument('--hook', action='store_true', required=True,
+                        help="Claude Code's PermissionRequest hook (stdin: its JSON): prints the deny decision or nothing")
     keying = commands.add_parser('key', help='the key sessions of an autonomous project and why (j108); on|off '
                                              'flags one: your terminal, or the coordinator, or a lead for the '
                                              'coordinator')
@@ -898,13 +909,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
-    if words[:1] == ['fable'] and '--hook' in words:
+    if words[:1] in (['fable'], ['permission']) and '--hook' in words:
         return _hook_main(words, env, now)
     return _main(words, env, now)
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook`, Claude Code's PreModelSwitch hook (j116 M14): a non-zero exit would block the switch, so any
+    """`fable --hook`, Claude Code's PreModelSwitch hook (j116 M14), and `permission --hook` (j123): a non-zero exit would block, so any
     failure anywhere, argument parsing and sessions.py's own refusals included, prints nothing and exits 0."""
     _utf8_output()
     said = io.StringIO()
