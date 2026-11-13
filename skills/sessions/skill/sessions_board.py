@@ -17,7 +17,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
-    _parse_moment, _parse_stamp,
+    _parse_moment, _parse_stamp, grant_job_ids,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
@@ -882,7 +882,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                 'stuckJob': status.stuck_job, 'at': status.at, 'ageMinutes': _minutes_since(_parse_stamp(status.at), now),
                 'stale': _stale(row, status, now)},
             'cleared': None if grant is None else {'left': left, 'count': grant.count, 'tasks': grant.tasks,
-                                                   'grantedAt': grant.granted},
+                                                   'grantedAt': grant.granted,
+                                                   'jobs': sorted(grant_job_ids(grant.tasks))},
             'open': _requests_data(file), 'waitsOn': _wait_data(file, directory),
             'asks': _asks_data(file, record, now),
             'queued': [_queued_data(item, directory) for item in _queued_of(coordinator, row.session_id, file)],

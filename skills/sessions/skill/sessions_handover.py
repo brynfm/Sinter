@@ -19,7 +19,7 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_remote  # beside this script: remote mode (j631)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, JOB_HANDLE, _line, LINE_MAX, _named,
+    ASKS_MAX, _clock, _cut, _cut_text, find_transcript, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _named,
     _one_line, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX,
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
@@ -457,7 +457,7 @@ def _cleared_jobs(caller: Caller) -> frozenset[int]:
     grant = grant_for(coordinator, caller.session_id, caller.own) if coordinator is not None else None
     if grant is None:
         return frozenset()
-    return frozenset(int(number) for number in re.findall(rf'\b{JOB_HANDLE.pattern}\b', grant.tasks))
+    return grant_job_ids(grant.tasks)
 
 
 def _write_next(caller: Caller, mine: SessionFile | None, listing: sessions_next.Listing,

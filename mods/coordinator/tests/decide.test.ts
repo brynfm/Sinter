@@ -1613,3 +1613,71 @@ describe('advance and held Dones (j549 D3)', () => {
 
 const clock =(ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const dayClock = (ms: number) => `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(ms).getDay()]} ${clock(ms)}`
+
+// j126: an open ask on one job must not hide a stall on an unrelated grant.
+describe('an ask about another job does not silence a stalled or spent grant (j126)', () => {
+  const GRANT = '2026-10-13T19:00:00Z'
+  const BEFORE = '2026-10-13T18:50:00Z'
+  const AFTER = '2026-10-13T19:30:00Z'
+  const grant = (left: number, jobs?: number[]) => ({ ...cleared(left, GRANT), ...(jobs ? { jobs } : {}) })
+  const ask = (over: object = {}) => ({ id: 1, run: '', why: 'which gun?', at: BEFORE, ...over })
+  const idle = (over: Partial<BoardSession>) => session('guns', { idleMinutes: 12, ...over })
+  const on = { nudge: true }
+  const fires = (s: BoardSession, inputsOver: Partial<Inputs> = {}, withBoard: (b: Board) => Board = b => b) => {
+    const d = decide(inputs(withBoard(board([s])), { ...on, ...inputsOver }))
+    return { stalled: d.nudges.length > 0 || keys(d.wake).some(k => k.startsWith('stalled:')), spent: keys(d.wake).includes('spent:guns-0000') }
+  }
+  const autonomous = (b: Board): Board => withMode(b, 'autonomous')
+
+  test('stalled: an ask blocking another job, made before the grant, does not hide it', () => {
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 1 })] })).stalled).toBe(true)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ job: 1 })] })).stalled).toBe(true)
+  })
+
+  test('spent: the same, with the grant used up', () => {
+    expect(fires(idle({ cleared: grant(0, [2]), asks: [ask({ blocks: 1 })] })).spent).toBe(true)
+  })
+
+  test('an ask blocking the granted job silences both', () => {
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 2 })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ job: 2 })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(0, [2]), asks: [ask({ blocks: 2 })] })).spent).toBe(false)
+  })
+
+  test('an ask with no job counts only when made at or after the grant', () => {
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ at: AFTER })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(0, [2]), asks: [ask({ at: AFTER })] })).spent).toBe(false)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ at: GRANT })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ at: BEFORE })] })).stalled).toBe(true)
+    expect(fires(idle({ cleared: grant(0, [2]), asks: [ask({ at: BEFORE })] })).spent).toBe(true)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ at: 'unparsable' })] })).stalled).toBe(false)
+  })
+
+  test("a turn's ask (the session ended on a question) counts only when made at or after the grant", () => {
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ turn: true, blocks: 1, at: AFTER })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ turn: true, blocks: 1, at: BEFORE })] })).stalled).toBe(true)
+    expect(fires(idle({ cleared: grant(0, [2]), asks: [ask({ turn: true, at: BEFORE })] })).spent).toBe(true)
+  })
+
+  test('a stuck line or a prompt waiting silences both, whatever the asks say', () => {
+    const stuck = status({ stuck: 'which gun?', stuckOn: 'user' })
+    expect(fires(idle({ cleared: grant(1, [2]), status: stuck, asks: [ask({ blocks: 1 })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(0, [2]), status: stuck, asks: [ask({ blocks: 1 })] })).spent).toBe(false)
+    expect(fires(idle({ cleared: grant(1, [2]), state: 'waiting', waitingFor: 'permission' })).stalled).toBe(false)
+  })
+
+  test('an older sessions.py (no jobs on the grant): any open ask silences, as before', () => {
+    expect(fires(idle({ cleared: grant(1), asks: [ask({ blocks: 1 })] })).stalled).toBe(false)
+    expect(fires(idle({ cleared: grant(0), asks: [ask({ blocks: 1 })] })).spent).toBe(false)
+    expect(fires(idle({ cleared: grant(1), asks: [ask({ at: BEFORE })] })).stalled).toBe(false)
+  })
+
+  test('an empty jobs list (a grant naming no job): a job-tied ask never matches it', () => {
+    expect(fires(idle({ cleared: grant(1, []), asks: [ask({ blocks: 1 })] })).stalled).toBe(true)
+  })
+
+  test('autonomous projects use the same rule', () => {
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 1 })] }), {}, autonomous).stalled).toBe(true)
+    expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 2 })] }), {}, autonomous).stalled).toBe(false)
+  })
+})

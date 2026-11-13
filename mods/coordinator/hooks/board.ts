@@ -54,7 +54,7 @@ export type BoardSession = {
   idleMinutes: number | null
   releasedAt: string | null
   status: BoardStatus | null
-  cleared: { left: number; count: number; tasks: string; grantedAt: string } | null
+  cleared: { left: number; count: number; tasks: string; grantedAt: string; jobs?: number[] } | null  // jobs: ids the grant names (j126); absent in older data
   open: BoardRequest[]
   waitsOn: BoardWait | null
   queued?: BoardQueued[]

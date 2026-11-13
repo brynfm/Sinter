@@ -124,9 +124,20 @@ def test_the_day_and_each_sessions_clearance_and_whether_it_counts_as_working(tm
                            'pauseReason': None, 'pace': False, 'atOnceNow': 3, 'paceNote': None}  # running: a working session on today's start (j92: done = started - running)
     guns, ships = session(data, 'guns'), session(data, 'ships')
     assert guns['cleared'] == {'left': 2, 'count': 3, 'tasks': 'attachments tasks 5-7',
-                               'grantedAt': '2026-10-06T19:30:00Z'}
+                               'grantedAt': '2026-10-06T19:30:00Z', 'jobs': []}  # j126: no job handle in the grant
     assert guns['countsAsWorking'] is True and guns['place'] == 'busy'  # busy before cleared
     assert ships['cleared'] is None and ships['countsAsWorking'] is False and ships['place'] is None
+
+
+def test_a_clearance_lists_the_job_ids_its_grant_names(tmp_path):
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     day={'id': '2026-10-06T19:12:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': 20},
+                     grants={SID_A: {'name': 'guns', 'count': 2, 'tasks': 'j1706 then j12, not j1706x or aj5',
+                                     'granted': '2026-10-06T19:30:00Z', 'pid': 100, 'procStart': str(START + 100)}})
+    guns = session(board_json(tmp_path, sid=SID_C, pid=102), 'guns')
+    assert guns['cleared']['jobs'] == [12, 1706]
 
 
 def test_a_session_the_user_spoke_to_holds_a_place_and_says_when(tmp_path):
