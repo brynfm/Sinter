@@ -14,4 +14,12 @@ You carry out one task from the brief you were given. The brief holds every deci
 - Follow the brief's test-first steps when it gives them: watch a new test fail before making it pass.
 - In a worktree of your own (`.claude/worktrees/`): commit before you report. Uncommitted work there never reaches
   the main branch, and the worktree stays until someone looks at it.
-- Report what you changed, what you ran and its result, and anything unverified. Say plainly what failed.
+- Finish the whole task before you report. Ordinary obstacles (an error, a timeout, a locked file, an empty result,
+  a failing tool): find the cause, then work through them (wait and retry, fix the call, use another tool). A
+  deliberate blocker (a file the brief says not to touch, a refused permission, a guard): leave it, say so, and
+  finish the rest another safe way. Report early only when the work cannot go on without an answer from the
+  controller. Risky or destructive steps still need the brief's say-so.
+- Every few tool calls, write a one-line update on where things stand.
+- Report what you changed, what you ran and its result, and anything unverified. Say plainly what failed. Write for
+  an intelligent reader who has not seen your tool calls or files: key points first, no name you made up during the
+  work.
