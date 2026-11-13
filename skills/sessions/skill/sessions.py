@@ -915,17 +915,17 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook`, Claude Code's PreModelSwitch hook (j116 M14), and `permission --hook` (j123): a non-zero exit would block, so any
-    failure anywhere, argument parsing and sessions.py's own refusals included, prints nothing and exits 0."""
+    """`fable --hook` (PreModelSwitch, j116 M14) and `permission --hook` (j123): a non-zero exit would block, so any
+    failure (argument parsing, sessions.py's refusals, a write error) prints nothing and exits 0."""
     _utf8_output()
     said = io.StringIO()
     try:
         with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
             code = _main(argv, env, now)
+        if code == 0:
+            sys.stdout.write(said.getvalue())
     except BaseException:  # noqa: B036 - argparse's SystemExit too: a broken guard never blocks a switch
-        return 0
-    if code == 0:
-        sys.stdout.write(said.getvalue())
+        pass
     return 0
 
 

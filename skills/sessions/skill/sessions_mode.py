@@ -33,6 +33,24 @@ PERMISSION_DENIAL = ('denied: this is an autonomous project and nobody is there 
 _ASKS_THE_USER = ('AskUserQuestion', 'ExitPlanMode')  # their prompt is the point of the tool: left to show
 
 
+def _main_project(project: Path) -> Path:
+    """An agent worktree's `.git` is a file `gitdir: <X>/.git/worktrees/<name>`: its main project <X> holds the mode (the
+    sessions database is not in a worktree). Anything else, or unreadable or odd: the folder as found. No subprocess."""
+    marker = project / '.git'
+    try:
+        if not marker.is_file():
+            return project
+        line = marker.read_text(encoding='utf-8').splitlines()[0]
+        if not line.startswith('gitdir:'):
+            return project
+        git_dir = Path(project, line[len('gitdir:'):].strip())
+        if git_dir.parent.name == 'worktrees' and git_dir.parent.parent.name == '.git' and git_dir.name:
+            return git_dir.parent.parent.parent
+    except (OSError, ValueError, IndexError):
+        pass
+    return project
+
+
 def permission_denial(hook_text: str) -> str:
     """j123, `permission --hook`: the PermissionRequest deny JSON when the hook's `cwd` is in an autonomous project and
     the tool is not one that asks the user; else '' (the prompt shows). Any failure -> '': fail open."""
@@ -41,7 +59,7 @@ def permission_denial(hook_text: str) -> str:
         folder, tool = asked['cwd'], asked['tool_name']
         if not isinstance(folder, str) or not folder or not isinstance(tool, str) or tool in _ASKS_THE_USER:
             return ''
-        if read_mode(project_root(Path(folder))) != AUTONOMOUS:
+        if read_mode(_main_project(project_root(Path(folder)))) != AUTONOMOUS:
             return ''
         return json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {
             'behavior': 'deny', 'message': PERMISSION_DENIAL}}})
