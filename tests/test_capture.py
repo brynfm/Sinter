@@ -53,6 +53,12 @@ def test_shared_settings_hold_no_machine_path_and_no_effort():
     assert not any(key.endswith('@cide-mods') for key in shared['enabledPlugins'])
 
 
+def test_an_agent_with_no_effort_named_runs_at_high():
+    # j124 (the user, 2026-11-13): a brief that names no effort gets high, not the session's or the model's default.
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    assert shared['env']['CLAUDE_CODE_SUBAGENT_EFFORT'] == 'high'
+
+
 def test_every_cide_hook_entry_has_a_timeout():
     # Spec: each hook entry CIDE owns carries a timeout, so a hung script never holds a session.
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
