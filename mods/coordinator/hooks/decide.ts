@@ -5,7 +5,7 @@
 // stalled session gets the coordinator's Carry on from the mod first (j100, user 2026-10-15: no model call), and the
 // coordinator hears of it at its next wake.
 
-import type { Board, BoardAccount, BoardQueued, BoardSession, StuckKind, Usage } from './board.ts'
+import type { Board, BoardAccount, BoardAsk, BoardQueued, BoardSession, StuckKind, Usage } from './board.ts'
 import { isFreeNeed, type Advance } from './advance.ts'
 
 // Every notification goes away by itself, into the system's list (user 2026-10-13: no Dismiss to click).
@@ -390,6 +390,23 @@ export const decide = (inputs: Inputs): Decision => {
     s.status?.nextJobs?.length ? s.status.nextJobs.some(id => openJob(s, id)) : (s.status?.next.length ?? 0) > 0
   const openQueued = (s: BoardSession) => (s.queued ?? []).filter(item => openJob(s, item.id))
   const waits = (s: BoardSession) => waitsOnSomeone(s, perJob, nextReady(s) || openQueued(s).length > 0)
+  // j126 (issue: an open user ask on one job silenced a stall on an unrelated grant): for stalled and spent only, what
+  // counts as waiting is what bears on the granted jobs; the same rule attended and autonomous.
+  const waitsOnGrant = (s: BoardSession) => {
+    const jobs = s.cleared?.jobs
+    if (!jobs) return waits(s) // an older sessions.py names no jobs: any open ask holds, as before
+    if (isWaiting(s.state) || s.status?.stuck) return true
+    const grantedAt = Date.parse(s.cleared!.grantedAt)
+    const sinceGrant = (item: BoardAsk) => {
+      const madeAt = Date.parse(item.at)
+      return Number.isNaN(madeAt) || Number.isNaN(grantedAt) || madeAt >= grantedAt // unparsable counts as after
+    }
+    return (s.asks ?? []).some(item => {
+      if (item.turn) return sinceGrant(item) // the session ended a turn on a question: waits only if asked since the grant
+      const tied = item.blocks ?? item.job
+      return tied != null ? jobs.includes(tied) : sinceGrant(item)
+    })
+  }
 
   // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason. Parked: none (j55).
   const stalled = sessions.filter(
@@ -402,7 +419,7 @@ export const decide = (inputs: Inputs): Decision => {
       !s.isBusy && // the record's busy, trusted even unverified: an unchecked session is never nudged as stalled
       (s.idleMinutes ?? 0) >= STALL_MINUTES &&
       s.waitsOn === null &&
-      !waits(s),
+      !waitsOnGrant(s),
   )
   // The mod's own Carry on first, once per grant; one undelivered, or still stalled five minutes on, wakes the
   // coordinator as before. None while the usage window holds: the sessions share that limit.
@@ -487,7 +504,7 @@ export const decide = (inputs: Inputs): Decision => {
 
   // Spent: a grant used up, idle, and not released: once per grant.
   for (const s of paused ? [] : sessions) {
-    if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waits(s))
+    if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waitsOnGrant(s))
       reasons.push({ key: `spent:${s.id}`, text: `${nameOf(s)} used its clearance without Done`, sig: s.cleared.grantedAt })
   }
 

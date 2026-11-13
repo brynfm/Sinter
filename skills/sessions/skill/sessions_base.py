@@ -1060,6 +1060,11 @@ def _stuck_kind(status: Status | None) -> str:
 JOB_HANDLE = re.compile(r'j([1-9][0-9]{0,8})')
 
 
+def grant_job_ids(tasks: str) -> frozenset[int]:
+    """Job ids a grant's `--tasks` text names (`j27`): the next-list hold and the board's `cleared.jobs` (j126)."""
+    return frozenset(int(number) for number in re.findall(rf'\b{JOB_HANDLE.pattern}\b', tasks))
+
+
 def _plural(count: int, word: str) -> str:
     return f'{count} {word}' + ('' if count == 1 else 's')
 
