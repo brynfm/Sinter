@@ -3,6 +3,7 @@ a permission prompt is refused ("denied") and the work goes on; every other case
 today) and exits 0 (a hook failure never blocks)."""
 import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,39 @@ def test_a_folder_inside_the_project_is_the_project(tmp_path, monkeypatch, capsy
     inner.mkdir(parents=True)
     assert json.loads(hook(tmp_path, monkeypatch, capsys, asking(inner))[1])['hookSpecificOutput']['decision'][
         'behavior'] == 'deny'
+
+
+def worktree_of(main, gitfile_text, name='agent-x'):
+    """A folder like an agent worktree under <main>/.claude/worktrees: its `.git` is a file."""
+    folder = main / '.claude' / 'worktrees' / name
+    (folder / 'src').mkdir(parents=True)
+    (folder / '.git').write_text(gitfile_text, encoding='utf-8')
+    return folder
+
+
+def test_an_agent_worktree_reads_the_main_projects_mode(tmp_path, monkeypatch, capsys):
+    main = in_mode(tmp_path, 'autonomous')
+    (main / '.git').mkdir()
+    folder = worktree_of(main, f'gitdir: {(main / ".git" / "worktrees" / "agent-x").as_posix()}\n')
+    for where in (folder, folder / 'src'):
+        out = hook(tmp_path, monkeypatch, capsys, asking(where))[1]
+        assert json.loads(out)['hookSpecificOutput']['decision']['behavior'] == 'deny'
+
+
+def test_an_agent_worktree_of_an_attended_project_says_nothing(tmp_path, monkeypatch, capsys):
+    main = in_mode(tmp_path, 'attended')
+    (main / '.git').mkdir()
+    folder = worktree_of(main, f'gitdir: {(main / ".git" / "worktrees" / "agent-x").as_posix()}\n')
+    assert hook(tmp_path, monkeypatch, capsys, asking(folder)) == (0, '')
+
+
+@pytest.mark.parametrize('gitfile', ['', 'garbage', 'gitdir: \n', 'gitdir: C:/elsewhere/.git\n',
+                                     'gitdir: C:/elsewhere/.git/worktrees\n'])
+def test_a_worktree_with_an_odd_git_file_says_nothing(tmp_path, monkeypatch, capsys, gitfile):
+    main = in_mode(tmp_path, 'autonomous')
+    (main / '.git').mkdir()
+    folder = worktree_of(main, gitfile)
+    assert hook(tmp_path, monkeypatch, capsys, asking(folder)) == (0, '')
 
 
 def test_an_attended_project_says_nothing(tmp_path, monkeypatch, capsys):
@@ -105,3 +139,23 @@ def test_the_texts_name_the_refusal():
         REPO / 'agents' / 'lean-worker.md').read_text(encoding='utf-8')
     assert ('- A step that would wait on a permission prompt is refused ("denied") and the work goes on; the report '
             'names it.') in (REPO / 'skills' / 'sessions' / 'skill' / 'autonomous.md').read_text(encoding='utf-8')
+
+
+def test_a_broken_stdout_still_exits_0(tmp_path, monkeypatch, capsys):
+    folder = in_mode(tmp_path, 'autonomous')
+
+    class Broken:
+        def write(self, text):
+            raise OSError('closed')
+
+        def flush(self):
+            pass
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(asking(folder).encode('utf-8'))))
+    monkeypatch.setattr(sessions, '_utf8_output', lambda: None)
+    real = sys.stdout
+    monkeypatch.setattr('sys.stdout', Broken())
+    try:
+        code = cli(tmp_path, 'permission', '--hook')
+    finally:
+        monkeypatch.setattr('sys.stdout', real)
+    assert code == 0
