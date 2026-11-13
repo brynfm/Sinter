@@ -112,13 +112,13 @@ def test_backlog_add_with_both_text_arguments_or_neither_is_refused(tmp_path):
                                  **options)
 
 
-def test_backlog_add_a_whole_job_by_handle_takes_text_without_a_file(tmp_path, capsys):
+def test_backlog_add_a_part_of_a_job_by_handle_takes_text_without_a_file(tmp_path, capsys):
     crew(tmp_path)
     ships = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
     assert cli(tmp_path, 'job', 'new', 'Fit the gun', **ships) == 0
     capsys.readouterr()
-    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender=SID_B, job='j1', text='Take it whole.',
+    assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender=SID_B, job='j1', text='Take this part.',
                                 state_of=alive) == 0
-    assert capsys.readouterr().out.startswith('Recorded as j1: Fit the gun (from ships). 1 open.')
-    assert [(row['id'], row['text']) for row in jobs_of(tmp_path)] == [(1, 'Take it whole.')]
-    assert read_file(tmp_path)['backlog'][0]['text'] == 'Take it whole.'
+    assert capsys.readouterr().out.startswith('Recorded as j2: Fit the gun (part of j1) (from ships). 1 open.')
+    assert [(row['id'], row['text']) for row in jobs_of(tmp_path)] == [(1, ''), (2, 'Take this part.')]
+    assert read_file(tmp_path)['backlog'][0]['text'] == 'Take this part.'

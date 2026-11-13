@@ -167,25 +167,32 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
 
 def _take_job(caller: Caller, mine: SessionFile | None, previous: Path | None, directory: Directory, who: Who,
               number: int, text: str, path: Path | None, now: datetime, link: Mapping | None = None) -> int:
-    """`backlog add --job j<id>`: the sender's whole open job moves to this session as a handover (J23, R24)."""
+    """`backlog add --job j<id>`: a part of the sender's open job j<id>, recorded as a new handover job of this
+    session titled `<title> (part of j<id>)`; the sender's job is never changed (j117)."""
     ids, _ = _ids_of(who.session_id, directory, load_session_files(caller.root))
-    stamp = _stamp(now)
-    with _writing(caller.root) as conn:
-        senders = {store.key_of(conn, sid) for sid in ids} - {None}
-        found = store.job(conn, number)
-        if found is None or found['closed_at'] is not None or found['owner'] not in senders:
-            raise Refusal(f'j{number} is not an open job of {who.name}: record a part of a job with --job '
-                          '"<one line>".')
-        store.move_job(conn, number, _own_key(conn, caller, mine), who.session_id, who.name, text, stamp)
-        if link:  # review I3f: the moved job links in this write, as a new one links in its INSERT
-            store.link_job(conn, number, link['project'], link['phase'])
+    with _reading(caller.root) as conn:
+        found = store.job(conn, number) if conn is not None else None
+        senders = {store.key_of(conn, sid) for sid in ids} - {None} if conn is not None else set()
+        mine_key = _own_key(conn, caller, mine, make=False) if conn is not None else None
+    if found is None or found['closed_at'] is not None:
+        raise Refusal(f'j{number} is not an open job: record work with --job "<one line>".')
+    if found['owner'] == mine_key:
+        raise Refusal(f'j{number} is already yours.')
+    if found['owner'] not in senders:
+        raise Refusal(f'j{number} is not an open job of {who.name}: record work with --job "<one line>".')
+    suffix = f'(part of j{number})'
+    title = _one_line(found['title'] or '')
+    if len(title) + len(suffix) + 1 > LINE_MAX:
+        title = title[:LINE_MAX - len(suffix) - 2] + '…'
+    line = f'{title} {suffix}' if title else f'part of j{number}'
     payload = _payload(mine, caller.session_id)
-    payload['backlog'].append({'id': number, 'from': who.name, 'fromId': who.session_id, 'job': found['title'],
-                               'text': text, 'received': stamp})
+    payload['backlog'].append({'from': who.name, 'fromId': who.session_id, 'job': line, 'text': text,
+                               'received': _stamp(now), **link})
     _write_own(caller, payload, previous, 'record the request', _still_in(path) if path else '')
+    new_number = last_job_id(caller.root)  # the job just made: the newest id (R11)
     if path:
         _unlink_text_file_once_saved(path)
-    print(f"Recorded as j{number}: {found['title']} (from {who.name}). {len(payload['backlog'])} open.")
+    print(f'Recorded as j{new_number}: {line} (from {who.name}). {len(payload["backlog"])} open.')
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:
         print(_chain_message(chain, directory.display))

@@ -1122,21 +1122,6 @@ def reopen_job(conn: Connection, number: int, stamp: str, by: str) -> str:
     return stage
 
 
-def move_job(conn: Connection, number: int, owner: int, sender_id: str, sender_name: str, text: str,
-             stamp: str) -> None:
-    """`backlog add --job j<id>` (J23, R24): the whole job becomes the receiver's handover at intake, not current;
-    when it was the sender's current job, the sender's newest set-aside job takes its place."""
-    with classified(conn.path):
-        found = conn.execute('SELECT owner, current FROM jobs WHERE id = ?', (number,)).fetchone()
-        conn.execute("UPDATE jobs SET owner = ?, origin = 'handover', origin_from = ?, origin_id = ?, "
-                     "origin_name = ?, owner_name = NULL, text = ?, created_at = ?, stage = 'intake', stage_at = ?, "
-                     'current = 0, set_aside = NULL, backlog_order = NULL, next_rank = NULL WHERE id = ?',
-                     (owner, found['owner'], sender_id, sender_name, text, stamp, stamp, number))
-        _history(conn, number, 'intake', stamp, 'command', f'from {sender_name}')
-        if found['current']:
-            _promote(conn, found['owner'])
-
-
 def _after_targets(conn: Connection) -> set[int]:
     """Jobs an open job comes after: an automatic drop keeps them open (P4); only a command closes one. None before
     the table exists: an upgrade from 3 lists next lines (step 3) before step 4 makes it."""

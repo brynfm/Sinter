@@ -53,14 +53,13 @@ def test_a_listed_job_can_never_be_current_or_closed(tmp_path):
         conn.execute('UPDATE jobs SET current = 1 WHERE id = 1')
 
 
-def test_becoming_current_closing_moving_and_requeueing_take_a_job_off_the_list(tmp_path):
+def test_becoming_current_closing_and_requeueing_take_a_job_off_the_list(tmp_path):
     conn = made(tmp_path)
-    owner, other = store.party(conn, SID_A, 'guns'), store.party(conn, SID_B, 'ships')
+    owner = store.party(conn, SID_A, 'guns')
     store.set_next_list(conn, owner, [(None, 'A'), (None, 'B'), (None, 'C')], STAMP, 'session')
     store.make_current(conn, 1, LATER)
     store.close_job(conn, 2, 'done', LATER, 'session')
-    store.move_job(conn, 3, other, SID_A, 'guns', 'text', LATER)
-    assert listed(conn, owner) == [] and listed(conn, other) == []
+    assert [row[0] for row in listed(conn, owner)] == [3]
 
 
 def test_closing_the_current_job_promotes_a_listed_set_aside_one_off_the_list(tmp_path):

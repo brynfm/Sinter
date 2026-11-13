@@ -37,7 +37,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 
 - Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its whole context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
 - **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
-- Hand over real work in another session's part, where the owner holds the context. Do small things yourself. To hand over a whole job of yours, name its `j<id>`.
+- Hand over real work in another session's part, where the owner holds the context. Do small things yourself. Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
   2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
@@ -52,7 +52,7 @@ Each row: name, address, status, id (first eight characters), tags, note. Match 
 - **A question:** answer it at once, whatever you are doing, to the message's `from` address. If it needs real work, treat it as a handover.
 - **A queued item `from <name>`:** a handover already recorded; hand it back per §2 when done.
 - **A handover, or a hand-back you cannot act on at once:** record it, always, even when you start it at once:
-  1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for a whole job named `j<id>`: `--job j<id>` (it moves to you).
+  1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
   2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
 - **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question asked of the user that the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
 - **The user comes first.** If they write while you work an entry, attend to them; it stays open.
