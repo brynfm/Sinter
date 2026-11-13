@@ -1,7 +1,8 @@
 {
   "env": {
     "PYTHON_BASIC_REPL": "1",
-    "CIDE_FABLE_SHARE": "80"
+    "CIDE_FABLE_SHARE": "80",
+    "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
   },
   "attribution": {
     "commit": "",
