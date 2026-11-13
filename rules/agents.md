@@ -6,7 +6,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 
 | Agent | Model | Effort to pass |
 |---|---|---|
-| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
+| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `fable`; `opus` when `sessions.py fable` says opus or Fable refuses (say it fell back) | `high`; `xhigh` on `opus` |
 | The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
