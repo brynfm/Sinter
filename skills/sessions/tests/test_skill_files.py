@@ -234,8 +234,8 @@ def test_projects_md_names_who_sets_a_phase_and_who_clears_a_dropped_stop():
 def test_skill_md_says_how_jobs_move_and_how_to_correct_them():
     skill = text('SKILL.md')
     assert '(not in an Agent). `sessions.py job` shows it' in skill and '`job --stage <stage>`' in skill
-    assert 'To hand over a whole job of yours, name its `j<id>`.' in skill
-    assert 'for a whole job named `j<id>`: `--job j<id>` (it moves to you)' in skill
+    assert 'Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.' in skill
+    assert 'for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs)' in skill
     assert '`--job-done [j<id>]` closes your current job or that one' in skill  # CIDE #19
     assert '`job [j<id>] done|drop|current|reopen`' in skill and '`job new "<title>"`' in skill  # M7, CIDE #19
 

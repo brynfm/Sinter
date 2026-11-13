@@ -535,7 +535,8 @@ def build_parser() -> argparse.ArgumentParser:
     add = actions.add_parser('add', help='record a request')
     add.add_argument('--from', dest='sender', required=True, help='the session it came from: name, or id start')
     add.add_argument('--job', required=True,
-                     help='the job, in one line; or j<id>: the sender\'s whole job, which moves to you')
+                     help='the job, in one line; or j<id>: a part of the sender\'s job j<id>, recorded as your own '
+                          'job (theirs stays theirs)')
     message = add.add_mutually_exclusive_group(required=True)
     message.add_argument('--text', help='the whole message, as an argument; or --text-file')
     message.add_argument('--text-file', help='a scratch file holding the whole message (temp folder or '

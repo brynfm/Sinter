@@ -579,15 +579,17 @@ def test_backlog_add_links_the_new_job_in_its_insert(tmp_path, capsys):
     assert dump(tmp_path) == before
 
 
-def test_backlog_add_job_with_project_links_the_moved_job(tmp_path, capsys):
+def test_backlog_add_job_with_project_links_the_new_part_job_and_leaves_the_senders_unlinked(tmp_path, capsys):
     crew(tmp_path)
     new_project(tmp_path, capsys)
     new_task(tmp_path, capsys, 'Firewall rule', env=ships(tmp_path))  # j1, ships's
     assert hand_over(tmp_path, me(tmp_path), 'j1', 'p1', 'build', sender='ships') == 0
     conn = stored(tmp_path)
-    assert store.job(conn, 1)['owner_id'] == SID_A
+    assert store.job(conn, 1)['owner_id'] == SID_B
+    assert (store.job(conn, 2)['owner_id'], store.job(conn, 2)['title']) == (SID_A, 'Firewall rule (part of j1)')
     conn.close()
-    assert linked(tmp_path, 1) == (1, 'build')
+    assert linked(tmp_path, 2) == (1, 'build')
+    assert linked(tmp_path, 1) == (None, None)
 
 
 def test_queue_links_the_queued_job(tmp_path, capsys):

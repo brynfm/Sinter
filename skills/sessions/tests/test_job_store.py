@@ -162,20 +162,6 @@ def test_a_clear_folds_a_party_row_holding_a_current_job_into_the_sessions_row_w
                                                                                                         LATER)
 
 
-def test_moving_a_job_makes_it_the_receivers_handover_and_gives_the_sender_its_set_aside_job_back(tmp_path):
-    conn = made(tmp_path)
-    sender, receiver = store.party(conn, SID_B, 'ships'), store.party(conn, SID_A, 'guns')
-    waiting = store.new_job(conn, sender, 'Waiting', 'spec', STAMP, 'mod', current=True)
-    moving = store.new_job(conn, sender, 'Moving', 'build', LATER, 'mod', current=True)
-    store.move_job(conn, moving, receiver, SID_B, 'ships', 'The message.', LATER)
-    moved = row(conn, moving)
-    assert (moved['owner'], moved['origin'], moved['origin_from'], moved['origin_name'], moved['stage'],
-            moved['current'], moved['text'], moved['created_at']) == (
-        receiver, 'handover', sender, 'ships', 'intake', 0, 'The message.', LATER)
-    assert history(conn, moving)[-1] == ('intake', 'command', 'from ships')
-    assert store.current_job(conn, sender)['id'] == waiting
-
-
 def test_forgetting_a_session_closes_every_open_job_dropped(tmp_path):
     conn = made(tmp_path)
     store.write_session(conn, payload(SID_A), STAMP)
