@@ -667,7 +667,8 @@ export const decide = (inputs: Inputs): Decision => {
     const told = memory.delivered[r.key]
     return told === undefined || told.sig !== r.sig || (r.repeats === true && now - told.at >= REPEAT_MS)
   })
-  // j128: a stuck reason told stays told while its stuck line or ask is still open, though the session worked between.
+  // j128: a stuck reason told stays told while what it named is still open on the session (sig = its stuck line's text
+  // or an ask's `at`), though the session worked between, its grant lapsed or it was granted again.
   const stuckOpen = (key: string) => {
     if (!key.startsWith('stuck:')) return false
     const s = sessions.find(item => `stuck:${item.id}` === key)

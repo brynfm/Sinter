@@ -1731,7 +1731,15 @@ describe('the stuck wake counts only asks bearing on the grant, once each (j128)
     expect(keys(decide(inputs(board([newer]), { memory: again.memory, now: NOW + 22 * MIN })).wake)).toContain(KEY)
   })
 
-  test('a stuck line that cleared and came back is told again', () => {
+  test('a stuck line still set while the session works between is told once', () => {
+    const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'which map?' }) })
+    const first = decide(inputs(board([s])))
+    expect(keys(first.wake)).toContain(KEY)
+    const busy = decide(inputs(board([{ ...s, isBusy: true, idleMinutes: 0 }]), { memory: first.memory, now: NOW + 5 * MIN }))
+    expect(keys(decide(inputs(board([s]), { memory: busy.memory, now: NOW + 20 * MIN })).wake)).not.toContain(KEY)
+  })
+
+  test('guard: a stuck line that cleared and came back is told again', () => {
     const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'which map?' }) })
     const first = decide(inputs(board([s])))
     expect(keys(first.wake)).toContain(KEY)
