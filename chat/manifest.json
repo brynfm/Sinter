@@ -541,6 +541,16 @@
           "path": "pieces/stand-in-data.md",
           "source": "skills/stacks/skill/pieces/stand-in-data.md",
           "action": "copy"
+        },
+        {
+          "path": "stacks/recurring-report.md",
+          "source": "skills/stacks/skill/stacks/recurring-report.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/docs-artifact.md",
+          "source": "skills/stacks/skill/pieces/docs-artifact.md",
+          "action": "copy"
         }
       ],
       "project_files": {
