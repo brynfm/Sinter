@@ -910,7 +910,8 @@ def test_the_routine_zip_holds_its_files_and_dispatching_parallel_agents_is_gone
     assert set(entries(made['skills/routine.zip'])) == {f'routine/{path}' for path in packed['routine']}
     assert 'dispatching-parallel-agents' not in packed and 'dispatching-parallel-agents' in manifest['dropped']
     assert manifest['dropped']['dispatching-parallel-agents']['why'].startswith('splits work across helper agents')
-    assert 'schedule' in manifest['other_skills'] and 'routine.md' in manifest['project_files']
+    assert 'schedule' in manifest['other_skills']
+    assert 'routine.md' in manifest['skills']['routine']['project_files'] and 'routine.md' not in manifest['project_files']
     hits = [path for path, data in files.items() if chat_pack._text(data) is not None
             and 'dispatching-parallel-agents' in data.decode('utf-8') and path != 'NOTICE.txt']
     assert hits == []
@@ -925,6 +926,11 @@ def test_routine_needs_private_data_and_the_variant_names_it(real):
     assert 'the private-data skill' in text and chat_pack.IN_CHAT in text and chat_pack.IN_CLAUDE_CODE in text
     assert chat_pack.BOTH_SURFACES in text and '${CLAUDE_SKILL_DIR}' not in text and '.claude/skills' not in text
     assert "the project's skills folder" in text
+    assert "4. Every routine starts by hand. Never offer a schedule, never use Claude Code's `/schedule`" in text
+    assert "- Never scheduled: Claude Code's `/schedule` is not used for a routine." in text
+    assert 'Exit 1 -> relay its one line word for word' in text
+    assert 'Exit 2 -> the call was wrong; re-read the command line above and run again.' in text
+    assert 'Use the exact field values' in text and 'confidential: no' in text
 
 
 def test_make_routine_runs_from_the_extracted_routine_zip(real, tmp_path):
