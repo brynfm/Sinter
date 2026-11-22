@@ -242,6 +242,33 @@ def test_answer_survives_the_sessions_own_ask_write(crewed, capsys):
     assert [item['id'] for item in asks(crewed)] == [2]
 
 
+def test_two_sessions_holding_the_same_ask_id_keep_their_own_text_and_answer(crewed, capsys):
+    """j142: ask ids count per session, so guns and ships each hold a1. A relayed answer is guns a1's alone: ships a1
+    stays open with its own text, on the board too, and reading guns' answer closes guns a1 only."""
+    from test_board_json import board_json, session
+    ask(crewed, why=QUESTION)
+    ask(crewed, sid=SID_B, pid=101, why='Paint it red?')
+    assert [(item['id'], item['why']) for item in asks(crewed)] == [(1, QUESTION)]
+    assert [(item['id'], item['why']) for item in asks(crewed, SID_B)] == [(1, 'Paint it red?')]
+    relay(crewed, 'a1')
+    capsys.readouterr()
+    assert [item.get('answer') for item in asks(crewed)] == [WORDS]
+    assert [item.get('answer') for item in asks(crewed, SID_B)] == [None]
+    data = board_json(crewed, sid=SID_C, pid=102)
+    assert [(row['why'], row['answered']) for row in session(data, 'guns')['asks']] == [(QUESTION, True)]
+    assert [(row['why'], row['answered']) for row in session(data, 'ships')['asks']] == [('Paint it red?', False)]
+    with pytest.raises(Refusal, match='a1 has no answer yet.'):
+        ask(crewed, sid=SID_B, pid=101, answer='a1')
+    relay(crewed, 'a1', text='Grey.', session='ships')
+    capsys.readouterr()
+    assert ask(crewed, answer='a1') == 0
+    assert f'{indent(WORDS, "  ")}' in capsys.readouterr().out
+    assert asks(crewed) == []
+    assert [(item['id'], item['why'], item.get('answer')) for item in asks(crewed, SID_B)] == [
+        (1, 'Paint it red?', 'Grey.')]
+    assert answers_kept(crewed) == [(1, 'Grey.', SID_C)]
+
+
 def test_answer_readable_after_remote_off(crewed, capsys):
     """Review Focus 3: the switch turned off after the answer was recorded."""
     ask(crewed, why=QUESTION)
