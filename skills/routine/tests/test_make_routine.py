@@ -121,6 +121,16 @@ def test_refuses_confidential(tmp_path, line):
     assert 'private-data' in said
 
 
+def test_refuses_confidential_with_every_input_kind(tmp_path):
+    kinds = sorted(load_script().INPUTS)
+    assert len(kinds) >= 3
+    for kind in kinds:
+        text = changed('input: upload\n', f'input: {kind}\n').replace('confidential: no\n', 'confidential: yes\n', 1)
+        folder = tmp_path / kind.replace(' ', '-')
+        folder.mkdir()
+        assert 'private-data' in refused(folder, text, 'confidential'), kind
+
+
 @pytest.mark.parametrize('name', ['Weekly-note', 'claude-x', 'weekly-anthropic', 'a' * 57, 'weekly--note'])
 def test_refuses_bad_name(tmp_path, name):
     refused(tmp_path, changed('name: weekly-note\n', f'name: {name}\n'), 'name')
@@ -323,6 +333,32 @@ def test_folder_flag_removes_a_leftover_old_folder_of_this_routine(tmp_path):
     out = tmp_path / 'out'
     leftover = out / f'.{SKILL}.old'
     leftover.mkdir(parents=True)
+    (leftover / 'SKILL.md').write_text(f'---\nname: {SKILL}\ndescription: old\n---\nold\n', encoding='utf-8')
+    process, out = run(tmp_path, fixture_text(), '--folder')
+    assert process.returncode == 0, process.stderr
+    assert sorted(path.name for path in out.iterdir()) == sorted([ZIP, INSTRUCTIONS, SKILL])
+
+
+def test_folder_flag_leaves_a_leftover_new_folder_that_is_not_this_routine(tmp_path):
+    out = tmp_path / 'out'
+    leftover = out / f'.{SKILL}.new'
+    leftover.mkdir(parents=True)
+    (leftover / 'notes.txt').write_text('not a routine\n', encoding='utf-8')
+    process, out = run(tmp_path, fixture_text(), '--folder')
+    said = (process.stdout + process.stderr).strip()
+    assert process.returncode == 1, said
+    assert len(said.splitlines()) == 1, said
+    assert [path.name for path in out.iterdir()] == [leftover.name]
+    assert sorted(path.name for path in leftover.iterdir()) == ['notes.txt']
+
+
+def test_folder_flag_removes_a_leftover_new_folder_of_this_routine_or_an_empty_one(tmp_path):
+    out = tmp_path / 'out'
+    (out / f'.{SKILL}.new').mkdir(parents=True)
+    process, out = run(tmp_path, fixture_text(), '--folder')
+    assert process.returncode == 0, process.stderr
+    leftover = out / f'.{SKILL}.new'
+    leftover.mkdir()
     (leftover / 'SKILL.md').write_text(f'---\nname: {SKILL}\ndescription: old\n---\nold\n', encoding='utf-8')
     process, out = run(tmp_path, fixture_text(), '--folder')
     assert process.returncode == 0, process.stderr

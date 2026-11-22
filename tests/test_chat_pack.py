@@ -913,7 +913,7 @@ def test_the_routine_zip_holds_its_files_and_dispatching_parallel_agents_is_gone
     assert 'schedule' in manifest['other_skills']
     assert 'routine.md' in manifest['skills']['routine']['project_files'] and 'routine.md' not in manifest['project_files']
     hits = [path for path, data in files.items() if chat_pack._text(data) is not None
-            and 'dispatching-parallel-agents' in data.decode('utf-8') and path != 'NOTICE.txt']
+            and 'dispatching-parallel-agents' in data.decode('utf-8')]
     assert hits == []
     for name in ('triggers.json', 'HOW-TO.md'):
         assert 'dispatching-parallel-agents' not in (ROOT / 'chat' / name).read_text(encoding='utf-8'), name
@@ -931,6 +931,8 @@ def test_routine_needs_private_data_and_the_variant_names_it(real):
     assert 'Exit 1 -> relay its one line word for word' in text
     assert 'Exit 2 -> the call was wrong; re-read the command line above and run again.' in text
     assert 'Use the exact field values' in text and 'confidential: no' in text
+    flat = ' '.join(text.split())
+    assert 'never opened, listed or previewed until the answer is no' in flat and 'already reached the server' in flat
 
 
 def test_make_routine_runs_from_the_extracted_routine_zip(real, tmp_path):
