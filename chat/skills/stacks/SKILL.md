@@ -41,7 +41,7 @@ missing here = not packed; say so, never guess its content.
 ## Choosing
 
 1. Read `INDEX.md`. Starting a project: the stack for this kind of app. One piece: the pieces of its realm and `any`.
-   An office output (a deck, a dashboard): the office realm.
+   An office output (a deck, a dashboard, a recurring report): the office realm.
 2. Read that stack or piece, then only the pieces it needs. By the work:
    - A single-file HTML app that must call an API or be shared: "HTML app -> hosted" below; checks with the website
      skill.
