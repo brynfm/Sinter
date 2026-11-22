@@ -82,6 +82,15 @@ describe('stalled: a cleared session that stopped', () => {
     expect(d.wake?.[0].text).toBe('guns idle 12 min with 2 cleared')
   })
 
+  test('j129: the text says whether the session has an agent of its own running; absent says nothing', () => {
+    const text = (agents?: number) =>
+      decide(inputs(board([session('guns', { idleMinutes: 12, cleared: cleared(2), ...(agents === undefined ? {} : { agents }) })]))).wake?.[0].text
+    expect(text(0)).toBe('guns idle 12 min with 2 cleared; no agent of its own running')
+    expect(text(1)).toBe('guns idle 12 min with 2 cleared; 1 agent of its own running')
+    expect(text(2)).toBe('guns idle 12 min with 2 cleared; 2 agents of its own running')
+    expect(text()).toBe('guns idle 12 min with 2 cleared')
+  })
+
   test('not before ten minutes, nor while busy, waiting on a session, stuck, or at a prompt', () => {
     for (const s of [
       session('a', { idleMinutes: 9, cleared: cleared(2) }),

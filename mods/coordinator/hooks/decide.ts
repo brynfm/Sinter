@@ -144,7 +144,7 @@ const question = (s: BoardSession) =>
 const stuckText = (s: BoardSession) =>
   stuckKind(s) === 'session' ? `waiting on ${s.status!.stuckOn ?? 'another session'}: ${s.status!.stuck}`
     : stuckKind(s) === 'blocked' ? `blocked: ${s.status!.stuck}` : question(s)
-const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+export const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const dayClock = (ms: number) => `${DAY_NAMES[new Date(ms).getDay()]} ${clock(ms)}`
 // The latest reset among an account's windows at their limit; null: under its limits (a reset passed counts as under).
@@ -466,6 +466,9 @@ export const decide = (inputs: Inputs): Decision => {
     if (told?.sig !== s.cleared!.grantedAt) return limit
     return (told.refused ? "; the mod's Carry on did not reach it" : `, after the mod's Carry on at ${clock(told.at)}`) + limit
   }
+  // j129: a live agent of its own explains an idle session; none means "waiting on an agent" is likely a dead one.
+  const agentsOf = (s: BoardSession) => s.agents === undefined ? '' :
+    s.agents === 0 ? '; no agent of its own running' : `; ${s.agents} agent${s.agents === 1 ? '' : 's'} of its own running`
   for (const [id, told] of Object.entries(memory.nudged)) {
     const s = sessions.find(x => x.id === id)
     if ((s && s.cleared === null) || now - told.at >= DAY_MS) delete memory.nudged[id]
@@ -503,7 +506,7 @@ export const decide = (inputs: Inputs): Decision => {
   })
   if (wakeFor.length === 1) {
     const s = wakeFor[0]
-    reasons.push({ key: `stalled:${s.id}`, text: `${nameOf(s)} idle ${s.idleMinutes} min with ${s.cleared!.left} cleared${after(s)}`, sig: s.cleared!.grantedAt, repeats: true })
+    reasons.push({ key: `stalled:${s.id}`, text: `${nameOf(s)} idle ${s.idleMinutes} min with ${s.cleared!.left} cleared${after(s)}${agentsOf(s)}`, sig: s.cleared!.grantedAt, repeats: true })
   } else if (wakeFor.length > 1) {
     const names = wakeFor.map(nameOf).join(', ')
     reasons.push({ key: 'stalled:many', text: `${wakeFor.length} cleared sessions idle ${STALL_MINUTES}+ min: ${names} (a usage limit?)`, sig: names, repeats: true })

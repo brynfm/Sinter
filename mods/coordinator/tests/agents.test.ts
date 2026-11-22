@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  agentMeta, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
+  agentFailedText, agentMeta, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
   deskSpawned, deskStarted, deskStepped, deskTotal, type Desk, type Running, withJobLine,
 } from '../hooks/agents.ts'
 
@@ -115,4 +115,11 @@ test('a brief gets the job as its first line, unless a line is a Job line (the t
   expect(withJobLine('See Job: j3', 7)).toBe('Job: j7\nSee Job: j3')
   for (const line of [' Job: j3', 'Job: J3', 'Job: 3', 'job:j3']) expect(withJobLine(line, 7)).toBe(line)
   expect(withJobLine('Job: none', 7)).toBe('Job: j7\nJob: none')
+})
+
+test('j129: the failed-agent text names the agent, its description when it has one', () => {
+  expect(agentFailedText('a1', 'Build T2', '14:05')).toBe(
+    'Your agent "Build T2" (a1) stopped on an API error at 14:05. If you were waiting on it, resume it now (SendMessage to a1; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)')
+  expect(agentFailedText('a1', '', '14:05')).toBe(
+    'Your agent (a1) stopped on an API error at 14:05. If you were waiting on it, resume it now (SendMessage to a1; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)')
 })

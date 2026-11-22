@@ -19,7 +19,7 @@ import {
   presenceOf, telling, upRewrite, type Held, type Presence, type Told,
 } from './fable.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
-import { decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
+import { clock, decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
   type PaneDesk,
@@ -32,7 +32,7 @@ import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from '.
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
-  agentEnded, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
+  agentEnded, agentFailedText, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
   deskRows, deskSpawned,
   deskStarted, deskStepped, deskTotal, hasJobLine, type Desk, type Running, withJobLine,
 } from './agents.ts'
@@ -2047,11 +2047,15 @@ export const register: Register = (on, options) => {
       if (question !== null) questionAsked($, question)
       refreshStatusLine($)
     } else {
+      // j129: an agent ended on an API error: nothing else tells its session it is gone.
+      const failed = e.reason === 'error' ? { description: live.desk.get(e.agentId)?.description ?? '', at: clock(await $.clock.now()) } : null
       fableAgentEnded(e.agentId)
       agentEnded(live.agents, e.agentId)
       deskEnded(live.desk, live.agents, e.agentId)
       deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw
       reportAgents($)
+      if (failed !== null && (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)))
+        $.prompt.submit({ text: agentFailedText(e.agentId, failed.description, failed.at) }).catch(() => {})
     }
     ensureStarted($)
     return next(e)
