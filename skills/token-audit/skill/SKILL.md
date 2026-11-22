@@ -21,7 +21,7 @@ Script: `python "${CLAUDE_SKILL_DIR}/audit.py"` (`python3` where `python` is abs
 
    RED, AMBER, GREEN. Evidence = number or file path, never an adjective. Severities come from `report`; change one only with its evidence stated. Then one line: the single highest-leverage change.
 5. Compare with the last audit when it was recorded (`audit.py due` prints its date; the owner's notes hold its table).
-6. Weekly (routine, any day): `audit.py lookback`: propose to the user, as one short list, repeats worth a skill, script or scheduled task, and retire candidates; change nothing; a yes -> a job (`/sessions`).
+6. Weekly (routine, any day): `audit.py lookback`: propose to the user, as one short list, repeats worth a skill, script or scheduled task (a repeat worth a routine: the routine skill), and retire candidates; change nothing; a yes -> a job (`/sessions`).
 7. `audit.py mark`: records today and this setup's signature, so `due` sees later changes. Its own state under `{claude}/cide/`, no setting. Read-only there (sandbox): it says so; report that.
 
 Findings needing work go to the session that owns them, as a job (`/sessions`), never fixed here.

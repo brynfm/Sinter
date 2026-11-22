@@ -1,0 +1,96 @@
+"""The routine skill text: frontmatter, the pieces it names, packed-file terms, the machine lists, token-audit's clause."""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROUTINE = HERE.parent
+ROOT = ROUTINE.parent.parent
+sys.path.insert(0, str(ROOT))
+
+from cidelib import chat_pack  # noqa: E402
+
+SKILL = ROUTINE / 'skill'
+SKILL_MD = SKILL / 'SKILL.md'
+GUIDE = SKILL / 'guide.md'
+DESCRIPTION = ("Use when a task repeats, daily to yearly: makes it a saved routine with a check that proves each run. "
+               "Not Claude Code's /schedule.")
+PACKED = ('guide.md', 'routine-template.md', 'scripts/make_routine.py')  # SKILL.md is the Claude Code source
+JARGON = re.compile(r'\b(repo|test|gate|commit|cli)\b', re.IGNORECASE)
+MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|/Users/|\\Users\\|/mnt/')
+JOB_ID = re.compile(r'\b[jp]\d+\b')
+PRIVATE_NAMES = ROOT / 'private-names.local.txt'
+
+
+def skill_text() -> str:
+    return SKILL_MD.read_text(encoding='utf-8')
+
+
+def test_frontmatter_names_the_skill_and_the_exact_description():
+    fields = chat_pack.frontmatter(skill_text())
+    assert fields['name'] == 'routine'
+    assert fields['description'] == DESCRIPTION
+    assert chat_pack.frontmatter_problems({'skills/routine/SKILL.md': SKILL_MD.read_bytes()}) == []
+
+
+def test_body_names_the_script_template_proving_run_and_private_data():
+    text = skill_text()
+    for needle in ('scripts/make_routine.py', 'routine-template.md', '## Proving run', 'private-data'):
+        assert needle in text, needle
+    assert '${CLAUDE_SKILL_DIR}/scripts/make_routine.py' in text
+    assert '## In Claude Code' in text and '--folder' in text
+
+
+def test_body_keeps_the_scope_rules():
+    text = skill_text()
+    assert 'no answer = yes' in text  # A41
+    assert 'fails if' in text  # D7
+    assert 'last proven' in text  # A47
+    assert 'never' in text.lower() and '/schedule' in text  # M5
+    assert 'Settings, Capabilities, Skills' in text  # chat hand-over
+
+
+def test_packed_files_hold_no_universal_term():
+    for name in PACKED:
+        text = (SKILL / name).read_text(encoding='utf-8')
+        found = [term for term in chat_pack.UNIVERSAL_TERMS if term in text]
+        assert found == [] and not chat_pack.UNIVERSAL_BANS.search(text), (name, found)
+
+
+def test_every_routine_file_holds_no_job_id_machine_path_or_private_name():
+    names = []
+    if PRIVATE_NAMES.exists():
+        names = [line.strip().lower() for line in PRIVATE_NAMES.read_text(encoding='utf-8').splitlines() if line.strip()]
+    for path in sorted(ROUTINE.rglob('*')):
+        if not path.is_file() or path.suffix not in ('.md', '.py', '.json') or '__pycache__' in path.parts:
+            continue
+        text = path.read_text(encoding='utf-8')
+        assert not JOB_ID.search(text) or path.name.startswith('test_'), path
+        assert not MACHINE_PATH.search(text) or path.name.startswith('test_'), path
+        assert [name for name in names if name in text.lower()] == [], path
+
+
+def test_guide_is_three_to_five_plain_lines():
+    lines = [line for line in GUIDE.read_text(encoding='utf-8').splitlines() if line.strip()]
+    assert 3 <= len(lines) <= 5
+    assert not JARGON.search('\n'.join(lines))
+    assert '—' not in '\n'.join(lines)
+
+
+def test_every_machine_list_holds_routine_after_private_data():
+    lists = sorted((ROOT / 'machines').glob('*.json'))
+    assert len(lists) >= 5
+    for path in lists:
+        skills = json.loads(path.read_text(encoding='utf-8')).get('skills')
+        if skills is None:
+            continue
+        assert 'routine' in skills, path.name
+        assert skills.index('routine') == skills.index('private-data') + 1, path.name
+
+
+def test_token_audit_lookback_names_the_routine_skill():
+    text = (ROOT / 'skills' / 'token-audit' / 'skill' / 'SKILL.md').read_text(encoding='utf-8')
+    step = next(line for line in text.splitlines() if line.startswith('6. '))
+    assert 'the routine skill' in step
