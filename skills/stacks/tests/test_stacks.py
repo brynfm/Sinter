@@ -154,14 +154,15 @@ def test_ci_pipelines_runs_the_full_suite_before_merge():
 
 
 OFFICE_PIECES = {'dashboard': ['data-artifact', 'excel-workbook', 'power-bi', 'stand-in-data'],
-                 'presentation': ['pptx-file', 'slides-artifact', 'stand-in-data']}
+                 'presentation': ['pptx-file', 'slides-artifact', 'stand-in-data'],
+                 'recurring-report': ['data-artifact', 'docs-artifact', 'excel-workbook']}
 
 
 def test_office_entries():
     # j77 spec, stack entries: the private-data skill builds by these; stage 2's offline HTML dashboard is a gap.
     names = [f'stacks/{name}.md' for name in OFFICE_PIECES] + [
         f'pieces/{name}.md' for name in sorted({piece for pieces in OFFICE_PIECES.values() for piece in pieces})]
-    assert len(names) == 8
+    assert len(names) == 10
     assert '`office`' in (SKILL / 'SKILL.md').read_text(encoding='utf-8')  # the realm list
     bodies = {}
     for name in names:
@@ -182,3 +183,14 @@ def test_office_entries():
     assert '`private-data` skill' in bodies['pieces/stand-in-data.md']
     assert 'Claude advises and builds nothing' in bodies['pieces/power-bi.md']
     assert '[[' in bodies['pieces/pptx-file.md'] and 'STAND-IN' in bodies['pieces/pptx-file.md']  # D6
+
+
+def test_recurring_report_is_the_routine_stack():
+    # j132 stage 3: routine skill + the output pieces; confidential and scheduled routines are named gaps.
+    _, body = split_front(SKILL / 'stacks/recurring-report.md')
+    assert '`routine` skill' in section(body, '## Tools')
+    assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == ['data-artifact', 'docs-artifact', 'excel-workbook']
+    gaps = ' '.join(section(body, '## Gaps').split()).lower()
+    assert 'confidential' in gaps and 'scheduling' in gaps and 'cowork-schedule' in gaps
+    _, piece = split_front(SKILL / 'pieces/docs-artifact.md')
+    assert 'Docs' in piece and 'recurring-report' in piece

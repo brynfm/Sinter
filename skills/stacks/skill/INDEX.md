@@ -55,7 +55,9 @@
 
 - [dashboard](stacks/dashboard.md) stack, suggested: Figures read at a glance from a table, once or on a refresh: a Data artifact by default; an Excel workbook when readers filter or the data is confidential.
 - [presentation](stacks/presentation.md) stack, suggested: Slides for a meeting or to send: a Slides artifact by default; a PowerPoint file for a company template, PowerPoint editors, offline use or confidential figures.
+- [recurring-report](stacks/recurring-report.md) stack, suggested: A report or note made again on a rhythm, daily to yearly: the routine skill saves the steps and checks; a Docs artifact by default, a Data artifact or an Excel workbook when the reader needs figures.
 - [data-artifact](pieces/data-artifact.md) piece, suggested: Data artifact: Claude's dashboard type, shared by link; the default when the data is not confidential and readers have Claude.
+- [docs-artifact](pieces/docs-artifact.md) piece, suggested: Docs artifact: one of Claude's artifact types, text for a person to read; the default output of the recurring-report stack.
 - [excel-workbook](pieces/excel-workbook.md) piece, suggested: Excel dashboard workbook by the built-in xlsx skill: readers filter in Excel themselves, or the data is confidential: built on the stand-in, real rows pasted locally.
 - [power-bi](pieces/power-bi.md) piece, suggested: Power BI, advice only: a large or live source, many viewers, row-level access; Claude advises and builds nothing.
 - [pptx-file](pieces/pptx-file.md) piece, suggested: PowerPoint file by the built-in pptx skill: company template, colleagues edit in PowerPoint, shown offline or with no sign-in; always when confidential.
