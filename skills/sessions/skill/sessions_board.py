@@ -21,8 +21,8 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
-from sessions_files import (load_session_files, _own_key, project_agents, project_gates, project_limits, project_usage,
-                            _reading, SessionFile, Status)
+from sessions_files import (Ask, asks_on_user, load_session_files, _own_key, project_agents, project_gates,
+                            project_limits, project_usage, _reading, SessionFile, Status)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_line,
@@ -98,8 +98,8 @@ def _board_standing(row: Row, now: datetime) -> str:
 def _board_details(file: SessionFile | None, queued: list[Queued] | None = None) -> list[str]:
     """A session's commands waiting for the user, its open requests (their job lines, never their text), the work
     queued for it, and its wait, as the board shows them. Stuck work: its own section, never marked here too."""
-    lines = [f'  run: {item.run}' if item.run else f'  asks you: {item.why}'
-             for item in (file.asks if file is not None else ())]
+    lines = [f'  answered: {item.run or item.why}' if item.answer else f'  run: {item.run}' if item.run
+             else f'  asks you: {item.why}' for item in (file.asks if file is not None else ())]  # j142
     if file is not None and file.backlog:
         lines.append(f'  open: {len(file.backlog)} ' + '; '.join(
             f'from {entry.from_name}: {entry.job} ({_clock(entry.received)})' for entry in file.backlog))
@@ -418,8 +418,9 @@ def _projects_at_risk(project: Path, now: datetime) -> int:
     return sum(1 for row in rows if _project_view(row, counts, _today_start(now).date())[2].state in ('at risk', 'late'))
 
 
-def _asks_of(file: SessionFile | None) -> tuple:
-    return file.asks if file is not None else ()
+def _asks_of(file: SessionFile | None) -> list[Ask]:
+    """The asks that wait on the user (an answered one waits on its session: j142)."""
+    return asks_on_user(file.asks) if file is not None else []
 
 
 def _file_status(file: SessionFile | None) -> Status | None:

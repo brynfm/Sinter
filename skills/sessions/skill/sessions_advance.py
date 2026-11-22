@@ -10,7 +10,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import ACTIVE_MINUTES, GRANT_MAX, _line, process_state, Refusal, _stamp, State, UNKNOWN_ADDRESS, Who
-from sessions_files import load_session_files, _reading, SessionFile
+from sessions_files import asks_on_user, load_session_files, _reading, SessionFile
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
@@ -286,7 +286,7 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
     open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
     status = file.status if file is not None else None
     entry_jobs = set(_named(entry['tasks']))
-    asks = [item for item in (file.asks if file is not None else ())
+    asks = [item for item in asks_on_user(file.asks if file is not None else ())  # j142: answered: not the user's
             if not per_job or item.turn or item.blocks is None or item.blocks in entry_jobs]
     stuck = status is not None and bool(status.stuck) and (
         not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
@@ -327,9 +327,10 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
     status = file.status
     stuck = status is not None and bool(status.stuck)
     stuck_job = status.stuck_job if stuck and status is not None else None
-    tied = ({item.blocks for item in file.asks if not item.turn and item.blocks is not None}
+    on_user = asks_on_user(file.asks)  # j142: an answered ask waits on this session, holds nothing
+    tied = ({item.blocks for item in on_user if not item.turn and item.blocks is not None}
             | ({stuck_job} if stuck_job is not None else set())) if per_job else set()
-    untied_asks = [item for item in file.asks if item.turn or item.blocks is None or not per_job]
+    untied_asks = [item for item in on_user if item.turn or item.blocks is None or not per_job]
     own_next = (any(n not in held and n not in tied for n in file.next_jobs) if file.next_jobs
                 else bool(status is not None and status.next))
     queued = any(item.id not in held and item.id not in tied

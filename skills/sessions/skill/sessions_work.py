@@ -21,6 +21,7 @@ from sessions_base import (
     _cut_text, _one_line, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued, read_title, Record,
     Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
 from sessions_files import (
+    asks_on_user,
     forget_session_file, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
@@ -319,7 +320,7 @@ def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
     file = files.get(row['owner_id']) if row['current'] else None
     if file is None:
         return None
-    if file.asks or (file.status is not None and file.status.stuck and file.status.stuck_on == 'user'):
+    if asks_on_user(file.asks) or (file.status is not None and file.status.stuck and file.status.stuck_on == 'user'):
         return 'you'
     return file.waiting.on_name if file.waiting is not None else None
 
