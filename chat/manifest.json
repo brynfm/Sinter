@@ -156,7 +156,7 @@
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
         "skills/stacks/skill/SKILL.md": "536b71ae41e27c1411b5d99960229649991626426f2280c4fe1958b0f5635a40",
-        "skills/stacks/skill/choose.md": "d2f3ee3a0dd84a6d9bff3cb586caac95a9be4e475bd44da9d12caf5f960cc478",
+        "skills/stacks/skill/choose.md": "5530fa5499f90ade36bfef96bae925065948db8a435ad3ce5756e5a8f6d0e1db",
         "skills/stacks/skill/pieces/ci-pipelines.md": "3666805206883c2b3ed61e1e8d75cbcc5a41f464fb1e0ed5a9d327a2954de428",
         "skills/stacks/skill/pieces/python.md": "546efac0584f65826a0fe903e322701359be464f87038723200e0ad5c0f962c2",
         "skills/stacks/skill/stacks/public-web-site.md": "bf090d8fc11b3d8ebca34fb7c566e2b07f0aa25dbfbe559d5a6f00888db77cfe",
@@ -513,8 +513,18 @@
           "action": "copy"
         },
         {
+          "path": "stacks/recurring-report.md",
+          "source": "skills/stacks/skill/stacks/recurring-report.md",
+          "action": "copy"
+        },
+        {
           "path": "pieces/data-artifact.md",
           "source": "skills/stacks/skill/pieces/data-artifact.md",
+          "action": "copy"
+        },
+        {
+          "path": "pieces/docs-artifact.md",
+          "source": "skills/stacks/skill/pieces/docs-artifact.md",
           "action": "copy"
         },
         {
@@ -540,16 +550,6 @@
         {
           "path": "pieces/stand-in-data.md",
           "source": "skills/stacks/skill/pieces/stand-in-data.md",
-          "action": "copy"
-        },
-        {
-          "path": "stacks/recurring-report.md",
-          "source": "skills/stacks/skill/stacks/recurring-report.md",
-          "action": "copy"
-        },
-        {
-          "path": "pieces/docs-artifact.md",
-          "source": "skills/stacks/skill/pieces/docs-artifact.md",
           "action": "copy"
         }
       ],
@@ -1895,7 +1895,7 @@
       "variant": "chat/skills/routine/SKILL.md",
       "variant_of": "skills/routine/skill/SKILL.md",
       "pins": {
-        "skills/routine/skill/SKILL.md": "acf414fe40bfc94e1383b6ab75f0f06ef6ac8b9345c7713ca46df6a371b0ce72"
+        "skills/routine/skill/SKILL.md": "59fd9df7a560f96defef7c7c70daf880e4c736703bc989dcd0a73b4b672498e8"
       },
       "needs": [
         "private-data"

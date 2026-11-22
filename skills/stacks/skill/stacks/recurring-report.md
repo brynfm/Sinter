@@ -19,7 +19,7 @@ description: A report or note made again on a rhythm, daily to yearly: the routi
 ## Not for
 
 - Confidential data: no routine is built; the `private-data` skill does the one-off work. Confidential routines come later (gap below).
-- A one-off report: the [dashboard](dashboard.md) or [presentation](presentation.md) stack.
+- A one-off report: no routine; figures: the [dashboard](dashboard.md) stack; slides: the [presentation](presentation.md) stack; plain text: a Docs artifact made once.
 - A report that must start by itself on a schedule: a gap (below).
 
 ## Pieces
