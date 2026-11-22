@@ -45,7 +45,7 @@ def files_world(tmp_path, install='files'):
     """A World whose list says `install`, with a shared setting and a hook CIDE ships: what a full install writes."""
     world = World(tmp_path)
     world.machine({'system': 'linux', 'python': 'python3', 'install': install, 'skills': [], 'third_party': [],
-                   'rules': ['one'], 'settings': {'env': {'X': '1'}}})
+                   'rules': ['one'], 'settings': {}})
     world.shared({'theme': 'dark', 'cide:retire': {'hooks': [], 'files': ['{claude}/hooks/old.py'],
                                                    'settings': ['old']}})
     world.cide_file('hooks/notice.py', 'print(1)\n')
@@ -75,4 +75,50 @@ def test_a_files_install_leaves_settings_json_and_retired_files_alone(tmp_path):
 def test_an_install_key_other_than_files_is_refused(tmp_path):
     world = files_world(tmp_path, install='bogus')
     with pytest.raises(config.Refusal, match='"install"'):
+        config.load(world.cide, world.env, 'home')
+
+
+def record_world(tmp_path, files, settings):
+    """files_world with an install record holding `files` (path -> sha) and `settings` entries."""
+    world = files_world(tmp_path)
+    world.live_file('cide/installed.json', json.dumps({'machine': 'home', 'files': files, 'settings': settings}))
+    return world
+
+
+FULL_REFUSAL = ('This machine has a full CIDE install; a files-only list would leave settings.json hooks pointing at '
+                'removed files. Run cide.py uninstall first, or keep the full list.')
+
+
+@pytest.mark.parametrize('files, settings', [
+    ({'hooks/notice.py': 'x'}, {}),
+    ({'cide/notice/cidelib/config.py': 'x'}, {}),
+    ({}, {'theme': {'path': ['theme'], 'hook': False, 'value': 'dark'}}),
+])
+def test_a_files_only_list_over_a_full_install_record_is_refused(tmp_path, files, settings):
+    world = record_world(tmp_path, files, settings)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and FULL_REFUSAL in out, out
+
+
+def test_a_files_only_list_over_a_files_only_record_plans(tmp_path):
+    world = record_world(tmp_path, {'agents/worker.md': 'x', 'CLAUDE.md': 'x'}, {})
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and FULL_REFUSAL not in out, out
+
+
+@pytest.mark.parametrize('key, value', [('settings', {'env': {'X': '1'}}), ('settings_remove', ['env.X'])])
+def test_a_files_only_list_naming_settings_is_refused(tmp_path, key, value):
+    world = files_world(tmp_path)
+    world.machine({'system': 'linux', 'install': 'files', 'rules': ['one'], key: value})
+    with pytest.raises(config.Refusal) as refused:
+        config.load(world.cide, world.env, 'home')
+    assert str(refused.value) == (f'"{key}" in machines/home.json does nothing in a files-only install '
+                                  '("install": "files"); remove it.')
+
+
+def test_a_local_list_over_a_files_only_kind_naming_settings_is_refused(tmp_path):
+    world = files_world(tmp_path)
+    world.machine({'system': 'linux', 'install': 'files', 'rules': ['one'], 'settings': {}})
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'settings': {'env': {'X': '1'}}}))
+    with pytest.raises(config.Refusal, match='"settings" in .*machine.local.json does nothing'):
         config.load(world.cide, world.env, 'home')

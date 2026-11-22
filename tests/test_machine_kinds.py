@@ -1,6 +1,6 @@
-"""j104/j106: machine lists named by kind (windows, macos, linux, linux-sandbox; cloud, j131), none holding a person's profile or
-projects folder; a machine's own bits in its local list <cide>/machine.local.json, laid over the kind its `base` names;
-an old list name maps to its kind with a notice."""
+"""j104/j106: machine lists named by kind (windows, macos, linux, linux-sandbox; cloud, j131), none holding a
+person's profile or projects folder; a machine's own bits in its local list <cide>/machine.local.json, laid over the
+kind its `base` names; an old list name maps to its kind with a notice."""
 import json
 from datetime import datetime
 
