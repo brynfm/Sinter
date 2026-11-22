@@ -24,7 +24,7 @@ from sessions_base import (
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
-    Ask, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    Ask, ASK_NAME, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
@@ -232,9 +232,6 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
     print(f'Waiting on {who.name}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
           'on from your --then.')
     return 0
-
-
-ASK_NAME = re.compile(r'(?<!\w)a(\d+)(?!\w)')  # `a3` in a stuck line: that ask
 
 
 def _tied_job(root: Path, raw: str, caller: Caller | None = None, mine: SessionFile | None = None) -> int:
@@ -549,7 +546,8 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
     (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
     turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask. A new id passes
-    every id `project` holds or held (d111), read on the command's write transaction."""
+    every id `project` holds or held (d111), read on the command's write transaction: race-free only inside
+    sessions.main (its claim)."""
     asks = payload['asks']
     tie = {'blocks': blocks} if blocks is not None and not turn else {}
     same = next((item for item in asks if item['why'] == why and item['run'] == run), None)

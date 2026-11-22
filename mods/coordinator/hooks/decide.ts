@@ -139,9 +139,16 @@ const kindOfStuck = (stuck: string | undefined, kind: string | undefined): Stuck
 // j142, as sessions_files.py asks_on_user: an ask the coordinator recorded the user's answer for waits on its session,
 // to read it; never on the user. Its question as the stuck line on the user, the same: relay leaves that line set.
 const openAsks = (s: BoardSession): BoardAsk[] => (s.asks ?? []).filter(item => !item.answered)
-const answeredLine = (s: BoardSession) =>
-  kindOfStuck(s.status?.stuck, s.status?.stuckKind) === 'user' &&
-  (s.asks ?? []).some(item => item.answered && !item.run && item.why === s.status!.stuck)
+// sessions.py says it (`stuckAnswered`); for older data, the same test as sessions_files.py answered_stuck: the line is
+// an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME).
+const ASK_NAME = /(?<!\w)a(\d+)(?!\w)/g
+const answeredLine = (s: BoardSession) => {
+  if (kindOfStuck(s.status?.stuck, s.status?.stuckKind) !== 'user') return false
+  const line = s.status!.stuck
+  if (s.status!.stuckAnswered) return true
+  const named = new Set([...line.matchAll(ASK_NAME)].map(match => Number(match[1])))
+  return (s.asks ?? []).some(item => item.answered && ((!item.run && item.why === line) || named.has(item.id)))
+}
 // The stuck line that holds the session: '' when none, or when an answered ask is its question.
 const stuckLine = (s: BoardSession) => (answeredLine(s) ? '' : s.status?.stuck ?? '')
 const stuckKind = (s: BoardSession) => kindOfStuck(stuckLine(s), s.status?.stuckKind)
@@ -375,7 +382,7 @@ export const decide = (inputs: Inputs): Decision => {
   const askers = [...sessions.map(s => ({ id: s.id, name: nameOf(s), title: tagged(s), asks: s.asks, stuck: s.status?.stuck ?? '' })),
     ...(lead ? [{ ...lead, title: lead.name }] : [])] // the coordinator is never in a space
   for (const a of askers)
-    for (const ask of a.asks ?? [])
+    for (const ask of (a.asks ?? []).filter(item => !item.answered)) // review M2: answered: never re-told
       if (ask.run || ask.why !== a.stuck)
         raised.push({ who: a.name, key: `ask:${a.id}#${ask.id}`, sig: ask.at,
           toast: { title: ask.run ? `${a.title} asks you to run a command` : `${a.title} asks you`, text: ask.why } })

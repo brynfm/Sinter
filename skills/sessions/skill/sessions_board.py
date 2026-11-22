@@ -21,7 +21,7 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
-from sessions_files import (Ask, asks_on_user, load_session_files, _own_key, project_agents, project_gates,
+from sessions_files import (answered_stuck, Ask, asks_on_user, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
@@ -169,7 +169,10 @@ def _stuck_on_name(directory: Directory, session_id: str) -> str:
     return (closed[0].name or closed[0].short_id) if closed else session_id[:8]
 
 
-def _stuck_line(status: Status, owner: str, directory: Directory) -> str:
+def _stuck_line(status: Status, owner: str, directory: Directory, asks: Sequence[Ask] = ()) -> str:
+    """`asks`: the session's own; an answered one's question shows answered, never needs the user (j142)."""
+    if answered_stuck(status, asks):
+        return f'  stuck, answered: {status.stuck}'
     kind = _stuck_kind(status)
     label = {'user': f'needs {owner}', 'blocked': 'blocked'}.get(kind) or \
         f'waiting on {_stuck_on_name(directory, status.stuck_on)}'
@@ -357,7 +360,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     if holder is not None:
         own = directory.files.get(holder.session_id)
         if own is not None and own.status is not None and own.status.stuck and not _repeats_wait(own.status, own):
-            lines.append(_stuck_line(own.status, owner, directory))
+            lines.append(_stuck_line(own.status, owner, directory, own.asks))
         lines += _board_details(own)
     lines.append('')
     rows = [row for row in directory.running
@@ -381,7 +384,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                        and not _unchecked(row))
             waiting = sum(1 for row in members if _asks_of(directory.files.get(row.session_id))
                           or row.status.startswith('waiting')  # unknown too: its record may hold a prompt
-                          or _stuck_kind(_file_status(directory.files.get(row.session_id))) == 'user')
+                          or _stuck_on_user(directory.files.get(row.session_id)))
             counts = ([f'{busy} busy'] if busy else []) + ([f'{unknown} unknown'] if unknown else []) + (
                 [f'{waiting} wait{"s" if waiting == 1 else ""} on the user'] if waiting else [])
             lines.append(f'[{label or "No space"}] {len(members)} running'
@@ -416,6 +419,11 @@ def _projects_at_risk(project: Path, now: datetime) -> int:
         rows = [row for row in store.projects(conn, False, _stamp(_today_start(now))) if row['closed_at'] is None]
         counts = sessions_projects.progress(store.project_counts(conn)) if rows else {}
     return sum(1 for row in rows if _project_view(row, counts, _today_start(now).date())[2].state in ('at risk', 'late'))
+
+
+def _stuck_on_user(file: SessionFile | None) -> bool:
+    """Its stuck line waits on the user: an answered ask's question waits on its session (j142)."""
+    return file is not None and stuck_on_user(file.status, file.asks)
 
 
 def _asks_of(file: SessionFile | None) -> list[Ask]:
@@ -459,7 +467,7 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
     if grant is not None:
         lines.append(f'  cleared: {left} of {grant.count} left ({grant.tasks})')
     if status is not None and status.stuck and not _repeats_wait(status, file):
-        lines.append(_stuck_line(status, owner, directory))
+        lines.append(_stuck_line(status, owner, directory, file.asks if file is not None else ()))
     return lines + _board_details(file, _queued_of(coordinator, row.session_id, file))
 
 
@@ -879,6 +887,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                 'doing': status.doing, 'next': list(status.next),
                 'nextJobs': list(file.next_jobs), 'currentJob': file.current_job, 'stuck': status.stuck,
                 'stuckKind': _stuck_kind(status),
+                'stuckAnswered': answered_stuck(status, file.asks if file is not None else ()),  # j142; stuckKind stays: '' reads as the user's
                 'stuckOn': _stuck_on_name(directory, status.stuck_on) if _stuck_kind(status) == 'session' else None,
                 'stuckJob': status.stuck_job, 'at': status.at, 'ageMinutes': _minutes_since(_parse_stamp(status.at), now),
                 'stale': _stale(row, status, now)},
@@ -1020,7 +1029,7 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
     if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
         directory = build_directory(root, env, now, state_of, caller=caller)
         waiting = sum(1 for row in directory.running if (row.record is None or row.record.pid != holder.pid)
-                      and (_stuck_kind(_file_status(directory.files.get(row.session_id))) == 'user'
+                      and (_stuck_on_user(directory.files.get(row.session_id))
                            or _asks_of(directory.files.get(row.session_id))))  # CIDE #17: as the board counts
         day = coordinator.day
         done, running = (_day_done_and_running(coordinator, directory, holder, now, files) if day is not None and day.open

@@ -16,6 +16,7 @@ export type BoardStatus = {
   stuckKind?: StuckKind
   stuckOn?: string | null
   stuckJob?: number | null // j68 T5: the job the stuck line holds (`status --job`); absent or null: the whole session
+  stuckAnswered?: boolean // j142: an answered ask is this line's question (its why, or named a<N>): holds nothing
   stale?: boolean
 }
 export type BoardRequest = { from: string; job: string; received: string }
