@@ -13,19 +13,40 @@ from helpers import ROOT
 
 SESSION = '12345678-aaaa-bbbb-cccc-1234567890ab'
 NOTE = '# Handoff\n\nNext: ≠ → × done.\n'
+PATH_LINE = 'CIDE handoff file for this session: '
 
 
-def scene(tmp, minutes_old=5):
-    temp = tmp / 'temp'
-    note = temp / 'claude' / 'c--Dev-X' / SESSION / 'scratchpad' / 'handoff.md'
-    note.parent.mkdir(parents=True)
-    note.write_bytes(NOTE.encode('utf-8'))
+def handoff_file(tmp, session=SESSION):
+    """j143: the permanent per-session note, under the (redirected) config root, outside any repo."""
+    return tmp / 'config' / 'cide' / 'handoffs' / session / 'handoff.md'
+
+
+def scratchpad_note(tmp, session=SESSION):
+    """Where a session kept its note before j143; still read when the permanent file is absent."""
+    return tmp / 'temp' / 'claude' / 'c--Dev-X' / session / 'scratchpad' / 'handoff.md'
+
+
+def write_note(note, minutes_old, text=NOTE):
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_bytes(text.encode('utf-8'))
     then = time.time() - minutes_old * 60
     os.utime(note, (then, then))
+    return note
+
+
+def scene(tmp, minutes_old=5, where='new'):
+    """A session's note (`where`: 'new' = the permanent file, 'scratchpad' = the old place, None = no note) and an empty
+    hooks folder; every root the hook can resolve is redirected into tmp, never the real ~/.claude."""
+    temp = tmp / 'temp'
+    (temp / 'claude').mkdir(parents=True)
+    place = {'new': handoff_file, 'scratchpad': scratchpad_note}.get(where)
+    note = write_note(place(tmp), minutes_old) if place else handoff_file(tmp)
     hooks = tmp / 'hooks'
     hooks.mkdir()
+    home = tmp / 'home'
+    home.mkdir()
     env = {**os.environ, 'TEMP': str(temp), 'TMP': str(temp), 'LOCALAPPDATA': str(tmp / 'none'),
-           'CLAUDE_CONFIG_DIR': str(tmp / 'config')}
+           'CLAUDE_CONFIG_DIR': str(tmp / 'config'), 'HOME': str(home), 'USERPROFILE': str(home)}
     return note, hooks, env
 
 
@@ -33,23 +54,68 @@ def payload(**extra):
     return json.dumps({'session_id': SESSION, 'source': 'compact', 'transcript_path': 'C:/t/x.jsonl', **extra}).encode()
 
 
-def run_py(tmp, data, minutes_old=5, env_extra=None):
-    note, hooks, env = scene(tmp, minutes_old)
+def run_py(tmp, data, minutes_old=5, env_extra=None, where='new'):
+    note, hooks, env = scene(tmp, minutes_old, where)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
                           env={**env, **(env_extra or {})}, timeout=30)
     return done, note, hooks
 
 
+def named(tmp, session=SESSION):
+    return PATH_LINE + str(handoff_file(tmp, session))
+
+
 def test_the_note_is_fed_back_as_utf8_and_marked_used(tmp_path):
     done, note, hooks = run_py(tmp_path, payload())
     text = done.stdout.decode('utf-8')
     assert done.returncode == 0
-    assert text.startswith('POST-COMPACT HANDOFF NOTE. This session wrote it 5 minute(s) before this compaction')
+    assert note == handoff_file(tmp_path)
+    assert text.startswith(named(tmp_path) + '\n\n'
+                           'POST-COMPACT HANDOFF NOTE. This session wrote it 5 minute(s) before this compaction')
     assert 'It is current' in text and text.endswith(NOTE)
     assert not note.exists() and len(list(note.parent.glob('handoff.used-*.md'))) == 1
     assert 'session=12345678 source=compact agent_id=False subagent_path=False' in \
         (hooks / 'compact-handoff.log').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('source', ['startup', 'resume'])
+def test_a_start_or_resume_names_the_handoff_file_and_feeds_nothing(tmp_path, source):
+    # j143: Claude does not know its session id; this line is how a session learns where its note goes. Cheap: no log,
+    # no search, the note left alone.
+    done, note, hooks = run_py(tmp_path, payload(source=source))
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+    assert note.exists() and not list(note.parent.glob('handoff.used-*.md'))
+    assert not (hooks / 'compact-handoff.log').exists()
+
+
+def test_a_compaction_with_no_note_still_names_the_handoff_file(tmp_path):
+    done, _, _ = run_py(tmp_path, payload(), where=None)
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+
+
+def test_an_old_scratchpad_note_is_fed_when_the_new_file_is_absent(tmp_path):
+    # j143 migration: a session started before the move kept its note in the scratchpad; it is fed, renamed there.
+    done, note, _ = run_py(tmp_path, payload(), where='scratchpad')
+    text = done.stdout.decode('utf-8')
+    assert note == scratchpad_note(tmp_path)
+    assert text.startswith(named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.') and text.endswith(NOTE)
+    assert not note.exists() and len(list(note.parent.glob('handoff.used-*.md'))) == 1
+
+
+def test_the_new_file_wins_over_an_old_scratchpad_note(tmp_path):
+    note, hooks, env = scene(tmp_path)
+    old = write_note(scratchpad_note(tmp_path), 5, text='# Old\n')
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=payload(), capture_output=True,
+                          env=env, timeout=30)
+    assert done.stdout.decode('utf-8').endswith(NOTE) and not note.exists() and old.exists()
+
+
+def test_with_no_config_dir_set_the_file_is_under_the_home_claude_folder(tmp_path):
+    done, _, _ = run_py(tmp_path, payload(source='startup'), where=None, env_extra={'CLAUDE_CONFIG_DIR': ''})
+    expected = tmp_path / 'home' / '.claude' / 'cide' / 'handoffs' / SESSION / 'handoff.md'
+    assert done.stdout.decode('utf-8') == PATH_LINE + str(expected) + '\n'
 
 
 def test_in_the_usage_probe_the_hook_does_nothing(tmp_path):
@@ -64,9 +130,11 @@ def test_an_old_note_is_called_not_fresh(tmp_path):
     assert 'wrote it 3 hour(s) before' in done.stdout.decode('utf-8') and 'NOT FRESH' in done.stdout.decode('utf-8')
 
 
+@pytest.mark.parametrize('source', ['compact', 'startup'])
 @pytest.mark.parametrize('extra', [{'agent_id': 'a1'}, {'transcript_path': 'C:/t/subagents/x.jsonl'}])
-def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, extra):
-    done, note, _ = run_py(tmp_path, payload(**extra))
+def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, extra, source):
+    # No path line either: it would name the parent's file to the subagent.
+    done, note, _ = run_py(tmp_path, payload(source=source, **extra))
     assert done.stdout == b'' and note.exists()
 
 
@@ -88,18 +156,20 @@ def transcript_beside(tmp, minutes_old):
 def test_a_fresh_subagent_file_means_the_note_is_fed_with_a_warning_and_kept(tmp_path):
     # Doctrine, 2026-10-14: one compaction path builds the hook input from the session alone, so a subagent's
     # compaction carries no agent_id and the parent's transcript (3 cases). A subagent that just wrote is the only sign;
-    # the parent may be the one compacting, so the note is still fed, and kept for the next compaction.
+    # the parent may be the one compacting, so the note is still fed, and kept for the next compaction. The warning
+    # comes first: it covers the path line too.
     done, note, hooks = run_py(tmp_path, payload(transcript_path=transcript_beside(tmp_path, minutes_old=1)))
     text = done.stdout.decode('utf-8')
     assert text.startswith("If you are a subagent, this is your parent session's note: ignore it.\n\n"
-                           'POST-COMPACT HANDOFF NOTE.') and text.endswith(NOTE)
+                           + named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.') and text.endswith(NOTE)
     assert note.exists() and not list(note.parent.glob('handoff.used-*.md'))
     assert 'recent_subagent=True' in (hooks / 'compact-handoff.log').read_text(encoding='utf-8')
 
 
 def test_a_subagent_file_older_than_five_minutes_changes_nothing(tmp_path):
     done, note, _ = run_py(tmp_path, payload(transcript_path=transcript_beside(tmp_path, minutes_old=10)))
-    assert done.stdout.decode('utf-8').startswith('POST-COMPACT HANDOFF NOTE.') and not note.exists()
+    assert done.stdout.decode('utf-8').startswith(named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.')
+    assert not note.exists()
 
 
 def test_with_no_transcript_path_the_subagents_are_found_under_the_config_root(tmp_path):
@@ -112,12 +182,9 @@ def test_with_no_transcript_path_the_subagents_are_found_under_the_config_root(t
 def test_an_unreadable_project_folder_does_not_hide_the_note(tmp_path, monkeypatch):
     # Final review minor: before Python 3.13 Path.is_file raises PermissionError on another user's folder under a
     # shared /tmp/claude, and the whole search gave up.
-    import importlib.util
-    note, _, env = scene(tmp_path)
+    note, _, env = scene(tmp_path, where='scratchpad')
     (note.parents[3] / 'a-blocked-project').mkdir()  # sorts before the note's project
-    spec = importlib.util.spec_from_file_location('compact_handoff', ROOT / 'hooks' / 'compact-handoff.py')
-    hook = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook)
+    hook = hook_module()
     real = Path.is_file
 
     def is_file(self):
@@ -131,9 +198,9 @@ def test_an_unreadable_project_folder_does_not_hide_the_note(tmp_path, monkeypat
 NEW_SESSION = '87654321-aaaa-bbbb-cccc-1234567890ab'
 
 
-def clear_scene(tmp, minutes_old=90):
+def clear_scene(tmp, minutes_old=90, where='new'):
     """A cold session's note and an installed hook; returns run(data, pid) for one hook call in that scene."""
-    note, hooks, env = scene(tmp, minutes_old)
+    note, hooks, env = scene(tmp, minutes_old, where)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
 
     def run(data, pid='4242'):
@@ -154,32 +221,39 @@ def clear_start():
                        'transcript_path': f'C:/t/{NEW_SESSION}.jsonl'}).encode()
 
 
-def test_after_a_clear_the_previous_conversations_note_is_fed_and_marked_used(tmp_path):
-    note, hooks, run = clear_scene(tmp_path)
+def only_new_path_line(done, tmp):
+    """A clear with nothing to feed still tells the new conversation where its own note goes."""
+    return done.stdout.decode('utf-8') == named(tmp, NEW_SESSION) + '\n'
+
+
+@pytest.mark.parametrize('where', ['new', 'scratchpad'])
+def test_after_a_clear_the_previous_conversations_note_is_fed_and_marked_used(tmp_path, where):
+    note, hooks, run = clear_scene(tmp_path, where=where)
     ended = run(session_end())
     assert ended.returncode == 0 and ended.stdout == b'' and note.exists()
     started = run(clear_start())
     text = started.stdout.decode('utf-8')
     assert started.returncode == 0
-    assert text.startswith('POST-CLEAR HANDOFF NOTE. The user cleared the conversation; the previous one wrote this '
+    assert text.startswith(named(tmp_path, NEW_SESSION) + '\n\n'
+                           'POST-CLEAR HANDOFF NOTE. The user cleared the conversation; the previous one wrote this '
                            'note 2 hour(s) before.')
     assert text.endswith(NOTE)
     assert not note.exists() and len(list(note.parent.glob('handoff.used-*.md'))) == 1
     assert 'session=87654321 source=clear previous=12345678' in \
         (hooks / 'compact-handoff.log').read_text(encoding='utf-8')
-    assert run(clear_start()).stdout == b''  # the record is spent: a second clear has nothing to feed
+    assert only_new_path_line(run(clear_start()), tmp_path)  # the record is spent: a second clear has nothing to feed
 
 
 def test_a_clear_in_another_process_feeds_nothing(tmp_path):
     note, _, run = clear_scene(tmp_path)
     run(session_end(), pid='4242')
-    assert run(clear_start(), pid='999').stdout == b'' and note.exists()
+    assert only_new_path_line(run(clear_start(), pid='999'), tmp_path) and note.exists()
 
 
 def test_a_session_end_that_is_not_a_clear_records_nothing(tmp_path):
     note, _, run = clear_scene(tmp_path)
     run(session_end(reason='prompt_input_exit'))
-    assert run(clear_start()).stdout == b'' and note.exists()
+    assert only_new_path_line(run(clear_start()), tmp_path) and note.exists()
 
 
 def test_a_clear_record_older_than_ten_minutes_is_a_reused_pid_and_ignored(tmp_path):
@@ -189,18 +263,42 @@ def test_a_clear_record_older_than_ten_minutes_is_a_reused_pid_and_ignored(tmp_p
     assert [record.name for record in records] == ['4242']
     then = time.time() - 11 * 60
     os.utime(records[0], (then, then))
-    assert run(clear_start()).stdout == b'' and note.exists() and not records[0].exists()
+    assert only_new_path_line(run(clear_start()), tmp_path) and note.exists() and not records[0].exists()
 
 
 def test_without_claude_pid_a_clear_feeds_nothing(tmp_path):
     note, _, run = clear_scene(tmp_path)
     run(session_end(), pid=None)
-    assert run(clear_start(), pid=None).stdout == b'' and note.exists()
+    assert only_new_path_line(run(clear_start(), pid=None), tmp_path) and note.exists()
 
 
 def test_bad_input_says_nothing(tmp_path):
     done, note, _ = run_py(tmp_path, b'{not json')
     assert done.returncode == 0 and done.stdout == b'' and note.exists()
+
+
+def tree(folder):
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob('*'))
+
+
+def test_the_hook_never_writes_inside_a_repo(tmp_path):
+    """j143: the note lives outside git. Run from inside a repo, every source and the /clear pair leave it untouched, and
+    every path line names a file outside it."""
+    repo = tmp_path / 'repo'
+    (repo / '.git').mkdir(parents=True)
+    (repo / 'README.md').write_text('x\n', encoding='utf-8')
+    before = tree(repo)
+    note, hooks, env = scene(tmp_path)
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    inputs = [payload(source='startup', cwd=str(repo)), payload(source='resume', cwd=str(repo)),
+              payload(cwd=str(repo)), session_end(), clear_start(), payload(source='compact', cwd=str(repo))]
+    outputs = [subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
+                              cwd=repo, env={**env, 'CLAUDE_PID': '4242'}, timeout=30).stdout.decode('utf-8')
+               for data in inputs]
+    assert tree(repo) == before
+    named_paths = [line[len(PATH_LINE):] for text in outputs for line in text.splitlines() if line.startswith(PATH_LINE)]
+    assert len(named_paths) == 5  # every SessionStart; the SessionEnd says nothing
+    assert all(not Path(path).resolve().is_relative_to(repo.resolve()) for path in named_paths)
 
 
 def test_the_retired_powershell_hook_is_gone_and_the_python_hook_holds_its_reasons():
@@ -219,6 +317,27 @@ def test_the_rule_recommends_no_clear_but_says_what_follows_one():
     assert "the same hook feeds the previous conversation's `handoff.md`" in rule
 
 
+def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
+    """j143 (d112): Claude Code 2.1.325 may clear the scratchpad, so the note moved; the rule quotes the hook's own line,
+    and without that line (no hook: a sandbox or cloud session) the prompt goes in a code block."""
+    rule = (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
+    assert f'`{hook_module().PATH_LINE}<path>`' in rule
+    assert 'scratchpad' not in rule.lower()
+    assert 'code block' in rule
+
+
+def test_settings_run_the_hook_on_every_session_start_and_on_clear():
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['hooks']
+
+    def timeouts(event):
+        return {group.get('matcher', ''): hook['timeout'] for group in shared[event] for hook in group['hooks']
+                if 'compact-handoff.py' in hook['command']}
+    starts = timeouts('SessionStart')
+    assert set(starts) == {'startup', 'resume', 'compact', 'clear'}
+    assert starts['startup'] <= 5 and starts['resume'] <= 5  # every start pays it: name the file, nothing else
+    assert set(timeouts('SessionEnd')) == {'clear'}
+
+
 def hook_module():
     spec = importlib.util.spec_from_file_location('compact_handoff', ROOT / 'hooks' / 'compact-handoff.py')
     module = importlib.util.module_from_spec(spec)
@@ -228,33 +347,38 @@ def hook_module():
 
 def test_the_clear_record_is_in_the_users_own_config_folder_not_temp(tmp_path):
     """Security scan F5: another account can pre-create a folder in a shared temp, with a symlink in it."""
-    note, _, run = clear_scene(tmp_path)
+    _, _, run = clear_scene(tmp_path)
     run(session_end())
     assert [path.name for path in (tmp_path / 'config' / '.handoff-on-clear').iterdir()] == ['4242']
-    assert not (note.parents[3] / '.handoff-on-clear').exists()
+    assert not (tmp_path / 'temp' / 'claude' / '.handoff-on-clear').exists()
 
 
 def test_a_clear_record_planted_in_temp_feeds_nothing(tmp_path):
     """Security scan F3: a planted record and note would be the session's only context after /clear."""
-    note, _, run = clear_scene(tmp_path)
-    planted = note.parents[3] / '.handoff-on-clear' / '4242'
+    note, _, run = clear_scene(tmp_path, where='scratchpad')
+    planted = tmp_path / 'temp' / 'claude' / '.handoff-on-clear' / '4242'
     planted.parent.mkdir()
     planted.write_bytes(SESSION.encode('ascii'))
-    assert run(clear_start()).stdout == b'' and note.exists()
+    assert only_new_path_line(run(clear_start()), tmp_path) and note.exists()
 
 
 def test_another_accounts_note_is_passed_over_for_this_users_own(tmp_path, monkeypatch):
-    note, _, env = scene(tmp_path)
     module = hook_module()
-    assert module.find_note(SESSION, env) == note
-    assert module.read_own_note(note)[0] == NOTE
-    monkeypatch.setattr(os, 'geteuid', lambda: 123456, raising=False)
-    assert module.find_note(SESSION, env) is None
-    assert module.read_own_note(note) is None
+    for where in ('new', 'scratchpad'):
+        case = tmp_path / where
+        case.mkdir()
+        note, _, env = scene(case, where=where)
+        monkeypatch.undo()
+        assert module.find_note(SESSION, env) == note
+        assert module.read_own_note(note)[0] == NOTE
+        monkeypatch.setattr(os, 'geteuid', lambda: 123456, raising=False)
+        assert module.find_note(SESSION, env) is None
+        assert module.read_own_note(note) is None
 
 
-def test_a_symlink_is_no_note(tmp_path):
-    note, _, env = scene(tmp_path)
+@pytest.mark.parametrize('where', ['new', 'scratchpad'])
+def test_a_symlink_is_no_note(tmp_path, where):
+    note, _, env = scene(tmp_path, where=where)
     target = tmp_path / 'elsewhere.md'
     os.replace(note, target)
     try:
@@ -266,7 +390,7 @@ def test_a_symlink_is_no_note(tmp_path):
 
 def test_the_per_user_temp_folder_is_searched_too(tmp_path, monkeypatch):
     """`<temp>/claude-<uid>` is where a POSIX host keeps scratchpads (cidelib/settings.py, CIDE #20)."""
-    note, _, env = scene(tmp_path)
+    note, _, env = scene(tmp_path, where='scratchpad')
     monkeypatch.setattr(os, 'getuid', lambda: 1000, raising=False)
     moved = note.parents[4] / 'claude-1000' / 'c--Dev-X' / SESSION / 'scratchpad' / 'handoff.md'
     moved.parent.mkdir(parents=True)

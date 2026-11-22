@@ -1,20 +1,25 @@
-"""Claude Code SessionStart hook, matchers "compact" and "clear", and SessionEnd hook, matcher "clear". Replaced a
-PowerShell hook (retired; settings/shared.json `cide:retire` removes its file and entry).
+"""Claude Code SessionStart hook, matchers "startup", "resume", "compact" and "clear", and SessionEnd hook, matcher
+"clear". Replaced a PowerShell hook (retired; settings/shared.json `cide:retire` removes its file and entry).
 
 A session compacts on a bare /compact, or by itself at autoCompactWindow (settings.json). It keeps its post-compact
-prompt in handoff.md in its scratchpad, rewritten at every task boundary (rules/compacting.md). This runs right after.
+prompt in handoff.md, rewritten at every task boundary (rules/compacting.md). j143 (d112): Claude Code 2.1.325 lets
+cleanup clear the scratchpad, so the note moved to {config root}/cide/handoffs/<session id>/handoff.md: permanent, one
+per session, outside any repo. Claude does not know its session id, so every SessionStart prints PATH_LINE + that path
+(startup and resume: that line only, no log, no search: it runs on every start). A note still in the scratchpad (a
+session started before the move) is read when the new file is absent. This runs right after a compaction.
 
 Why a subagent's compaction is skipped: it fires this hook with its parent's session id. Until 2026-10-11 the hook fed
 the parent's note to the subagent and renamed it, so the parent lost it (8 times in this project's transcripts). The
 docs name agent_id for a hook inside a subagent but do not confirm it for SessionStart, so a subagent's transcript path
 (`/subagents/`) counts too; each run logs which sign it saw to compact-handoff.log.
 
-After a compaction, find this session's scratchpad handoff.md, print it (Claude Code adds it to the fresh
-context), rename it so no later compaction feeds it twice. Skips a subagent's compaction (it would take the
+After a compaction, find this session's handoff.md, print it (Claude Code adds it to the fresh context), rename it
+so no later compaction feeds it twice. Skips a subagent's compaction (it would take the
 parent's note) when the input says so; when a subagent wrote recently, feeds the note with a warning and keeps it.
 /clear starts a new conversation id in the same process: SessionEnd (reason clear, old id) records the old id under
 CLAUDE_PID, then SessionStart (source clear, new id) takes that record and feeds the old conversation's note.
-Prints nothing and exits 0 whenever there is no note; every failure is swallowed."""
+No note: the path line alone. A known subagent (agent_id, `/subagents/` transcript): nothing, not even the line, which
+would name its parent's file. Exits 0; every failure is swallowed."""
 import json
 import os
 import re
@@ -36,10 +41,16 @@ LOG = Path(__file__).resolve().parent / 'compact-handoff.log'
 CLEAR_MINUTES = 10
 CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id the process's last conversation had
 SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
+HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git
+PATH_LINE = 'CIDE handoff file for this session: '  # rules/compacting.md quotes it
 
 
 def config_root(env) -> Path:
     return Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+
+
+def handoff_file(session: str, env) -> Path:
+    return config_root(env).joinpath(*HANDOFFS, session, 'handoff.md')
 
 
 def roots(env) -> list:
@@ -65,8 +76,15 @@ def is_own_file(info: os.stat_result) -> bool:
 
 
 def find_note(session: str, env):
-    """This session's handoff.md under any temp root; a folder this user cannot read is skipped, not fatal (before
-    Python 3.13 Path.is_file raises PermissionError for another user's folder under a shared /tmp/claude)."""
+    """This session's handoff.md: the permanent file, else (written before j143) the scratchpad one under any temp root;
+    a folder this user cannot read is skipped, not fatal (before Python 3.13 Path.is_file raises PermissionError for
+    another user's folder under a shared /tmp/claude)."""
+    permanent = handoff_file(session, env)
+    try:
+        if permanent.is_file() and is_own_file(permanent.lstat()):
+            return permanent
+    except OSError:
+        pass
     for root in roots(env):
         try:
             projects = sorted(root.iterdir())
@@ -144,6 +162,11 @@ def age_text(minutes: float) -> str:
     return f'{round(minutes / 1440)} day(s)'
 
 
+def say(text: str) -> None:
+    sys.stdout.buffer.write(text.encode('utf-8'))  # bytes: the code page mangles ≠ → ×
+    sys.stdout.buffer.flush()
+
+
 def main() -> int:
     if os.environ.get('CIDE_USAGE_PROBE') == '1':
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
@@ -156,13 +179,22 @@ def main() -> int:
             if payload.get('reason') == 'clear':
                 remember_clear(session, os.environ)
             return 0
-        cleared = payload.get('source') == 'clear'
-        previous = recall_clear(os.environ, time.time()) if cleared else None
-        if cleared and previous is None:
-            return 0
+        source = str(payload.get('source') or '')
+        cleared = source == 'clear'
         transcript = str(payload.get('transcript_path') or '')
         has_agent = bool(payload.get('agent_id'))
         subagent_path = bool(re.search(r'[\\/]subagents[\\/]', transcript))
+        subagent = has_agent or subagent_path
+        named = PATH_LINE + str(handoff_file(session, os.environ))  # after a clear: the new conversation's own file
+        if source not in ('compact', 'clear'):  # startup, resume: every start pays this, so the line alone
+            if not subagent:  # a subagent would take its parent's file for its own
+                say(named + '\n')
+            return 0
+        previous = recall_clear(os.environ, time.time()) if cleared else None
+        if cleared and previous is None:
+            if not subagent:
+                say(named + '\n')
+            return 0
         maybe_subagent = not cleared and recent_subagent(session, transcript, os.environ, time.time())
         try:
             line = (f'{datetime.now():%Y-%m-%d %H:%M:%S} session={session[:8]} source={payload.get("source") or ""} '
@@ -173,13 +205,14 @@ def main() -> int:
                 log.write((line + ('\r\n' if os.name == 'nt' else '\n')).encode('utf-8'))
         except OSError:
             pass
-        if has_agent or subagent_path:
+        if subagent:
             return 0
+        # The parent may be the one compacting: the warning covers the path line and the note alike.
+        opening = (SUBAGENT_WARNING + '\n\n' if maybe_subagent else '') + named
         note = find_note(previous or session, os.environ)
-        if note is None:
-            return 0
-        own = read_own_note(note)
+        own = read_own_note(note) if note is not None else None
         if own is None:
+            say(opening + '\n')
             return 0
         text, written = own
         minutes = (datetime.now().timestamp() - written) / 60
@@ -198,11 +231,8 @@ def main() -> int:
                        'It is NOT FRESH. If the summary describes work done after the note was written, the '
                        'summary is the newer account: carry on from the summary, and use the note only for '
                        'details the summary lacks.')
-        if maybe_subagent:  # the parent may be the one compacting: feed it, keep it for the next compaction
-            message = SUBAGENT_WARNING + '\n\n' + message
-        sys.stdout.buffer.write((message + '\n\n' + text).encode('utf-8'))  # bytes: the code page mangles ≠ → ×
-        sys.stdout.buffer.flush()
-        if not maybe_subagent:
+        say(opening + '\n\n' + message + '\n\n' + text)
+        if not maybe_subagent:  # else feed it, keep it for the next compaction
             os.replace(note, note.with_name(f'handoff.used-{datetime.now():%Y%m%d-%H%M%S}.md'))
     except Exception:
         pass

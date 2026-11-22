@@ -38,6 +38,21 @@
             "type": "command",
             "command": "{python} \"{claude}/hooks/cide-notice.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/compact-handoff.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{python} \"{claude}/hooks/compact-handoff.py\"",
+            "timeout": 5
           }
         ]
       }

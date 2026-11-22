@@ -6,11 +6,12 @@ reads the window at start: a change needs a restart; `/autocompact` alone shows 
 window, can only lower it. A session cannot run `/compact`: never hand the user a `/compact` line to
 paste. Each turn re-reads the context; idle past the cache's hour re-writes it.
 
-**Keep `handoff.md` current.** In your scratchpad; your post-compact prompt. Rewrite it when a task finishes (a user
-request, a plan task, a handover entry), so an automatic compaction finds it current. Self-contained: next tasks in
-order, the numbers and paths they depend on, the skill to start with, lists the work needs (deferred findings). Short:
-read back after every compaction. Rewrite, never append; at most the last five finished items; drop what the next work
-no longer needs.
+**Keep `handoff.md` current.** At the path the session-start line `CIDE handoff file for this session: <path>` names
+(one per session, outside git; the line comes again after each compaction); your post-compact prompt. Rewrite it when a
+task finishes (a user request, a plan task, a handover entry), so an automatic compaction finds it current.
+Self-contained: next tasks in order, the numbers and paths they depend on, the skill to start with, lists the work
+needs (deferred findings). Short: read back after every compaction. Rewrite, never append; at most the last five
+finished items; drop what the next work no longer needs.
 
 **When the user says they need to compact**, or asks for "the compact and post-compact prompt": rewrite `handoff.md`,
 reply in one line: the handoff is saved; type `/compact`, then send "go". An agent running: wait, fold its result in first.
@@ -25,5 +26,5 @@ The hook gives its age; "not fresh" = overtaken: the summary wins where they dif
 one anyway, the same hook feeds the previous conversation's `handoff.md` and marks it used (SessionEnd records the old
 id under `CLAUDE_PID`). No summary follows: the note is all that carries over.
 
-No scratchpad: give the post-compact prompt in a code block.
+No path line (hook missing, e.g. a sandbox or cloud session): give the post-compact prompt in a code block.
 
