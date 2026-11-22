@@ -1,4 +1,4 @@
-"""j104/j106: machine lists named by kind (windows, macos, linux, linux-sandbox), none holding a person's profile or
+"""j104/j106: machine lists named by kind (windows, macos, linux, linux-sandbox; cloud, j131), none holding a person's profile or
 projects folder; a machine's own bits in its local list <cide>/machine.local.json, laid over the kind its `base` names;
 an old list name maps to its kind with a notice."""
 import json
@@ -9,7 +9,7 @@ from cidelib import config
 from cidelib.config import posix
 
 NOW = datetime(2026, 11, 12, 9, 0, 0)
-KINDS = {'windows', 'macos', 'linux', 'linux-sandbox'}
+KINDS = {'windows', 'macos', 'linux', 'linux-sandbox', 'cloud'}
 KIND = {'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [], 'rules': ['profile', 'one'],
         'settings': {}}
 PROFILE = {'reviews_code': False, 'tier': 'full', 'languages': ['Python']}

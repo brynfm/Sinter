@@ -43,6 +43,8 @@ MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Applicat
 MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
 LOCAL = 'local'  # the machine whose list is its own copy, <claude>/cide/machine.json, never a repo list (j786)
 LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where the setup writes one; gitignored
+INSTALL_KEY = 'install'  # a list's "install": absent = the full install
+INSTALL_FILES = 'files'  # j131 cloud: skills, agents, CLAUDE.md only; no hooks, notice copy, settings, extensions
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
@@ -592,6 +594,8 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
     sandbox = None
     if selected == CLAUDE:  # rules/sandbox.md is about Claude Code's sandboxed Bash
         machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
+    if INSTALL_KEY in machine and machine[INSTALL_KEY] != INSTALL_FILES:
+        raise Refusal(f'"{INSTALL_KEY}" in {label} must be "{INSTALL_FILES}", or left out for the full install.')
     if 'profile' in machine:  # checked whether or not a rule renders it (review I1)
         check_profile(machine['profile'], label)
     machine, profile_added = with_profile_rule(machine)
@@ -626,9 +630,16 @@ def _without(node: dict, dotted: str) -> dict:
     return out
 
 
+def files_only(ctx: Context) -> bool:
+    """`"install": "files"` (load checked the value): skills, agents and CLAUDE.md, nothing else."""
+    return ctx.machine.get(INSTALL_KEY) == INSTALL_FILES
+
+
 def desired_settings(ctx: Context) -> dict:
     """Shared, the machine's over it, then its `settings_remove`: a local list's way to drop a shared setting (a key
-    naming nothing is passed over: shared.json may drop it first)."""
+    naming nothing is passed over: shared.json may drop it first). A files-only install: none."""
+    if files_only(ctx):
+        return {}
     merged = deep_merge(expand(ctx.shared, ctx.values), expand(ctx.machine.get('settings', {}), ctx.values))
     remove = ctx.machine.get('settings_remove', [])
     if not isinstance(remove, list) or not all(isinstance(key, str) for key in remove):
@@ -880,11 +891,11 @@ def desired(ctx: Context) -> dict:
         return antigravity.desired(ctx)
     out = skills_wanted(ctx)
     # Before the hooks: cide-notice.py runs this copy, never <cide>'s (sandboxed Bash may write <cide>; hooks run
-    # outside the sandbox).
-    for module in sorted((ctx.cide / 'cidelib').glob('*.py')):
+    # outside the sandbox). A files-only install has neither.
+    for module in [] if files_only(ctx) else sorted((ctx.cide / 'cidelib').glob('*.py')):
         out[f'cide/notice/cidelib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.cide)))
     hooks = ctx.cide / 'hooks'
-    for script in sorted(hooks.iterdir()) if hooks.is_dir() else []:
+    for script in sorted(hooks.iterdir()) if hooks.is_dir() and not files_only(ctx) else []:
         if script.is_file() and script.suffix in HOOK_SCRIPT_SUFFIXES:
             out[f'hooks/{script.name}'] = Want(script.read_bytes(), posix(script.relative_to(ctx.cide)))
     agents = ctx.cide / 'agents'  # j623: subagent types, every machine

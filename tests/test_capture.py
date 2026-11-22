@@ -38,7 +38,9 @@ def test_every_machine_list_loads_and_names_only_what_cide_has():
     for path in paths:
         context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X', 'HOME': '/home/x'}, path.stem)
         wants = config.desired(context)
-        assert 'skills/sessions/SKILL.md' in wants and 'hooks/compact-handoff.py' in wants
+        assert 'skills/sessions/SKILL.md' in wants
+        # j131: a files-only list (cloud) installs no hooks, by design
+        assert ('hooks/compact-handoff.py' in wants) is not config.files_only(context), path.stem
         assert list(wants)[-1] == 'CLAUDE.md'
 
 

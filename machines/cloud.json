@@ -1,0 +1,46 @@
+{
+  "system": "linux",
+  "remote": true,
+  "python": "python3",
+  "install": "files",
+  "skills": [
+    "sessions",
+    "knowledge",
+    "backup",
+    "testing",
+    "token-audit",
+    "new-project",
+    "stacks",
+    "private-data",
+    "project-analysis",
+    "project-design",
+    "production-change",
+    "project-report",
+    "project-tracker",
+    "toolbox",
+    "website"
+  ],
+  "third_party": [
+    "mattpocock",
+    "superpowers",
+    "frontend-design",
+    "cloudflare",
+    "humanizer"
+  ],
+  "rules": [
+    "profile",
+    "compacting",
+    "agents",
+    "python",
+    "compact-instructions",
+    "writing",
+    "values",
+    "budget",
+    "attribution",
+    "languages",
+    "heavy-work",
+    "testing",
+    "working-with-the-user"
+  ],
+  "settings": {}
+}

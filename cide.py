@@ -207,6 +207,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             if renamed:  # before any plan or write: a projects folder or profile never changes quietly
                 raise config.Refusal(renamed)
             claude = context.harness == config.CLAUDE
+            full = claude and not config.files_only(context)  # files-only (j131): no extensions, packs, marketplace
             for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
                 if given and not claude:
                     raise config.Refusal(config.CLAUDE_ONLY.format(what=flag))
@@ -214,7 +215,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 machine, added = config.with_sandbox_rule(context.machine, 'install --sandbox')
                 context = dataclasses.replace(context, machine=machine, sandbox=context.sandbox or added)
             items = planning.build(context, record)
-            vscode = extensions.plan(context) if claude else None
+            vscode = extensions.plan(context) if full else None
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
                 lines = applying.run(context, record, items, args.discard, now)
@@ -222,7 +223,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                     applying.record_sandbox_rule(context, record)
                 if not claude:  # read-only check of the written plugin; never refuses
                     lines += antigravity.validate(context.claude)
-                if claude:
+                if full:
                     lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
                 added, installed = extensions.apply(context, vscode, args.remove_extension)
                 lines += added
@@ -231,9 +232,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                     return 1
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
-                if claude:
+                if full:
                     lines += packs.reminder(config.config_dir(env), now)
-            policy = config.marketplace_policy(context) if claude else None
+            policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)
             if context.sandbox:
