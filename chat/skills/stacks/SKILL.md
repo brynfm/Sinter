@@ -82,6 +82,9 @@ missing here = not packed; say so, never guess its content.
      [data-artifact](pieces/data-artifact.md), [excel-workbook](pieces/excel-workbook.md),
      [power-bi](pieces/power-bi.md), [stand-in-data](pieces/stand-in-data.md). Confidential data: the
      private-data skill first.
+   - A report or note made again on a rhythm: [recurring-report](stacks/recurring-report.md) with the routine skill;
+     pieces [docs-artifact](pieces/docs-artifact.md), [data-artifact](pieces/data-artifact.md),
+     [excel-workbook](pieces/excel-workbook.md).
    - A 3D multiplayer game: [unreal-multiplayer-game](stacks/unreal-multiplayer-game.md) and the pieces it lists
      (Unreal, Blender, audio, assets, tuning: [unreal-cpp-plugins](pieces/unreal-cpp-plugins.md),
      [csv-datatables](pieces/csv-datatables.md), [editor-python-recipes](pieces/editor-python-recipes.md),
