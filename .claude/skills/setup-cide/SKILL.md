@@ -157,6 +157,9 @@ Run, once the plan shows no unanswered `edited` line:
 - `<py> "<cide>/cide.py" status` until it reads "This machine matches CIDE.". Each `here but unknown to CIDE` path
   (their own skills, hooks, agents) they keep: `<py> "<cide>/cide.py" keep-local "<path>"` (sandboxed: their terminal).
   `recorded but missing here: settings:...`: INSTALL.md step 7.
+- The user types `/status` in a new session (a session cannot run it) and reads its warnings: a broken agent,
+  skill, command or output-style file, or a hook matcher that never matches. One CIDE installed: Stop section. Their
+  own: say so, leave it.
 
 ## Stop
 
