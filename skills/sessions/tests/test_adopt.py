@@ -62,15 +62,16 @@ def test_adopt_takes_the_closed_sessions_role_and_deletes_its_file(tmp_path, cap
     assert [entry['job'] for entry in data['backlog']] == ['Fit the craft gun', 'Own job']
     assert data['waiting']['onId'] == SID_B
     assert data['queueDone'] == [2, 3, 5]
-    assert [(item['id'], item['run']) for item in data['asks']] == [(1, 'npm ci'), (2, 'git push')]
-    assert data['askLast'] == 2
+    # d111: a carried ask's new id passes every id the project held, the adopted session's askLast 4 too
+    assert [(item['id'], item['run']) for item in data['asks']] == [(1, 'npm ci'), (5, 'git push')]
+    assert data['askLast'] == 5
     assert data['starts'] == [{'day': DAY['id'], 'task': 'attachments task 5', 'at': '2026-10-06T13:05:00Z',
                                'by': 'adopted'}]
     assert data['formerIds'] == [SID_D, SID_E]
     assert not lost.exists()
     assert capsys.readouterr().out == (
         'Adopted weapons (9c1f4e2a): its note; its status line; 1 open request, before your own; its wait on ships; '
-        "1 command for the user, now a2; 1 start today.\n"
+        "1 command for the user, now a5; 1 start today.\n"
         'Ask the user to rename this conversation "weapons" (/rename).\n')
 
 
@@ -208,7 +209,7 @@ def test_a_carried_question_keeps_its_job_its_hold_and_its_answer(tmp_path):
         store.put_answer(conn, SID_E, 3, 'The long one.', '2026-10-06T16:00:00Z', SID_C)
     assert adopt(tmp_path) == 0
     carried = read_file(tmp_path)['asks'][1]
-    assert (carried['id'], carried['job'], carried['blocks']) == (2, 5, 5)
+    assert (carried['id'], carried['job'], carried['blocks']) == (4, 5, 5)  # d111: past its own a3
     assert carried['answer'] == 'The long one.'
 
 

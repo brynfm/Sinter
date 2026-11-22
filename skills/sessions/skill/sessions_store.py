@@ -769,18 +769,30 @@ def drop_asks(conn: Connection, conversation_id: str, ids: Iterable[int]) -> Non
         conn.executemany('DELETE FROM asks WHERE session = ? AND id = ?', [(key, number) for number in ids])
 
 
-def add_ask(conn: Connection, conversation_id: str, ask: Mapping) -> None:
-    """An ask put on another session's record (j533): the coordinator's question that is that session's. Its id
-    counts as given, as the session's own do."""
+def last_ask_id(conn: Connection) -> int:
+    """The highest ask id the project holds or held (d111): every session's ask_last (dropped asks) and every ask
+    row (an old duplicate pair too). Ids count across the project, so a bare a<N> names one ask; read it on the
+    write transaction that stores the new ask, so a second writer waits and never takes the same id."""
+    with classified(conn.path):
+        row = conn.execute('SELECT MAX(COALESCE((SELECT MAX(ask_last) FROM sessions), 0), '
+                           'COALESCE((SELECT MAX(id) FROM asks), 0))').fetchone()
+    return row[0]
+
+
+def add_ask(conn: Connection, conversation_id: str, ask: Mapping) -> int:
+    """An ask put on another session's record (j533): the coordinator's question that is that session's. Its id:
+    one past the project's last (d111), taken in this write; returned."""
     with classified(conn.path):
         key = _key_of(conn, conversation_id)
         if key is None:
             raise StoreError(conn.path, f'No session record for {conversation_id}: nothing to put the ask on.')
+        number = last_ask_id(conn) + 1
         conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc) '
                      'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)',
-                     (key, ask['id'], ask.get('run') or '', ask['why'], ask['at'], ask.get('job'),
+                     (key, number, ask.get('run') or '', ask['why'], ask['at'], ask.get('job'),
                       ask.get('detail', ''), 1 if ask.get('atPc', False) else 0))
-        conn.execute('UPDATE sessions SET ask_last = MAX(ask_last, ?) WHERE id = ?', (ask['id'], key))
+        conn.execute('UPDATE sessions SET ask_last = MAX(ask_last, ?) WHERE id = ?', (number, key))
+    return number
 
 
 def set_at_pc(conn: Connection, conversation_id: str, ask_id: int) -> bool:

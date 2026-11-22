@@ -299,8 +299,8 @@ def test_phone_list_ranks_blocking_asks_first(crewed, capsys):
     say(crewed, SID_A, 100, 'Zoom level?', minutes=1)
     cli(crewed, 'job', 'new', 'Sights', **me(crewed, sid=SID_A, pid=100))
     say(crewed, SID_A, 100, SIGHT, minutes=2)  # asked in its current job: it blocks that job
-    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (0 at the PC).', f'guns a2: {SIGHT}',
-                                          'ships a1: Paint it red?', '  Red', '  Grey', 'guns a1: Zoom level?']
+    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (0 at the PC).', f'guns a3: {SIGHT}',  # d111 ids
+                                          'ships a1: Paint it red?', '  Red', '  Grey', 'guns a2: Zoom level?']
 
 
 def test_phone_list_shows_a_run_ask_with_its_command(crewed, capsys):
@@ -315,7 +315,7 @@ def test_phone_list_puts_at_pc_asks_and_permission_prompts_last(crewed, capsys):
     say(crewed, SID_B, 101, SIGHT, minutes=1)
     write_record(crewed, 100, SID_A, status='waiting', waitingFor='approve Bash')
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 3 (2 at the PC).', f'ships a1: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
+        'Waiting on you: 3 (2 at the PC).', f'ships a2: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
         'guns: waiting for approve Bash.']
 
 
@@ -351,10 +351,10 @@ def test_buzz_lists_only_new_questions_once(crewed, capsys):
     say(crewed, SID_A, 100, 'Zoom level?', minutes=2)
     assert buzzed(crewed, capsys) == ['1 new for you:', 'guns: Zoom level?']
     kept = sessions_remote.read_remote(project(crewed)).buzzed
-    assert sorted(kept) == sorted([f'{SID_A}#1', f'{SID_A}#2', f'{SID_B}#1'])
-    sessions.run_ask(crewed, me(crewed), NOW, None, None, '2', state_of=alive)  # guns a2 done: pruned
+    assert sorted(kept) == sorted([f'{SID_A}#1', f'{SID_A}#3', f'{SID_B}#2'])  # d111: ids count across the project
+    sessions.run_ask(crewed, me(crewed), NOW, None, None, '3', state_of=alive)  # guns a3 done: pruned
     assert buzzed(crewed, capsys) == []
-    assert sorted(sessions_remote.read_remote(project(crewed)).buzzed) == sorted([f'{SID_A}#1', f'{SID_B}#1'])
+    assert sorted(sessions_remote.read_remote(project(crewed)).buzzed) == sorted([f'{SID_A}#1', f'{SID_B}#2'])
 
 
 def test_buzz_says_day_done_once(crewed, capsys):

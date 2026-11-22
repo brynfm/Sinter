@@ -21,7 +21,7 @@ from sessions_base import (
     _cut_text, _one_line, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued, read_title, Record,
     Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
 from sessions_files import (
-    forget_session_file, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    forget_session_file, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
     Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _queued_of,
@@ -114,7 +114,8 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         said.append(_plural(len(queued), 'queued item'))
     payload['queueDone'] = sorted({*payload['queueDone'], *theirs.queue_done})[-QUEUE_DONE_MAX:]
     held = mine.asks if mine is not None else ()
-    last = max([mine.ask_last if mine is not None else 0, *(item.id for item in held)])
+    last = max([mine.ask_last if mine is not None else 0, *(item.id for item in held),
+                last_ask_id(caller.root)])  # d111: carried asks take new project-wide ids
     room = max(0, ASKS_MAX - len(held))
     carried, dropped = theirs.asks[:room], theirs.asks[room:]
     for number, item in enumerate(carried, last + 1):
