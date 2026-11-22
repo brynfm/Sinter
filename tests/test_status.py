@@ -108,10 +108,19 @@ def test_the_notice_hook_runs_nothing_from_the_cide_folder(tmp_path):
                     'json.py', 're.py', 'hashlib.py'):
         (world.cide / planted).write_text(payload, encoding='utf-8')
     env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}', capture_output=True,
-                          env=env, cwd=world.cide, timeout=30)
+    # The hook gives its notice check 1 s (BUDGET_SECONDS): a Python start on a loaded machine (CPU 95%) can pass it,
+    # and no line prints. The loader below lifts that budget only. -I keeps cwd off sys.path, as running the hook as
+    # a script does: a planted json.py in cwd must still not run.
+    loader = ('import importlib.util, sys\n'
+              'spec = importlib.util.spec_from_file_location("cide_notice_hook", sys.argv[1])\n'
+              'hook = importlib.util.module_from_spec(spec)\n'
+              'spec.loader.exec_module(hook)\n'
+              'hook.BUDGET_SECONDS = 25\n'
+              'sys.exit(hook.main())\n')
+    done = subprocess.run([sys.executable, '-I', '-c', loader, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{}',
+                          capture_output=True, env=env, cwd=world.cide, timeout=60)
     assert not marker.exists()
-    assert done.stdout.decode().startswith('CIDE: ')  # planted files count as newer in CIDE: the check still ran
+    assert done.stdout.decode().startswith('CIDE: '), done.stdout + done.stderr  # planted files count as newer in CIDE: the check still ran
 
 
 def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
