@@ -272,6 +272,78 @@ def test_wrong_arguments_exit_2(tmp_path):
     assert 'usage' in process.stderr.lower()
 
 
+@pytest.mark.parametrize('mark', ['\u2028', '\u0085'])
+def test_refuses_a_line_break_inside_a_value(tmp_path, mark):
+    refused(tmp_path, changed('sales sheet into', f'sales sheet{mark}into'), 'purpose')
+
+
+@pytest.mark.parametrize('old, new', [('ask for the weekly note.', 'ask for a scheduled  task.'),
+                                      ('ask for the weekly note.\n', 'ask for a scheduled\ntask.\n')])
+def test_refuses_schedule_phrase_spaced_or_wrapped(tmp_path, old, new):
+    refused(tmp_path, changed(old, new), 'scheduled task')
+
+
+def test_refuses_fails_if_run_into_a_word(tmp_path):
+    said = refused(tmp_path, changed('; fails if a region in the sheet', '; fails iffy a region in the sheet'),
+                   'Checks')
+    assert 'fails if' in said
+
+
+def test_refuses_more_than_pass_in_the_proving_run(tmp_path):
+    said = refused(tmp_path, changed('every region in the sheet: pass', 'every region in the sheet: pass (checked)'),
+                   'pass')
+    assert 'did not pass' not in said
+    assert 'just' in said
+
+
+def test_refusal_never_creates_the_out_folder(tmp_path):
+    source = tmp_path / 'routine.md'
+    source.write_text(changed('confidential: no\n', 'confidential: yes\n'), encoding='utf-8')
+    out = tmp_path / 'not-yet' / 'out'
+    process = subprocess.run([sys.executable, str(SCRIPT), str(source), str(out), '--today', TODAY],
+                             capture_output=True, text=True, timeout=60)
+    assert process.returncode == 1, process.stderr
+    assert not (tmp_path / 'not-yet').exists()
+
+
+def test_folder_flag_leaves_a_leftover_old_folder_that_is_not_this_routine(tmp_path):
+    out = tmp_path / 'out'
+    leftover = out / f'.{SKILL}.old'
+    leftover.mkdir(parents=True)
+    (leftover / 'SKILL.md').write_text('---\nname: another-skill\ndescription: other\n---\nbody\n', encoding='utf-8')
+    process, out = run(tmp_path, fixture_text(), '--folder')
+    said = (process.stdout + process.stderr).strip()
+    assert process.returncode == 1, said
+    assert len(said.splitlines()) == 1, said
+    assert [path.name for path in out.iterdir()] == [leftover.name]
+    assert sorted(path.name for path in leftover.iterdir()) == ['SKILL.md']
+
+
+def test_folder_flag_removes_a_leftover_old_folder_of_this_routine(tmp_path):
+    out = tmp_path / 'out'
+    leftover = out / f'.{SKILL}.old'
+    leftover.mkdir(parents=True)
+    (leftover / 'SKILL.md').write_text(f'---\nname: {SKILL}\ndescription: old\n---\nold\n', encoding='utf-8')
+    process, out = run(tmp_path, fixture_text(), '--folder')
+    assert process.returncode == 0, process.stderr
+    assert sorted(path.name for path in out.iterdir()) == sorted([ZIP, INSTRUCTIONS, SKILL])
+
+
+def test_a_failed_folder_swap_writes_no_zip(tmp_path, monkeypatch):
+    script = load_script()
+    out = tmp_path / 'out'
+    source = tmp_path / 'routine.md'
+    source.write_text(fixture_text(), encoding='utf-8')
+
+    def broken_swap(*_):
+        raise PermissionError(13, 'in use')
+
+    monkeypatch.setattr(script, '_write_folder', broken_swap)
+    with pytest.raises(script.Refusal):
+        script.build(source, out, True, script.datetime.date(2026, 11, 22))
+    assert list(out.iterdir()) == []
+
+
 TEMPLATE = ROUTINE / 'skill' / 'routine-template.md'
 
 

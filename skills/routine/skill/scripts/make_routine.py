@@ -53,6 +53,7 @@ SECTIONS = ('Steps', 'Checks', 'Proving run', 'Guide')
 GUIDE_LINES = (3, 5)
 SCHEDULE_PHRASES = ('/schedule', 'scheduled task')  # v1: every routine is started by hand
 FAILS_IF = 'fails if'
+FAILS_IF_TEXT = re.compile(r'(?i)fails if\s+(\S.*)')
 STEP = re.compile(r'(\d+)[.)]\s+(\S.*)')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 
@@ -94,7 +95,7 @@ def normalise(raw: bytes) -> str:
     try:
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
-        raise Refusal('routine.md is not plain text. Save it as plain text (UTF-8) and try again.') from None
+        raise Refusal('routine.md is not plain text. Save the file as plain text and try again.') from None
     return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
@@ -123,7 +124,10 @@ def read_fields(head: list[str]) -> dict[str, str]:
                           f'{", ".join(KEYS)}.')
         if key in fields:
             raise Refusal(f'The field "{key}" is written twice at the top of routine.md. Keep one.')
-        fields[key] = value.strip()
+        value = value.strip()
+        if len(value.splitlines()) > 1:  # U+2028, U+0085 and the like: a frontmatter reader splits the line there
+            raise Refusal(f'The field "{key}" must fit on one line. Take out the line break inside it.')
+        fields[key] = value
     return fields
 
 
@@ -217,10 +221,10 @@ def read_checks(lines: list[str] | None) -> list[tuple[str, str]]:
     for line in lines or []:
         content = _bullet(line, 'Checks', form)
         what, separator, fails = content.partition(';')
-        what, fails = what.strip(), fails.strip()
-        wrong = fails[len(FAILS_IF):].strip()
-        if not separator or not what or not fails.lower().startswith(FAILS_IF) or not wrong:
+        what, fails = what.strip(), FAILS_IF_TEXT.fullmatch(fails.strip())
+        if not separator or not what or not fails:
             raise Refusal(f'The check "{content}" under "## Checks" cannot fail. Write it as "{form}".')
+        wrong = fails.group(1).strip()
         if any(_clean(what).lower() == _clean(seen).lower() for seen, _ in checks):
             raise Refusal(f'The check "{what}" is written twice under "## Checks". Keep one.')
         checks.append((what, wrong))
@@ -245,7 +249,11 @@ def check_proving_run(lines: list[str] | None, checks: list[tuple[str, str]]) ->
                           f'": pass".')
         if key in recorded:
             raise Refusal(f'The check "{wanted[key]}" is written twice under "## Proving run". Keep one.')
-        if result.strip().lower() != 'pass':
+        result = _clean(result).lower()
+        if result != 'pass' and result.startswith('pass'):
+            raise Refusal(f'Write just "pass" after the check "{wanted[key]}" under "## Proving run", with nothing '
+                          f'after it.')
+        if result != 'pass':
             raise Refusal(f'The check "{wanted[key]}" did not pass in the proving run. Fix the routine, run it again, '
                           f'and write "pass" once it does.')
         recorded.add(key)
@@ -268,7 +276,7 @@ class Routine:
 
     def __init__(self, raw: bytes, today: datetime.date):
         text = normalise(raw)
-        lowered = text.lower()
+        lowered = ' '.join(text.lower().split())  # a phrase spaced out or wrapped across lines still found
         head, rest = split_front(text)
         self.fields = read_fields(head)
         check_fields(self.fields, today)
@@ -358,7 +366,8 @@ def _write_file(path: Path, data: bytes) -> None:
 
 
 def _write_folder(out: Path, skill: str, members: dict[str, bytes]) -> None:
-    """Built beside the old folder, then swapped in whole: no stale file survives."""
+    """Built beside the old folder, then swapped in whole: no stale file survives. A leftover `.old` was checked
+    as this routine's by build()."""
     target, fresh, old = out / skill, out / f'.{skill}.new', out / f'.{skill}.old'
     for leftover in (fresh, old):
         if leftover.exists():
@@ -368,7 +377,12 @@ def _write_folder(out: Path, skill: str, members: dict[str, bytes]) -> None:
         (fresh / name.split('/', 1)[1]).write_bytes(data)
     if target.exists():
         os.replace(target, old)
-    os.replace(fresh, target)
+    try:
+        os.replace(fresh, target)
+    except OSError:
+        if old.exists() and not target.exists():
+            os.replace(old, target)  # the earlier version back in place
+        raise
     if old.exists():
         shutil.rmtree(old)
 
@@ -382,16 +396,18 @@ def build(source: Path, out: Path, folder: bool, today: datetime.date) -> str:
     if out.exists() and not out.is_dir():
         raise Refusal(f'{out} is a file, not a folder. Pick a folder to save the routine in.')
     target = out / routine.skill
-    if folder and target.exists() and (not target.is_dir() or not names_skill(target, routine.skill)):
-        raise Refusal(f'{target} already holds something other than this routine. Move it away or pick another '
-                      f'name.')
+    leftover = out / f'.{routine.skill}.old'
+    for found in ((target, leftover) if folder else ()):
+        if found.exists() and (not found.is_dir() or not names_skill(found, routine.skill)):
+            raise Refusal(f'{found} already holds something other than this routine. Move it away or pick another '
+                          f'name.')
     members = routine.members()
     try:
         out.mkdir(parents=True, exist_ok=True)
+        if folder:  # first: a failed swap leaves no new zip beside the old folder
+            _write_folder(out, routine.skill, members)
         _write_file(out / f'{routine.skill}.zip', zip_bytes(members))
         _write_file(out / f'{routine.skill}-instructions.md', routine.body().encode('utf-8'))
-        if folder:
-            _write_folder(out, routine.skill, members)
     except OSError as error:
         raise Refusal(f'Could not save the routine in {out}: {error.strerror or error}.') from None
     return routine.skill
@@ -408,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         skill = build(args.routine, Path(args.out), args.folder, today)
     except Refusal as refusal:
-        print(refusal, file=sys.stderr)
+        print(' '.join(str(refusal).splitlines()), file=sys.stderr)  # one line, whatever it quotes
         return 1
     print(f'Built {skill}.zip and {skill}-instructions.md in {args.out}.')
     if args.folder:
