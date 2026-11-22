@@ -136,7 +136,15 @@ const isWaiting = (state: string | null | undefined) => state === 'waiting'
 // user's (board truth §3): a toast too many beats a question nobody sees.
 const kindOfStuck = (stuck: string | undefined, kind: string | undefined): StuckKind =>
   !stuck ? '' : kind === 'session' || kind === 'blocked' ? kind : 'user'
-const stuckKind = (s: BoardSession) => kindOfStuck(s.status?.stuck, s.status?.stuckKind)
+// j142, as sessions_files.py asks_on_user: an ask the coordinator recorded the user's answer for waits on its session,
+// to read it; never on the user. Its question as the stuck line on the user, the same: relay leaves that line set.
+const openAsks = (s: BoardSession): BoardAsk[] => (s.asks ?? []).filter(item => !item.answered)
+const answeredLine = (s: BoardSession) =>
+  kindOfStuck(s.status?.stuck, s.status?.stuckKind) === 'user' &&
+  (s.asks ?? []).some(item => item.answered && !item.run && item.why === s.status!.stuck)
+// The stuck line that holds the session: '' when none, or when an answered ask is its question.
+const stuckLine = (s: BoardSession) => (answeredLine(s) ? '' : s.status?.stuck ?? '')
+const stuckKind = (s: BoardSession) => kindOfStuck(stuckLine(s), s.status?.stuckKind)
 // A question for the user: a stuck line only they can answer, or a prompt waiting.
 const question = (s: BoardSession) =>
   (stuckKind(s) === 'user' ? s.status!.stuck : '') || (isWaiting(s.state) ? `waiting${s.waitingFor ? ` (${s.waitingFor})` : ''}` : '')
@@ -159,30 +167,31 @@ const limitResetOf = (account: BoardAccount, now: number): number | null => {
 }
 const accountName = (account: BoardAccount) => account.name ?? account.key
 // Waiting on the user either way: a question, or a command it asked the user to run (`sessions.py ask`).
-const onUser = (s: BoardSession) => Boolean(question(s)) || (s.asks?.length ?? 0) > 0
+const onUser = (s: BoardSession) => Boolean(question(s)) || openAsks(s).length > 0
 // j68 T5-M1, as sessions.py advance's `_ready`: autonomous (`perJob`), an ask (not a turn's) or stuck line tied to a
 // job (`blocks`, `stuckJob`) holds only that job. Attended or no mode: every line holds the whole session.
 const tiedJobs = (s: BoardSession, perJob: boolean): Set<number> => {
   const jobs = new Set<number>()
   if (!perJob) return jobs
-  for (const item of s.asks ?? []) if (!item.turn && item.blocks != null) jobs.add(item.blocks)
-  if (s.status?.stuck && s.status.stuckJob != null) jobs.add(s.status.stuckJob)
+  for (const item of openAsks(s)) if (!item.turn && item.blocks != null) jobs.add(item.blocks)
+  if (stuckLine(s) && s.status!.stuckJob != null) jobs.add(s.status!.stuckJob)
   return jobs
 }
 // Waiting on someone: the user, or by its stuck line another session or the tree. `open`: it has work its tied lines
 // leave free; tied lines only, none: waiting.
 const waitsOnSomeone = (s: BoardSession, perJob = false, open = false) => {
-  if (!perJob) return onUser(s) || Boolean(s.status?.stuck)
-  const untiedAsk = (s.asks ?? []).some(item => item.turn || item.blocks == null)
-  const untiedStuck = Boolean(s.status?.stuck) && s.status?.stuckJob == null
+  if (!perJob) return onUser(s) || Boolean(stuckLine(s))
+  const untiedAsk = openAsks(s).some(item => item.turn || item.blocks == null)
+  const untiedStuck = Boolean(stuckLine(s)) && s.status?.stuckJob == null
   return isWaiting(s.state) || untiedAsk || untiedStuck || (tiedJobs(s, true).size > 0 && !open) // a stuck line: its own
 }
 // j55: parked (`sessions.py park`): never ready, nudged or woken for. Absent (an older sessions.py) or null: not parked.
 const parked = (s: BoardSession) => s.park != null
 // j126, j128: the asks that bear on a session's grant: tied to a granted job, or with no job (or a turn's) and made at
-// or after the grant (an unparsable time counts as after). No grant, or an older sessions.py naming no jobs: every ask.
+// or after the grant (an unparsable time counts as after). No grant, or an older sessions.py naming no jobs: every open
+// ask. Answered (j142): none.
 const asksOnGrant = (s: BoardSession): BoardAsk[] => {
-  const asks = s.asks ?? []
+  const asks = openAsks(s)
   const jobs = s.cleared?.jobs
   if (!s.cleared || !jobs) return asks
   const grantedAt = Date.parse(s.cleared.grantedAt)
@@ -412,7 +421,7 @@ export const decide = (inputs: Inputs): Decision => {
   // counts as waiting is what bears on the granted jobs; the same rule attended and autonomous.
   const waitsOnGrant = (s: BoardSession) => {
     if (!s.cleared?.jobs) return waits(s) // an older sessions.py names no jobs: any open ask holds, as before
-    return isWaiting(s.state) || Boolean(s.status?.stuck) || asksOnGrant(s).length > 0
+    return isWaiting(s.state) || Boolean(stuckLine(s)) || asksOnGrant(s).length > 0
   }
 
   // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason. Parked: none (j55).
@@ -676,7 +685,7 @@ export const decide = (inputs: Inputs): Decision => {
     if (!key.startsWith('stuck:')) return false
     const s = sessions.find(item => `stuck:${item.id}` === key)
     const sig = memory.delivered[key].sig
-    return s !== undefined && (stuckText(s) === sig || (s.asks ?? []).some(item => item.at === sig))
+    return s !== undefined && (stuckText(s) === sig || openAsks(s).some(item => item.at === sig))
   }
   for (const key of Object.keys(memory.delivered))
     if (!reasons.some(r => r.key === key) && !stuckOpen(key) && forget(key)) delete memory.delivered[key]
