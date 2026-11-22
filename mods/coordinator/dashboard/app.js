@@ -181,7 +181,9 @@
     const kind = stuckKind(status)
     return kind === 'session' ? `Waiting on ${status?.stuckOn || 'another session'}: ` : kind === 'blocked' ? 'Blocked: ' : 'Stuck: '
   }
-  const hasQuestion = (s              )          => stuckKind(s.status) === 'user' || s.state === 'waiting'
+  // j142: a stuck line sessions.py marks stuckAnswered is an answered ask's question: it waits on its session.
+  const hasQuestion = (s              )          =>
+    (stuckKind(s.status) === 'user' && !s.status?.stuckAnswered) || s.state === 'waiting'
   const asksOf = (s                       )             => (Array.isArray(s.asks) ? s.asks : []) // commands it asks you to run (`sessions.py ask`)
   // j142: an ask the coordinator recorded the user's answer for waits on its session (`ask --answer`), not on the user,
   // as sessions.py remote and the roadmap count it.
@@ -1896,7 +1898,7 @@
     ...(s.cleared ? [`${s.cleared.left} of ${s.cleared.count} cleared`] : []),
     ...(s.open && s.open.length ? [`${s.open.length} open`] : []),
     ...(s.queued && s.queued.length ? [`${s.queued.length} queued`] : []),
-    ...(asksOf(s).length ? [`${asksOf(s).length} to run`] : []),
+    ...(openAsksOf(s).length ? [`${openAsksOf(s).length} to run`] : []), // review M3: answered: not the user's
   ]
 
   // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
@@ -1939,7 +1941,7 @@
         stuckMark(stuckOf(board, s.id, 'handover'))))
     if (s.queued && s.queued.length)
       meta.push(h('span', { title: s.queued.map(q => `j${q.id}: ${q.job}`).join('\n') }, `${s.queued.length} queued`))
-    if (asksOf(s).length) meta.push(h('span.warn', { title: asksOf(s).map(a => a.run).join('\n') }, `${asksOf(s).length} to run`))
+    if (openAsksOf(s).length) meta.push(h('span.warn', { title: openAsksOf(s).map(a => a.run).join('\n') }, `${openAsksOf(s).length} to run`)) // review M3
     if (s.waitsOn && !waitSaidByStuck(status, s.waitsOn))
       meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`, stuckMark(stuckOf(board, s.id, 'wait')))) // else the stuck line says it
     if (s.releasedAt) meta.push(`released ${clockOf(ms(s.releasedAt))}`)
