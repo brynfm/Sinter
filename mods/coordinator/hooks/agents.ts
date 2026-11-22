@@ -166,3 +166,8 @@ export const hasJobLine = (prompt: string): boolean => JOB_LINE.test(prompt)
 
 export const withJobLine = (prompt: string, job: number | null): string =>
   job === null || hasJobLine(prompt) ? prompt : `Job: j${job}\n${prompt}`
+
+// j129: told to the agent's own session when the agent stopped on an API error (nothing else says it is gone).
+export const agentFailedText = (id: string, description: string, at: string): string =>
+  `Your agent ${description === '' ? '' : `"${description}" `}(${id}) stopped on an API error at ${at}. ` +
+  `If you were waiting on it, resume it now (SendMessage to ${id}; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)`
