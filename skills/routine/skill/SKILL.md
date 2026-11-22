@@ -13,7 +13,9 @@ Format: `routine-template.md` (beside this file). Non-confidential data only (v1
 
 All surfaces.
 
-1. Confidential first, before any file is asked for; no answer = yes.
+1. Confidential first, before any file is asked for; no answer = yes. A file that arrived before the answer:
+   never opened, listed or previewed until the answer is no. Yes -> it already reached the server: say so
+   plainly, then the private-data skill.
 2. No routine without a check; each check says what a wrong result looks like (`fails if ...`). The script refuses
    otherwise: never build the zip by hand.
 3. Never built unproven: `last proven` = the date of the proving run, every check recorded `pass`.
@@ -35,7 +37,8 @@ All surfaces.
    with 3 to 5 lines; `${CLAUDE_SKILL_DIR}/guide.md` shows the tone). Use the exact field values
    `routine-template.md` lists, not the intake words (`upload`, not "upload each time"; `file on my computer`;
    `when needed`); the file holds `confidential: no`. Run
-   `python ${CLAUDE_SKILL_DIR}/scripts/make_routine.py <routine.md> <out folder>`.
+   `python "${CLAUDE_SKILL_DIR}/scripts/make_routine.py" <routine.md> <out folder>` (`python3` where
+   `python` is absent).
    - Exit 1 -> relay its one line word for word, fix `routine.md`, run again. Never edit the zip.
    - Exit 2 -> the call was wrong; re-read the command line above and run again.
    - Exit 0 -> hand over `routine-<name>.zip`: upload it in Claude chat under Settings, Capabilities, Skills. Uploads

@@ -56,6 +56,22 @@ def test_body_keeps_the_scope_rules():
     assert 'Settings, Capabilities, Skills' in text  # chat hand-over
 
 
+RULE_ONE_FILE = ('A file that arrived before the answer: never opened, listed or previewed until the answer is no. '
+                 'Yes -> it already reached the server: say so plainly, then the private-data skill.')
+
+
+def test_rule_one_keeps_an_early_upload_unopened_until_the_answer_is_no():
+    text = ' '.join(skill_text().split())
+    assert RULE_ONE_FILE in text
+    assert RULE_ONE_FILE in ' '.join((ROOT / 'chat/skills/routine/SKILL.md').read_text(encoding='utf-8').split())
+
+
+def test_script_call_is_quoted_and_names_python3():
+    text = ' '.join(skill_text().split())
+    assert 'python "${CLAUDE_SKILL_DIR}/scripts/make_routine.py"' in text
+    assert '`python3` where `python` is absent' in text
+
+
 def test_packed_files_hold_no_universal_term():
     for name in PACKED:
         text = (SKILL / name).read_text(encoding='utf-8')

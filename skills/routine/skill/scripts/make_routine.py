@@ -366,8 +366,8 @@ def _write_file(path: Path, data: bytes) -> None:
 
 
 def _write_folder(out: Path, skill: str, members: dict[str, bytes]) -> None:
-    """Built beside the old folder, then swapped in whole: no stale file survives. A leftover `.old` was checked
-    as this routine's by build()."""
+    """Built beside the old folder, then swapped in whole: no stale file survives. A leftover `.old` or `.new` was
+    checked by build(): this routine's, or empty."""
     target, fresh, old = out / skill, out / f'.{skill}.new', out / f'.{skill}.old'
     for leftover in (fresh, old):
         if leftover.exists():
@@ -387,6 +387,10 @@ def _write_folder(out: Path, skill: str, members: dict[str, bytes]) -> None:
         shutil.rmtree(old)
 
 
+def _is_empty(folder: Path) -> bool:
+    return not any(folder.iterdir())
+
+
 def build(source: Path, out: Path, folder: bool, today: datetime.date) -> str:
     try:
         raw = source.read_bytes()
@@ -396,9 +400,10 @@ def build(source: Path, out: Path, folder: bool, today: datetime.date) -> str:
     if out.exists() and not out.is_dir():
         raise Refusal(f'{out} is a file, not a folder. Pick a folder to save the routine in.')
     target = out / routine.skill
-    leftover = out / f'.{routine.skill}.old'
-    for found in ((target, leftover) if folder else ()):
-        if found.exists() and (not found.is_dir() or not names_skill(found, routine.skill)):
+    leftovers = (out / f'.{routine.skill}.old', out / f'.{routine.skill}.new')
+    for found in ((target, *leftovers) if folder else ()):
+        ours = found.is_dir() and (names_skill(found, routine.skill) or (found == leftovers[1] and _is_empty(found)))
+        if found.exists() and not ours:
             raise Refusal(f'{found} already holds something other than this routine. Move it away or pick another '
                           f'name.')
     members = routine.members()
