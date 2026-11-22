@@ -48,7 +48,11 @@ def test_body_keeps_the_scope_rules():
     assert 'no answer = yes' in text  # A41
     assert 'fails if' in text  # D7
     assert 'last proven' in text  # A47
-    assert 'never' in text.lower() and '/schedule' in text  # M5
+    assert "4. Every routine starts by hand. Never offer a schedule, never use Claude Code's `/schedule`" in text  # M5
+    assert "- Never scheduled: Claude Code's `/schedule` is not used for a routine." in text.split('## In Claude Code')[1]
+    assert 'relay' in text and 'Exit 1 -> relay its one line word for word' in text
+    assert 'Exit 2 -> the call was wrong; re-read the command line above and run again.' in text
+    assert 'exact field values' in text and 'confidential: no' in text  # step 5
     assert 'Settings, Capabilities, Skills' in text  # chat hand-over
 
 
