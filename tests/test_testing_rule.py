@@ -45,6 +45,13 @@ def test_fix_proof_is_targeted_and_the_final_pass_runs_the_full_tier():
         assert needle in text, needle
 
 
+def test_code_review_labels_map_onto_the_ledger():
+    # j136: /code-review (2.1.328) labels Important / Pre-existing / Nit; /simplify takes cleanups.
+    text = ' '.join(read('rules/agents.md').split())
+    for needle in ('`/code-review` labels', 'Pre-existing', 'Nit -> Minor', '`/simplify`'):
+        assert needle in text, needle
+
+
 def test_carriers_point_at_the_tiers():
     assert 'targeted' in read('agents/lean-worker.md')
     heavy = read('rules/heavy-work.md')

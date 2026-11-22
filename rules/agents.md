@@ -43,6 +43,8 @@ Effort by task; pass it on every agent, never inherit:
 Review rounds:
 - Task review and final review stay: both find defects passing tests miss. A review reads the record lines (`testing.py
   status --json`), never re-runs.
+- `/code-review` labels: Important -> Important (Critical when it loses data or opens a security hole);
+  Pre-existing -> a ledger Minor, or a job when outside the change; Nit -> Minor. Cleanups: `/simplify`, never a round.
 - Critical/Important from a task review: fixed before the next task. The fix resumes the builder (SendMessage); a fresh
   fixer only when the builder is gone or failed twice.
 - Minor: fixed with the same review's Critical/Important when it found any. A review with only Minors (a re-review's new
