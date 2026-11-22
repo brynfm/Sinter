@@ -1,0 +1,50 @@
+---
+name: routine
+description: "Use when a task repeats, daily to yearly: makes it a saved routine with a check that proves each run. Not Claude Code's /schedule."
+---
+
+# routine: a repeated task becomes a saved routine with a check
+
+Task repeats -> walk the user from the task to a skill zip `routine-<name>`: steps, checks that can fail, one proving
+run, a short guide. `scripts/make_routine.py` turns a filled `routine.md` into the zip and refuses what is not allowed.
+Format: `routine-template.md` (beside this file). Non-confidential data only (v1).
+
+## Rules
+
+All surfaces.
+
+1. Confidential first, before any file is asked for; no answer = yes.
+2. No routine without a check; each check says what a wrong result looks like (`fails if ...`). The script refuses
+   otherwise: never build the zip by hand.
+3. Never built unproven: `last proven` = the date of the proving run, every check recorded `pass`.
+4. Every routine starts by hand. Never offer a schedule, never use Claude Code's `/schedule` (not part of v1).
+5. Words for the user are plain: no repo, test, gate, commit or command-line terms.
+
+## Steps
+
+1. Confidential? Unknown -> ask first; no answer = yes. Yes -> no routine: point to the `private-data` skill for the
+   one-off work, say confidential routines come later, stop.
+2. Intake, one question at a time: the job; how often (daily, weekdays, weekly, monthly, quarterly, yearly, when
+   needed); the input (connector, upload each time, a file on the user's computer); the output; who reads it.
+3. Checks first, before any step is built: write them with the user, at least one, each `<what is checked>; fails if
+   <what a wrong result shows>`. A check that cannot fail (`looks fine`) -> ask what a wrong result would look like.
+4. Build the steps. Prove: run them once on the last real case; show each check with its result; record each under
+   `## Proving run` as `- <check text up to the ;>: pass`. All pass -> `last proven` = today's date. A fail -> fix
+   the steps or the check, prove again.
+5. Fill `routine.md` from `routine-template.md` (nine fields, `## Steps`, `## Checks`, `## Proving run`, `## Guide`
+   with 3 to 5 lines; `${CLAUDE_SKILL_DIR}/guide.md` shows the tone). Run
+   `python ${CLAUDE_SKILL_DIR}/scripts/make_routine.py <routine.md> <out folder>`.
+   - Exit 1 -> relay its one line word for word, fix `routine.md`, run again. Never edit the zip.
+   - Exit 0 -> hand over `routine-<name>.zip`: upload it in Claude chat under Settings, Capabilities, Skills. Uploads
+     blocked -> hand over `routine-<name>-instructions.md` for a Project's instructions.
+6. Change (a new step, a new check, a new date): `routine.md` goes back through this skill, re-prove, a new zip
+   replaces the old. Never edit a saved routine in place.
+7. Close with the lines of `${CLAUDE_SKILL_DIR}/guide.md`: starts by hand, checks run every time, how to change it.
+
+## In Claude Code
+
+Same steps.
+- Add `--folder`: `routine-<name>/` is written unzipped beside the zip. Copy it into the project's `.claude/skills/`
+  on the user's word, never unasked.
+- Never scheduled: Claude Code's `/schedule` is not used for a routine. Each run is started by hand.
+- `routine.md`, the zip and the instructions file go to a folder the user names; never a guess.
