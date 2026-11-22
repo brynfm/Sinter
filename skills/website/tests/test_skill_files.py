@@ -65,3 +65,9 @@ def test_no_machine_path():
 def test_every_machine_installs_the_skill():
     for machine in sorted((CIDE / 'machines').glob('*.json')):
         assert 'website' in json.loads(machine.read_text(encoding='utf-8'))['skills'], machine.stem
+
+
+def test_the_screenshot_review_follows_the_agents_rule_row():
+    # j144 (owner, d113): the fresh-context screenshot review runs on Fable in the full tier.
+    step = ' '.join(read('SKILL.md').split('7. Fresh-context review', 1)[1].split('\n8.', 1)[0].split())
+    assert 'screenshot row' in step and '`fable`' in step and '`sessions.py fable`' in step

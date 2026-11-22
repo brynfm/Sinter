@@ -51,7 +51,8 @@ Read for the job, only that:
 5. Hero first: nav and hero only; `check.py design <out> --render`; fix; then the rest of the page.
 6. Sweep: check until no hard or taste FAIL is left, WARNs looked at. One batch of fixes per run; after three runs,
    tell the user what remains and why. Walk the judged list in gates.md against the 375 and 1280 screenshots.
-7. Fresh-context review once, when the page is the user's first look: an agent (sonnet, high effort) gets the
+7. Fresh-context review once, when the page is the user's first look: an agent by the agents rule's screenshot row (`fable`, high; `sessions.py fable`
+   first; no such row: `sonnet`, high) gets the
    screenshots, the source, the check output and gates.md's judged list, no transcript; its first word is ship, fix
    or rebuild. One round. No agent tool: review in-thread and say so.
 8. Copy: craft.md's limits, then the humanizer skill's pass over all visible text.
