@@ -890,7 +890,7 @@ def test_a_new_test_file_in_a_targets_paths_ends_reuse(project):
 
 
 def test_a_test_file_the_command_names_outside_the_targets_inputs_still_keys_the_id(project):
-    # j133: a game project case: the command runs a file that no path or input of the target lists.
+    # j133: a game project's case: the command runs a file that no path or input of the target lists.
     data = copy.deepcopy(project.data)
     data['targets'][0]['command'] = ['{python}', 'a/t.py']
     project.set_map(data)
