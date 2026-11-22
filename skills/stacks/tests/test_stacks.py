@@ -192,5 +192,5 @@ def test_recurring_report_is_the_routine_stack():
     assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == ['data-artifact', 'docs-artifact', 'excel-workbook']
     gaps = ' '.join(section(body, '## Gaps').split()).lower()
     assert 'confidential' in gaps and 'scheduling' in gaps and 'cowork-schedule' in gaps
-    _, piece = split_front(SKILL / 'pieces/docs-artifact.md')
-    assert 'Docs' in piece and 'recurring-report' in piece
+    fields, piece = split_front(SKILL / 'pieces/docs-artifact.md')
+    assert fields['description'].startswith('Docs artifact') and 'recurring-report' in piece
