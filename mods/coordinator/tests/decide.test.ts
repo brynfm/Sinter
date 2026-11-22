@@ -1757,3 +1757,74 @@ describe('the stuck wake counts only asks bearing on the grant, once each (j128)
     expect(keys(decide(inputs(board([s]), { memory: busy.memory, now: NOW + 20 * MIN })).wake)).toContain(KEY)
   })
 })
+
+// j142: an ask the coordinator recorded the user's answer for (`answered`) waits on its session, to read the answer,
+// never on the user (sessions_files.py asks_on_user); a stuck line on the user that is its question, the same.
+describe('an answered ask waits on its session, not the user (j142)', () => {
+  const GRANT = '2026-10-13T19:00:00Z'
+  const AFTER = '2026-10-13T19:30:00Z'
+  const KEY = 'stuck:terrain-0000'
+  const grant = (left: number, jobs?: number[]) => ({ ...cleared(left, GRANT), ...(jobs ? { jobs } : {}) })
+  const ask = (over: object = {}) => ({ id: 13, run: '', why: 'which map?', at: AFTER, blocks: 2, ...over })
+  const answered = (over: object = {}) => ask({ answered: true, ...over })
+  const idle = (over: Partial<BoardSession>) => session('terrain', { idleMinutes: 12, ...over })
+  const run = (s: BoardSession, mode?: string) => {
+    const b = board([s])
+    return decide(inputs(mode ? withMode(b, mode) : b, { nudge: true }))
+  }
+  const stalled = (d: ReturnType<typeof decide>) => d.nudges.length > 0 || keys(d.wake).some(k => k.startsWith('stalled:'))
+  const isStuck = (d: ReturnType<typeof decide>) => keys(d.wake).includes(KEY)
+
+  test('a cleared idle session whose only ask is answered is stalled (Carry on), never stuck on the user', () => {
+    const d = run(idle({ cleared: grant(1, [2]), asks: [answered()] }))
+    expect(stalled(d)).toBe(true)
+    expect(isStuck(d)).toBe(false)
+  })
+
+  test('guard: the same ask unanswered still holds it, stuck on the user', () => {
+    const d = run(idle({ cleared: grant(1, [2]), asks: [ask()] }))
+    expect(stalled(d)).toBe(false)
+    expect(isStuck(d)).toBe(true)
+  })
+
+  test('an older sessions.py (no jobs on the grant): an answered ask holds nothing', () => {
+    expect(stalled(run(idle({ cleared: grant(1), asks: [answered({ blocks: null })] })))).toBe(true)
+  })
+
+  test('autonomous: an answered ask holds neither the session nor its job', () => {
+    expect(stalled(run(idle({ cleared: grant(1), asks: [answered({ blocks: null })] }), 'autonomous'))).toBe(true)
+    const tied = idle({ cleared: grant(1), status: status({ nextJobs: [2], next: ['j2'] }), asks: [answered()] })
+    expect(stalled(run(tied, 'autonomous'))).toBe(true)
+  })
+
+  test('the stuck wake names the newest open ask, never an answered one', () => {
+    const asks = [ask({ id: 14, why: 'which gun?', at: GRANT }), answered()]
+    const text = run(idle({ cleared: grant(1, [2]), asks })).wake?.find(r => r.key === KEY)?.text ?? ''
+    expect(text).toContain('which gun?')
+    expect(text).not.toContain('which map?')
+  })
+
+  test('a stuck line on the user that is an answered ask\'s question holds nothing: stalled, no needs-you toast', () => {
+    const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'which map?', stuckOn: 'user' }), asks: [answered()] })
+    const d = run(s)
+    expect(stalled(d)).toBe(true)
+    expect(isStuck(d)).toBe(false)
+    expect(d.toasts.some(t => t.title.includes('needs you'))).toBe(false)
+  })
+
+  test('guard: a stuck line on the user with another text still holds', () => {
+    const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'which gun?', stuckOn: 'user' }), asks: [answered()] })
+    const d = run(s)
+    expect(stalled(d)).toBe(false)
+    expect(isStuck(d)).toBe(true)
+  })
+
+  test('a stuck wake told for an ask is forgotten once the ask is answered', () => {
+    const s = idle({ cleared: grant(1, [2]), asks: [ask()] })
+    const first = decide(inputs(board([s])))
+    expect(keys(first.wake)).toContain(KEY)
+    const busy = { ...s, isBusy: true, idleMinutes: 0, asks: [answered()] }
+    const after = decide(inputs(board([busy]), { memory: first.memory, now: NOW + 5 * MIN }))
+    expect(after.memory.delivered[KEY]).toBeUndefined()
+  })
+})
