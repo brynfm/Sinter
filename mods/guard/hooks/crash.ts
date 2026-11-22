@@ -8,7 +8,9 @@
 // the refusal. Every failure is logged either way.
 // Known limit (j112 review M4): the streak lives in the mod's worker; a command that kills the worker starts it again
 // at zero, so that one command stays refused.
-// `onFailure: "block"` (2.1.295) is for settings command hooks; a mod's equivalent is its `.catch` (shellCatch).
+// `onFailure: "block"` is for settings hooks: command, HTTP (2.1.295), `mcp_tool` (2.1.328); without it a Code Mode
+// PreToolUse error no longer refuses (2.1.329). A mod's equivalent is its `.catch` (shellCatch). CIDE's settings hooks
+// (settings/shared.json) stay fail open: none guards; the AskUserQuestion one only reroutes a dialog (j135).
 
 export const CRASHES_BEFORE_OPEN = 3
 
