@@ -17,11 +17,12 @@ policy kept on the server leaves nothing to find, so pass `--sandbox` to `instal
 
 A machine list says what a machine gets: `--machine <name>` takes one of CIDE's, named by kind (`machines/*.json`:
 `windows`, `macos`, `linux` for a remote Linux host, `linux-sandbox` for one whose policy sandboxes Bash and blocks
-marketplaces); `--machine-file "<file>"` takes your own whole list (default `"<cide>/machine.local.json"`, which the
-guided setup writes). `--root "<folder>"` names your projects folder; it must exist, and the install records it. A
-list name CIDE has since renamed installs the list it became, and the plan says so, once your local list (below)
-holds that machine's projects folder and profile: until then install refuses, writes nothing and shows the file to
-write. It refuses the same way while the projects folder would move, unless `--root` names the new one.
+marketplaces, `cloud` for a Claude Code cloud session, below); `--machine-file "<file>"` takes your own whole list
+(default `"<cide>/machine.local.json"`, which the guided setup writes). `--root "<folder>"` names your projects folder;
+it must exist, and the install records it. A list name CIDE has since renamed installs the list it became, and the plan
+says so, once your local list (below) holds that machine's projects folder and profile: until then install refuses,
+writes nothing and shows the file to write. It refuses the same way while the projects folder would move, unless
+`--root` names the new one.
 
 Your own bits on a kind list: a kind list holds no profile (the profile rule's lines stay generic) and no projects
 folder of yours. Put yours in `<cide>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
@@ -102,7 +103,27 @@ the kind list. An example, placeholders in angle brackets:
 Claude chat (claude.ai in a browser, the Claude desktop app) and Claude Code on the web take CIDE as a pack of its
 skills. The owner builds the pack: `python cide.py chat-pack` on a clone writes a `cide-chat-<date>-<commit>` folder
 next to the CIDE folder, and the owner passes that folder on. You install it as its `HOW-TO.md` (`chat/HOW-TO.md` here)
-says, which also lists the skills and what to turn on in chat first.
+says, which also lists the skills and what to turn on in chat first. A Claude Code cloud session can also take the
+skills by install, as the next section says.
+
+## Claude Code cloud sessions
+
+A Claude Code cloud session (claude.ai/code) starts on a fresh Linux machine each time, without CIDE's skills. To
+have them there, add CIDE as one of the cloud environment's repositories, and put this line in its setup script:
+
+```sh
+if [ -d /home/user/cide ]; then python3 /home/user/cide/cide.py install --machine cloud --apply; fi
+```
+
+`/home/user/cide` is where a session cloned CIDE so far; run `ls /home/user` in a session to check yours.
+
+The `cloud` list installs CIDE's skills, the third-party skills, the agents and CLAUDE.md (the rules) into
+`~/.claude`. It leaves out hooks, settings.json, plugins, marketplaces and VS Code extensions, and needs no git,
+terminal or answers. The setup script's result is cached, so a CIDE update reaches new sessions once the environment
+is rebuilt.
+
+Not yet tried in a real session: Claude Code's documentation says a CLAUDE.md the setup script writes is loaded, but
+not whether skills in `~/.claude` are. In a new session, check that `/skills` lists CIDE's skills.
 
 ## Google Antigravity
 

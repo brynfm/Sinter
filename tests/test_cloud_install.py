@@ -1,0 +1,78 @@
+"""j131 (#38): `cide.py install --machine cloud --apply` from a Claude Code cloud session's setup script: unattended,
+skills, agents and CLAUDE.md only (`"install": "files"`), no hooks, settings, notice copy or extensions; the second run
+writes nothing. Runs a copy of this working tree's tracked files as its own process."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helpers import World
+from test_linux_install import tracked_copy
+from cidelib import config
+
+SEEDED = b'{"theme": "dark"}'
+
+
+def test_a_cloud_apply_writes_only_skills_agents_and_claude_md_and_a_second_writes_nothing(tmp_path):
+    cide, home, empty_bin = tmp_path / 'CIDE', tmp_path / 'home', tmp_path / 'bin'
+    tracked_copy(cide)
+    claude = home / '.claude'
+    claude.mkdir(parents=True)
+    empty_bin.mkdir()
+    (claude / 'settings.json').write_bytes(SEEDED)
+    env = {'HOME': str(home), 'USERPROFILE': str(home), 'CLAUDE_CONFIG_DIR': str(claude), 'PATH': str(empty_bin)}
+    if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start
+        env['SYSTEMROOT'] = os.environ['SYSTEMROOT']
+    runs = [subprocess.run([sys.executable, str(cide / 'cide.py'), 'install', '--machine', 'cloud', '--apply'],
+                           cwd=cide, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           encoding='utf-8', timeout=120) for _ in range(2)]
+    for run in runs:
+        assert run.returncode == 0, run.stdout + run.stderr
+    first, second = runs[0].stdout, runs[1].stdout
+    assert 'Written: ' in first
+    for rel in ('skills/sessions/SKILL.md', 'skills/brainstorming/SKILL.md', 'agents/lean-worker.md', 'CLAUDE.md'):
+        assert (claude / rel).is_file(), rel
+    assert not (claude / 'hooks').exists()
+    assert not (claude / 'cide' / 'notice').exists()
+    assert (claude / 'settings.json').read_bytes() == SEEDED
+    assert 'settings:' not in first and 'VS Code' not in first and 'packs' not in first
+    assert 'Nothing to write; the record is up to date.' in second
+
+
+def files_world(tmp_path, install='files'):
+    """A World whose list says `install`, with a shared setting and a hook CIDE ships: what a full install writes."""
+    world = World(tmp_path)
+    world.machine({'system': 'linux', 'python': 'python3', 'install': install, 'skills': [], 'third_party': [],
+                   'rules': ['one'], 'settings': {'env': {'X': '1'}}})
+    world.shared({'theme': 'dark', 'cide:retire': {'hooks': [], 'files': ['{claude}/hooks/old.py'],
+                                                   'settings': ['old']}})
+    world.cide_file('hooks/notice.py', 'print(1)\n')
+    world.cide_file('cidelib/config.py', '# copy\n')
+    world.cide_file('agents/worker.md', '# Worker\n')
+    return world
+
+
+def test_a_files_install_wants_no_hook_no_notice_copy_and_no_setting(tmp_path):
+    world = files_world(tmp_path)
+    context = config.load(world.cide, world.env, 'home')
+    assert set(config.desired(context)) == {'agents/worker.md', 'CLAUDE.md'}
+    assert config.desired_settings(context) == {}
+
+
+def test_a_files_install_leaves_settings_json_and_retired_files_alone(tmp_path):
+    world = files_world(tmp_path)
+    world.live_file('settings.json', '{"old": 1}')
+    world.live_file('hooks/old.py', 'x\n')
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0, out
+    assert world.live_bytes('settings.json') == b'{"old": 1}'
+    assert world.live_bytes('hooks/old.py') == b'x\n'
+    assert world.live_bytes('agents/worker.md') == b'# Worker\n'
+
+
+def test_an_install_key_other_than_files_is_refused(tmp_path):
+    world = files_world(tmp_path, install='bogus')
+    with pytest.raises(config.Refusal, match='"install"'):
+        config.load(world.cide, world.env, 'home')

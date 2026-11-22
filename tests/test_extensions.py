@@ -208,6 +208,9 @@ def test_every_machine_needs_claude_code_and_cides_own_two():
     # VS Code machine (README step 6), and listed it showed in every plan as still to install (CIDE #4).
     for path in sorted((ROOT / 'machines').glob('*.json')):
         machine = json.loads(path.read_text(encoding='utf-8'))
+        if machine.get('install') == 'files':  # j131 cloud: no VS Code there, so no extension list at all
+            assert 'vscode_extensions' not in machine, path.name
+            continue
         needed = {name.lower() for name in machine['vscode_extensions']}
         assert {'anthropic.claude-code', 'cide.claude-board'} <= needed, path.name
         assert ('cide.cide-look' in needed) is not bool(machine.get('remote')), path.name

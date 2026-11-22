@@ -9,8 +9,8 @@ from pathlib import Path
 from cidelib import extensions
 from cidelib import settings as owned_settings
 from cidelib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
-                            expand, harness_flag, list_line, local_list, posix, read_json, refuse_into_plugin,
-                            refuse_links, sessions_notes)
+                            expand, files_only, harness_flag, list_line, local_list, posix, read_json,
+                            refuse_into_plugin, refuse_links, sessions_notes)
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
 CHANGES = (ADD, REPLACE, REMOVE, RETIRE, EDITED)
@@ -131,7 +131,9 @@ def build(ctx, record: Record) -> list:
         if live is not None:
             items.append(Item(item_id, REMOVE, live) if sha(live) == record.files[item_id]
                          else Item(item_id, EDITED, live, None, 'edited here'))
-    if ctx.harness == ANTIGRAVITY:  # no retired Claude files, no settings.json in a plugin
+    # No retired Claude files, no settings.json in a plugin; files-only (j131): settings.json and the retired hooks
+    # stay as they are.
+    if ctx.harness == ANTIGRAVITY or files_only(ctx):
         return items
     for raw in ctx.retire['files']:
         item_id = _inside(ctx, expand(raw, ctx.values))
