@@ -149,6 +149,15 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "private-names",
+      "budget_seconds": 20,
+      "paths": ["**"],
+      "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "-k",
+                  "private_name", "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "private-data-page",
       "budget_seconds": 30,
       "paths": ["skills/private-data/**"],
