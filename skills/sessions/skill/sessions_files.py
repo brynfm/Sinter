@@ -8,6 +8,7 @@ import dataclasses
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -21,7 +22,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
     is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
-    read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
+    read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
+    _stuck_kind, _text)
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -114,6 +116,28 @@ def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
     """The asks that wait on the user (j142): one with an answer recorded waits on its session, to read it; as the
     phone list, the roadmap count and the dashboard's Needs you count."""
     return [item for item in asks if not item.answer]
+
+
+ASK_NAME = re.compile(r'(?<!\w)a(\d+)(?!\w)')  # `a3` in a stuck line: that ask
+
+
+def answered_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:
+    """A stuck line on the user that an answered ask stands for (j142): its question (`status --stuck --on user` made
+    the ask with that `why`) or a line naming it (`... (ask a3)`). It waits on its session, as asks_on_user."""
+    if status is None or _stuck_kind(status) != 'user':
+        return False
+    named = set(map(int, ASK_NAME.findall(status.stuck)))
+    return any(item.answer and ((not item.run and item.why == status.stuck) or item.id in named) for item in asks)
+
+
+def stuck_holds(status: Status | None, asks: Iterable[Ask]) -> bool:
+    """The stuck line holds its session: set, and no answered ask's question."""
+    return status is not None and bool(status.stuck) and not answered_stuck(status, asks)
+
+
+def stuck_on_user(status: Status | None, asks: Iterable[Ask]) -> bool:
+    """The stuck line waits on the user: on the user, and no answered ask's question."""
+    return _stuck_kind(status) == 'user' and not answered_stuck(status, asks)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -369,8 +393,8 @@ def last_job_id(project: Path) -> int:
 
 
 def last_ask_id(project: Path) -> int:
-    """The highest ask id the project holds or held (d111): a new ask's id passes it. Read on the command's write
-    transaction when it claimed this project (spec J8), the one its ask is stored on."""
+    """The highest ask id the project holds or held (d111): a new ask's id passes it. Race-free only inside
+    sessions.main (its claim, spec J8): read on the command's write transaction, the one its ask is stored on."""
     with _reading(project) as conn:
         if conn is not None:
             return store.last_ask_id(conn)

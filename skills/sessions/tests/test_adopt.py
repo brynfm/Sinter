@@ -219,3 +219,12 @@ def test_a_question_not_carried_is_named_by_its_why(tmp_path, capsys):
     setting(tmp_path, mine=mine, theirs=theirs)
     adopt(tmp_path)
     assert 'Not carried (at most 5 wait): Which scope?. Tell the user.' in capsys.readouterr().out
+
+
+# Review M1: an adopted session's askLast stays held with no ask to carry (d111): the next ask passes it.
+def test_adopting_a_session_with_no_asks_keeps_its_last_ask_id(tmp_path):
+    setting(tmp_path, mine={'asks': [], 'askLast': 0}, theirs={'asks': [], 'askLast': 9})
+    assert adopt(tmp_path) == 0
+    assert read_file(tmp_path)['askLast'] == 9
+    assert sessions.run_ask(tmp_path, me(tmp_path), NOW, None, 'Which scope?', None, state_of=alive) == 0
+    assert [item['id'] for item in read_file(tmp_path)['asks']] == [10]

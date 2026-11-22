@@ -1819,6 +1819,25 @@ describe('an answered ask waits on its session, not the user (j142)', () => {
     expect(isStuck(d)).toBe(true)
   })
 
+  test('a stuck line sessions.py marks stuckAnswered holds nothing, whatever its text', () => {
+    const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'map choice', stuckOn: 'user', stuckAnswered: true }),
+      asks: [answered()] })
+    expect(stalled(run(s))).toBe(true)
+  })
+
+  test('a stuck line naming an answered ask (ask a13) holds nothing; naming an open one still holds (review M4)', () => {
+    const line = (asks: object[]) =>
+      idle({ cleared: grant(1, [2]), status: status({ stuck: 'draft awaits the user (ask a13)', stuckOn: 'user' }), asks } as Partial<BoardSession>)
+    expect(stalled(run(line([answered()])))).toBe(true)
+    expect(isStuck(run(line([ask()])))).toBe(true)
+  })
+
+  test('an answered ask raises no asks-you toast, even on a fresh memory (review M2)', () => {
+    const asksYou = (d: ReturnType<typeof decide>) => d.toasts.some(t => t.title.includes('asks you'))
+    expect(asksYou(run(idle({ asks: [answered()] })))).toBe(false)
+    expect(asksYou(run(idle({ asks: [ask()] })))).toBe(true)
+  })
+
   test('a stuck wake told for an ask is forgotten once the ask is answered', () => {
     const s = idle({ cleared: grant(1, [2]), asks: [ask()] })
     const first = decide(inputs(board([s])))

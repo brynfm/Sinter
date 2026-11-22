@@ -10,7 +10,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import ACTIVE_MINUTES, GRANT_MAX, _line, process_state, Refusal, _stamp, State, UNKNOWN_ADDRESS, Who
-from sessions_files import asks_on_user, load_session_files, _reading, SessionFile
+from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
@@ -288,7 +288,7 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
     entry_jobs = set(_named(entry['tasks']))
     asks = [item for item in asks_on_user(file.asks if file is not None else ())  # j142: answered: not the user's
             if not per_job or item.turn or item.blocks is None or item.blocks in entry_jobs]
-    stuck = status is not None and bool(status.stuck) and (
+    stuck = status is not None and file is not None and stuck_holds(status, file.asks) and (  # j142: answered: none
         not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
     waiting_on = [after for n in open_jobs if n in held for after in _holds(root, n) if after not in open_jobs]
     blocker = ('parked' if park_of(coordinator, row.session_id, file, now) is not None else
@@ -325,7 +325,7 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
             park_of(coordinator, row.session_id, file, now) is not None):
         return False
     status = file.status
-    stuck = status is not None and bool(status.stuck)
+    stuck = stuck_holds(status, file.asks)  # j142: an answered ask's question holds nothing
     stuck_job = status.stuck_job if stuck and status is not None else None
     on_user = asks_on_user(file.asks)  # j142: an answered ask waits on this session, holds nothing
     tied = ({item.blocks for item in on_user if not item.turn and item.blocks is not None}
