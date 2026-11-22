@@ -362,6 +362,16 @@ def last_job_id(project: Path) -> int:
         return store.last_job_id(conn) if conn is not None else 0
 
 
+def last_ask_id(project: Path) -> int:
+    """The highest ask id the project holds or held (d111): a new ask's id passes it. Read on the command's write
+    transaction when it claimed this project (spec J8), the one its ask is stored on."""
+    with _reading(project) as conn:
+        if conn is not None:
+            return store.last_ask_id(conn)
+    return max([0, *(number for file in _json_session_files(project).values()
+                     for number in (file.ask_last, *(item.id for item in file.asks)))])
+
+
 @dataclasses.dataclass
 class _Writes:
     """A command's one write transaction on its own project's database (spec J8): claimed by _session_caller,

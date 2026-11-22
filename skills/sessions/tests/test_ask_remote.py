@@ -243,11 +243,13 @@ def test_answer_survives_the_sessions_own_ask_write(crewed, capsys):
 
 
 def test_two_sessions_holding_the_same_ask_id_keep_their_own_text_and_answer(crewed, capsys):
-    """j142: ask ids count per session, so guns and ships each hold a1. A relayed answer is guns a1's alone: ships a1
-    stays open with its own text, on the board too, and reading guns' answer closes guns a1 only."""
+    """j142: ask ids counted per session before d111, so guns and ships may each still hold a1. A relayed answer is
+    guns a1's alone: ships a1 stays open with its own text, on the board too, and reading guns' answer closes guns a1
+    only."""
     from test_board_json import board_json, session
-    ask(crewed, why=QUESTION)
-    ask(crewed, sid=SID_B, pid=101, why='Paint it red?')
+    put_file(crewed, SID_A, 'Guns.', starts=STARTS, asks=[{'id': 1, 'run': '', 'why': QUESTION, 'at': GRANTED}],
+             askLast=1)
+    put_file(crewed, SID_B, 'Ships.', asks=[{'id': 1, 'run': '', 'why': 'Paint it red?', 'at': GRANTED}], askLast=1)
     assert [(item['id'], item['why']) for item in asks(crewed)] == [(1, QUESTION)]
     assert [(item['id'], item['why']) for item in asks(crewed, SID_B)] == [(1, 'Paint it red?')]
     relay(crewed, 'a1')
@@ -267,6 +269,33 @@ def test_two_sessions_holding_the_same_ask_id_keep_their_own_text_and_answer(cre
     assert [(item['id'], item['why'], item.get('answer')) for item in asks(crewed, SID_B)] == [
         (1, 'Paint it red?', 'Grey.')]
     assert answers_kept(crewed) == [(1, 'Grey.', SID_C)]
+
+
+def test_ask_ids_count_across_the_project(crewed, capsys):
+    """d111: two sessions asking in turn get a1 and a2, the coordinator's ask on a card a3; never a1 twice."""
+    ask(crewed, why=QUESTION)
+    ask(crewed, sid=SID_B, pid=101, why='Paint it red?')
+    ask(crewed, sid=SID_C, pid=102, for_session='ships', why='Which hull?', also=True)
+    assert 'as ships a3' in capsys.readouterr().out
+    assert [item['id'] for item in asks(crewed)] == [1]
+    assert [item['id'] for item in asks(crewed, SID_B)] == [2, 3]
+    ask(crewed, sid=SID_B, pid=101, done='a3')
+    ask(crewed, why='Which barrel?')
+    assert [item['id'] for item in asks(crewed)] == [1, 4]  # a3 done: its number stays given
+
+
+def test_a_sessions_own_ask_takes_its_id_in_the_write_that_stores_it(crewed, monkeypatch):
+    """d111: the project's last id is read on the command's one write transaction (spec J8), the one its record is
+    written on, so a second writer waits and never takes the same id."""
+    seen = []
+    last, write = store.last_ask_id, store.write_session
+    monkeypatch.setattr(store, 'last_ask_id', lambda conn: seen.append(('read', conn, conn.in_transaction))
+                        or last(conn))
+    monkeypatch.setattr(store, 'write_session', lambda conn, *rest, **options: seen.append(('write', conn, True))
+                        or write(conn, *rest, **options))
+    assert sessions._in_scope(lambda: ask(crewed, why=QUESTION)) == 0  # one command, as sessions.main runs it
+    assert [what for what, _, _ in seen] == ['read', 'write']
+    assert seen[0][1] is seen[1][1] and seen[0][2]
 
 
 def test_answer_readable_after_remote_off(crewed, capsys):

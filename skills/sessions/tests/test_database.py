@@ -320,10 +320,48 @@ def test_add_ask_stores_detail_and_at_pc(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
     with sessions._writing(project(tmp_path)) as conn:
-        store.add_ask(conn, SID_A, {'id': 1, 'why': 'Which?', 'at': '2026-10-06T20:00:00Z', 'detail': 'A: x',
-                                    'atPc': True})
+        assert store.add_ask(conn, SID_A, {'why': 'Which?', 'at': '2026-10-06T20:00:00Z', 'detail': 'A: x',
+                                           'atPc': True}) == 1
     assert read_file(tmp_path)['asks'] == [{'id': 1, 'run': '', 'why': 'Which?', 'at': '2026-10-06T20:00:00Z',
                                             'detail': 'A: x', 'atPc': True}]
+
+
+def test_ask_ids_continue_past_every_id_the_project_holds_or_held(tmp_path):
+    """d111: one past the highest id any session holds (an old duplicate pair too) or held (a dropped ask's, in
+    ask_last): a bare a<N> then names one ask, and no number is given twice."""
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', asks=[ASK], askLast=3)
+    put_file(tmp_path, SID_B, 'Ships.', asks=[ASK, {**ASK, 'id': 7, 'why': 'Hull?'}])  # a3 twice: kept as is
+    put_file(tmp_path, SID_C, 'Terrain.', askLast=9)  # a9 dropped
+    with sessions._writing(project(tmp_path)) as conn:
+        assert store.last_ask_id(conn) == 9
+        assert store.add_ask(conn, SID_A, {'why': 'Which?', 'at': '2026-10-06T20:00:00Z'}) == 10
+        assert store.add_ask(conn, SID_B, {'why': 'Paint?', 'at': '2026-10-06T20:00:00Z'}) == 11
+    assert [item['id'] for item in read_file(tmp_path, SID_A)['asks']] == [3, 10]
+    assert [item['id'] for item in read_file(tmp_path, SID_B)['asks']] == [3, 7, 11]
+
+
+def test_ask_id_allocation_and_insert_are_one_transaction(tmp_path, monkeypatch):
+    """d111: the id is read and the ask written under one write lock, so a second writer waits and gets the next id;
+    a write rolled back gives no id away."""
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.')
+    put_file(tmp_path, SID_B, 'Ships.')
+    monkeypatch.setattr(store, 'BUSY_SECONDS', 0.1)
+    second = store.connect(db(tmp_path))
+    try:
+        with sessions._writing(project(tmp_path)) as conn:
+            assert store.add_ask(conn, SID_A, {'why': 'Which?', 'at': '2026-10-06T20:00:00Z'}) == 1
+            with pytest.raises(store.StoreBusy):
+                store.begin_write(second)
+        store.begin_write(second)
+        assert store.add_ask(second, SID_B, {'why': 'Paint?', 'at': '2026-10-06T20:00:00Z'}) == 2
+        store.rollback(second)
+        store.begin_write(second)
+        assert store.add_ask(second, SID_B, {'why': 'Paint?', 'at': '2026-10-06T20:00:00Z'}) == 2
+        store.commit(second)
+    finally:
+        second.close()
 
 
 def test_free_text_is_stripped_and_refuses_empty_long_and_control_characters():

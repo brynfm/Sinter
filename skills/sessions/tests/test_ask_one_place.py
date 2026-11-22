@@ -40,7 +40,7 @@ def test_a_session_asking_for_a_command_the_coordinator_asked_for_takes_it_over(
     ask(project, SID_C, 102, run=PUSH)
     capsys.readouterr()
     ask(project, SID_A, 100, run=PUSH)
-    assert asks(project, SID_A) == [(1, PUSH)] and asks(project, SID_C) == []
+    assert asks(project, SID_A) == [(2, PUSH)] and asks(project, SID_C) == []  # d111: ids count across the project
     assert 'The coordinator asked for it too (a1); that ask is dropped: one ask per action.' in capsys.readouterr().out
 
 
@@ -48,7 +48,7 @@ def test_another_command_or_a_question_is_no_copy(project):
     ask(project, SID_A, 100, run=PUSH)
     ask(project, SID_C, 102, run='git push origin dev')
     ask(project, SID_C, 102, why='Push now?')
-    assert asks(project, SID_C) == [(1, 'git push origin dev'), (2, '')]
+    assert asks(project, SID_C) == [(2, 'git push origin dev'), (3, '')]  # d111: guns holds a1
 
 
 def test_done_on_a_command_clears_every_ask_for_it(project, capsys):
@@ -58,8 +58,8 @@ def test_done_on_a_command_clears_every_ask_for_it(project, capsys):
     ask(project, SID_B, 101, run='git push origin dev')
     capsys.readouterr()
     assert ask(project, SID_A, 100, done='a1') == 0
-    assert asks(project, SID_A) == [] and asks(project, SID_B) == [(2, 'git push origin dev')]
-    assert capsys.readouterr().out == 'Done: a1. Cleared with it: ships a1.\n'
+    assert asks(project, SID_A) == [] and asks(project, SID_B) == [(3, 'git push origin dev')]  # d111
+    assert capsys.readouterr().out == 'Done: a1. Cleared with it: ships a2.\n'
 
 
 def test_ran_clears_every_ask_for_that_command_from_any_session(project, capsys):
@@ -68,7 +68,7 @@ def test_ran_clears_every_ask_for_that_command_from_any_session(project, capsys)
     ask(project, SID_B, 101, run='git push origin dev')
     capsys.readouterr()
     assert ask(project, SID_C, 102, ran='git push  origin main') == 0
-    assert asks(project, SID_A) == [] and asks(project, SID_B) == [(1, 'git push origin dev')]
+    assert asks(project, SID_A) == [] and asks(project, SID_B) == [(2, 'git push origin dev')]  # d111
     assert capsys.readouterr().out == 'Cleared: guns a1.\n'
     assert ask(project, SID_C, 102, ran=PUSH) == 0
     assert capsys.readouterr().out == 'No ask waits for that command.\n'

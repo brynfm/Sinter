@@ -24,7 +24,7 @@ from sessions_base import (
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
-    Ask, Entry, free_text, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    Ask, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
@@ -331,7 +331,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     payload['status'] = {**fields, 'at': _stamp(now)}
     # j444: the question outlives the line (a go start, a new line): an ask. A line naming an open ask is that ask.
     if stuck_line and word == 'user' and not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
-        _put_ask(payload, mine, stuck_line, now, blocks=tied)
+        _put_ask(payload, mine, stuck_line, now, blocks=tied, project=caller.root)
     _write_own(caller, payload, previous, 'save the status line')
     listed, notices = _write_next(caller, mine, listing, now) if listing is not None else ('', [])
     if doing is not None and fields['doing']:
@@ -427,7 +427,7 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
     if address:
         raise Refusal('A question names other sessions by name, as the listing does, never by address: '
                       f'addresses change at every restart. This one mentions {address}.')
-    number = _put_ask(payload, mine, line, now, turn=True)
+    number = _put_ask(payload, mine, line, now, turn=True, project=caller.root)
     if number is None:
         print('Asks full: not recorded.')
         return 0
@@ -544,10 +544,12 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
 
 
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
-             turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None) -> int | None:
+             turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None, *,
+             project: Path) -> int | None:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
     (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
-    turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask."""
+    turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask. A new id passes
+    every id `project` holds or held (d111), read on the command's write transaction."""
     asks = payload['asks']
     tie = {'blocks': blocks} if blocks is not None and not turn else {}
     same = next((item for item in asks if item['why'] == why and item['run'] == run), None)
@@ -560,7 +562,7 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
         if oldest is None:
             return None
         asks.remove(oldest)
-    number = 1 + max([payload.get('askLast') or 0, *(item['id'] for item in asks)])
+    number = 1 + max([payload.get('askLast') or 0, *(item['id'] for item in asks), last_ask_id(project)])
     job = mine.current_job if mine is not None else None
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
                  **({'turn': True} if turn else {}), **({'detail': detail} if detail else {}),
@@ -769,10 +771,9 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     if len(held) >= ASKS_MAX:
         raise Refusal(f'At most {ASKS_MAX} things wait for the user from one session: {who.name} has '
                       f'{_ask_ids(held)}. One must be done first.')
-    number_given = 1 + max([target.ask_last, *(item.id for item in held)])
-    with _writing(caller.root) as conn:
-        store.add_ask(conn, who.session_id, {'id': number_given, 'why': line, 'at': _stamp(now),
-                                             'job': target.current_job, 'detail': full, 'atPc': at_pc is not None})
+    with _writing(caller.root) as conn:  # d111: the id is taken in the write that stores the ask
+        number_given = store.add_ask(conn, who.session_id, {'why': line, 'at': _stamp(now), 'job': target.current_job,
+                                                            'detail': full, 'atPc': at_pc is not None})
     stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
@@ -906,7 +907,8 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
         else:
             taken = [(file, item) for file, item in copies if _holds_role(file.session_id, file, coordinator)]
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
-    number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied)
+    number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied,
+                      project=caller.root)
     if number is None:
         raise Refusal(f'At most {ASKS_MAX} things wait for the user: you have {_ask_ids(asks)}. Mark the ones '
                       'done with ask --done <id> first.')
