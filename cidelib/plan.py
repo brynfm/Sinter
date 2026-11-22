@@ -114,7 +114,15 @@ def _judge(item_id, live, new, recorded, same, digest):
     return Item(item_id, EDITED, live, new, why)
 
 
+FULL_RECORD_PREFIXES = ('hooks/', 'cide/notice/')  # files a full install records and a files-only one never wants
+
+
 def build(ctx, record: Record) -> list:
+    if files_only(ctx) and (record.settings or any(item_id.startswith(FULL_RECORD_PREFIXES)
+                                                   for item_id in record.files)):
+        # j131 review: removing the hooks while settings.json (no longer owned) still runs them breaks every session
+        raise Refusal('This machine has a full CIDE install; a files-only list would leave settings.json hooks '
+                      'pointing at removed files. Run cide.py uninstall first, or keep the full list.')
     items = []
     wants = desired(ctx)
     if ctx.harness == ANTIGRAVITY:

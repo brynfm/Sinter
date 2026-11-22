@@ -36,7 +36,7 @@ a merge or a release. Usage is spent evenly across the week, on the cheapest met
 | Where | Rules | Skills | Sessions | Mods | How to install |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" below |
-| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
+| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md. Or `cide.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
 | Claude chat (claude.ai, desktop app) | Pasted into a Project, and the working-habits skill | Most | No | No | The owner builds the pack with `cide.py chat-pack` and gives you the folder; then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
 | Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (macOS and Linux, not yet checked live) | INSTALL.md, "Google Antigravity" |

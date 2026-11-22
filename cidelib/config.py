@@ -596,6 +596,12 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
         machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
     if INSTALL_KEY in machine and machine[INSTALL_KEY] != INSTALL_FILES:
         raise Refusal(f'"{INSTALL_KEY}" in {label} must be "{INSTALL_FILES}", or left out for the full install.')
+    if machine.get(INSTALL_KEY) == INSTALL_FILES:  # j131 review: a setting there would be dropped without a word
+        for key in ('settings', SETTINGS_REMOVE):
+            if machine.get(key):
+                named = posix(overlay[0]) if overlay is not None and key in overlay[1] else label
+                raise Refusal(f'"{key}" in {named} does nothing in a files-only install ("{INSTALL_KEY}": '
+                              f'"{INSTALL_FILES}"); remove it.')
     if 'profile' in machine:  # checked whether or not a rule renders it (review I1)
         check_profile(machine['profile'], label)
     machine, profile_added = with_profile_rule(machine)
