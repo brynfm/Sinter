@@ -52,6 +52,14 @@ def test_code_review_labels_map_onto_the_ledger():
         assert needle in text, needle
 
 
+def test_screenshot_reviews_run_on_fable_in_the_full_tier():
+    # j144 (owner, d113): websites and dashboards; Opus near the Fable limit; image-heavy projects stay Opus.
+    agents = read('rules/agents.md')
+    full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
+    row = [line for line in full.split('| Review of ') if line.startswith('screenshots')]
+    assert row and '`fable`' in row[0] and 'near the Fable limit' in row[0] and 'image-heavy' in row[0]
+
+
 def test_carriers_point_at_the_tiers():
     assert 'targeted' in read('agents/lean-worker.md')
     heavy = read('rules/heavy-work.md')

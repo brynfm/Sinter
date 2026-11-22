@@ -9,6 +9,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
 | The same, for the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing) | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one task's implementation | `sonnet` for a small or bounded task; `opus` for a large or risky one | by task, below |
+| Review of screenshots, mockups or charts (websites, dashboards) | `fable`; `opus` near the Fable limit (`sessions.py fable` says) or when Fable refuses; image-heavy projects (a game's many images) stay `opus` | `high` |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
