@@ -1467,31 +1467,6 @@
         "test/recovery.test.js": "an illustrative file name in the example transcript"
       }
     },
-    "dispatching-parallel-agents": {
-      "frontmatter": {
-        "name": "dispatching-parallel-agents",
-        "description": "Use when two or more independent tasks or failures can be worked without shared state or order: one agent per problem, worked in parallel where agents exist."
-      },
-      "pins": {
-        "third-party/superpowers/dispatching-parallel-agents/SKILL.md": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c"
-      },
-      "origin": "superpowers",
-      "surfaces": {
-        "chat": "No parallel agents in chat: work the independent problems one after another in this thread, keeping each problem's findings apart.",
-        "claude_code": "Dispatch one agent per problem with the Agent tool, all in one message so they run at once. On Claude Code on the web the agents share one clone: give each its own files."
-      },
-      "files": [
-        {
-          "path": "SKILL.md",
-          "source": "third-party/superpowers/dispatching-parallel-agents/SKILL.md",
-          "action": "generate",
-          "generator": "frontmatter"
-        }
-      ],
-      "changes": [
-        "Both surface parts added; the text is as upstream."
-      ]
-    },
     "codebase-design": {
       "frontmatter": {
         "name": "codebase-design",
@@ -1901,6 +1876,37 @@
           "action": "copy"
         }
       ]
+    },
+    "routine": {
+      "frontmatter": {
+        "name": "routine",
+        "description": "Use when a task repeats, daily to yearly: makes it a saved routine with a check that proves each run. Not Claude Code's /schedule."
+      },
+      "variant": "chat/skills/routine/SKILL.md",
+      "variant_of": "skills/routine/skill/SKILL.md",
+      "pins": {
+        "skills/routine/skill/SKILL.md": "44850ed723439516f7a0e58726e9dd8435fe54b3113aacb807ddd718156271f3"
+      },
+      "needs": [
+        "private-data"
+      ],
+      "files": [
+        {
+          "path": "routine-template.md",
+          "source": "skills/routine/skill/routine-template.md",
+          "action": "copy"
+        },
+        {
+          "path": "guide.md",
+          "source": "skills/routine/skill/guide.md",
+          "action": "copy"
+        },
+        {
+          "path": "scripts/make_routine.py",
+          "source": "skills/routine/skill/scripts/make_routine.py",
+          "action": "copy"
+        }
+      ]
     }
   },
   "origins": {
@@ -1999,20 +2005,25 @@
     "frontend-design": {
       "why": "packed as design-direction: Anthropic ships an example skill named frontend-design",
       "for": "design-direction"
+    },
+    "dispatching-parallel-agents": {
+      "why": "splits work across helper agents: chat has none; Claude Code cloud sessions get it from the cloud install (machines/cloud.json third_party superpowers)"
     }
   },
   "project_files": {
     "GLOSSARY.md": "the reader's repo file",
     "CLAUDE.md": "the reader's repo file",
     "AGENTS.md": "the reader's repo file",
-    "README.md": "the reader's repo file"
+    "README.md": "the reader's repo file",
+    "routine.md": "the user's routine file"
   },
   "other_skills": {
     "docx": "built-in",
     "xlsx": "built-in",
     "pptx": "built-in",
     "pdf": "built-in",
-    "deep-research": "if present: a wide market scan in project-analysis, on the user's yes"
+    "deep-research": "if present: a wide market scan in project-analysis, on the user's yes",
+    "schedule": "built-in Claude Code command: routines never use it"
   },
   "allow": [
     {

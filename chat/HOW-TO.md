@@ -49,7 +49,6 @@ Planning and building:
 - writing-plans turns a design into a plan of small tasks with their tests.
 - executing-plans works through a plan task by task. Install it with subagent-driven-development and requesting-code-review.
 - subagent-driven-development hands each task of a plan to a fresh helper and reviews it before the next. Install it with requesting-code-review.
-- dispatching-parallel-agents splits independent problems across helpers working at the same time.
 - test-driven-development writes a failing test first, then the code that passes it.
 - verification-before-completion runs the check that proves work is done before Claude says so.
 - requesting-code-review asks for a review of finished work against what it was meant to do.
@@ -70,6 +69,7 @@ Knowledge and tests:
 
 Office work:
 - private-data makes a stand-in of a confidential workbook on your computer, so Claude can build a dashboard or deck without seeing your real data. Install it with stacks.
+- routine turns a task you repeat into a saved routine, with a check that proves each run. You start it by hand each time. Install it with private-data.
 
 For Word, Excel, PowerPoint and PDF files, use Claude's own built-in skills for those formats.
 
