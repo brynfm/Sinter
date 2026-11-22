@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -108,6 +108,12 @@ class Ask:
     answer: str = ''  # the user's words, relayed by the coordinator; read-only here, kept in `ask_answers`
     answered_at: str = ''
     blocks: int | None = None  # the job it holds (`--job`, autonomous mode); None: the whole session. Never a turn's
+
+
+def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
+    """The asks that wait on the user (j142): one with an answer recorded waits on its session, to read it; as the
+    phone list, the roadmap count and the dashboard's Needs you count."""
+    return [item for item in asks if not item.answer]
 
 
 @dataclasses.dataclass(frozen=True)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import _cut, NOT_SET_UP, process_state, Refusal, State, _stamp
-from sessions_files import Ask, load_session_files, SessionFile, _reading, _writing
+from sessions_files import Ask, asks_on_user, load_session_files, SessionFile, _reading, _writing
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
@@ -134,7 +134,7 @@ def _name(directory: Directory, file: SessionFile) -> str:
 def _open_asks(directory: Directory, files: Mapping[str, SessionFile]) -> list[tuple[SessionFile, Ask]]:
     """The asks waiting on the user: those asked in their session's current job (they block it) first, then oldest
     first. An answered ask waits on its session, not on the user."""
-    found = [(file, ask) for file in files.values() for ask in file.asks if not ask.answer]
+    found = [(file, ask) for file in files.values() for ask in asks_on_user(file.asks)]
     return sorted(found, key=lambda item: (item[1].job is None or item[1].job != item[0].current_job, item[1].at,
                                            _name(directory, item[0]), item[1].id))
 
