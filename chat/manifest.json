@@ -1885,7 +1885,7 @@
       "variant": "chat/skills/routine/SKILL.md",
       "variant_of": "skills/routine/skill/SKILL.md",
       "pins": {
-        "skills/routine/skill/SKILL.md": "44850ed723439516f7a0e58726e9dd8435fe54b3113aacb807ddd718156271f3"
+        "skills/routine/skill/SKILL.md": "acf414fe40bfc94e1383b6ab75f0f06ef6ac8b9345c7713ca46df6a371b0ce72"
       },
       "needs": [
         "private-data"
@@ -1906,7 +1906,10 @@
           "source": "skills/routine/skill/scripts/make_routine.py",
           "action": "copy"
         }
-      ]
+      ],
+      "project_files": {
+        "routine.md": "the user's routine file"
+      }
     }
   },
   "origins": {
@@ -2014,8 +2017,7 @@
     "GLOSSARY.md": "the reader's repo file",
     "CLAUDE.md": "the reader's repo file",
     "AGENTS.md": "the reader's repo file",
-    "README.md": "the reader's repo file",
-    "routine.md": "the user's routine file"
+    "README.md": "the reader's repo file"
   },
   "other_skills": {
     "docx": "built-in",

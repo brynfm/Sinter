@@ -34,7 +34,8 @@ All surfaces.
 5. Fill `routine.md` from `routine-template.md` (nine fields, `## Steps`, `## Checks`, `## Proving run`, `## Guide`
    with 3 to 5 lines; `${CLAUDE_SKILL_DIR}/guide.md` shows the tone). Use the exact field values
    `routine-template.md` lists, not the intake words (`upload`, not "upload each time"; `file on my computer`;
-   `when needed`); the file holds `confidential: no`. Run `python ${CLAUDE_SKILL_DIR}/scripts/make_routine.py <routine.md> <out folder>`.
+   `when needed`); the file holds `confidential: no`. Run
+   `python ${CLAUDE_SKILL_DIR}/scripts/make_routine.py <routine.md> <out folder>`.
    - Exit 1 -> relay its one line word for word, fix `routine.md`, run again. Never edit the zip.
    - Exit 2 -> the call was wrong; re-read the command line above and run again.
    - Exit 0 -> hand over `routine-<name>.zip`: upload it in Claude chat under Settings, Capabilities, Skills. Uploads
