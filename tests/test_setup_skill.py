@@ -206,3 +206,10 @@ def test_setup_asks_the_three_profile_questions_and_writes_the_profile():
         assert tier in decisions, tier
     assert 'fall back to `opus`' not in decisions
     assert '`profile`' in ' '.join(step(5).split())
+
+
+def test_after_install_reads_the_status_list_of_broken_files():
+    # j137: /status lists broken agent, skill, command and output-style files and hook matchers that never match
+    # (Claude Code 2.1.327); a session cannot run it, so the user types it.
+    after = ' '.join(step(6).split())
+    assert '`/status`' in after and 'never matches' in after and 'Stop section' in after
