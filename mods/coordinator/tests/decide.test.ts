@@ -1681,3 +1681,62 @@ describe('an ask about another job does not silence a stalled or spent grant (j1
     expect(fires(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 2 })] }), {}, autonomous).stalled).toBe(false)
   })
 })
+
+// j128: a stuck wake names only an ask that bears on the grant (as j126's stalled and spent), once while it stays open.
+describe('the stuck wake counts only asks bearing on the grant, once each (j128)', () => {
+  const GRANT = '2026-10-13T19:00:00Z'
+  const BEFORE = '2026-10-13T18:50:00Z'
+  const AFTER = '2026-10-13T19:30:00Z'
+  const KEY = 'stuck:terrain-0000'
+  const grant = (left: number, jobs?: number[]) => ({ ...cleared(left, GRANT), ...(jobs ? { jobs } : {}) })
+  const ask = (over: object = {}) => ({ id: 13, run: '', why: 'review the terrain calls', at: BEFORE, ...over })
+  const idle = (over: Partial<BoardSession>) => session('terrain', { idleMinutes: 12, ...over })
+  const wake = (s: BoardSession) => decide(inputs(board([s]))).wake
+  const isStuck = (s: BoardSession) => keys(wake(s)).includes(KEY)
+
+  test('an at-PC ask with no job, made before the grant, does not call the session stuck', () => {
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask({ atPc: true })] }))).toBe(false)
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask()] }))).toBe(false)
+  })
+
+  test('an ask blocking another job does not either', () => {
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 1 })] }))).toBe(false)
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask({ job: 1, atPc: true })] }))).toBe(false)
+  })
+
+  test('an ask on a granted job, or one with no job made since the grant, still does', () => {
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 2 })] }))).toBe(true)
+    expect(isStuck(idle({ cleared: grant(1, [2]), asks: [ask({ at: AFTER, atPc: true })] }))).toBe(true)
+  })
+
+  test('the newest ask bearing on the grant is the one named', () => {
+    const asks = [ask({ id: 14, blocks: 2, why: 'which map?' }), ask({ id: 15, blocks: 1, at: AFTER, why: 'which gun?' })]
+    const text = wake(idle({ cleared: grant(1, [2]), asks }))?.find(r => r.key === KEY)?.text ?? ''
+    expect(text).toContain('which map?')
+    expect(text).not.toContain('which gun?')
+  })
+
+  test('an older sessions.py (no jobs on the grant): any ask, as before', () => {
+    expect(isStuck(idle({ cleared: grant(1), asks: [ask({ atPc: true })] }))).toBe(true)
+  })
+
+  test('told once while its ask stays open, though the session works in between', () => {
+    const s = idle({ cleared: grant(1, [2]), asks: [ask({ blocks: 2 })] })
+    const first = decide(inputs(board([s])))
+    expect(keys(first.wake)).toContain(KEY)
+    const busy = decide(inputs(board([{ ...s, isBusy: true, idleMinutes: 0 }]), { memory: first.memory, now: NOW + 5 * MIN }))
+    const again = decide(inputs(board([s]), { memory: busy.memory, now: NOW + 20 * MIN }))
+    expect(keys(again.wake)).not.toContain(KEY)
+    const newer = { ...s, asks: [...s.asks!, ask({ id: 16, blocks: 2, at: AFTER })] }
+    expect(keys(decide(inputs(board([newer]), { memory: again.memory, now: NOW + 22 * MIN })).wake)).toContain(KEY)
+  })
+
+  test('a stuck line that cleared and came back is told again', () => {
+    const s = idle({ cleared: grant(1, [2]), status: status({ stuck: 'which map?' }) })
+    const first = decide(inputs(board([s])))
+    expect(keys(first.wake)).toContain(KEY)
+    const working = { ...s, isBusy: true, idleMinutes: 0, status: status() }
+    const busy = decide(inputs(board([working]), { memory: first.memory, now: NOW + 5 * MIN }))
+    expect(keys(decide(inputs(board([s]), { memory: busy.memory, now: NOW + 20 * MIN })).wake)).toContain(KEY)
+  })
+})

@@ -179,6 +179,23 @@ const waitsOnSomeone = (s: BoardSession, perJob = false, open = false) => {
 }
 // j55: parked (`sessions.py park`): never ready, nudged or woken for. Absent (an older sessions.py) or null: not parked.
 const parked = (s: BoardSession) => s.park != null
+// j126, j128: the asks that bear on a session's grant: tied to a granted job, or with no job (or a turn's) and made at
+// or after the grant (an unparsable time counts as after). No grant, or an older sessions.py naming no jobs: every ask.
+const asksOnGrant = (s: BoardSession): BoardAsk[] => {
+  const asks = s.asks ?? []
+  const jobs = s.cleared?.jobs
+  if (!s.cleared || !jobs) return asks
+  const grantedAt = Date.parse(s.cleared.grantedAt)
+  const sinceGrant = (item: BoardAsk) => {
+    const madeAt = Date.parse(item.at)
+    return Number.isNaN(madeAt) || Number.isNaN(grantedAt) || madeAt >= grantedAt
+  }
+  return asks.filter(item => {
+    if (item.turn) return sinceGrant(item) // the session ended a turn on a question: bears only if asked since the grant
+    const tied = item.blocks ?? item.job
+    return tied != null ? jobs.includes(tied) : sinceGrant(item)
+  })
+}
 
 export const decide = (inputs: Inputs): Decision => {
   const { board, now, usage, coordinator } = inputs
@@ -323,13 +340,14 @@ export const decide = (inputs: Inputs): Decision => {
 
   // Needs you: every question for the user, once each (a prompt once it has waited); a stuck session holding clearance,
   // once, to the coordinator: on a question, or on a command it asked the user to run (once per newest ask), so its
-  // place goes to other work (coordinator.md §4).
+  // place goes to other work (coordinator.md §4). Only an ask bearing on its grant makes it stuck (j128: an old ask
+  // about other work, at-PC or not, called a working session stuck).
   for (const s of sessions) {
     const q = question(s)
     const toastable = stuckKind(s) === 'user' || (s.idleMinutes ?? 0) * MIN >= PROMPT_TOAST_MS
     if (q && toastable)
       raised.push({ who: nameOf(s), key: `needs:${s.id}`, sig: q, toast: { title: `${tagged(s)} needs you`, text: q } })
-    const newest = s.asks?.at(-1)
+    const newest = asksOnGrant(s).at(-1)
     const stuck = stuckText(s)
     const why = stuck || (newest ? (newest.run ? `waits on you to run a command (${newest.why})` : `waits on your answer (${newest.why})`) : '')
     if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !parked(s))
@@ -393,19 +411,8 @@ export const decide = (inputs: Inputs): Decision => {
   // j126 (issue: an open user ask on one job silenced a stall on an unrelated grant): for stalled and spent only, what
   // counts as waiting is what bears on the granted jobs; the same rule attended and autonomous.
   const waitsOnGrant = (s: BoardSession) => {
-    const jobs = s.cleared?.jobs
-    if (!jobs) return waits(s) // an older sessions.py names no jobs: any open ask holds, as before
-    if (isWaiting(s.state) || s.status?.stuck) return true
-    const grantedAt = Date.parse(s.cleared!.grantedAt)
-    const sinceGrant = (item: BoardAsk) => {
-      const madeAt = Date.parse(item.at)
-      return Number.isNaN(madeAt) || Number.isNaN(grantedAt) || madeAt >= grantedAt // unparsable counts as after
-    }
-    return (s.asks ?? []).some(item => {
-      if (item.turn) return sinceGrant(item) // the session ended a turn on a question: waits only if asked since the grant
-      const tied = item.blocks ?? item.job
-      return tied != null ? jobs.includes(tied) : sinceGrant(item)
-    })
+    if (!s.cleared?.jobs) return waits(s) // an older sessions.py names no jobs: any open ask holds, as before
+    return isWaiting(s.state) || Boolean(s.status?.stuck) || asksOnGrant(s).length > 0
   }
 
   // Stalled: clearance left and idle, with nothing to explain it. Two or more at once: one reason. Parked: none (j55).
@@ -660,7 +667,15 @@ export const decide = (inputs: Inputs): Decision => {
     const told = memory.delivered[r.key]
     return told === undefined || told.sig !== r.sig || (r.repeats === true && now - told.at >= REPEAT_MS)
   })
-  for (const key of Object.keys(memory.delivered)) if (!reasons.some(r => r.key === key) && forget(key)) delete memory.delivered[key]
+  // j128: a stuck reason told stays told while its stuck line or ask is still open, though the session worked between.
+  const stuckOpen = (key: string) => {
+    if (!key.startsWith('stuck:')) return false
+    const s = sessions.find(item => `stuck:${item.id}` === key)
+    const sig = memory.delivered[key].sig
+    return s !== undefined && (stuckText(s) === sig || (s.asks ?? []).some(item => item.at === sig))
+  }
+  for (const key of Object.keys(memory.delivered))
+    if (!reasons.some(r => r.key === key) && !stuckOpen(key) && forget(key)) delete memory.delivered[key]
   memory.missing = missing
   const settled = coordinator.lastActiveMs === null || now - coordinator.lastActiveMs >= SETTLE_MS
   let wake: Reason[] | null = null
