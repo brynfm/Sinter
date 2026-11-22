@@ -1795,6 +1795,13 @@ const ensureStarted = ($: EngineInterface) => {
   runTick($)
 }
 
+// j129: one prompt to this session, in a set-up project only; a failed disk check or submit sends nothing and never throws.
+const tellAgentFailed = async ($: EngineInterface, text: string) => {
+  try {
+    if (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)) $.prompt.submit({ text }).catch(() => {})
+  } catch {}
+}
+
 export const register: Register = (on, options) => {
   live.heavyPrograms = parsePrograms(typeof options.heavyPrograms === 'string' ? options.heavyPrograms : '')
   const days = (value: unknown, fallback: number) => {
@@ -2054,8 +2061,7 @@ export const register: Register = (on, options) => {
       deskEnded(live.desk, live.agents, e.agentId)
       deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw
       reportAgents($)
-      if (failed !== null && (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)))
-        $.prompt.submit({ text: agentFailedText(e.agentId, failed.description, failed.at) }).catch(() => {})
+      if (failed !== null) await tellAgentFailed($, agentFailedText(e.agentId, failed.description, failed.at))
     }
     ensureStarted($)
     return next(e)
