@@ -879,6 +879,29 @@ def test_a_tier_full_target_waits_for_the_full_tier_on_its_inputs_but_its_own_pa
     project.repo.write('shared/s.txt', 'again\n')  # an input changed: an old pass is not reused
     assert line_of('RUN', 'b', project.run('--target', 'b').out)
 
+def test_a_new_test_file_in_a_targets_paths_ends_reuse(project):
+    # j133: a record from before the file existed was reused for the run that includes it.
+    assert project.run('--target', 'a').code == 0
+    project.repo.write('a/test_new.py', 'x = 1\n')  # untracked
+    untracked = project.run('--target', 'a')
+    assert line_of('RUN', 'a', untracked.out) and line_of('REUSED', 'a', untracked.out) is None, untracked.out
+    project.repo.commit()  # tracked now, same content: the untracked run's pass is for this content
+    assert line_of('REUSED', 'a', project.run('--target', 'a').out)
+
+
+def test_a_test_file_the_command_names_outside_the_targets_inputs_still_keys_the_id(project):
+    # j133: a game project case: the command runs a file that no path or input of the target lists.
+    data = copy.deepcopy(project.data)
+    data['targets'][0]['command'] = ['{python}', 'a/t.py']
+    project.set_map(data)
+    project.repo.commit()
+    assert project.run('--target', 'a').code == 0
+    data['targets'][0]['command'] = ['{python}', 'a/t.py', 'extra/test_new.py']  # the command now names a new file
+    project.set_map(data)
+    changed = project.run('--target', 'a')
+    assert line_of('RUN', 'a', changed.out) and line_of('REUSED', 'a', changed.out) is None, changed.out
+
+
 def test_a_bare_run_picks_nothing_so_it_is_an_error(project):
     assert project.run('--full').code == 0
     bare = project.run()
