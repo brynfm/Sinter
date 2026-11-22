@@ -175,11 +175,6 @@
     "keyword": "subagent per task"
   },
   {
-    "prompt": "These three failing suites are unrelated: fix them in parallel",
-    "skill": "dispatching-parallel-agents",
-    "keyword": "in parallel"
-  },
-  {
     "prompt": "Design the module's interface for the cache",
     "skill": "codebase-design",
     "keyword": "module's interface"
@@ -233,5 +228,15 @@
     "prompt": "This spreadsheet is confidential: make a summary workbook from it",
     "skill": "private-data",
     "keyword": "confidential"
+  },
+  {
+    "prompt": "This report repeats every month: make it something I can rerun",
+    "skill": "routine",
+    "keyword": "repeats"
+  },
+  {
+    "prompt": "I do this yearly review by hand each time: turn it into one I can reuse",
+    "skill": "routine",
+    "keyword": "yearly"
   }
 ]

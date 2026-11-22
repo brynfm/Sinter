@@ -27,7 +27,7 @@ All nine are needed, one per line, between the two `---` lines. Capital letters 
   check must pass.
 - `## Guide`: 3 to 5 short lines telling the reader how to use the routine.
 
-Every routine is started by hand. routine.md never asks for it to run on a timer or a set schedule.
+Every routine is started by hand. Do not write anything in routine.md about running on a timer or a schedule.
 
 ## Example
 

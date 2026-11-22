@@ -27,7 +27,7 @@ SKILLS = {'website', 'stacks', 'production-change', 'project-analysis', 'humaniz
           'new-project', 'project-design', 'project-report', 'improve-codebase-architecture-cide', 'working-habits',
           'brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development',
           'verification-before-completion', 'requesting-code-review', 'receiving-code-review',
-          'finishing-a-development-branch', 'subagent-driven-development', 'dispatching-parallel-agents',
+          'finishing-a-development-branch', 'subagent-driven-development', 'routine',
           'codebase-design', 'systematic-debugging', 'domain-modeling', 'grilling', 'writing-for-agents',
           'security-audit', 'design-direction', 'private-data'}
 DUPLICATE_PAIRS = {'tdd': 'test-driven-development', 'diagnosing-bugs': 'systematic-debugging',
@@ -900,6 +900,46 @@ def test_private_data_variant_carries_the_rules(real):
     assert chat_pack.ban_hits({'SKILL.md': real[0]['skills/private-data/SKILL.md']}, []) == []
 
 
+ROUTINE_FILES = {'SKILL.md', 'routine-template.md', 'guide.md', 'scripts/make_routine.py'}
+
+
+def test_the_routine_zip_holds_its_files_and_dispatching_parallel_agents_is_gone(real):
+    files, manifest, made = real
+    packed = chat_pack.skills_of(files)
+    assert set(packed['routine']) == ROUTINE_FILES  # routine.md is the user's file: project_files, never packed
+    assert set(entries(made['skills/routine.zip'])) == {f'routine/{path}' for path in packed['routine']}
+    assert 'dispatching-parallel-agents' not in packed and 'dispatching-parallel-agents' in manifest['dropped']
+    assert manifest['dropped']['dispatching-parallel-agents']['why'].startswith('splits work across helper agents')
+    assert 'schedule' in manifest['other_skills'] and 'routine.md' in manifest['project_files']
+    hits = [path for path, data in files.items() if chat_pack._text(data) is not None
+            and 'dispatching-parallel-agents' in data.decode('utf-8') and path != 'NOTICE.txt']
+    assert hits == []
+    for name in ('triggers.json', 'HOW-TO.md'):
+        assert 'dispatching-parallel-agents' not in (ROOT / 'chat' / name).read_text(encoding='utf-8'), name
+
+
+def test_routine_needs_private_data_and_the_variant_names_it(real):
+    files, manifest, made = real
+    assert manifest['skills']['routine']['needs'] == ['private-data']
+    text = files['skills/routine/SKILL.md'].decode('utf-8')
+    assert 'the private-data skill' in text and chat_pack.IN_CHAT in text and chat_pack.IN_CLAUDE_CODE in text
+    assert chat_pack.BOTH_SURFACES in text and '${CLAUDE_SKILL_DIR}' not in text and '.claude/skills' not in text
+    assert "the project's skills folder" in text
+
+
+def test_make_routine_runs_from_the_extracted_routine_zip(real, tmp_path):
+    extract(real[2]['skills/routine.zip'], tmp_path / 'zip')
+    source = tmp_path / 'routine.md'
+    source.write_bytes((ROOT / 'skills/routine/tests/fixtures/weekly-note.md').read_bytes())
+    out = tmp_path / 'out'
+    out.mkdir()
+    ran = subprocess.run([sys.executable, '-I', str(tmp_path / 'zip/routine/scripts/make_routine.py'), str(source),
+                          str(out), '--today', '2026-11-22'], capture_output=True, text=True, timeout=60,
+                         env={k: v for k, v in os.environ.items() if k != 'PYTHONPATH'})
+    assert ran.returncode == 0, ran
+    assert (out / 'routine-weekly-note.zip').is_file() and (out / 'routine-weekly-note-instructions.md').is_file()
+
+
 def descriptions(files: dict[str, bytes]) -> dict[str, str]:
     return {name: chat_pack.frontmatter(inner['SKILL.md'].decode('utf-8'))['description']
             for name, inner in chat_pack.skills_of(files).items()}
@@ -1012,9 +1052,9 @@ def test_every_file_in_a_packed_skills_source_folder_is_accounted(real, listed):
 
 SUPERPOWERS = ('brainstorming', 'writing-plans', 'executing-plans', 'test-driven-development', 'systematic-debugging',
                'verification-before-completion', 'finishing-a-development-branch', 'requesting-code-review',
-               'receiving-code-review', 'subagent-driven-development', 'dispatching-parallel-agents')
+               'receiving-code-review', 'subagent-driven-development')
 NOT_IN_CHAT = {'executing-plans', 'finishing-a-development-branch', 'subagent-driven-development'}  # say so, one line
-UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|writing-skills|using-superpowers|'
+UNPACKED_SUPERPOWERS = re.compile(r'using-git-worktrees|writing-skills|using-superpowers|dispatching-parallel-agents|'
                                   r'visual-companion|visual companion', re.IGNORECASE)
 
 
