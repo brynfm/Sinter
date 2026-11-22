@@ -183,7 +183,10 @@
   }
   const hasQuestion = (s              )          => stuckKind(s.status) === 'user' || s.state === 'waiting'
   const asksOf = (s                       )             => (Array.isArray(s.asks) ? s.asks : []) // commands it asks you to run (`sessions.py ask`)
-  const needsYou = (s              )          => hasQuestion(s) || asksOf(s).length > 0
+  // j142: an ask the coordinator recorded the user's answer for waits on its session (`ask --answer`), not on the user,
+  // as sessions.py remote and the roadmap count it.
+  const openAsksOf = (s                       )             => asksOf(s).filter(a => !a.answered)
+  const needsYou = (s              )          => hasQuestion(s) || openAsksOf(s).length > 0
   const holdsClearance = (s              )                                                                        => Boolean(s.cleared && s.cleared.left > 0)
 
   // Work it holds but has not been granted: next tasks, handovers, the coordinator's queue for it, a wait on another
@@ -1260,7 +1263,7 @@
   // coordinator; `session` and `ask` are what a run click carries.
   const needsOf = (board       )         => {
     const out         = []
-    const asked = (holder                                 , id               , name        , space                = null)         => asksOf(holder).map(a => {
+    const asked = (holder                                 , id               , name        , space                = null)         => openAsksOf(holder).map(a => {
       const age = (Date.now() - ms(a.at)) / MIN
       const need       = { id, session: holder.id, term: holder.id, name, space, question: a.why, askId: a.id,
         age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now) }

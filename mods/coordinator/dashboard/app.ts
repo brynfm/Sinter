@@ -182,7 +182,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   }
   const hasQuestion = (s: BoardSession): boolean => stuckKind(s.status) === 'user' || s.state === 'waiting'
   const asksOf = (s: { asks?: BoardAsk[] }): BoardAsk[] => (Array.isArray(s.asks) ? s.asks : []) // commands it asks you to run (`sessions.py ask`)
-  const needsYou = (s: BoardSession): boolean => hasQuestion(s) || asksOf(s).length > 0
+  // j142: an ask the coordinator recorded the user's answer for waits on its session (`ask --answer`), not on the user,
+  // as sessions.py remote and the roadmap count it.
+  const openAsksOf = (s: { asks?: BoardAsk[] }): BoardAsk[] => asksOf(s).filter(a => !a.answered)
+  const needsYou = (s: BoardSession): boolean => hasQuestion(s) || openAsksOf(s).length > 0
   const holdsClearance = (s: BoardSession): s is BoardSession & { cleared: NonNullable<BoardSession['cleared']> } => Boolean(s.cleared && s.cleared.left > 0)
 
   // Work it holds but has not been granted: next tasks, handovers, the coordinator's queue for it, a wait on another
@@ -1259,7 +1262,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   // coordinator; `session` and `ask` are what a run click carries.
   const needsOf = (board: Board): Need[] => {
     const out: Need[] = []
-    const asked = (holder: BoardSession | BoardCoordinator, id: string | null, name: string, space: string | null = null): Need[] => asksOf(holder).map(a => {
+    const asked = (holder: BoardSession | BoardCoordinator, id: string | null, name: string, space: string | null = null): Need[] => openAsksOf(holder).map(a => {
       const age = (Date.now() - ms(a.at)) / MIN
       const need: Need = { id, session: holder.id, term: holder.id, name, space, question: a.why, askId: a.id,
         age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now) }
