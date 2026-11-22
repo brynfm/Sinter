@@ -81,6 +81,14 @@ def test_no_tracked_file_holds_a_private_name():
     assert pack.private_hits(ROOT) == []
 
 
+def test_every_change_runs_the_private_name_check():
+    """j139: 91280d6 pushed a project's name in skills/testing/tests: the check lived in `root` alone, whose paths
+    miss that folder, so the targeted run never ran it. A target with paths `**` runs it for any changed file."""
+    targets = json.loads((ROOT / '.claude/tests.json').read_text(encoding='utf-8'))['targets']
+    check = [target for target in targets if 'private_name' in ' '.join(target['command'])]
+    assert check and check[0]['paths'] == ['**']
+
+
 def test_no_commit_holds_a_private_name():
     """A clone holds every message and author too; the commit-msg hook is one machine's and can be skipped."""
     names = pack._names(ROOT)
