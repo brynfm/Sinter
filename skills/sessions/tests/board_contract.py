@@ -8,17 +8,10 @@ from pathlib import Path
 BOARD_TS = Path(__file__).resolve().parents[3] / 'mods' / 'coordinator' / 'hooks' / 'board.ts'
 TOKEN = re.compile(r"\s*(?:(\w+)|('[^']*')|(.))", re.S)
 PRIMITIVES = {'string': str, 'number': (int, float), 'boolean': bool}
-_NUMBER, _FLAG = ('ref', 'number'), ('ref', 'boolean')
-_NAME = ('union', [('ref', 'string'), ('ref', 'null')])
-# j161 ruling R6: fields sessions.py writes before board.ts has them (the views land in task 1b), by parent and field
-# (`_ahead`: a board under another type, `here`'s session too), typed here until then; once board.ts names a field,
-# board.ts's type is the one checked.
+# j161 ruling R6: fields sessions.py writes before board.ts has them, by parent and field (`_ahead`: a board under
+# another type, `here`'s session too), typed here until then; once board.ts names a field, board.ts's type is the one
+# checked.
 AHEAD = {
-    'Board.closedBars': ('array', ('object', {'id': (False, ('ref', 'string')), 'name': (False, _NAME),
-                                              'space': (False, _NAME), 'work': (False, _NUMBER),
-                                              'ready': (False, _NUMBER), 'openMe': (False, _FLAG)})),
-    'sessions.canClose': _FLAG, 'sessions.work': _NUMBER, 'sessions.ready': _NUMBER,
-    'notRunning.openMe': _FLAG, 'notRunning.work': _NUMBER, 'notRunning.ready': _NUMBER,
     'Board.triage': ('ref', 'unknown'),  # task 2b defines its shape
 }
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session

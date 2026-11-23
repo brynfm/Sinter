@@ -71,6 +71,11 @@ export type BoardSession = {
   // (sessions_advance.place_holders); absent in older data: not flagged
   holdsPlace?: boolean
   fableMark?: string | null // j108 D3: `Fable (key)` (main loop may run on Fable) | `Fable -> opus (<cause>)`; key sessions, autonomous
+  // j161: open jobs it owns (+ answered asks), those advance could grant now, and closable now (sessions_board.can_close:
+  // nothing queued, idle CLOSE_IDLE_MINUTES+). Absent in older data.
+  work?: number
+  ready?: number
+  canClose?: boolean
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -88,6 +93,22 @@ export type BoardGone = {
   requests?: BoardRequest[]
   queuedJobs?: BoardQueued[]
   transcriptGone?: boolean  // its role file stays, its transcript is gone: `sessions.py recover-prompt` (GitHub #43)
+  // j161: ready > 0 and transcript there: open it (Needs you, Reopen). work/ready as BoardSession. Absent in older data.
+  openMe?: boolean
+  work?: number
+  ready?: number
+  coordinator?: boolean // j161: the closed session is the coordinator: never in Needs you; absent: not
+}
+
+// j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
+export type BoardClosedBar = {
+  id: string
+  name: string | null
+  space: string | null
+  work: number
+  ready: number
+  openMe: boolean
+  coordinator?: boolean // the closed coordinator's bar; absent: not
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }
@@ -193,6 +214,7 @@ export type Board = {
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]
+  closedBars?: BoardClosedBar[] // j161: every closed session's bar; absent in older data
   spaces?: BoardSpace[]
   // The local date and when it ends (the next local midnight, UTC), as sessions.py reckons them.
   today?: { date: string; endsAt: string }

@@ -63,15 +63,22 @@ def test_the_real_board_ts_reads_a_sessions_park_as_optional_park_or_null():
 
 
 def test_fields_ahead_of_board_ts_are_checked_by_the_contract_until_board_ts_has_them():
-    # j161 ruling R6: closedBars, openMe, canClose, ready, work, triage: sessions.py writes them before the views
-    types = contract.parse('export type Board = { sessions: BoardSession[]; notRunning: Closed[] }\n'
-                           'export type BoardSession = { id: string }\nexport type Closed = { id: string }\n')
+    # j161 ruling R6: triage is written before board.ts names it; a field board.ts has wins over AHEAD
+    types = contract.parse('export type Board = { sessions: BoardSession[] }\nexport type BoardSession = { id: string }\n')
+    assert contract.problems({'sessions': [], 'triage': {'a': 1}}, ('ref', 'Board'), types) == []
+    assert contract.problems({'sessions': [], 'other': 1}, ('ref', 'Board'), types) == [
+        'Board.other: sessions.py writes it; board.ts has no such field']
+
+
+def test_the_real_board_ts_types_the_j161_work_fields():
+    types = contract.board_types()
     bars = [{'id': 'a', 'name': None, 'space': None, 'work': 1, 'ready': 0, 'openMe': False}]
-    board = {'sessions': [{'id': 'a', 'canClose': True, 'work': 0, 'ready': 0}],
-             'notRunning': [{'id': 'b', 'openMe': True, 'work': 2, 'ready': 2}], 'closedBars': bars}
-    assert contract.problems(board, ('ref', 'Board'), types) == []
-    wrong = {**board, 'closedBars': [{**bars[0], 'openMe': 'yes'}]}
-    assert contract.problems(wrong, ('ref', 'Board'), types) == [
-        "Board.closedBars[0].openMe: 'yes' where board.ts says boolean"]
-    assert contract.problems({**board, 'sessions': [{'id': 'a', 'canClose': 1}]}, ('ref', 'Board'), types) == [
-        'Board.sessions[0].canClose: a int where board.ts says boolean']
+    assert contract.problems(bars, ('array', ('ref', 'BoardClosedBar')), types) == []
+    assert contract.problems([{**bars[0], 'openMe': 'yes'}], ('array', ('ref', 'BoardClosedBar')), types) == [
+        "(value)[0].openMe: 'yes' where board.ts says boolean"]
+    assert types['Board'][1]['closedBars'] == (True, ('array', ('ref', 'BoardClosedBar')))
+    for name in ('work', 'ready'):
+        assert types['BoardSession'][1][name] == (True, ('ref', 'number'))
+        assert types['BoardGone'][1][name] == (True, ('ref', 'number'))
+    assert types['BoardSession'][1]['canClose'] == (True, ('ref', 'boolean'))
+    assert types['BoardGone'][1]['openMe'] == (True, ('ref', 'boolean'))
