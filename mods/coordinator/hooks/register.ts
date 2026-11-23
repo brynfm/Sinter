@@ -19,7 +19,7 @@ import {
   presenceOf, telling, upRewrite, type Held, type Presence, type Told,
 } from './fable.ts'
 import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
-import { clock, decide, freshMemory, NEWS_KEPT, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
+import { clock, decide, freshMemory, NEWS_KEPT, TICK_MS, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
   type PaneDesk,
@@ -39,7 +39,6 @@ import {
 import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand, type Platform, type Program } from './toast.ts'
 
 const MIN = 60_000
-const TICK_MS = 2 * MIN
 const ROLE_RECHECK_MS = 10 * MIN
 const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
 const LIVE_KEEP_MS = 24 * 60 * MIN // a kept row no older than this (restore's RESTORE_STALE): a weekend-old row never looks fresh
@@ -115,6 +114,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 const live = {
   started: false,
   agreed: null as boolean | null, // the project's sessions.md as the last tick found it; null: not looked yet (j159)
+  toolRegistered: false, // the sessions tool is registered in this load: a file gone and back registers nothing twice (j164)
   pid: null as string | null,
   platform: null as Platform | null,
   heavyPrograms: [] as Program[], // the `heavyPrograms` option: notifications wait while one of these runs
@@ -441,7 +441,7 @@ const projectRoot = async ($: EngineInterface) => slashes(await $.session.root()
 
 const agreement: Step = async $ => {
   const found = await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)
-  if (found && live.agreed === false) registerSessionsTool($) // j159: set up since this session started
+  if (found && live.agreed === false && !live.toolRegistered) registerSessionsTool($) // j159: set up since this session started; j164: once
   live.agreed = found
   return found ? undefined : AGREEMENT_RECHECK_MS
 }
@@ -1868,6 +1868,7 @@ const registerSessionsTool = ($: EngineInterface) => {
     try {
       if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
       await $.tool.register(SESSIONS_TOOL_SPEC)
+      live.toolRegistered = true
       await $.command.register({ name: PANE_COMMAND,
         description: "Show this session's job, plan, next list and requests in a pane beside the chat" })
     } catch (error) {

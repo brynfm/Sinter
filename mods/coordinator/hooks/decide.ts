@@ -71,9 +71,11 @@ const WARM_LEAD_MS = 10 * MIN // a warm reminder this long before warmUntil: a t
 const REPEAT_MS = 30 * MIN
 const DAY_END_MS = 15 * MIN
 const SETTLE_MS = 2 * MIN
-// j159: a told free place gone from the board this long (register's TICK_MS: a full tick) is forgotten; back sooner,
-// it is the same place: a one-board miss (ready list empty once, every place taken a moment) re-told it each return.
-const FREE_GONE_MS = 2 * MIN
+export const TICK_MS = 2 * MIN // the engine's tick (register.ts imports it)
+// j159: a told free place gone from the board this long (a full tick) is forgotten; back sooner, it is the same
+// place: a one-board miss (ready list empty once, every place taken a moment) re-told it each return.
+// j164: back after more than twice this (a sleep, the mod paused) is forgotten too, a new free place.
+const FREE_GONE_MS = TICK_MS
 // F3: an API error after a wake: a back-off from ERROR_BACKOFF_MS, doubling per error running, at most ERROR_BACKOFF_MAX_MS
 // (a failed wake costs nothing; the five-hour reset is far). To a reset only with a window at SUSPECT_PERCENT or more.
 const ERROR_BACKOFF_MS = 5 * MIN
@@ -592,8 +594,11 @@ export const decide = (inputs: Inputs): Decision => {
   let free: { working: number; ids: string[] } | null = null
   if (!paused && day?.open && room && day.working < places && ready.length > 0) {
     const ids = ready.map(s => s.id)
-    const seen = memory.freeSeen
-    if (seen?.missedAt !== undefined) memory.freeSeen = { working: seen.working, ids: seen.ids }
+    let seen = memory.freeSeen
+    if (seen?.missedAt !== undefined) {
+      seen = now - seen.missedAt > 2 * FREE_GONE_MS ? null : { working: seen.working, ids: seen.ids }
+      memory.freeSeen = seen
+    }
     if (advanceLeavesFree && (seen === null || day.working < seen.working || ids.some(id => !seen.ids.includes(id)))) {
       reasons.push({ key: 'free', text: freeNeed?.text ?? `${day.working} of ${places} working${day.paceNote ? ` (${day.paceNote})` : ''}; ready: ${ready.map(nameOf).join(', ')}` })
       free = { working: day.working, ids: [...new Set([...(seen?.ids ?? []), ...ids])] }
