@@ -91,3 +91,8 @@ def test_the_sandbox_linux_list_takes_the_sandbox_rule_and_the_rule_file_exists(
     rules = json.loads((cide / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))['rules']
     assert 'sandbox' in rules
     assert (cide / 'rules' / 'sandbox.md').read_text(encoding='utf-8').startswith('# Working in a sandboxed Bash\n')
+
+
+def test_a_hidden_drop_in_is_ignored_as_claude_code_ignores_it(tmp_path, monkeypatch):
+    world, _ = sandbox_world(tmp_path, monkeypatch, {'managed-settings.d/.hidden.json': {'sandbox': {'enabled': True}}})
+    assert config.load(world.cide, world.env, 'home').sandbox is None

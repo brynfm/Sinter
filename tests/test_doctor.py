@@ -163,6 +163,12 @@ def test_marketplace_policy_is_the_managed_strict_known_marketplaces(tmp_path, m
     assert doctor.survey(a_zip(tmp_path), made)['marketplace_policy'] == policy  # a drop-in overrides the base
 
 
+
+def test_marketplace_policy_skips_a_hidden_drop_in(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    write_json(tmp_path / 'managed' / 'managed-settings.d' / '.hidden.json', {'strictKnownMarketplaces': []})
+    assert doctor.survey(a_zip(tmp_path), made)['marketplace_policy'] is None
+
 # cide
 
 def clone(tmp_path):
