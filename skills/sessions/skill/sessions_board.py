@@ -18,7 +18,7 @@ from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_IDLE_MINUTES,
     _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
-    _parse_moment, _parse_stamp, grant_job_ids,
+    _parse_moment, _parse_stamp, _plural, grant_job_ids,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
@@ -34,7 +34,7 @@ from sessions_directory import (
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
-from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting, stale_jobs
+from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting, _reached_finish, stale_jobs
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
@@ -424,7 +424,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     lines += _triage_lines(coordinator, directory, rows, works, now)
     stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
     if stale:
-        lines.append(f'{stale} jobs look finished: jobs --stale')
+        lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -751,6 +751,10 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
                 'phase': row['phase'], 'closedHow': joined['closed_how'] if joined is not None else None},
             'after': after.get(row['id'], []), 'held': row['id'] in held,
             'facts': seen.get(row['id'], {}),  # job facts (OpenRig pick 3): only what calls showed; {}: none yet
+            # j161 4c (review I1): when it reached review or gates and stayed; the mod reads this, no TS copy of the rule
+            'finishedAt': None if row['closed_at'] or (reached := _reached_finish(histories.get(row['id'], []),
+                                                                                row['stage'])) is None
+            else _stamp(reached),
             'history': [{'stage': item['stage'], 'at': item['at'], 'by': item['by'], 'note': item['note'] or ''}
                         for item in histories.get(row['id'], [])]})
     day = _today_start(now).date()

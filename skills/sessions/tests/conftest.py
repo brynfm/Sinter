@@ -25,6 +25,12 @@ def walk_stops_at_the_temp_folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def git_stays_in_the_temp_folder(tmp_path, monkeypatch):
+    """j161 review m6: git never finds a repository enclosing the temp folder (the board's `(jN)` lookup reads one)."""
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
+
+
+@pytest.fixture(autouse=True)
 def in_project(tmp_path, monkeypatch):
     """Every test starts in a set-up project, as a session's Bash tool would."""
     monkeypatch.chdir(project(tmp_path))
