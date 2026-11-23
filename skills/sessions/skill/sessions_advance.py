@@ -9,7 +9,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import ACTIVE_MINUTES, GRANT_MAX, _line, process_state, Refusal, _stamp, State, UNKNOWN_ADDRESS, Who
+from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
+                           State, UNKNOWN_ADDRESS, Who)
 from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
@@ -20,6 +21,7 @@ from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row,
 from sessions_pace import places_now
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
+from sessions_workload import NO_WORK, open_me, open_me_text, session_work
 
 
 def _handles(numbers) -> str:
@@ -249,6 +251,16 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 needs.append({'sig': _sig('free', [row.session_id for row in ready],
                                           [n for entry, _ in blockers for n in _named(entry['tasks'])]),
                               'text': text})
+
+        # 5. Needs you (j161 R9): a closed session with ready work, not the coordinator: open it. Raised whether or not
+        # another session is ready (spec [M2]); its own key per session and ready jobs.
+        if filling and spent_share is None:
+            works = session_work(caller.root, directory, current, now, files)
+            for entry in (*directory.dormant, *directory.old):
+                work = works.get(entry.session_id, NO_WORK)
+                if not entry.coordinator and open_me(work, entry.transcript_gone):
+                    needs.append({'sig': _sig('closed', [entry.session_id], list(work.jobs)),
+                                  'text': open_me_text(entry.name or entry.short_id, work)})
         paused = day is not None and day.open and day.paused_at(now)
 
         if changed:
@@ -340,9 +352,6 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
                   or record.status == 'waiting')
     return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
             and row.session_id not in _releases(coordinator) and file.waiting is None)
-
-
-HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,

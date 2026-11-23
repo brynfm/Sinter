@@ -1,0 +1,94 @@
+"""Each session's work and ready counts (j161, spec 2026-11-23 Shared definitions, plan rulings R3 R4): open jobs
+under every id a session has had plus answered asks; ready = the part `advance` could grant now.
+Part of sessions.py, one module per area (j207). Low on purpose: sessions_day re-imports `_ids_of` from here."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import UNBUILT
+from sessions_files import asks_on_user, load_session_files, _reading, SessionFile
+from sessions_park import park_of
+
+if TYPE_CHECKING:
+    from sessions_coordination import Coordinator
+    from sessions_directory import Directory
+
+
+@dataclasses.dataclass(frozen=True)
+class Work:
+    """A session's work: its open jobs (queued, backlog, next and own: all rows of `jobs`, each once) + answered asks.
+    `ready`: of those, what `advance` could grant now. `top`: the first ready job, `title` its title (None, '': no
+    ready job, or only answered asks); `jobs`: every ready job, for advance's need key."""
+    work: int
+    ready: int
+    top: int | None
+    title: str = ''
+    jobs: tuple[int, ...] = ()
+
+
+NO_WORK = Work(0, 0, None)
+
+
+def _ids_of(directory: Directory, session_id: str) -> set[str]:
+    """Every conversation id a session has had (a /clear changes it), its own included."""
+    current = directory.aliases.get(session_id, session_id)
+    return {former for former, now in directory.aliases.items() if now == current} | {session_id, current}
+
+
+def session_work(project: Path, directory: Directory, coordinator: Coordinator | None, now: datetime,
+                 files: Mapping[str, SessionFile] | None = None) -> dict[str, Work]:
+    """Each session's Work, keyed by its current conversation id: the running ones (jobs under former ids folded in:
+    Review Focus 1) and the closed ones that are no running session's former id. Own project only (`everything`
+    changes nothing: other projects' jobs are in their own database). `files`: load_session_files(project), when
+    the caller has it. One read.
+
+    Ready job (R4): open; not held after an open job (job_after); not the job an unanswered ask blocks; stage not in
+    UNBUILT. Answered asks are ready (they wait on the session). A parked session: ready 0. An unanswered ask with
+    no job waits on the user, not the session: it holds nothing here and is no work."""
+    files = load_session_files(project) if files is None else files
+    targets = {row.session_id: _ids_of(directory, row.session_id) for row in directory.running}
+    for entry in (*directory.dormant, *directory.old):
+        if entry.session_id not in directory.aliases:
+            targets.setdefault(entry.session_id, {entry.session_id})
+    out: dict[str, Work] = {}
+    with _reading(project) as conn:
+        if conn is None:
+            return out
+        held = set(sessions_projects.held(store.after_edges(conn)))
+        for session_id, ids in targets.items():
+            keys: list[int] = []
+            for conversation in [session_id, *sorted(ids - {session_id})]:  # its own id's jobs first
+                key = store.key_of(conn, conversation)
+                if key is not None and key not in keys:
+                    keys.append(key)
+            jobs = {row['id']: row for key in keys for row in store.open_jobs(conn, key)}
+            file = directory.files.get(session_id) or files.get(session_id)
+            asks = file.asks if file is not None else ()
+            on_user = asks_on_user(asks)
+            answered = len(asks) - len(on_user)
+            blocked = {item.blocks for item in on_user if item.blocks is not None}
+            parked = park_of(coordinator, session_id, file, now) is not None
+            ready = [] if parked else [row for number, row in jobs.items()
+                                       if number not in held and number not in blocked and row['stage'] not in UNBUILT]
+            out[session_id] = Work(work=len(jobs) + answered, ready=0 if parked else len(ready) + answered,
+                                   top=ready[0]['id'] if ready else None, title=ready[0]['title'] if ready else '',
+                                   jobs=tuple(row['id'] for row in ready))
+    return out
+
+
+def open_me(work: Work, transcript_gone: bool) -> bool:
+    """A closed session to open: ready work, and a transcript to open (gone: `recover-prompt` is the way, j157)."""
+    return work.ready > 0 and not transcript_gone
+
+
+def open_me_text(name: str, work: Work, coordinator: bool = False) -> str:
+    """The board's and advance's line for a closed session to open (spec Part 1, ruling R9)."""
+    top = f' (top: j{work.top} {work.title})' if work.top is not None else ''
+    return f'open me: {name}{" (coordinator)" if coordinator else ""}, {work.ready} ready{top}'

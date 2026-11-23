@@ -33,6 +33,7 @@ from sessions_coordination import (
 from sessions_directory import (build_directory, Caller, Directory, find_caller, _holder_name, _mine,
                                 resolve_session, Row, _session_caller)
 from sessions_park import park_found, park_key, park_of, parks, parks_data
+from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
 
 
@@ -835,12 +836,6 @@ def _gone_grants(coordinator: Coordinator, directory: Directory, name: str) -> s
     """Grants a session left behind by a /clear and a restart: its name, no running session holding them."""
     return {grant.session_id for grant in coordinator.grants
             if grant.name == name and _grant_row(coordinator, grant, directory) is None}
-
-
-def _ids_of(directory: Directory, session_id: str) -> set[str]:
-    """Every conversation id a session has had (a /clear changes it), its own included."""
-    current = directory.aliases.get(session_id, session_id)
-    return {former for former, now in directory.aliases.items() if now == current} | {session_id, current}
 
 
 def _item_row(item: Mapping, directory: Directory) -> Row | None:

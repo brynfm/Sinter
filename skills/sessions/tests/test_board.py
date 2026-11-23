@@ -91,7 +91,7 @@ def test_brief_keeps_rows_gone_lines_and_counts(tmp_path):
     assert '  stuck, needs Robin: waiting for Robin' in brief[:8]  # the coordinator's own, under the header
     assert any(line.startswith('guns (') for line in brief) and '  cleared: 2 of 2 left (j1)' in brief
     assert any(line.startswith('  parked: waits (by coordinator since ') for line in brief)
-    assert 'not running: UI (1 open: an icon)' in brief
+    assert any(line.startswith('open me: UI, 1 ready (top: j') and line.endswith(' an icon)') for line in brief)
     assert brief[-2:] == ['Stuck work: 1 (board)', 'Projects at risk: 1 (board)']
     assert not any(line.startswith(('Jobs:', 'Projects:', '  p1 ', '  j1 ', '  intake:')) or 'empty Claude tab' in line
                    for line in brief)
@@ -303,12 +303,12 @@ def test_a_status_whose_time_cannot_be_read_says_so(tmp_path):
     assert 'ships (idle; status ? old): fits' in board(tmp_path)
 
 
-def test_sessions_not_running_appear_only_with_requests_or_a_status(tmp_path):
+def test_sessions_not_running_appear_only_with_work(tmp_path):
     crew(tmp_path)
     write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z',
              backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
-    assert 'not running: UI (1 open: draw the ammo counter)' in board(tmp_path)
+    assert 'open me: UI, 1 ready (top: j1 draw the ammo counter)' in board(tmp_path)  # j161: was `not running: ...`
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
     assert 'UI' not in board(tmp_path)
 
@@ -415,7 +415,7 @@ def test_the_board_without_spaces_is_unchanged(tmp_path):
     assert board(tmp_path).split('\n', 1)[1] == (
         'Day: none open.\n\nguns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
-        '  waits on guns: fit the craft guns\nnot running: UI (1 open: draw the ammo counter)'
+        '  waits on guns: fit the craft guns\nopen me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161
         '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
 
 
@@ -430,7 +430,7 @@ def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
         '  waits on guns: fit the craft guns\n'
         '[Interface] 0 running\n'
-        'not running: UI (1 open: draw the ammo counter)'
+        'open me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161: was `not running: UI (1 open: ...)`
         '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
 
 
@@ -528,3 +528,120 @@ def test_a_project_with_no_jobs_has_no_jobs_block(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_B, 'Craft.')
     assert 'Jobs:' not in board(tmp_path)
+
+
+# -- j161: open me, held, can close on the text board (spec 2026-11-23 Part 1) ----------------------------------------
+
+def _closed_lines(text, name='UI'):
+    head = text.split('Jobs: ')[0]  # the Jobs block apart: its lines name owners too
+    return [line for line in head.splitlines() if name in line]
+
+
+def test_open_me_line(tmp_path):
+    from test_board_json import closed_session, next_status
+    crew(tmp_path)
+    closed_session(tmp_path, status=next_status('panel', 'icons'))
+    assert _closed_lines(board(tmp_path)) == ['open me: UI, 2 ready (top: j1 panel)']
+    assert 'open me: UI, 2 ready (top: j1 panel)' in board(tmp_path, brief=True)  # M6: brief shows it too
+
+
+def test_held_only_is_quiet(tmp_path):
+    from test_board_json import closed_session, own_job
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    first = own_job(tmp_path, SID_A, 'the recoil')
+    closed_session(tmp_path)
+    own_job(tmp_path, SID_D, 'the panel', after=[first])
+    own_job(tmp_path, SID_D, 'the icons', after=[first])
+    assert _closed_lines(board(tmp_path)) == ['UI: closed, 2 held']
+
+
+def test_closed_without_work_dropped(tmp_path):
+    from test_board_json import closed_session
+    crew(tmp_path)
+    closed_session(tmp_path, status={'doing': 'the panel', 'next': [], 'stuck': '', 'at': '2026-10-06T19:00:00Z'})
+    assert _closed_lines(board(tmp_path)) == []
+
+
+def test_unanswered_ask_not_open_me(tmp_path):
+    # spec [M7]: an unanswered ask waits on the user, not the session: shown as asks you, never open me
+    from test_board_json import closed_session
+    crew(tmp_path)
+    closed_session(tmp_path, asks=[{'id': 1, 'run': '', 'why': 'Which icon set?', 'at': '2026-10-06T19:50:00Z'}],
+                   askLast=1)
+    text = board(tmp_path)
+    lines = text.splitlines()
+    assert 'open me' not in text and lines[lines.index('UI: closed') + 1] == '  asks you: Which icon set?'
+
+
+def test_unanswered_ask_holds_only_the_job_it_blocks(tmp_path):
+    # ruling R4: a job an unanswered ask blocks is not ready; the session's others are
+    from test_board_json import closed_session, own_job
+    crew(tmp_path)
+    closed_session(tmp_path)
+    blocked = own_job(tmp_path, SID_D, 'the panel')
+    own_job(tmp_path, SID_D, 'the icons')
+    put_file(tmp_path, SID_D, 'UI.', asks=[{'id': 1, 'run': '', 'why': 'Which panel?', 'at': '2026-10-06T19:50:00Z',
+                                           'blocks': blocked}], askLast=1)
+    assert _closed_lines(board(tmp_path))[0] == 'open me: UI, 1 ready (top: j2 the icons)'
+
+
+def test_closed_coordinator_line_says_coordinator(tmp_path):
+    from test_board_json import closed_session, next_status
+    crew(tmp_path)
+    coordinated(tmp_path)
+    closed_session(tmp_path, status=next_status('the day'))
+    coordinator_file(tmp_path, SID_D, 999, START + 999)
+    assert 'open me: UI (coordinator), 1 ready (top: j1 the day)' in board(tmp_path).splitlines()
+
+
+def test_can_close_line(tmp_path):
+    idle_since = 1791316800000 - (sessions.CLOSE_IDLE_MINUTES + 5) * 60_000
+    for pid, sid, name in ((100, SID_A, 'guns'), (101, SID_B, 'ships')):
+        write_record(tmp_path, pid, sid, statusUpdatedAt=idle_since)
+        write_transcript(tmp_path, sid, jsonl(title(sid, name)))
+    line = f'can close: ships (nothing queued, idle {sessions.CLOSE_IDLE_MINUTES + 5} min)'
+    assert line in board(tmp_path).splitlines() and line in board(tmp_path, brief=True).splitlines()
+    assert sessions.CLOSE_IDLE_MINUTES == sessions.HOLD_IDLE_MINUTES
+    import sessions_advance
+    import sessions_base
+    assert sessions_advance.HOLD_IDLE_MINUTES is sessions_base.HOLD_IDLE_MINUTES  # moved, importers kept (M3)
+
+
+def _can_close(root, sid, pid=101, minutes=None, work=0, **record):
+    """can_close for one running session, idle `minutes` (default CLOSE_IDLE_MINUTES + 5)."""
+    minutes = sessions.CLOSE_IDLE_MINUTES + 5 if minutes is None else minutes
+    write_record(root, pid, sid, statusUpdatedAt=1791316800000 - minutes * 60_000, **record)
+    env = me(root, sid=SID_A, pid=100)
+    caller = sessions.find_caller(root, env)
+    directory = sessions.build_directory(root, env, NOW, lambda p, s: State.RUNNING, caller=caller)
+    row = next(row for row in directory.running if row.session_id == sid)
+    return sessions.can_close(row, sessions.project_coordinator(caller.root), directory,
+                              sessions.load_session_files(caller.root), work, NOW)
+
+
+def test_can_close_exclusions(tmp_path):
+    crew(tmp_path)
+    assert _can_close(tmp_path, SID_B) is True  # plain idle
+    assert _can_close(tmp_path, SID_B, work=1) is False
+    assert _can_close(tmp_path, SID_B, minutes=sessions.CLOSE_IDLE_MINUTES - 1) is False
+    assert _can_close(tmp_path, SID_B, status='busy') is False
+    put_file(tmp_path, SID_B, 'Craft.', asks=[{'id': 1, 'run': '', 'why': 'Hull colour?', 'at': '2026-10-06T19:50:00Z'}],
+             askLast=1)
+    assert _can_close(tmp_path, SID_B) is False  # an unanswered ask
+    put_file(tmp_path, SID_B, 'Craft.')
+    put_file(tmp_path, SID_A, 'Weapons.', waiting=wait_on(SID_B, 'ships'))
+    assert _can_close(tmp_path, SID_B) is False  # waited on by another running session
+    put_file(tmp_path, SID_A, 'Weapons.')
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     parks={SID_B: {'by': 'coordinator', 'since': '2026-10-06T19:00:00Z', 'until': None,
+                                    'reason': 'review'}})
+    assert _can_close(tmp_path, SID_B) is False  # parked
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     grants={SID_B: {'name': 'ships', 'count': 1, 'tasks': 'j9', 'granted': '2026-10-06T13:00:00Z',
+                                     'pid': 101, 'procStart': str(START + 101)}})
+    assert _can_close(tmp_path, SID_B) is False  # holds a grant
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    assert _can_close(tmp_path, SID_B) is True
+    assert _can_close(tmp_path, SID_C, pid=102) is False  # the coordinator

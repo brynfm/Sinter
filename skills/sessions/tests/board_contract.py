@@ -8,6 +8,18 @@ from pathlib import Path
 BOARD_TS = Path(__file__).resolve().parents[3] / 'mods' / 'coordinator' / 'hooks' / 'board.ts'
 TOKEN = re.compile(r"\s*(?:(\w+)|('[^']*')|(.))", re.S)
 PRIMITIVES = {'string': str, 'number': (int, float), 'boolean': bool}
+_NUMBER, _FLAG = ('ref', 'number'), ('ref', 'boolean')
+_NAME = ('union', [('ref', 'string'), ('ref', 'null')])
+# j161 ruling R6: fields sessions.py writes before board.ts has them (the views land in task 1b), by path without
+# indices, typed here until then; once board.ts names a field, board.ts's type is the one checked.
+AHEAD = {
+    'Board.closedBars': ('array', ('object', {'id': (False, ('ref', 'string')), 'name': (False, _NAME),
+                                              'space': (False, _NAME), 'work': (False, _NUMBER),
+                                              'ready': (False, _NUMBER), 'openMe': (False, _FLAG)})),
+    'Board.sessions.canClose': _FLAG, 'Board.sessions.work': _NUMBER, 'Board.sessions.ready': _NUMBER,
+    'Board.notRunning.openMe': _FLAG, 'Board.notRunning.work': _NUMBER, 'Board.notRunning.ready': _NUMBER,
+    'Board.triage': ('ref', 'unknown'),  # task 2b defines its shape
+}
 
 
 def _tokens(text: str) -> list[str]:
@@ -143,7 +155,10 @@ def problems(value, node, types, path: str | None = None) -> list[str]:
     elif node[0] == 'object':
         fields = node[1]
         for key in value:  # in the value's own order, then what it lacks
-            if key not in fields:
+            ahead = AHEAD.get(re.sub(r'\[\d+\]', '', f'{path}.{key}'))
+            if key not in fields and ahead is not None:
+                out += problems(value[key], ahead, types, f'{path}.{key}')
+            elif key not in fields:
                 out.append(f'{path}.{key}: sessions.py writes it; board.ts has no such field')
             else:
                 out += problems(value[key], fields[key][1], types, f'{path}.{key}')

@@ -292,6 +292,7 @@ def test_a_closed_session_holding_only_queued_work_stays_in_view(tmp_path):
                                                              'currentJob': None, 'requests': [],
                                                              'queuedJobs': [{'id': 4, 'job': 'Settings tab',
                                                                              'queued': '2026-10-06T20:00:00Z'}],
+                                                             'openMe': False, 'work': 1, 'ready': 1,  # j161: gone
                                                              'transcriptGone': True}]
 
 

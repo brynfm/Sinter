@@ -320,7 +320,8 @@ def test_a_free_place_no_item_can_take_needs_you_naming_the_ready_and_each_block
     (tmp_path / 'sessions' / '101.json').unlink()  # ships closes
     plan(tmp_path, 'add', 'ships', 1, 'j3')
     out = advance(tmp_path, capsys, as_json=True)
-    assert out['needs'] == [{'sig': f'free:{SID_A}:j3', 'text': '3 places free; ready: guns; p1 ships: not running'}]
+    assert out['needs'] == [{'sig': f'free:{SID_A}:j3', 'text': '3 places free; ready: guns; p1 ships: not running'},
+                            {'sig': f'closed:{SID_B}:j3', 'text': 'open me: ships, 1 ready (top: j3 hull)'}]  # j161 R9
 
 
 def park(root, session):
@@ -422,3 +423,39 @@ def test_advance_names_parked_before_holds_a_grant(tmp_path, capsys):
     plan(tmp_path, 'add', 'guns', 1, 'j1')
     out = advance(tmp_path, capsys, as_json=True)
     assert out['needs'][-1]['text'].endswith('p1 guns: parked')
+
+
+# -- j161 ruling R9: a closed session with ready work raises its own Needs-you line ----------------------------------
+
+def _closed_ui_setting(root, open_day=True, held=False):
+    """guns, ships running with nothing to do, terrain the coordinator; UI (SID_D) closed with one next job."""
+    from test_board_json import closed_session, own_job
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    if held:
+        put_file(root, SID_A, 'Weapons.')
+        first = own_job(root, SID_A, 'the recoil', stage='spec')  # UNBUILT: guns is not ready either
+        closed_session(root)
+        own_job(root, SID_D, 'the panel', after=[first])
+    else:
+        closed_session(root, status=status('panel'))
+    if open_day:
+        sessions.run_day(root, me(root, sid=SID_C, pid=102), NOW, 'open', at_once=3, total=None, unlimited=True,
+                         state_of=alive)
+
+
+def test_closed_ready_needs_you_without_free_ready(tmp_path, capsys):
+    _closed_ui_setting(tmp_path)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['needs'] == [{'sig': f'closed:{SID_D}:j1', 'text': 'open me: UI, 1 ready (top: j1 panel)'}]
+
+
+def test_closed_ready_raises_nothing_while_the_day_is_closed(tmp_path, capsys):
+    _closed_ui_setting(tmp_path, open_day=False)
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == []
+
+
+def test_held_only_closed_session_raises_no_need(tmp_path, capsys):
+    _closed_ui_setting(tmp_path, held=True)
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == []

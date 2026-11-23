@@ -20,7 +20,7 @@ from sessions_base import (
     record_state,
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth, Who)
-from sessions_files import _claim, _continued, _key, load_session_files, project_root, SessionFile
+from sessions_files import _claim, _continued, _key, load_session_files, project_root, _reading, SessionFile
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import claude_above, Process, read_processes
 from sessions_coordination import (
@@ -319,6 +319,10 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     old: list[Dormant] = []
     stale: list[Path] = []
     own_holder = holder_in(caller.root)
+    aliases = _aliases(sessions)
+    # j161 [I2]: own open jobs keep a closed session in view; a running session's former id counts under it (:345)
+    with_jobs = _with_open_jobs(caller.root, [sid for sid in files_in(caller.root)
+                                              if sid not in sessions and sid not in attached and sid not in aliases])
     for file in files_in(caller.root).values():
         if file.session_id in sessions or file.session_id in attached:
             continue
@@ -332,7 +336,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
             with contextlib.suppress(OSError):
                 modified = datetime.fromtimestamp(transcript.stat().st_mtime, timezone.utc)
         holds = (bool(file.backlog) or file.waiting is not None or bool(file.asks)
-                 or bool(_queued_of(own_holder, file.session_id, file)))
+                 or bool(_queued_of(own_holder, file.session_id, file)) or file.session_id in with_jobs)
         updated = _parse_stamp(file.updated_at)
         recent = (modified is not None and modified >= cutoff) or (updated is not None and updated >= cutoff)
         name = read_title(transcript, file.session_id) if transcript else None
@@ -357,7 +361,6 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         with contextlib.suppress(OSError):
             if datetime.fromtimestamp(temp.stat().st_mtime, timezone.utc) < now - TEMP_MAX_AGE:
                 stale.append(temp)  # left by a write that stopped part way
-    aliases = _aliases(sessions)
     waits = {sid: aliases[file.waiting.on_id] for sid, (_, file) in sessions.items()
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
@@ -365,6 +368,17 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}, aliases=aliases,
                      everything=everything, old=old, renamed=renamed, addresses=addresses)
+
+
+def _with_open_jobs(project: Path, session_ids: list[str]) -> set[str]:
+    """The sessions among these that own an open job: one read, one cheap query each (closed sessions only)."""
+    if not session_ids:
+        return set()
+    with _reading(project) as conn:
+        if conn is None:
+            return set()
+        return {sid for sid in session_ids
+                if (key := store.key_of(conn, sid)) is not None and store.open_jobs(conn, key)}
 
 
 def _note_rename(renamed: dict[str, str], session_id: str, file: SessionFile | None, name: str | None) -> None:
