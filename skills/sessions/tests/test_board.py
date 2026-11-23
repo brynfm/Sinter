@@ -645,3 +645,28 @@ def test_can_close_exclusions(tmp_path):
     coordinator_file(tmp_path, SID_C, 102, START + 102)
     assert _can_close(tmp_path, SID_B) is True
     assert _can_close(tmp_path, SID_C, pid=102) is False  # the coordinator
+
+
+def test_can_close_is_false_on_an_unverified_row(tmp_path):
+    # M4: R5 unverified rows never
+    crew(tmp_path)
+    write_record(tmp_path, 101, SID_B, statusUpdatedAt=1791316800000 - (sessions.CLOSE_IDLE_MINUTES + 5) * 60_000)
+    env = me(tmp_path, sid=SID_A, pid=100)
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, lambda p, s: State.UNVERIFIED if p == 101
+                                         else State.RUNNING, caller=caller)
+    row = next(row for row in directory.running if row.session_id == SID_B)
+    assert row.status.endswith(', unverified')
+    assert sessions.can_close(row, None, directory, sessions.load_session_files(caller.root), 0, NOW) is False
+
+
+def test_a_parked_closed_session_reads_closed_parked(tmp_path):
+    # M5: parked, not held
+    from test_board_json import closed_session, next_status
+    crew(tmp_path)
+    coordinated(tmp_path)
+    closed_session(tmp_path, status=next_status('panel'))
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     parks={SID_D: {'by': 'coordinator', 'since': '2026-10-06T19:00:00Z', 'until': None,
+                                    'reason': 'review'}})
+    assert 'UI: closed, parked' in board(tmp_path).splitlines()

@@ -459,3 +459,24 @@ def test_closed_ready_raises_nothing_while_the_day_is_closed(tmp_path, capsys):
 def test_held_only_closed_session_raises_no_need(tmp_path, capsys):
     _closed_ui_setting(tmp_path, held=True)
     assert advance(tmp_path, capsys, as_json=True)['needs'] == []
+
+
+
+def test_a_closed_coordinator_raises_no_open_me_need(tmp_path, capsys):
+    # M4: the holder's record names a closed conversation while its process runs another (a /clear)
+    from test_board_json import closed_session
+    crew(tmp_path)
+    coordinated(tmp_path)
+    closed_session(tmp_path, status=status('the day'))
+    coordinator_file(tmp_path, SID_D, 102, START + 102)
+    sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'open', at_once=3, total=None, unlimited=True,
+                     state_of=alive)
+    assert not [need for need in advance(tmp_path, capsys, as_json=True)['needs'] if need['sig'].startswith('closed:')]
+
+
+def test_past_the_share_raises_no_open_me_need(tmp_path, capsys, monkeypatch):
+    # M4: R9 the share spent: the share need alone
+    import sessions_advance
+    _closed_ui_setting(tmp_path)
+    monkeypatch.setattr(sessions_advance, 'past_share', lambda root, now: 50)
+    assert [need['sig'] for need in advance(tmp_path, capsys, as_json=True)['needs']] == ['share:50']

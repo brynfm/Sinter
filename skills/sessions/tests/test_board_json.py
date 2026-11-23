@@ -1,6 +1,8 @@
 """Tests for `board --json`: the board's data, machine-readable, for the coordinator mod (ClaudeMods design §6)."""
 import json
 import os
+
+import pytest
 from datetime import timedelta
 from pathlib import Path
 
@@ -771,7 +773,7 @@ def test_closed_without_work_dropped_from_json(tmp_path):
     assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'openMe': False}
 
 
-def test_closed_bars_hold_dormant_and_old_never_the_former_of_a_running_one(tmp_path):
+def test_closed_bars_hold_dormant_and_old_never_a_same_name_one_holding_nothing(tmp_path):
     # M7: closedBars = every registered closed session (dormant + old); the :345 dedupe stays out
     crew(tmp_path)
     closed_session(tmp_path, status=next_status('panel'))
@@ -794,3 +796,45 @@ def test_running_rows_carry_work_ready_and_can_close(tmp_path):
     guns, ships = session(data, 'guns'), session(data, 'ships')
     assert (guns['work'], guns['ready'], guns['canClose']) == (2, 1, False)
     assert (ships['work'], ships['ready'], ships['canClose']) == (0, 0, True)
+
+
+# -- j161 fix round (review .superpowers/j161-1a-review.md) ----------------------------------------------------------
+
+def test_closed_bars_skip_a_running_sessions_former_id_under_another_name(tmp_path):
+    # M1/M2: a former conversation renamed after its /clear is no bar of its own: it counts under the running one
+    crew(tmp_path)
+    closed_session(tmp_path, name='old guns', status=next_status('the recoil'))
+    put_file(tmp_path, SID_A, 'Guns.', formerIds=[SID_D])
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert bar(data, SID_D) is None and closed_entry(data, SID_D) is None
+    assert session(data, 'guns')['work'] == 1
+
+
+def _whole_session_hold(tmp_path, **fields):
+    crew(tmp_path)
+    closed_session(tmp_path, **{'status': next_status('panel'), **fields})  # one next job, and the hold
+    return closed_entry(board_json(tmp_path), SID_D)
+
+
+@pytest.mark.parametrize('fields', [
+    {'status': {**next_status('panel'), 'stuck': 'which icon set?', 'stuckOn': 'user'}},
+    {'asks': [{'id': 1, 'run': '', 'why': 'Which icons?', 'at': '2026-10-06T19:50:00Z', 'turn': True}], 'askLast': 1},
+    {'asks': [{'id': 1, 'run': '', 'why': 'Which icons?', 'at': '2026-10-06T19:50:00Z'}], 'askLast': 1},
+    {'waiting': wait_on(SID_A, 'guns')},
+], ids=['stuck on the user', 'turn ask', 'ask naming no job', 'waits on a session'])
+def test_a_whole_session_hold_makes_a_closed_session_ready_0_never_open_me(tmp_path, fields):
+    # I1 + R14: every hold _ready keeps holds here too: reopening cannot help while it waits
+    ui = _whole_session_hold(tmp_path, **fields)
+    assert (ui['work'], ui['ready'], ui['openMe']) == (1, 0, False)
+
+
+def test_a_closed_coordinator_carries_its_flag(tmp_path):
+    # M3: the views leave a closed coordinator out of Needs you
+    crew(tmp_path)
+    coordinated(tmp_path)
+    closed_session(tmp_path, status=next_status('the day'))
+    closed_session(tmp_path, sid=SID_E, name='Audio', status=next_status('mix'))
+    coordinator_file(tmp_path, SID_D, 999, START + 999)
+    data = board_json(tmp_path)
+    assert closed_entry(data, SID_D)['coordinator'] is True and bar(data, SID_D)['coordinator'] is True
+    assert 'coordinator' not in closed_entry(data, SID_E) and 'coordinator' not in bar(data, SID_E)

@@ -524,7 +524,7 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
     if open_me(work, entry.transcript_gone):
         return [open_me_text(name, work, entry.coordinator)] + asks
     if work.work:
-        return [f'{shown}: closed, {work.work} held'] + asks
+        return [f'{shown}: closed, ' + ('parked' if work.parked else f'{work.work} held')] + asks
     return [f'{shown}: closed'] + asks if asks else []
 
 
@@ -984,14 +984,17 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'requests': _requests_data(file),
                                    'queuedJobs': [_queued_data(item, directory) for item in queued],
                                    'openMe': open_me(work, entry.transcript_gone), 'work': work.work,
-                                   'ready': work.ready,
+                                   'ready': work.ready, **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})
     # j161 d125: the graph draws every registered closed session; the lists keep reading notRunning
     for entry in (*directory.dormant, *directory.old):
+        if entry.session_id in directory.aliases:
+            continue  # a running session's former id: counted under it (review M1)
         work = works.get(entry.session_id, NO_WORK)
         data['closedBars'].append({'id': entry.session_id, 'name': entry.name, 'space': space_of(spaces, entry.name),
                                    'work': work.work, 'ready': work.ready,
-                                   'openMe': open_me(work, entry.transcript_gone)})
+                                   'openMe': open_me(work, entry.transcript_gone),
+                                   **({'coordinator': True} if entry.coordinator else {})})
     return data
 
 

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import UNBUILT
-from sessions_files import asks_on_user, load_session_files, _reading, SessionFile
+from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
 from sessions_park import park_of
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ class Work:
     top: int | None
     title: str = ''
     jobs: tuple[int, ...] = ()
+    parked: bool = False  # the board says `closed, parked`, not held
 
 
 NO_WORK = Work(0, 0, None)
@@ -50,8 +51,9 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
     the caller has it. One read.
 
     Ready job (R4): open; not held after an open job (job_after); not the job an unanswered ask blocks; stage not in
-    UNBUILT. Answered asks are ready (they wait on the session). A parked session: ready 0. An unanswered ask with
-    no job waits on the user, not the session: it holds nothing here and is no work."""
+    UNBUILT. Answered asks are ready (they wait on the session). Ready 0 (R14, `_ready`'s holds): parked; a stuck
+    line that holds; an unanswered turn ask or one naming no job; a wait on another session: reopening cannot help.
+    Unanswered asks are no work (they wait on the user)."""
     files = load_session_files(project) if files is None else files
     targets = {row.session_id: _ids_of(directory, row.session_id) for row in directory.running}
     for entry in (*directory.dormant, *directory.old):
@@ -75,11 +77,14 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
             answered = len(asks) - len(on_user)
             blocked = {item.blocks for item in on_user if item.blocks is not None}
             parked = park_of(coordinator, session_id, file, now) is not None
-            ready = [] if parked else [row for number, row in jobs.items()
+            holds = parked or (file is not None and (
+                file.waiting is not None or stuck_holds(file.status, file.asks)
+                or any(item.turn or item.blocks is None for item in on_user)))
+            ready = [] if holds else [row for number, row in jobs.items()
                                        if number not in held and number not in blocked and row['stage'] not in UNBUILT]
-            out[session_id] = Work(work=len(jobs) + answered, ready=0 if parked else len(ready) + answered,
+            out[session_id] = Work(work=len(jobs) + answered, ready=0 if holds else len(ready) + answered,
                                    top=ready[0]['id'] if ready else None, title=ready[0]['title'] if ready else '',
-                                   jobs=tuple(row['id'] for row in ready))
+                                   jobs=tuple(row['id'] for row in ready), parked=parked)
     return out
 
 
