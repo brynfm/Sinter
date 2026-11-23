@@ -9,6 +9,7 @@ type Board = import('../hooks/board').Board
 type BoardSession = import('../hooks/board').BoardSession
 type BoardCoordinator = import('../hooks/board').BoardCoordinator
 type BoardGone = import('../hooks/board').BoardGone
+type BoardClosedBar = import('../hooks/board').BoardClosedBar
 type BoardStatus = import('../hooks/board').BoardStatus
 type BoardWait = import('../hooks/board').BoardWait
 type BoardAsk = import('../hooks/board').BoardAsk
@@ -42,7 +43,9 @@ type JobRef = { handle: string; stage: string }
 // A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
   ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
-  stuck?: string }
+  stuck?: string; closed?: string } // closed: an open-me closed session's id (j161), its Reopen's target
+// A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.
+type ClosedColumn = { id: string; name: string | null; height: number; openMe: boolean; className: string; text: string }
 type CommandNeed = Need & { session: string; run: string; ask: AskRef }
 // One holder's needs under one header (T2): `age` the newest, `now` any waits now; `job` the job every item names
 // ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
@@ -277,6 +280,19 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const needs = needsOf(board).some(n => n.term === co.id)
     return { id: co.id, name: co.name || 'coordinator', height: heightFor(busy, co.idleMinutes, co.warmUntil, needs, board), busy, needs,
       fill: fillOf(co.context, board.contextCap), cold: Boolean(co.cold) }
+  }
+
+  // j161 (the user: every session's bar, closing tabs must not make the project look smaller): each closed session
+  // (closedBars: dormant, then old, work 0 too) as a short dimmed column after the running ones; open-me ones amber.
+  // A running id, or the running coordinator's, is never drawn twice. Older data: none.
+  const closedText = (c: BoardClosedBar): string => c.openMe ? `closed, ${c.ready} ready: open me`
+    : c.ready > 0 ? `closed, ${c.ready} ready` : c.work > 0 ? `closed, ${c.work} held` : 'closed, nothing queued'
+  const closedColumns = (board: Board | null | undefined): ClosedColumn[] => {
+    if (!board || !Array.isArray(board.closedBars)) return []
+    const running = new Set(board.sessions.map(s => s.id))
+    if (board.coordinator && board.coordinator.running) running.add(board.coordinator.id)
+    return board.closedBars.filter(c => c && !running.has(c.id)).map(c => ({ id: c.id, name: c.name, height: GRAPH_FLOOR,
+      openMe: Boolean(c.openMe), className: `bar closed cold${c.openMe ? ' open-me needs' : ''}`, text: closedText(c) }))
   }
 
   // Running agents (the user, 2026-10-22): one box per agent under its session's bar, stacked down from the graph's
@@ -1119,6 +1135,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   // ---- The graph ---------------------------------------------------------------------------------------------------
 
   const bars = new Map<string, HTMLElement>() // session id -> its column
+  const closedIds = new Set<string>() // the columns drawn as closed now: a click reopens (side bar) rather than opens
   const agentCols = new Map<string, HTMLElement>() // session id -> its agents' column, in the strip under the graph
 
   // Why a session holds one of the day's places: the capped columns' meaning, and the readout's words for one.
@@ -1142,7 +1159,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
         onfocus: () => point(id),
         onmouseleave: () => point(null),
         onblur: () => point(null),
-        onclick: () => openSession(id, name),
+        onclick: () => (closedIds.has(id) ? reopenSession(id) : openSession(id, name)),
       })
       bars.set(id, bar)
     }
@@ -1206,6 +1223,17 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       box.append(bar) // in order; an existing column moves and keeps its transition
       if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
     })
+    closedIds.clear()
+    for (const c of closedColumns(board)) {
+      seen.add(c.id)
+      closedIds.add(c.id)
+      const bar = barOf(c.id, c.name)
+      bar.className = `${c.className}${pointed === c.id ? ' pointed' : ''}`
+      setColumn(bar, { height: c.height, fill: null })
+      bar.setAttribute('aria-label', `${c.name || String(c.id).slice(0, 8)}, ${c.text}`)
+      box.append(bar)
+      if (strip) strip.append(setAgents(agentColOf(c.id, c.name), c.id, 0, false)) // empty: keeps the strip in step
+    }
     for (const [id, bar] of bars) if (!seen.has(id)) { bar.remove(); bars.delete(id) }
     for (const [id, col] of agentCols) if (!seen.has(id)) { col.remove(); agentCols.delete(id) }
     renderReadout(board, needs)
@@ -1240,6 +1268,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       return fill(out, h('b', {}, co.name), '  ', h(`span${co.needs ? '.warn' : co.busy ? '.on' : ''}`, {},
         coordinatorEntry(board)?.state.text || ''), ...agentsNote(board.coordinator.agents), cursor(),
         h('span.what', {}, 'The coordinator: counted in nothing.'))
+    const closed = pointed ? closedColumns(board).find(c => c.id === pointed) : null
+    if (closed)
+      return fill(out, h('b', {}, closed.name || String(closed.id).slice(0, 8)), '  ', h(`span${closed.openMe ? '.warn' : '.dim'}`, {}, closed.text),
+        cursor(), vscode ? h('span.what', {}, 'Click to reopen it.') : null)
     const s = pointed && board.sessions.find(x => x.id === pointed)
     if (s) {
       const { st, what } = describe(s, board)
@@ -1251,7 +1283,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       : / no tasks$/.test(word) ? h('span.empty-count', {}, word) : / agents?$/.test(word) ? h('span.on', {}, word) : word))
     // What the graph's marks mean: its title, never on show (the user, 2026-10-30).
     const legend = `Taller: worked more recently · over the dashed line: cache warm, the height over it the time left${board.contextCap ? ` · fill: context used of ${Math.round(board.contextCap / 1000)}k` : ''}` +
-      ` · bright cap: holds a place · dim: cold cache · boxes under the line: agents running. ${vscode ? 'Click a column to open its session.' : 'Point at a column for its session.'}`
+      ` · bright cap: holds a place · dim: cold cache · short dim columns at the end: closed sessions, amber ones to open · boxes under the line: agents running. ${vscode ? 'Click a column to open its session.' : 'Point at a column for its session.'}`
     out.title = legend
     fill(out, h('b', {}, String(board.sessions.length)), parts.flatMap(p => [' · ', p]), cursor())
   }
@@ -1305,6 +1337,11 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
         space: s?.space || null, question: stuckQuestion(w), age: Number.isFinite(age) ? Math.max(0, age) : null, job: null,
         stuck: `${w.kind}:${w.session}:${w.jobs.join(',')}` })
     }
+    // j161: a closed session with ready work (openMe: sessions.py says so) is yours to open; never the coordinator's.
+    for (const g of board.notRunning ?? [])
+      if (g.openMe && !g.coordinator && !g.transcriptGone)
+        out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
+          question: openMeText(g), age: null, job: null, closed: g.id })
     // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
     for (const r of board.raised ?? []) {
       const age = (Date.now() - ms(r.at)) / MIN
@@ -1313,6 +1350,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     }
     return [...out.filter(n => n.now), ...out.filter(n => !n.now)] // what waits on your reply now, first
   }
+
+  // The text board's open-me line, less its top job (not in the JSON): sessions_workload.open_me_text.
+  const openMeText = (g: { id: string; name: string | null; ready?: number }): string =>
+    `open me: ${g.name || `(no name) ${String(g.id).slice(0, 8)}`}, ${g.ready || 0} ready`
 
   // Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
   const unpickedText = (w: BoardStuck): string => w.answered ? 'answered: run wait --done'
@@ -1333,7 +1374,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return { handle: `j${a.job}`, stage: job ? job.stage : 'done' }
   }
 
-  const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.stuck ? `stuck#${n.stuck}`
+  const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.stuck ? `stuck#${n.stuck}` : n.closed ? `closed#${n.closed}`
     : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
   // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
@@ -1345,6 +1386,15 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
           onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
           onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
       : h('p.run', {}, h('code', {}, n.run))
+  // An open-me closed session's Reopen (j161), in the side bar only, as the Not running fold's (goneRow).
+  const reopenLine = (n: Need): HTMLElement | null => {
+    const id = n.closed
+    return vscode && id
+      ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+          onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
+          onkeydown: e => e.stopPropagation() }, 'reopen')
+      : null
+  }
 
   // What a card opens on a click (j389): the session its term shows, the coordinator included, as its bar does; the
   // session's own name, as a bar passes it. Null when that session is not running.
@@ -1378,8 +1428,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   // A header's count with its reasons, "3: 2 questions, 1 command": a prompt open now, an ask, a command to run, a
   // stuck line on you, raised work.
   const NEED_KINDS: [string, string, string][] = [['waiting', 'waiting', 'waiting'], ['question', 'question', 'questions'],
-    ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised']]
-  const needKind = (n: Need): string => n.raised ? 'raised' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
+    ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised'], ['open', 'to open', 'to open']]
+  const needKind = (n: Need): string => n.raised ? 'raised' : n.closed ? 'open' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
     : n.waiting ? 'waiting' : 'stuck'
   const needCount = (needs: Need[]): string => NEED_KINDS.map(([kind, one, more]) => {
     const count = needs.filter(n => needKind(n) === kind).length
@@ -1420,7 +1470,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       h('div.row-name', {}, h('span.name', {}, n.name)),
       h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
       h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
-      isCommand(n) ? runLine(n) : null)
+      isCommand(n) ? runLine(n) : null, reopenLine(n))
   }
 
   // A group's header (name, term, space, newest age, count and reasons, a shared job) and, open, its items with only
@@ -1435,7 +1485,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
         onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
         group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
-      isCommand(n) ? runLine(n) : null))) : null
+      isCommand(n) ? runLine(n) : null, reopenLine(n)))) : null
     // Open, the new item flashes, not the whole group.
     return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
       h('div.need-head', { onclick: toggle },
@@ -1898,7 +1948,15 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     ...(s.open && s.open.length ? [`${s.open.length} open`] : []),
     ...(s.queued && s.queued.length ? [`${s.queued.length} queued`] : []),
     ...(openAsksOf(s).length ? [`${openAsksOf(s).length} to run`] : []), // review M3: answered: not the user's
+    ...(s.ready ? [`${s.ready} ready`] : []), // j161: work advance could grant now (sessions.py counts it)
   ]
+  // j161: running, nothing queued, idle long enough (sessions.py canClose; no TS copy of its rule): a quiet mark.
+  const canCloseMark = (s: BoardSession): { text: string; title: string } | null => s.canClose
+    ? { text: 'can close', title: 'Nothing queued and idle a while: you may close its tab; it stays on the graph.' } : null
+  const canCloseSpan = (s: BoardSession): HTMLElement | null => {
+    const mark = canCloseMark(s)
+    return mark ? h('span.dim', { title: mark.title }, mark.text) : null
+  }
 
   // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
   // the name it cost the name its last letters at side-bar width. A one-line asleep row carries none.
@@ -1915,13 +1973,13 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     if (sleeping)
       return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
         h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
-          park !== null ? h('span.counts', { title: park }, 'parked') : null, state, termControl(board, s.id)))
+          park !== null ? h('span.counts', { title: park }, 'parked') : null, state, canCloseSpan(s), termControl(board, s.id)))
     const counts = folded ? foldedCounts(s) : []
     const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
       title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
       foldMark(!folded))
     const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
-      h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state,
+      h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, canCloseSpan(s),
         termControl(board, s.id))]
 
     const status = s.status
@@ -1941,6 +1999,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     if (s.queued && s.queued.length)
       meta.push(h('span', { title: s.queued.map(q => `j${q.id}: ${q.job}`).join('\n') }, `${s.queued.length} queued`))
     if (openAsksOf(s).length) meta.push(h('span.warn', { title: openAsksOf(s).map(a => a.run).join('\n') }, `${openAsksOf(s).length} to run`)) // review M3
+    if (s.ready) meta.push(`${s.ready} ready`)
     if (s.waitsOn && !waitSaidByStuck(status, s.waitsOn))
       meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`, stuckMark(stuckOf(board, s.id, 'wait')))) // else the stuck line says it
     if (s.releasedAt) meta.push(`released ${clockOf(ms(s.releasedAt))}`)
@@ -2161,6 +2220,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     if (vscode) vscode.postMessage({ type: 'open', id, name })
     else showRow(id)
   }
+  // A closed column's click (j161): the side bar reopens it (the extension checks it runs nowhere); the page has no row.
+  const reopenSession = (id: string): void => {
+    if (vscode) vscode.postMessage({ type: 'reopen', id })
+  }
 
   // `name`: what a click posts, the session's own name (null when it has none: the side bar then says why, board
   // truth §6); `label`: what the link shows.
@@ -2371,7 +2434,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
       accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
-      stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD,
+      stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
