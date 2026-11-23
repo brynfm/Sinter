@@ -34,7 +34,7 @@ from sessions_directory import (
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
-from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting
+from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting, stale_jobs
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
@@ -422,6 +422,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
     lines += _triage_lines(coordinator, directory, rows, works, now)
+    stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
+    if stale:
+        lines.append(f'{stale} jobs look finished: jobs --stale')
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -878,6 +881,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'budget': None,
         'usage': None, 'accounts': [], 'jobs': [], 'projects': [], 'contextCap': _context_cap(root),
         'warmMinutes': WARM_MINUTES, 'lineMax': BOARD_LINE_MAX,  # j161: the text board's cut, for the page's open-me text
+        'closeIdleMinutes': CLOSE_IDLE_MINUTES,  # j161 4c: the mod's finished-not-closed wait, no TS copy
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
         'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
         # j68 D6: the mod rolls the day only in mode autonomous; `project` stays the path
@@ -908,6 +912,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     start_refresh_when_due(root, caller.root, now)
     data['raised'] = raised_data(root, caller.root, [job for job in data['jobs'] if not job['closedAt']])
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
+    data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     working: set[str] = set()
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}

@@ -245,6 +245,10 @@ export type Board = {
   warmMinutes?: number
   // Where the text board cuts a line (sessions.py BOARD_LINE_MAX); the page cuts its open-me text there. Absent: no cut.
   lineMax?: number
+  // j161 4c: idle this long (sessions.py CLOSE_IDLE_MINUTES) before an open job that looks finished is named; and how
+  // many look so now (`sessions.py jobs --stale` lists them). Absent in older data.
+  closeIdleMinutes?: number
+  staleJobs?: number
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
   // coordinator runs. Absent in older data.
   remote?: boolean

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { answered, commandEvent, compileGates, factEvent, skillName, toolEvent, withResult } from '../hooks/jobs.ts'
+import { answered, commandEvent, committedJob, compileGates, factEvent, finishReachedAt, skillName, toolEvent, withResult } from '../hooks/jobs.ts'
 
 test('a skill or command is named without its plugin', () => {
   expect(skillName('superpowers:writing-plans')).toBe('writing-plans')
@@ -101,4 +101,24 @@ test("the Monitor tool's command counts as a shell command (M8)", () => {
   expect(toolEvent({ tool: 'Monitor', command: 'Scripts\\netcheck.ps1' }, gates)).toEqual({ kind: 'shell', command: 'Scripts\\netcheck.ps1' })
   expect(factEvent({ tool: 'Monitor', command: 'git commit -m x' }, {})).toEqual({ kind: 'shell', command: 'git commit -m x', factsOnly: true })
   expect(factEvent({ tool: 'Monitor', command: 'git commit -m x' }, { deny: 'no' })).toBe(null)
+})
+
+test('a git commit whose subject ends (jN) names its hash and job; anything else none', () => {
+  const answer = (line: string) => [line, ' 1 file changed'].join(String.fromCharCode(10))
+  expect(committedJob('git commit -m "Fix (j7)"', answer('[main abc1234] Fix (j7)'))).toEqual({ hash: 'abc1234', job: 7 })
+  expect(committedJob('git -C x commit -q -m "a (j12)"', answer('[main (root-commit) 0123abcd] a (j12)'))).toEqual({ hash: '0123abcd', job: 12 })
+  expect(committedJob('git commit -m "Fix"', answer('[main abc1234] Fix'))).toBe(null)
+  expect(committedJob('git commit -m "Fix (j7) more"', answer('[main abc1234] Fix (j7) more'))).toBe(null)
+  expect(committedJob('git push', answer('[main abc1234] Fix (j7)'))).toBe(null)
+  expect(committedJob('echo git commit', answer('[main abc1234] Fix (j7)'))).toBe(null)
+  expect(committedJob('git commit -m "Fix (j7)"', 'nothing to commit, working tree clean')).toBe(null)
+})
+
+test("a job's finish: when it last reached review or gates and stayed; none while at another stage", () => {
+  const row = (stage: string, at: string) => ({ stage, at, by: 'mod', note: '' })
+  expect(finishReachedAt({ stage: 'gates', history: [row('build', '2026-10-13T18:00:00Z'), row('review', '2026-10-13T19:00:00Z'), row('gates', '2026-10-13T19:30:00Z')] }))
+    .toBe(Date.parse('2026-10-13T19:00:00Z'))
+  expect(finishReachedAt({ stage: 'review', history: [row('review', '2026-10-13T18:00:00Z'), row('build', '2026-10-13T18:30:00Z'), row('review', '2026-10-13T19:00:00Z')] }))
+    .toBe(Date.parse('2026-10-13T19:00:00Z'))
+  expect(finishReachedAt({ stage: 'build', history: [row('review', '2026-10-13T18:00:00Z'), row('build', '2026-10-13T18:30:00Z')] })).toBe(null)
 })

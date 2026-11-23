@@ -4,12 +4,13 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
@@ -17,9 +18,10 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    _age, ASKS_MAX, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
+    _age, ASKS_MAX, CLOSE_IDLE_MINUTES, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
     _cut_text, _one_line, NOT_SET_UP, TRIAGE_OVER, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
-    read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
+    _parse_stamp, read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job,
+    Who)
 from sessions_agreement import _script_path
 from sessions_files import (
     asks_on_user, stuck_on_user,
@@ -35,7 +37,8 @@ from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
 from sessions_park import park_key
-from sessions_workload import session_work
+from sessions_setup import _git
+from sessions_workload import _ids_of as conversation_ids, session_work
 
 
 def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who | None:
@@ -676,4 +679,92 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
     print('\n'.join(_job_line(row, now, files, _owner_name(root, directory, row['owner_id']) if directory else None,
                               place=places.get(row['id']), links=_link_tags(row, *facts)) for row in rows)
           or 'No jobs.')
+    return 0
+
+
+FINISHED_STAGES = ('review', 'gates')  # j161 4c: a `(jN)` commit after the job reached one says its work is done
+
+
+@dataclasses.dataclass(frozen=True)
+class Stale:
+    """A job that looks finished but is still open (j161 spec 4c): its session's name, idle minutes and last commit."""
+    job: int
+    name: str
+    idle_minutes: int
+    commit_at: datetime | None
+
+
+def _reached_finish(history: Sequence, stage: str) -> datetime | None:
+    """When the job last reached review or gates and stayed there (the first of its trailing rows in those stages);
+    None while its stage is neither: a job sent back to build is not finished."""
+    if stage not in FINISHED_STAGES:
+        return None
+    reached = None
+    for row in reversed(history):
+        if row['stage'] not in FINISHED_STAGES:
+            break
+        reached = _parse_stamp(row['at'])
+    return reached
+
+
+def _last_job_commit(repo: Path, number: int) -> datetime | None:
+    """When the newest commit on any branch whose message line ends `(jN)` was made; None with none or no git."""
+    said = _git(repo, 'log', '--all', '-1', '--format=%ct', '-E', f'--grep=\\(j{number}\\)$')
+    try:
+        return datetime.fromtimestamp(int(said), timezone.utc) if said else None
+    except ValueError:
+        return None
+
+
+def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
+               commits: bool = True) -> list[Stale]:
+    """Running sessions whose current job looks finished (j161 4c): the job open, the session idle CLOSE_IDLE_MINUTES+
+    (as can_close reads idle: never busy), and its last `(jN)` commit after the job reached review or gates, or its
+    status `doing` empty. Git runs only for those idle with an open current job; `commits=False` skips it where
+    `doing` alone decides (the board's count). Unverified and empty rows: never."""
+    found: list[tuple[str, int, bool, datetime | None, int]] = []
+    with _reading(project) as conn:
+        if conn is None:
+            return []
+        for row in directory.running:
+            record = row.record
+            if (record is None or row.empty or row.status.endswith(', unverified') or record.status != 'idle'
+                    or record.status_updated_at is None
+                    or now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
+                continue
+            job = None
+            for conversation in [row.session_id, *sorted(conversation_ids(directory, row.session_id) - {row.session_id})]:
+                key = store.key_of(conn, conversation)
+                job = store.current_job(conn, key) if key is not None else None
+                if job is not None:
+                    break
+            if job is None or job['closed_at'] is not None:
+                continue
+            file = directory.files.get(row.session_id) or files.get(row.session_id)
+            empty = file is None or file.status is None or not file.status.doing
+            found.append((row.name or row.short_id, job['id'], empty,
+                          _reached_finish(store.history(conn, job['id']), job['stage']),
+                          int((now - record.status_updated_at).total_seconds() // 60)))
+    out = []
+    for name, number, empty, reached, idle in found:
+        commit_at = _last_job_commit(project, number) if commits or (not empty and reached is not None) else None
+        if empty or (commit_at is not None and reached is not None and commit_at >= reached):
+            out.append(Stale(number, name, idle, commit_at))
+    return out
+
+
+def stale_line(item: Stale, now: datetime) -> str:
+    """`jobs --stale`'s line: `jN open, last commit Nh ago, idle Nm (NAME)`; `last commit none` with none found."""
+    commit = ('none' if item.commit_at is None
+              else f'{max(0, int((now - item.commit_at).total_seconds() // 3600))}h ago')
+    return f'j{item.job} open, last commit {commit}, idle {item.idle_minutes}m ({item.name})'
+
+
+def run_stale_jobs(root: Path, env: Mapping[str, str], now: datetime,
+                   state_of: Callable[[int, int | None], State] | None = None) -> int:
+    """`jobs --stale` (j161 4c, the no-mod path): every running session's job that looks finished, one line each."""
+    caller = _session_caller(root, env, writes=False)
+    directory = build_directory(root, env, now, state_of or process_state, caller=caller)
+    found = stale_jobs(caller.root, directory, load_session_files(caller.root), now)
+    print('\n'.join(stale_line(item, now) for item in found) or 'No job looks finished.')
     return 0

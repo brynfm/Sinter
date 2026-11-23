@@ -187,7 +187,8 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import run_decided, run_digest
 from sessions_restore import run_restore
-from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt, run_triage
+from sessions_work import (run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt, run_stale_jobs,
+                           run_triage)
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
@@ -511,6 +512,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'projects':
         return run_projects(root, env, now, args.everything, as_json=args.json)
     if args.command == 'jobs':
+        if args.stale:
+            if args.everyone or args.closed or args.since is not None:
+                raise Refusal('--stale goes alone: it lists every running session of the project.')
+            return run_stale_jobs(root, env, now)
         return run_jobs(root, env, now, args.everyone, args.closed, args.since)
     if args.command == 'gates':
         return run_gates(root, env, now, args.patterns, args.clear)
@@ -814,6 +819,8 @@ def build_parser() -> argparse.ArgumentParser:
     listing_jobs.add_argument('--all', dest='everyone', action='store_true', help="every session's")
     listing_jobs.add_argument('--closed', action='store_true', help='the last 50 closed, newest first')
     listing_jobs.add_argument('--since', help='with --closed: closed on or after this local date (2026-10-15)')
+    listing_jobs.add_argument('--stale', action='store_true', help='open jobs that look finished: their '
+                              'session idle, its last (jN) commit after review or gates, or its doing line empty')
     gating = commands.add_parser('gates', help="this project's gate patterns: a command matching one moves its "
                                                "session's job to gates")
     gating.add_argument('--set', dest='patterns', action='append',

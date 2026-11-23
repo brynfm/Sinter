@@ -18,7 +18,9 @@ import {
   FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, agentIdOf, fableOutcome, fableReadEvery, heldVerdict, isFable, opusFor, parseVerdict,
   presenceOf, telling, upRewrite, type Held, type Presence, type Told,
 } from './fable.ts'
-import { answered, commandEvent, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent } from './jobs.ts'
+import {
+  answered, commandEvent, committedJob, compileGates, factCommand, factEvent, finishReachedAt, toolEvent, withResult, type JobEvent,
+} from './jobs.ts'
 import { clock, decide, freshMemory, NEWS_KEPT, TICK_MS, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
   PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
@@ -123,6 +125,8 @@ const live = {
   nudgeRefused: [] as string[], // sessions whose Carry on the engine did not deliver, for the next tick
   busySince: null as number | null,
   lastActiveMs: null as number | null,
+  // j161 4c: this session's last `(jN)` commit (any loop's), when its call ran: an idle check may name the job finished
+  committed: null as { hash: string; job: number; at: number } | null,
   usageSuspect: false,
   wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
   lastWakeAt: null as number | null,
@@ -388,6 +392,8 @@ const SCREEN_SHARE_HIDDEN = 'Screen share on: details hidden'
 const TERMINAL_ASK_WAIT_MS = 10_000 // the extension looks every 3 s: an ask still there 10 s on was taken by none
 const PANE_OPENED_KEY = 'paneOpened' // the conversations whose pane opened by itself: never again, a reload included
 const PANE_OPENED_KEPT = 100
+const FINISHED_KEY = 'finished' // j161 4c: {[sessionId]: commit hash told}
+const FINISHED_KEPT = 100 // sessions remembered: the newest
 
 const note = async ($: EngineInterface, line: string) => {
   live.log = [...live.log, `${iso(await $.clock.now())} ${line}`].slice(-LOG_LINES)
@@ -863,7 +869,37 @@ const readTheBoard: Step = async ($, tick) => {
   }
   // Each board read runs the day plan's routine step (j549 D3): what it grants goes out with no model call.
   if (live.dashboard && planOpen(got.board.day, live.boardReadAt)) tick.advance = await advancePlan($)
+  await finishedCheck($, got.board).catch(error => note($, `finished check failed: ${String(error).slice(0, 160)}`))
   return live.dashboard ? undefined : ROLE_RECHECK_MS
+}
+
+// j161 4c, every session, its own job only: after its `(jN)` commit, idle the board's closeIdleMinutes (from that
+// commit or its last turn, whichever is later; never while busy), the job still its current one and open, and the
+// commit after the job reached review or gates or its status doing nothing: one prompt. `finished` in the store
+// holds the commit told, by session: one prompt per hash; a new commit re-arms. A closed job's commit is forgotten.
+const finishedCheck = async ($: EngineInterface, board: Board) => {
+  const commit = live.committed
+  const id = board.caller.id
+  const minutes = board.closeIdleMinutes
+  if (commit === null || id === null || typeof minutes !== 'number') return
+  const job = (board.jobs ?? []).find(j => j.id === commit.job)
+  if (job === undefined || job.closedAt !== null) {
+    live.committed = null
+    return
+  }
+  const now = await $.clock.now()
+  if (live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS) return
+  if (now - Math.max(commit.at, live.lastActiveMs ?? commit.at) < minutes * MIN) return
+  if (!job.current || job.owner.id !== id) return
+  const reached = finishReachedAt(job)
+  const own = board.sessions.find(row => row.id === id)
+  const doingNothing = own !== undefined && !own.status?.doing
+  if (!doingNothing && (reached === null || commit.at < reached)) return
+  const told = ((await $.store.get(FINISHED_KEY)) as Record<string, string> | undefined) ?? {}
+  if (told[id] === commit.hash) return
+  const kept = Object.entries(told).filter(([key]) => key !== id).slice(-(FINISHED_KEPT - 1))
+  await $.store.set(FINISHED_KEY, Object.fromEntries([...kept, [id, commit.hash]]))
+  $.prompt.submit({ text: `j${commit.job} still open: job j${commit.job} done, or say what is left` }).catch(() => {})
 }
 
 // j68 D8: the coordinator keeps the project's running sessions in `session-roles/live.json` for `sessions.py restore`
@@ -2053,6 +2089,8 @@ export const register: Register = (on, options) => {
     const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
     const result = await next(e)
     if (question !== null) questionAnswered($, question)
+    const commit = answered(result) && isShellTool(e.tool) && typeof command === 'string' ? committedJob(command, result.text) : null
+    if (commit !== null) live.committed = { ...commit, at: await $.clock.now() }
     if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string' && SETS_UP.test(command)) {
       if (live.tickRunning) live.pokedDuringTick = true
       else await schedule($, 0).catch(() => {})

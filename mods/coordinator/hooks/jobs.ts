@@ -15,6 +15,33 @@ const RESULT_TEXT_MAX = 2048 // task-done prints its ledger line last (R31)
 const GIT_FACT = /(?:^|[;&|(\n])[ \t]*(?:[^\s;&|]*[\\/])?git(?:\.exe)?(?:[ \t]+(?:-[Cc][ \t]+\S+|-\S+))*[ \t]+(?:commit|push)\b/
 const TEST_FACT = /(?:^|[;&|(\n])[ \t]*(?:(?:[^\s;&|]*[\\/])?(?:py|python[0-9.]*)(?:\.exe)?(?:[ \t]+-\S+)*[ \t]+)?["']?[^\s;&|"']*testing\.py["']?[ \t]+run\b/
 export const factCommand = (command: string): boolean => GIT_FACT.test(command) || TEST_FACT.test(command)
+// j161 4c: a commit's answer, `[branch hash] subject` (`[main (root-commit) hash]` too), its subject ending `(jN)`.
+const GIT_COMMIT = /(?:^|[;&|(\n])[ \t]*(?:[^\s;&|]*[\\/])?git(?:\.exe)?(?:[ \t]+(?:-[Cc][ \t]+\S+|-\S+))*[ \t]+commit\b/
+const COMMIT_ANSWER = /^\[[^\]\n]*? ([0-9a-f]{7,40})\] (.*)$/m
+const JOB_SUBJECT = /\(j([0-9]+)\)[ \t]*$/
+// What the stage rules call finished work (sessions_work.FINISHED_STAGES).
+const FINISHED_STAGES = ['review', 'gates']
+
+// A `git commit` call's new commit, when its subject ends `(jN)`: its hash and job; else null.
+export const committedJob = (command: string, text: string | undefined): { hash: string; job: number } | null => {
+  if (!GIT_COMMIT.test(command)) return null
+  const answer = COMMIT_ANSWER.exec(text ?? '')
+  const job = answer === null ? null : JOB_SUBJECT.exec(answer[2])
+  return answer === null || job === null ? null : { hash: answer[1], job: Number(job[1]) }
+}
+
+// When a job last reached review or gates and stayed there (ms), as sessions_work._reached_finish reads its history;
+// null while its stage is neither: a job sent back to build is not finished.
+export const finishReachedAt = (job: { stage: string; history?: { stage: string; at: string }[] }): number | null => {
+  if (!FINISHED_STAGES.includes(job.stage)) return null
+  let reached: number | null = null
+  for (const row of [...(job.history ?? [])].reverse()) {
+    if (!FINISHED_STAGES.includes(row.stage)) break
+    const at = Date.parse(row.at)
+    reached = Number.isFinite(at) ? at : reached
+  }
+  return reached
+}
 const FACT_TEXT_MAX = 8192
 
 export type JobEvent = { kind: 'skill'; skill: string; args: string }
