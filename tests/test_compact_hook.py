@@ -557,8 +557,8 @@ def test_a_note_fed_from_the_scratchpad_prunes_nothing_there(tmp_path):
 
 def test_a_used_note_that_cannot_be_deleted_stops_neither_the_feed_nor_the_rest(tmp_path):
     note, run = hook_scene(tmp_path)
-    if os.name == 'nt':  # Windows refuses to delete a read-only file: the session's own oldest note
-        stuck = [used_note(note.parent, stamp, 1) for stamp in stamps(7)][0]
+    if os.name == 'nt':  # Windows refuses to delete a read-only file: the first of the three the prune deletes (s3)
+        stuck = [used_note(note.parent, stamp, 1) for stamp in stamps(7)][2]  # a later one's failure would hide a missing per-file try
         os.chmod(stuck, 0o444)
         try:
             done = run()
@@ -576,6 +576,71 @@ def test_a_used_note_that_cannot_be_deleted_stops_neither_the_feed_nor_the_rest(
         finally:
             os.chmod(stuck, 0o755)
         assert fed(done) and len(used_names(stuck)) == 3 and not gone.exists()
+
+
+def test_delete_files_goes_on_past_a_name_that_is_absent(tmp_path):
+    existing = write_note(tmp_path / 'handoff.used-20250101-000001.md', 1)
+    hook_module().delete_files(tmp_path, ['handoff.used-20250101-000009.md', existing.name])
+    assert not existing.exists()
+
+
+def test_a_folder_with_old_entries_but_a_fresh_own_mtime_is_not_idle(tmp_path):
+    """os.replace keeps a note's mtime: a live session feeding an old note shows old entries and a fresh folder."""
+    note, run = hook_scene(tmp_path)
+    live = idle_folder(tmp_path, OTHER, 31)
+    now = time.time()
+    os.utime(live, (now, now))  # the folder's own mtime moved on (a rename in it), the entries did not
+    before = tree(live)
+    assert fed(run())
+    assert tree(live) == before
+
+
+def test_the_note_just_renamed_is_never_pruned_even_with_later_stamps_in_the_folder(tmp_path):
+    """A clock moved back leaves older notes with later stamps than the rename's: it must not sort past KEEP_USED."""
+    note, run = hook_scene(tmp_path)
+    future = [f'20990101-00000{number}' for number in range(1, 8)]
+    for stamp in future:
+        used_note(note.parent, stamp, 1)
+    assert fed(run())
+    kept = used_names(note.parent)
+    renamed = [name for name in kept if not name.startswith('handoff.used-2099')]
+    assert len(kept) == 5 and len(renamed) == 1
+
+
+def test_a_linked_current_session_folder_is_not_pruned_through_the_link(tmp_path):
+    note, run = hook_scene(tmp_path)
+    outside = tmp_path / 'outside'
+    write_note(outside / 'handoff.md', 5)
+    for stamp in stamps(7):
+        used_note(outside, stamp, 1)
+    shutil.rmtree(note.parent)
+    link_folder(outside, note.parent)
+    assert fed(run())
+    assert len(used_names(outside)) == 8  # fed and renamed there, nothing deleted
+
+
+def test_a_linked_handoffs_root_is_not_pruned_through_the_link(tmp_path):
+    note, run = hook_scene(tmp_path)
+    outside = tmp_path / 'outside'
+    write_note(outside / SESSION / 'handoff.md', 5)
+    for stamp in stamps(7):
+        used_note(outside / SESSION, stamp, 1)
+    idle = idle_folder(tmp_path, OTHER, 31)
+    shutil.move(str(idle), str(outside / OTHER))
+    shutil.rmtree(note.parent.parent)
+    link_folder(outside, note.parent.parent)
+    before = tree(outside / OTHER)
+    assert fed(run())
+    assert len(used_names(outside / SESSION)) == 8 and tree(outside / OTHER) == before
+
+
+def test_no_more_session_folders_than_the_scan_limit_are_examined_per_run(tmp_path, monkeypatch):
+    note, _, env = scene(tmp_path)
+    module = hook_module()
+    monkeypatch.setattr(module, 'IDLE_SCAN_LIMIT', 2)
+    folders = [idle_folder(tmp_path, f'{letter * 8}-1111-2222-3333-444444444444', 31) for letter in 'bcd']
+    module.prune(note, SESSION, SESSION, env, time.time())
+    assert sum(not folder.exists() for folder in folders) == 2
 
 
 def link_folder(target, link):

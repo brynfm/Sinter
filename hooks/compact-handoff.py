@@ -206,15 +206,16 @@ def prune_idle(folder: Path, now: float) -> None:
         return
     with os.scandir(folder) as entries:
         times = [entry.stat(follow_symlinks=False).st_mtime for entry in entries]
-    if max(times, default=info.st_mtime) > now - IDLE_DAYS * 86400:
+    if max([*times, info.st_mtime]) > now - IDLE_DAYS * 86400:  # the folder's own mtime moves on a rename in it
         return
     delete_files(folder, own_used_notes(folder))
     os.rmdir(folder)
 
 
-def prune(note: Path, owner: str, current: str, env, now: float) -> None:
+def prune(note: Path, owner: str, current: str, env, now: float, used_name: str = '') -> None:
     """After the feed. Only unlink and rmdir, only under the handoffs root; every failure swallowed per file or folder.
-    owner = the session whose note was fed (the previous one after a clear); neither it nor current is ever idle."""
+    owner = the session whose note was fed (the previous one after a clear); neither it nor current is ever idle.
+    used_name = the name just renamed to: never deleted, whatever its stamp sorts to (a clock moved back)."""
     root = config_root(env).joinpath(*HANDOFFS)
     try:
         if not is_own_folder(root.lstat()):
@@ -225,7 +226,8 @@ def prune(note: Path, owner: str, current: str, env, now: float) -> None:
     if folder == handoff_file(owner, env).parent:  # a note fed from the old scratchpad prunes nothing there
         try:
             if is_own_folder(folder.lstat()):
-                delete_files(folder, sorted(own_used_notes(folder), reverse=True)[KEEP_USED:])  # the name's stamp sorts
+                others = sorted((name for name in own_used_notes(folder) if name != used_name), reverse=True)
+                delete_files(folder, others[KEEP_USED - 1:])  # the renamed one is kept, plus the newest four
         except OSError:
             pass
     keep = {owner.lower(), current.lower()}
@@ -316,9 +318,10 @@ def main() -> int:
                        'details the summary lacks.')
         say(opening + '\n\n' + message + '\n\n' + text)
         if not maybe_subagent:  # else feed it, keep it for the next compaction
-            os.replace(note, note.with_name(f'handoff.used-{datetime.now():%Y%m%d-%H%M%S}.md'))
+            used = note.with_name(f'handoff.used-{datetime.now():%Y%m%d-%H%M%S}.md')
+            os.replace(note, used)
             try:
-                prune(note, previous or session, session, os.environ, time.time())
+                prune(note, previous or session, session, os.environ, time.time(), used.name)
             except Exception:
                 pass  # the note is fed and renamed: pruning is housekeeping
     except Exception:
