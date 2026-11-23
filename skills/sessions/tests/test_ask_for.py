@@ -155,6 +155,21 @@ def test_answering_the_ask_a_stuck_line_names_clears_the_line(project, capsys):
     assert read_file(project, SID_A)['status']['stuck'] == ''
 
 
+def test_marking_an_ask_done_keeps_a_stuck_line_that_only_has_its_number_as_a_word(project, capsys):
+    """j147 M1: `paper a4 is late` is text, not a name for a4; only `(ask a4)` is. A stuck line on the user files its
+    own ask (a1 here), so the asks marked done are others."""
+    session = me(project, sid=SID_A, pid=100)
+    cli(project, 'status', '--stuck', 'paper a4 is late', '--on', 'user', **session)
+    for why in ('Second?', 'Third?', 'Fourth?'):
+        cli(project, 'ask', '--why', why, **session)
+    cli(project, 'ask', '--done', '4', **session)
+    assert read_file(project, SID_A)['status']['stuck'] == 'paper a4 is late'
+    cli(project, 'ask', '--why', 'Fifth?', **session)
+    cli(project, 'status', '--stuck', 'draft awaits the user (ask a5)', '--on', 'user', **session)
+    cli(project, 'ask', '--done', '5', **session)
+    assert read_file(project, SID_A)['status']['stuck'] == ''
+
+
 def test_its_stuck_line_on_the_user_is_the_same_question_and_done_clears_it_too(project, capsys):
     # j444: a stuck line on the user is an ask already; answered, the session waits on no one.
     cli(project, 'status', '--stuck', QUESTION, '--on', 'user', **me(project, sid=SID_A, pid=100))
