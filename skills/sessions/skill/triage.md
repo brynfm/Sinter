@@ -5,7 +5,7 @@ Read this when the coordinator grants you a triage turn ("triage your jobs: read
 
 ## 1. Your job
 
-Shrink your own open jobs to the real ones. Few jobs per session = small queue = the coordinator grants it earlier.
+Shrink your own open jobs to the real ones. A low `N ready` on the board = the coordinator grants the session earlier.
 
 - **Your jobs only.** Never touch another session's job.
 - **A triage turn creates no jobs except by merge.** No new work, no re-planning; nothing built this turn.
