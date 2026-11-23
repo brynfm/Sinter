@@ -140,15 +140,15 @@ const kindOfStuck = (stuck: string | undefined, kind: string | undefined): Stuck
 // to read it; never on the user. Its question as the stuck line on the user, the same: relay leaves that line set.
 const openAsks = (s: BoardSession): BoardAsk[] => (s.asks ?? []).filter(item => !item.answered)
 // sessions.py says it (`stuckAnswered`); for older data, the same test as sessions_files.py answered_stuck: the line is
-// an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME).
-const ASK_NAME = /(?<!\w)a(\d+)(?!\w)/g
-const answeredLine = (s: BoardSession) => {
-  if (kindOfStuck(s.status?.stuck, s.status?.stuckKind) !== 'user') return false
-  const line = s.status!.stuck
-  if (s.status!.stuckAnswered) return true
-  const named = new Set([...line.matchAll(ASK_NAME)].map(match => Number(match[1])))
-  return (s.asks ?? []).some(item => item.answered && ((!item.run && item.why === line) || named.has(item.id)))
+// an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME: the one form the writers emit, never a bare `a3`).
+const ASK_NAME = /\(ask a(\d+)\)/g
+const answeredStuck = (stuck: string | undefined, kind: string | undefined, answered: boolean | undefined, asks: BoardAsk[] | undefined) => {
+  if (kindOfStuck(stuck, kind) !== 'user') return false
+  if (answered) return true
+  const named = new Set([...stuck!.matchAll(ASK_NAME)].map(match => Number(match[1])))
+  return (asks ?? []).some(item => item.answered && ((!item.run && item.why === stuck) || named.has(item.id)))
 }
+const answeredLine = (s: BoardSession) => answeredStuck(s.status?.stuck, s.status?.stuckKind, s.status?.stuckAnswered, s.asks)
 // The stuck line that holds the session: '' when none, or when an answered ask is its question.
 const stuckLine = (s: BoardSession) => (answeredLine(s) ? '' : s.status?.stuck ?? '')
 const stuckKind = (s: BoardSession) => kindOfStuck(stuckLine(s), s.status?.stuckKind)
@@ -372,7 +372,8 @@ export const decide = (inputs: Inputs): Decision => {
   const lead = board.coordinator
   const leadWaits = lead !== null && isWaiting(lead.state)
   memory.leadWaitingSince = leadWaits ? (memory.leadWaitingSince ?? now) : null
-  const leadStuck = lead?.stuck && kindOfStuck(lead.stuck, lead.stuckKind) === 'user' ? lead.stuck : ''
+  const leadStuck = lead?.stuck && kindOfStuck(lead.stuck, lead.stuckKind) === 'user'
+    && !answeredStuck(lead.stuck, lead.stuckKind, lead.stuckAnswered, lead.asks) ? lead.stuck : '' // j145: an answered line waits on it
   if (lead && (leadStuck || (leadWaits && now - (memory.leadWaitingSince ?? now) >= PROMPT_TOAST_MS))) {
     const text = leadStuck || 'waiting at a prompt'
     raised.push({ who: lead.name, key: `needs:${lead.id}`, sig: text, toast: { title: `${lead.name} needs you`, text } })

@@ -1273,7 +1273,7 @@
     })
     // A stuck line on you (from before asks held them), unless an ask holds that question; Claude Code's own prompt open.
     const question = (who       , id               , name        , space               )         => {
-      const stuck = stuckKind(who) === 'user' ? who.stuck : ''
+      const stuck = stuckKind(who) === 'user' && !who.stuckAnswered ? who.stuck : '' // j145: an answered line waits on its session
       const found         = []
       if (stuck && !asksOf(who).some(a => a.why === stuck))
         found.push({ id, term: who.id, name, space, question: stuck, age: who.age, job: currentJobOf(board, who.id) })
@@ -1289,10 +1289,10 @@
     const command = (run        )         => run.split(/\s+/).filter(Boolean).join(' ').toLowerCase()
     const sessionRuns = new Set(board.sessions.flatMap(s => asksOf(s)).filter(a => a.run).map(a => command(a.run)))
     if (co && co.running)
-      out.push(...question({ id: co.id, state: co.state, stuck: co.stuck, stuckKind: co.stuckKind, age: null, asks: co.asks }, null, co.name, null),
+      out.push(...question({ id: co.id, state: co.state, stuck: co.stuck, stuckKind: co.stuckKind, stuckAnswered: co.stuckAnswered, age: null, asks: co.asks }, null, co.name, null),
         ...asked(co, null, co.name).filter(n => !n.run || !sessionRuns.has(command(n.run))))
     for (const s of sorted(board)) {
-      const who        = { id: s.id, state: s.state, stuck: s.status ? s.status.stuck : '', stuckKind: s.status?.stuckKind,
+      const who        = { id: s.id, state: s.state, stuck: s.status ? s.status.stuck : '', stuckKind: s.status?.stuckKind, stuckAnswered: s.status?.stuckAnswered,
         age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
       out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
     }

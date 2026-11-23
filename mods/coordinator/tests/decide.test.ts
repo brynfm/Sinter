@@ -1832,6 +1832,24 @@ describe('an answered ask waits on its session, not the user (j142)', () => {
     expect(isStuck(run(line([ask()])))).toBe(true)
   })
 
+  test('a stray ask id in a stuck line ("paper a13") does not free it; only (ask a13) does (j145)', () => {
+    const line = (stuck: string) =>
+      idle({ cleared: grant(1, [2]), status: status({ stuck, stuckOn: 'user' }), asks: [answered()] } as Partial<BoardSession>)
+    expect(isStuck(run(line('paper a13 is late')))).toBe(true)
+    expect(stalled(run(line('draft awaits the user (ask a13)')))).toBe(true)
+  })
+
+  test('the coordinator own answered stuck line raises no needs-you toast; an unanswered one does (j145)', () => {
+    const lead = (over: object) => {
+      const b = board([])
+      Object.assign(b.coordinator!, { stuck: 'which map?', stuckKind: 'user', ...over })
+      return decide(inputs(b)).toasts.map(t => t.title)
+    }
+    expect(lead({})).toEqual(['coordinator needs you'])
+    expect(lead({ stuckAnswered: true })).toEqual([])
+    expect(lead({ asks: [answered()] })).toEqual([])
+  })
+
   test('an answered ask raises no asks-you toast, even on a fresh memory (review M2)', () => {
     const asksYou = (d: ReturnType<typeof decide>) => d.toasts.some(t => t.title.includes('asks you'))
     expect(asksYou(run(idle({ asks: [answered()] })))).toBe(false)

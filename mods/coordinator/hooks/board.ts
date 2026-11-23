@@ -296,6 +296,7 @@ export type BoardCoordinator = {
   state: string | null
   stuck: string
   stuckKind?: StuckKind
+  stuckAnswered?: boolean // j145: as BoardStatus's: an answered ask is its stuck line's question
   fableMark?: string | null // j108 D3: as BoardSession's
   open: BoardRequest[]
   waitsOn: BoardWait | null

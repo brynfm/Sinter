@@ -24,7 +24,7 @@ from sessions_base import (
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
-    Ask, ASK_NAME, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    Ask, ASK_WORD, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
@@ -571,7 +571,7 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
 
 def _names_ask(line: str, ids: Iterable[int]) -> bool:
     """`a3` as a word of its own, for one of these asks: `draft awaits the user (ask a3)`."""
-    return bool(set(map(int, ASK_NAME.findall(line))) & set(ids))
+    return bool(set(map(int, ASK_WORD.findall(line))) & set(ids))
 
 
 def _unstick_answered(payload: dict, answered: Iterable[str], ids: Iterable[int] = ()) -> None:

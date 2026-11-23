@@ -21,7 +21,7 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
-from sessions_files import (answered_stuck, Ask, asks_on_user, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
+from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
@@ -177,6 +177,11 @@ def _stuck_line(status: Status, owner: str, directory: Directory, asks: Sequence
     label = {'user': f'needs {owner}', 'blocked': 'blocked'}.get(kind) or \
         f'waiting on {_stuck_on_name(directory, status.stuck_on)}'
     return f'  stuck, {label}: {status.stuck}'
+
+
+def _ask_has_stuck(status: Status, asks: Sequence[Ask]) -> bool:
+    """An answered stuck line whose words are an answered ask's: the board's `answered:` line says it once (j145)."""
+    return answered_stuck(status, asks) and ask_repeats_stuck(status, asks)
 
 
 def _repeats_wait(status: Status, file: SessionFile | None) -> bool:
@@ -359,7 +364,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     stuck = _stuck_work(coordinator, directory, files, {row['id']: _stuck_job_view(row) for row in job_rows}, now)
     if holder is not None:
         own = directory.files.get(holder.session_id)
-        if own is not None and own.status is not None and own.status.stuck and not _repeats_wait(own.status, own):
+        if own is not None and own.status is not None and own.status.stuck and not _repeats_wait(own.status, own) \
+                and not _ask_has_stuck(own.status, own.asks):
             lines.append(_stuck_line(own.status, owner, directory, own.asks))
         lines += _board_details(own)
     lines.append('')
@@ -466,7 +472,8 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
     grant, left = _clearance_of(coordinator, row, file) if coordinator is not None else (None, 0)
     if grant is not None:
         lines.append(f'  cleared: {left} of {grant.count} left ({grant.tasks})')
-    if status is not None and status.stuck and not _repeats_wait(status, file):
+    if status is not None and status.stuck and not _repeats_wait(status, file) \
+            and not _ask_has_stuck(status, file.asks if file is not None else ()):
         lines.append(_stuck_line(status, owner, directory, file.asks if file is not None else ()))
     return lines + _board_details(file, _queued_of(coordinator, row.session_id, file))
 
@@ -838,6 +845,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'state': holder.status if holder is not None else None,
             'stuck': own.status.stuck if own is not None and own.status is not None else '',
             'stuckKind': _stuck_kind(_file_status(own)),
+            'stuckAnswered': answered_stuck(_file_status(own), own.asks if own is not None else ()),  # j142, j145
             'open': _requests_data(own), 'waitsOn': _wait_data(own, directory), 'asks': _asks_data(own, holder, now),
             **_graph_facts(next((row for row in directory.running
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
@@ -938,11 +946,13 @@ def _here_part(text: str) -> str:
 
 
 def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], status: Status | None,
-               park: Park | None = None) -> str:
+               park: Park | None = None, asks: Sequence[Ask] = ()) -> str:
     """A session's own line: its park first (j55), its current job (stage, plan progress) or what it says it is doing,
-    what is left of its grant, its next job; a wait last. A question for the user is the whole line."""
+    what is left of its grant, its next job; a wait last. A question for the user is the whole line; one with its
+    answer recorded (`asks`, j145) waits on this session: `answered:` last, never `waiting on you`."""
     kind = _stuck_kind(status)
-    if kind == 'user':
+    answered = answered_stuck(status, asks)
+    if kind == 'user' and not answered:
         return _cut(f'waiting on you: {status.stuck}')
     parts = []
     if park is not None:
@@ -956,7 +966,9 @@ def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], stat
         parts.append(f'cleared {left[0]} of {left[1]}')
     if next_jobs:
         parts.append(f'next j{next_jobs[0]}' + (f' +{len(next_jobs) - 1}' if len(next_jobs) > 1 else ''))
-    if kind:
+    if status is not None and answered:
+        parts.append(f'answered: {_here_part(status.stuck)}')
+    elif kind:
         parts.append(f"{'blocked' if kind == 'blocked' else 'waits'}: {_here_part(status.stuck)}")
     return _cut(' · '.join(parts))
 
@@ -1045,7 +1057,8 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
         if grant is not None:
             left = (clearance(grant, mine.starts if mine is not None else ()), grant.count)
     park = park_of(coordinator, caller.session_id, mine, now)
-    return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine), park)
+    return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine), park,
+                      mine.asks if mine is not None else ())
 
 
 def run_state(root: Path, env: Mapping[str, str], session: str | None,
