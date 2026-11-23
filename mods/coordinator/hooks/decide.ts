@@ -140,7 +140,7 @@ const kindOfStuck = (stuck: string | undefined, kind: string | undefined): Stuck
 // to read it; never on the user. Its question as the stuck line on the user, the same: relay leaves that line set.
 const openAsks = (s: BoardSession): BoardAsk[] => (s.asks ?? []).filter(item => !item.answered)
 // sessions.py says it (`stuckAnswered`); for older data, the same test as sessions_files.py answered_stuck: the line is
-// an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME: the one form the writers emit, never a bare `a3`).
+// an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME: the form SKILL.md tells sessions to write, never a bare `a3`).
 const ASK_NAME = /\(ask a(\d+)\)/g
 const answeredStuck = (stuck: string | undefined, kind: string | undefined, answered: boolean | undefined, asks: BoardAsk[] | undefined) => {
   if (kindOfStuck(stuck, kind) !== 'user') return false

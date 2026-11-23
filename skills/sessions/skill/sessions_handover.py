@@ -24,7 +24,7 @@ from sessions_base import (
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
-    Ask, ASK_WORD, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    Ask, ASK_NAME, ASK_WORD, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
@@ -575,11 +575,11 @@ def _names_ask(line: str, ids: Iterable[int]) -> bool:
 
 
 def _unstick_answered(payload: dict, answered: Iterable[str], ids: Iterable[int] = ()) -> None:
-    """The stuck line cleared when it is one of these questions, or names one of these asks, on the user: answered,
-    it waits on no one."""
+    """The stuck line cleared when it is one of these questions, or names one of these asks as `(ask a3)` (strict,
+    ASK_NAME: a bare `a3` in "paper a3 is late" is text, j147), on the user: answered, it waits on no one."""
     status = payload.get('status')
     if status and status.get('stuckOn') == 'user' and (status.get('stuck') in set(answered)
-                                                        or _names_ask(status.get('stuck') or '', ids)):
+                                                        or set(map(int, ASK_NAME.findall(status.get('stuck') or ''))) & set(ids)):
         payload['status'] = _unstuck(status)
 
 
