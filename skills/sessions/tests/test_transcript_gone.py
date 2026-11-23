@@ -88,12 +88,20 @@ def test_the_board_json_lists_it_among_the_closed_sessions_even_holding_nothing(
     setting(tmp_path, held=False)
     data = board(tmp_path, capsys, as_json=True)
     assert [entry['id'] for entry in data['notRunning']] == [SID_E]
+    assert data['notRunning'][0]['transcriptGone'] is True
     assert all(row['id'] != SID_B for row in data['notRunning'])
 
 
 def test_the_board_json_leaves_out_a_closed_session_with_its_transcript_and_nothing_held(tmp_path, capsys):
     setting(tmp_path, lost_transcript=True, held=False)
     assert board(tmp_path, capsys, as_json=True)['notRunning'] == []
+
+
+def test_a_closed_session_with_its_transcript_carries_no_transcript_gone_field(tmp_path, capsys):
+    setting(tmp_path, lost_transcript=True)
+    closed = board(tmp_path, capsys, as_json=True)['notRunning']
+    assert [entry['id'] for entry in closed] == [SID_E]
+    assert 'transcriptGone' not in closed[0]
 
 
 def test_check_fails_once_per_lost_session_naming_the_recovery_command(tmp_path, monkeypatch, capsys):

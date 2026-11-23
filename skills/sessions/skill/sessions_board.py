@@ -919,7 +919,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
         if file is None or (not file.backlog and file.status is None and not queued and not entry.transcript_gone):
-            continue  # transcriptGone not sent: the mod's BoardGone type (board.ts) has no such field yet
+            continue
         data['notRunning'].append({'name': entry.name, 'id': entry.session_id, 'open': len(file.backlog),
                                    'queued': len(queued),
                                    'doing': file.status.doing if file.status is not None else None,
@@ -929,7 +929,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'nextJobs': list(file.next_jobs) if file.status is not None else [],
                                    'currentJob': file.current_job if file.status is not None else None,
                                    'requests': _requests_data(file),
-                                   'queuedJobs': [_queued_data(item, directory) for item in queued]})
+                                   'queuedJobs': [_queued_data(item, directory) for item in queued],
+                                   **({'transcriptGone': True} if entry.transcript_gone else {})})
     return data
 
 
