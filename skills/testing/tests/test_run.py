@@ -275,6 +275,21 @@ def test_failure_exit_1_with_log_tail(project):
     assert again.code == 1 and project.ran() == ['a', 'a']
 
 
+def test_a_failure_prints_the_failing_tests_names_before_the_tail(project):
+    # j153: a CI log showed only the last 20 lines: the "(fail) <name>" line, long scrolled up, never reached it.
+    body = ("print('error: expected 1 got 2')\n"
+            "print('(fail) guard > the flaky one [5.00ms]')\n"
+            "print('FAILED tests/test_x.py::test_other - assert False')\n"
+            "for i in range(40):\n"
+            "    print(f'pass line {i:02d}')")
+    project.repo.write('a/t.py', script('a', code=1, body=body))
+    result = project.run('--since', 'HEAD')
+    assert result.code == 1, result.out
+    assert '(fail) guard > the flaky one' in result.out and 'error: expected 1 got 2' in result.out
+    assert 'FAILED tests/test_x.py::test_other' in result.out
+    assert 'pass line 39' in result.out and 'pass line 05' not in result.out  # the tail stays 20 lines
+
+
 def test_timeout_records_fail_reason_timeout(project, tmp_path):
     # No clock bound tight enough to fail on a loaded machine: flaked 5.47 s vs 4.5 s, 2026-10-30.
     heartbeat, beats = tmp_path / 'heartbeat.py', tmp_path / 'beats'
@@ -347,6 +362,60 @@ JUNIT_BODY = (
     "'<testcase classname=\"m\" name=\"%s\" time=\"%s\"/>' % case for case in cases) + '</testsuite></testsuites>'\n"
     "with open(sys.argv[1], 'w', encoding='utf-8') as out:\n"
     "    out.write(xml)")
+
+
+def test_a_junit_report_with_no_test_cases_is_a_failure_never_reused(project):
+    # j158: a runner that collected nothing (a test file not committed yet) wrote tests="0", exit 0: recorded PASS,
+    # then REUSED once the tests existed. Nothing ran: not a pass.
+    empty = "import sys\nopen(sys.argv[1], 'w').write('<testsuites tests=\"0\"/>')\n"
+    project.repo.write('a/t.py', script('a', body=empty))
+    project.data['targets'][0].update(command=['{python}', 'a/t.py', '{junit}'], junit=True)
+    project.set_map()
+    first = project.run('--since', 'HEAD')
+    assert first.code == 1 and line_of('FAIL', 'a', first.out) and 'ran no tests' in first.out, first.out
+    assert project.lines()[-1]['passed'] is False and project.lines()[-1]['reason'] == 'no tests'
+    again = project.run('--since', 'HEAD')
+    assert again.code == 1 and line_of('REUSED', 'a', again.out) is None and project.ran() == ['a', 'a']
+    project.repo.write('a/t.py', script('a', body=JUNIT_BODY))  # tests exist now: it runs and passes
+    ok = project.run('--since', 'HEAD')
+    assert ok.code == 0 and line_of('PASS', 'a', ok.out), ok.out
+
+
+@pytest.mark.skipif(not testing.WINDOWS, reason='a .sh script runs directly elsewhere')
+def test_a_sh_command_runs_through_git_bash_on_windows(project, monkeypatch):
+    # j158: Windows cannot exec a shebang script: CANNOT RUN "program not found". Run it through Git's bash, never the
+    # WSL launcher in System32.
+    project.repo.write('scripts/gate.sh', '#!/usr/bin/env bash\necho a >> "$RAN_LOG"\nexit 0\n')
+    project.data['targets'][0]['command'] = ['./scripts/gate.sh']
+    project.set_map()
+    project.repo.commit()
+    project.repo.write('a/x.py', 'changed\n')
+    result = project.run('--since', 'HEAD')
+    assert result.code == 0 and line_of('PASS', 'a', result.out), result.out
+    assert project.ran() == ['a']
+    monkeypatch.setenv('CIDE_BASH', str(project.tmp / 'no-such-bash.exe'))
+    project.repo.write('a/x.py', 'changed again\n')
+    missing = project.run('--since', 'HEAD')
+    assert missing.code == 3 and 'bash not found' in missing.out, missing.out
+
+
+def test_a_fallback_target_is_selected_only_by_paths_no_other_target_claims(project):
+    # j158: a catch-all target (tests no named target claims) ran on every test-file change, claimed or not.
+    project.repo.write('a/test_claimed.py', 'x = 1\n')
+    project.repo.write('c/t.py', script('c'))
+    project.data['targets'].append({'name': 'other', 'paths': ['a/test_*.py', 'c/**'], 'command': ['{python}', 'c/t.py'],
+                                    'fallback': True})
+    project.set_map()
+    project.repo.commit()
+    plan = project.run('--files', 'a/test_claimed.py', '--plan')  # named target a claims it: other stays out
+    assert line_of('RUN', 'a', plan.out) and line_of('RUN', 'other', plan.out) is None, plan.out
+    project.repo.write('c/test_brand_new.py', 'x = 1\n')  # no named target: the fallback runs, never a full tier
+    fresh = project.run('--files', 'c/test_brand_new.py', '--plan')
+    assert line_of('RUN', 'other', fresh.out) and 'NOT COVERED' not in fresh.out, fresh.out
+    assert line_of('RUN', 'a', fresh.out) is None
+    both = project.run('--files', 'a/test_claimed.py', 'c/test_brand_new.py', '--plan')
+    assert line_of('RUN', 'a', both.out) and line_of('RUN', 'other', both.out), both.out
+    assert testing.load_config(project.repo.path).target('other').fallback is True
 
 
 def test_junit_slowest(project):

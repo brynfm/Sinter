@@ -42,6 +42,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    runs one named test: no selection, no full fallback, nothing reused or recorded. A target reading much of the
    tree (a pack build, an install from a bare clone) takes `"tier": "full"`: its `paths` still select it, its
    `inputs` only wait for the full tier; give its cheap drift check (pins, lists) a target of its own.
+   A catch-all target (the tests no named target claims) takes `"fallback": true`: a changed path selects it
+   only when no other target matches that path; its paths still count as mapped.
 9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates
    (its `run --full`); a REUSED line replaces a re-run.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

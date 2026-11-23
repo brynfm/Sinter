@@ -115,6 +115,31 @@ def test_status_flags(tmp_path, repo, simple_map):
     assert status_of(tmp_path, config, [checked_line(31)], 'stale')['flags']['check_due'] is True
 
 
+def test_a_run_on_a_loaded_machine_raises_no_over_budget_or_slower(tmp_path, repo, simple_map):
+    # j158: a run started at CPU 63-98% takes 1.3-1.6x as long for the same tests: no flag, no CHECK DUE, and it
+    # never serves as the median that later runs are judged by.
+    config = budget_config(repo, simple_map)  # a: 10 s
+
+    def loaded(line, cpu=90.0):
+        return {**line, 'cpu_percent': cpu}
+
+    over = status_of(tmp_path, config, [loaded(run_line('a', 1, seconds=40))], 'loaded-over')
+    assert over['flags']['over_budget'] == [] and over['flags']['check_due'] is False and over['flags']['spikes'] == []
+    edge = status_of(tmp_path, config, [loaded(run_line('a', 1, seconds=40), testing.LOAD_CPU_PERCENT)], 'edge')
+    assert edge['flags']['over_budget'] == []
+    below = status_of(tmp_path, config, [loaded(run_line('a', 1, seconds=40), testing.LOAD_CPU_PERCENT - 1)], 'below')
+    assert below['flags']['over_budget'] == ['a']  # a calm-enough machine: the flag stands
+    unknown = status_of(tmp_path, config, [run_line('a', 1, seconds=40)], 'unknown')  # no reading: flag as before
+    assert unknown['flags']['over_budget'] == ['a']
+
+    slow = history('b', [10] * 6) + [loaded(run_line('b', 0.5, seconds=16))]
+    assert status_of(tmp_path, config, slow, 'loaded-slow')['flags']['slower'] == []
+    # A loaded run is no baseline: 6 calm runs at 10 s and 4 loaded at 30 s keep the median 10, so a calm 16 s flags.
+    noisy = history('b', [10] * 6) + [loaded(run_line('b', 0.8 - i / 10, seconds=30)) for i in range(4)] \
+        + [run_line('b', 0.1, seconds=16)]
+    assert status_of(tmp_path, config, noisy, 'noisy')['flags']['slower'] == ['b']
+
+
 def test_a_spike_keeps_check_due_until_checked(repo, simple_map, monkeypatch):
     """Final review I3: OVER BUDGET and SLOWER describe the last run, but every over-budget or slower run since the
     last check keeps CHECK DUE raised and named, until `testing.py checked`."""
