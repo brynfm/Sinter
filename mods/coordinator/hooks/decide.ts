@@ -18,7 +18,8 @@ export type Memory = {
   delivered: Record<string, { sig: string; at: number }> // reasons a wake carried, by key
   toasted: Record<string, string> // toasts raised, by key: what they said
   deferred: { who: string; toast: Toast }[] // toasts held while a heavy program ran
-  freeSeen: { working: number; ids: string[] } | null // the free place a wake last told of
+  // the free place a wake last told of; missedAt: since when it is gone from the board (j159: kept through a blip)
+  freeSeen: { working: number; ids: string[]; missedAt?: number } | null
   dayEndSince: number | null // since when the day has stood quiet
   holdUntil: number | null // no wakes before this: a usage limit
   holdAccount: string | null // the board account whose limit holds (j276 D10), ERROR_HOLD; null: the coordinator's own meter
@@ -70,6 +71,9 @@ const WARM_LEAD_MS = 10 * MIN // a warm reminder this long before warmUntil: a t
 const REPEAT_MS = 30 * MIN
 const DAY_END_MS = 15 * MIN
 const SETTLE_MS = 2 * MIN
+// j159: a told free place gone from the board this long (register's TICK_MS: a full tick) is forgotten; back sooner,
+// it is the same place: a one-board miss (ready list empty once, every place taken a moment) re-told it each return.
+const FREE_GONE_MS = 2 * MIN
 // F3: an API error after a wake: a back-off from ERROR_BACKOFF_MS, doubling per error running, at most ERROR_BACKOFF_MAX_MS
 // (a failed wake costs nothing; the five-hour reset is far). To a reset only with a window at SUSPECT_PERCENT or more.
 const ERROR_BACKOFF_MS = 5 * MIN
@@ -589,11 +593,15 @@ export const decide = (inputs: Inputs): Decision => {
   if (!paused && day?.open && room && day.working < places && ready.length > 0) {
     const ids = ready.map(s => s.id)
     const seen = memory.freeSeen
+    if (seen?.missedAt !== undefined) memory.freeSeen = { working: seen.working, ids: seen.ids }
     if (advanceLeavesFree && (seen === null || day.working < seen.working || ids.some(id => !seen.ids.includes(id)))) {
       reasons.push({ key: 'free', text: freeNeed?.text ?? `${day.working} of ${places} working${day.paceNote ? ` (${day.paceNote})` : ''}; ready: ${ready.map(nameOf).join(', ')}` })
       free = { working: day.working, ids: [...new Set([...(seen?.ids ?? []), ...ids])] }
     }
-  } else memory.freeSeen = null
+  } else if (memory.freeSeen !== null) {
+    const missedAt = memory.freeSeen.missedAt ?? now
+    memory.freeSeen = now - missedAt >= FREE_GONE_MS ? null : { ...memory.freeSeen, missedAt }
+  }
 
   // Advance's other needs (a grant refused, dropped work): once per sig, never while paused (j549 D3). A sig gone from
   // its answer is forgotten, so it is told again if it comes back; one that did not run forgets nothing.
