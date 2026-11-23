@@ -119,6 +119,8 @@ No `node` on PATH: `python3 <skill-dir>/run-node.py` in its place (CIDE; SKILL.m
 
 Fix every structural and semantic error before continuing. The findings validator rejects input beyond 5 MiB, 1,000 top-level findings, or 64 nesting levels, and caps reported error output at 100 messages. Validator success proves format and ledger consistency only.
 
+CIDE: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: assign it or record it `deferred`; claim no full-framework coverage.
+
 ### Phase 5: Verify the final records with fresh eyes
 
 Launch one fresh `research` verifier per final `confirmed` and `needs_validation` record, in parallel. This verifier checks the structured record, not the hunter write-up, and remains inside source/local boundaries.
@@ -165,6 +167,7 @@ Write:
 5. A separate `NEEDS VALIDATION` table. Give each lead's title, repository trace, exact blocker, bounded local next step, and safe owner-observed deployment check. Do not assign severity or call it a confirmed vulnerability.
 6. Separate hardening notes and positive source patterns.
 7. Coverage summary from the ledger: covered, candidate, blocked, and deferred counts, plus important exclusions and the final critic result.
+8. CIDE: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, or `out of scope` (with its reason); derive it from the ledger and final records, and mark any category with no unit as a gap.
 
 Do not describe rejected records as findings. Mention their fingerprints only when they explain a prior disagreement or coverage decision.
 
