@@ -3,6 +3,8 @@ CLOSE_IDLE_MINUTES+, and either its last `(jN)` commit came after the job reache
 nothing it is doing. Git confined to a repository in the test's own folder."""
 import os
 import subprocess
+
+import sessions_setup
 from datetime import datetime, timedelta, timezone
 
 import sessions
@@ -30,10 +32,10 @@ def repo(root, monkeypatch):
     return folder
 
 
-def commit(folder, message, when):
+def commit(folder, message, when, body=None):
     stamp = when.strftime('%Y-%m-%dT%H:%M:%S+00:00')
     subprocess.run(['git', '-C', str(folder), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
-                    'commit', '-q', '--allow-empty', '-m', message], check=True,
+                    'commit', '-q', '--allow-empty', '-m', message, *(['-m', body] if body else [])], check=True,
                    env={**os.environ, 'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_DATE': stamp})
 
 
@@ -67,8 +69,10 @@ def test_jobs_stale_lists_after_review_commit(tmp_path, capsys, monkeypatch):
     folder = repo(tmp_path, monkeypatch)
     doing(tmp_path, 'the guns review')
     ships_job(tmp_path, 'review', at(18, 30))
-    commit(folder, 'Review fixes (j1)', at(19))
+    commit(folder, 'Notes', at(19), body='see (j1)')  # only the subject counts (review m3)
     idle(tmp_path, sessions.CLOSE_IDLE_MINUTES + 5)
+    assert stale(tmp_path, capsys) == ['No job looks finished.']
+    commit(folder, 'Review fixes (j1)', at(19))
     assert stale(tmp_path, capsys) == [f'j1 open, last commit 1h ago, idle {sessions.CLOSE_IDLE_MINUTES + 5}m (ships)']
     idle(tmp_path, sessions.CLOSE_IDLE_MINUTES - 1)
     assert stale(tmp_path, capsys) == ['No job looks finished.']  # not idle long enough
@@ -124,6 +128,41 @@ def test_board_counts_stale_jobs_in_text_brief_and_json(tmp_path, monkeypatch):
     assert not any('look finished' in line for line in board(tmp_path).splitlines())
     ships_job(tmp_path, 'build', at(18, 30))
     idle(tmp_path, sessions.CLOSE_IDLE_MINUTES + 5)
-    line = '1 jobs look finished: jobs --stale'
+    line = '1 job looks finished: jobs --stale'
     assert line in board(tmp_path).splitlines() and line in board(tmp_path, brief=True).splitlines()
     assert board_json(tmp_path)['staleJobs'] == 1  # the caller is guns: the count is the project's
+
+
+def test_board_jobs_carry_finished_at(tmp_path):
+    """Review I1: the mod reads when a job reached review or gates from the board, never a TS copy of the rule."""
+    crew(tmp_path)
+    ships_job(tmp_path, 'review', at(18, 30))
+    move(tmp_path, 'gates', at(19))
+    [job] = board_json(tmp_path)['jobs']
+    assert job['finishedAt'] == '2026-10-06T18:30:00Z'
+    move(tmp_path, 'build', at(19, 15))
+    [job] = board_json(tmp_path)['jobs']
+    assert job['finishedAt'] is None
+
+
+def test_stale_git_lookup_is_bounded(tmp_path, monkeypatch):
+    """Review I4: the lookup starts at the job's finish and gives up after STALE_GIT_SECONDS; a hung git leaves that
+    job unnamed and the board still builds."""
+    crew(tmp_path)
+    repo(tmp_path, monkeypatch)
+    doing(tmp_path, 'the guns review')
+    ships_job(tmp_path, 'review', at(18, 30))
+    idle(tmp_path, sessions.CLOSE_IDLE_MINUTES + 5)
+    real = subprocess.run
+    calls = []
+
+    def hung(argv, *args, **options):
+        if 'log' not in argv:
+            return real(argv, *args, **options)
+        calls.append((argv, options.get('timeout')))
+        raise subprocess.TimeoutExpired(argv, options.get('timeout'))
+
+    monkeypatch.setattr(sessions_setup.subprocess, 'run', hung)
+    assert board_json(tmp_path)['staleJobs'] == 0
+    assert calls and all(timeout == sessions.STALE_GIT_SECONDS <= 5 for _, timeout in calls)
+    assert all('--since=2026-10-06T18:30:00Z' in argv for argv, _ in calls)

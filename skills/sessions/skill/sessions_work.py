@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -683,6 +684,9 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
 
 
 FINISHED_STAGES = ('review', 'gates')  # j161 4c: a `(jN)` commit after the job reached one says its work is done
+STALE_GIT_SECONDS = 5  # review I4: the board's git lookup gives up so; a hung git leaves that job unnamed
+STALE_GIT_CANDIDATES = 20  # commits whose message has a line ending `(jN)`: the newest whose subject does wins
+JOB_SUBJECT = re.compile(r'\(j([0-9]+)\)[ \t]*$')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -707,13 +711,19 @@ def _reached_finish(history: Sequence, stage: str) -> datetime | None:
     return reached
 
 
-def _last_job_commit(repo: Path, number: int) -> datetime | None:
-    """When the newest commit on any branch whose message line ends `(jN)` was made; None with none or no git."""
-    said = _git(repo, 'log', '--all', '-1', '--format=%ct', '-E', f'--grep=\\(j{number}\\)$')
-    try:
-        return datetime.fromtimestamp(int(said), timezone.utc) if said else None
-    except ValueError:
-        return None
+def _last_job_commit(repo: Path, number: int, since: datetime | None = None) -> datetime | None:
+    """When the newest commit on any branch whose subject ends `(jN)` was made, from `since` on when given (the walk
+    stops there); None with none, no git, or git past STALE_GIT_SECONDS. Any author: git cannot tell which session
+    made a commit; the job's number stands for its owner (review m3)."""
+    said = _git(repo, 'log', '--all', f'--max-count={STALE_GIT_CANDIDATES}', '--format=%ct%x09%s', '-E',
+                f'--grep=\\(j{number}\\)$', *([f'--since={_stamp(since)}'] if since is not None else []),
+                timeout=STALE_GIT_SECONDS)
+    for line in (said or '').splitlines():
+        stamp, _, subject = line.partition('\t')
+        named = JOB_SUBJECT.search(subject)
+        if named is not None and named.group(1) == str(number) and stamp.isdigit():
+            return datetime.fromtimestamp(int(stamp), timezone.utc)
+    return None
 
 
 def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
@@ -733,7 +743,8 @@ def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionF
                     or now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
                 continue
             job = None
-            for conversation in [row.session_id, *sorted(conversation_ids(directory, row.session_id) - {row.session_id})]:
+            former = sorted(conversation_ids(directory, row.session_id) - {row.session_id})
+            for conversation in [row.session_id, *former]:
                 key = store.key_of(conn, conversation)
                 job = store.current_job(conn, key) if key is not None else None
                 if job is not None:
@@ -747,7 +758,9 @@ def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionF
                           int((now - record.status_updated_at).total_seconds() // 60)))
     out = []
     for name, number, empty, reached, idle in found:
-        commit_at = _last_job_commit(project, number) if commits or (not empty and reached is not None) else None
+        # Doing set: only a commit after the finish counts, so the walk stops there; empty: any, for the line's age.
+        commit_at = (_last_job_commit(project, number, None if empty else reached)
+                     if commits or (not empty and reached is not None) else None)
         if empty or (commit_at is not None and reached is not None and commit_at >= reached):
             out.append(Stale(number, name, idle, commit_at))
     return out

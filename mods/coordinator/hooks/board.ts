@@ -148,6 +148,9 @@ export type BoardJob = {
   // What its session's calls showed while it was current (OpenRig pick 3); a kind never seen is absent, {}: none yet.
   // Absent in older data.
   facts?: BoardJobFacts
+  // j161 4c: when it reached review or gates and stayed (sessions.py's rule); null otherwise or closed. Absent in
+  // older data.
+  finishedAt?: string | null
   history: BoardJobHistory[]
 }
 
