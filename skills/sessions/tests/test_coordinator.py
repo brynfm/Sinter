@@ -132,7 +132,7 @@ def test_the_listing_tags_the_coordinator_running_or_not(tmp_path):
     assert '(coordinator) No note.' in listing(tmp_path)
     put_file(tmp_path, SID_D, 'Coordinator.', updatedAt='2026-10-06T19:00:00Z')  # closed, written today
     coordinator_file(tmp_path, SID_D, 999, START + 999)
-    assert '(coordinator) Coordinator.' in listing(tmp_path)
+    assert '(coordinator) (transcript gone) Coordinator.' in listing(tmp_path)
 
 
 def test_a_restart_keeps_the_role_with_the_conversation_in_its_new_process(tmp_path):
