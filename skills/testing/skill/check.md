@@ -9,7 +9,7 @@ over-budget or slower runs it names). The testing role runs it; fixes what it ow
    tier, or record why it stays. OVER BUDGET (or a past one CHECK DUE names): same, then revise the budget only
    from a fresh measurement. Cargo target: no JUnit, so `slowest` is empty: per-test times with
    `-Z unstable-options --report-time` and `RUSTC_BOOTSTRAP=1` in the test binary's environment, measuring only.
-3. SLOWER, or a timeout: compare the target's log with an earlier one; a new slow test or a machine effect. Slow with
+3. SLOWER, or a timeout: a run started at CPU 60% or more (`status` shows it) raises neither flag. Compare the target's log with an earlier one; a new slow test or a machine effect. Slow with
    CPU free: `sessions.py strays` (handles; a Rust project 2026-10-30: 9.0 M vs 0.15 M quiet, one test file 22 -> 160 s),
    the temp folder's entry count, then an old test exe beside today's on this machine (code or machine). Profiling
    in a shared build folder: copy the test exe out first; run in place it blocks another session's link (LNK1104).

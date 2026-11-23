@@ -414,7 +414,9 @@ def test_a_folder_check_that_hangs_is_partial_and_the_survey_goes_on(tmp_path, m
     dead.mkdir()
     srv.mkdir()
     made, _ = probes(tmp_path, monkeypatch, platform='linux', linux_roots=[dead, srv])
-    monkeypatch.setattr(doctor, 'FOLDER_BUDGET_S', 0.2)  # the fake clock stands still: 0.2 s of real waiting
+    # The fake clock stands still: each folder is waited on for the whole budget in real time. The dead one costs it
+    # all; the live one must finish inside it, and 0.2 s flaked on a loaded CI runner (j155).
+    monkeypatch.setattr(doctor, 'FOLDER_BUDGET_S', 3.0)
     release = threading.Event()
     real = doctor.os.path.isdir
 
@@ -429,7 +431,7 @@ def test_a_folder_check_that_hangs_is_partial_and_the_survey_goes_on(tmp_path, m
         found = doctor.survey(a_zip(tmp_path / 'x'), made)
     finally:
         release.set()
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 15  # a hang: the 10 s release wait
     assert entry(found, dead) == {'path': dead.as_posix(), 'why': 'a shared Linux folder', 'repos': None,
                                   'entries': None, 'empty': None, 'partial': True, 'error': None}
     assert entry(found, srv)['partial'] is False

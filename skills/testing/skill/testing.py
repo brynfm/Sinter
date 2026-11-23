@@ -64,6 +64,7 @@ class Target:
     junit: bool
     one: tuple[str, ...] | None = None  # argv for one named test, with {test}; run by `run --one`
     full_only: bool = False             # whole-tree target: never selected by a change, runs in the full tier only
+    fallback: bool = False              # catch-all: selected only by paths no non-fallback target matches
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,7 @@ class Config:
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
                       'reuse_max_age_hours', 'tool_versions', 'env_keys'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
-TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one', 'tier'})
+TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one', 'tier', 'fallback'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -221,7 +222,8 @@ def load_config(root: Path) -> Config:
         if one is not None and not any('{test}' in element for element in one):
             raise _fail(f'{where}.one', 'needs {test}')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
-                              _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full'))
+                              _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
+                              _flag(raw, 'fallback', where)))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -906,6 +908,26 @@ def _resolve_node(env: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
     return None
 
 
+def _find_bash(env: Mapping[str, str]) -> str | None:
+    """Git's bash on Windows: CIDE_BASH, else next to git (…/Git/cmd/git.exe -> …/Git/bin/bash.exe), else a bash on
+    PATH that is not the WSL launcher in System32 (it runs a Linux distribution, not this checkout)."""
+    explicit = _env_get(env, 'CIDE_BASH')
+    if explicit:
+        return explicit if os.path.isfile(explicit) else None
+    search = _env_get(env, 'PATH')
+    git = shutil.which('git', path=search)
+    if git:
+        for relative in (('..', 'bin', 'bash.exe'), ('..', '..', 'bin', 'bash.exe')):
+            candidate = os.path.normpath(os.path.join(os.path.dirname(git), *relative))
+            if os.path.isfile(candidate):
+                return candidate
+    found = shutil.which('bash', path=search)
+    if found and os.path.normcase(os.path.dirname(found)) != os.path.normcase(
+            os.path.join(_env_get(env, 'SystemRoot') or r'C:\Windows', 'System32')):
+        return found
+    return None
+
+
 def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None,
                  root: Path | None = None) -> tuple[list[str], dict[str, str]] | None:
     """Placeholders expanded ({python}, {node}, {junit}), argv[0] found with shutil.which (Windows CreateProcess
@@ -935,6 +957,11 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
     separators = ('/', '\\') if WINDOWS else ('/',)
     if root is not None and not os.path.isabs(program) and any(mark in program for mark in separators):
         program = os.path.join(root, program)
+    if WINDOWS and program.lower().endswith('.sh') and os.path.isfile(program):
+        bash = _find_bash(env)  # Windows cannot exec a shebang script
+        if bash is None:
+            return None
+        return [bash, program.replace('\\', '/'), *resolved[1:]], extra_env
     found = shutil.which(program, path=_env_get(env, 'PATH'))
     if found is None:
         return None
@@ -958,6 +985,8 @@ def _category(config: Config, path: str) -> tuple[str, tuple[str, ...]]:
     if matches(config.full_on, path):
         return 'full_on', ()
     names = tuple(t.name for t in config.targets if matches(t.inputs, path))
+    if any(not config.target(n).fallback for n in names):  # a fallback target takes only what no other claims
+        names = tuple(n for n in names if not config.target(n).fallback)
     if names:  # a tier: full target is picked by its own paths only; its other inputs wait for the full tier
         return 'targets', tuple(n for n in names if not config.target(n).full_only
                                 or matches(config.target(n).paths, path))
@@ -998,6 +1027,7 @@ SLOWER_RATIO = 1.5                 # SLOWER: > 1.5 x the median of the last 10 e
 SLOWER_HISTORY = 10
 SLOWER_MINIMUM = 5
 SLOWER_FLOOR_SECONDS = 1.0         # and at least this past it: a ratio on milliseconds is noise
+LOAD_CPU_PERCENT = 60              # a run started at this machine CPU or more: its time says nothing of the tests
 CLOCK_SKEW = timedelta(minutes=5)  # a record further ahead than this (the clock went back) is never reused
 FLAG_ACTION = '-> testing role, check mode'
 
@@ -1125,6 +1155,13 @@ def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(who, dict) else None}
 
 
+def _loaded(record: Mapping[str, Any]) -> bool:
+    """The run started on a loaded machine (the probe's reading): OVER BUDGET and SLOWER never judge it, and it is
+    no baseline for another run. No reading: judged as before."""
+    cpu = _number(record.get('cpu_percent'))
+    return cpu is not None and cpu >= LOAD_CPU_PERCENT
+
+
 def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, root: Path,
                  now: datetime) -> dict[str, Any]:
     timed = _by_time(records)
@@ -1144,6 +1181,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     raised: list[datetime] = []  # when each raised flag was raised: CHECK DUE when one is after the last check
 
     def over_budget(name: str, own: Sequence[tuple[datetime, Mapping[str, Any]]], budget: float | None) -> None:
+        own = [(moment, record) for moment, record in own if not _loaded(record)]
         if budget is None:
             return
         for moment, record in own:
@@ -1168,6 +1206,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     for name in names:
         own = [(moment, record) for moment, record in runs if record['target'] == name]
         passed = [(moment, record) for moment, record in own if record.get('passed') is True]
+        calm = [(moment, record) for moment, record in passed if not _loaded(record)]
         budget = config.target(name).budget_seconds if config is not None else None
         last = None
         if own:
@@ -1178,11 +1217,11 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         recent = [_number(record['seconds']) or 0.0 for _, record in passed[-SLOWER_HISTORY:]]
         targets[name] = {'last': last, 'median_seconds': round(statistics.median(recent), 3) if recent else None,
                          'budget_seconds': budget}
-        for index, (moment, _) in enumerate(passed):
-            last_one = index == len(passed) - 1
+        for index, (moment, _) in enumerate(calm):
+            last_one = index == len(calm) - 1
             if not (last_one or unseen(moment)):
                 continue
-            found = _slower_at(passed, index)
+            found = _slower_at(calm, index)
             if found is None:
                 continue
             if last_one:
@@ -1190,7 +1229,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             if unseen(moment):
                 spikes.append({'target': name, 'flag': 'slower', 'time': stamp(moment), 'seconds': found[0],
                                'limit_seconds': round(SLOWER_RATIO * found[1], 3), 'median_seconds': found[1],
-                               'cpu_percent': _number(passed[index][1].get('cpu_percent'))})
+                               'cpu_percent': _number(calm[index][1].get('cpu_percent'))})
                 raised.append(moment)
     spikes.sort(key=lambda spike: spike['time'], reverse=True)  # stable: newest first
     forced = [(moment, [p for p in record['forced_full_by'] if isinstance(p, str)]) for moment, record in full_runs
@@ -1259,6 +1298,9 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
 # --- running --------------------------------------------------------------------------------------------------------
 
 TAIL_LINES = 20        # a FAIL prints its log's last lines
+FAIL_CONTEXT_LINES = 4  # and each failing test's name line (below) with the lines before it: its error block
+FAIL_SHOWN_LINES = 40
+FAIL_MARKS = re.compile(r'^\s*(\(fail\)|FAILED |FAIL |not ok |[✗×✘] )')  # bun, pytest, vitest/jest, TAP
 SHOWN_SLOWEST = 5      # the output names the slowest five; the record keeps `slowest` (default 10)
 BUSY_TIMEOUT_SECONDS = 60
 HEAVY_SECONDS = 30                 # a target expected to take this long (median, else its budget) waits for a free machine
@@ -1307,9 +1349,20 @@ def junit_times(path: Path) -> tuple[float | None, list[list[Any]]]:
     return round(sum(case[1] for case in cases), 3), cases
 
 
+def junit_ran_nothing(path: Path) -> bool:
+    """A readable JUnit report holding no testcase at all: the runner collected nothing. A missing or unreadable
+    report is not this (a target may fail before writing it)."""
+    try:
+        return next(ElementTree.parse(path).getroot().iter('testcase'), None) is None
+    except (OSError, ElementTree.ParseError):
+        return False
+
+
 def _cannot_start_reason(argv: Sequence[str], env: Mapping[str, str]) -> str:
     if any('{node}' in element for element in argv) and _resolve_node(env) is None:
         return 'node not found: set CIDE_NODE or put node on PATH'
+    if WINDOWS and argv[0].lower().endswith('.sh'):
+        return 'bash not found: set CIDE_BASH to Git for Windows\'s bash.exe'
     return f'program not found: {argv[0]}'
 
 
@@ -1347,15 +1400,39 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
         word, reason = 'FAIL', 'timeout'
     else:
         word, reason = ('PASS' if code == 0 else 'PAUSED' if code == PAUSED_EXIT else 'FAIL'), None
+        if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
+            word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
     return Outcome(name, word, code, seconds, started, reason, test_seconds, slowest, log_path,
                    timeout if code is None else None)
 
 
-def _log_tail(path: Path | None) -> list[str]:
+def _log_lines(path: Path | None) -> list[str]:
     try:
-        return path.read_bytes().decode('utf-8', errors='replace').splitlines()[-TAIL_LINES:] if path else []
+        return path.read_bytes().decode('utf-8', errors='replace').splitlines() if path else []
     except OSError:
         return []
+
+
+def _log_tail(path: Path | None) -> list[str]:
+    return _log_lines(path)[-TAIL_LINES:]
+
+
+def _log_failures(path: Path | None) -> list[str]:
+    """The failing tests' name lines above the tail, each with the lines before it (a runner prints the error
+    first): a CI log shows the last lines only, and the failing name has often scrolled out of them."""
+    lines = _log_lines(path)
+    above = lines[:-TAIL_LINES] if len(lines) > TAIL_LINES else []
+    shown: list[str] = []
+    taken = -1  # last index already shown
+    for index, line in enumerate(above):
+        if FAIL_MARKS.match(line):
+            start = max(taken + 1, index - FAIL_CONTEXT_LINES)
+            shown.extend(above[start:index + 1])
+            taken = index
+        if len(shown) >= FAIL_SHOWN_LINES:
+            shown.append('... more failing tests: see the log')
+            break
+    return shown
 
 
 def _busy_reason(env: Mapping[str, str]) -> str | None:
@@ -1906,7 +1983,8 @@ class _Report:
             return  # said before the runs
         # A timeout names its cause: on a loaded machine it is not a test failure.
         detail = f'timed out after {outcome.timeout or 0:g} s: raise timeout_seconds if the machine was busy' \
-            if outcome.reason == 'timeout' else f'exit {outcome.exit}'
+            if outcome.reason == 'timeout' else 'ran no tests: its JUnit report holds no testcase' \
+            if outcome.reason == 'no tests' else f'exit {outcome.exit}'
         self.say(f'{outcome.word:<11}{outcome.name}  {_seconds_text(outcome.seconds)}'
                  + ('' if outcome.word == 'PASS' else f'  {detail}'))
         if outcome.slowest:
@@ -1915,6 +1993,12 @@ class _Report:
         if outcome.word == 'FAIL':
             if keep_log and outcome.log:
                 self.say(f'  log: {outcome.log}')
+            failing = _log_failures(outcome.log)
+            if failing:
+                self.say('  failing tests (above the tail):')
+                for line in failing:
+                    self.say(f'  | {line}')
+                self.say('  tail:')
             for line in _log_tail(outcome.log):
                 self.say(f'  | {line}')
 
