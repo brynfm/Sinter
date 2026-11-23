@@ -1094,9 +1094,9 @@
     return { text: `${(used / budget.budget).toFixed(1)} days' worth used`, fraction: Math.min(1, used / budget.budget), over: used >= budget.budget }
   }
 
-  // A control's next value: the limit 1-20, the total 1-200 (sessions.py's own bounds), null past an edge (no
-  // request). No total yet: what started plus five.
-  const BOUNDS = { atOnce: [1, 20], total: [1, 200] }
+  // A control's next value: the limit 1-20, the total 1 or more (sessions.py's own bounds; j159: no ceiling, the CLI
+  // has none), null past an edge (no request). No total yet: what started plus five.
+  const BOUNDS = { atOnce: [1, 20], total: [1, Infinity] }
   const stepped = (kind                    , value                           , delta        , started = 0)                => {
     const [low, high] = BOUNDS[kind]
     if (value === null || value === undefined) return Math.min(high, Math.max(low, started + 5))
