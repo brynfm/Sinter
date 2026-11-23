@@ -141,7 +141,7 @@ def _marketplace_policy():
     """The managed `strictKnownMarketplaces`: managed-settings.json, then its drop-ins in order; the last wins."""
     found = None
     for folder in config.managed_folders():
-        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+        for path in config.managed_files(folder):
             data = _read_json(path)
             if isinstance(data, dict) and 'strictKnownMarketplaces' in data:
                 found = data['strictKnownMarketplaces']

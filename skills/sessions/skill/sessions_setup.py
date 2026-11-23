@@ -193,6 +193,13 @@ def managed_folders() -> list[Path]:
                                                            ())]
 
 
+def managed_files(folder: Path) -> list[Path]:
+    """A managed folder's managed-settings.json, then its managed-settings.d drop-ins in order. Claude Code ignores
+    hidden files there, as it does any not ending in .json."""
+    return [folder / 'managed-settings.json',
+            *sorted(path for path in (folder / 'managed-settings.d').glob('*.json') if not path.name.startswith('.'))]
+
+
 class Retention(NamedTuple):
     days: int
     source: str  # the file that sets it (posix path), or 'default'
@@ -226,7 +233,7 @@ def effective_kept_days(root: Path, user_settings: Mapping[str, object]) -> Rete
         return Retention(days, remote.as_posix(), True)
     for folder in managed_folders():
         found: tuple[int, Path] | None = None
-        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+        for path in managed_files(folder):
             days = _cleanup_in(path)
             if days is not None:
                 found = (days, path)  # later wins
@@ -342,15 +349,15 @@ def run_tidy(root: Path, now: datetime, subagent_days: int, conversation_days: i
     failed = False
     if conversation_days is not None:
         path, settings, problem = read_settings(root)
-        if settings is None:
-            print(f"WARNING: could not read {path.as_posix()} ({problem}): Claude Code's conversation retention is "
-                  'not changed.')
-            failed = True
-        elif (managed := effective_kept_days(root, settings)).managed:  # j151: settings.json would change nothing
+        if (managed := effective_kept_days(root, settings or {})).managed:  # j151: settings.json would change nothing
             print(f'Claude Code keeps conversations {managed.days} days whatever settings.json says, so '
                   f'--conversation-days {conversation_days} is not applied and settings.json is left alone: '
                   f'{managed_wins_note(managed, settings)}.')
             failed = managed.days != conversation_days
+        elif settings is None:
+            print(f"WARNING: could not read {path.as_posix()} ({problem}): Claude Code's conversation retention is "
+                  'not changed.')
+            failed = True
         elif settings.get('cleanupPeriodDays') != conversation_days:
             change = f'{conversation_days} days, not {kept_days(settings)} (cleanupPeriodDays in {path.as_posix()})'
             if dry_run:

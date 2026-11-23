@@ -115,3 +115,49 @@ def test_tidy_conversation_days_under_a_managed_value_does_not_claim_a_change(tm
     assert 'now keeps' not in out and 'wins' in out and 'remote-settings.json' in out
     assert json.loads(settings.read_text(encoding='utf-8')) == {'cleanupPeriodDays': 365}
     assert json.loads(remote.read_text(encoding='utf-8')) == {'cleanupPeriodDays': 7}
+
+
+def test_tidy_under_a_managed_value_with_an_unreadable_settings_file_follows_the_managed_value(tmp_path, capsys):
+    put(tmp_path / 'remote-settings.json', {'cleanupPeriodDays': 7})
+    (tmp_path / 'settings.json').write_text('{ broken', encoding='utf-8')
+    assert cli(tmp_path, 'tidy', '--conversation-days', '7') == 0  # review M1: the managed value decides
+    out = capsys.readouterr().out
+    assert 'wins' in out and 'could not read' not in out
+
+
+def test_tidy_conversation_days_equal_to_the_managed_value_exits_0(tmp_path, capsys):
+    put(tmp_path / 'remote-settings.json', {'cleanupPeriodDays': 45})
+    settings = put(tmp_path / 'settings.json', {'cleanupPeriodDays': 365})
+    assert cli(tmp_path, 'tidy', '--conversation-days', '45') == 0
+    assert json.loads(settings.read_text(encoding='utf-8')) == {'cleanupPeriodDays': 365}
+
+
+def test_check_with_an_unreadable_settings_file_under_a_managed_value_shows_the_managed_line(tmp_path, monkeypatch,
+                                                                                             capsys):
+    _, env = checked_session(tmp_path, monkeypatch)
+    put(tmp_path / 'remote-settings.json', {'cleanupPeriodDays': 90})
+    (tmp_path / 'settings.json').write_text('{ broken', encoding='utf-8')
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    out = capsys.readouterr().out
+    assert 'keeps conversations 90 days (managed:' in out and 'could not read' not in out
+
+
+def test_setup_under_a_managed_value_above_30_says_nothing_and_writes_nothing(tmp_path):
+    put(tmp_path / 'remote-settings.json', {'cleanupPeriodDays': 90})
+    settings = put(tmp_path / 'settings.json', {'model': 'opus'})
+    assert sessions_setup.keep_conversations(tmp_path, dry_run=False) is None
+    assert json.loads(settings.read_text(encoding='utf-8')) == {'model': 'opus'}
+
+
+def test_setup_dry_run_under_a_managed_value_uses_the_same_words(tmp_path):
+    put(tmp_path / 'remote-settings.json', {'cleanupPeriodDays': 7})
+    put(tmp_path / 'settings.json', {'model': 'opus'})
+    line = sessions_setup.keep_conversations(tmp_path, dry_run=True)
+    assert line == sessions_setup.keep_conversations(tmp_path, dry_run=False)
+    assert 'setup cannot change it' in line and 'wins' in line
+
+
+def test_a_hidden_drop_in_is_ignored_as_claude_code_ignores_it(tmp_path, managed):
+    put(managed / 'managed-settings.d' / '.hidden.json', {'cleanupPeriodDays': 7})
+    assert sessions_setup.effective_kept_days(tmp_path, {'cleanupPeriodDays': 90}).days == 90

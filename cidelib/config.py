@@ -324,11 +324,18 @@ def sandbox_source(env) -> str | None:
     return None
 
 
+def managed_files(folder: Path) -> list[Path]:
+    """A managed folder's managed-settings.json, then its managed-settings.d drop-ins in order. Claude Code ignores
+    hidden files there, as it does any not ending in .json."""
+    return [folder / 'managed-settings.json',
+            *sorted(path for path in (folder / 'managed-settings.d').glob('*.json') if not path.name.startswith('.'))]
+
+
 def _managed_settings() -> list[tuple[Path, dict]]:
     """Each managed settings file and drop-in that reads as a JSON object, with its data; the rest are skipped."""
     out = []
     for folder in managed_folders():
-        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+        for path in managed_files(folder):
             try:
                 data = json.loads(path.read_text(encoding='utf-8-sig'))
             except (OSError, ValueError):
