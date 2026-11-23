@@ -5,7 +5,7 @@ description: Find and message this project's other Claude sessions, each owning 
 
 # sessions: find the session that owns the work, and work with it
 
-The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also for: suggest sessions to start for any project (`suggest`, §8), and the coordinator.
+The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also: suggest sessions to start (`suggest`, §8), and the coordinator.
 
 - Run it with the `sessions` tool (`args`: the words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
@@ -115,7 +115,7 @@ When the listing says this project is not set up:
 2. Draft the project part: how work is checked and committed here, a few lines from the project's CLAUDE.md and README, under `## This project`. Leave it out when nothing applies. Write it to a scratchpad file.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name comes from the conversation or `git config user.name`; ask if neither gives it.
 4. On their yes, run it again without `--dry-run`. It writes `.claude/rules/sessions.md` and `.claude/session-roles/` (kept out of git) in this session's project, whatever the shell's current directory.
-5. Register (§5). Tell the user that running sessions read the agreement at their next `/sessions`. Then offer to make this session the coordinator, and to suggest the other sessions (§8).
+5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session the coordinator, and to suggest the other sessions (§8).
 
 When `sessions.py check` flags the agreement or how long conversations are kept: `sessions.py setup --refresh --dry-run`, show the user, and on their yes run it without `--dry-run`.
 
@@ -135,4 +135,4 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board, nothing more (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator,** when the user asks: `sessions.py setup --coordinator --dry-run`, show the user, and on their yes run it without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`.

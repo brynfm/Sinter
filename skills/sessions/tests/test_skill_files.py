@@ -364,3 +364,30 @@ def test_the_body_routes_suggest_sessions_and_the_readme_points_at_no_docs_folde
     readme = (SKILL.parent / 'README.md').read_text(encoding='utf-8')
     assert '`docs/`' not in readme  # a clone has no docs/
 
+
+
+def test_the_coordinator_orders_fewest_ready_first_with_aging_and_keeps_a_granted_place():
+    # j161 4a (the user, 2026-11-23): small queues first, so the big sessions later get his undivided attention.
+    coordinator = ' '.join(text('coordinator.md').split())
+    during = coordinator.split('## 4. During the day')[1].split('\n## ')[0]
+    assert 'fewest ready jobs first' in during and '`N ready`' in during and 'then warm before cold' in during
+    assert 'PASSED_OVER_HOURS' in during and 'passed over' in during
+    assert 'keeps its place until its ready work is 0 or the user moves it' in during
+    assert '`triage:`' in during and 'triage your jobs: read triage.md' in during
+    assert 'approved work in progress' in during and 'priority first' in during
+
+
+def test_triage_md_is_the_triage_procedure_and_skill_md_points_to_it():
+    triage = ' '.join(text('triage.md').split())
+    for words in ('sessions.py jobs', 'job jN done', 'job jN --merge jM', 'job jN drop --why "<reason>"',
+                  'INTAKE_STALE_DAYS', 'never dropped silently', 'creates no jobs except by merge',
+                  'sessions.py triage done'):
+        assert words in triage, words
+    assert len(triage.split()) <= 350
+    assert '**Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`' in text('SKILL.md')
+
+
+def test_the_triage_and_aging_constants_are_defined_once_in_sessions_base():
+    base = text('sessions_base.py')
+    for name in ('PASSED_OVER_HOURS', 'INTAKE_STALE_DAYS'):
+        assert len(re.findall(rf'^{name} = \d+', base, re.M)) == 1, name

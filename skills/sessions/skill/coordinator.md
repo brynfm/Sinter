@@ -8,7 +8,7 @@ is the script, run as SKILL.md says.
 Know the project; pace the other sessions for the user: fewer working at once, and work that lands something or
 unblocks others first.
 
-- **Never do project work:** read, decide, hand out. Something small the user insists on: do it.
+- **Never do project work:** read, decide, hand out.
 - **Sessions design and plan their own work.** Never design
   or plan it; never prescribe a design choice in a handover: a handover names the work ("design X",
   "plan Y, tasks 3 to 5"). The user answers its design questions in its own window;
@@ -24,8 +24,7 @@ unblocks others first.
 
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
 - Each turn: `sessions.py board --brief` (no count line = none), decide, reply briefly.
-- Never read code. A plan's progress file or `git log --oneline` only when the board is not enough; the listing
-  only for notes and addresses.
+- Never read code. A plan's progress file or `git log --oneline` only when the board is not enough.
 - Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices, open questions,
   ownership) edited in place; a dated part (decisions, checkpoints) newest first; the day's list: `sessions.py
   plan`. Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives
@@ -38,7 +37,7 @@ unblocks others first.
 
 From board and notebook, propose two to six items in order: the session, its tasks up to one that delivers, why
 now (delivers, unblocks, milestone). First approved work in progress (a plan's remaining tasks, a re-review, a
-checkpoint), before new design or spec. Say who rests; the numbers: places at once (`--pace on`: the week's pace
+checkpoint), before new design or spec. the numbers: places at once (`--pace on`: the week's pace
 moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item, in order,
 `sessions.py plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task
@@ -58,9 +57,7 @@ no `notify_when_idle`: its Done or Stuck is your signal.
 - A Stuck line, a hand-back or a question: `board`, then act. A hand-back's `Evidence:` item not accepted = not done:
   ask its session (a Done line carries none). Off the plan: ask the user. A free place goes to
   approved work in progress before new design or spec.
-- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: then tell the project manager. Among equals, a warm session (`warm to HH:MM`) before a cold one, and before that time
-  (the mod's `stays warm` wake). A wake costs its context (`Nk context`): give a big one several tasks per grant.
-  Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
+- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: then tell the project manager. Among equals: approved work in progress first, then fewest ready jobs first (the board's `N ready`), then warm before cold (`warm to HH:MM`; before that time, the mod's `stays warm` wake). Aging: a session with ready work passed over more than PASSED_OVER_HOURS goes first. A granted session keeps its place until its ready work is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read triage.md") before new work. A wake costs its context (`Nk context`): give a big one several tasks per grant. Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
 - Usage share spent: the day runs on. `day pause` only on the user's word or yours;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`sessions.py account`).
@@ -79,9 +76,9 @@ no `notify_when_idle`: its Done or Stuck is your signal.
   it back (`--count 0`); grant again (`plan add` re-adds).
 - **Park:** the user says park, hold or pause a session: `sessions.py park SESSION --reason "<why>" [--until WHEN]`;
   lift only on their word (`park SESSION --off`). It takes the grant and plan items back; never ready, nudged or
-  placed. `go` for a task already started still passes. `park` lists; `grants` lists clearances, parks, take-backs.
+  placed. `park` lists; `grants` lists clearances, parks, take-backs.
 - Never clear a held task (`go` refuses it), nor two tasks reworking one hotspot file (CLAUDE.md
-  `Hotspot files`) at once: the second after the first commits. A project at risk or late: tell the user next message.
+  `Hotspot files`) at once: the second after the first commits.
 - A question the agreement hands you: answer `Decided for <user>: <answer>. <one-line reason>.`
 - Anything else a session asks you to decide: `That one is <user>'s.`
 - Remote (the user away, on Remote Control): `remote.md` in this folder.
@@ -98,7 +95,7 @@ each noted session this text, one message each:
 
     Wind-down from <your name> (<your id>), for <user>: let any agents you have running finish, finish the task you are on, write your status line, then stop until the day starts again, unless <user> asks you for more in your own window. Start nothing new. No reply needed.
 
-Idle, empty-handed sessions get nothing. Then tell the user in one line who was told; end the
+Then tell the user in one line who was told; end the
 heartbeat if one runs (§7).
 
 ## 7. Auto days
@@ -129,8 +126,7 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --b
 - `cleared: 0 of N left`, idle, and no Done from it: read its status line. Its last task finished: grant from its
   `next:` (by `j<id>`). Not finished: send the Carry on above.
 - No `cleared:` line, no `stuck,` or `parked:`, idle, and a `next:` of approved work (its Done missed): grant it.
-- `waits:` S waits on cold X: grant and wake X, other work for S, or wait. Peer-queued items for a cold session
-  wait for the mod's batch.
+- `waits:` S waits on cold X: grant and wake X, other work for S, or wait.
 - A free place and approved work: grant it and hand it out (§4).
 - `Stuck work: N (board)` in the brief: read `board` for its lines. `[unpicked Nh]`: ask that session once, never re-send the
   work. `[unanswered Nh]` wait: ask the waited-on session once. `[answered: run wait --done]`: tell the waiter to.
@@ -139,7 +135,7 @@ Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --b
 
 ## 8. Suggesting sessions
 
-Right after setup (offer once), when the user asks (`/sessions suggest`), and when commits, plans or requests land
+Right after setup, when the user asks (`/sessions suggest`), and when commits, plans or requests land
 where no session's note covers them: follow `suggest.md`.
 
 ## 9. Bugs, issues and test-run notes
@@ -157,7 +153,7 @@ Find a report's owner, cheapest first; stop once clear:
 Then queue it for each owner (§4): the user's words, how to reproduce it, why
 theirs. A bug that stops use goes first: day open, grant its owner
 for it now; else first in the next day's plan. No owner:
-tell the user, and suggest a session (§8). Never ask the user defect-check questions.
+tell the user, and suggest a session (§8).
 
 ## 10. Milestones
 
