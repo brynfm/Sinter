@@ -36,8 +36,7 @@ unblocks others first.
 ## 3. Starting the day (on the user's word)
 
 From board and notebook, propose two to six items in order: the session, its tasks up to one that delivers, why
-now (delivers, unblocks, milestone). First approved work in progress (a plan's remaining tasks, a re-review, a
-checkpoint), before new design or spec. the numbers: places at once (`--pace on`: the week's pace
+now (delivers, unblocks, milestone). First approved work in progress, before new design or spec. The numbers: places at once (`--pace on`: the week's pace
 moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item, in order,
 `sessions.py plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task
@@ -55,9 +54,8 @@ no `notify_when_idle`: its Done or Stuck is your signal.
   `board`, advance again. A refused item: wait for a place or ask the user. Plan changed: `plan drop p<n>`, `plan
   add --before p<n>`.
 - A Stuck line, a hand-back or a question: `board`, then act. A hand-back's `Evidence:` item not accepted = not done:
-  ask its session (a Done line carries none). Off the plan: ask the user. A free place goes to
-  approved work in progress before new design or spec.
-- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: then tell the project manager. Among equals: approved work in progress first, then fewest ready jobs first (the board's `N ready`), then warm before cold (`warm to HH:MM`; before that time, the mod's `stays warm` wake). Aging: a session with ready work passed over more than PASSED_OVER_HOURS goes first. A granted session keeps its place until its ready work is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read triage.md") before new work. A wake costs its context (`Nk context`): give a big one several tasks per grant. Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
+  ask its session (a Done line carries none). Off the plan: ask the user. At risk or late project: tell the user.
+- Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: then tell the project manager. Among equals: approved work in progress first, then fewest ready jobs first (the board's `N ready`), then warm before cold (`warm to HH:MM`; before that time, the mod's `stays warm` wake). Aging: a session with ready work passed over (ready but not granted) more than PASSED_OVER_HOURS goes before the fewest-ready order. A granted session keeps its place until its ready work is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read triage.md") before new work. A wake costs its context (`Nk context`): give a big one several tasks per grant. Plugin reloads and VS Code restarts keep every cache; an hour idle or a compaction does not.
 - Usage share spent: the day runs on. `day pause` only on the user's word or yours;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`sessions.py account`).
@@ -153,7 +151,7 @@ Find a report's owner, cheapest first; stop once clear:
 Then queue it for each owner (§4): the user's words, how to reproduce it, why
 theirs. A bug that stops use goes first: day open, grant its owner
 for it now; else first in the next day's plan. No owner:
-tell the user, and suggest a session (§8).
+tell the user, and suggest a session (§8). Never ask the user defect-check questions.
 
 ## 10. Milestones
 

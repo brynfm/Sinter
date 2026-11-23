@@ -391,3 +391,17 @@ def test_the_triage_and_aging_constants_are_defined_once_in_sessions_base():
     base = text('sessions_base.py')
     for name in ('PASSED_OVER_HOURS', 'INTAKE_STALE_DAYS'):
         assert len(re.findall(rf'^{name} = \d+', base, re.M)) == 1, name
+
+
+def test_the_coordinator_keeps_the_defect_check_and_at_risk_rules_and_a_capitalised_numbers_sentence():
+    # j161 2a review I1, I2: cuts to fit the word cap had dropped both rules; "Say who rests;" left "the numbers" lowercase.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'Never ask the user defect-check questions.' in coordinator
+    assert 'At risk or late project: tell the user.' in coordinator
+    assert '. the numbers:' not in coordinator and 'The numbers: places at once' in coordinator
+    assert 'goes before the fewest-ready order' in coordinator and 'ready but not granted' in coordinator
+    assert len(coordinator.split()) <= 2000
+
+
+def test_triage_md_ties_the_goal_to_the_boards_ready_count():
+    assert '`N ready`' in ' '.join(text('triage.md').split())
