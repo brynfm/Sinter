@@ -419,7 +419,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'remote':
         return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
                           hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
-                          buzz=args.buzz, auto=args.auto)
+                          buzz=args.buzz)
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
     if args.command == 'adopt':
@@ -855,7 +855,6 @@ def build_parser() -> argparse.ArgumentParser:
                      'input on stdin): denies the dialog while remote is in force; never run it yourself')
     how.add_argument('--buzz', action='store_true', help='the coordinator mod: push new asks to the phone')
     remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
-    remoting.add_argument('--auto', action='store_true', help='with on: the coordinator mod, as the phone attaches')
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '

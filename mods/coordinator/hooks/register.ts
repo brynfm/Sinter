@@ -78,7 +78,7 @@ const REQUESTS_KEPT = 5
 const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
 const EVENT_RETRY_MS = 2_000
 const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wait is no failure (R29)
-const STATUS_LINE_TIMEOUT_MS = 20_000
+export const STATUS_LINE_TIMEOUT_MS = 20_000 // tests/register.test.ts reads it
 // One heartbeat (the user, 2026-10-23): while this mod beats for the coordinator (its board read this recent, coordinator.md
 // §7), a /loop tick ends its /loop: the mod deletes the job itself (CronList, CronDelete; only when the permission check
 // allows both, so no dialog) and the tick tells the model so. A tick finding no such job (queued or overlapping, its
@@ -176,7 +176,7 @@ const live = {
   usageRunAt: 0, // when the run started; one older than twice its timeout is taken as lost (callback dropped)
   usageRun: 0, // run number: a superseded run stops reading
   speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
-  // j152: `remote on --auto` runs waiting, run one at a time.
+  // j152: `remote on` runs waiting, run one at a time.
   remoteQueue: 0,
   remoteSwitching: false,
   remoteSwitchingAt: 0, // when the switch run started; one older than twice its timeout is taken as lost (timer refused, callback dropped)
@@ -1791,7 +1791,7 @@ const runSpoke = ($: EngineInterface, typed: boolean) => {
   })
 }
 
-// j152: a phone attaching to the coordinator's session switches remote on (`remote on --auto`). d118: never off on
+// j152: a phone attaching to the coordinator's session switches remote on (`remote on`). d118: never off on
 // the phone leaving: off while the user is away holds a session in a dialog for hours; it goes off when the user is
 // back (a prompt typed in another session, `remote off`). Only a changed state toasts: its line starts with
 // sessions_remote.py's ON_PREFIX (tests/test_remote_prefix.py holds the two equal).
@@ -1820,7 +1820,7 @@ const switchRemoteOn = async ($: EngineInterface) => {
         await readPid($)
         for (; live.remoteQueue > 0; live.remoteQueue -= 1) {
           try {
-            const ran = await runSessions($, ['remote', 'on', '--auto'], STATUS_LINE_TIMEOUT_MS)
+            const ran = await runSessions($, ['remote', 'on'], STATUS_LINE_TIMEOUT_MS)
             if (ran.exitCode !== 0) {
               await note($, `remote on failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
               continue

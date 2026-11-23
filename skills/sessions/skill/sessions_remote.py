@@ -42,7 +42,6 @@ class Remote:
     buzzed: tuple[str, ...] = ()  # "<conversation id>#<ask id>" already pushed to the phone
     buzzed_day: str = ''  # the day its "Day done" buzz went out
     idle_day: str = ''  # the day its "Idle" buzz went out
-    auto: bool = False  # switched on by the coordinator mod as the phone attached (`--auto`, j152); a manual on clears it
 
 
 def _text(value: object) -> str:
@@ -62,8 +61,7 @@ def _remote_of(data: object) -> Remote:
     buzzed = data.get('buzzed')
     return Remote(on=True, since=_text(data.get('since')), by=_text(data.get('by')),
                   buzzed=tuple(item for item in buzzed if isinstance(item, str)) if isinstance(buzzed, list) else (),
-                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')),
-                  auto=data.get('auto') is True)
+                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')))
 
 
 def write_remote(project: Path, remote: Remote) -> None:
@@ -74,7 +72,7 @@ def write_remote(project: Path, remote: Remote) -> None:
 def _put_remote(conn: store.Connection, remote: Remote) -> None:
     store.set_setting(conn, 'remote', {'on': remote.on, 'since': remote.since, 'by': remote.by,
                                        'buzzed': list(remote.buzzed), 'buzzedDay': remote.buzzed_day,
-                                       'idleDay': remote.idle_day, 'auto': remote.auto})
+                                       'idleDay': remote.idle_day})
 
 
 def in_force(caller: Caller, state_of: Callable[[int, int | None], State] = process_state) -> bool:
@@ -130,19 +128,30 @@ def _hook(root: Path, env: Mapping[str, str], text: str, state_of: Callable[[int
                                                  'permissionDecisionReason': reason}}))
 
 
-def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool, auto: bool,
+def switch_off_if_on(project: Path) -> bool:
+    """Off when on, True when it switched: the read and the write in one write transaction, so a racing switch is
+    never written over. An off one writes nothing (and makes no database)."""
+    if not read_remote(project).on:
+        return False
+    with _writing(project) as conn:
+        if not _remote_of(store.get_setting(conn, 'remote')).on:
+            return False
+        _put_remote(conn, Remote(on=False))
+    return True
+
+
+def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool,
             state_of: Callable[[int, int | None], State]) -> int:
-    """on|off; `auto` (the coordinator mod as the phone attaches, j152): an on marked automatic. A manual on over it
-    makes it manual. Read, decide and write in one write transaction (M4): a racing switch never writes over what
-    this one read. An on lists the running sessions' open question dialogs."""
+    """on|off. Read first: a call that changes nothing writes nothing (m5). A change reads again and writes in one
+    write transaction (M4): a racing switch never writes over what this one read. An on lists the running sessions'
+    open question dialogs."""
     caller, _ = _as_coordinator(root, env, state_of, what='remote')
-    with _writing(caller.root) as conn:
-        current = _remote_of(store.get_setting(conn, 'remote'))
-        if current.on != on:
-            _put_remote(conn, Remote(on=True, since=_stamp(now), by=caller.session_id, auto=auto) if on
-                        else Remote(on=False))
-        elif on and current.auto and not auto:
-            _put_remote(conn, dataclasses.replace(current, auto=False))
+    current = read_remote(caller.root)
+    if current.on != on:
+        with _writing(caller.root) as conn:
+            current = _remote_of(store.get_setting(conn, 'remote'))
+            if current.on != on:
+                _put_remote(conn, Remote(on=True, since=_stamp(now), by=caller.session_id) if on else Remote(on=False))
     if current.on == on:
         print(f'Remote is already {"on" if on else "off"}.')
     else:
@@ -279,13 +288,11 @@ def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[
 
 
 def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | None, check: bool = False,
-               agent: bool = False, hook: str | None = None, buzz: bool = False, auto: bool = False,
+               agent: bool = False, hook: str | None = None, buzz: bool = False,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`remote`: on|off (the coordinator; on --auto: the coordinator mod, as the phone attaches); --check (a
+    """`remote`: on|off (the coordinator; the coordinator mod runs `on` as the phone attaches); --check (a
     session before a dialog: exit 0 and the text to follow while in force, else exit 1); --hook (PreToolUse input as
     `hook`; always exit 0); --buzz (the coordinator: what is new for the phone); no action: the phone list."""
-    if auto and action != 'on':
-        raise Refusal('--auto goes with on only.')  # d118: no automatic off, the user may be away
     if action is not None and (check or buzz or hook is not None):
         raise Refusal('remote on|off takes no --check, --hook or --buzz.')
     if hook is not None:
@@ -304,5 +311,5 @@ def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | 
         print(reason or NOT_REMOTE)
         return 0 if reason else 1
     if action in ('on', 'off'):
-        return _switch(root, env, now, action == 'on', auto, state_of)
+        return _switch(root, env, now, action == 'on', state_of)
     return _buzz(root, env, now, state_of) if buzz else _phone(root, env, now, state_of)

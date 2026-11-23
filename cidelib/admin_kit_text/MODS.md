@@ -35,7 +35,7 @@ Hooks: `session.start`, `session.attach`, `session.measure`, `session.send`, `se
 
 Processes it starts:
 
-- `python ~/.claude/skills/sessions/sessions.py` with `agents`, `job`, `backup` (a daily copy of the sessions database inside the project), `tokens --update --detach` (a background count of token use), `board` (may start a background `gh issue list`), `advance`, `requests`, `usage`, `here`, `asked`, `remote --check`, `remote on --auto`, `spoke` and `tidy` (the deletion above)
+- `python ~/.claude/skills/sessions/sessions.py` with `agents`, `job`, `backup` (a daily copy of the sessions database inside the project), `tokens --update --detach` (a background count of token use), `board` (may start a background `gh issue list`), `advance`, `requests`, `usage`, `here`, `asked`, `remote --check`, `remote on`, `spoke` and `tidy` (the deletion above)
 - `tasklist` on Windows or `ps` elsewhere, to see whether a named program is running
 - `uname -s`, and `python -c` to read a process id
 - a notification command: on Windows `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File scripts/toast.ps1` from its folder; elsewhere the system's own

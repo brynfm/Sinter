@@ -1,4 +1,4 @@
-"""j152 M8: the coordinator mod toasts when `sessions.py remote on --auto` prints a line starting with ON_PREFIX; its
+"""j152 M8: the coordinator mod toasts when `sessions.py remote on` prints a line starting with ON_PREFIX; its
 copy in register.ts must equal sessions_remote.py's."""
 import ast
 import re
@@ -25,4 +25,5 @@ def test_the_mods_on_prefix_equals_sessions_remote_on_prefix():
 def test_the_mod_switches_remote_on_only():
     # d118: no automatic off; OFF_PREFIX has no copy in the mod to keep equal
     text = REGISTER.read_text(encoding='utf-8')
-    assert 'REMOTE_OFF_PREFIX' not in text and "'off', '--auto'" not in text
+    assert 'REMOTE_OFF_PREFIX' not in text and "'off'" not in text.split('const switchRemoteOn')[1].split('const remoteToast')[0]
+    assert "['remote', 'on']" in text and '--auto' not in text  # j163: the flag is gone
