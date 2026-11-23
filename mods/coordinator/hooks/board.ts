@@ -86,6 +86,7 @@ export type BoardGone = {
   currentJob?: number | null
   requests?: BoardRequest[]
   queuedJobs?: BoardQueued[]
+  transcriptGone?: boolean  // its role file stays, its transcript is gone: `sessions.py recover-prompt` (GitHub #43)
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }
