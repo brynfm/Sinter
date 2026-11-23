@@ -1644,7 +1644,7 @@
       "pins": {
         "third-party/cloudflare/security-audit/SKILL.md": "b56e4bf1cc7be3baa78cdffb06038b20281d3fcef156159bb8f0d62b73ca9247",
         "third-party/cloudflare/security-audit/RECONNAISSANCE.md": "da86dc49b70d411527c37a087e70ab4638d56c5365b306b218e003940ef2b68d",
-        "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "f7a66ce4ebd09c74d59db3ed40f2ed1c1984c4a7f03e0be2d795dba89b69550c"
+        "third-party/cloudflare/security-audit/VALIDATION-AND-REPORTING.md": "6d0594eef072715785183eb372210385b791ee298dd56b84088bc427cf6fa40c"
       },
       "origin": "cloudflare",
       "surfaces": {
@@ -1710,12 +1710,12 @@
               "count": 2
             },
             {
-              "old": "\nCIDE: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: assign it or record it `deferred`; claim no full-framework coverage.\n",
+              "old": "\nCIDE: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: add a unit for it, assigned, or `deferred` with its reason; claim no full-framework coverage.\n",
               "new": "",
               "count": 1
             },
             {
-              "old": "8. CIDE: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, or `out of scope` (with its reason); derive it from the ledger and final records, and mark any category with no unit as a gap.\n",
+              "old": "8. CIDE: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, `unconfirmed`, or `out of scope` (with its reason); derive it from the ledger and final records. A category with only `needs_validation` records: `unconfirmed` (it has an open lead, so neither `finding` nor `clean`). A category with only `rejected` records: `clean` (the leads were disproved). Mark any category with no unit as a gap.\n",
               "new": "",
               "count": 1
             }
