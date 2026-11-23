@@ -51,7 +51,7 @@ type NeedGroup = { key: string; name: string; term: string | null; space: string
 // A viewer's open or shut for a NeedGroup, with the keys of its items waiting now when chosen.
 type NeedChoice = { open: boolean; now: string[] }
 // Whoever may ask you something: a session or the coordinator, as Needs you reads them.
-type Asker = { id: string; state: string | null; stuck: string; stuckKind?: string; age: number | null; asks?: BoardAsk[]; waitingFor?: string | null; unverified?: boolean }
+type Asker = { id: string; state: string | null; stuck: string; stuckKind?: string; stuckAnswered?: boolean; age: number | null; asks?: BoardAsk[]; waitingFor?: string | null; unverified?: boolean }
 type Pace = { used: number; gone: number | null; by: number | null; over: boolean; days: number }
 type Tag = { text: string; warn?: boolean }
 type SpaceGroup = { name: string; purpose: string; running: BoardSession[]; gone: BoardGone[]; needs: number }
@@ -1272,7 +1272,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     })
     // A stuck line on you (from before asks held them), unless an ask holds that question; Claude Code's own prompt open.
     const question = (who: Asker, id: string | null, name: string, space: string | null): Need[] => {
-      const stuck = stuckKind(who) === 'user' ? who.stuck : ''
+      const stuck = stuckKind(who) === 'user' && !who.stuckAnswered ? who.stuck : '' // j145: an answered line waits on its session
       const found: Need[] = []
       if (stuck && !asksOf(who).some(a => a.why === stuck))
         found.push({ id, term: who.id, name, space, question: stuck, age: who.age, job: currentJobOf(board, who.id) })
@@ -1288,10 +1288,10 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const command = (run: string): string => run.split(/\s+/).filter(Boolean).join(' ').toLowerCase()
     const sessionRuns = new Set(board.sessions.flatMap(s => asksOf(s)).filter(a => a.run).map(a => command(a.run)))
     if (co && co.running)
-      out.push(...question({ id: co.id, state: co.state, stuck: co.stuck, stuckKind: co.stuckKind, age: null, asks: co.asks }, null, co.name, null),
+      out.push(...question({ id: co.id, state: co.state, stuck: co.stuck, stuckKind: co.stuckKind, stuckAnswered: co.stuckAnswered, age: null, asks: co.asks }, null, co.name, null),
         ...asked(co, null, co.name).filter(n => !n.run || !sessionRuns.has(command(n.run))))
     for (const s of sorted(board)) {
-      const who: Asker = { id: s.id, state: s.state, stuck: s.status ? s.status.stuck : '', stuckKind: s.status?.stuckKind,
+      const who: Asker = { id: s.id, state: s.state, stuck: s.status ? s.status.stuck : '', stuckKind: s.status?.stuckKind, stuckAnswered: s.status?.stuckAnswered,
         age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
       out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
     }

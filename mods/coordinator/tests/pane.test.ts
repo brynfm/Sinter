@@ -224,3 +224,17 @@ test('the plan bar: 10 cells, filled by whole tenths, clamped; only the current 
     job(3, { plan: { file: 'docs/q.md', task: 1, done: 1, total: 4 } })] })
   expect(texts(paneLines(noTotal, new Set())).some(text => text.includes('Plan '))).toBe(false)
 })
+
+// j145: a stuck line an answered ask stands for waits on the session, never on the person.
+test('an answered stuck line reads Answered, not Waiting on you, in the session pane and the coordinator pane', () => {
+  const base = here()
+  const answered = { ...base, session: { ...base.session!, status: { ...base.session!.status!, stuckAnswered: true } } }
+  const own = texts(paneLines(answered, new Set()))
+  expect(own).toContain('Answered: Which optic?')
+  expect(own.some(text => text.startsWith('Waiting on you'))).toBe(false)
+  const coordinator = { name: 'coordinator', id: 'co', running: true, state: 'idle', stuck: 'Which map first?',
+    stuckKind: 'user' as const, stuckAnswered: true, open: [], waitsOn: null }
+  const lead = texts(paneLines(here({ isCoordinator: true, name: 'coordinator', session: null, coordinator, jobs: [] }), new Set()))
+  expect(lead).toContain('Answered: Which map first?')
+  expect(lead.some(text => text.startsWith('Waiting on you'))).toBe(false)
+})

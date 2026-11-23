@@ -118,7 +118,10 @@ def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
     return [item for item in asks if not item.answer]
 
 
-ASK_NAME = re.compile(r'(?<!\w)a(\d+)(?!\w)')  # `a3` in a stuck line: that ask
+# A stuck line names its ask. Freeing a line on an answer (j145) takes `(ask a3)` only: a bare `a4` ("paper a4") is text.
+ASK_NAME = re.compile(r'\(ask a(\d+)\)')
+# Looser, for `_names_ask`: any `a3` word. A false hit only files no second ask for an open one, and the line stays set.
+ASK_WORD = re.compile(r'(?<!\w)a(\d+)(?!\w)')
 
 
 def answered_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:
@@ -128,6 +131,12 @@ def answered_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:
         return False
     named = set(map(int, ASK_NAME.findall(status.stuck)))
     return any(item.answer and ((not item.run and item.why == status.stuck) or item.id in named) for item in asks)
+
+
+def ask_repeats_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:
+    """An answered ask carries the stuck line's own words (`status --stuck --on user` made it): the text board shows
+    the ask's line, which holds the answer, and drops the stuck line (j145)."""
+    return status is not None and any(item.answer and not item.run and item.why == status.stuck for item in asks)
 
 
 def stuck_holds(status: Status | None, asks: Iterable[Ask]) -> bool:

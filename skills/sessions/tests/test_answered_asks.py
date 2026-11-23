@@ -85,7 +85,7 @@ def test_the_text_board_shows_an_answered_stuck_line_as_answered_never_needs(tmp
     put_file(tmp_path, SID_A, 'Weapons.', status=STUCK, asks=[ASKED], askLast=1)
     answer(tmp_path)
     text = board(tmp_path)
-    assert f'  stuck, answered: {QUESTION}\n' in text and 'stuck, needs' not in text
+    assert f'  answered: {QUESTION}\n' in text and 'stuck,' not in text  # j145: the ask's line alone
 
 
 def test_a_space_counts_no_wait_on_the_user_for_an_answered_stuck_line(tmp_path):
@@ -153,3 +153,54 @@ def test_the_board_json_marks_an_answered_stuck_line(tmp_path):
     flags = {row['name']: (row['status']['stuckKind'], row['status']['stuckAnswered'])
              for row in board_json(tmp_path)['sessions'] if row['status'] is not None}
     assert flags['guns'] == ('user', True) and flags['ships'] == ('user', False)
+
+
+# j145: the last places.
+def test_here_does_not_say_waiting_on_you_for_its_own_answered_stuck_line(tmp_path, capsys):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STUCK, asks=[ASKED], askLast=1)
+    assert sessions.run_here(tmp_path, me(tmp_path), NOW, state_of=alive) == 0
+    assert capsys.readouterr().out.startswith('waiting on you: ')  # unanswered: the user's
+    answer(tmp_path)
+    assert sessions.run_here(tmp_path, me(tmp_path), NOW, state_of=alive) == 0
+    line = capsys.readouterr().out
+    assert 'waiting on you' not in line and 'waits:' not in line and f'answered: {QUESTION}' in line
+
+
+def test_the_coordinators_own_board_json_marks_its_answered_stuck_line(tmp_path):
+    paced(tmp_path)
+    put_file(tmp_path, SID_C, 'Terrain.', status=STUCK, asks=[ASKED], askLast=1)
+    assert board_json(tmp_path, sid=SID_C, pid=102)['coordinator']['stuckAnswered'] is False
+    answer(tmp_path, SID_C)
+    assert board_json(tmp_path, sid=SID_C, pid=102)['coordinator']['stuckAnswered'] is True
+
+
+def test_the_text_board_shows_an_answered_stuck_line_and_its_ask_once(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status=STUCK, asks=[ASKED], askLast=1)
+    answer(tmp_path)
+    text = board(tmp_path)
+    assert text.count(QUESTION) == 1 and f'  answered: {QUESTION}\n' in text  # the ask's line: it holds the answer
+
+
+def test_the_text_board_keeps_a_stuck_line_that_only_names_its_answered_ask(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STUCK, 'stuck': 'draft awaits the user (ask a1)'}, asks=[ASKED],
+             askLast=1)
+    answer(tmp_path)
+    text = board(tmp_path)
+    assert '  stuck, answered: draft awaits the user (ask a1)\n' in text and f'  answered: {QUESTION}\n' in text
+
+
+def test_a_stuck_line_with_a_stray_ask_id_is_not_freed_by_that_asks_answer(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STUCK, 'stuck': 'paper a1 is late'}, asks=[ASKED], askLast=1)
+    answer(tmp_path)
+    flags = {row['name']: row['status']['stuckAnswered'] for row in board_json(tmp_path)['sessions']
+             if row['status'] is not None}
+    assert flags['guns'] is False
+    put_file(tmp_path, SID_A, 'Weapons.', status={**STUCK, 'stuck': 'draft awaits the user (ask a1)'},
+             asks=[ASKED], askLast=1)
+    flags = {row['name']: row['status']['stuckAnswered'] for row in board_json(tmp_path)['sessions']
+             if row['status'] is not None}
+    assert flags['guns'] is True

@@ -133,8 +133,10 @@ const planLine = (job: BoardJob): PaneLine | null => job.plan === null || job.pl
   : { text: `  Plan ${planBar(job.plan.done, job.plan.total)} ${job.plan.done}/${job.plan.total} tasks · ${job.stage}`,
     tone: 'plain' }
 
-const stuckLine = (stuck: string, kind: string | undefined, waitsOn: string | null): PaneLine | null => {
+// `answered` (j145): an answered ask is the line's question: it waits on this session, never on the person.
+const stuckLine = (stuck: string, kind: string | undefined, waitsOn: string | null, answered?: boolean): PaneLine | null => {
   if (!stuck) return null
+  if (answered && (kind === 'user' || kind === undefined || kind === '')) return { text: `Answered: ${stuck}`, tone: 'plain', wrap: true }
   if (kind === 'user') return { text: `Waiting on you: ${stuck}`, tone: 'warning', wrap: true }
   if (kind === 'blocked') return { text: `Blocked: ${stuck}`, tone: 'warning', wrap: true }
   if (kind === 'session') return { text: `Waits on ${waitsOn ?? 'a session'}: ${stuck}`, tone: 'plain', wrap: true }
@@ -177,8 +179,8 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   }
   if (status?.doing) lines.push({ text: `Doing: ${status.doing}`, tone: 'plain', wrap: true })
   const stuck = here.isCoordinator && here.coordinator !== null
-    ? stuckLine(here.coordinator.stuck, here.coordinator.stuckKind, here.coordinator.waitsOn?.name ?? null)
-    : stuckLine(status?.stuck ?? '', status?.stuckKind, session?.waitsOn?.name ?? null)
+    ? stuckLine(here.coordinator.stuck, here.coordinator.stuckKind, here.coordinator.waitsOn?.name ?? null, here.coordinator.stuckAnswered)
+    : stuckLine(status?.stuck ?? '', status?.stuckKind, session?.waitsOn?.name ?? null, status?.stuckAnswered)
   if (stuck !== null) lines.push(stuck)
   const waitsOn = here.isCoordinator ? here.coordinator?.waitsOn ?? null : session?.waitsOn ?? null
   if (waitsOn !== null && stuck === null) {
