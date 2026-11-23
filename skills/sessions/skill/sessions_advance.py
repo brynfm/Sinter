@@ -258,7 +258,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             works = session_work(caller.root, directory, current, now, files)
             for entry in (*directory.dormant, *directory.old):
                 work = works.get(entry.session_id, NO_WORK)
-                if not entry.coordinator and open_me(work, entry.transcript_gone):
+                if not entry.coordinator and entry.session_id not in directory.aliases and open_me(
+                        work, entry.transcript_gone):
                     needs.append({'sig': _sig('closed', [entry.session_id], list(work.jobs)),
                                   'text': open_me_text(entry.name or entry.short_id, work)})
         paused = day is not None and day.open and day.paused_at(now)
