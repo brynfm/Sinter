@@ -130,12 +130,25 @@ def test_an_old_note_is_called_not_fresh(tmp_path):
     assert 'wrote it 3 hour(s) before' in done.stdout.decode('utf-8') and 'NOT FRESH' in done.stdout.decode('utf-8')
 
 
-@pytest.mark.parametrize('source', ['compact', 'startup'])
+@pytest.mark.parametrize('source', ['compact', 'startup', 'resume', 'clear'])
 @pytest.mark.parametrize('extra', [{'agent_id': 'a1'}, {'transcript_path': 'C:/t/subagents/x.jsonl'}])
 def test_a_subagents_compaction_is_skipped_and_the_note_kept(tmp_path, extra, source):
     # No path line either: it would name the parent's file to the subagent.
     done, note, _ = run_py(tmp_path, payload(source=source, **extra))
     assert done.stdout == b'' and note.exists()
+
+
+@pytest.mark.parametrize('source', ['startup', 'compact'])
+@pytest.mark.parametrize('odd', ['../x', 'a/b', 'a' + chr(92) + 'b', 'C:x', ''])
+def test_an_odd_session_id_names_no_file_and_touches_nothing(tmp_path, source, odd):
+    # j143 review: the id becomes a path the hook prints and the session then writes; only [0-9A-Za-z-] passes.
+    _, hooks, env = scene(tmp_path)
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    before = tree(tmp_path)
+    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], capture_output=True, env=env,
+                          input=payload(session_id=odd, source=source), timeout=30)
+    assert (done.returncode, done.stdout) == (0, b'')
+    assert tree(tmp_path) == before
 
 
 def agent_file(folder, minutes_old):
@@ -164,6 +177,12 @@ def test_a_fresh_subagent_file_means_the_note_is_fed_with_a_warning_and_kept(tmp
                            + named(tmp_path) + '\n\nPOST-COMPACT HANDOFF NOTE.') and text.endswith(NOTE)
     assert note.exists() and not list(note.parent.glob('handoff.used-*.md'))
     assert 'recent_subagent=True' in (hooks / 'compact-handoff.log').read_text(encoding='utf-8')
+
+
+def test_a_fresh_subagent_file_and_no_note_give_the_warning_and_the_line_alone(tmp_path):
+    done, _, _ = run_py(tmp_path, payload(transcript_path=transcript_beside(tmp_path, minutes_old=1)), where=None)
+    assert done.stdout.decode('utf-8') == ("If you are a subagent, this is your parent session's note: ignore it.\n\n"
+                                           + named(tmp_path) + '\n')
 
 
 def test_a_subagent_file_older_than_five_minutes_changes_nothing(tmp_path):
@@ -281,24 +300,27 @@ def tree(folder):
     return sorted(str(path.relative_to(folder)) for path in folder.rglob('*'))
 
 
-def test_the_hook_never_writes_inside_a_repo(tmp_path):
-    """j143: the note lives outside git. Run from inside a repo, every source and the /clear pair leave it untouched, and
-    every path line names a file outside it."""
+def test_the_path_comes_from_the_config_root_never_the_working_folder(tmp_path):
+    """j143 review M4, what this proves: the hook takes no path from the project (process cwd, payload cwd,
+    CLAUDE_PROJECT_DIR), so no note lands in the project's repo through it; every source and the /clear pair leave the
+    repo untouched and name exactly the config-root file. A config root that is itself in a repo (a dotfiles ~/.claude)
+    is not detected: the rule says "in the Claude config folder", not "outside git"."""
     repo = tmp_path / 'repo'
     (repo / '.git').mkdir(parents=True)
     (repo / 'README.md').write_text('x\n', encoding='utf-8')
     before = tree(repo)
-    note, hooks, env = scene(tmp_path)
+    _, hooks, env = scene(tmp_path)
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     inputs = [payload(source='startup', cwd=str(repo)), payload(source='resume', cwd=str(repo)),
               payload(cwd=str(repo)), session_end(), clear_start(), payload(source='compact', cwd=str(repo))]
+    project = {**env, 'CLAUDE_PID': '4242', 'CLAUDE_PROJECT_DIR': str(repo)}
     outputs = [subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True,
-                              cwd=repo, env={**env, 'CLAUDE_PID': '4242'}, timeout=30).stdout.decode('utf-8')
+                              cwd=repo, env=project, timeout=30).stdout.decode('utf-8')
                for data in inputs]
     assert tree(repo) == before
     named_paths = [line[len(PATH_LINE):] for text in outputs for line in text.splitlines() if line.startswith(PATH_LINE)]
-    assert len(named_paths) == 5  # every SessionStart; the SessionEnd says nothing
-    assert all(not Path(path).resolve().is_relative_to(repo.resolve()) for path in named_paths)
+    mine, after_clear = str(handoff_file(tmp_path)), str(handoff_file(tmp_path, NEW_SESSION))
+    assert named_paths == [mine, mine, mine, after_clear, mine]  # every SessionStart; the SessionEnd says nothing
 
 
 def test_the_retired_powershell_hook_is_gone_and_the_python_hook_holds_its_reasons():
@@ -324,6 +346,24 @@ def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
     assert f'`{hook_module().PATH_LINE}<path>`' in rule
     assert 'scratchpad' not in rule.lower()
     assert 'code block' in rule
+    # j143 review: a fork-session resume brings a new id, so one context can hold two lines; the config folder, since
+    # nothing detects a config root that is itself in a repo.
+    assert 'the latest one wins' in rule and 'in the Claude config folder' in rule and 'outside git' not in rule
+
+
+def test_settings_allow_edits_in_the_handoffs_folder_and_nothing_more():
+    """j143 review I1 (d114): the scratchpad sat in the session's additionalDirectories, so its writes never asked; the
+    handoffs folder is outside every working folder. One Edit rule (it covers Write) for exactly the hook's folder, in
+    the `~/` form machines/linux.json ships: {claude} renders as C:/... on Windows, neither `//` nor `~/`."""
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    hook = hook_module()
+    folder = '~/.claude/' + '/'.join(hook.HANDOFFS)
+    assert shared['permissions']['allow'] == [f'Edit({folder}/**)']
+    default = hook.handoff_file(SESSION, {}).relative_to(Path.home()).as_posix()
+    assert default == f'{folder[2:]}/{SESSION}/handoff.md'
+    for machine in sorted((ROOT / 'machines').glob('*.json')):  # a list replaces, never merges (config.deep_merge)
+        listed = json.loads(machine.read_text(encoding='utf-8')).get('settings', {}).get('permissions', {})
+        assert 'allow' not in listed, machine.name
 
 
 def test_settings_run_the_hook_on_every_session_start_and_on_clear():

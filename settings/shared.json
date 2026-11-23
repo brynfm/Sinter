@@ -9,6 +9,11 @@
     "pr": "",
     "sessionUrl": false
   },
+  "permissions": {
+    "allow": [
+      "Edit(~/.claude/cide/handoffs/**)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {

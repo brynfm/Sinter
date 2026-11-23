@@ -6,15 +6,17 @@ prompt in handoff.md, rewritten at every task boundary (rules/compacting.md). j1
 cleanup clear the scratchpad, so the note moved to {config root}/cide/handoffs/<session id>/handoff.md: permanent, one
 per session, outside any repo. Claude does not know its session id, so every SessionStart prints PATH_LINE + that path
 (startup and resume: that line only, no log, no search: it runs on every start). A note still in the scratchpad (a
-session started before the move) is read when the new file is absent. This runs right after a compaction.
+session started before the move) is read when the new file is absent. Runs on every SessionStart and on SessionEnd
+clear; compact and clear feed the note. settings/shared.json allows Edit on ~/.claude/cide/handoffs (the scratchpad's
+writes never asked).
 
 Why a subagent's compaction is skipped: it fires this hook with its parent's session id. Until 2026-10-11 the hook fed
 the parent's note to the subagent and renamed it, so the parent lost it (8 times in this project's transcripts). The
 docs name agent_id for a hook inside a subagent but do not confirm it for SessionStart, so a subagent's transcript path
 (`/subagents/`) counts too; each run logs which sign it saw to compact-handoff.log.
 
-After a compaction, find this session's handoff.md, print it (Claude Code adds it to the fresh context), rename it
-so no later compaction feeds it twice. Skips a subagent's compaction (it would take the
+On compact: find this session's handoff.md, print it (Claude Code adds it to the fresh context), rename it so no
+later compaction feeds it twice. Skips a subagent's compaction (it would take the
 parent's note) when the input says so; when a subagent wrote recently, feeds the note with a warning and keeps it.
 /clear starts a new conversation id in the same process: SessionEnd (reason clear, old id) records the old id under
 CLAUDE_PID, then SessionStart (source clear, new id) takes that record and feeds the old conversation's note.
