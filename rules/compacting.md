@@ -7,8 +7,9 @@ window, can only lower it. A session cannot run `/compact`: never hand the user 
 paste. Each turn re-reads the context; idle past the cache's hour re-writes it.
 
 **Keep `handoff.md` current.** At the path the session-start line `CIDE handoff file for this session: <path>` names
-(one per session, outside git; the line comes again after each compaction); your post-compact prompt. Rewrite it when a
-task finishes (a user request, a plan task, a handover entry), so an automatic compaction finds it current.
+(one per session, in the Claude config folder; the line comes again after each compaction, resume or clear:
+the latest one wins); your post-compact prompt. Rewrite it when a task finishes (a user request, a plan task, a
+handover entry), so an automatic compaction finds it current.
 Self-contained: next tasks in order, the numbers and paths they depend on, the skill to start with, lists the work
 needs (deferred findings). Short: read back after every compaction. Rewrite, never append; at most the last five
 finished items; drop what the next work no longer needs.
