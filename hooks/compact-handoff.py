@@ -16,8 +16,10 @@ docs name agent_id for a hook inside a subagent but do not confirm it for Sessio
 (`/subagents/`) counts too; each run logs which sign it saw to compact-handoff.log.
 
 On compact: find this session's handoff.md, print it (Claude Code adds it to the fresh context), rename it so no
-later compaction feeds it twice. Skips a subagent's compaction (it would take the
-parent's note) when the input says so; when a subagent wrote recently, feeds the note with a warning and keeps it.
+later compaction feeds it twice. Then (j146, compact and clear only, after the feed) prune: the note's session folder
+keeps its KEEP_USED newest used notes; a session folder idle IDLE_DAYS loses its used notes and goes. Skips a
+subagent's compaction (it would take the parent's note) when the input says so; when a subagent wrote recently,
+feeds the note with a warning and keeps it.
 /clear starts a new conversation id in the same process: SessionEnd (reason clear, old id) records the old id under
 CLAUDE_PID, then SessionStart (source clear, new id) takes that record and feeds the old conversation's note.
 No note: the path line alone. A known subagent (agent_id, `/subagents/` transcript): nothing, not even the line, which
@@ -45,6 +47,10 @@ CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id
 SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
 HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git
 PATH_LINE = 'CIDE handoff file for this session: '  # rules/compacting.md quotes it
+KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on; every compaction adds one
+IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
+IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
+USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
 
 
 def config_root(env) -> Path:
@@ -164,6 +170,81 @@ def age_text(minutes: float) -> str:
     return f'{round(minutes / 1440)} day(s)'
 
 
+def is_own_folder(info: os.stat_result) -> bool:
+    """A real folder of this user (lstat): no symlink, no junction, so pruning never follows a link out of the root."""
+    return (stat.S_ISDIR(info.st_mode)
+            and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and (not hasattr(os, 'geteuid') or info.st_uid == os.geteuid()))
+
+
+def own_used_notes(folder: Path) -> list:
+    """Names in folder the hook may delete: exactly its rename's name, a regular file of this user (lstat)."""
+    names = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            try:
+                if USED_NOTE.fullmatch(entry.name) and is_own_file(entry.stat(follow_symlinks=False)):
+                    names.append(entry.name)
+            except OSError:
+                continue
+    return names
+
+
+def delete_files(folder: Path, names) -> None:
+    for name in names:
+        try:
+            os.unlink(folder / name)  # unlink removes a link itself, never its target
+        except OSError:
+            continue
+
+
+def prune_idle(folder: Path, now: float) -> None:
+    """A session folder whose newest entry is IDLE_DAYS old: its used notes go, then the folder by rmdir, which fails
+    while anything else is left (a handoff.md is Claude's file, not the hook's): the folder then stays."""
+    info = folder.lstat()
+    if not is_own_folder(info):
+        return
+    with os.scandir(folder) as entries:
+        times = [entry.stat(follow_symlinks=False).st_mtime for entry in entries]
+    if max(times, default=info.st_mtime) > now - IDLE_DAYS * 86400:
+        return
+    delete_files(folder, own_used_notes(folder))
+    os.rmdir(folder)
+
+
+def prune(note: Path, owner: str, current: str, env, now: float) -> None:
+    """After the feed. Only unlink and rmdir, only under the handoffs root; every failure swallowed per file or folder.
+    owner = the session whose note was fed (the previous one after a clear); neither it nor current is ever idle."""
+    root = config_root(env).joinpath(*HANDOFFS)
+    try:
+        if not is_own_folder(root.lstat()):
+            return
+    except OSError:
+        return
+    folder = note.parent
+    if folder == handoff_file(owner, env).parent:  # a note fed from the old scratchpad prunes nothing there
+        try:
+            if is_own_folder(folder.lstat()):
+                delete_files(folder, sorted(own_used_notes(folder), reverse=True)[KEEP_USED:])  # the name's stamp sorts
+        except OSError:
+            pass
+    keep = {owner.lower(), current.lower()}
+    try:
+        with os.scandir(root) as entries:
+            names = [entry.name for entry in entries
+                     if SESSION_ID.fullmatch(entry.name) and entry.name.lower() not in keep]
+    except OSError:
+        return
+    if len(names) > IDLE_SCAN_LIMIT:
+        import random  # here alone: every session start imports this file
+        names = random.sample(names, IDLE_SCAN_LIMIT)
+    for name in names:
+        try:
+            prune_idle(root / name, now)
+        except OSError:
+            continue
+
+
 def say(text: str) -> None:
     sys.stdout.buffer.write(text.encode('utf-8'))  # bytes: the code page mangles ≠ → ×
     sys.stdout.buffer.flush()
@@ -236,6 +317,10 @@ def main() -> int:
         say(opening + '\n\n' + message + '\n\n' + text)
         if not maybe_subagent:  # else feed it, keep it for the next compaction
             os.replace(note, note.with_name(f'handoff.used-{datetime.now():%Y%m%d-%H%M%S}.md'))
+            try:
+                prune(note, previous or session, session, os.environ, time.time())
+            except Exception:
+                pass  # the note is fed and renamed: pruning is housekeeping
     except Exception:
         pass
     return 0

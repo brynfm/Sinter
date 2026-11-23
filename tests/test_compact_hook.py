@@ -436,3 +436,181 @@ def test_the_per_user_temp_folder_is_searched_too(tmp_path, monkeypatch):
     moved.parent.mkdir(parents=True)
     os.replace(note, moved)
     assert hook_module().find_note(SESSION, env) == moved
+
+
+# j146: the hook prunes its own used notes after the feed (compact, clear only).
+OTHER = 'aaaaaaaa-1111-2222-3333-444444444444'
+DAY_MINUTES = 24 * 60
+
+
+def stamps(count):
+    """Rename stamps (YYYYmmdd-HHMMSS) from 2025: older than any rename the hook makes now."""
+    return [f'20250101-00000{number}' for number in range(1, count + 1)]
+
+
+def used_note(folder, stamp, days_old):
+    return write_note(folder / f'handoff.used-{stamp}.md', days_old * DAY_MINUTES)
+
+
+def age(path, days_old):
+    then = time.time() - days_old * DAY_MINUTES * 60
+    os.utime(path, (then, then))
+
+
+def used_names(folder):
+    return sorted(name for name in os.listdir(folder) if name.startswith('handoff.used-'))
+
+
+def hook_scene(tmp, where='new', minutes_old=5):
+    """scene() plus the installed hook; run(source) is one SessionStart call of this session."""
+    note, hooks, env = scene(tmp, minutes_old, where)
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+
+    def run(source='compact'):
+        return subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=payload(source=source),
+                              capture_output=True, env=env, timeout=30)
+    return note, run
+
+
+def idle_folder(tmp, name, days_old, extra=()):
+    """Another session's folder under the handoffs root: three used notes and `extra` files, all `days_old`."""
+    folder = handoff_file(tmp, name).parent
+    for stamp in stamps(3):
+        used_note(folder, stamp, days_old)
+    for extra_name in extra:
+        write_note(folder / extra_name, days_old * DAY_MINUTES)
+    age(folder, days_old)
+    return folder
+
+
+def fed(done):
+    return done.returncode == 0 and done.stdout.decode('utf-8').endswith(NOTE)
+
+
+def test_a_compaction_keeps_the_five_newest_used_notes_by_the_stamp_in_the_name(tmp_path):
+    note, run = hook_scene(tmp_path)
+    # mtimes run against the names: the newest stamp has the oldest mtime, so an mtime order would keep the wrong ones
+    old = [used_note(note.parent, stamp, days_old=number).name for number, stamp in enumerate(stamps(7), 1)]
+    assert fed(run())
+    kept = used_names(note.parent)
+    assert len(kept) == 5 and kept[:4] == old[3:] and kept[4] not in old and not note.exists()
+
+
+@pytest.mark.parametrize('source', ['startup', 'resume'])
+def test_a_start_or_resume_prunes_nothing(tmp_path, source):
+    note, run = hook_scene(tmp_path)
+    for stamp in stamps(7):
+        used_note(note.parent, stamp, 40)
+    idle_folder(tmp_path, OTHER, 40)
+    before = tree(tmp_path / 'config')
+    assert run(source).returncode == 0
+    assert tree(tmp_path / 'config') == before
+
+
+def test_an_idle_session_folder_loses_its_used_notes_and_goes_and_nothing_else_does(tmp_path):
+    note, run = hook_scene(tmp_path)
+    gone = idle_folder(tmp_path, OTHER, 31)
+    live = idle_folder(tmp_path, 'bbbbbbbb-1111-2222-3333-444444444444', 31, extra=['handoff.md'])
+    young = idle_folder(tmp_path, 'cccccccc-1111-2222-3333-444444444444', 29)
+    odd = idle_folder(tmp_path, 'not_a_session', 31)  # '_' is outside SESSION_ID
+    strays = idle_folder(tmp_path, 'dddddddd-1111-2222-3333-444444444444', 31,
+                         extra=['notes.txt', 'handoff.used-x.md', 'handoff.used-20250101-000001.md.bak'])
+    before = {folder: tree(folder) for folder in (young, odd)}
+    assert fed(run())
+    assert not gone.exists()
+    assert os.listdir(live) == ['handoff.md']  # Claude's file, never the hook's: it and its folder stay
+    assert sorted(os.listdir(strays)) == ['handoff.used-20250101-000001.md.bak', 'handoff.used-x.md', 'notes.txt']
+    assert {folder: tree(folder) for folder in (young, odd)} == before
+
+
+def test_the_current_sessions_folder_is_never_idle_even_with_an_old_note(tmp_path):
+    note, run = hook_scene(tmp_path, minutes_old=40 * DAY_MINUTES)
+    for stamp in stamps(7):
+        used_note(note.parent, stamp, 40)
+    age(note.parent, 40)
+    assert fed(run())
+    assert len(used_names(note.parent)) == 5
+
+
+def test_a_clear_prunes_the_previous_conversations_folder_and_never_removes_it(tmp_path):
+    note, _, run = clear_scene(tmp_path, minutes_old=40 * DAY_MINUTES)
+    for stamp in stamps(7):
+        used_note(note.parent, stamp, 40)
+    age(note.parent, 40)
+    run(session_end())
+    assert fed(run(clear_start()))
+    assert len(used_names(note.parent)) == 5
+
+
+def test_a_note_fed_from_the_scratchpad_prunes_nothing_there(tmp_path):
+    note, run = hook_scene(tmp_path, where='scratchpad')
+    handoff_file(tmp_path).parent.mkdir(parents=True)  # the handoffs root exists: pruning runs, only not here
+    for stamp in stamps(7):
+        used_note(note.parent, stamp, 40)
+    write_note(note.parent / 'notes.txt', 40 * DAY_MINUTES)
+    age(note.parent, 40)
+    others = set(os.listdir(note.parent)) - {'handoff.md'}
+    assert fed(run())
+    after = set(os.listdir(note.parent))
+    assert others < after and len(after - others) == 1 and len(used_names(note.parent)) == 8
+
+
+def test_a_used_note_that_cannot_be_deleted_stops_neither_the_feed_nor_the_rest(tmp_path):
+    note, run = hook_scene(tmp_path)
+    if os.name == 'nt':  # Windows refuses to delete a read-only file: the session's own oldest note
+        stuck = [used_note(note.parent, stamp, 1) for stamp in stamps(7)][0]
+        os.chmod(stuck, 0o444)
+        try:
+            done = run()
+        finally:
+            os.chmod(stuck, 0o644)
+        assert fed(done) and stuck.exists() and len(used_names(note.parent)) == 6
+    else:  # POSIX: an idle folder without write permission keeps its notes; another idle folder still goes
+        if os.geteuid() == 0:
+            pytest.skip('root deletes anyway')
+        stuck = idle_folder(tmp_path, OTHER, 31)
+        gone = idle_folder(tmp_path, 'bbbbbbbb-1111-2222-3333-444444444444', 31)
+        os.chmod(stuck, 0o555)
+        try:
+            done = run()
+        finally:
+            os.chmod(stuck, 0o755)
+        assert fed(done) and len(used_names(stuck)) == 3 and not gone.exists()
+
+
+def link_folder(target, link):
+    """A directory symlink; on Windows without the symlink privilege a junction, which needs none."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != 'nt':
+            pytest.skip('no symlinks here')
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_a_linked_session_folder_is_not_followed(tmp_path):
+    note, run = hook_scene(tmp_path)
+    outside = tmp_path / 'outside'
+    for stamp in stamps(3):
+        used_note(outside, stamp, 40)
+    age(outside, 40)
+    link_folder(outside, handoff_file(tmp_path, OTHER).parent)
+    before = tree(outside)
+    assert fed(run())
+    assert tree(outside) == before and os.path.lexists(handoff_file(tmp_path, OTHER).parent)
+
+
+def test_a_linked_used_note_is_neither_counted_nor_deleted(tmp_path):
+    note, run = hook_scene(tmp_path)
+    target = write_note(tmp_path / 'outside.md', 40 * DAY_MINUTES)
+    link = note.parent / 'handoff.used-20240101-000000.md'  # the oldest name: first to go if it counted
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip('no symlinks here')
+    for stamp in stamps(7):
+        used_note(note.parent, stamp, 1)
+    assert fed(run())
+    assert target.exists() and os.path.lexists(link) and len(used_names(note.parent)) == 6
