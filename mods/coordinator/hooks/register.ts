@@ -28,7 +28,7 @@ import { drawPane } from './panedraw.tsx'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
-import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
+import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, isShellTool, sessionsCall, sessionsText } from './sessionstool.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
@@ -48,6 +48,9 @@ const LIVE_AHEAD_MS = 5 * MIN // a kept row stamped further ahead is dropped: a 
 // A full session id: restore hands kept ids to code.cmd, and cmd.exe runs `&` `|` `^` `%` in one (final I2).
 const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const AGREEMENT_RECHECK_MS = 30 * MIN
+// j159: a shell call that may set the project up for /sessions or make this session its coordinator: the tick runs
+// now, so the board and the sessions tool follow in seconds, not at AGREEMENT_RECHECK_MS or the next TICK_MS.
+const SETS_UP = /sessions\.py["']?[ \t]+(?:setup|register)\b/
 const STEP_MS = 50
 const SUSPECT_WINDOW_MS = 10 * MIN // an API error this soon after a wake: a usage limit, likely
 const BUSY_EXPIRES_MS = 30 * MIN // a turn with no end seen (a background agent's) stops counting as busy
@@ -111,6 +114,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // This load's own state: a reload starts it over (memory that must outlast one is in $.store).
 const live = {
   started: false,
+  agreed: null as boolean | null, // the project's sessions.md as the last tick found it; null: not looked yet (j159)
   pid: null as string | null,
   platform: null as Platform | null,
   heavyPrograms: [] as Program[], // the `heavyPrograms` option: notifications wait while one of these runs
@@ -436,7 +440,10 @@ const readingFrom = (value: unknown): Reading | null => {
 const projectRoot = async ($: EngineInterface) => slashes(await $.session.root())
 
 const agreement: Step = async $ => {
-  return (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)) ? undefined : AGREEMENT_RECHECK_MS
+  const found = await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)
+  if (found && live.agreed === false) registerSessionsTool($) // j159: set up since this session started
+  live.agreed = found
+  return found ? undefined : AGREEMENT_RECHECK_MS
 }
 
 // Windows names itself in OS; elsewhere `uname -s` says Linux or Darwin.
@@ -2045,6 +2052,10 @@ export const register: Register = (on, options) => {
     const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
     const result = await next(e)
     if (question !== null) questionAnswered($, question)
+    if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string' && SETS_UP.test(command)) {
+      if (live.tickRunning) live.pokedDuringTick = true
+      else await schedule($, 0).catch(() => {})
+    }
     const event = (answered(result) ? toolEvent(e, live.gates) : null) ?? factEvent(e, result)
     if (event !== null) await sendEvent($, withResult(event, result.text, started), next.signal)
     if (refreshesStatusLine(e)) refreshStatusLine($)
