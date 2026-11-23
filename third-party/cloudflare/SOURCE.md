@@ -23,7 +23,7 @@ including those whose policy blocks marketplaces and `npx skills add` (`machines
 - `security-audit/run-node.py`, CIDE's own: runs a validator with `node` on PATH, else VS Code Server's bundled node,
   else VS Code itself run as Node. Pointed to from `SKILL.md` (after the six phases), `VALIDATION-AND-REPORTING.md`
   and `RECONNAISSANCE.md`.
-- Framework mapping (j150, 2026-11-23), optional, when the user names a framework (OWASP Top 10 2021 as the example):
+- Framework mapping (2026-11-23), optional, when the user names a framework (OWASP Top 10 2021 as the example):
   - `report-schema.json`: optional `framework_ids` (unique string array) on all three verdict branches, marked `CIDE local
     change` in its `description`. Upstream refuses unknown fields. The ledger validator already passes extra unit fields:
     no change there. Tests: `validate-findings.test.cjs`, `validate-coverage-ledger.test.cjs` (marked).
