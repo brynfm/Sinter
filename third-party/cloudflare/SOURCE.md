@@ -30,7 +30,9 @@ including those whose policy blocks marketplaces and `npx skills add` (`machines
   - `RECONNAISSANCE.md`: a framework mapping paragraph after the bookkeeping-fields paragraph: every category gets >= 1 unit
     or an `out_of_scope` unit with a reason.
   - `VALIDATION-AND-REPORTING.md`: a framework mapping check after the validator run (parent and final critic); a
-    `REPORT.md` item 8, table category -> units -> outcome.
+    `REPORT.md` item 8, table category -> units -> outcome (`unconfirmed` added for a category with only
+    `needs_validation` records; `rejected` only = `clean`). A category with no unit: add a unit for it, assigned, or
+    `deferred` with its reason.
   - `SKILL.md`: one line before the `run-node.py` paragraph: hunters and verifiers as parallel Agent calls, the Workflow
     tool only when the user opted in.
 

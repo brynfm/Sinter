@@ -145,6 +145,10 @@ def test_the_framework_mapping_step_is_documented_and_recorded_as_a_local_change
     assert 'framework mapping' in read('RECONNAISSANCE.md') and 'framework_ids' in read('RECONNAISSANCE.md')
     assert 'framework mapping check' in read('VALIDATION-AND-REPORTING.md')
     assert 'category -> units -> outcome' in read('VALIDATION-AND-REPORTING.md')
+    # no unit yet -> add one (assigned) or defer with a reason; needs_validation-only = unconfirmed, rejected-only = clean
+    assert 'add a unit for it, assigned, or `deferred` with its reason' in read('VALIDATION-AND-REPORTING.md')
+    assert 'only `needs_validation` records: `unconfirmed`' in read('VALIDATION-AND-REPORTING.md')
+    assert 'only `rejected` records: `clean`' in read('VALIDATION-AND-REPORTING.md')
     assert 'parallel Agent calls' in read('SKILL.md') and 'Workflow tool only when the user opted in' in read('SKILL.md')
     schema = json.loads(read('report-schema.json'))
     for branch in schema['items']['oneOf']:
