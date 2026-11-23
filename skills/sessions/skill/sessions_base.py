@@ -114,8 +114,7 @@ PLAN_SIZES = {'pro': 1, 'max': 5, 'ultra': 20, 'teams-standard': 1.25, 'teams-pr
 # j74: Anthropic renamed Max 5x -> Max, Max 20x -> Ultra; an old key, stored or typed, reads as its new one.
 OLD_PLANS = {'max5x': 'max', 'max20x': 'ultra'}
 FIVE_HOUR_PLANS = tuple(plan for plan in PLAN_SIZES if plan != 'ultra')  # Ultra: weekly limits only, no five-hour
-AT_ONCE_MAX = 20  # the side bar's limits on what a click may ask for
-TOTAL_MAX = 200
+AT_ONCE_MAX = 20  # the side bar's limit on what a click may ask for; the total: 1 or more, as `day set --total` (j159)
 REQUEST_MAX_AGE = timedelta(minutes=10)  # a side-bar request older than this is deleted unapplied: never late
 REQUEST_SKEW = timedelta(minutes=1)  # one stamped further ahead than this is refused: it would never expire
 GRANT_MAX = 10

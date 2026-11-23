@@ -517,8 +517,8 @@ def test_off_leaves_a_pause_the_user_set(tmp_path, capsys):
     ({'at': NOW_MS, 'atOnce': 21}, 'refused: atOnce must be 1-20'),
     ({'at': NOW_MS, 'atOnce': True}, 'refused: atOnce must be 1-20'),
     ({'at': NOW_MS, 'atOnce': 2.5}, 'refused: atOnce must be 1-20'),
-    ({'at': NOW_MS, 'total': 201}, 'refused: total must be 1-200 or null'),
-    ({'at': NOW_MS, 'total': '5'}, 'refused: total must be 1-200 or null'),
+    ({'at': NOW_MS, 'total': 0}, 'refused: total must be 1 or more, or null'),
+    ({'at': NOW_MS, 'total': '5'}, 'refused: total must be 1 or more, or null'),
     ({'at': NOW_MS, 'weekDays': 6}, 'refused: weekDays must be 0, 5 or 7'),
     ({'at': NOW_MS}, 'refused: nothing to change'),
     ({'at': NOW_MS, 'mode': 'fast'}, 'refused: mode must be auto or normal'),
@@ -530,6 +530,14 @@ def test_a_bad_request_changes_nothing_is_reported_and_is_deleted(tmp_path, caps
     path = ask(tmp_path, f'{NOW_MS}-bad0', body)
     assert requests(tmp_path, capsys) == [{'id': f'{NOW_MS}-bad0', 'ok': False, 'said': said}]
     assert role(tmp_path).data == before and not path.exists()
+
+
+def test_a_request_raises_a_total_past_two_hundred(tmp_path, capsys):
+    # j159: the CLI set 245; the side bar's + asks for 246 and must not be refused by a ceiling the CLI lacks.
+    paced(tmp_path, day={**DAY, 'total': 245})
+    ask(tmp_path, f'{NOW_MS}-0000', {'at': NOW_MS, 'total': 246})
+    assert requests(tmp_path, capsys)[0]['ok'] is True
+    assert role(tmp_path).day.total == 246
 
 
 def test_a_request_sets_the_days_mode_with_a_total_and_back(tmp_path, capsys):

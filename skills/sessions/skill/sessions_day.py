@@ -23,7 +23,7 @@ from sessions_accounts import (
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
     _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW,
-    ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, TOTAL_MAX, WEEK_DAYS, Who)
+    ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, WEEK_DAYS, Who)
 from sessions_pace import places_now
 from sessions_files import load_session_files, _reading, SessionFile, _unlink_once_saved, write_atomic, _writing
 from sessions_coordination import (
@@ -484,8 +484,8 @@ def run_agents(root: Path, env: Mapping[str, str], now: datetime, running: int) 
     return 0
 
 
-def _whole(value: object, low: int, high: int) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+def _whole(value: object, low: int, high: int | None = None) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value and (high is None or value <= high)
 
 
 def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[bool, str | None]:
@@ -517,8 +517,8 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
         return (*_apply_account_request(body, now, accounts), day, ledger)
     if 'atOnce' in body and not _whole(body['atOnce'], 1, AT_ONCE_MAX):
         return False, f'refused: atOnce must be 1-{AT_ONCE_MAX}', day, ledger
-    if 'total' in body and body['total'] is not None and not _whole(body['total'], 1, TOTAL_MAX):
-        return False, f'refused: total must be 1-{TOTAL_MAX} or null', day, ledger
+    if 'total' in body and body['total'] is not None and not _whole(body['total'], 1):
+        return False, 'refused: total must be 1 or more, or null', day, ledger
     week = body.get('weekDays')
     if 'weekDays' in body and (isinstance(week, bool) or week not in WEEK_DAYS):
         return False, 'refused: weekDays must be 0, 5 or 7', day, ledger
