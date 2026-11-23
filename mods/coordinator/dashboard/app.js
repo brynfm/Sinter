@@ -1562,11 +1562,15 @@
   }
 
   // By session: only the current task shows; the rest fold, set aside or past intake first, then intake (the user
-  // 2026-10-21: a long list under every session buried the board).
+  // 2026-10-21: a long list under every session buried the board). Order (the user 2026-11-24): fewest open tasks
+  // first, ties in ownersOf order (stable sort), sessions with none open (done today only) last; done not counted.
   const jobsBySession = (board       ) => {
     const open = openJobs(board)
     const done = doneToday(board)
+    const openCount = (id        )         => open.filter(j => j.owner.id === id).length
+    const rank = (id        )         => openCount(id) || Infinity
     return ownersOf(board, [...open, ...done])
+      .sort(([a], [b]) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1))
       .map(([id, name]) => {
         const mine = open.filter(j => j.owner.id === id)
         const session = board.sessions.find(s => s.id === id)
@@ -1667,7 +1671,8 @@
     return ownersOf(board, mine).map(([id, name]) => ({ id, name, jobs: mine.filter(j => j.owner.id === id).sort((a, b) => a.id - b.id) }))
   }
 
-  const jobsViewOf = (chosen         )                      => (chosen === 'session' ? 'session' : 'stage')
+  // By session is the default (the user 2026-11-24); a viewer's kept 'stage' wins.
+  const jobsViewOf = (chosen         )                      => (chosen === 'stage' ? 'stage' : 'session')
 
   // A session's own next tasks (R41), a closed one's from its `notRunning` entry (board truth §8); every one (user:
   // hidden ones read as lost). Each with its job's handle (stage 4: `nextJobs`, aligned with `next`). Notes never
@@ -1796,7 +1801,7 @@
     fill(byId('jobs-title'), 'Tasks', open.length ? h('span.count', {}, ` ${open.length}`) : null)
     if (!board) return fill(body)
     const view = jobsViewOf(jobsView.read())
-    const switcher = h('div.view-switch', {}, 'Group by ', ['stage', 'session'].map(choice => h('button.ctl', {
+    const switcher = h('div.view-switch', {}, 'Group by ', ['session', 'stage'].map(choice => h('button.ctl', {
       type: 'button', 'aria-pressed': String(view === choice),
       title: choice === 'stage' ? 'Group tasks by stage' : 'Group tasks by session',
       'data-focus': `view:${choice}`, onclick: () => { jobsView.write(choice); redrawJobs() } }, choice)))
