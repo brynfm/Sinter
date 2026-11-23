@@ -175,6 +175,8 @@ const live = {
   // j152: `remote on --auto` runs waiting, run one at a time.
   remoteQueue: 0,
   remoteSwitching: false,
+  remoteSwitchingAt: 0, // when the switch run started; one older than twice its timeout is taken as lost (timer refused, callback dropped)
+  remoteSwitchRun: 0, // run number: a stale callback never clears a newer run's flag
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
@@ -1795,10 +1797,15 @@ const isRemoteSurface = (surface: unknown) => typeof surface === 'string' && REM
 
 // Off the hook's path, one run at a time. M2: a run that throws ends only itself, noted; the queue goes on. M3: a
 // timer the engine refuses leaves no run marked in flight.
-const switchRemoteOn = ($: EngineInterface) => {
+const switchRemoteOn = async ($: EngineInterface) => {
   live.remoteQueue += 1
-  if (live.remoteSwitching) return
+  const now = await $.clock.now()
+  // A refused timer returns no signal: the flag older than twice the run's timeout is taken as lost.
+  if (live.remoteSwitching && now - live.remoteSwitchingAt < 2 * STATUS_LINE_TIMEOUT_MS) return
+  const run = ++live.remoteSwitchRun
+  live.remoteQueue = 1 // the lost run's waiting ons died with it: one switch serves them all
   live.remoteSwitching = true
+  live.remoteSwitchingAt = now
   try {
     $.clock.after(0, async () => {
       try {
@@ -1819,13 +1826,17 @@ const switchRemoteOn = ($: EngineInterface) => {
       } catch (error) {
         await note($, `remote switch failed: ${String(error).slice(0, 160)}`).catch(() => {})
       } finally {
-        live.remoteSwitching = false
-        live.remoteQueue = 0
+        if (live.remoteSwitchRun === run) {
+          live.remoteSwitching = false
+          live.remoteQueue = 0
+        }
       }
     })
   } catch (error) {
-    live.remoteSwitching = false
-    live.remoteQueue = 0
+    if (live.remoteSwitchRun === run) {
+      live.remoteSwitching = false
+      live.remoteQueue = 0
+    }
     throw error
   }
 }
@@ -1837,7 +1848,7 @@ const remoteToast = async ($: EngineInterface, toast: Toast) => {
 // A phone attached before this session knew it was the coordinator (its first board read) counts from that read.
 const phoneAtTakeOver = async ($: EngineInterface) => {
   try {
-    if ((await $.session.surfaces()).some(isRemoteSurface)) switchRemoteOn($)
+    if ((await $.session.surfaces()).some(isRemoteSurface)) await switchRemoteOn($)
   } catch (error) {
     await note($, `surfaces read failed: ${String(error).slice(0, 160)}`).catch(() => {})
   }
@@ -1935,7 +1946,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     try { // M3: a throw here must not reach .catch, which would run the attach a second time
       if (e.surface === 'vscode') refreshStatusLine($)
-      if (live.dashboard !== null && isRemoteSurface(e.surface)) switchRemoteOn($)
+      if (live.dashboard !== null && isRemoteSurface(e.surface)) await switchRemoteOn($)
     } catch (error) {
       await note($, `attach follow-up failed: ${String(error).slice(0, 160)}`).catch(() => {})
     }

@@ -1266,7 +1266,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const out: Need[] = []
     const asked = (holder: BoardSession | BoardCoordinator, id: string | null, name: string, space: string | null = null): Need[] => openAsksOf(holder).map(a => {
       const age = (Date.now() - ms(a.at)) / MIN
-      const need: Need = { id, session: holder.id, term: holder.id, name, space, question: a.why, askId: a.id,
+      const need: Need = { id, session: holder.id, term: holder.id, name, space, question: a.dialog ? `${a.why} (dialog open: answer at the PC)` : a.why, askId: a.id,
         age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now) }
       return a.run ? { ...need, run: a.run, ask: { id: a.id, at: a.at, run: a.run } } : need
     })
