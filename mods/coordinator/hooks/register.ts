@@ -172,10 +172,9 @@ const live = {
   usageRunAt: 0, // when the run started; one older than twice its timeout is taken as lost (callback dropped)
   usageRun: 0, // run number: a superseded run stops reading
   speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
-  // j152: `remote on|off --auto` runs waiting, in order (the last decides), one at a time; the grace after the last phone left.
-  remoteQueue: [] as ('on' | 'off')[],
+  // j152: `remote on --auto` runs waiting, run one at a time.
+  remoteQueue: 0,
   remoteSwitching: false,
-  remoteGrace: null as { cancel: () => void } | null,
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
@@ -1783,76 +1782,62 @@ const runSpoke = ($: EngineInterface, typed: boolean) => {
   })
 }
 
-// j152: remote mode follows the phone, in the coordinator's session only. A phone attaching switches it on (`remote on
-// --auto`); GRACE_MS after the last phone left, off (`remote off --auto`: sessions.py never ends a by-hand on). Only a
-// changed state toasts: its line starts with sessions_remote.py's ON_PREFIX / OFF_PREFIX.
+// j152: a phone attaching to the coordinator's session switches remote on (`remote on --auto`). d118: never off on
+// the phone leaving: off while the user is away holds a session in a dialog for hours; it goes off when the user is
+// back (a prompt typed in another session, `remote off`). Only a changed state toasts: its line starts with
+// sessions_remote.py's ON_PREFIX (tests/test_remote_prefix.py holds the two equal).
 // desktop, vscode, terminal = the user at a PC. Remote Control in a browser: the surface it declares is unconfirmed
 // (the kit's types name none), so it is not counted.
 const REMOTE_SURFACES: readonly string[] = ['mobile']
-const GRACE_MS = 10 * MIN // a phone app sent to the background detaches briefly: no off for that
 const REMOTE_ON_PREFIX = 'Remote on:'
-const REMOTE_OFF_PREFIX = 'Remote off:'
-const REMOTE_TOASTS: Record<'on' | 'off', Toast> = {
-  on: { title: 'Remote on', text: 'Phone attached' },
-  off: { title: 'Remote off', text: `Phone gone ${GRACE_MS / MIN} min` },
-}
+const REMOTE_ON_TOAST: Toast = { title: 'Remote on', text: 'Phone attached' }
 const isRemoteSurface = (surface: unknown) => typeof surface === 'string' && REMOTE_SURFACES.includes(surface)
+
+// Off the hook's path, one run at a time. M2: a run that throws ends only itself, noted; the queue goes on. M3: a
+// timer the engine refuses leaves no run marked in flight.
+const switchRemoteOn = ($: EngineInterface) => {
+  live.remoteQueue += 1
+  if (live.remoteSwitching) return
+  live.remoteSwitching = true
+  try {
+    $.clock.after(0, async () => {
+      try {
+        if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
+        await readPid($)
+        for (; live.remoteQueue > 0; live.remoteQueue -= 1) {
+          try {
+            const ran = await runSessions($, ['remote', 'on', '--auto'], STATUS_LINE_TIMEOUT_MS)
+            if (ran.exitCode !== 0) {
+              await note($, `remote on failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
+              continue
+            }
+            if (ran.stdout.trimStart().startsWith(REMOTE_ON_PREFIX)) await remoteToast($, REMOTE_ON_TOAST)
+          } catch (error) {
+            await note($, `remote on failed: ${String(error).slice(0, 160)}`).catch(() => {})
+          }
+        }
+      } catch (error) {
+        await note($, `remote switch failed: ${String(error).slice(0, 160)}`).catch(() => {})
+      } finally {
+        live.remoteSwitching = false
+        live.remoteQueue = 0
+      }
+    })
+  } catch (error) {
+    live.remoteSwitching = false
+    live.remoteQueue = 0
+    throw error
+  }
+}
 
 const remoteToast = async ($: EngineInterface, toast: Toast) => {
   if (!(await headless($))) await showToast($, toast)
 }
 
-// Off the hook's path, one run at a time, in the order asked: an off decided before a phone came back runs before its
-// on. Every failure a note.
-const switchRemote = ($: EngineInterface, direction: 'on' | 'off') => {
-  live.remoteQueue.push(direction)
-  if (live.remoteSwitching) return
-  live.remoteSwitching = true
-  $.clock.after(0, async () => {
-    try {
-      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
-      await readPid($)
-      for (let next = live.remoteQueue.shift(); next !== undefined; next = live.remoteQueue.shift()) {
-        const ran = await runSessions($, ['remote', next, '--auto'], STATUS_LINE_TIMEOUT_MS)
-        if (ran.exitCode !== 0) {
-          await note($, `remote ${next} failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
-          continue
-        }
-        if (ran.stdout.trimStart().startsWith(next === 'on' ? REMOTE_ON_PREFIX : REMOTE_OFF_PREFIX))
-          await remoteToast($, REMOTE_TOASTS[next])
-      }
-    } catch (error) {
-      await note($, `remote switch failed: ${String(error).slice(0, 160)}`).catch(() => {})
-    } finally {
-      live.remoteSwitching = false
-      live.remoteQueue = []
-    }
-  })
-}
-
-const phoneAttached = ($: EngineInterface) => {
-  live.remoteGrace?.cancel()
-  live.remoteGrace = null
-  switchRemote($, 'on')
-}
-
-// Restarted by each phone leaving; decided when it ends: the roster then, not at the detach.
-const phoneLeft = ($: EngineInterface) => {
-  live.remoteGrace?.cancel()
-  live.remoteGrace = $.clock.after(GRACE_MS, async () => {
-    live.remoteGrace = null
-    try {
-      if (!(await $.session.surfaces()).some(isRemoteSurface)) switchRemote($, 'off')
-    } catch (error) {
-      await note($, `remote grace failed: ${String(error).slice(0, 160)}`).catch(() => {})
-    }
-  })
-}
-
 // A phone attached before this session knew it was the coordinator (its first board read) counts from that read.
 const phoneAtTakeOver = async ($: EngineInterface) => {
   try {
-    if ((await $.session.surfaces()).some(isRemoteSurface)) phoneAttached($)
+    if ((await $.session.surfaces()).some(isRemoteSurface)) switchRemoteOn($)
   } catch (error) {
     await note($, `surfaces read failed: ${String(error).slice(0, 160)}`).catch(() => {})
   }
@@ -1948,16 +1933,12 @@ export const register: Register = (on, options) => {
   // to the coordinator's session switches remote on.
   on('session.attach', async ($, e, next) => {
     const result = await next(e)
-    if (e.surface === 'vscode') refreshStatusLine($)
-    if (live.dashboard !== null && isRemoteSurface(e.surface)) phoneAttached($)
-    return result
-  }).catch(($, e, next) => next(e))
-
-  // j152: a phone leaving the coordinator's session starts the grace before remote goes off. The engine dropped the
-  // client from its roster before this hook.
-  on('session.detach', async ($, e, next) => {
-    const result = await next(e)
-    if (live.dashboard !== null && isRemoteSurface(e.surface)) phoneLeft($)
+    try { // M3: a throw here must not reach .catch, which would run the attach a second time
+      if (e.surface === 'vscode') refreshStatusLine($)
+      if (live.dashboard !== null && isRemoteSurface(e.surface)) switchRemoteOn($)
+    } catch (error) {
+      await note($, `attach follow-up failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    }
     return result
   }).catch(($, e, next) => next(e))
 

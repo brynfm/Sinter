@@ -843,8 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
                      'input on stdin): denies the dialog while remote is in force; never run it yourself')
     how.add_argument('--buzz', action='store_true', help='the coordinator mod: push new asks to the phone')
     remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
-    remoting.add_argument('--auto', action='store_true', help='with on|off: the coordinator mod, as the phone comes '
-                          'and goes; off --auto turns off only an automatic on')
+    remoting.add_argument('--auto', action='store_true', help='with on: the coordinator mod, as the phone attaches')
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
