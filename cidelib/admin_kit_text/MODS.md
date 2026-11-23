@@ -28,14 +28,14 @@ Keeps one project's sessions in step, using the state CIDE already stores on the
 - Registers a `sessions` tool that Claude can call and a matching command, and opens a side pane.
 - Raises desktop notifications when a session needs the user, held while a program the user named in its options is running.
 - Feeds a local status page in the project's `.claude/session-roles/dashboard/`. The page can drop request files there that `sessions.py requests` applies.
-- While the user has turned on remote mode, refuses the question dialog in their sessions so that questions reach them another way.
+- While the user has turned on remote mode, refuses the question dialog in their sessions so that questions reach them another way. Switches remote mode on when the user's phone attaches to the coordinator session, and off once the last phone has been gone for a grace period; a switch the user made by hand stays.
 - Once a day deletes that user's old subagent transcripts and sets `cleanupPeriodDays` in their settings if configured. Options: `subagentDays` and `conversationDays` in `coordinator/.claude-plugin/plugin.json`.
 
-Hooks: `session.start`, `session.attach`, `session.measure`, `session.send`, `session.receive`, `turn.start`, `turn.step`, `turn.complete`, `agent.spawn`, `tool.call`, `prompt.submit`, `command.run`, `ui.render`.
+Hooks: `session.start`, `session.attach`, `session.detach`, `session.measure`, `session.send`, `session.receive`, `turn.start`, `turn.step`, `turn.complete`, `agent.spawn`, `tool.call`, `prompt.submit`, `command.run`, `ui.render`.
 
 Processes it starts:
 
-- `python ~/.claude/skills/sessions/sessions.py` with `agents`, `job`, `backup` (a daily copy of the sessions database inside the project), `tokens --update --detach` (a background count of token use), `board` (may start a background `gh issue list`), `advance`, `requests`, `usage`, `here`, `asked`, `remote --check`, `spoke` and `tidy` (the deletion above)
+- `python ~/.claude/skills/sessions/sessions.py` with `agents`, `job`, `backup` (a daily copy of the sessions database inside the project), `tokens --update --detach` (a background count of token use), `board` (may start a background `gh issue list`), `advance`, `requests`, `usage`, `here`, `asked`, `remote --check`, `remote on --auto`, `remote off --auto`, `spoke` and `tidy` (the deletion above)
 - `tasklist` on Windows or `ps` elsewhere, to see whether a named program is running
 - `uname -s`, and `python -c` to read a process id
 - a notification command: on Windows `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File scripts/toast.ps1` from its folder; elsewhere the system's own

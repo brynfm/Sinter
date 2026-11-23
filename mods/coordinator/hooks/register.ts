@@ -172,6 +172,10 @@ const live = {
   usageRunAt: 0, // when the run started; one older than twice its timeout is taken as lost (callback dropped)
   usageRun: 0, // run number: a superseded run stops reading
   speaking: false, // a `spoke` run in flight: a prompt meanwhile needs no second
+  // j152: `remote on|off --auto` runs waiting, in order (the last decides), one at a time; the grace after the last phone left.
+  remoteQueue: [] as ('on' | 'off')[],
+  remoteSwitching: false,
+  remoteGrace: null as { cancel: () => void } | null,
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
@@ -839,8 +843,10 @@ const readTheBoard: Step = async ($, tick) => {
   }
   const held = Date.parse(got.board.budget?.at ?? '') // the ledger's newest reading: after a reload, not given again
   if (Number.isFinite(held)) live.budgetAt = Math.max(live.budgetAt ?? held, held)
+  const wasCoordinator = live.dashboard !== null
   live.roles = got.board.caller.isCoordinator ? `${slashes(got.board.project)}/.claude/session-roles` : null
   live.dashboard = live.roles && `${live.roles}/dashboard`
+  if (live.dashboard && !wasCoordinator) await phoneAtTakeOver($) // j152: a phone attached before this read
   if (live.dashboard && !live.beating) {
     live.beating = true
     $.clock.every(BEAT_MS, () => {
@@ -1170,22 +1176,24 @@ const notify: Step = async ($, tick) => {
     live.saidHeadless = true
     return undefined
   }
-  for (const toast of toasts) {
-    const command = toastCommand($.plugin.root, toast, live.platform ?? 'other')
-    if (command === null) {
-      await note($, `no notifier on this system: ${toast.title}`)
-      continue
-    }
-    const { argv, env } = command
-    // One failed notification must not stop the rest of the tick: the wake and the page still go out.
-    try {
-      const ran = await $.process.run(argv, { env, timeoutMs: 20_000 })
-      await note($, `notified: ${toast.title}${ran.exitCode === 0 ? '' : ` (failed, exit ${ran.exitCode})`}`)
-    } catch (error) {
-      await note($, `notify failed: ${toast.title}: ${String(error).slice(0, 120)}`)
-    }
-  }
+  for (const toast of toasts) await showToast($, toast)
   return undefined
+}
+
+// One toast, every caller's (MODS.md lists this one notification command). A failure is a note, never a throw: one
+// failed notification must not stop the rest of the tick, the wake and the page still go out.
+const showToast = async ($: EngineInterface, toast: Toast) => {
+  const command = toastCommand($.plugin.root, toast, live.platform ?? 'other')
+  if (command === null) {
+    await note($, `no notifier on this system: ${toast.title}`)
+    return
+  }
+  try {
+    const ran = await $.process.run(command.argv, { env: command.env, timeoutMs: 20_000 })
+    await note($, `notified: ${toast.title}${ran.exitCode === 0 ? '' : ` (failed, exit ${ran.exitCode})`}`)
+  } catch (error) {
+    await note($, `notify failed: ${toast.title}: ${String(error).slice(0, 120)}`)
+  }
 }
 
 // A stalled session's Carry on, from the coordinator's session with no model call (j100). One the engine does not
@@ -1725,10 +1733,11 @@ const runAsked = ($: EngineInterface, args: string[]) => {
   })
 }
 
-const questionAsked = ($: EngineInterface, question: string) => {
+// j152: a question dialog's (AskUserQuestion) is marked `--dialog`: it holds the session until answered at the PC.
+const questionAsked = ($: EngineInterface, question: string, dialog = false) => {
   if (live.asked === question) return
   live.asked = question
-  runAsked($, [question])
+  runAsked($, dialog ? ['--dialog', question] : [question])
 }
 
 const questionAnswered = ($: EngineInterface, question: string | null = live.asked) => {
@@ -1772,6 +1781,81 @@ const runSpoke = ($: EngineInterface, typed: boolean) => {
       live.speaking = false
     }
   })
+}
+
+// j152: remote mode follows the phone, in the coordinator's session only. A phone attaching switches it on (`remote on
+// --auto`); GRACE_MS after the last phone left, off (`remote off --auto`: sessions.py never ends a by-hand on). Only a
+// changed state toasts: its line starts with sessions_remote.py's ON_PREFIX / OFF_PREFIX.
+// desktop, vscode, terminal = the user at a PC. Remote Control in a browser: the surface it declares is unconfirmed
+// (the kit's types name none), so it is not counted.
+const REMOTE_SURFACES: readonly string[] = ['mobile']
+const GRACE_MS = 10 * MIN // a phone app sent to the background detaches briefly: no off for that
+const REMOTE_ON_PREFIX = 'Remote on:'
+const REMOTE_OFF_PREFIX = 'Remote off:'
+const REMOTE_TOASTS: Record<'on' | 'off', Toast> = {
+  on: { title: 'Remote on', text: 'Phone attached' },
+  off: { title: 'Remote off', text: `Phone gone ${GRACE_MS / MIN} min` },
+}
+const isRemoteSurface = (surface: unknown) => typeof surface === 'string' && REMOTE_SURFACES.includes(surface)
+
+const remoteToast = async ($: EngineInterface, toast: Toast) => {
+  if (!(await headless($))) await showToast($, toast)
+}
+
+// Off the hook's path, one run at a time, in the order asked: an off decided before a phone came back runs before its
+// on. Every failure a note.
+const switchRemote = ($: EngineInterface, direction: 'on' | 'off') => {
+  live.remoteQueue.push(direction)
+  if (live.remoteSwitching) return
+  live.remoteSwitching = true
+  $.clock.after(0, async () => {
+    try {
+      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
+      await readPid($)
+      for (let next = live.remoteQueue.shift(); next !== undefined; next = live.remoteQueue.shift()) {
+        const ran = await runSessions($, ['remote', next, '--auto'], STATUS_LINE_TIMEOUT_MS)
+        if (ran.exitCode !== 0) {
+          await note($, `remote ${next} failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
+          continue
+        }
+        if (ran.stdout.trimStart().startsWith(next === 'on' ? REMOTE_ON_PREFIX : REMOTE_OFF_PREFIX))
+          await remoteToast($, REMOTE_TOASTS[next])
+      }
+    } catch (error) {
+      await note($, `remote switch failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    } finally {
+      live.remoteSwitching = false
+      live.remoteQueue = []
+    }
+  })
+}
+
+const phoneAttached = ($: EngineInterface) => {
+  live.remoteGrace?.cancel()
+  live.remoteGrace = null
+  switchRemote($, 'on')
+}
+
+// Restarted by each phone leaving; decided when it ends: the roster then, not at the detach.
+const phoneLeft = ($: EngineInterface) => {
+  live.remoteGrace?.cancel()
+  live.remoteGrace = $.clock.after(GRACE_MS, async () => {
+    live.remoteGrace = null
+    try {
+      if (!(await $.session.surfaces()).some(isRemoteSurface)) switchRemote($, 'off')
+    } catch (error) {
+      await note($, `remote grace failed: ${String(error).slice(0, 160)}`).catch(() => {})
+    }
+  })
+}
+
+// A phone attached before this session knew it was the coordinator (its first board read) counts from that read.
+const phoneAtTakeOver = async ($: EngineInterface) => {
+  try {
+    if ((await $.session.surfaces()).some(isRemoteSurface)) phoneAttached($)
+  } catch (error) {
+    await note($, `surfaces read failed: ${String(error).slice(0, 160)}`).catch(() => {})
+  }
 }
 
 // j105: the sessions tool, and j116 the pane's command, in each session of a set-up project; registered off the
@@ -1860,10 +1944,20 @@ export const register: Register = (on, options) => {
     return { text: opened.isPlaced ? 'Session pane opened.' : `Session pane opened; it shows once a surface places it (${opened.reason}).` }
   })
 
-  // A surface attached after the start (VS Code's panel opening late): the pane may open now.
+  // A surface attached after the start (VS Code's panel opening late): the pane may open now. j152: a phone attaching
+  // to the coordinator's session switches remote on.
   on('session.attach', async ($, e, next) => {
     const result = await next(e)
     if (e.surface === 'vscode') refreshStatusLine($)
+    if (live.dashboard !== null && isRemoteSurface(e.surface)) phoneAttached($)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // j152: a phone leaving the coordinator's session starts the grace before remote goes off. The engine dropped the
+  // client from its roster before this hook.
+  on('session.detach', async ($, e, next) => {
+    const result = await next(e)
+    if (live.dashboard !== null && isRemoteSurface(e.surface)) phoneLeft($)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1954,7 +2048,7 @@ export const register: Register = (on, options) => {
       if (refusal !== null) return { deny: refusal }
     }
     const question = toolQuestion(e as never)
-    if (question !== null) questionAsked($, question)
+    if (question !== null) questionAsked($, question, true)
     const command = (e as { command?: unknown }).command
     const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
     const result = await next(e)
