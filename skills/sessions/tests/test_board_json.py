@@ -196,7 +196,7 @@ def test_a_stuck_line_is_carried(tmp_path):
     assert session(board_json(tmp_path), 'ships')['status']['stuck'] == 'which map? Robin to say'
 
 
-def test_sessions_not_running_appear_only_with_requests_or_a_status(tmp_path):
+def test_sessions_not_running_appear_only_with_work(tmp_path):
     crew(tmp_path)
     write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z',
@@ -206,15 +206,15 @@ def test_sessions_not_running_appear_only_with_requests_or_a_status(tmp_path):
                                                      'currentJob': None,
                                                      'requests': [{'from': 'guns', 'job': 'draw the ammo counter',
                                                                    'received': '2026-10-06T19:00:00Z'}],
-                                                     'queuedJobs': []}]
+                                                     'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1}]
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
     assert board_json(tmp_path)['notRunning'] == []
 
 
 def test_the_command_prints_ascii_json_and_writes_nothing(tmp_path, capsys):
     crew(tmp_path)
-    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits → done…', 'next': [], 'stuck': '',
-                                                'at': '2026-10-06T19:40:00Z'})
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits → done…', 'next': ['hull'], 'stuck': '',
+                                                'at': '2026-10-06T19:40:00Z'})  # j161: a closed one shows with work
     folder = project(tmp_path) / '.claude' / 'session-roles'
     before = sorted(path.name for path in folder.iterdir())
     assert cli(tmp_path, 'board', '--json', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
@@ -673,3 +673,124 @@ def test_board_roadmap_at_null_then_stamp(tmp_path):
     moment = (NOW - timedelta(minutes=5)).timestamp()
     os.utime(data_file, (moment, moment))
     assert board_json(tmp_path)['roadmapAt'] == sessions._stamp(NOW - timedelta(minutes=5))
+
+
+# -- j161: work and ready counts, open me, can close, the graph's closed bars (spec 2026-11-23 Part 1) ----------------
+
+SID_E = '9b1c2d3e-4f50-4a6b-8c7d-0e1f2a3b4c5d'
+NEXT_AT = '2026-10-06T19:00:00Z'
+
+
+def next_status(*lines):
+    return {'doing': '', 'next': list(lines), 'stuck': '', 'at': NEXT_AT}
+
+
+def own_job(root, sid, job_title, stage='build', after=()):
+    """An open job of the session's own, at `stage`; `after`: the open jobs it is held after."""
+    with sessions._writing(project(root)) as conn:
+        number = store.new_job(conn, store.key_of(conn, sid), job_title, stage, NEXT_AT, 'command', False)
+        if after:
+            store.set_after(conn, number, after)
+    return number
+
+
+def closed_session(root, sid=SID_D, name='UI', old=False, **fields):
+    """A registered session that is not running, its transcript kept (quiet over two weeks with `old`)."""
+    path = write_transcript(root, sid, jsonl(title(sid, name)))
+    if old:
+        moment = (NOW - timedelta(days=30)).timestamp()
+        os.utime(path, (moment, moment))
+    put_file(root, sid, f'{name}.', **fields)
+
+
+def bar(data, sid):
+    return next((item for item in data['closedBars'] if item['id'] == sid), None)
+
+
+def closed_entry(data, sid):
+    return next((item for item in data['notRunning'] if item['id'] == sid), None)
+
+
+def test_work_counts_each_job_once(tmp_path):
+    # spec Shared definitions [I1]: queued and backlog work are rows of jobs, counted once: 1 queued + 1 backlog + 1 own
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, queueLast=4,
+                     queue={SID_D: {'name': 'UI', 'items': [{'id': 4, 'job': 'Settings tab', 'text': '',
+                                                              'queued': NEXT_AT}]}})
+    closed_session(tmp_path, backlog=[request(SID_B, 'ships', job='an icon')], status=next_status('panel'))
+    ui = closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
+    assert (ui['work'], ui['ready'], ui['openMe']) == (3, 3, True)
+
+
+def test_own_jobs_only_closed_is_dormant(tmp_path):
+    # [I2]: a closed session quiet over two weeks holding only its own jobs is dormant, not old
+    crew(tmp_path)
+    closed_session(tmp_path, old=True)
+    own_job(tmp_path, SID_D, 'the panel')
+    listed = sessions.build_directory(tmp_path, me(tmp_path), NOW, lambda p, s: State.RUNNING)
+    assert [entry.session_id for entry in listed.dormant] == [SID_D] and listed.old == []
+
+
+def test_former_conversation_counts_under_running(tmp_path):
+    # Review Focus 1: a former conversation of a running session: its jobs count once, under the running one
+    crew(tmp_path)
+    put_file(tmp_path, SID_D, 'Guns before a clear.', name='guns')
+    own_job(tmp_path, SID_D, 'the recoil')
+    put_file(tmp_path, SID_A, 'Guns.', formerIds=[SID_D])
+    own_job(tmp_path, SID_A, 'the spread')
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    guns = session(data, 'guns')
+    assert (guns['work'], guns['ready']) == (2, 2)
+    assert closed_entry(data, SID_D) is None and not (bar(data, SID_D) or {}).get('openMe')
+
+
+def test_open_me_line(tmp_path):
+    crew(tmp_path)
+    closed_session(tmp_path, status=next_status('panel', 'icons'))
+    ui = closed_entry(board_json(tmp_path), SID_D)
+    assert (ui['openMe'], ui['work'], ui['ready']) == (True, 2, 2)
+
+
+def test_held_only_is_quiet_in_json(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    first = own_job(tmp_path, SID_A, 'the recoil')
+    closed_session(tmp_path)
+    own_job(tmp_path, SID_D, 'the panel', after=[first])
+    own_job(tmp_path, SID_D, 'the icons', after=[first])
+    ui = closed_entry(board_json(tmp_path), SID_D)
+    assert (ui['openMe'], ui['work'], ui['ready']) == (False, 2, 0)
+
+
+def test_closed_without_work_dropped_from_json(tmp_path):
+    crew(tmp_path)
+    closed_session(tmp_path, status={'doing': 'the panel', 'next': [], 'stuck': '', 'at': NEXT_AT})
+    data = board_json(tmp_path)
+    assert closed_entry(data, SID_D) is None
+    assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'openMe': False}
+
+
+def test_closed_bars_hold_dormant_and_old_never_the_former_of_a_running_one(tmp_path):
+    # M7: closedBars = every registered closed session (dormant + old); the :345 dedupe stays out
+    crew(tmp_path)
+    closed_session(tmp_path, status=next_status('panel'))
+    closed_session(tmp_path, sid=SID_E, name='Audio', old=True)
+    put_file(tmp_path, '0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6', 'Guns again.', name='guns')  # same name, nothing held
+    data = board_json(tmp_path)
+    assert sorted(item['id'] for item in data['closedBars']) == sorted([SID_D, SID_E])
+    assert bar(data, SID_D)['openMe'] is True and bar(data, SID_E)['work'] == 0
+
+
+def test_running_rows_carry_work_ready_and_can_close(tmp_path):
+    # M7: `ready` on running rows; can close needs work 0 and idle CLOSE_IDLE_MINUTES
+    idle_since = NOW_MS - (sessions.CLOSE_IDLE_MINUTES + 5) * 60_000
+    for pid, sid, name in ((100, SID_A, 'guns'), (101, SID_B, 'ships')):
+        write_record(tmp_path, pid, sid, statusUpdatedAt=idle_since)
+        write_transcript(tmp_path, sid, jsonl(title(sid, name)))
+    put_file(tmp_path, SID_A, 'Guns.', status=next_status('recoil'))
+    own_job(tmp_path, SID_A, 'the spread', stage='spec')  # UNBUILT: work, never ready
+    data = board_json(tmp_path, sid=SID_B, pid=101)
+    guns, ships = session(data, 'guns'), session(data, 'ships')
+    assert (guns['work'], guns['ready'], guns['canClose']) == (2, 1, False)
+    assert (ships['work'], ships['ready'], ships['canClose']) == (0, 0, True)

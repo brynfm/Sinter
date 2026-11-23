@@ -150,7 +150,7 @@ def test_check_passes_when_every_closed_session_keeps_its_transcript(tmp_path, m
 
 
 def test_the_board_text_folds_old_lost_sessions_into_one_line_and_keeps_a_recent_one_its_own(tmp_path, capsys):
-    setting(tmp_path)
+    setting(tmp_path, held=False)  # j161 [I2]: weapons' next line is an own job, which would keep it dormant
     put_file(tmp_path, LOST_IDS['alpha'], 'Alpha.', name='alpha', updatedAt='2026-10-05T00:00:00Z')  # recent
     for name in ('bravo', 'charlie'):
         put_file(tmp_path, LOST_IDS[name], name.title() + '.', name=name)  # quiet over the days: old
