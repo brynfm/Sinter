@@ -3,9 +3,10 @@
 Read when the user says they are heading out, or remote is on (`sessions.py remote`). The user holds a phone: short
 messages, one question at a time.
 
-- **Switch:** `sessions.py remote on` on "heading out" or "away"; `remote off` on "back". While it is on, sessions'
-  question dialogs are refused: their questions go to the board. A prompt the user types in another session turns it
-  off by itself (mod only).
+- **Switch:** `sessions.py remote on` on "heading out" or "away"; `remote off` on "back"; the coordinator mod switches
+  it on when the phone attaches to the coordinator and off 10 min after the phone leaves (an automatic on only). While
+  it is on, sessions' question dialogs are refused: their questions go to the board. A prompt the user types in
+  another session turns it off by itself (mod only).
 - **Every wake while remote:** `sessions.py remote --buzz`; output not empty: one PushNotification with it. Never for
   routine progress.
 - **Progress asked from the phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids

@@ -397,10 +397,12 @@ def run_after_clear(root: Path, env: Mapping[str, str], text: str) -> int:
     return 0
 
 
-def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, answered: bool = False) -> int:
+def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, answered: bool = False,
+              dialog: bool = False) -> int:
     """`asked` (j54), run by the coordinator mod: a main-loop turn that ended on a question to the user, or a question
-    tool's dialog, is a turn's ask (j444), in Needs you whatever turns follow until the user's next prompt (`spoke`)
-    or `--answered` (that dialog answered). Never a session's own command."""
+    tool's dialog (`dialog`, j152: marked, only the PC answers it), is a turn's ask (j444), in Needs you whatever turns
+    follow until the user's next prompt (`spoke`) or `--answered` (that dialog answered). Never a session's own
+    command."""
     line = _one_line(question)
     if len(line) > LINE_MAX:
         line = line[:LINE_MAX - 1] + '…'
@@ -424,7 +426,7 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
     if address:
         raise Refusal('A question names other sessions by name, as the listing does, never by address: '
                       f'addresses change at every restart. This one mentions {address}.')
-    number = _put_ask(payload, mine, line, now, turn=True, project=caller.root)
+    number = _put_ask(payload, mine, line, now, turn=True, dialog=dialog, project=caller.root)
     if number is None:
         print('Asks full: not recorded.')
         return 0
@@ -542,18 +544,19 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
 
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
              turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None, *,
-             project: Path) -> int | None:
+             project: Path, dialog: bool = False) -> int | None:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
     (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
     turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask. A new id passes
     every id `project` holds or held (d111), read on the command's write transaction: race-free only inside
-    sessions.main (its claim)."""
+    sessions.main (its claim). `dialog`: a turn's ask whose question dialog is open (j152); marks a same one too."""
     asks = payload['asks']
     tie = {'blocks': blocks} if blocks is not None and not turn else {}
     same = next((item for item in asks if item['why'] == why and item['run'] == run), None)
     if same is not None:
         same.update({**({'detail': detail} if detail else {}), **({'atPc': True} if at_pc else {}),
-                     **(tie if not same.get('turn') else {})})
+                     **(tie if not same.get('turn') else {}),
+                     **({'dialog': True} if dialog and same.get('turn') else {})})
         return same['id']
     if len(asks) >= ASKS_MAX:
         oldest = next((item for item in asks if item.get('turn')), None) if turn else None
@@ -563,7 +566,8 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
     number = 1 + max([payload.get('askLast') or 0, *(item['id'] for item in asks), last_ask_id(project)])
     job = mine.current_job if mine is not None else None
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
-                 **({'turn': True} if turn else {}), **({'detail': detail} if detail else {}),
+                 **({'turn': True} if turn else {}), **({'dialog': True} if dialog and turn else {}),
+                 **({'detail': detail} if detail else {}),
                  **({'atPc': True} if at_pc else {}), **tie})
     payload['askLast'] = number
     return number

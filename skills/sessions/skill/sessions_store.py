@@ -197,6 +197,9 @@ _PROJECT_DOCS = ('ALTER TABLE projects ADD COLUMN docs TEXT',)
 # Schema 7 (j441, j444): an ask is a command or, with no command, a question for the user; it names the job it was
 # asked in, and `turn` marks one the mod made from a turn that ended on a question (the user's next prompt answers it).
 _ASK_FIELDS = ('ALTER TABLE asks ADD COLUMN job INTEGER', 'ALTER TABLE asks ADD COLUMN turn INTEGER NOT NULL DEFAULT 0')
+# j152: `turn` 2 = a turn's ask whose question dialog is open (payload `dialog`). No schema bump: an older reader takes
+# 2 as a truthy turn, as before.
+TURN_DIALOG = 2
 
 # Schema 8 (the user, 2026-10-22): each session's running agents, as its mod last counted them (`agents`); the board
 # draws one box per agent under its bar.
@@ -676,7 +679,7 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
             conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks) '
                          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (key, ask['id'], ask.get('run') or '', ask.get('why') or '', ask.get('at') or '',
-                          ask.get('job'), 1 if ask.get('turn') else 0, ask.get('detail') or '',
+                          ask.get('job'), TURN_DIALOG if ask.get('dialog') else 1 if ask.get('turn') else 0, ask.get('detail') or '',
                           1 if ask.get('atPc') else 0, ask.get('blocks')))
         kept = ', '.join('?' * len(seen))  # an answer outlives the session's rewrites, not its ask
         conn.execute(f'DELETE FROM ask_answers WHERE session = ? AND id NOT IN ({kept})', (key, *seen))
@@ -751,6 +754,7 @@ def read_sessions(conn: Connection) -> list[dict]:
             'asks': [{'id': ask['id'], 'run': ask['run'], 'why': ask['why'], 'at': ask['at'],
                       **({'job': ask['job']} if ask['job'] is not None else {}),
                       **({'turn': True} if ask['turn'] else {}),
+                      **({'dialog': True} if ask['turn'] == TURN_DIALOG else {}),
                       **({'detail': ask['detail']} if ask['detail'] else {}),
                       **({'atPc': True} if ask['at_pc'] else {}),
                       **({'blocks': ask['blocks']} if ask['blocks'] is not None else {}),

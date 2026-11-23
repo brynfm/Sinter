@@ -4,7 +4,8 @@ the user's next prompt (`spoke`) or `--answered` (a question dialog answered).""
 import pytest
 
 import sessions
-from helpers import NOW, SID_A, cli, crew, me, no_record, put_file, read_file
+from helpers import NOW, SID_A, cli, crew, me, no_record, project, put_file, read_file
+from sessions_files import load_session_files
 
 STATUS = {'doing': 'bots spec', 'next': ['bots plan'], 'stuck': '', 'at': '2026-10-08T21:30:00Z'}
 STAMP = '2026-10-06T20:00:00Z'
@@ -113,5 +114,46 @@ def test_the_command_line_takes_the_question_and_answered(tmp_path):
     crew(tmp_path)
     assert cli(tmp_path, 'asked', 'Which map?', **me(tmp_path)) == 0
     assert [item['why'] for item in asks(tmp_path)] == ['Which map?']
+    assert cli(tmp_path, 'asked', '--answered', 'Which map?', **me(tmp_path)) == 0
+    assert asks(tmp_path) == []
+
+
+# -- a question tool's open dialog (j152): marked, so a relay from the phone knows only the PC answers it ----------
+
+def test_a_dialog_question_is_a_turns_ask_marked_dialog(tmp_path, capsys):
+    crew(tmp_path)
+    assert sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Which map?', dialog=True) == 0
+    assert asks(tmp_path) == [{'id': 1, 'run': '', 'why': 'Which map?', 'at': STAMP, 'turn': True, 'dialog': True}]
+    assert capsys.readouterr().out == 'Asked the user, as a1: Which map?\n'
+    assert load_session_files(project(tmp_path))[SID_A].asks[0].dialog is True
+
+
+def test_a_plain_question_is_no_dialog(tmp_path):
+    crew(tmp_path)
+    asked(tmp_path, 'Which map?')
+    assert 'dialog' not in asks(tmp_path)[0]
+    assert load_session_files(project(tmp_path))[SID_A].asks[0].dialog is False
+
+
+def test_a_turns_question_then_its_dialog_is_one_ask_marked_dialog(tmp_path):
+    crew(tmp_path)
+    asked(tmp_path, 'Which map?')
+    sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Which map?', dialog=True)
+    assert [(item['why'], item.get('dialog')) for item in asks(tmp_path)] == [('Which map?', True)]
+
+
+def test_answered_clears_a_dialog_question(tmp_path, capsys):
+    crew(tmp_path)
+    sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Which map?', dialog=True)
+    capsys.readouterr()
+    assert asked(tmp_path, 'Which map?', answered=True) == 0
+    assert asks(tmp_path) == []
+    assert capsys.readouterr().out == 'Answered.\n'
+
+
+def test_the_command_line_takes_dialog(tmp_path):
+    crew(tmp_path)
+    assert cli(tmp_path, 'asked', '--dialog', 'Which map?', **me(tmp_path)) == 0
+    assert asks(tmp_path)[0].get('dialog') is True
     assert cli(tmp_path, 'asked', '--answered', 'Which map?', **me(tmp_path)) == 0
     assert asks(tmp_path) == []

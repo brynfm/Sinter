@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import _cut, NOT_SET_UP, process_state, Refusal, State, _stamp
-from sessions_files import Ask, asks_on_user, load_session_files, SessionFile, _reading, _writing
+from sessions_files import Ask, asks_on_user, DIALOG_MARK, load_session_files, SessionFile, _reading, _writing
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
@@ -27,6 +27,10 @@ DENY_SESSION = (
 DENY_AGENT = ('The user is away (remote mode): no question dialogs. Put the question and its options in your report '
               'to your caller, and finish what you can without it.')
 NOT_REMOTE = 'Not remote: ask in your window.'
+# The coordinator mod toasts on these prefixes (j152 part B): a change of state starts its line so. Keep them exact.
+ON_PREFIX = 'Remote on:'
+OFF_PREFIX = 'Remote off:'
+DIALOGS_HEAD = 'Question dialogs open now (answer at the PC, or tell the session to close it):'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -37,6 +41,7 @@ class Remote:
     buzzed: tuple[str, ...] = ()  # "<conversation id>#<ask id>" already pushed to the phone
     buzzed_day: str = ''  # the day its "Day done" buzz went out
     idle_day: str = ''  # the day its "Idle" buzz went out
+    auto: bool = False  # switched on by the coordinator mod (`--auto`, j152): only such an on goes off by --auto
 
 
 def _text(value: object) -> str:
@@ -52,14 +57,15 @@ def read_remote(project: Path) -> Remote:
     buzzed = data.get('buzzed')
     return Remote(on=True, since=_text(data.get('since')), by=_text(data.get('by')),
                   buzzed=tuple(item for item in buzzed if isinstance(item, str)) if isinstance(buzzed, list) else (),
-                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')))
+                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')),
+                  auto=data.get('auto') is True)
 
 
 def write_remote(project: Path, remote: Remote) -> None:
     with _writing(project) as conn:
         store.set_setting(conn, 'remote', {'on': remote.on, 'since': remote.since, 'by': remote.by,
                                            'buzzed': list(remote.buzzed), 'buzzedDay': remote.buzzed_day,
-                                           'idleDay': remote.idle_day})
+                                           'idleDay': remote.idle_day, 'auto': remote.auto})
 
 
 def in_force(caller: Caller, state_of: Callable[[int, int | None], State] = process_state) -> bool:
@@ -115,16 +121,36 @@ def _hook(root: Path, env: Mapping[str, str], text: str, state_of: Callable[[int
                                                  'permissionDecisionReason': reason}}))
 
 
-def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool,
+def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool, auto: bool,
             state_of: Callable[[int, int | None], State]) -> int:
+    """on|off; `auto` (the coordinator mod, j152): an automatic on, or an off of an automatic on only. A manual on
+    over an automatic one makes it manual. An on lists the running sessions' open question dialogs."""
     caller, _ = _as_coordinator(root, env, state_of, what='remote')
-    if read_remote(caller.root).on == on:
-        print(f'Remote is already {"on" if on else "off"}.')
+    current = read_remote(caller.root)
+    if on and current.on and current.auto and not auto:
+        write_remote(caller.root, dataclasses.replace(current, auto=False))
+    if not on and auto and current.on and not current.auto:
+        print('Remote stays on: switched on by hand.')
         return 0
-    write_remote(caller.root, Remote(on=True, since=_stamp(now), by=caller.session_id) if on else Remote(on=False))
-    print('Remote on: questions from the sessions come to you; sessions.py remote lists them (remote.md).' if on
-          else 'Remote off: sessions ask in their own windows again.')
+    if current.on == on:
+        print(f'Remote is already {"on" if on else "off"}.')
+    else:
+        write_remote(caller.root, Remote(on=True, since=_stamp(now), by=caller.session_id, auto=auto) if on
+                     else Remote(on=False))
+        print(f'{ON_PREFIX} questions from the sessions come to you; sessions.py remote lists them (remote.md).' if on
+              else f'{OFF_PREFIX} sessions ask in their own windows again.')
+    if on:
+        dialogs = _open_dialogs(build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root))
+        if dialogs:
+            print('\n'.join([DIALOGS_HEAD, *dialogs]))
     return 0
+
+
+def _open_dialogs(directory: Directory, files: Mapping[str, SessionFile]) -> list[str]:
+    """`  <name>: <question>` per open question dialog of a running session (a closed one's dialog is gone)."""
+    running = {row.session_id for row in directory.running}
+    return [_cut(f'  {_name(directory, file)}: {ask.why}') for session_id, file in files.items()
+            if session_id in running for ask in asks_on_user(file.asks) if ask.dialog]
 
 
 def _name(directory: Directory, file: SessionFile) -> str:
@@ -159,7 +185,7 @@ def _is_busy(row: Row) -> bool:
 
 
 def _ask_text(directory: Directory, file: SessionFile, ask: Ask) -> str:
-    who = f'{_name(directory, file)} a{ask.id}'
+    who = f'{_name(directory, file)} a{ask.id}' + (f' ({DIALOG_MARK})' if ask.dialog else '')
     return f'{who} (run): {ask.why}: {ask.run}' if ask.run else f'{who}: {ask.why}'
 
 
@@ -199,7 +225,8 @@ def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinat
     keys = [f'{file.session_id}#{ask.id}' for file, ask in asks]
     new = [(file, ask) for (file, ask), key in zip(asks, keys) if key not in remote.buzzed]
     lines = [f'{len(new)} new for you:'] if new else []
-    lines += [f'{_name(directory, file)}: {ask.why}' + (' (at the PC)' if ask.at_pc else '') for file, ask in new]
+    lines += [f'{_name(directory, file)}' + (f' ({DIALOG_MARK})' if ask.dialog else '') + f': {ask.why}'
+              + (' (at the PC)' if ask.at_pc else '') for file, ask in new]
     today = now.astimezone().date().isoformat()
     buzzed_day, idle_day = remote.buzzed_day, remote.idle_day
     day = coordinator.day if coordinator is not None else None
@@ -243,11 +270,13 @@ def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[
 
 
 def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | None, check: bool = False,
-               agent: bool = False, hook: str | None = None, buzz: bool = False,
+               agent: bool = False, hook: str | None = None, buzz: bool = False, auto: bool = False,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`remote`: on|off (the coordinator); --check (a session before a dialog: exit 0 and the text to follow while
-    in force, else exit 1); --hook (PreToolUse input as `hook`; always exit 0); --buzz (the coordinator: what is new
-    for the phone); no action: the phone list."""
+    """`remote`: on|off (the coordinator; --auto: the coordinator mod, as the phone comes and goes); --check (a
+    session before a dialog: exit 0 and the text to follow while in force, else exit 1); --hook (PreToolUse input as
+    `hook`; always exit 0); --buzz (the coordinator: what is new for the phone); no action: the phone list."""
+    if auto and action not in ('on', 'off'):
+        raise Refusal('--auto goes with on or off.')
     if action is not None and (check or buzz or hook is not None):
         raise Refusal('remote on|off takes no --check, --hook or --buzz.')
     if hook is not None:
@@ -266,5 +295,5 @@ def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | 
         print(reason or NOT_REMOTE)
         return 0 if reason else 1
     if action in ('on', 'off'):
-        return _switch(root, env, now, action == 'on', state_of)
+        return _switch(root, env, now, action == 'on', auto, state_of)
     return _buzz(root, env, now, state_of) if buzz else _phone(root, env, now, state_of)
