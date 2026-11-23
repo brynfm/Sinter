@@ -15,7 +15,7 @@ from pathlib import Path
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
+    ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_IDLE_MINUTES,
     _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, grant_job_ids,
@@ -435,12 +435,19 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
 def _triage_lines(coordinator: Coordinator | None, directory: Directory, rows: list[Row], works: Mapping[str, Work],
                   now: datetime) -> list[str]:
     """j161 4b: `triage: NAME holds N open jobs (over M)` for each running and closed session over the cap with no
-    triage stamped today (`triage done`). The coordinator itself does no project work: no line."""
+    triage stamped today (`triage done`). The running coordinator is not in `rows`, a closed one is skipped, as is a
+    former id of a running session (its jobs count under the running one)."""
     names = [(row.session_id, row.name or row.short_id) for row in rows] + [
         (entry.session_id, entry.name or entry.short_id) for entry in (*directory.dormant, *directory.old)
         if not entry.coordinator and entry.session_id not in directory.aliases]
     return [triage_text(name, works[session_id]) for session_id, name in names
             if session_id in works and triage_due(coordinator, _ids_of(directory, session_id), works[session_id], now)]
+
+
+def _closed_triage(coordinator: Coordinator | None, directory: Directory, entry: Dormant, work: Work,
+                   now: datetime) -> bool:
+    """The `triage` flag of a closed entry in the board JSON: never the closed coordinator's."""
+    return not entry.coordinator and triage_due(coordinator, _ids_of(directory, entry.session_id), work, now)
 
 
 def _projects_at_risk(project: Path, now: datetime) -> int:
@@ -870,7 +877,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'coordinator': None, 'day': None, 'sessions': [], 'emptyTabs': [], 'notRunning': [], 'closedBars': [],
         'budget': None,
         'usage': None, 'accounts': [], 'jobs': [], 'projects': [], 'contextCap': _context_cap(root),
-        'warmMinutes': WARM_MINUTES,
+        'warmMinutes': WARM_MINUTES, 'lineMax': BOARD_LINE_MAX,  # j161: the text board's cut, for the page's open-me text
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
         'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
         # j68 D6: the mod rolls the day only in mode autonomous; `project` stays the path
@@ -999,7 +1006,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'queuedJobs': [_queued_data(item, directory) for item in queued],
                                    'openMe': open_me(work, entry.transcript_gone), 'work': work.work,
                                    'ready': work.ready, **top_data(work),
-                                   'triage': not entry.coordinator and triage_due(coordinator, _ids_of(directory, entry.session_id), work, now),
+                                   'triage': _closed_triage(coordinator, directory, entry, work, now),
                                    **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})
     # j161 d125: the graph draws every registered closed session; the lists keep reading notRunning
@@ -1010,7 +1017,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         data['closedBars'].append({'id': entry.session_id, 'name': entry.name, 'space': space_of(spaces, entry.name),
                                    'work': work.work, 'ready': work.ready,
                                    'openMe': open_me(work, entry.transcript_gone), **top_data(work),
-                                   'triage': not entry.coordinator and triage_due(coordinator, _ids_of(directory, entry.session_id), work, now),
+                                   'triage': _closed_triage(coordinator, directory, entry, work, now),
                                    **({'coordinator': True} if entry.coordinator else {})})
     return data
 

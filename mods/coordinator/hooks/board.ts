@@ -243,6 +243,8 @@ export type Board = {
   contextCap?: number | null
   // How long after its last request a session's cache stays warm (sessions.py WARM_MINUTES): the graph's cold line (j406).
   warmMinutes?: number
+  // Where the text board cuts a line (sessions.py BOARD_LINE_MAX); the page cuts its open-me text there. Absent: no cut.
+  lineMax?: number
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
   // coordinator runs. Absent in older data.
   remote?: boolean

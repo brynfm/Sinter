@@ -110,7 +110,8 @@ def _stamps_of(data: Mapping, ids: set[str]) -> list[tuple[str, int]]:
     found = []
     for session_id in ids:
         item = stamps.get(session_id) if isinstance(stamps, dict) else None
-        if isinstance(item, dict) and isinstance(item.get('date'), str) and isinstance(item.get('count'), int)                 and not isinstance(item['count'], bool):
+        if (isinstance(item, dict) and isinstance(item.get('date'), str) and isinstance(item.get('count'), int)
+                and not isinstance(item['count'], bool)):
             found.append((item['date'], item['count']))
     return found
 
