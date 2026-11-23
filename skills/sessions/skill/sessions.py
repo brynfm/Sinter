@@ -175,7 +175,8 @@ from sessions_agreement import (
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template)
 from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
-from sessions_setup import kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy
+from sessions_setup import (
+    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy)
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
@@ -251,6 +252,27 @@ def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: b
     return results
 
 
+def _retention_check(root: Path, path: Path, settings: dict | None, problem: str | None) -> tuple[bool, str]:
+    """The check line for how long Claude Code keeps an unused conversation: the effective value, managed policy first
+    (GitHub #42), and the risk and fix when it is the default or less."""
+    found = effective_kept_days(root, settings or {})
+    if settings is None and not found.managed:
+        return False, f'could not read {path.as_posix()} ({problem})'
+    days = found.days
+    where = f' (managed: {found.source})' if found.managed else ''
+    ignored = ''
+    if found.managed and settings and 'cleanupPeriodDays' in settings:
+        ignored = f"; the user's cleanupPeriodDays {settings['cleanupPeriodDays']} in settings.json does not apply"
+    if days > CLAUDE_DEFAULT_CLEANUP_DAYS:
+        return True, f'Claude Code keeps conversations {days} days{where}{ignored}'
+    if not found.managed:
+        return False, (f'Claude Code deletes a conversation left unused {days} days: keep them longer with the '
+                       "user's OK (/sessions setup --refresh)")
+    return False, (f'Claude Code deletes a conversation left unused {days} days{where}{ignored}: idle sessions lose '
+                   f'their transcript after {days} days unused. The policy owner raises it, or keep each session in '
+                   f'use: touch it within {days} days')
+
+
 def run_check(root: Path, env: Mapping[str, str]) -> int:
     """`check`: does this work on this machine, for this session?"""
     results: list[tuple[bool, str]] = []
@@ -317,12 +339,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
             results.append((False, str(missing)))
         results += _spaces_checks(project, text)
         path, settings, problem = read_settings(root)
-        days = kept_days(settings) if settings is not None else None
-        results.append((days is not None and days > CLAUDE_DEFAULT_CLEANUP_DAYS,
-                        f'could not read {path.as_posix()} ({problem})' if days is None else
-                        f'Claude Code keeps conversations {days} days' if days > CLAUDE_DEFAULT_CLEANUP_DAYS else
-                        f'Claude Code deletes a conversation left unused {days} days: keep them longer with the '
-                        'user\'s OK (/sessions setup --refresh)'))
+        results.append(_retention_check(root, path, settings, problem))
         role = project_coordinator(project)
         if role is None:
             results.append((True, 'no coordinator'))
