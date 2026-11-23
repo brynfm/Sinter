@@ -511,3 +511,55 @@ def test_a_first_apply_never_writes_into_a_backup_folder_already_there(tmp_path)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert not (taken / 'BEFORE-CIDE.txt').exists()
     assert (taken.with_name(taken.name + '_2') / 'BEFORE-CIDE.txt').is_file()
+
+
+def test_a_dropped_skill_with_nested_folders_leaves_no_folder_and_status_matches(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'references/a.md': 'A', 'scripts/deep/b.py': 'B'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert not (world.claude / 'skills' / 's').exists() and (world.claude / 'skills').is_dir()
+    code, out = world.run('status')
+    assert 'unknown' not in out and 'skills/s' not in out, out
+
+
+def test_a_persons_file_in_a_dropped_skills_nested_folder_keeps_the_folders_and_status_lists_it(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'references/a.md': 'A', 'scripts/b.py': 'B'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.live_file('skills/s/references/mine.md', 'mine')
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    assert world.run('install', '--apply', now=NOW)[0] == 0
+    assert world.live_bytes('skills/s/references/mine.md') == b'mine'
+    assert not (world.claude / 'skills/s/scripts').exists() and not (world.claude / 'skills/s/references/a.md').exists()
+    assert 'skills/s' in world.run('status')[1]
+
+
+def test_status_passes_over_skill_folders_empty_all_the_way_down(tmp_path):
+    world = World(tmp_path)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    (world.claude / 'skills/old/references').mkdir(parents=True)
+    (world.claude / 'skills/old/scripts/deep').mkdir(parents=True)
+    (world.claude / 'skills/bare').mkdir()
+    assert world.run('status', '--brief')[1] == ''
+    assert 'unknown' not in world.run('status')[1]
+
+
+def test_a_dropped_skill_folder_that_is_a_link_is_left_and_its_target_untouched(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S', 'references/a.md': 'A'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'keep.txt').write_text('keep')
+    (world.claude / 'skills/s/references/a.md').unlink()
+    (world.claude / 'skills/s/references').rmdir()
+    try:
+        (world.claude / 'skills/s/references').symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip('no symlink right on this machine')
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one']})
+    world.run('install', '--apply', now=NOW)
+    assert (outside / 'keep.txt').read_text() == 'keep'
+    assert (world.claude / 'skills/s/references').is_symlink()
