@@ -309,6 +309,32 @@ describe('free place', () => {
     const joined = replay([FREE, gone, board([ready('ships'), ready('sound')], { working: 1 })])
     expect(keys(joined[2].wake)).toEqual(['free'])
   })
+  // j164: a return is age-checked too: gone for hours (a sleep, the mod paused) is a new free place, not a blip.
+  test('a free place back after hours wakes again; back after a little jitter does not', () => {
+    const gone = board([ready('ships', { isBusy: true })], { working: 1 })
+    const at = (boards: Board[], minutes: number[]) => {
+      let memory: Memory = freshMemory()
+      return boards.map((b, n) => {
+        const d = decide(inputs(b, { memory, now: NOW + minutes[n] * MIN }))
+        memory = d.memory
+        return d
+      })
+    }
+    const late = at([FREE, gone, FREE], [0, 2, 4 * 60])
+    expect(keys(late[2].wake)).toEqual(['free'])
+    const jitter = at([FREE, gone, FREE], [0, 2, 5]) // back 3 min after the miss: inside twice the tick's two
+    expect(keys(jitter[2].wake)).toEqual([])
+  })
+  // j164 guards (they pass on the code before): the told count and a second blip.
+  test('working below the told count during a blip wakes on return; a second blip after a return counts from its own miss', () => {
+    const gone = board([ready('ships', { isBusy: true })], { working: 0 })
+    const lower = replay([FREE, gone, board([ready('ships')], { working: 0 })])
+    expect(keys(lower[2].wake)).toEqual(['free'])
+    const goneBusy = board([ready('ships', { isBusy: true })], { working: 1 })
+    const twice = replay([FREE, goneBusy, FREE, goneBusy, goneBusy, FREE])
+    expect(twice.slice(1, 5).some(d => keys(d.wake).includes('free'))).toBe(false)
+    expect(keys(twice[5].wake)).toEqual(['free'])
+  })
 })
 
 // j290: a ready session whose cache lapses soon, a place free: grant before the wake costs its whole context.
