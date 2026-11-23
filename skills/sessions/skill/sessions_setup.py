@@ -95,7 +95,8 @@ def _git(folder: Path, *args: str) -> str | None:
     """A git command's output in `folder`, or None when git is missing or the folder is not in a repository."""
     try:
         done = subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', timeout=30)
+                              encoding='utf-8', errors='replace', timeout=30,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))  # the board's runs too (j161)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
