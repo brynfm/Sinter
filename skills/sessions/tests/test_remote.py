@@ -1,6 +1,7 @@
 """Tests for `remote` (j631 T2, spec 2026-10-24 D1, D2, D7): the switch, the check, the no-mod hook and the typed-only
 auto-off. While the user is away with Remote Control on the coordinator, no session freezes on a question dialog."""
 import json
+import sqlite3
 from datetime import timedelta
 
 import pytest
@@ -9,7 +10,7 @@ import sessions
 import sessions_remote
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file, read_file, write_record)
-from sessions_base import _clock, Refusal, State
+from sessions_base import _clock, DATABASE, Refusal, State
 
 NOT_REMOTE = 'Not remote: ask in your window.\n'
 
@@ -418,25 +419,18 @@ def dialog(root, sid, pid, question=SIGHT):
     return sessions.run_asked(root, me(root, sid=sid, pid=pid), NOW, question, dialog=True)
 
 
-def test_auto_on_then_auto_off(crewed, capsys):
+def test_auto_on_marks_an_automatic_on(crewed, capsys):
     assert remote(crewed, 'on', auto=True) == 0
-    assert capsys.readouterr().out == ON_LINE + '\n'
+    assert capsys.readouterr().out.splitlines() == [ON_LINE]
     assert (switch(crewed).on, switch(crewed).auto) == (True, True)
-    assert remote(crewed, 'off', auto=True) == 0
-    assert capsys.readouterr().out == OFF_LINE + '\n'
-    assert switch(crewed).on is False
 
 
-def test_auto_off_leaves_a_manual_on_alone(crewed, capsys):
+def test_auto_on_over_a_manual_on_keeps_it_manual(crewed, capsys):
     remote(crewed, 'on')
     capsys.readouterr()
-    assert switch(crewed).auto is False
-    assert remote(crewed, 'off', auto=True) == 0
-    assert capsys.readouterr().out == 'Remote stays on: switched on by hand.\n'
-    assert switch(crewed).on is True
     assert remote(crewed, 'on', auto=True) == 0  # the phone attaching changes nothing: still on by hand
     assert 'already on' in capsys.readouterr().out
-    assert switch(crewed).auto is False
+    assert (switch(crewed).on, switch(crewed).auto) == (True, False)
 
 
 def test_a_manual_on_over_an_auto_on_makes_it_manual(crewed, capsys):
@@ -444,32 +438,52 @@ def test_a_manual_on_over_an_auto_on_makes_it_manual(crewed, capsys):
     assert remote(crewed, 'on') == 0
     assert 'already on' in capsys.readouterr().out
     assert (switch(crewed).on, switch(crewed).auto) == (True, False)
-    capsys.readouterr()
-    assert remote(crewed, 'off', auto=True) == 0
-    assert capsys.readouterr().out == 'Remote stays on: switched on by hand.\n'
-    assert switch(crewed).on is True
 
 
 def test_a_manual_off_turns_off_an_auto_on(crewed, capsys):
     remote(crewed, 'on', auto=True)
     capsys.readouterr()
     assert remote(crewed, 'off') == 0
-    assert capsys.readouterr().out == OFF_LINE + '\n'
+    assert capsys.readouterr().out.splitlines() == [OFF_LINE]
     assert switch(crewed).on is False
-    assert remote(crewed, 'off', auto=True) == 0
-    assert 'already off' in capsys.readouterr().out
 
 
-def test_auto_goes_only_with_on_or_off(crewed, capsys):
-    with pytest.raises(Refusal, match='--auto goes with on or off.'):
-        remote(crewed, auto=True)
-    with pytest.raises(Refusal, match='--auto goes with on or off.'):
-        remote(crewed, check=True, auto=True)
+def test_auto_goes_only_with_on(crewed, capsys):
+    # d118: no automatic off (remote off while the user is away re-creates a session blocked for hours)
+    for options in ({'action': 'off'}, {}, {'check': True}):
+        with pytest.raises(Refusal, match='--auto goes with on only.'):
+            remote(crewed, auto=True, **options)
+    assert switch(crewed).on is False
     capsys.readouterr()
-    assert cli(crewed, 'remote', '--auto', **me(crewed, sid=SID_C, pid=102)) == 2
-    assert '--auto goes with on or off.' in capsys.readouterr().out
+    assert cli(crewed, 'remote', 'off', '--auto', **me(crewed, sid=SID_C, pid=102)) == 2
+    assert '--auto goes with on only.' in capsys.readouterr().out
     assert cli(crewed, 'remote', 'on', '--auto', **me(crewed)) == 2  # parsed: refused as no coordinator's
     assert "remote is the coordinator's" in capsys.readouterr().out
+
+
+def test_a_switch_reads_and_writes_in_one_write_transaction(crewed, monkeypatch):
+    """M4: no other write lands between the switch's read and its write (the write lock is held while it reads)."""
+    remote(crewed, 'off')  # the database made
+    read = sessions_remote.store.get_setting
+    others: list[str] = []
+
+    def get_setting(conn, key):
+        if key == 'remote':
+            other = sqlite3.connect(project(crewed) / DATABASE, timeout=0, isolation_level=None)
+            try:
+                other.execute('BEGIN IMMEDIATE')
+                other.execute('ROLLBACK')
+                others.append('wrote')
+            except sqlite3.OperationalError:
+                others.append('locked')
+            finally:
+                other.close()
+        return read(conn, key)
+
+    monkeypatch.setattr(sessions_remote.store, 'get_setting', get_setting)
+    assert remote(crewed, 'on', auto=True) == 0
+    assert 'locked' in others
+    assert (switch(crewed).on, switch(crewed).auto) == (True, True)
 
 
 def test_remote_on_lists_the_running_sessions_open_dialogs(crewed, capsys):
