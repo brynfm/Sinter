@@ -16,7 +16,7 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
-    _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
+    _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, grant_job_ids,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
@@ -373,8 +373,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     rows = [row for row in directory.running
             if (holder is None or row.session_id != holder.session_id) and not row.empty]
     empty = sum(1 for row in directory.running if row.empty)
-    gone = [(entry, line) for entry in _closed_on_board(directory)
+    gone = [(entry, line) for entry in directory.dormant
             if (line := _board_gone_line(entry, coordinator, files)) is not None]
+    folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
     if not spaces.spaces:
         for row in rows:
@@ -400,6 +401,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
                                           directory)
             lines += closed
+    if folded:
+        lines.append(folded)
     if empty and not brief:  # nothing typed since opened or /clear: no row, one line (board truth §6)
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
@@ -482,6 +485,12 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
 def _closed_on_board(directory: Directory) -> list[Dormant]:
     """The closed sessions the board may show: the listing's recent ones, and older ones whose transcript is gone."""
     return directory.dormant + [entry for entry in directory.old if entry.transcript_gone]
+
+
+def _old_gone_line(directory: Directory) -> str | None:
+    """The closed sessions quiet over NOT_RUNNING_DAYS whose transcript is gone, in one line (cut by the board)."""
+    names = [entry.name or entry.short_id for entry in directory.old if entry.transcript_gone]
+    return f'transcript gone, closed over {NOT_RUNNING_DAYS} days: ' + ', '.join(names) if names else None
 
 
 def _board_gone_line(entry: Dormant, coordinator: Coordinator | None,

@@ -211,7 +211,8 @@ def run_recover_prompt(root: Path, env: Mapping[str, str], now: datetime, sessio
     head = (f'{who.name}: its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
             else f'{who.name} ({theirs.session_id[:8]}): its transcript is gone. Paste the prompt below into a new '
                  'session in this project.')
-    print('\n'.join([head, '', f'You take over the session "{who.name}", whose conversation is lost. In order:',
+    state = 'closed' if present else 'lost'
+    print('\n'.join([head, '', f'You take over the session "{who.name}", whose conversation is {state}. In order:',
                      f'Run python "{_script_path(root)}" adopt "{who.name}" (the user agreed by pasting this).',
                      *rebuild_steps(root, theirs)]))
     return 0
