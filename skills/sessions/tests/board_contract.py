@@ -10,16 +10,23 @@ TOKEN = re.compile(r"\s*(?:(\w+)|('[^']*')|(.))", re.S)
 PRIMITIVES = {'string': str, 'number': (int, float), 'boolean': bool}
 _NUMBER, _FLAG = ('ref', 'number'), ('ref', 'boolean')
 _NAME = ('union', [('ref', 'string'), ('ref', 'null')])
-# j161 ruling R6: fields sessions.py writes before board.ts has them (the views land in task 1b), by path without
-# indices, typed here until then; once board.ts names a field, board.ts's type is the one checked.
+# j161 ruling R6: fields sessions.py writes before board.ts has them (the views land in task 1b), by parent and field
+# (`_ahead`: a board under another type, `here`'s session too), typed here until then; once board.ts names a field,
+# board.ts's type is the one checked.
 AHEAD = {
     'Board.closedBars': ('array', ('object', {'id': (False, ('ref', 'string')), 'name': (False, _NAME),
                                               'space': (False, _NAME), 'work': (False, _NUMBER),
                                               'ready': (False, _NUMBER), 'openMe': (False, _FLAG)})),
-    'Board.sessions.canClose': _FLAG, 'Board.sessions.work': _NUMBER, 'Board.sessions.ready': _NUMBER,
-    'Board.notRunning.openMe': _FLAG, 'Board.notRunning.work': _NUMBER, 'Board.notRunning.ready': _NUMBER,
+    'sessions.canClose': _FLAG, 'sessions.work': _NUMBER, 'sessions.ready': _NUMBER,
+    'notRunning.openMe': _FLAG, 'notRunning.work': _NUMBER, 'notRunning.ready': _NUMBER,
     'Board.triage': ('ref', 'unknown'),  # task 2b defines its shape
 }
+_PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
+
+
+def _ahead(path: str, key: str):
+    parent = re.sub(r'\[\d+\]', '', path).split('.')[-1]
+    return AHEAD.get(f'{_PARENTS.get(parent, parent)}.{key}')
 
 
 def _tokens(text: str) -> list[str]:
@@ -155,7 +162,7 @@ def problems(value, node, types, path: str | None = None) -> list[str]:
     elif node[0] == 'object':
         fields = node[1]
         for key in value:  # in the value's own order, then what it lacks
-            ahead = AHEAD.get(re.sub(r'\[\d+\]', '', f'{path}.{key}'))
+            ahead = _ahead(path, key)
             if key not in fields and ahead is not None:
                 out += problems(value[key], ahead, types, f'{path}.{key}')
             elif key not in fields:
