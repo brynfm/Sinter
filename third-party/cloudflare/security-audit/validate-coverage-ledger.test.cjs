@@ -738,3 +738,8 @@ test("accepts a canonical ID derived from near-maximum multibyte references", ()
     assert.equal(result.status, 0, cliOutput(result));
   }
 });
+
+// CIDE local change: a ledger unit may carry framework_ids (bookkeeping field, no schema change).
+test("accepts framework_ids on a unit", () => {
+  assert.deepEqual(errorsFor([unit({ framework_ids: ["A01", "A07"] })]), []);
+});

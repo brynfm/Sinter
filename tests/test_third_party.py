@@ -139,6 +139,21 @@ def test_every_machine_takes_the_security_audit_pack_and_it_loads_only_on_an_exp
         ROOT / 'third-party' / 'cloudflare' / 'SOURCE.md').read_text(encoding='utf-8')
 
 
+def test_the_framework_mapping_step_is_documented_and_recorded_as_a_local_change():
+    # j150: optional framework_ids on units and records, recon coverage of every category, a validation check, a report table.
+    read = lambda name: (AUDIT / name).read_text(encoding='utf-8')
+    assert 'framework mapping' in read('RECONNAISSANCE.md') and 'framework_ids' in read('RECONNAISSANCE.md')
+    assert 'framework mapping check' in read('VALIDATION-AND-REPORTING.md')
+    assert 'category -> units -> outcome' in read('VALIDATION-AND-REPORTING.md')
+    assert 'parallel Agent calls' in read('SKILL.md') and 'Workflow tool only when the user opted in' in read('SKILL.md')
+    schema = json.loads(read('report-schema.json'))
+    for branch in schema['items']['oneOf']:
+        assert branch['properties']['framework_ids']['type'] == 'array'
+        assert 'framework_ids' not in branch['required']
+    source = (ROOT / 'third-party' / 'cloudflare' / 'SOURCE.md').read_text(encoding='utf-8')
+    assert 'framework_ids' in source and 'framework mapping' in source
+
+
 # -- j401: the validators need Node; a machine without it runs them with VS Code's own runtime
 
 def run_node():

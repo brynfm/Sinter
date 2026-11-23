@@ -17,6 +17,16 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
             "description": "A stable source-derived identifier that does not change between validation states."
           },
+          "framework_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "visibleContent": true
+            },
+            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -256,6 +266,16 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
           },
+          "framework_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "visibleContent": true
+            },
+            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -372,6 +392,16 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+          },
+          "framework_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "visibleContent": true
+            },
+            "description": "CIDE local change: optional category ids of the framework the user named (e.g. A01 of OWASP Top 10 2021)."
           },
           "title": {
             "type": "string",

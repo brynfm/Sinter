@@ -650,3 +650,19 @@ test("keeps shared helpers aligned with the coverage-ledger validator", () => {
     );
   }
 });
+
+// CIDE local change: optional framework_ids on every verdict branch.
+test("framework_ids is optional, a unique array of nonempty strings, on each branch", () => {
+  for (const factory of [confirmed, needsValidation, rejected]) {
+    const withIds = factory();
+    withIds.framework_ids = ["A01", "A07"];
+    assert.deepEqual(errorsFor([withIds]), []);
+    assert.deepEqual(errorsFor([factory()]), []);
+    rejectMutation(factory, (value) => { value.framework_ids = "A01"; });
+    rejectMutation(factory, (value) => { value.framework_ids = [""]; });
+    rejectMutation(factory, (value) => { value.framework_ids = ["A01", "A01"]; });
+    rejectMutation(factory, (value) => { value.framework_ids = [1]; });
+    rejectMutation(factory, (value) => { value.other_field = ["A01"]; });
+  }
+  for (const branch of schema.items.oneOf) assert.equal(branch.required.includes("framework_ids"), false);
+});
