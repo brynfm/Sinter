@@ -282,6 +282,33 @@ describe('free place', () => {
     const later = decide(inputs(b, { memory: busy.memory, now: NOW + 4 * MIN, coordinator: { busy: false, lastActiveMs: NOW } }))
     expect(keys(later.wake)).toEqual(['free'])
   })
+
+  // j159: a free place missing from one board (ready list empty once, or every place taken for a moment) is the same
+  // place when it comes back: no second identical wake. Gone for a full tick: a new free place, told again.
+  const replay = (boards: Board[], minutes = 2) => {
+    let memory: Memory = freshMemory()
+    return boards.map((b, n) => {
+      const d = decide(inputs(b, { memory, now: NOW + n * minutes * MIN }))
+      memory = d.memory
+      return d
+    })
+  }
+  const FREE = board([ready('ships')], { working: 1 })
+  test('a free place missing from one board wakes once, not again when it returns', () => {
+    const emptyOnce = replay([FREE, board([ready('ships', { isBusy: true })], { working: 1 }), FREE])
+    expect(keys(emptyOnce[0].wake)).toEqual(['free'])
+    expect(emptyOnce.slice(1).some(d => keys(d.wake).includes('free'))).toBe(false)
+    const fullOnce = replay([FREE, board([ready('ships')], { working: 2 }), FREE])
+    expect(keys(fullOnce[0].wake)).toEqual(['free'])
+    expect(fullOnce.slice(1).some(d => keys(d.wake).includes('free'))).toBe(false)
+  })
+  test('a free place gone for a full tick wakes again when it returns; a new ready session wakes at once', () => {
+    const gone = board([ready('ships', { isBusy: true })], { working: 1 })
+    const back = replay([FREE, gone, gone, FREE])
+    expect(keys(back[3].wake)).toEqual(['free'])
+    const joined = replay([FREE, gone, board([ready('ships'), ready('sound')], { working: 1 })])
+    expect(keys(joined[2].wake)).toEqual(['free'])
+  })
 })
 
 // j290: a ready session whose cache lapses soon, a place free: grant before the wake costs its whole context.
@@ -1531,6 +1558,21 @@ describe('advance and held Dones (j549 D3)', () => {
     const out = ticks(b, 3, 2, { advance: advance({ needs: [FREE_NEED] }) })
     expect(keys(out[0].wake)).toEqual(['free'])
     expect(out[0].wake?.[0].text).toBe(FREE_NEED.text)
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+  })
+
+  // j159, the report's case: advance's same free need each tick, the board's ready list empty for one read between.
+  test('free: the same free need across a one-board miss wakes once', () => {
+    const b = board([ready('ships')], { working: 1 })
+    const miss = board([session('ships', { status: status({ next: ['next task'] }), isBusy: true })], { working: 1 })
+    const over = { advance: advance({ needs: [FREE_NEED] }) }
+    let memory = freshMemory()
+    const out = [b, miss, b, miss, b].map((item, n) => {
+      const d = decide(inputs(item, { ...over, memory, now: NOW + n * 2 * MIN }))
+      memory = d.memory
+      return d
+    })
+    expect(keys(out[0].wake)).toEqual(['free'])
     expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
   })
 
