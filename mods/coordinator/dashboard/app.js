@@ -2078,13 +2078,19 @@
   // open or queued work, so the shut fold says what waits inside it (D8).
   const goneSummary = (count        , holding        )         =>
     count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
-  const goneRow = (g           , tag = 'li')              => h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
-    vscode ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+  // A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
+  const goneMark = (g           )                                         => g.transcriptGone
+    ? { text: 'transcript gone',
+        title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+    : null
+  const goneRow = (g           , tag = 'li')              => { const mark = goneMark(g); return h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+    mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
+    vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
       onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
     g.open ? h('span.warn', {}, `${g.open} open `) : null,
     g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
     ...withHandle(doingOf({ doing: g.doing, currentJob: g.currentJob })),
-    nextOf(g).length ? h('ol.steps', {}, nextOf(g).map(taskItem)) : null)
+    nextOf(g).length ? h('ol.steps', {}, nextOf(g).map(taskItem)) : null) }
 
   const spaceGroup = (g            , board       , changed             )              => {
     const key = foldKey(board, g.name)
@@ -2370,7 +2376,7 @@
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
-      troubleLines, goneSummary, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+      troubleLines, goneSummary, goneMark, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
   if (typeof document === 'undefined') return
 
   // ---- Filter box (j92): typing filters Jobs and Sessions; Esc clears it ------------------------------------------
