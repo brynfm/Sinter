@@ -208,7 +208,8 @@ def test_sessions_not_running_appear_only_with_work(tmp_path):
                                                      'currentJob': None,
                                                      'requests': [{'from': 'guns', 'job': 'draw the ammo counter',
                                                                    'received': '2026-10-06T19:00:00Z'}],
-                                                     'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1}]
+                                                     'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1,
+                                                     'top': 'j1', 'topTitle': 'draw the ammo counter', 'triage': False}]
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
     assert board_json(tmp_path)['notRunning'] == []
 
@@ -770,7 +771,8 @@ def test_closed_without_work_dropped_from_json(tmp_path):
     closed_session(tmp_path, status={'doing': 'the panel', 'next': [], 'stuck': '', 'at': NEXT_AT})
     data = board_json(tmp_path)
     assert closed_entry(data, SID_D) is None
-    assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'openMe': False}
+    assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'openMe': False,
+                                                                    'triage': False}
 
 
 def test_closed_bars_hold_dormant_and_old_never_a_same_name_one_holding_nothing(tmp_path):

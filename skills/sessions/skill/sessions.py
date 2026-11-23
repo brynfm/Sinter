@@ -36,6 +36,8 @@ Design: docs/ in the source folder.
     sessions.py day close
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
     sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
+    sessions.py job j<id> drop --why LINE             drop a job, the reason kept in its history
+    sessions.py triage done                           end of a triage turn: stamps today's count (board: triage: lines)
     sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
     sessions.py grants                                the standing grants, the parks and the recent take-backs
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
@@ -185,7 +187,7 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import run_decided, run_digest
 from sessions_restore import run_restore
-from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt
+from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt, run_triage
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
@@ -500,7 +502,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                          phase=args.phase, text=args.text)
     if args.command == 'job':
         return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
-                       args.phase, args.after, agent_seen=args.agent_seen)
+                       args.phase, args.after, agent_seen=args.agent_seen, why=args.why)
+    if args.command == 'triage':
+        return run_triage(root, env, now, args.words)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -776,6 +780,7 @@ def build_parser() -> argparse.ArgumentParser:
     working.add_argument('--stage', help='set the stage, any direction: intake, spec, plan, build, review, gates')
     working.add_argument('--title', help='rename it, one line')
     working.add_argument('--merge', help='close it as merged into this job (j<id>), which becomes current')
+    working.add_argument('--why', help='with drop: the reason, one line, kept in its history')
     working.add_argument('--event-file', help="the coordinator mod's report of a call; deleted after reading")
     working.add_argument('--agent-seen', help="the coordinator mod's report of an agent: <model> [effort]; the "
                                               'current job keeps the strongest')
@@ -784,6 +789,8 @@ def build_parser() -> argparse.ArgumentParser:
     working.add_argument('--after', action='append',
                          help='it comes after this job (j<id>; repeat, or a comma list); the list replaces the old '
                               'one; none clears it')
+    triaging = commands.add_parser('triage', help='done: end of a triage turn, stamps today so the board stops asking')
+    triaging.add_argument('words', nargs='*', help='done')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')

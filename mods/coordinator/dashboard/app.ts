@@ -1351,9 +1351,13 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return [...out.filter(n => n.now), ...out.filter(n => !n.now)] // what waits on your reply now, first
   }
 
-  // The text board's open-me line, less its top job (not in the JSON): sessions_workload.open_me_text.
-  const openMeText = (g: { id: string; name: string | null; ready?: number }): string =>
-    `open me: ${g.name || `(no name) ${String(g.id).slice(0, 8)}`}, ${g.ready || 0} ready`
+  // The text board's open-me line (sessions_workload.open_me_text), its top job when the JSON names one, cut at the
+  // board's line width as format_board does (BOARD_LINE_MAX 120: 117 characters and `...`).
+  const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string }): string => {
+    const line = `open me: ${g.name || `(no name) ${String(g.id).slice(0, 8)}`}, ${g.ready || 0} ready`
+      + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
+    return line.length <= 120 ? line : `${line.slice(0, 117)}...`
+  }
 
   // Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
   const unpickedText = (w: BoardStuck): string => w.answered ? 'answered: run wait --done'

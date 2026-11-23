@@ -50,7 +50,8 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_day import (_clearance_of, _place, _place_name, _releases, _spoken, _started_today, weighted_used,
                           _working)
 from sessions_advance import place_holders
-from sessions_workload import NO_WORK, open_me, open_me_text, session_work, Work
+from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, session_work, top_data, triage_due,
+                               triage_text, Work)
 
 
 def _board_state(row: Row, now: datetime) -> str:
@@ -420,6 +421,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                 row, coordinator, directory, files, works.get(row.session_id, NO_WORK).work, now):
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
+    lines += _triage_lines(coordinator, directory, rows, works, now)
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -428,6 +430,17 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     lines += _stuck_lines(stuck, owner)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
     return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
+
+
+def _triage_lines(coordinator: Coordinator | None, directory: Directory, rows: list[Row], works: Mapping[str, Work],
+                  now: datetime) -> list[str]:
+    """j161 4b: `triage: NAME holds N open jobs (over M)` for each running and closed session over the cap with no
+    triage stamped today (`triage done`). The coordinator itself does no project work: no line."""
+    names = [(row.session_id, row.name or row.short_id) for row in rows] + [
+        (entry.session_id, entry.name or entry.short_id) for entry in (*directory.dormant, *directory.old)
+        if not entry.coordinator and entry.session_id not in directory.aliases]
+    return [triage_text(name, works[session_id]) for session_id, name in names
+            if session_id in works and triage_due(coordinator, _ids_of(directory, session_id), works[session_id], now)]
 
 
 def _projects_at_risk(project: Path, now: datetime) -> int:
@@ -966,7 +979,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
             'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place,
             'fableMark': marks.get(row.session_id), 'work': work.work, 'ready': work.ready,
-            'canClose': can_close(row, coordinator, directory, files, work.work, now)})
+            'canClose': can_close(row, coordinator, directory, files, work.work, now),
+            'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now)})
     for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
@@ -984,7 +998,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'requests': _requests_data(file),
                                    'queuedJobs': [_queued_data(item, directory) for item in queued],
                                    'openMe': open_me(work, entry.transcript_gone), 'work': work.work,
-                                   'ready': work.ready, **({'coordinator': True} if entry.coordinator else {}),
+                                   'ready': work.ready, **top_data(work),
+                                   'triage': not entry.coordinator and triage_due(coordinator, _ids_of(directory, entry.session_id), work, now),
+                                   **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})
     # j161 d125: the graph draws every registered closed session; the lists keep reading notRunning
     for entry in (*directory.dormant, *directory.old):
@@ -993,7 +1009,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         work = works.get(entry.session_id, NO_WORK)
         data['closedBars'].append({'id': entry.session_id, 'name': entry.name, 'space': space_of(spaces, entry.name),
                                    'work': work.work, 'ready': work.ready,
-                                   'openMe': open_me(work, entry.transcript_gone),
+                                   'openMe': open_me(work, entry.transcript_gone), **top_data(work),
+                                   'triage': not entry.coordinator and triage_due(coordinator, _ids_of(directory, entry.session_id), work, now),
                                    **({'coordinator': True} if entry.coordinator else {})})
     return data
 

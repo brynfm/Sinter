@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import UNBUILT
+from sessions_base import TRIAGE_OVER, UNBUILT
 from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
 from sessions_park import park_of
 
@@ -97,3 +97,34 @@ def open_me_text(name: str, work: Work, coordinator: bool = False) -> str:
     """The board's and advance's line for a closed session to open (spec Part 1, ruling R9)."""
     top = f' (top: j{work.top} {work.title})' if work.top is not None else ''
     return f'open me: {name}{" (coordinator)" if coordinator else ""}, {work.ready} ready{top}'
+
+
+def top_data(work: Work) -> dict:
+    """`top` ("j12") and `topTitle` of a closed entry in the board JSON: only when a ready job is named (ledger m3)."""
+    return {'top': f'j{work.top}', 'topTitle': work.title} if work.top is not None else {}
+
+
+def _stamps_of(data: Mapping, ids: set[str]) -> list[tuple[str, int]]:
+    """The triage stamps (date, count) a coordinator's data holds under any of a session's ids; damaged ones skipped."""
+    stamps = data.get('triage')
+    found = []
+    for session_id in ids:
+        item = stamps.get(session_id) if isinstance(stamps, dict) else None
+        if isinstance(item, dict) and isinstance(item.get('date'), str) and isinstance(item.get('count'), int)                 and not isinstance(item['count'], bool):
+            found.append((item['date'], item['count']))
+    return found
+
+
+def triage_due(coordinator: Coordinator | None, ids: set[str], work: Work, now: datetime) -> bool:
+    """j161 4b: more than TRIAGE_OVER open jobs, and no triage stamped today (`triage done`) unless the count rose by
+    TRIAGE_OVER // 2 since it (R7: the stamp lives in the coordinator's data, `triage: {conversationId: {date, count}}`).
+    No coordinator: no triage (the stamp has no home)."""
+    if coordinator is None or work.work <= TRIAGE_OVER:
+        return False
+    today = now.astimezone().date().isoformat()
+    stamped = [count for date, count in _stamps_of(coordinator.data, ids) if date == today]
+    return not stamped or work.work >= max(stamped) + TRIAGE_OVER // 2
+
+
+def triage_text(name: str, work: Work) -> str:
+    return f'triage: {name} holds {work.work} open jobs (over {TRIAGE_OVER})'

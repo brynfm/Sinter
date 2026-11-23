@@ -46,6 +46,7 @@ JOB_ACTIONS = ('done', 'drop', 'current', 'reopen')
 UNBUILT = ('spec', 'plan')  # designed, not built: done waits until the plan has run (j115, user 2026-10-15)
 HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 CLOSE_IDLE_MINUTES = HOLD_IDLE_MINUTES  # j161: idle this long with no work -> the board says it can close
+TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triaged (once a day, or +TRIAGE_OVER // 2)
 ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list'}
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
 BUSY = 'The sessions database is busy (another write holds it): try again in a moment.'
