@@ -364,8 +364,8 @@ def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = F
         arguments = arguments_of(caller.own.pid)
         if (coordinator is not None and sessions_remote.is_holder(caller, coordinator, state_of) is False
                 and arguments is not None and not started_to_print(arguments)):
-            sessions_remote.write_remote(caller.root, sessions_remote.Remote(on=False))
-            print('Remote off: the user typed in this session.')
+            if sessions_remote.switch_off_if_on(caller.root):  # read and write in one transaction (m3)
+                print('Remote off: the user typed in this session.')
     return 0
 
 

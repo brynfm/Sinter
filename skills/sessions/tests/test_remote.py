@@ -419,57 +419,42 @@ def dialog(root, sid, pid, question=SIGHT):
     return sessions.run_asked(root, me(root, sid=sid, pid=pid), NOW, question, dialog=True)
 
 
-def test_auto_on_marks_an_automatic_on(crewed, capsys):
-    assert remote(crewed, 'on', auto=True) == 0
-    assert capsys.readouterr().out.splitlines() == [ON_LINE]
-    assert (switch(crewed).on, switch(crewed).auto) == (True, True)
-
-
-def test_auto_on_over_a_manual_on_keeps_it_manual(crewed, capsys):
+def test_a_manual_off_turns_off_an_on(crewed, capsys):
     remote(crewed, 'on')
-    capsys.readouterr()
-    assert remote(crewed, 'on', auto=True) == 0  # the phone attaching changes nothing: still on by hand
-    assert 'already on' in capsys.readouterr().out
-    assert (switch(crewed).on, switch(crewed).auto) == (True, False)
-
-
-def test_a_manual_on_over_an_auto_on_makes_it_manual(crewed, capsys):
-    remote(crewed, 'on', auto=True)
-    assert remote(crewed, 'on') == 0
-    assert 'already on' in capsys.readouterr().out
-    assert (switch(crewed).on, switch(crewed).auto) == (True, False)
-
-
-def test_a_manual_off_turns_off_an_auto_on(crewed, capsys):
-    remote(crewed, 'on', auto=True)
     capsys.readouterr()
     assert remote(crewed, 'off') == 0
     assert capsys.readouterr().out.splitlines() == [OFF_LINE]
     assert switch(crewed).on is False
 
 
-def test_auto_goes_only_with_on(crewed, capsys):
-    # d118: no automatic off (remote off while the user is away re-creates a session blocked for hours)
-    for options in ({'action': 'off'}, {}, {'check': True}):
-        with pytest.raises(Refusal, match='--auto goes with on only.'):
-            remote(crewed, auto=True, **options)
+def test_remote_has_no_auto_flag(crewed, capsys):
+    # j163: the mod calls `remote on` plain; the flag and its stored mark were dead
+    with pytest.raises(SystemExit):
+        cli(crewed, 'remote', 'on', '--auto', **me(crewed))
+    assert 'unrecognized arguments: --auto' in capsys.readouterr().err
+    assert not hasattr(sessions_remote.Remote(on=True), 'auto')
+
+
+def test_an_older_database_holding_the_dropped_auto_field_still_reads(crewed):
+    remote(crewed, 'on')
+    with sqlite3.connect(project(crewed) / DATABASE) as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'remote'").fetchone()
+        conn.execute("UPDATE settings SET value = ? WHERE key = 'remote'",
+                     (json.dumps({**json.loads(row[0]), 'auto': True}),))
+    conn.close()
+    assert (switch(crewed).on, switch(crewed).since, switch(crewed).by) == (True, '2026-10-06T20:00:00Z', SID_C)
+    assert remote(crewed, 'off') == 0
     assert switch(crewed).on is False
-    capsys.readouterr()
-    assert cli(crewed, 'remote', 'off', '--auto', **me(crewed, sid=SID_C, pid=102)) == 2
-    assert '--auto goes with on only.' in capsys.readouterr().out
-    assert cli(crewed, 'remote', 'on', '--auto', **me(crewed)) == 2  # parsed: refused as no coordinator's
-    assert "remote is the coordinator's" in capsys.readouterr().out
 
 
-def test_a_switch_reads_and_writes_in_one_write_transaction(crewed, monkeypatch):
-    """M4: no other write lands between the switch's read and its write (the write lock is held while it reads)."""
-    remote(crewed, 'off')  # the database made
+def watch_write_lock(monkeypatch, root):
+    """What another writer meets at each read of the remote setting: 'locked' (a write transaction is open) or 'wrote'."""
     read = sessions_remote.store.get_setting
     others: list[str] = []
 
     def get_setting(conn, key):
         if key == 'remote':
-            other = sqlite3.connect(project(crewed) / DATABASE, timeout=0, isolation_level=None)
+            other = sqlite3.connect(project(root) / DATABASE, timeout=0, isolation_level=None)
             try:
                 other.execute('BEGIN IMMEDIATE')
                 other.execute('ROLLBACK')
@@ -481,9 +466,45 @@ def test_a_switch_reads_and_writes_in_one_write_transaction(crewed, monkeypatch)
         return read(conn, key)
 
     monkeypatch.setattr(sessions_remote.store, 'get_setting', get_setting)
-    assert remote(crewed, 'on', auto=True) == 0
-    assert 'locked' in others
-    assert (switch(crewed).on, switch(crewed).auto) == (True, True)
+    return others
+
+
+def test_a_switch_reads_and_writes_in_one_write_transaction(crewed, monkeypatch):
+    """M4: no other write lands between the switch's read and its write (the write lock is held while it reads)."""
+    remote(crewed, 'off')  # the database made
+    others = watch_write_lock(monkeypatch, crewed)
+    assert remote(crewed, 'on') == 0
+    assert others[-1] == 'locked'  # the read that decides the write
+    assert switch(crewed).on is True
+
+
+def test_the_typed_prompt_off_reads_and_writes_in_one_write_transaction(crewed, monkeypatch, capsys):
+    """j163 m3: the off decides on a read made inside the write transaction, so a racing on is never written over."""
+    remote(crewed, 'on')
+    capsys.readouterr()
+    others = watch_write_lock(monkeypatch, crewed)
+    assert spoke(crewed, SID_A, 100, typed=True) == 0
+    assert others[-1] == 'locked'
+    assert capsys.readouterr().out == 'Remote off: the user typed in this session.\n'
+    assert switch(crewed).on is False
+
+
+def test_a_switch_that_changes_nothing_opens_no_write_transaction(crewed, monkeypatch, capsys):
+    """j163 m5: read first; the write transaction only when the switch changes. (A project with no database refuses
+    first: the coordinator is recorded in the database, so `off` there creates none either.)"""
+    def no_write(project_root):
+        raise AssertionError('a write transaction was opened')
+
+    monkeypatch.setattr(sessions_remote, '_writing', no_write)
+    assert remote(crewed, 'off') == 0
+    assert 'already off' in capsys.readouterr().out
+    monkeypatch.undo()
+    remote(crewed, 'on')
+    capsys.readouterr()
+    monkeypatch.setattr(sessions_remote, '_writing', no_write)
+    assert remote(crewed, 'on') == 0
+    assert 'already on' in capsys.readouterr().out
+    assert switch(crewed).on is True
 
 
 def test_remote_on_lists_the_running_sessions_open_dialogs(crewed, capsys):
@@ -492,7 +513,7 @@ def test_remote_on_lists_the_running_sessions_open_dialogs(crewed, capsys):
     sessions.run_asked(crewed, me(crewed, sid=SID_B, pid=101), NOW, 'Zoom level?')  # a turn's question: no dialog
     capsys.readouterr()
     ships_closed = lambda pid, start: State.GONE if pid == 101 else State.RUNNING  # noqa: E731
-    assert remote(crewed, 'on', auto=True, state_of=ships_closed) == 0
+    assert remote(crewed, 'on', state_of=ships_closed) == 0
     assert capsys.readouterr().out.splitlines() == [ON_LINE, DIALOGS_HEAD, f'  guns: {SIGHT}']
 
 
