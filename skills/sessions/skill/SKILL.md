@@ -105,7 +105,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
 - After `/clear`, register once the user has renamed the conversation.
 - If a running session's note already claims your part, tell the user instead of claiming it.
 - `--coordinator`: only when the user makes you the project's coordinator (§8).
-- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role into this conversation (then ask the user to /rename it); `sessions.py forget SESSION` deletes a closed session's file.
+- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role here (then ask the user to /rename it); `forget SESSION` deletes its file. Transcript gone: `recover-prompt SESSION`, for a new session.
 
 ## 6. Setup
 

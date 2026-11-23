@@ -111,6 +111,7 @@ class Dormant:
     note: str | None
     open: int
     coordinator: bool = False
+    transcript_gone: bool = False  # no transcript under its id or a former one: `recover-prompt` (GitHub #43)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -338,6 +339,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if name is None:
             name = file.name
         name = name or None
+        gone = transcript is None and not any(find_transcript(root, sid) for sid in file.former_ids)
         _note_rename(renamed, file.session_id, file, name)
         display.setdefault(file.session_id, name or file.session_id[:8])
         if name and name.casefold() in running_names and not holds:
@@ -347,7 +349,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         (dormant if holds or recent else old).append(Dormant(
             name=name, last_active=modified.astimezone().strftime('%Y-%m-%d') if modified else 'unknown',
             short_id=file.session_id[:8], session_id=file.session_id, note=file.note, open=len(file.backlog),
-            coordinator=own_holder is not None and file.session_id == own_holder.holder))
+            coordinator=own_holder is not None and file.session_id == own_holder.holder, transcript_gone=gone))
     for kept in (dormant, old):
         kept.sort(key=lambda entry: (entry.name is None, (entry.name or '').casefold()))
     roles = caller.root / FILES_DIR
@@ -440,12 +442,15 @@ def format_directory(directory: Directory) -> str:
         lines.append(f'Registered, not running (active in the last {NOT_RUNNING_DAYS} days, or with open requests):')
         lines += _columns([(entry.name or '(no name)', f'last active {entry.last_active}', entry.short_id,
                             ' '.join((['(coordinator)'] if entry.coordinator else [])
+                                     + (['(transcript gone)'] if entry.transcript_gone else [])
                                      + ([f'({entry.open} open)'] if entry.open else [])
                                      + [entry.note or 'No note.']))
                            for entry in directory.dormant])
     if directory.old:
         lines.append(_cut(f'Also registered, not running for over {NOT_RUNNING_DAYS} days: '
-                          + ', '.join(entry.name or entry.short_id for entry in directory.old)))
+                          + ', '.join((entry.name or entry.short_id)
+                                      + (' (transcript gone)' if entry.transcript_gone else '')
+                                      for entry in directory.old)))
     lines += directory.warnings
     lines += [SHARED_ADDRESS.format(address=address, names=', '.join(row.name or row.short_id for row in rows
                                                                       if row.address == address))
