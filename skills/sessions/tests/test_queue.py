@@ -286,7 +286,7 @@ def test_a_closed_session_holding_only_queued_work_stays_in_view(tmp_path):
     put_file(tmp_path, SID_D, 'UI: screens.', name='UI')  # not running, no transcript, last written 2026-09-01
     listed = sessions.build_directory(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, alive)
     assert [entry.name for entry in listed.dormant] == ['UI'] and listed.stale == []
-    assert '\nnot running: UI (1 queued: Settings tab)' in board(tmp_path)
+    assert '\nnot running: UI (transcript gone: recover-prompt; 1 queued: Settings tab)' in board(tmp_path)
     assert board(tmp_path, as_json=True)['notRunning'] == [{'name': 'UI', 'id': SID_D, 'open': 0, 'queued': 1,
                                                              'doing': None, 'space': None, 'next': [], 'nextJobs': [],
                                                              'currentJob': None, 'requests': [],
@@ -611,7 +611,7 @@ def test_a_closed_session_holding_a_peers_item_shows_it_with_its_sender(tmp_path
     coordinated_crew(tmp_path, day=DAY)
     put_file(tmp_path, SID_D, 'UI: screens.', name='UI')
     peer(tmp_path, 'UI', 'Settings tab')
-    assert '\nnot running: UI (1 queued: Settings tab, from guns)' in board(tmp_path)
+    assert '\nnot running: UI (transcript gone: recover-prompt; 1 queued: Settings tab, from guns)' in board(tmp_path)
     gone = board(tmp_path, as_json=True)['notRunning'][0]
     assert gone['queuedJobs'] == [{'id': 1, 'job': 'Settings tab', 'queued': '2026-10-06T20:00:00Z',
                                    'sender': {'id': SID_A, 'name': 'guns'}}]
