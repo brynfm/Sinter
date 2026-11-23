@@ -401,13 +401,13 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'here':
         return run_here(root, env, now, as_json=args.json)
     if args.command == 'asked':
-        return run_asked(root, env, now, args.question, args.answered)
+        return run_asked(root, env, now, args.question, args.answered, args.dialog)
     if args.command == 'spoke':
         return run_spoke(root, env, now, typed=args.typed)
     if args.command == 'remote':
         return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
                           hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
-                          buzz=args.buzz)
+                          buzz=args.buzz, auto=args.auto)
     if args.command == 'after-clear':
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
     if args.command == 'adopt':
@@ -827,6 +827,8 @@ def build_parser() -> argparse.ArgumentParser:
                                               'the stuck line (--on user) unless one is set; never run it yourself')
     asked.add_argument('question', help='the question, as the turn put it')
     asked.add_argument('--answered', action='store_true', help='the user wrote again: clear it if still the stuck line')
+    asked.add_argument('--dialog', action='store_true', help="a question tool's dialog is open: marked, only the PC "
+                       'answers it')
     speaking = commands.add_parser('spoke', help='the coordinator mod: the user just prompted this session, which '
                                                  'then holds a place at once for ten minutes; never run it yourself')
     speaking.add_argument('--typed', action='store_true', help='the user typed the prompt (not an automatic one): '
@@ -841,6 +843,8 @@ def build_parser() -> argparse.ArgumentParser:
                      'input on stdin): denies the dialog while remote is in force; never run it yourself')
     how.add_argument('--buzz', action='store_true', help='the coordinator mod: push new asks to the phone')
     remoting.add_argument('--agent', action='store_true', help="with --check: an agent's text (report to the caller)")
+    remoting.add_argument('--auto', action='store_true', help='with on|off: the coordinator mod, as the phone comes '
+                          'and goes; off --auto turns off only an automatic on')
     commands.add_parser('after-clear', help="Claude Code's SessionEnd hook on /clear (hook input on stdin): the "
                                             'conversation after it keeps the session file; never run it yourself')
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '

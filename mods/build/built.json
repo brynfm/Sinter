@@ -18,7 +18,7 @@
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
         "coordinator/dashboard/app.ts": "d0a3939d1856d15545b938329b001a1b66192b8097a5656c604078d75ba8c973",
         "coordinator/dashboard/tsconfig.json": "f34976839113e2e36d8db667478d0f127bea92b7d5a1bd7073e2803fad517da7",
-        "coordinator/hooks/board.ts": "ff4c2da865351ed456c962978062e46d70739577a4340606c9aff39e31f97c94",
+        "coordinator/hooks/board.ts": "53b405ab22db865ff9d507f7b025b2b1e2a129bbc31d6ec977ece4b937759a41",
         "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13"
       }
     },
@@ -38,7 +38,7 @@
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/hooks/board.ts": "ff4c2da865351ed456c962978062e46d70739577a4340606c9aff39e31f97c94",
+        "coordinator/hooks/board.ts": "53b405ab22db865ff9d507f7b025b2b1e2a129bbc31d6ec977ece4b937759a41",
         "vscode-board/board.ts": "a657bd7664b1cc5f9be4c622770aa8b69c6b5e4c6060274b9a903eddbb270090",
         "vscode-board/extension.ts": "892248d375ad01ccf330d0b70076c4e20a1aa3c7f2114a2426f8a15f2ec088e5",
         "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13",
@@ -51,7 +51,7 @@
         "build/build.mts": "55a2be1fb280163378a3042e767bcf44b8b34b8c276890d8927a938ea0100f1b",
         "build/lib.mts": "5e583b5aed31f904df6e500a3299c013b75186a12a9a68ca4abd0e7aa45c5075",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/hooks/board.ts": "ff4c2da865351ed456c962978062e46d70739577a4340606c9aff39e31f97c94",
+        "coordinator/hooks/board.ts": "53b405ab22db865ff9d507f7b025b2b1e2a129bbc31d6ec977ece4b937759a41",
         "vscode-board/board.ts": "a657bd7664b1cc5f9be4c622770aa8b69c6b5e4c6060274b9a903eddbb270090",
         "vscode-board/extension.ts": "892248d375ad01ccf330d0b70076c4e20a1aa3c7f2114a2426f8a15f2ec088e5",
         "vscode-board/messages.ts": "9513575319e60978fc5b716d1e81dbf79583a7c153f8b348c4ed49c632e86b13",

@@ -21,7 +21,7 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
-from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
+from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
@@ -99,6 +99,7 @@ def _board_details(file: SessionFile | None, queued: list[Queued] | None = None)
     """A session's commands waiting for the user, its open requests (their job lines, never their text), the work
     queued for it, and its wait, as the board shows them. Stuck work: its own section, never marked here too."""
     lines = [f'  answered: {item.run or item.why}' if item.answer else f'  run: {item.run}' if item.run
+             else f'  asks you ({DIALOG_MARK}): {item.why}' if item.dialog
              else f'  asks you: {item.why}' for item in (file.asks if file is not None else ())]  # j142
     if file is not None and file.backlog:
         lines.append(f'  open: {len(file.backlog)} ' + '; '.join(
@@ -566,7 +567,7 @@ def _asks_data(file: SessionFile | None, record: Record | None, now: datetime) -
         at = _parse_moment(item.at)
         waiting = item.turn and changed is not None and at is not None and at >= changed - ASK_NOW_SLACK
         out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job, 'blocks': item.blocks,
-                    'turn': item.turn, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
+                    'turn': item.turn, 'dialog': item.dialog, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
                     'answered': bool(item.answer)})
     return out
 

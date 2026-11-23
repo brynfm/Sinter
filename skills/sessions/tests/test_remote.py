@@ -405,3 +405,103 @@ def test_buzz_marks_survive_a_new_process(crewed, capsys):
     assert again.on is True and again.buzzed == (f'{SID_A}#1',) and again.idle_day != ''
     assert (again.since, again.by) == ('2026-10-06T20:00:00Z', SID_C)
     assert buzzed(crewed, capsys) == []
+
+
+# -- automatic remote (j152): the coordinator mod switches it with the phone; an open dialog is marked ------------
+
+ON_LINE = 'Remote on: questions from the sessions come to you; sessions.py remote lists them (remote.md).'
+OFF_LINE = 'Remote off: sessions ask in their own windows again.'
+DIALOGS_HEAD = 'Question dialogs open now (answer at the PC, or tell the session to close it):'
+
+
+def dialog(root, sid, pid, question=SIGHT):
+    return sessions.run_asked(root, me(root, sid=sid, pid=pid), NOW, question, dialog=True)
+
+
+def test_auto_on_then_auto_off(crewed, capsys):
+    assert remote(crewed, 'on', auto=True) == 0
+    assert capsys.readouterr().out == ON_LINE + '\n'
+    assert (switch(crewed).on, switch(crewed).auto) == (True, True)
+    assert remote(crewed, 'off', auto=True) == 0
+    assert capsys.readouterr().out == OFF_LINE + '\n'
+    assert switch(crewed).on is False
+
+
+def test_auto_off_leaves_a_manual_on_alone(crewed, capsys):
+    remote(crewed, 'on')
+    capsys.readouterr()
+    assert switch(crewed).auto is False
+    assert remote(crewed, 'off', auto=True) == 0
+    assert capsys.readouterr().out == 'Remote stays on: switched on by hand.\n'
+    assert switch(crewed).on is True
+    assert remote(crewed, 'on', auto=True) == 0  # the phone attaching changes nothing: still on by hand
+    assert 'already on' in capsys.readouterr().out
+    assert switch(crewed).auto is False
+
+
+def test_a_manual_on_over_an_auto_on_makes_it_manual(crewed, capsys):
+    remote(crewed, 'on', auto=True)
+    assert remote(crewed, 'on') == 0
+    assert 'already on' in capsys.readouterr().out
+    assert (switch(crewed).on, switch(crewed).auto) == (True, False)
+    capsys.readouterr()
+    assert remote(crewed, 'off', auto=True) == 0
+    assert capsys.readouterr().out == 'Remote stays on: switched on by hand.\n'
+    assert switch(crewed).on is True
+
+
+def test_a_manual_off_turns_off_an_auto_on(crewed, capsys):
+    remote(crewed, 'on', auto=True)
+    capsys.readouterr()
+    assert remote(crewed, 'off') == 0
+    assert capsys.readouterr().out == OFF_LINE + '\n'
+    assert switch(crewed).on is False
+    assert remote(crewed, 'off', auto=True) == 0
+    assert 'already off' in capsys.readouterr().out
+
+
+def test_auto_goes_only_with_on_or_off(crewed, capsys):
+    with pytest.raises(Refusal, match='--auto goes with on or off.'):
+        remote(crewed, auto=True)
+    with pytest.raises(Refusal, match='--auto goes with on or off.'):
+        remote(crewed, check=True, auto=True)
+    capsys.readouterr()
+    assert cli(crewed, 'remote', '--auto', **me(crewed, sid=SID_C, pid=102)) == 2
+    assert '--auto goes with on or off.' in capsys.readouterr().out
+    assert cli(crewed, 'remote', 'on', '--auto', **me(crewed)) == 2  # parsed: refused as no coordinator's
+    assert "remote is the coordinator's" in capsys.readouterr().out
+
+
+def test_remote_on_lists_the_running_sessions_open_dialogs(crewed, capsys):
+    dialog(crewed, SID_A, 100)
+    dialog(crewed, SID_B, 101, 'Paint it red?')
+    sessions.run_asked(crewed, me(crewed, sid=SID_B, pid=101), NOW, 'Zoom level?')  # a turn's question: no dialog
+    capsys.readouterr()
+    ships_closed = lambda pid, start: State.GONE if pid == 101 else State.RUNNING  # noqa: E731
+    assert remote(crewed, 'on', auto=True, state_of=ships_closed) == 0
+    assert capsys.readouterr().out.splitlines() == [ON_LINE, DIALOGS_HEAD, f'  guns: {SIGHT}']
+
+
+def test_remote_on_with_no_open_dialog_lists_none(crewed, capsys):
+    sessions.run_asked(crewed, me(crewed), NOW, 'Zoom level?')
+    capsys.readouterr()
+    assert remote(crewed, 'on') == 0
+    assert capsys.readouterr().out.splitlines() == [ON_LINE]
+
+
+def test_phone_list_and_buzz_mark_an_open_dialog(crewed, capsys):
+    remote(crewed, 'on')
+    dialog(crewed, SID_A, 100)
+    assert listed(crewed, capsys)[3:] == [f'guns a1 (dialog open: answer at the PC): {SIGHT}']
+    assert buzzed(crewed, capsys)[:2] == ['1 new for you:', f'guns (dialog open: answer at the PC): {SIGHT}']
+
+
+def test_board_marks_an_open_dialog(crewed, capsys):
+    dialog(crewed, SID_A, 100)
+    capsys.readouterr()
+    sessions.run_board(crewed, me(crewed, sid=SID_C, pid=102), NOW, state_of=alive)
+    assert f'  asks you (dialog open: answer at the PC): {SIGHT}' in capsys.readouterr().out.splitlines()
+    sessions.run_board(crewed, me(crewed, sid=SID_C, pid=102), NOW, state_of=alive, as_json=True)
+    board = json.loads(capsys.readouterr().out)
+    guns = next(item for item in board['sessions'] if item['id'] == SID_A)
+    assert [(item['why'], item['dialog']) for item in guns['asks']] == [(SIGHT, True)]

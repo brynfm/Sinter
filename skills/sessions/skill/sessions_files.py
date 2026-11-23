@@ -95,6 +95,9 @@ class Start:
     grant: str  # for 'grant', the stamp of the grant it spent; '' otherwise
 
 
+DIALOG_MARK = 'dialog open: answer at the PC'  # j152: a dialog ask's mark on the phone list and board; a relay is no use
+
+
 @dataclasses.dataclass(frozen=True)
 class Ask:
     """What the user must do or answer, for the board's Needs you until it is marked done (`ask`): a command the
@@ -105,6 +108,7 @@ class Ask:
     at: str
     job: int | None = None  # the job it was asked in: a decision can outlive it
     turn: bool = False  # the mod made it from a turn that ended on a question: the user's next prompt answers it
+    dialog: bool = False  # a turn's ask whose question tool's dialog is open (j152): only the PC answers it
     detail: str = ''  # the question's options in full, for a phone (remote mode, j631)
     at_pc: bool = False  # the question waits for the user at the PC: the phone list leaves it out
     answer: str = ''  # the user's words, relayed by the coordinator; read-only here, kept in `ask_answers`
@@ -250,10 +254,10 @@ def free_text(label: str, text: str) -> str:
 
 
 def ask_data(item: Ask) -> dict:
-    """An ask as a payload holds it: job, turn, detail and atPc only when set. Never the answer: the store keeps it."""
+    """An ask as a payload holds it: job, turn, dialog, detail and atPc only when set. Never the answer: the store keeps it."""
     return {'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at,
             **({'job': item.job} if item.job is not None else {}), **({'turn': True} if item.turn else {}),
-            **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {}),
+            **({'dialog': True} if item.dialog else {}), **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {}),
             **({'blocks': item.blocks} if item.blocks is not None else {})}
 
 
@@ -265,7 +269,7 @@ def _ask(item: object) -> Ask | None:
     if item['run'] and _unprintable(item['run']) is not None or not item['run'] and not why:
         return None
     return Ask(id=item['id'], run=item['run'], why=why, at=_text(item.get('at')), job=_number(item.get('job')),
-               turn=item.get('turn') is True, detail=_lines(item.get('detail')), at_pc=item.get('atPc') is True,
+               turn=item.get('turn') is True, dialog=item.get('dialog') is True, detail=_lines(item.get('detail')), at_pc=item.get('atPc') is True,
                answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')),
                blocks=_number(item.get('blocks')))
 
