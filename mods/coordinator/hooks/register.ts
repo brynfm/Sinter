@@ -19,7 +19,7 @@ import {
   presenceOf, telling, upRewrite, type Held, type Presence, type Told,
 } from './fable.ts'
 import {
-  answered, commandEvent, committedJob, compileGates, factCommand, factEvent, finishReachedAt, toolEvent, withResult, type JobEvent,
+  answered, commandEvent, committedJob, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent,
 } from './jobs.ts'
 import { clock, decide, freshMemory, NEWS_KEPT, TICK_MS, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
@@ -127,6 +127,8 @@ const live = {
   lastActiveMs: null as number | null,
   // j161 4c: this session's last `(jN)` commit (any loop's), when its call ran: an idle check may name the job finished
   committed: null as { hash: string; job: number; at: number } | null,
+  lastToolMs: null as number | null, // the main loop's last tool call, start or end: a long turn is not idle (j161 I2)
+  finishedSending: null as string | null, // the commit hash whose notice is entering now
   usageSuspect: false,
   wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
   lastWakeAt: null as number | null,
@@ -889,17 +891,26 @@ const finishedCheck = async ($: EngineInterface, board: Board) => {
   }
   const now = await $.clock.now()
   if (live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS) return
-  if (now - Math.max(commit.at, live.lastActiveMs ?? commit.at) < minutes * MIN) return
+  if (live.asked !== null || live.finishedSending === commit.hash) return // review I3: a question waits on the user
+  if (now - Math.max(commit.at, live.lastActiveMs ?? commit.at, live.lastToolMs ?? commit.at) < minutes * MIN) return
   if (!job.current || job.owner.id !== id) return
-  const reached = finishReachedAt(job)
+  const reached = job.finishedAt ? Date.parse(job.finishedAt) : null // sessions.py's rule (review I1)
   const own = board.sessions.find(row => row.id === id)
   const doingNothing = own !== undefined && !own.status?.doing
   if (!doingNothing && (reached === null || commit.at < reached)) return
   const told = ((await $.store.get(FINISHED_KEY)) as Record<string, string> | undefined) ?? {}
   if (told[id] === commit.hash) return
-  const kept = Object.entries(told).filter(([key]) => key !== id).slice(-(FINISHED_KEPT - 1))
-  await $.store.set(FINISHED_KEY, Object.fromEntries([...kept, [id, commit.hash]]))
-  $.prompt.submit({ text: `j${commit.job} still open: job j${commit.job} done, or say what is left` }).catch(() => {})
+  // Marked told only once it entered (review m2): a dropped or failed one is tried at the next check.
+  live.finishedSending = commit.hash
+  const text = `j${commit.job} still open: job j${commit.job} done, or say what is left (coordinator mod)`
+  $.prompt.submit({ text }).then(async result => {
+    if (result.drop !== undefined) return
+    const now = ((await $.store.get(FINISHED_KEY)) as Record<string, string> | undefined) ?? {}
+    const kept = Object.entries(now).filter(([key]) => key !== id).slice(-(FINISHED_KEPT - 1))
+    await $.store.set(FINISHED_KEY, Object.fromEntries([...kept, [id, commit.hash]]))
+  }).catch(() => {}).finally(() => {
+    if (live.finishedSending === commit.hash) live.finishedSending = null
+  })
 }
 
 // j68 D8: the coordinator keeps the project's running sessions in `session-roles/live.json` for `sessions.py restore`
@@ -2078,6 +2089,7 @@ export const register: Register = (on, options) => {
   // answer (D4); a question dialog while remote is in force (D2).
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) agentHeard(live.agents, e.agentId, await $.clock.now())
+    else live.lastToolMs = await $.clock.now()
     if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
     if (e.tool === 'AskUserQuestion') {
       const refusal = await remoteRefusal($, e.agentId !== undefined)
@@ -2089,6 +2101,7 @@ export const register: Register = (on, options) => {
     const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
     const result = await next(e)
     if (question !== null) questionAnswered($, question)
+    if (e.agentId === undefined) live.lastToolMs = await $.clock.now()
     const commit = answered(result) && isShellTool(e.tool) && typeof command === 'string' ? committedJob(command, result.text) : null
     if (commit !== null) live.committed = { ...commit, at: await $.clock.now() }
     if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string' && SETS_UP.test(command)) {
