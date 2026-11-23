@@ -291,7 +291,8 @@ def test_a_closed_session_holding_only_queued_work_stays_in_view(tmp_path):
                                                              'doing': None, 'space': None, 'next': [], 'nextJobs': [],
                                                              'currentJob': None, 'requests': [],
                                                              'queuedJobs': [{'id': 4, 'job': 'Settings tab',
-                                                                             'queued': '2026-10-06T20:00:00Z'}]}]
+                                                                             'queued': '2026-10-06T20:00:00Z'}],
+                                                             'transcriptGone': True}]
 
 
 def test_work_queued_after_a_clear_follows_a_second_clear_before_any_write(tmp_path, capsys):
