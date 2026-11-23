@@ -33,6 +33,19 @@ def test_an_outer_agreement_does_not_capture_a_repository_inside_it(tmp_path):
     assert sessions.project_root(repo / 'src') == repo
 
 
+def test_no_test_walk_climbs_above_its_own_temp_folder(tmp_path):
+    # GitHub #40: a "not set up" test under a basetemp inside a real project found that project and wrote its
+    # sessions.db. The conftest makes the temp folder the home folder, which the walk never passes.
+    outer = tmp_path.parent / '.git'
+    outer.mkdir(exist_ok=True)  # an empty marker: a repository above the temp folder
+    try:
+        loose = tmp_path / 'loose' / 'deeper'
+        loose.mkdir(parents=True)
+        assert sessions.project_root(loose) == loose
+    finally:
+        outer.rmdir()
+
+
 def test_the_walk_stops_below_the_home_folder(tmp_path, monkeypatch):
     # A home folder kept in git (dotfiles), or holding a sessions.md in its .claude/rules/ (inside Claude Code's
     # own configuration folder), must not make every loose folder under it one project.

@@ -12,6 +12,15 @@ import sessions  # noqa: E402
 import sessions_directory  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
+from helpers import use_home  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def walk_stops_at_the_temp_folder(tmp_path, monkeypatch):
+    """GitHub #40: the project walk stops below the home folder, so the temp folder is home: a test in a folder with no
+    agreement never climbs out of its temp folder into a real project (basetemp inside one) and writes its sessions.db.
+    A test that needs another home sets it after this."""
+    use_home(monkeypatch, tmp_path)
 
 
 @pytest.fixture(autouse=True)
