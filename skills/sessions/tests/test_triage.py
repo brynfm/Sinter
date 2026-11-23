@@ -26,6 +26,11 @@ def triage_lines(text):
     return [line for line in text.splitlines() if line.startswith('triage: ')]
 
 
+def test_the_board_json_carries_the_text_boards_line_width(tmp_path):
+    crew(tmp_path)
+    assert board_json(tmp_path)['lineMax'] == sessions.BOARD_LINE_MAX
+
+
 def test_triage_over_is_ten():
     assert sessions.TRIAGE_OVER == 10
 
@@ -116,6 +121,13 @@ def test_triage_done_refuses_without_a_coordinator(tmp_path, capsys):
     assert cli(tmp_path, 'triage', 'done', **GUNS) == 2
 
 
+def test_triage_done_at_or_under_the_cap_stamps_too(tmp_path):
+    # decided: stamp, not refuse: a session that dropped under the cap records its count (triage.md ends every turn so)
+    setup_project(tmp_path, jobs=3)
+    assert cli(tmp_path, 'triage', 'done', **GUNS) == 0
+    assert read_coordinator(tmp_path)['triage'] == {SID_A: {'date': TODAY, 'count': 3}}
+
+
 def test_triage_takes_only_done(tmp_path):
     setup_project(tmp_path)
     assert cli(tmp_path, 'triage', **GUNS) == 2
@@ -124,13 +136,10 @@ def test_triage_takes_only_done(tmp_path):
 
 # -- job drop --why (R13 M5) ------------------------------------------------------------------------------------
 
-SHIPS_ME = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
-
-
 def test_job_drop_why_recorded(tmp_path):
     crew(tmp_path)
-    cli(tmp_path, 'job', 'new', 'Stale idea', **SHIPS_ME)
-    assert cli(tmp_path, 'job', 'j1', 'drop', '--why', 'superseded by j9', **SHIPS_ME) == 0
+    cli(tmp_path, 'job', 'new', 'Stale idea', **GUNS)
+    assert cli(tmp_path, 'job', 'j1', 'drop', '--why', 'superseded by j9', **GUNS) == 0
     with sessions._reading(project(tmp_path)) as conn:
         history = store.history(conn, 1)
     assert [(row['stage'], row['note']) for row in history][-1] == ('intake', 'superseded by j9')
@@ -139,18 +148,18 @@ def test_job_drop_why_recorded(tmp_path):
 
 def test_job_drop_without_why_records_dropped(tmp_path):
     crew(tmp_path)
-    cli(tmp_path, 'job', 'new', 'Stale idea', **SHIPS_ME)
-    assert cli(tmp_path, 'job', 'j1', 'drop', **SHIPS_ME) == 0
+    cli(tmp_path, 'job', 'new', 'Stale idea', **GUNS)
+    assert cli(tmp_path, 'job', 'j1', 'drop', **GUNS) == 0
     with sessions._reading(project(tmp_path)) as conn:
         assert store.history(conn, 1)[-1]['note'] == 'dropped'
 
 
 def test_why_goes_only_with_drop(tmp_path):
     crew(tmp_path)
-    cli(tmp_path, 'job', 'new', 'Idea', **SHIPS_ME)
-    assert cli(tmp_path, 'job', 'j1', 'done', '--why', 'x', **SHIPS_ME) == 2
-    assert cli(tmp_path, 'job', '--why', 'x', **SHIPS_ME) == 2
-    assert cli(tmp_path, 'job', 'j1', 'drop', '--why', '', **SHIPS_ME) == 2  # a reason, or no flag
+    cli(tmp_path, 'job', 'new', 'Idea', **GUNS)
+    assert cli(tmp_path, 'job', 'j1', 'done', '--why', 'x', **GUNS) == 2
+    assert cli(tmp_path, 'job', '--why', 'x', **GUNS) == 2
+    assert cli(tmp_path, 'job', 'j1', 'drop', '--why', '', **GUNS) == 2  # a reason, or no flag
     assert jobs_of(tmp_path)[0]['closed_how'] is None
 
 

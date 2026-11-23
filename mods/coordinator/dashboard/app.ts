@@ -1341,7 +1341,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     for (const g of board.notRunning ?? [])
       if (g.openMe && !g.coordinator && !g.transcriptGone)
         out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
-          question: openMeText(g), age: null, job: null, closed: g.id })
+          question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id })
     // CIDE work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
     for (const r of board.raised ?? []) {
       const age = (Date.now() - ms(r.at)) / MIN
@@ -1352,11 +1352,13 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   }
 
   // The text board's open-me line (sessions_workload.open_me_text), its top job when the JSON names one, cut at the
-  // board's line width as format_board does (BOARD_LINE_MAX 120: 117 characters and `...`).
-  const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string }): string => {
+  // board's line width (`lineMax` from the board JSON) as format_board's _cut does: lineMax - 3 characters and `...`.
+  // No lineMax (older data): uncut.
+  const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string },
+                      lineMax?: number): string => {
     const line = `open me: ${g.name || `(no name) ${String(g.id).slice(0, 8)}`}, ${g.ready || 0} ready`
       + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
-    return line.length <= 120 ? line : `${line.slice(0, 117)}...`
+    return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
   }
 
   // Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
