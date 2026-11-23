@@ -12,6 +12,8 @@ from test_check import checked_session
 SID_E = '9c1f4e2a-7b3d-4c5e-8f6a-1b2c3d4e5f60'  # the lost session: closed, its file kept, its transcript gone
 STATUS = {'doing': 'attachments task 6', 'next': ['task 7'], 'stuck': '', 'at': '2026-10-06T15:00:00Z'}
 SENTINEL = 'SENTINEL-NOTE-BODY-never-printed'
+LOST_IDS = {name: f'{index:08x}-7b3d-4c5e-8f6a-1b2c3d4e5f60'  # more lost sessions, for the summary and fold tests
+            for index, name in enumerate(('alpha', 'bravo', 'charlie', 'delta', 'echo'), start=1)}
 
 
 def setting(root, lost_transcript=False, former=None, held=True):
@@ -116,6 +118,28 @@ def test_check_fails_once_per_lost_session_naming_the_recovery_command(tmp_path,
     assert lines[0].startswith('FAIL  ') and 'weapons' in lines[0] and 'recover-prompt "weapons"' in lines[0]
 
 
+def test_check_names_the_forget_way_out_beside_the_recovery_command(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    put_file(tmp_path, SID_E, 'Weapons.', folder=folder, name='weapons')
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    line = next(line for line in capsys.readouterr().out.splitlines() if 'transcript' in line and 'gone' in line)
+    assert "or, closed by choice, sessions.py forget \"weapons\" on the user's word" in line
+
+
+def test_check_over_three_lost_sessions_fails_with_one_summary_line(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    for name, sid in list(LOST_IDS.items())[:4]:
+        put_file(tmp_path, sid, name.title() + '.', folder=folder, name=name)
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    lines = [line for line in capsys.readouterr().out.splitlines() if 'lost their transcript' in line]
+    assert len(lines) == 1
+    assert lines[0].startswith('FAIL  ')
+    assert '4 closed sessions lost their transcript: alpha, bravo, charlie (+1 more; the listing names them)' in lines[0]
+    assert "or, closed by choice, sessions.py forget \"<name>\" on the user's word" in lines[0]
+
+
 def test_check_passes_when_every_closed_session_keeps_its_transcript(tmp_path, monkeypatch, capsys):
     folder, env = checked_session(tmp_path, monkeypatch)
     write_transcript(tmp_path, SID_C, jsonl(title(SID_C, 'maps')))
@@ -123,6 +147,38 @@ def test_check_passes_when_every_closed_session_keeps_its_transcript(tmp_path, m
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 0
     assert 'gone' not in capsys.readouterr().out
+
+
+def test_the_board_text_folds_old_lost_sessions_into_one_line_and_keeps_a_recent_one_its_own(tmp_path, capsys):
+    setting(tmp_path)
+    put_file(tmp_path, LOST_IDS['alpha'], 'Alpha.', name='alpha', updatedAt='2026-10-05T00:00:00Z')  # recent
+    for name in ('bravo', 'charlie'):
+        put_file(tmp_path, LOST_IDS[name], name.title() + '.', name=name)  # quiet over the days: old
+    out = board(tmp_path, capsys)
+    gone = [line for line in out.splitlines() if 'transcript gone' in line]
+    own = [line for line in gone if line.startswith('not running: alpha')]
+    folded = [line for line in gone if f'closed over {sessions.NOT_RUNNING_DAYS} days' in line]
+    assert len(own) == 1 and len(folded) == 1 and len(gone) == 2
+    assert folded[0].startswith(f'transcript gone, closed over {sessions.NOT_RUNNING_DAYS} days: ')
+    for name in ('bravo', 'charlie', 'weapons'):
+        assert name in folded[0]
+    assert 'alpha' not in folded[0]
+
+
+def test_the_folded_board_line_is_cut_to_the_line_maximum(tmp_path, capsys):
+    setting(tmp_path)
+    for index in range(30):
+        put_file(tmp_path, f'{index + 100:08x}-7b3d-4c5e-8f6a-1b2c3d4e5f60', 'Long.', name=f'a-long-session-name-{index}')
+    folded = [line for line in board(tmp_path, capsys).splitlines() if f'closed over {sessions.NOT_RUNNING_DAYS} days' in line]
+    assert len(folded) == 1 and len(folded[0]) <= sessions.BOARD_LINE_MAX and folded[0].endswith('...')
+
+
+def test_the_board_json_keeps_one_entry_for_each_old_lost_session(tmp_path, capsys):
+    setting(tmp_path)
+    for name in ('bravo', 'charlie'):
+        put_file(tmp_path, LOST_IDS[name], name.title() + '.', name=name)
+    data = board(tmp_path, capsys, as_json=True)
+    assert {entry['id'] for entry in data['notRunning']} == {SID_E, LOST_IDS['bravo'], LOST_IDS['charlie']}
 
 
 def test_recover_prompt_names_the_adopt_command_and_each_rebuild_step(tmp_path, capsys):
@@ -165,6 +221,21 @@ def test_recover_prompt_for_a_session_whose_transcript_exists_says_resuming_may_
     assert recover(tmp_path) == 0
     first = capsys.readouterr().out.splitlines()[0]
     assert 'transcript' in first and 'exists' in first and 'resum' in first
+
+
+def test_recover_prompt_calls_the_conversation_lost_only_when_the_transcript_is_gone(tmp_path, capsys):
+    setting(tmp_path)
+    capsys.readouterr()
+    recover(tmp_path)
+    assert 'whose conversation is lost' in capsys.readouterr().out
+
+
+def test_recover_prompt_calls_a_conversation_with_its_transcript_closed_not_lost(tmp_path, capsys):
+    setting(tmp_path, lost_transcript=True)
+    capsys.readouterr()
+    recover(tmp_path)
+    out = capsys.readouterr().out
+    assert 'whose conversation is closed' in out and 'conversation is lost' not in out
 
 
 def test_recover_prompt_refuses_a_running_session_and_an_unknown_name(tmp_path):

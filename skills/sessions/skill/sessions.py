@@ -273,16 +273,28 @@ def _retention_check(root: Path, path: Path, settings: dict | None, problem: str
                    f'use: touch it within {days} days')
 
 
+LOST_LINES_MAX = 3  # check: lost transcripts named one line each up to this many, else one summary line
+
+
 def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
-    """One failing line per closed session here whose transcript is gone (GitHub #43): its role survives in its file,
-    its context does not."""
+    """A failing line per closed session here whose transcript is gone (GitHub #43): its role survives in its file,
+    its context does not. Over LOST_LINES_MAX of them: one summary line (a mass loss is not N near-identical lines)."""
     try:
         directory = build_directory(root, env, datetime.now(timezone.utc))
     except (RecordsUnavailable, store.StoreError):
         return []  # the records line above says why; the database's own trouble shows in every other command
+    lost = [entry for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
+    way_out = "or, closed by choice, sessions.py forget \"{}\" on the user's word"
+    if len(lost) > LOST_LINES_MAX:
+        names = ', '.join(entry.name or entry.short_id for entry in lost[:LOST_LINES_MAX])
+        return [(False, f'{len(lost)} closed sessions lost their transcript: {names} '
+                        f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them); '
+                        f'recover one in a new session: sessions.py recover-prompt "<name>"; '
+                        + way_out.format('<name>'))]
     return [(False, f'closed session {entry.name or entry.short_id} ({entry.short_id}): its transcript is gone. '
-                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"')
-            for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
+                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"; '
+                    + way_out.format(entry.name or entry.short_id))
+            for entry in lost]
 
 
 def run_check(root: Path, env: Mapping[str, str]) -> int:
