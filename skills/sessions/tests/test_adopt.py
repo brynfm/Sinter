@@ -69,7 +69,7 @@ def test_adopt_takes_the_closed_sessions_role_and_deletes_its_file(tmp_path, cap
                                'by': 'adopted'}]
     assert data['formerIds'] == [SID_D, SID_E]
     assert not lost.exists()
-    assert capsys.readouterr().out == (
+    assert capsys.readouterr().out.startswith(  # then the rebuild steps (test_transcript_gone.py)
         'Adopted weapons (9c1f4e2a): its note; its status line; 1 open request, before your own; its wait on ships; '
         "1 command for the user, now a5; 1 start today.\n"
         'Ask the user to rename this conversation "weapons" (/rename).\n')

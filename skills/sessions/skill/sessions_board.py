@@ -372,7 +372,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     rows = [row for row in directory.running
             if (holder is None or row.session_id != holder.session_id) and not row.empty]
     empty = sum(1 for row in directory.running if row.empty)
-    gone = [(entry, line) for entry in directory.dormant
+    gone = [(entry, line) for entry in _closed_on_board(directory)
             if (line := _board_gone_line(entry, coordinator, files)) is not None]
     spaces = project_spaces(caller.root)
     if not spaces.spaces:
@@ -478,17 +478,23 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
     return lines + _board_details(file, _queued_of(coordinator, row.session_id, file))
 
 
+def _closed_on_board(directory: Directory) -> list[Dormant]:
+    """The closed sessions the board may show: the listing's recent ones, and older ones whose transcript is gone."""
+    return directory.dormant + [entry for entry in directory.old if entry.transcript_gone]
+
+
 def _board_gone_line(entry: Dormant, coordinator: Coordinator | None,
                      files: Mapping[str, SessionFile]) -> str | None:
-    """A closed session on the board, when it holds something (requests, queued work, a status line)."""
+    """A closed session on the board, when it holds something (requests, queued work, a status line) or its
+    transcript is gone (GitHub #43: `recover-prompt` brings it back)."""
     file = files.get(entry.session_id)
     queued = _queued_of(coordinator, entry.session_id, file)
-    if file is None or (not file.backlog and file.status is None and not queued):
+    if file is None or (not file.backlog and file.status is None and not queued and not entry.transcript_gone):
         return None
-    parts = ([f'{len(file.backlog)} open: ' + '; '.join(item.job for item in file.backlog)] if file.backlog
-             else []) + ([f'{len(queued)} queued: ' + '; '.join(map(_queued_text, queued))] if queued
-                         else []) + ([f'status: {file.status.doing or "nothing"}'] if file.status is not None
-                                     else [])
+    parts = ((['transcript gone: recover-prompt'] if entry.transcript_gone else [])
+             + ([f'{len(file.backlog)} open: ' + '; '.join(item.job for item in file.backlog)] if file.backlog else [])
+             + ([f'{len(queued)} queued: ' + '; '.join(map(_queued_text, queued))] if queued else [])
+             + ([f'status: {file.status.doing or "nothing"}'] if file.status is not None else []))
     return f'not running: {entry.name or entry.short_id} ({"; ".join(parts)})'
 
 
@@ -909,11 +915,11 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
             'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place,
             'fableMark': marks.get(row.session_id)})
-    for entry in directory.dormant:
+    for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)
-        if file is None or (not file.backlog and file.status is None and not queued):
-            continue
+        if file is None or (not file.backlog and file.status is None and not queued and not entry.transcript_gone):
+            continue  # transcriptGone not sent: the mod's BoardGone type (board.ts) has no such field yet
         data['notRunning'].append({'name': entry.name, 'id': entry.session_id, 'open': len(file.backlog),
                                    'queued': len(queued),
                                    'doing': file.status.doing if file.status is not None else None,

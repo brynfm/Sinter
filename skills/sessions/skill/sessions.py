@@ -88,7 +88,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
-    sessions_work               adopt, forget, queue, job, jobs
+    sessions_work               adopt, forget, recover-prompt, queue, job, jobs
     sessions_day                day, budget, usage, requests, grant, park; day roll (j68)
     sessions_board              board, here, state, reach
     sessions_publish            board --publish
@@ -183,7 +183,7 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import run_decided, run_digest
 from sessions_restore import run_restore
-from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue
+from sessions_work import run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
@@ -273,6 +273,18 @@ def _retention_check(root: Path, path: Path, settings: dict | None, problem: str
                    f'use: touch it within {days} days')
 
 
+def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
+    """One failing line per closed session here whose transcript is gone (GitHub #43): its role survives in its file,
+    its context does not."""
+    try:
+        directory = build_directory(root, env, datetime.now(timezone.utc))
+    except (RecordsUnavailable, store.StoreError):
+        return []  # the records line above says why; the database's own trouble shows in every other command
+    return [(False, f'closed session {entry.name or entry.short_id} ({entry.short_id}): its transcript is gone. '
+                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"')
+            for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
+
+
 def run_check(root: Path, env: Mapping[str, str]) -> int:
     """`check`: does this work on this machine, for this session?"""
     results: list[tuple[bool, str]] = []
@@ -347,6 +359,8 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
             running = records is not None and holder_running(role, records)
             results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
                                   + ('running' if running else 'not running')))
+        if records is not None:
+            results += _transcripts_gone(root, env)
     else:
         results.append((True, f'project {project.as_posix()} is not set up (/sessions setup)'))
     results += _sandbox_checks(root, env, project, agreement.is_file())
@@ -400,6 +414,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_adopt(root, env, now, args.session)
     if args.command == 'forget':
         return run_forget(root, env, now, args.session)
+    if args.command == 'recover-prompt':
+        return run_recover_prompt(root, env, now, args.session)
     if args.command == 'ask':
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
@@ -842,6 +858,9 @@ def build_parser() -> argparse.ArgumentParser:
     forgetting = commands.add_parser('forget', help="delete a closed session's file, its role with it (only on the "
                                                     "user's word)")
     forgetting.add_argument('session', help='the session: its name, or the start of its id')
+    recovering = commands.add_parser('recover-prompt', help='a prompt for a new session to adopt a closed session and '
+                                                            'rebuild its context (its transcript gone)')
+    recovering.add_argument('session', help='the closed session: its name, or the start of its id')
     grouping = commands.add_parser('space', help="the spaces the sessions are grouped in: list them, or change them on "
                                                  "the user's word")
     space_actions = grouping.add_subparsers(dest='space_action')

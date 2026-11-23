@@ -36,7 +36,7 @@ def test_a_session_closed_for_weeks_with_nothing_open_is_kept_and_named_in_one_l
     result = directory(tmp_path)
     assert result.stale == [] and result.dormant == []
     assert [(entry.name, entry.short_id) for entry in result.old] == [('UI', '2a9d8f32'), (None, '5061669f')]
-    assert 'Also registered, not running for over 14 days: UI, 5061669f' in listing(tmp_path).splitlines()
+    assert 'Also registered, not running for over 14 days: UI, 5061669f (transcript gone)' in listing(tmp_path).splitlines()
     assert file.exists()
 
 

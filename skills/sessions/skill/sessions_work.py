@@ -18,8 +18,9 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     _age, ASKS_MAX, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
-    _cut_text, _one_line, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued, read_title, Record,
-    Refusal, ROLE_UNREADABLE, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
+    _cut_text, _one_line, NOT_SET_UP, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
+    read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
+from sessions_agreement import _script_path
 from sessions_files import (
     asks_on_user, stuck_on_user,
     forget_session_file, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
@@ -28,7 +29,8 @@ from sessions_coordination import (
     Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _queued_of,
     _save_coordinator)
 from sessions_directory import (
-    build_directory, Caller, Directory, _holder_name, _identity, _mine, _owner_name, resolve_session, _session_caller)
+    build_directory, Caller, Directory, find_caller, _holder_name, _identity, _mine, _owner_name, resolve_session,
+    _session_caller)
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
@@ -147,7 +149,71 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")
     if who.name != theirs.session_id[:8]:
         lines.append(f'Ask the user to rename this conversation "{who.name}" (/rename).')
-    print('\n'.join(lines))
+    print('\n'.join(lines + rebuild_steps(root, theirs)))
+    return 0
+
+
+HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/: hooks/compact-handoff.py HANDOFFS
+USED_NOTE = 'handoff.used-*.md'  # a fed note, renamed by hooks/compact-handoff.py
+
+
+def handoff_note(root: Path, file: SessionFile) -> Path | None:
+    """A session's handoff note: its live handoff.md under its id or a former one, newest id first; else its newest
+    used note. The path alone: never read."""
+    folders = [root.joinpath(*HANDOFFS, sid) for sid in (file.session_id, *reversed(file.former_ids))
+               if SESSION_ID.fullmatch(sid)]
+    for folder in folders:
+        if (folder / 'handoff.md').is_file():
+            return folder / 'handoff.md'
+    used: list[tuple[float, Path]] = []
+    for folder in folders:
+        for path in folder.glob(USED_NOTE) if folder.is_dir() else ():
+            with contextlib.suppress(OSError):
+                used.append((path.stat().st_mtime, path))
+    return max(used)[1] if used else None
+
+
+def rebuild_steps(root: Path, file: SessionFile) -> list[str]:
+    """How a conversation that took over a closed session's role rebuilds its context from durable sources (adopt and
+    recover-prompt print these; GitHub #43). Names the handoff note's path, never its contents."""
+    script = f'python "{_script_path(root)}"'
+    status = file.status
+    said = ((f'"{status.doing}"' + (f' (next: {"; ".join(status.next)})' if status.next else ''))
+            if status is not None else 'none recorded')
+    note = handoff_note(root, file)
+    return ['Rebuild its context from durable sources only, in this order:',
+            f"- Its open jobs: {script} jobs (yours once adopted), then {script} job j<id> for each one's facts.",
+            f'- Its backlog: {script} backlog.',
+            f'- Its last status line: {said}.',
+            *([f'- Its handoff note: {note.as_posix()} (read it).'] if note is not None else []),
+            '- The memory index (MEMORY.md): read only its lines on this part, and the files they name.',
+            "Read only the files those name. Honour the project's confidentiality rules.",
+            'Report to the coordinator in three lines: who you are, what you hold, what you would do next.',
+            f'Start no work until {script} go says go.']
+
+
+def run_recover_prompt(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
+                       state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`recover-prompt`: a paste-ready prompt for a new session here to adopt a closed session and rebuild its context
+    (GitHub #43: its transcript gone, its role kept). Writes nothing; the name resolves as adopt's does."""
+    caller = find_caller(root, env)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    files = load_session_files(caller.root)
+    who = _closed_target(root, directory, files, session or '')
+    if who.session_id in directory.aliases:
+        raise Refusal(f'{who.name} is running: recover only a closed session.')
+    theirs = files.get(who.session_id)
+    if theirs is None:
+        raise Refusal(f'{who.name} has no file in this project to recover.')
+    present = any(find_transcript(root, sid) is not None for sid in (theirs.session_id, *theirs.former_ids))
+    head = (f'{who.name}: its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
+            else f'{who.name} ({theirs.session_id[:8]}): its transcript is gone. Paste the prompt below into a new '
+                 'session in this project.')
+    print('\n'.join([head, '', f'You take over the session "{who.name}", whose conversation is lost. In order:',
+                     f'Run python "{_script_path(root)}" adopt "{who.name}" (the user agreed by pasting this).',
+                     *rebuild_steps(root, theirs)]))
     return 0
 
 
