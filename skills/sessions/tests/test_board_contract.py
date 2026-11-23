@@ -62,8 +62,9 @@ def test_the_real_board_ts_reads_a_sessions_park_as_optional_park_or_null():
         "Park.by: 'user' where board.ts says 'coordinator' | 'self'"]
 
 
-def test_fields_ahead_of_board_ts_are_checked_by_the_contract_until_board_ts_has_them():
-    # j161 ruling R6: triage is written before board.ts names it; a field board.ts has wins over AHEAD
+def test_fields_ahead_of_board_ts_are_checked_by_the_contract_until_board_ts_has_them(monkeypatch):
+    # j161 ruling R6: a field is written before board.ts names it; a field board.ts has wins over AHEAD
+    monkeypatch.setitem(contract.AHEAD, 'Board.triage', ('ref', 'unknown'))
     types = contract.parse('export type Board = { sessions: BoardSession[] }\nexport type BoardSession = { id: string }\n')
     assert contract.problems({'sessions': [], 'triage': {'a': 1}}, ('ref', 'Board'), types) == []
     assert contract.problems({'sessions': [], 'other': 1}, ('ref', 'Board'), types) == [

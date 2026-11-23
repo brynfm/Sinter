@@ -76,6 +76,7 @@ export type BoardSession = {
   work?: number
   ready?: number
   canClose?: boolean
+  triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -98,6 +99,9 @@ export type BoardGone = {
   work?: number
   ready?: number
   coordinator?: boolean // j161: the closed session is the coordinator: never in Needs you; absent: not
+  top?: string // j161: its first ready job ("j12") and that job's title, when ready > 0; absent: none
+  topTitle?: string
+  triage?: boolean // as BoardSession
 }
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
@@ -109,6 +113,9 @@ export type BoardClosedBar = {
   ready: number
   openMe: boolean
   coordinator?: boolean // the closed coordinator's bar; absent: not
+  top?: string // as BoardGone
+  topTitle?: string
+  triage?: boolean
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }

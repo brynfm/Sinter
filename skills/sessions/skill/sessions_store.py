@@ -1512,6 +1512,23 @@ def read_coordinator(conn: Connection) -> dict | None:
     return data
 
 
+def set_triage_stamp(conn: Connection, owner: str, count: int, today: str) -> bool:
+    """j161 R7: `triage[owner] = {date: today, count}` in the coordinator's data, in the open write transaction (the
+    rest of the record, its holder and grants, untouched); stamps of other days go (they no longer count). False
+    when no session holds the role."""
+    with classified(conn.path):
+        row = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
+        if row is None:
+            return False
+        data = json.loads(row['data'])
+        old = data.get('triage')
+        kept = {key: value for key, value in (old.items() if isinstance(old, dict) else ())
+                if isinstance(value, dict) and value.get('date') == today}
+        data['triage'] = {**kept, owner: {'date': today, 'count': count}}
+        conn.execute('UPDATE coordinator SET data = ? WHERE only = 1', (json.dumps(data),))
+        return True
+
+
 def delete_coordinator(conn: Connection, stamp: str) -> list[int]:
     """No session holds the role: its record goes, and its queue with it (open queued jobs closed dropped, but an
     after-target kept open: P4). Returns the kept ids."""

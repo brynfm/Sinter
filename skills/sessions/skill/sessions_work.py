@@ -18,7 +18,7 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     _age, ASKS_MAX, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
-    _cut_text, _one_line, NOT_SET_UP, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
+    _cut_text, _one_line, NOT_SET_UP, TRIAGE_OVER, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
     read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job, Who)
 from sessions_agreement import _script_path
 from sessions_files import (
@@ -35,6 +35,7 @@ from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
 from sessions_park import park_key
+from sessions_workload import session_work
 
 
 def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who | None:
@@ -477,20 +478,23 @@ def _agent_seen(root: Path, env: Mapping[str, str], now: datetime, seen: str) ->
 def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str] = (), stage: str | None = None,
             title: str | None = None, merge: str | None = None, event_file: str | None = None,
             project: str | None = None, phase: str | None = None, after: list[str] | None = None,
-            state_of: Callable[[int, int | None], State] = process_state, agent_seen: str | None = None) -> int:
+            state_of: Callable[[int, int | None], State] = process_state, agent_seen: str | None = None,
+            why: str | None = None) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
     2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and phase, and what it
     comes after (projects spec). --event-file, --agent-seen: the mod's reports."""
     words = list(words)
     if agent_seen is not None:
-        if words or any(value is not None for value in (stage, title, merge, event_file, project, phase, after)):
+        if words or any(value is not None for value in (stage, title, merge, event_file, project, phase, after, why)):
             raise Refusal('--agent-seen takes nothing else.')
         return _agent_seen(root, env, now, agent_seen)
     if event_file is not None:
-        if words or any(value is not None for value in (stage, title, merge, project, phase, after)):
+        if words or any(value is not None for value in (stage, title, merge, project, phase, after, why)):
             raise Refusal('--event-file takes nothing else.')
         return _job_event(root, env, now, event_file)
     handle, action, new_title = _job_words(words)
+    if why is not None and (action != 'drop' or not _one_line(why).strip()):
+        raise Refusal('--why is the reason for a drop, one line: job j<id> drop --why "<reason>".')
     if action == 'new' and (project is not None or phase is not None or after is not None):
         raise Refusal('job new makes the job; link it in a second command (job --project p<id>, job --after j<id>).')
     changes = [name for name, value in (('an action', action), ('--stage', stage), ('--title', title),
@@ -570,10 +574,36 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             if action == 'done':
                 _refuse_unbuilt(found)
             how = 'done' if action == 'done' else 'dropped'
-            store.close_job(conn, number, how, stamp, 'session')
+            store.close_job(conn, number, how, stamp, 'session', _line('--why', why) if why is not None else '')
             promoted = store.current_job(conn, key)
             print(f"Closed j{number} ({how}): {found['title']}."
                   + (f" Current: j{promoted['id']}." if promoted is not None else ''))
+    return 0
+
+
+def run_triage(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str] = ()) -> int:
+    """`triage done` (j161 4b, R7): the session's triage turn ends with it. Stamps today and its current open-job count
+    in the coordinator's data (`triage[conversationId] = {date, count}`), so the board raises no triage line until the
+    count rises by TRIAGE_OVER // 2 or a day passes. Refused for a caller that is no session of this project, and in a
+    project with no coordinator (the stamp has no home)."""
+    if list(words) != ['done']:
+        raise Refusal('triage takes done: sessions.py triage done, at the end of your triage turn.')
+    caller = _session_caller(root, env, need_records=False)
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        raise Refusal('This project has no coordinator: the triage stamp lives in its record, so nothing was written.')
+    directory = build_directory(root, env, now, caller=caller)
+    session_id = directory.aliases.get(caller.session_id, caller.session_id)
+    work = session_work(caller.root, directory, coordinator, now).get(session_id)
+    if work is None or not {session_id, caller.session_id} & set(load_session_files(caller.root)):
+        raise Refusal('This session is not registered in this project: register it first (sessions.py register).')
+    today = now.astimezone().date().isoformat()
+    with _writing(caller.root) as conn:
+        written = store.set_triage_stamp(conn, session_id, work.work, today)
+    if not written:
+        raise Refusal('This project has no coordinator record: nothing was written.')
+    print(f'Triage stamped for {today}: {work.work} open jobs. The board raises triage again if the count rises by '
+          f'{TRIAGE_OVER // 2} or tomorrow.')
     return 0
 
 
