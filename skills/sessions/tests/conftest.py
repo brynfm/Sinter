@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import board_contract  # noqa: E402
 import sessions  # noqa: E402
 import sessions_directory  # noqa: E402
+import sessions_setup  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
 from helpers import use_home  # noqa: E402
@@ -46,6 +47,13 @@ def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
     would not. A test that needs rows sets its own."""
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_managed_folders(monkeypatch):
+    """No test reads the machine's managed settings folders (j151): a policy there would change `check`'s answer. A test
+    that needs one sets its own."""
+    monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
 
 
 @pytest.fixture(autouse=True)

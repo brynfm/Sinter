@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -178,6 +180,71 @@ def kept_days(settings: Mapping[str, object]) -> int:
     return value if valid else CLAUDE_DEFAULT_CLEANUP_DAYS  # type: ignore[return-value]
 
 
+# Claude Code's managed settings files, by system. Twin of MANAGED_FOLDERS in cidelib/config.py: this skill installs
+# alone and cannot import cidelib.
+MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
+                   'win32': ('C:/Program Files/ClaudeCode',)}
+REMOTE_SETTINGS = 'remote-settings.json'  # server-managed settings Claude Code caches in its config folder
+
+
+def managed_folders() -> list[Path]:
+    """The folders holding managed-settings.json and managed-settings.d on this system (tests replace this)."""
+    return [Path(folder) for folder in MANAGED_FOLDERS.get('linux' if sys.platform.startswith('linux') else sys.platform,
+                                                           ())]
+
+
+class Retention(NamedTuple):
+    days: int
+    source: str  # the file that sets it (posix path), or 'default'
+    managed: bool  # a managed source: it beats the user's settings.json
+
+
+def _valid_days(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _cleanup_in(path: Path) -> int | None:
+    """cleanupPeriodDays in one managed file, None when unreadable, not an object, or absent or invalid (Claude Code
+    never applies an invalid managed value, so the next source decides)."""
+    try:
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+    value = data.get('cleanupPeriodDays') if isinstance(data, dict) else None
+    return value if _valid_days(value) else None
+
+
+def effective_kept_days(root: Path, user_settings: Mapping[str, object]) -> Retention:
+    """Days Claude Code really keeps an unused conversation. Precedence: managed over the user's settings.json. Managed
+    sources, highest first (first-wins: the highest source that sets a valid cleanupPeriodDays decides, the rest are
+    ignored; managedSourcesBehavior "merge" is not modelled): server-managed remote-settings.json in the config folder,
+    then the managed-settings.json files (a later drop-in in managed-settings.d wins). MDM or registry policy is not
+    read. Read-only: no managed file is ever written."""
+    remote = root / REMOTE_SETTINGS
+    days = _cleanup_in(remote)
+    if days is not None:
+        return Retention(days, remote.as_posix(), True)
+    for folder in managed_folders():
+        found: tuple[int, Path] | None = None
+        for path in [folder / 'managed-settings.json', *sorted((folder / 'managed-settings.d').glob('*.json'))]:
+            days = _cleanup_in(path)
+            if days is not None:
+                found = (days, path)  # later wins
+        if found is not None:
+            return Retention(found[0], found[1].as_posix(), True)
+    value = user_settings.get('cleanupPeriodDays')
+    if _valid_days(value):
+        return Retention(value, (root / 'settings.json').as_posix(), False)  # type: ignore[arg-type]
+    return Retention(CLAUDE_DEFAULT_CLEANUP_DAYS, 'default', False)
+
+
+def managed_wins_note(found: Retention, settings: Mapping[str, object] | None) -> str:
+    """Why the user's cleanupPeriodDays changes nothing: the managed value (found.managed) wins."""
+    own = settings.get('cleanupPeriodDays') if settings else None
+    ignored = f"; the user's cleanupPeriodDays {own} in settings.json does not apply" if own is not None else ''
+    return f'the managed value wins: {found.days} days (managed: {found.source}){ignored}'
+
+
 def keep_conversations(root: Path, dry_run: bool) -> str | None:
     """Raise cleanupPeriodDays to KEEP_CONVERSATION_DAYS in the user's settings, every other setting kept. The
     line to print, or None when conversations are kept that long already. Never fails setup: a problem is a
@@ -186,10 +253,17 @@ def keep_conversations(root: Path, dry_run: bool) -> str | None:
     by_hand = (f'Claude Code deletes a conversation left unused {CLAUDE_DEFAULT_CLEANUP_DAYS} days: set '
                f'cleanupPeriodDays there to {KEEP_CONVERSATION_DAYS} by hand.')
     if settings is None:
-        return f'WARNING: could not read {path.as_posix()} ({problem}). {by_hand}'
-    days = kept_days(settings)
+        if not effective_kept_days(root, {}).managed:  # a managed value decides whatever the file holds
+            return f'WARNING: could not read {path.as_posix()} ({problem}). {by_hand}'
+        settings = {}
+    found = effective_kept_days(root, settings)
+    days = found.days
     if days > CLAUDE_DEFAULT_CLEANUP_DAYS:  # chosen, shorter or longer than ours (tidy, the coordinator mod)
         return None
+    if found.managed:  # settings.json would change nothing: left alone (j151)
+        return (f'Claude Code deletes a conversation left unused {days} days and setup cannot change it: '
+                f'{managed_wins_note(found, settings)}. The policy owner raises it, or keep each session in use. '
+                'Setup leaves cleanupPeriodDays alone.')
     what = (f"Claude Code's conversations {KEEP_CONVERSATION_DAYS} days, not {days}"
             f"{' (its default)' if settings.get('cleanupPeriodDays') != days else ''} "
             f'(cleanupPeriodDays in {path.as_posix()})')
@@ -272,6 +346,11 @@ def run_tidy(root: Path, now: datetime, subagent_days: int, conversation_days: i
             print(f"WARNING: could not read {path.as_posix()} ({problem}): Claude Code's conversation retention is "
                   'not changed.')
             failed = True
+        elif (managed := effective_kept_days(root, settings)).managed:  # j151: settings.json would change nothing
+            print(f'Claude Code keeps conversations {managed.days} days whatever settings.json says, so '
+                  f'--conversation-days {conversation_days} is not applied and settings.json is left alone: '
+                  f'{managed_wins_note(managed, settings)}.')
+            failed = managed.days != conversation_days
         elif settings.get('cleanupPeriodDays') != conversation_days:
             change = f'{conversation_days} days, not {kept_days(settings)} (cleanupPeriodDays in {path.as_posix()})'
             if dry_run:
