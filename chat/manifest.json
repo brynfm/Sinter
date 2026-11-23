@@ -1662,9 +1662,14 @@
               "old": "CIDE: with no `node` on PATH, run each validator as `python3 <skill-dir>/run-node.py <validator>.cjs <file>` (Windows: `python`). It uses VS Code Server's or VS Code's own Node and passes the validator's result through; it exits 3 when the machine has none, and the run then ends as (b) below.\n\n",
               "new": "",
               "count": 1
+            },
+            {
+              "old": "CIDE: launch hunters and verifiers as parallel Agent calls; use the Workflow tool only when the user opted in.\n\n",
+              "new": "",
+              "count": 1
             }
           ],
-          "why": "the local run-node line is not upstream's and names a file that is not shipped; the validators run with node on PATH"
+          "why": "the local run-node line is not upstream's and names a file that is not shipped; the validators run with node on PATH; the CIDE framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "RECONNAISSANCE.md",
@@ -1680,9 +1685,14 @@
               "old": "`node <skill-dir>/validate-coverage-ledger.cjs",
               "new": "`node <skill folder>/validate-coverage-ledger.cjs",
               "count": 1
+            },
+            {
+              "old": "\nCIDE: framework mapping (optional). When the user names a framework (e.g. OWASP Top 10 2021: `A01`..`A10`; any framework with category ids), list its categories first. Each unit and each `findings.json` record may carry `framework_ids`: a unique array of category-id strings (extra ledger fields already pass the ledger validator; `report-schema.json` allows the field, optional, on all three verdicts). Every category gets at least one unit listing its id, or an `out_of_scope` unit with a source-backed reason naming the category (e.g. dependency scan delegated to a CI job). A hunter brief says to map each check and candidate to category ids. No framework named: skip.\n",
+              "new": "",
+              "count": 1
             }
           ],
-          "why": "the run-node.py pointer is not shipped; the validator is called by its path in the skill folder"
+          "why": "the run-node.py pointer is not shipped; the validator is called by its path in the skill folder; the CIDE framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "VALIDATION-AND-REPORTING.md",
@@ -1698,9 +1708,19 @@
               "old": "node <skill-dir>/validate-",
               "new": "node <skill folder>/validate-",
               "count": 2
+            },
+            {
+              "old": "\nCIDE: framework mapping check (only when a framework was named; RECONNAISSANCE.md). Before Phase 6, the parent and the final coverage critic check that every category of the framework appears in `framework_ids` of at least one ledger unit (an `out_of_scope` unit with a reason counts), and that every record's `framework_ids` names a category of that framework. A category with neither a unit nor a reason is a coverage gap: assign it or record it `deferred`; claim no full-framework coverage.\n",
+              "new": "",
+              "count": 1
+            },
+            {
+              "old": "8. CIDE: with a framework named, a table category -> units -> outcome. Outcome is `finding`, `hardening`, `clean`, or `out of scope` (with its reason); derive it from the ledger and final records, and mark any category with no unit as a gap.\n",
+              "new": "",
+              "count": 1
             }
           ],
-          "why": "the run-node.py pointer is not shipped; the validators are called by their paths in the skill folder"
+          "why": "the run-node.py pointer is not shipped; the validators are called by their paths in the skill folder; the CIDE framework-mapping lines name validators and agents that chat has not"
         },
         {
           "path": "AI-AND-LLM.md",
