@@ -24,6 +24,8 @@ BACKUPS_KEPT = 20  # newest; the before-CIDE ones (FIRST_BACKUP_MARK) stay as we
 FIRST_BACKUP_MARK = 'BEFORE-CIDE.txt'
 FIRST_BACKUP_TEXT = ('This machine before CIDE was first installed: its files and settings.json as they were. Kept for '
                      'good; cide.py uninstall restores from here.\n')
+MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
+BACKUP_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}_\d{6})(?:_(\d+))?')  # <date>_<time>, then _2, _3 in one second
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
 ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/cide', '.gemini/cide/')
@@ -104,15 +106,45 @@ def marked_backups(data: Path) -> list:
     return sorted(path for path in root.iterdir() if (path / FIRST_BACKUP_MARK).is_file()) if root.is_dir() else []
 
 
+def _backup_order(path: Path) -> tuple:
+    """By time, then suffix: `_10` after `_9` (a name sort puts it before `_2`)."""
+    match = BACKUP_NAME.fullmatch(path.name)
+    return (match[1], int(match[2] or 1)) if match else (path.name, 0)
+
+
+def backup_folders(data: Path) -> list:
+    """Every backup folder (apply, uninstall, before-CIDE), oldest first."""
+    root = data / 'cide' / 'backup'
+    return sorted((path for path in root.iterdir() if path.is_dir()), key=_backup_order) if root.is_dir() else []
+
+
+def rollback_ready(ctx) -> bool:
+    """`cide.py rollback` would accept (D5): the newest backup folder holds apply.json with a record before it, so not
+    a first install, an uninstall or an older CIDE's apply; Claude harness only (M16). Lines name rollback only then."""
+    folders = backup_folders(ctx.data)
+    if ctx.harness != CLAUDE or not folders:
+        return False
+    try:
+        return json.loads((folders[-1] / MANIFEST).read_text(encoding='utf-8')).get('record_before') is not None
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _backup(ctx, items, now, first=False) -> Path:
     """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
     settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
-    folder = ctx.data / 'cide' / 'backup' / now.strftime('%Y-%m-%d_%H%M%S')
-    # Never write into a before-CIDE copy (two runs in one second); a first apply never marks a folder already there,
-    # which may hold CIDE's own files (an uninstall's backup in the same second, review M3).
-    while (folder / FIRST_BACKUP_MARK).exists() or (first and folder.exists()):
-        folder = folder.with_name(folder.name + '_2')
-    folder.mkdir(parents=True, exist_ok=True)  # made even when nothing is replaced: one folder per apply
+    root = ctx.data / 'cide' / 'backup'
+    root.mkdir(parents=True, exist_ok=True)
+    stamp, count = now.strftime('%Y-%m-%d_%H%M%S'), 1
+    # Always a NEW folder (j172 M5), made even when nothing is replaced: one per apply, so a rollback reads one apply's
+    # manifest; never a before-CIDE copy, nor a folder of CIDE's own files marked (an uninstall's, review M3).
+    while True:
+        folder = root / (stamp if count == 1 else f'{stamp}_{count}')
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            count += 1
     for item in items:
         if item.entry is None and item.old is not None:
             target = folder / item.id
@@ -123,7 +155,7 @@ def _backup(ctx, items, now, first=False) -> Path:
         shutil.copyfile(settings_file, folder / 'settings.json')
     if first:
         (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
-    backups = sorted(path for path in folder.parent.iterdir() if path.is_dir())
+    backups = backup_folders(ctx.data)
     marked = set(marked_backups(ctx.data)) or set(backups[:1])  # none marked: installed before the mark, oldest kept
     for old in backups[:-BACKUPS_KEPT]:
         if old not in marked:
@@ -155,6 +187,31 @@ def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
     return failed
 
 
+class Stopped(Refusal):
+    """An OSError stopped an apply part way (D1): the lines so far and its Check: FAIL line; exit 1."""
+
+
+def _sha_or_none(data):
+    return None if data is None else planning.sha(data)
+
+
+def _file_change(item_id: str, old, new) -> dict:
+    """A manifest file item: the live bytes before (kept in the folder) and the bytes written, by sha256."""
+    action = 'add' if old is None else 'remove' if new is None else 'replace'
+    return {'id': item_id, 'kind': 'file', 'action': action, 'old_sha': _sha_or_none(old), 'new_sha': _sha_or_none(new)}
+
+
+def _setting_change(item, live: dict) -> dict:
+    """A manifest settings item: the live entry value before and the value written; a key absent = no entry (C1)."""
+    out = {'id': item.id, 'kind': 'setting', 'path': list(item.entry.path), 'hook': item.entry.hook}
+    before = owned_settings.read(live, item.entry)
+    if before is not owned_settings.MISSING:
+        out['old'] = before
+    if item.new is not None:
+        out['new'] = item.new
+    return out
+
+
 def run(ctx, record, items: list, discard: list, now) -> list:
     worktree = worktree_text(ctx.cide, applying=True)
     if worktree:  # review M7: a dev worktree never re-points the live marketplace
@@ -172,49 +229,74 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
     written = changing + ([listed] if listed is not None else [])
-    first = not planning.record_path(ctx.data).exists()
+    record_file = planning.record_path(ctx.data)
+    first = not record_file.exists()
+    files = [item for item in changing if item.entry is None and item.id != CLAUDE_MD]
+    adds = [item for item in files if item.new is not None]  # SKILL.md last: the plan's order
+    removals = [item for item in files if item.new is None]
+    entries = [item for item in changing if item.entry is not None]
+    claude_md = [item for item in changing if item.id == CLAUDE_MD]
+    list_id = posix(local_list(ctx.data).relative_to(ctx.data))
+    # Before any write: a settings.json that cannot be read refuses with nothing written; the manifest's `old` values.
+    live = owned_settings.load(ctx.claude / 'settings.json') if entries else {}
+    version = cide_version(ctx.cide)
     out = []
     if written or first:
         folder = _backup(ctx, items if first else changing, now, first)
         if first:  # uninstall restores from this one (review M2), never another marked folder
             record.before_cide = folder.name
         if listed is not None and listed.old is not None:
-            kept = folder / posix(local_list(ctx.data).relative_to(ctx.data))
+            kept = folder / list_id
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_bytes(listed.old)
+        manifest = {'record_before': record_file.read_bytes().decode('utf-8') if not first else None,
+                    'from_commit': record.commit or None, 'to_commit': version,
+                    'items': [_file_change(item.id, item.old, item.new) for item in adds + removals] +
+                             [_setting_change(item, live) for item in entries] +
+                             [_file_change(item.id, item.old, item.new) for item in claude_md] +
+                             ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
+                                'new_sha': _sha_or_none(listed.new)}] if listed is not None else [])}
+        (folder / MANIFEST).write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
         out.append(f'Backup: {posix(folder)}')
-    files = [item for item in changing if item.entry is None and item.id != CLAUDE_MD]
-    for item in files:
-        if item.new is not None:
+    at = ''  # what was being written when an OSError stopped the apply (D1)
+    try:
+        for item in adds:
+            at = item.id
             write_bytes(ctx.claude / item.id, item.new)
-    for item in files:
-        if item.new is None:
+        for item in removals:
+            at = item.id
             (ctx.claude / item.id).unlink(missing_ok=True)
-    out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
-            for folder in prune_folders(ctx.claude, [item.id for item in files if item.new is None])]
-    entries = [item for item in changing if item.entry is not None]
-    if entries:
-        live = owned_settings.load(ctx.claude / 'settings.json')
-        for item in entries:
-            if item.new is None:
-                owned_settings.remove(live, item.entry)
-            else:
-                owned_settings.write(live, item.entry, item.new)
-        write_bytes(ctx.claude / 'settings.json', owned_settings.dump(live))
-    for item in changing:
-        if item.id == CLAUDE_MD:
+        at = 'removed folders'
+        out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
+                for folder in prune_folders(ctx.claude, [item.id for item in removals])]
+        if entries:
+            at = 'settings.json'
+            for item in entries:
+                if item.new is None:
+                    owned_settings.remove(live, item.entry)
+                else:
+                    owned_settings.write(live, item.entry, item.new)
+            write_bytes(ctx.claude / 'settings.json', owned_settings.dump(live))
+        for item in claude_md:
+            at = CLAUDE_MD
             write_bytes(ctx.claude / CLAUDE_MD, item.new)
-    if listed is not None:  # this machine's own copy of the list, which every later install reads
-        write_bytes(local_list(ctx.data), listed.new)
-    record.machine, record.cide, record.commit = ctx.machine_name, posix(ctx.cide), cide_version(ctx.cide)
-    if ctx.root_from_flag:
-        record.root = ctx.values['root']
-    record.projects_folder = ctx.values['root']
-    record.harness = ctx.harness if ctx.harness != CLAUDE else ''
-    record.files = {item.id: planning.sha(item.new) for item in items if item.entry is None and item.new is not None}
-    record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
-                       for item in items if item.entry is not None and item.new is not None}
-    write_bytes(planning.record_path(ctx.data), planning.record_json(record))
+        if listed is not None:  # this machine's own copy of the list, which every later install reads
+            at = list_id
+            write_bytes(local_list(ctx.data), listed.new)
+        record.machine, record.cide, record.commit = ctx.machine_name, posix(ctx.cide), version
+        if ctx.root_from_flag:
+            record.root = ctx.values['root']
+        record.projects_folder = ctx.values['root']
+        record.harness = ctx.harness if ctx.harness != CLAUDE else ''
+        record.files = {item.id: planning.sha(item.new) for item in items
+                        if item.entry is None and item.new is not None}
+        record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
+                           for item in items if item.entry is not None and item.new is not None}
+        at = posix(record_file.relative_to(ctx.data))
+        write_bytes(record_file, planning.record_json(record))
+    except OSError as error:  # the part written stays: the manifest is in the folder for rollback (D5)
+        undo = ', or cide.py rollback' if rollback_ready(ctx) else ''
+        raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {error}. Run the same install again{undo}.']))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)
                if written else 'Nothing to write; the record is up to date.')

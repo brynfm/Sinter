@@ -1,9 +1,10 @@
 """How this machine differs from CIDE: lists, one brief line, the text."""
 import re
 
+from cidelib import apply as applying
 from cidelib import plan as planning
 from cidelib.antigravity import short_commit
-from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS,
+from cidelib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS, Refusal,
                             context_list_label, harness_flag, ignored, list_line, only_caches, posix)
 
 GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object name
@@ -15,6 +16,8 @@ MISSING_HERE = 'recorded but missing here'
 UNKNOWN = 'here but unknown to CIDE'
 PYTHON = 'Python'
 LISTS = (EDITED_HERE, NEWER, BOTH, MISSING_HERE, UNKNOWN, PYTHON)
+CAUSES = (EDITED_HERE, NEWER, BOTH, MISSING_HERE, PYTHON)  # fail an install's self-check (D1); UNKNOWN is a note
+CHECK_PASS, CHECK_FAIL = 'Check: pass', 'Check: FAIL'
 HINTS = {EDITED_HERE: 'keep it: cide.py adopt <id>; drop it: cide.py install --apply --discard <id>',
          NEWER: 'cide.py install, then --apply',
          BOTH: 'adopt overwrites CIDE\'s newer version (git shows it); --discard drops this machine\'s',
@@ -105,6 +108,37 @@ def lists(ctx, record, items, python_ok) -> dict:
         out[PYTHON].append(f'"{ctx.values["python"]}" does not run Python here: set "python" in '
                            f'{context_list_label(ctx)}')
     return out
+
+
+def _check(ctx, python_ok) -> tuple:
+    """(cause lines, note lines) for the machine as written: the record read back from disk, plan and lists anew."""
+    named = hints(ctx)
+    path = planning.record_path(ctx.data)
+    if not path.is_file():  # the apply held a record in memory; only the one on disk counts
+        return [f'The install record is missing: {posix(path)}.  [{named[MISSING_HERE]}]'], []
+    try:
+        record = planning.load_record(ctx.data)
+        found = lists(ctx, record, planning.build(ctx, record), python_ok)
+    except (Refusal, OSError) as error:
+        return [f'The check could not run: {error}'], []
+    causes = [f'{name}: {each}' + (f'  [{named[name]}]' if name in named else '')
+              for name in CAUSES for each in found[name]]
+    notes = [f'Note: {len(found[UNKNOWN])} {UNKNOWN}: cide.py status lists them.'] if found[UNKNOWN] else []
+    return causes, notes
+
+
+def self_check(ctx, python_ok) -> list:
+    """After install --apply (D1): why the machine does not match what was written; empty = pass."""
+    return _check(ctx, python_ok)[0]
+
+
+def check_lines(ctx, python_ok) -> list:
+    """Notes, cause lines, rollback only when it would accept (D5), then LAST `Check: pass` or `Check: FAIL`."""
+    causes, notes = _check(ctx, python_ok)
+    if not causes:
+        return notes + [CHECK_PASS]
+    undo = ['Undo this install: cide.py rollback, then --apply.'] if applying.rollback_ready(ctx) else []
+    return notes + causes + undo + [CHECK_FAIL]
 
 
 def header(ctx, record) -> list:

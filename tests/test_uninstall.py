@@ -206,3 +206,29 @@ def test_a_folder_that_cannot_go_is_named_and_uninstall_finishes(tmp_path, monke
     assert code == 0, out
     assert 'Not removed (in use?): ' in out and '/skills/s; delete it by hand' in out
     assert not plan.record_path(world.claude).exists() and world.live_bytes('hooks/h.py') is None
+
+
+EMPTY_RECORD = ('The install record is empty: nothing to uninstall safely. cide.py install rebuilds the record; '
+                'cide.py status shows what is here.')
+
+
+def test_uninstall_refuses_an_empty_record_with_or_without_a_machine_name(tmp_path):
+    # j172 D6: an empty record would restore the before-CIDE copy over a machine it knows nothing of
+    world = World(tmp_path)
+    world.live_file('skills/mine/SKILL.md', 'M')
+    for machine in ('home', ''):
+        world.live_file('cide/installed.json', plan.record_json(plan.Record(machine=machine)))
+        for flags in ((), ('--apply',)):
+            code, out = world.run('uninstall', *flags, now=LATER)
+            assert (code, out.strip()) == (1, EMPTY_RECORD)
+            assert (world.claude / 'cide' / 'installed.json').is_file() and world.live_bytes('skills/mine/SKILL.md')
+    assert not (world.claude / 'cide' / 'backup').exists()
+
+
+def test_uninstall_refuses_a_damaged_record(tmp_path):
+    world = World(tmp_path)
+    world.live_file('cide/installed.json', '{"machine": "home", "files": {')
+    code, out = world.run('uninstall', '--apply', now=LATER)
+    record = (world.claude / 'cide' / 'installed.json').as_posix()
+    assert code == 1 and out.startswith(f'The install record cannot be read: {record} (')
+    assert (world.claude / 'cide' / 'installed.json').is_file() and not (world.claude / 'cide' / 'backup').exists()
