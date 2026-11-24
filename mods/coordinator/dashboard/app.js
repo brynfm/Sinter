@@ -1283,7 +1283,7 @@
       return fill(out, h('b', {}, nameOf(s)), '  ', h(`span${st.tone ? `.${st.tone}` : ''}`, {}, st.text),
         ...agentsNote(s.agents), s.place ? ` · ${placeWhy(s)}` : null, cursor(), what ? h('span.what', {}, what) : null)
     }
-    const needs = needsList ? needsList.length : needsOf(board).length
+    const needs = needsList ? needsCount(needsList) : boardNeedsCount(board)
     const parts = readoutWords(board, needs).map(word => (/ needs? you$/.test(word) ? h('span.warn', {}, word)
       : / no tasks$/.test(word) ? h('span.empty-count', {}, word) : / agents?$/.test(word) ? h('span.on', {}, word) : word))
     // What the graph's marks mean: its title, never on show (the user, 2026-10-30).
@@ -1483,14 +1483,17 @@
   })
   // The title's count: a `sameAs` duplicate is shown, never counted (its older ask is).
   const needsCount = (needs        )         => needs.filter(n => !n.sameAs).length
+  // j171 M1: the readout and the window title count as the Needs you title does.
+  const boardNeedsCount = (board                          )         => (board ? needsCount(needsOf(board)) : 0)
   // j171 D4: the line under the title from the board's askSummary; null when absent (older sessions.py) or none open.
   const askSummaryText = (summary                                        , now        )                => {
     if (!summary || !(summary.open > 0)) return null
-    const head = `${summary.open} open, ${summary.newToday} new today`
+    // j171 M4: the text board's Questions line, word for word; the page's own age format.
+    const head = `Questions: ${summary.open} open (${summary.newToday} new today)`
     const oldest = summary.oldest
-    if (!oldest) return head
+    if (!oldest) return `${head}.`
     const age = (now - ms(oldest.at)) / MIN
-    return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}`
+    return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
   }
 
   // One need as a row of its own: a group of one, as before T2.
@@ -2373,7 +2376,7 @@
     const foot = footLines(Boolean(data), stale, minutes)
     fill(byId('foot'), foot ? [h('span.stale', {}, foot.flag), h('br'), foot.text] : null)
 
-    const needs = data && data.board ? needsOf(data.board).length : 0
+    const needs = boardNeedsCount(data && data.board)
     const project = data && data.board ? data.board.projectName : 'Session'
     document.title = needs ? `(${needs}) needs you – ${project}` : `${project} board`
     setIcon(needs > 0 ? 'needs' : data && stale ? 'stale' : 'ok')
@@ -2488,7 +2491,7 @@
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
