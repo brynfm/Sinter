@@ -208,7 +208,7 @@ def _ask_text(directory: Directory, file: SessionFile, ask: Ask) -> str:
     return f'{who} (run): {ask.why}: {ask.run}' if ask.run else f'{who}: {ask.why}'
 
 
-Group = list[tuple[SessionFile, Ask]]  # j171 D3: one item for the user; its oldest member first
+Group = list[tuple[SessionFile, Ask]]  # j171 D3: one item for the user; its shown member first (group_asks)
 
 
 def _blocking(group: Group) -> bool:

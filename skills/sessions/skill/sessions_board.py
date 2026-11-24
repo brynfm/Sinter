@@ -724,7 +724,7 @@ def _shown_asks(directory: Directory) -> list[list[tuple[SessionFile, Ask]]]:
 def _shown_of(group: list[tuple[SessionFile, Ask]]) -> tuple[SessionFile, Ask]:
     """j171 D3: a group's shown ask = its oldest neither `later` nor at-PC, else its oldest. Guards: decide.ts toasts
     and wakes only non-sameAs asks, so a blocking member must be the shown one to reach the phone."""
-    return next((item for item in group if not item[1].later and not item[1].at_pc), group[0])
+    return group[0]  # group_asks puts it first
 
 
 def _same_as(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]]) -> dict[tuple[str, int], str]:
