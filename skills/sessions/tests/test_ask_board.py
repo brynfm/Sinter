@@ -67,6 +67,31 @@ def test_a_duplicate_of_another_running_sessions_ask_names_the_oldest_and_later_
     assert ships[1]['later'] is True and 'sameAs' not in ships[1]
 
 
+def test_a_blocking_ask_joining_an_older_later_one_is_the_shown_one(three):
+    put_file(three, SID_A, 'Guns.', asks=[asked(1, at='2026-10-06T19:00:00Z', later=True)], askLast=1)
+    put_file(three, SID_B, 'Ships.', asks=[asked(1, at='2026-10-06T19:10:00Z')], askLast=1)
+    data = board(three)
+    assert 'sameAs' not in asks_of(data, 'ships')[0]
+    assert asks_of(data, 'guns')[0]['sameAs'] == 'ships a1'
+    assert board(three)['askSummary']['oldest'] == {'name': 'ships', 'id': 1, 'at': '2026-10-06T19:10:00Z'}
+
+
+def test_a_phone_answerable_ask_joining_an_older_at_pc_one_is_the_shown_one(three):
+    put_file(three, SID_A, 'Guns.', asks=[asked(1, at='2026-10-06T19:00:00Z', atPc=True)], askLast=1)
+    put_file(three, SID_B, 'Ships.', asks=[asked(1, at='2026-10-06T19:10:00Z')], askLast=1)
+    data = board(three)
+    assert 'sameAs' not in asks_of(data, 'ships')[0]
+    assert asks_of(data, 'guns')[0]['sameAs'] == 'ships a1'
+
+
+def test_a_group_all_later_shows_its_oldest(three):
+    put_file(three, SID_A, 'Guns.', asks=[asked(1, at='2026-10-06T19:10:00Z', later=True)], askLast=1)
+    put_file(three, SID_B, 'Ships.', asks=[asked(1, at='2026-10-06T19:00:00Z', later=True)], askLast=1)
+    data = board(three)
+    assert 'sameAs' not in asks_of(data, 'ships')[0]
+    assert asks_of(data, 'guns')[0]['sameAs'] == 'ships a1'
+
+
 def test_an_answered_ask_is_never_a_duplicate(three):
     put_file(three, SID_A, 'Guns.', asks=[asked(1, at='2026-10-06T19:10:00Z')], askLast=1)
     put_file(three, SID_B, 'Ships.', asks=[asked(1)], askLast=1)

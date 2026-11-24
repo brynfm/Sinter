@@ -721,16 +721,27 @@ def _shown_asks(directory: Directory) -> list[list[tuple[SessionFile, Ask]]]:
     return group_asks(found)
 
 
+def _shown_of(group: list[tuple[SessionFile, Ask]]) -> tuple[SessionFile, Ask]:
+    """j171 D3: a group's shown ask = its oldest neither `later` nor at-PC, else its oldest. Guards: decide.ts toasts
+    and wakes only non-sameAs asks, so a blocking member must be the shown one to reach the phone."""
+    return next((item for item in group if not item[1].later and not item[1].at_pc), group[0])
+
+
 def _same_as(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]]) -> dict[tuple[str, int], str]:
-    """j171 D3: each duplicate (not a group's oldest) -> `NAME aN` of its group's oldest."""
-    return {(file.session_id, ask.id): f'{_asker_name(directory, group[0][0])} a{group[0][1].id}'
-            for group in groups for file, ask in group[1:]}
+    """j171 D3: each member but its group's shown ask (`_shown_of`) -> `NAME aN` of the shown ask."""
+    out = {}
+    for group in groups:
+        shown_file, shown_ask = _shown_of(group)
+        for file, ask in group:
+            if ask is not shown_ask:
+                out[(file.session_id, ask.id)] = f'{_asker_name(directory, shown_file)} a{shown_ask.id}'
+    return out
 
 
 def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]], now: datetime) -> dict:
     """j171 D4 `askSummary`: the user's items open (a group once, later ones in), those asked on `now`'s local day
-    (by the group's oldest), and the oldest item."""
-    firsts = [group[0] for group in groups]
+    (by the group's shown ask), and the oldest item."""
+    firsts = [_shown_of(group) for group in groups]
     today = now.astimezone().date()
     moments = [_parse_moment(ask.at) for _, ask in firsts]
     oldest = min(firsts, key=lambda item: (item[1].at, item[1].id), default=None)
