@@ -43,7 +43,8 @@ type JobRef = { handle: string; stage: string }
 // A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
   ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
-  stuck?: string; closed?: string } // closed: an open-me closed session's id (j161), its Reopen's target
+  stuck?: string; closed?: string // closed: an open-me closed session's id (j161), its Reopen's target
+  later?: boolean; sameAs?: string } // j171: the ask's own marks, as sessions.py writes them
 // A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.
 type ClosedColumn = { id: string; name: string | null; height: number; openMe: boolean; className: string; text: string }
 type CommandNeed = Need & { session: string; run: string; ask: AskRef }
@@ -1302,7 +1303,8 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     const asked = (holder: BoardSession | BoardCoordinator, id: string | null, name: string, space: string | null = null): Need[] => openAsksOf(holder).map(a => {
       const age = (Date.now() - ms(a.at)) / MIN
       const need: Need = { id, session: holder.id, term: holder.id, name, space, question: a.dialog ? `${a.why} (dialog open: answer at the PC)` : a.why, askId: a.id,
-        age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now) }
+        age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now),
+        ...(a.later ? { later: true } : {}), ...(a.sameAs ? { sameAs: a.sameAs } : {}) }
       return a.run ? { ...need, run: a.run, ask: { id: a.id, at: a.at, run: a.run } } : need
     })
     // A stuck line on you (from before asks held them), unless an ask holds that question; Claude Code's own prompt open.
@@ -1472,15 +1474,34 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
     return text === null ? null : h(now ? 'span.state.now' : 'span.state', {}, text)
   }
 
+  // j171 D2, D3: a `later` ask (work goes on without it) is muted and says so; a `sameAs` one names the older ask it
+  // repeats. Neither mark: no class, no suffix.
+  const askMarks = (n: Need): { className: string | null; suffix: string } => ({
+    className: n.later ? 'later' : null,
+    suffix: `${n.later ? ' (when you can)' : ''}${n.sameAs ? ` (same as ${n.sameAs})` : ''}`,
+  })
+  // The title's count: a `sameAs` duplicate is shown, never counted (its older ask is).
+  const needsCount = (needs: Need[]): number => needs.filter(n => !n.sameAs).length
+  // j171 D4: the line under the title from the board's askSummary; null when absent (older sessions.py) or none open.
+  const askSummaryText = (summary: Board['askSummary'] | null | undefined, now: number): string | null => {
+    if (!summary || !(summary.open > 0)) return null
+    const head = `${summary.open} open, ${summary.newToday} new today`
+    const oldest = summary.oldest
+    if (!oldest) return head
+    const age = (now - ms(oldest.at)) / MIN
+    return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}`
+  }
+
   // One need as a row of its own: a group of one, as before T2.
   const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElement => {
     const opens = needOpens(board, n)
-    return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`, { tabindex: opens ? '0' : null,
+    const marks = askMarks(n)
+    return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${marks.className ? `.${marks.className}` : ''}`, { tabindex: opens ? '0' : null,
       'data-focus': `need:${needKey(n)}`, onclick: opens ? () => openSession(opens.id, opens.name) : null,
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('div.row-name', {}, h('span.name', {}, n.name)),
       h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
-      h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
+      h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
       isCommand(n) ? runLine(n) : null, reopenLine(n))
   }
 
@@ -1490,12 +1511,12 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string>, open: boolean): HTMLElement => {
     const opens = needOpens(board, group.needs[0])
     const toggle = (): void => toggleNeedGroup(group)
-    const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}`,
+    const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${askMarks(n).className ? `.${askMarks(n).className}` : ''}`,
       { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`,
         onclick: opens ? () => openSession(opens.id, opens.name) : null,
         onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
       h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
-        group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question),
+        group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question + askMarks(n).suffix),
       isCommand(n) ? runLine(n) : null, reopenLine(n)))) : null
     // Open, the new item flashes, not the whole group.
     return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
@@ -1512,7 +1533,14 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): void => {
     const box = byId('needs')
     box.classList.toggle('has-items', needs.length > 0)
-    fill(byId('needs-title'), 'Needs you', needs.length ? h('span.count', {}, ` ${needs.length}`) : null)
+    const count = needsCount(needs)
+    fill(byId('needs-title'), 'Needs you', count ? h('span.count', {}, ` ${count}`) : null)
+    const summary = byId('needs-summary') as HTMLElement | null // absent in a page from before j171
+    if (summary) {
+      const line = askSummaryText(board?.askSummary, Date.now())
+      summary.textContent = line ?? ''
+      summary.hidden = line === null
+    }
     const groups = needGroups(needs)
     const read = readNeedsOpen()
     const chosen = needChoicesKept(read, groups, board)
@@ -2459,7 +2487,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
   if (typeof module === 'object' && module.exports)
-    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+    module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
       doingOf,
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
