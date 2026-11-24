@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 import sessions
+import sessions_store as store
 from helpers import NOW, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_base import Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_WAIT_MINUTES
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
@@ -179,3 +180,18 @@ def test_the_stand_in_names_the_place_on_the_day_line_and_in_a_grant_refusal(tmp
     assert '1 of 1 places held (UI: reopening)' in capsys.readouterr().out
     with pytest.raises(Refusal, match=re.escape('1 sessions hold places (UI: reopening)')):
         sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j3', state_of=alive)
+
+
+def test_plan_not_running_skips_an_item_whose_named_jobs_are_none_ready(tmp_path):
+    # final review M-b: the item names only a held job; the session's other job is ready. Reopening it for this item
+    # would leave the tab open and idle (advance blocks the item: held by j1), so the item is no reopen target
+    setting(tmp_path, at_once=1)
+    closed_session(tmp_path, status=status('panel', 'icons'))  # j4, j5
+    with sessions._writing(project(tmp_path)) as conn:
+        store.set_after(conn, 4, [1])
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert closed_entry(data, SID_D)['openMe'] is True  # j5 is ready
+    assert data['planNotRunning'] == []
+    plan(tmp_path, 'add', 'UI', 1, 'j5')
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p2', 'id': SID_D}]

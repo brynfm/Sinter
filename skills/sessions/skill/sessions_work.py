@@ -603,11 +603,11 @@ def run_triage(root: Path, env: Mapping[str, str], now: datetime, words: Iterabl
         raise Refusal('This session is not registered in this project: register it first (sessions.py register).')
     today = now.astimezone().date().isoformat()
     with _writing(caller.root) as conn:
-        written = store.set_triage_stamp(conn, session_id, work.work, today)
+        written = store.set_triage_stamp(conn, session_id, work.open_jobs, today)  # jobs only, as triage_due (M-c)
     if not written:
         raise Refusal('This project has no coordinator record: nothing was written.')
-    print(f'Triage stamped for {today}: {work.work} open jobs. The board raises triage again if the count rises by '
-          f'{TRIAGE_OVER // 2} or tomorrow.')
+    print(f'Triage stamped for {today}: {work.open_jobs} open jobs. The board raises triage again if the count rises '
+          f'by {TRIAGE_OVER // 2} or tomorrow.')
     return 0
 
 

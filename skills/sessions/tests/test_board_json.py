@@ -690,10 +690,10 @@ def next_status(*lines):
     return {'doing': '', 'next': list(lines), 'stuck': '', 'at': NEXT_AT}
 
 
-def own_job(root, sid, job_title, stage='build', after=()):
-    """An open job of the session's own, at `stage`; `after`: the open jobs it is held after."""
+def own_job(root, sid, job_title, stage='build', after=(), at=NEXT_AT):
+    """An open job of the session's own, at `stage`, made at `at`; `after`: the open jobs it is held after."""
     with sessions._writing(project(root)) as conn:
-        number = store.new_job(conn, store.key_of(conn, sid), job_title, stage, NEXT_AT, 'command', False)
+        number = store.new_job(conn, store.key_of(conn, sid), job_title, stage, at, 'command', False)
         if after:
             store.set_after(conn, number, after)
     return number

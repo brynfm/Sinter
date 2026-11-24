@@ -1,8 +1,12 @@
 """Tests for `board`: one compact page on what every session in the project is doing, for the coordinator."""
 import pytest
 
+from datetime import timedelta
+
 import sessions
 import sessions_store as store
+from sessions_base import _stamp, PASSED_OVER_HOURS
+from sessions_files import project_agents
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
 from sessions import Space, State
@@ -30,7 +34,7 @@ def test_the_board_shows_each_sessions_state_status_requests_and_wait_never_thei
     put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'))
     text = board(tmp_path, sid=SID_C, pid=102)
     assert text.splitlines()[0].startswith('Acme: no coordinator. ')
-    assert 'guns (busy; status 12 min old): attachments plan, task 5' in text
+    assert 'guns (busy; status 12 min old; 3 ready): attachments plan, task 5' in text  # final review I1
     assert '  next: j2 task 6 [delivers]; j3 task 7' in text  # stage 4: j1 is ships' request
     assert '  open: 1 from ships: fit the craft guns (' in text
     assert 'ships (idle; no status)' in text and '  waits on guns: fit the craft guns' in text
@@ -617,7 +621,7 @@ def _can_close(root, sid, pid=101, minutes=None, work=0, **record):
     directory = sessions.build_directory(root, env, NOW, lambda p, s: State.RUNNING, caller=caller)
     row = next(row for row in directory.running if row.session_id == sid)
     return sessions.can_close(row, sessions.project_coordinator(caller.root), directory,
-                              sessions.load_session_files(caller.root), work, NOW)
+                              sessions.load_session_files(caller.root), work, NOW, project_agents(caller.root))
 
 
 def test_can_close_exclusions(tmp_path):
@@ -645,6 +649,14 @@ def test_can_close_exclusions(tmp_path):
     coordinator_file(tmp_path, SID_C, 102, START + 102)
     assert _can_close(tmp_path, SID_B) is True
     assert _can_close(tmp_path, SID_C, pid=102) is False  # the coordinator
+    # final review I3: an idle main loop while its agents run is still working: closing the tab would lose their run
+    sessions.run_agents(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, 1)
+    assert _can_close(tmp_path, SID_B) is False
+    from test_board_json import board_json, session
+    assert session(board_json(tmp_path), 'ships')['canClose'] is False
+    assert not [line for line in board(tmp_path).splitlines() if line.startswith('can close: ships')]
+    sessions.run_agents(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, 0)
+    assert _can_close(tmp_path, SID_B) is True
 
 
 def test_can_close_is_false_on_an_unverified_row(tmp_path):
@@ -657,7 +669,7 @@ def test_can_close_is_false_on_an_unverified_row(tmp_path):
                                          else State.RUNNING, caller=caller)
     row = next(row for row in directory.running if row.session_id == SID_B)
     assert row.status.endswith(', unverified')
-    assert sessions.can_close(row, None, directory, sessions.load_session_files(caller.root), 0, NOW) is False
+    assert sessions.can_close(row, None, directory, sessions.load_session_files(caller.root), 0, NOW, {}) is False
 
 
 def test_a_parked_closed_session_reads_closed_parked(tmp_path):
@@ -670,3 +682,65 @@ def test_a_parked_closed_session_reads_closed_parked(tmp_path):
                      parks={SID_D: {'by': 'coordinator', 'since': '2026-10-06T19:00:00Z', 'until': None,
                                     'reason': 'review'}})
     assert 'UI: closed, parked' in board(tmp_path).splitlines()
+
+
+# -- j161 final review I1, I2: ready and passed over on the board's rows ----------------------------------------------
+
+def _head(text, name):
+    return next(line for line in text.splitlines() if line.startswith(f'{name} ('))
+
+
+def test_a_running_row_shows_its_ready_count(tmp_path):
+    # I1: the coordinator orders fewest ready first by the board's `N ready`: running rows carry it, brief too
+    from test_board_json import next_status, own_job
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.', status=next_status('recoil', 'spread'))
+    own_job(tmp_path, SID_A, 'the hull', stage='spec')  # UNBUILT: work, never ready
+    for brief in (False, True):
+        text = board(tmp_path, sid=SID_B, pid=101, brief=brief)
+        assert _head(text, 'guns').endswith('; 2 ready): nothing'), _head(text, 'guns')
+        assert 'ready' not in _head(text, 'ships')  # none ready: no count
+
+
+def _hours_ago(hours):
+    return _stamp(NOW - timedelta(hours=hours))
+
+
+def test_a_row_with_ready_work_waiting_past_passed_over_hours_is_marked(tmp_path):
+    # I2: ready work since the oldest ready job's creation, no start since: passed over, text and JSON
+    from test_board_json import board_json, closed_entry, closed_session, own_job, session
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    own_job(tmp_path, SID_A, 'the recoil', at=_hours_ago(PASSED_OVER_HOURS + 6))
+    own_job(tmp_path, SID_A, 'the spread', at=_hours_ago(2))
+    closed_session(tmp_path)
+    own_job(tmp_path, SID_D, 'the panel', at=_hours_ago(PASSED_OVER_HOURS + 1))
+    text = board(tmp_path, sid=SID_B, pid=101)
+    assert f'; 2 ready, passed over {PASSED_OVER_HOURS + 6}h)' in _head(text, 'guns')
+    assert f'open me: UI, 1 ready, passed over {PASSED_OVER_HOURS + 1}h (top: j3 the panel)' in text.splitlines()
+    data = board_json(tmp_path, sid=SID_B, pid=101)
+    assert session(data, 'guns')['passedOver'] == PASSED_OVER_HOURS + 6
+    assert closed_entry(data, SID_D)['passedOver'] == PASSED_OVER_HOURS + 1
+    assert 'passedOver' not in session(data, 'ships')
+
+
+def test_ready_work_younger_than_passed_over_hours_is_not_marked(tmp_path):
+    from test_board_json import board_json, own_job, session
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    own_job(tmp_path, SID_A, 'the recoil', at=_hours_ago(PASSED_OVER_HOURS - 1))
+    assert _head(board(tmp_path, sid=SID_B, pid=101), 'guns').endswith('; no status; 1 ready)')
+    assert 'passedOver' not in session(board_json(tmp_path, sid=SID_B, pid=101), 'guns')
+
+
+def test_a_recent_start_resets_passed_over(tmp_path):
+    # I2: since = the later of the latest start (a grant spent, a wait freed) and the oldest ready job's creation
+    from test_board_json import board_json, own_job, session
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.', starts=[{'day': '', 'task': 'j1', 'at': _hours_ago(PASSED_OVER_HOURS + 9),
+                                                'by': 'grant', 'grant': ''},
+                                               {'day': '', 'task': 'j1', 'at': _hours_ago(3), 'by': 'grant',
+                                                'grant': ''}])
+    own_job(tmp_path, SID_A, 'the recoil', at=_hours_ago(PASSED_OVER_HOURS + 30))
+    assert 'passed over' not in _head(board(tmp_path, sid=SID_B, pid=101), 'guns')
+    assert 'passedOver' not in session(board_json(tmp_path, sid=SID_B, pid=101), 'guns')

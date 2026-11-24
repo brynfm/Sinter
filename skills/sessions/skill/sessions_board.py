@@ -47,11 +47,11 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
-from sessions_day import (_clearance_of, _item_row, _jobs, past_share, _place, _place_name, _releases, reopen_failed,
+from sessions_day import (_clearance_of, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import place_holders, _room
-from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, reopen_failed_text, session_work, top_data,
-                               triage_due, triage_text, Work)
+from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
+                               top_data, triage_due, triage_text, Work)
 
 
 def _board_state(row: Row, now: datetime) -> str:
@@ -385,7 +385,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     spaces = project_spaces(caller.root)
     if not spaces.spaces:
         for row in rows:
-            lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory)
+            lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
+                                      works.get(row.session_id, NO_WORK))
         lines += [line for _, line in gone]
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
@@ -405,7 +406,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                          + (': ' + ', '.join(counts) if counts else ''))
             for row in members:
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
-                                          directory)
+                                          directory, works.get(row.session_id, NO_WORK))
             lines += closed
     if folded:
         lines.append(folded)
@@ -417,10 +418,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
+    agents = project_agents(caller.root)
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
         record = row.record
         if record is not None and record.status_updated_at is not None and can_close(
-                row, coordinator, directory, files, works.get(row.session_id, NO_WORK).work, now):
+                row, coordinator, directory, files, works.get(row.session_id, NO_WORK).work, now, agents):
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
     lines += _triage_lines(coordinator, directory, rows, works, now)
@@ -486,21 +488,22 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
-                     owner: str, directory: Directory) -> list[str]:
-    """A running session on the board: its state and status line, next tasks, park, clearance, stuck line and
-    details."""
+                     owner: str, directory: Directory, work: Work) -> list[str]:
+    """A running session on the board: its state, ready count (`N ready[, passed over Nh]`: the coordinator's order,
+    final review I1 I2) and status line, next tasks, park, clearance, stuck line and details."""
     lines = []
     status = file.status if file is not None else None
     name = row.name or row.short_id
     state = _board_state(row, now)
+    ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
     if status is None:
-        lines.append(f'{name} ({state}; no status)')
+        lines.append(f'{name} ({state}; no status{ready})')
     else:
         stale = ', may be out of date' if _stale(row, status, now) else ''
         doing = status.doing or 'nothing'
         if status.doing and file is not None and file.current_job is not None:
             doing = _doing_with_handle(status.doing, file.current_job)  # R48: a granted handle stays in sight
-        lines.append(f'{name} ({state}; status {_age(status.at, now)} old{stale}): {doing}')
+        lines.append(f'{name} ({state}; status {_age(status.at, now)} old{stale}{ready}): {doing}')
         if status.next:
             lines.append('  next: ' + '; '.join(_with_handles(status, file)[:BOARD_NEXT_MAX]))
     park = park_of(coordinator, row.session_id, file, now)
@@ -554,12 +557,15 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
 
 
 def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
-              work: int, now: datetime) -> bool:
+              work: int, now: datetime, agents: Mapping[str, tuple[int, str]]) -> bool:
     """A running session whose tab can close (j161 spec Part 1, ruling R5): not the coordinator, no work, no grant,
-    idle CLOSE_IDLE_MINUTES+ (as place_holders reads idle: so not busy), no other running session waits on it, not
+    idle CLOSE_IDLE_MINUTES+ (as place_holders reads idle: so not busy), no agent running (`agents`: project_agents;
+    an idle main loop with agents at work is working, final review I3), no other running session waits on it, not
     parked, no unanswered ask. Unverified and empty rows: never."""
     record = row.record
     if record is None or row.empty or row.coordinator or row.status.endswith(', unverified') or work:
+        return False
+    if _agents_running(record, agents.get(row.session_id)):
         return False
     if record.status != 'idle' or record.status_updated_at is None or (
             now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
@@ -943,7 +949,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
         data['reopening'] = reopen_pending(directory, now)
-        data['planNotRunning'] = _plan_not_running(coordinator, directory, files, caller.root)
+        data['planNotRunning'] = _plan_not_running(coordinator, directory, files, works)
         holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
         day = coordinator.day
@@ -1007,8 +1013,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'countsAsWorking': row.session_id in working, 'place': place if row.session_id in working else None,
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
             'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place,
-            'fableMark': marks.get(row.session_id), 'work': work.work, 'ready': work.ready,
-            'canClose': can_close(row, coordinator, directory, files, work.work, now),
+            'fableMark': marks.get(row.session_id), 'work': work.work, 'ready': work.ready, **_passed_data(work),
+            'canClose': can_close(row, coordinator, directory, files, work.work, now, agents),
             'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now)})
     for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
@@ -1028,7 +1034,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    'requests': _requests_data(file),
                                    'queuedJobs': [_queued_data(item, directory) for item in queued],
                                    'openMe': open_me(work, entry.transcript_gone), 'work': work.work,
-                                   'ready': work.ready, **top_data(work),
+                                   'ready': work.ready, **top_data(work), **_passed_data(work),
                                    'triage': _closed_triage(coordinator, directory, entry, work, now),
                                    **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})
@@ -1046,11 +1052,17 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     return data
 
 
+def _passed_data(work: Work) -> dict:
+    """`passedOver` (hours) of a running or closed entry in the board JSON: only once aged (final review I2)."""
+    return {'passedOver': work.passed_over} if work.passed_over is not None else {}
+
+
 def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Mapping[str, SessionFile],
-                      project: Path) -> list[dict]:
-    """Pending plan items whose session is not running and whose named jobs are not all closed (advance's step 2
-    marks those done), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one). id: the
-    closed session's current id when the item names one it had before a /clear (closedBars are keyed by it)."""
+                      works: Mapping[str, Work]) -> list[dict]:
+    """Pending plan items whose session is not running and one of whose named jobs is ready in that session (its
+    `Work.jobs`: an item naming only held, blocked or closed jobs would reopen a tab advance cannot use, final review
+    M-b), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one). id: the closed
+    session's current id when the item names one it had before a /clear (closedBars are keyed by it)."""
     items = [entry for entry in plan_items(coordinator.data)
              if entry['state'] == 'pending' and _item_row(entry, directory) is None]
     if not items:
@@ -1063,9 +1075,9 @@ def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Map
         return next((now_id for now_id in closed
                      if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
 
-    jobs, _ = _jobs(project, [n for entry in items for n in _plan_named(entry['tasks'])])
-    return [{'item': entry['id'], 'id': current(entry['sessionId'])} for entry in items
-            if not all(n not in jobs or jobs[n]['closed_at'] is not None for n in _plan_named(entry['tasks']))]
+    found = [(entry, current(entry['sessionId'])) for entry in items]
+    return [{'item': entry['id'], 'id': sid} for entry, sid in found
+            if set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
 
 
 def _park_data(park: Park) -> dict:
