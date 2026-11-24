@@ -23,7 +23,7 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
-from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
+from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
@@ -47,7 +47,7 @@ from sessions_pace import places_now
 from sessions_park import Park, park_of
 from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
-from sessions_remote import read_remote
+from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
@@ -375,6 +375,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             lines.append(_stuck_line(own.status, owner, directory, own.asks))
         lines += _board_details(own)
     lines.append('')
+    questions = _questions_line(_ask_summary(directory, _shown_asks(directory), now), now)
+    if questions:  # j171 D4: above the rows whose asks it counts
+        lines.append(questions)
     rows = [row for row in directory.running
             if (holder is None or row.session_id != holder.session_id) and not row.empty]
     empty = sum(1 for row in directory.running if row.empty)
@@ -710,9 +713,47 @@ def _requests_data(file: SessionFile | None) -> list[dict]:
             for entry in (file.backlog if file is not None else ())]
 
 
-def _asks_data(file: SessionFile | None, record: Record | None, now: datetime) -> list[dict]:
+def _shown_asks(directory: Directory) -> list[list[tuple[SessionFile, Ask]]]:
+    """j171 D3, D4: the asks on the board that wait on the user, as the user's items: running sessions only, answered
+    ones left out (the page's openAsksOf), grouped once by the one rule (`group_asks`)."""
+    found = [(file, ask) for row in directory.running if not row.empty
+             for file in [directory.files.get(row.session_id)] if file is not None for ask in asks_on_user(file.asks)]
+    return group_asks(found)
+
+
+def _same_as(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]]) -> dict[tuple[str, int], str]:
+    """j171 D3: each duplicate (not a group's oldest) -> `NAME aN` of its group's oldest."""
+    return {(file.session_id, ask.id): f'{_asker_name(directory, group[0][0])} a{group[0][1].id}'
+            for group in groups for file, ask in group[1:]}
+
+
+def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]], now: datetime) -> dict:
+    """j171 D4 `askSummary`: the user's items open (a group once, later ones in), those asked on `now`'s local day
+    (by the group's oldest), and the oldest item."""
+    firsts = [group[0] for group in groups]
+    today = now.astimezone().date()
+    moments = [_parse_moment(ask.at) for _, ask in firsts]
+    oldest = min(firsts, key=lambda item: (item[1].at, item[1].id), default=None)
+    return {'open': len(firsts), 'newToday': sum(1 for moment in moments
+                                                 if moment is not None and moment.astimezone().date() == today),
+            'oldest': None if oldest is None else {'name': _asker_name(directory, oldest[0]), 'id': oldest[1].id,
+                                                   'at': oldest[1].at}}
+
+
+def _questions_line(summary: dict, now: datetime) -> str | None:
+    """j171 D4: the text board's one line on the user's open questions; none when there are none."""
+    oldest = summary['oldest']
+    if not summary['open'] or oldest is None:
+        return None
+    return (f"Questions: {summary['open']} open ({summary['newToday']} new today); "
+            f"oldest {oldest['name']} a{oldest['id']}, {_age(oldest['at'], now)}.")
+
+
+def _asks_data(file: SessionFile | None, record: Record | None, now: datetime,
+               same_as: Mapping[tuple[str, int], str] | None = None) -> list[dict]:
     """A session's asks (j441): a command or, `run` empty, a question; `now` for a turn's question its session has
-    taken no turn since: the prompt is waiting on the user's reply now (j444), not only something still owed."""
+    taken no turn since: the prompt is waiting on the user's reply now (j444), not only something still owed.
+    j171: `later` only when set; `sameAs` (`same_as`, from `_same_as`) only on another running session's duplicate."""
     changed = record.status_updated_at if record is not None and record.status != 'busy' else None
     out = []
     for item in file.asks if file is not None else ():
@@ -721,6 +762,11 @@ def _asks_data(file: SessionFile | None, record: Record | None, now: datetime) -
         out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job, 'blocks': item.blocks,
                     'turn': item.turn, 'dialog': item.dialog, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
                     'answered': bool(item.answer)})
+        if item.later:
+            out[-1]['later'] = True
+        same = (same_as or {}).get((file.session_id, item.id)) if file is not None else None
+        if same is not None:
+            out[-1]['sameAs'] = same
     return out
 
 
@@ -980,6 +1026,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'projectMode': {'mode': read_mode(caller.root), 'dayStart': read_day_start(caller.root),
                         'label': mode_label(caller.root)}}
     spaces = project_spaces(caller.root)
+    shown = _shown_asks(directory)  # j171: grouped once for the whole board
+    same_as = _same_as(directory, shown)
+    data['askSummary'] = _ask_summary(directory, shown, now)
     data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
@@ -1020,7 +1069,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'stuck': own.status.stuck if own is not None and own.status is not None else '',
             'stuckKind': _stuck_kind(_file_status(own)),
             'stuckAnswered': answered_stuck(_file_status(own), own.asks if own is not None else ()),  # j142, j145
-            'open': _requests_data(own), 'waitsOn': _wait_data(own, directory), 'asks': _asks_data(own, holder, now),
+            'open': _requests_data(own), 'waitsOn': _wait_data(own, directory), 'asks': _asks_data(own, holder, now, same_as),
             **_graph_facts(next((row for row in directory.running
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
@@ -1086,7 +1135,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                                    'grantedAt': grant.granted,
                                                    'jobs': sorted(grant_job_ids(grant.tasks))},
             'open': _requests_data(file), 'waitsOn': _wait_data(file, directory),
-            'asks': _asks_data(file, record, now),
+            'asks': _asks_data(file, record, now, same_as),
             'queued': [_queued_data(item, directory) for item in _queued_of(coordinator, row.session_id, file)],
             'countsAsWorking': row.session_id in working, 'place': place if row.session_id in working else None,
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),

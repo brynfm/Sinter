@@ -417,7 +417,8 @@ def test_the_board_without_spaces_is_unchanged(tmp_path):
     # Captured whole at 142fbca, before the board learned spaces (plan review R-M8); the first line carries the time.
     mixed_crew(tmp_path)
     assert board(tmp_path).split('\n', 1)[1] == (
-        'Day: none open.\n\nguns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
+        'Day: none open.\n\nQuestions: 1 open (1 new today); oldest guns a1, 10 min.\n'  # j171 D4
+        'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
         '  waits on guns: fit the craft guns\nopen me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161
         '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
@@ -429,6 +430,7 @@ def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
                 Space('Interface', 'screens.', ('ui',)))
     assert board(tmp_path).split('\n', 1)[1] == (
         'Day: none open.\n\n'
+        'Questions: 1 open (1 new today); oldest guns a1, 10 min.\n'  # j171 D4
         '[Game] 2 running: 1 busy, 2 wait on the user\n'
         'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
