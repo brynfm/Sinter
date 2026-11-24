@@ -714,7 +714,8 @@ def _reached_finish(history: Sequence, stage: str) -> datetime | None:
 def _last_job_commit(repo: Path, number: int, since: datetime | None = None) -> datetime | None:
     """When the newest commit on any branch whose subject ends `(jN)` was made, from `since` on when given (the walk
     stops there); None with none, no git, or git past STALE_GIT_SECONDS. Any author: git cannot tell which session
-    made a commit; the job's number stands for its owner (review m3)."""
+    made a commit; the job's number stands for its owner (review m3). A timeout reads as no commit: `jobs --stale`
+    then says `last commit none` (N4)."""
     said = _git(repo, 'log', '--all', f'--max-count={STALE_GIT_CANDIDATES}', '--format=%ct%x09%s', '-E',
                 f'--grep=\\(j{number}\\)$', *([f'--since={_stamp(since)}'] if since is not None else []),
                 timeout=STALE_GIT_SECONDS)
