@@ -103,11 +103,21 @@ def test_phone_list_has_no_when_you_can_header_without_a_later_ask(crewed, capsy
 
 # -- the buzz --------------------------------------------------------------------------------------------------------
 
-def test_a_later_ask_is_never_buzzed_nor_makes_idle_but_is_kept_as_buzzed(crewed, capsys):
+def test_a_later_ask_is_never_buzzed_nor_makes_idle_nor_marks_buzzed(crewed, capsys):
     remote(crewed, 'on')
     say(crewed, SID_A, 100, SIGHT, later=True)
     assert buzzed(crewed, capsys) == []
-    assert sessions_remote.read_remote(project(crewed)).buzzed == (f'{SID_A}#1',)
+    assert sessions_remote.read_remote(project(crewed)).buzzed == ()
+
+
+def test_a_blocking_ask_joining_a_buzzed_later_group_is_said_once(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT, later=True)
+    assert buzzed(crewed, capsys) == []
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
+    assert buzzed(crewed, capsys) == ['1 new for you:', f'guns: {SIGHT} (also ships)',
+                                      'Idle: every session waits on you.']
+    assert buzzed(crewed, capsys) == []
 
 
 def test_a_group_with_a_member_buzzed_before_is_not_new(crewed, capsys):

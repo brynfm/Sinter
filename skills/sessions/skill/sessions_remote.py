@@ -266,7 +266,8 @@ def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinat
     """What is new for the phone since the last buzz, and the switch as it stands after saying it."""
     groups = group_asks(_open_asks(directory, files))
     keys = [[f'{file.session_id}#{ask.id}' for file, ask in group] for group in groups]
-    # j171 D2, D3: an item is new when none of its members was buzzed; a later-only item is never said, yet kept
+    # j171 D2, D3: an item is new when none of its members was buzzed; a later-only item is never said nor kept, so a
+    # blocking ask joining it later is new
     new = [group for group, members in zip(groups, keys)
            if _blocking(group) and not any(key in remote.buzzed for key in members)]
     lines = [f'{len(new)} new for you:'] if new else []
@@ -284,7 +285,8 @@ def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinat
             and not any(map(_is_busy, _others(directory)))):
         lines.append('Idle: every session waits on you.')
         idle_day = today
-    after = dataclasses.replace(remote, buzzed=tuple(key for members in keys for key in members), buzzed_day=buzzed_day, idle_day=idle_day)
+    kept = tuple(key for group, members in zip(groups, keys) if _blocking(group) for key in members)
+    after = dataclasses.replace(remote, buzzed=kept, buzzed_day=buzzed_day, idle_day=idle_day)
     return [_cut(line) for line in lines], after
 
 
