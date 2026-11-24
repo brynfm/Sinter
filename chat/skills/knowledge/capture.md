@@ -18,7 +18,10 @@ Steps:
    on one subject becomes a contradiction later.
 3. Grade the evidence: one measurement = a measurement (number, conditions, date); a rule needs its mechanism;
    cause unknown -> say so.
-4. Write it in the store's shape (below).
+4. Write it in the store's shape (below). A mistake (CLAUDE.md or area rule) ends with its guard: look for the
+   test or hook that would have caught it, add one when cheap, then end the entry with
+   `Guard: <test or hook: path, name>`, or `Guard: none: <why no test or hook can>`. A lesson only a reader's memory
+   keeps happens again.
 5. `python <skill folder>/knowledge.py index`, then `python <skill folder>/knowledge.py check`; fix every error you caused.
 6. Report what went where. Commit as the project's rules say.
 
