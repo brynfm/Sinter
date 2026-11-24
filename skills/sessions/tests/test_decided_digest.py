@@ -327,7 +327,7 @@ def test_upgrade_14_to_15_adds_key_flag_null_for_existing_rows(tmp_path):
     conn.execute('ALTER TABLE sessions DROP COLUMN key_flag')
     conn.execute('PRAGMA user_version = 14')
     store.upgrade(conn, 14)
-    assert store.version(conn) == store.SCHEMA_VERSION == 15
+    assert store.version(conn) == store.SCHEMA_VERSION  # through 15 (key_flag) and every later step
     assert conn.execute('SELECT key_flag FROM sessions WHERE id = ?', (owner,)).fetchone()[0] is None
     store.set_key_flag(conn, SID_B, True)
     store.set_key_flag(conn, SID_A, False)
@@ -352,7 +352,7 @@ def test_a_v14_file_opened_for_writing_is_backed_up_and_upgraded_with_key_flag_n
     with sessions._writing(folder) as writing:
         assert store.version(writing) == store.SCHEMA_VERSION
         assert writing.execute('SELECT key_flag FROM sessions').fetchone()[0] is None
-    [backup] = (path.parent / 'backup').glob('pre-v15-*.db')
+    [backup] = (path.parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db')
     copy = store.connect(backup)
     assert store.version(copy) == 14
     copy.close()
