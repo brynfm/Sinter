@@ -544,7 +544,7 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
 
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
              turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None, *,
-             project: Path, dialog: bool = False) -> int | None:
+             project: Path, dialog: bool = False, later: bool = False) -> int | None:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
     (given its detail and at-PC flag now, if any). Full (ASKS_MAX), a turn's ask makes room by dropping the oldest
     turn's ask; anything else gets None. `blocks`: the job it holds (--job); never on a turn's ask. A new id passes
@@ -557,6 +557,9 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
         same.update({**({'detail': detail} if detail else {}), **({'atPc': True} if at_pc else {}),
                      **(tie if not same.get('turn') else {}),
                      **({'dialog': True} if dialog and same.get('turn') else {})})
+        if not same.get('turn'):  # j171 D1: asked again, it takes the new marking; a turn's ask always blocks
+            same.pop('later', None)
+            same.update({'later': True} if later else {})
         return same['id']
     if len(asks) >= ASKS_MAX:
         oldest = next((item for item in asks if item.get('turn')), None) if turn else None
@@ -568,7 +571,7 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
                  **({'turn': True} if turn else {}), **({'dialog': True} if dialog and turn else {}),
                  **({'detail': detail} if detail else {}),
-                 **({'atPc': True} if at_pc else {}), **tie})
+                 **({'atPc': True} if at_pc else {}), **tie, **({'later': True} if later and not turn else {})})
     payload['askLast'] = number
     return number
 
@@ -589,7 +592,7 @@ def _unstick_answered(payload: dict, answered: Iterable[str], ids: Iterable[int]
 
 def _ask_line(item: Ask) -> str:
     return (f'a{item.id} ({_clock(item.at)}) {item.why}' + (f': {item.run}' if item.run else '')
-            + (f' (answered: sessions.py ask --answer a{item.id})' if item.answer else ''))
+            + (' (when you can)' if item.later else '') + (f' (answered: sessions.py ask --answer a{item.id})' if item.answer else ''))
 
 
 def _ask_number(raw: str, flag: str) -> int:
@@ -701,7 +704,7 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
 def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: str | None, why: str | None,
              done: str | None, ran: str | None, also: bool, state_of: Callable[[int, int | None], State],
              detail: str | None = None, at_pc: str | None = None, answer: str | None = None,
-             text: str | None = None) -> int:
+             text: str | None = None, later: bool = False) -> int:
     """`ask --for SESSION` (j533): the coordinator's question that is a session's goes on that session's card, so the
     user sees it once, beside the work it holds. Questions only: a command's ask holds its asker's task (CIDE #17), so
     the session asks for its own. The same question again (its stuck line on the user is one: j444) is the ask already
@@ -775,7 +778,8 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
                       f'{_ask_ids(held)}. One must be done first.')
     with _writing(caller.root) as conn:  # d111: the id is taken in the write that stores the ask
         number_given = store.add_ask(conn, who.session_id, {'why': line, 'at': _stamp(now), 'job': target.current_job,
-                                                            'detail': full, 'atPc': at_pc is not None})
+                                                            'detail': full, 'atPc': at_pc is not None,
+                                                            'later': later})
     stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
@@ -811,7 +815,7 @@ def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None
 def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, why: str | None, done: str | None,
             state_of: Callable[[int, int | None], State] = process_state, ran: str | None = None,
             for_session: str | None = None, also: bool = False, detail: str | None = None, at_pc: str | None = None,
-            answer: str | None = None, text: str | None = None, job: str | None = None) -> int:
+            answer: str | None = None, text: str | None = None, job: str | None = None, later: bool = False) -> int:
     """`ask`: what the user must do or answer, kept in this session's own file for the board's Needs you until it is
     marked done, whatever turns come between (j441, j444): a command the sandbox refused (`--run`, which the side bar
     types unrun into the session's terminal), or a question or decision (`--why` alone). `--done` once they ran or
@@ -822,6 +826,9 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     `--answer ID`: the user's words the coordinator relayed, read once, then the ask is done. `--job jN` (j68 T5): the
     job the ask holds; in autonomous mode only that job's plan items wait.
     `at_pc`: None absent, '' the flag on a new ask, else an ask id to mark (with --for only)."""
+    if later and (why is None and run is None or done is not None or ran is not None or answer is not None):
+        raise Refusal('--later goes with --why or --run (with --for SESSION, --why): a question the work carries on '
+                      'without, answered when the user can.')
     if job is not None and (for_session is not None or (why is None and run is None)):
         raise Refusal('--job goes with --why or --run on your own ask: the job it holds.')
     if also and (for_session is None or why is None):
@@ -838,7 +845,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
         raise Refusal('--detail and --at-pc go with --why: the question, its options, and whether it needs the PC.')
     if for_session is not None:
         return _ask_for(root, env, now, for_session, run, why, done, ran, also, state_of, detail=detail, at_pc=at_pc,
-                        answer=answer, text=text)
+                        answer=answer, text=text, later=later)
     if (done is not None or ran is not None) and (run is not None or why is not None):
         raise Refusal(f'ask --{"done" if done is not None else "ran"} takes no --run or --why: it marks asks the user '
                       'ran or answered.')
@@ -910,7 +917,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
             taken = [(file, item) for file, item in copies if _holds_role(file.session_id, file, coordinator)]
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied,
-                      project=caller.root)
+                      project=caller.root, later=later)
     if number is None:
         raise Refusal(f'At most {ASKS_MAX} things wait for the user: you have {_ask_ids(asks)}. Mark the ones '
                       'done with ask --done <id> first.')
