@@ -43,3 +43,4 @@ Installing CIDE on a machine (`setup-cide` skill): this file is for changing CID
 - Area rules, load by `paths:`:
   - `.claude/rules/areas/mods.md`: mods build, validate, board install, kit limits.
   - `.claude/rules/areas/skill-files.md`: test-enforced caps and flag lists on skill text.
+  - `.claude/rules/areas/launch.md`: checklist before a new hook, mod or skill first ships.

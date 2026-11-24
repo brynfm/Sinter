@@ -35,3 +35,9 @@ def test_mode_files_name_cli_commands_that_exist():
     for path in [SKILL / 'SKILL.md', *(SKILL / f'{mode}.md' for mode in MODES)]:
         named |= set(re.findall(r'knowledge\.py (\w+)', path.read_text(encoding='utf-8')))
     assert named and named <= set(action.choices), named - set(action.choices)
+
+
+def test_capture_ends_a_mistake_with_its_guard():
+    # j170 (SRE item 1): a recorded mistake names the test or hook that now prevents it, or why none can
+    text = (SKILL / 'capture.md').read_text(encoding='utf-8')
+    assert '`Guard: <test or hook: path, name>`' in text and '`Guard: none: <why no test or hook can>`' in text
