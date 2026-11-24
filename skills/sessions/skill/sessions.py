@@ -93,7 +93,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_next               a session's next lines as jobs
     sessions_work               adopt, forget, recover-prompt, queue, job, jobs
     sessions_day                day, budget, usage, requests, grant, park; day roll (j68)
-    sessions_board              board, here, state, reach
+    sessions_board              board, here, state, reach, close-ask (j169)
     sessions_publish            board --publish
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
@@ -194,7 +194,7 @@ from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_
 from sessions_fable import run_fable
 from sessions_key import run_key
 from sessions_mode import permission_denial
-from sessions_board import run_board, run_here, run_reach, run_state
+from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
@@ -506,6 +506,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                        args.phase, args.after, agent_seen=args.agent_seen, why=args.why)
     if args.command == 'triage':
         return run_triage(root, env, now, args.words)
+    if args.command == 'close-ask':
+        return run_close_ask(root, env, now, args.session)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -796,6 +798,9 @@ def build_parser() -> argparse.ArgumentParser:
                               'one; none clears it')
     triaging = commands.add_parser('triage', help='done: end of a triage turn, stamps today so the board stops asking')
     triaging.add_argument('words', nargs='*', help='done')
+    closing = commands.add_parser('close-ask', help="ask the board extension to close a session's tab the board marks "
+                                                    "auto close (the user away, reopened by the coordinator, idle)")
+    closing.add_argument('session', help='the session: its name, or the start of its id')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')

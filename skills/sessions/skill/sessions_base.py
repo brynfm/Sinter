@@ -55,6 +55,13 @@ REOPEN_WAIT_MINUTES = 10
 REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by renaming it to
 REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: same content; holds the place until registered or the wait passes
 REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
+# j169: the coordinator opens and closes tabs while the user is away. Same dashboard folder. The claude-board extension
+# writes presence (a project window focused: the user is at the PC) and what it opened; Python owns every rule on them.
+PRESENT_MINUTES = 10  # a focus this recent = present: remote stays on after return until a prompt elsewhere (D1)
+PRESENCE_FILE = 'presence.json'  # {at: ISO}: the extension, on focus gain and each minute while focused
+OPENED_FILE = 'opened.json'  # {id: openedAt ms}: the extension's reopens; only such sessions may auto close (D3)
+CLOSE_FILE = 'close.json'  # {id, at}: `sessions.py close-ask` writes (D5); the extension that opened that tab claims it
+CLOSE_CLAIMED_FILE = 'close.claimed.json'  # the claim: close.json renamed, same content (D7)
 ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list'}
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
 BUSY = 'The sessions database is busy (another write holds it): try again in a moment.'

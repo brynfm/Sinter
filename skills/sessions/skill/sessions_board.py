@@ -16,20 +16,21 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
-    CLOSE_IDLE_MINUTES, REOPEN_WAIT_MINUTES,
+    CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, PRESENCE_FILE, PRESENT_MINUTES, REOPEN_WAIT_MINUTES,
     _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, grant_job_ids,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES, Warmth)
 from sessions_files import (answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
-                            project_limits, project_usage, _reading, SessionFile, Status)
+                            project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
     build_directory, Caller, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
+    resolve_session,
     _owner_name, Row, send_address, _session_caller, _waits_on)
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
@@ -47,7 +48,7 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
-from sessions_day import (_clearance_of, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
+from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import place_holders, _room
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
@@ -383,10 +384,16 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                                           entry.session_id in failed)]
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
+    agents = project_agents(caller.root)
+    lookout = away_of(caller.root, now)
+    closing = {row.session_id for row in rows if lookout.away and auto_close(
+        row, directory.files.get(row.session_id), can_close(row, coordinator, directory, files,
+                                                            works.get(row.session_id, NO_WORK).work, now, agents),
+        lookout)}  # j169 D9
     if not spaces.spaces:
         for row in rows:
             lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
-                                      works.get(row.session_id, NO_WORK))
+                                      works.get(row.session_id, NO_WORK), row.session_id in closing)
         lines += [line for _, line in gone]
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
@@ -406,7 +413,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                          + (': ' + ', '.join(counts) if counts else ''))
             for row in members:
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
-                                          directory, works.get(row.session_id, NO_WORK))
+                                          directory, works.get(row.session_id, NO_WORK), row.session_id in closing)
             lines += closed
     if folded:
         lines.append(folded)
@@ -418,7 +425,6 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
-    agents = project_agents(caller.root)
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
         record = row.record
         if record is not None and record.status_updated_at is not None and can_close(
@@ -488,14 +494,16 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
-                     owner: str, directory: Directory, work: Work) -> list[str]:
+                     owner: str, directory: Directory, work: Work, closing: bool = False) -> list[str]:
     """A running session on the board: its state, ready count (`N ready[, passed over Nh]`: the coordinator's order,
-    final review I1 I2) and status line, next tasks, park, clearance, stuck line and details."""
+    final review I1 I2), `auto close` (`closing`: j169 D9) and status line, next tasks, park, clearance, stuck line
+    and details."""
     lines = []
     status = file.status if file is not None else None
     name = row.name or row.short_id
     state = _board_state(row, now)
     ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
+    ready += '; auto close' if closing else ''
     if status is None:
         lines.append(f'{name} ({state}; no status{ready})')
     else:
@@ -575,6 +583,54 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
             and row.session_id not in directory.waits.values()
             and park_of(coordinator, row.session_id, file, now) is None
             and not asks_on_user(file.asks if file is not None else ()))
+
+
+@dataclasses.dataclass(frozen=True)
+class Away:
+    """j169 D1, D3: whether the user is away, and what auto close reads. `since_ms`: remote's switch-on, ms, None when
+    off or unknown; `opened`: OPENED_FILE, {id: openedAt ms}."""
+    away: bool
+    present: bool
+    since_ms: int | None
+    opened: Mapping[str, int]
+
+
+def _ms(moment: datetime) -> int:
+    return round(moment.timestamp() * 1000)
+
+
+def away_of(project: Path, now: datetime) -> Away:
+    """Away = remote on AND not present (j169 D1). Present = PRESENCE_FILE's `at` within PRESENT_MINUTES (ahead of
+    now, clocks: counts as now); missing or damaged: not present. A damaged OPENED_FILE reads as {}."""
+    remote = read_remote(project)
+    seen = _dashboard_json(project, PRESENCE_FILE)
+    at = _parse_moment(seen.get('at')) if isinstance(seen, dict) else None
+    present = at is not None and now - at <= timedelta(minutes=PRESENT_MINUTES)
+    since = _parse_moment(remote.since) if remote.on else None
+    entries = _dashboard_json(project, OPENED_FILE)
+    opened = {sid: int(at_ms) for sid, at_ms in entries.items()
+              if isinstance(at_ms, (int, float)) and not isinstance(at_ms, bool)} if isinstance(entries, dict) else {}
+    return Away(away=remote.on and not present, present=present, since_ms=_ms(since) if since is not None else None,
+                opened=opened)
+
+
+def coordinator_opened(away: Away, session_id: str, started_at: datetime | None) -> bool:
+    """j169 D3: the extension opened this id in this remote stretch (openedAt >= since) and its process started within
+    REOPEN_WAIT_MINUTES after (ms, ends included). A /clear's new id has no entry; a reload's restart falls past the
+    wait; no startedAt: never."""
+    opened_at = away.opened.get(session_id)
+    if opened_at is None or away.since_ms is None or started_at is None:
+        return False
+    return opened_at >= away.since_ms and opened_at <= _ms(started_at) <= opened_at + REOPEN_WAIT_MINUTES * 60_000
+
+
+def auto_close(row: Row, file: SessionFile | None, closable: bool, away: Away) -> bool:
+    """j169 D4: the coordinator may close this tab now: away, coordinator-opened, can_close (`closable`; never the
+    coordinator), no stuck line, no question (waitingFor): an unattended session waiting on nothing."""
+    record = row.record
+    stuck = file.status.stuck if file is not None and file.status is not None else ''
+    return (away.away and closable and record is not None and record.waiting_for is None and not stuck
+            and coordinator_opened(away, row.session_id, record.started_at))
 
 
 BOARD_STAGES = tuple(reversed(store.STAGES[1:-1]))  # the Jobs block's order: furthest first, gates to spec
@@ -885,6 +941,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     coordinator = project_coordinator(caller.root)
     holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
     you = next((row for row in directory.running if row.is_you), None)
+    lookout = away_of(caller.root, now)
     data: dict = {
         'generatedAt': _stamp(now), 'project': str(caller.root), 'projectName': caller.root.name or str(caller.root),
         'caller': {'name': you.name if you is not None else None, 'id': caller.session_id or None,
@@ -894,10 +951,11 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'usage': None, 'accounts': [], 'jobs': [], 'projects': [], 'contextCap': _context_cap(root),
         'warmMinutes': WARM_MINUTES, 'lineMax': BOARD_LINE_MAX,  # j161: the text board's cut, for the page's open-me text
         'closeIdleMinutes': CLOSE_IDLE_MINUTES,  # j161 4c: the mod's finished-not-closed wait, no TS copy
-        # j161 Part 2: the mod's reopen choice reads these, no TS copy. reopenAttended: false until Task 4b proves the
-        # open takes no focus; reopening: the fresh ask holding a place (reopen_pending); planNotRunning: pending plan
-        # items whose session is not running (advance's blocker 'not running'), in plan order.
-        'reopenWaitMinutes': REOPEN_WAIT_MINUTES, 'reopenAttended': False, 'reopening': None, 'planNotRunning': [],
+        # j161 Part 2: the mod's reopen choice reads these, no TS copy. reopenAttended (j169 D2): an attended project
+        # reopens too while the user is away; reopening: the fresh ask holding a place (reopen_pending);
+        # planNotRunning: pending plan items whose session is not running (advance's blocker 'not running'), in order.
+        'reopenWaitMinutes': REOPEN_WAIT_MINUTES, 'reopenAttended': lookout.away, 'reopening': None,
+        'planNotRunning': [], 'away': lookout.away, 'present': lookout.present,  # j169 D1
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
         'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
         # j68 D6: the mod rolls the day only in mode autonomous; `project` stays the path
@@ -989,6 +1047,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         spoken = _spoken(file, now)
         park = park_of(coordinator, row.session_id, file, now)
         work = works.get(row.session_id, NO_WORK)
+        closable = can_close(row, coordinator, directory, files, work.work, now, agents)
+        started = record.started_at if record is not None else None
         data['sessions'].append({
             'name': row.name, 'id': row.session_id, 'shortId': row.short_id,
             'state': record.status if record is not None else row.status,
@@ -1014,7 +1074,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'spokenAt': _stamp(spoken) if spoken is not None else None, 'space': space_of(spaces, row.name),
             'park': _park_data(park) if park is not None else None, 'holdsPlace': row.session_id in holds_place,
             'fableMark': marks.get(row.session_id), 'work': work.work, 'ready': work.ready, **_passed_data(work),
-            'canClose': can_close(row, coordinator, directory, files, work.work, now, agents),
+            'canClose': closable, 'startedAt': _ms(started) if started is not None else None,  # j169 D3, D4
+            'autoClose': auto_close(row, file, closable, lookout),
             'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now)})
     for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
@@ -1375,4 +1436,31 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
         print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
     else:
         print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env))
+    return 0
+
+
+def run_close_ask(root: Path, env: Mapping[str, str], now: datetime, session: str,
+                  state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`close-ask` (j169 D5): ask the claude-board extension to close a session's tab, only while the board marks it
+    `autoClose`: CLOSE_FILE {id, at}, written whole (temp + replace). The mod and a no-mod coordinator both call it; the
+    tab itself is the extension's (it re-checks on a fresh board)."""
+    caller = find_caller(root, env)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    who = resolve_session(directory, session)
+    data = board_data(root, caller, directory, load_session_files(caller.root), now, state_of, env)
+    if data['coordinator'] is not None and data['coordinator']['id'] == who.session_id:
+        raise Refusal(f'{who.name} is the coordinator: never closed by close-ask.')
+    row = next((item for item in data['sessions'] if item['id'] == who.session_id), None)
+    if row is None or not row['autoClose']:
+        why = ('it is not a session on the board' if row is None
+               else 'the user is not away (remote off, or VS Code focused lately)' if not data['away']
+               else 'it cannot close now (work, agents, a grant, an ask, or idle too briefly)' if not row['canClose']
+               else 'it has a stuck line or a question open' if row['waitingFor'] or (row['status'] or {}).get('stuck')
+               else 'the coordinator did not reopen it in this remote stretch')
+        raise Refusal(f'{who.name} is not marked auto close: {why}.')
+    stamp = now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+    write_atomic(caller.root / FILES_DIR / 'dashboard' / CLOSE_FILE, json.dumps({'id': who.session_id, 'at': stamp}))
+    print(f'Asked to close {who.name}.')
     return 0
