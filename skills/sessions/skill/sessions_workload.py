@@ -5,15 +5,16 @@ Part of sessions.py, one module per area (j207). Low on purpose: sessions_day re
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
-from datetime import datetime
+import sqlite3
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import TRIAGE_OVER, UNBUILT
-from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
+from sessions_base import _parse_stamp, PASSED_OVER_HOURS, TRIAGE_OVER, UNBUILT
+from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, Start, stuck_holds
 from sessions_park import park_of
 
 if TYPE_CHECKING:
@@ -25,13 +26,17 @@ if TYPE_CHECKING:
 class Work:
     """A session's work: its open jobs (queued, backlog, next and own: all rows of `jobs`, each once) + answered asks.
     `ready`: of those, what `advance` could grant now. `top`: the first ready job, `title` its title (None, '': no
-    ready job, or only answered asks); `jobs`: every ready job, for advance's need key."""
+    ready job, or only answered asks); `jobs`: every ready job, for advance's need key. `open_jobs`: open jobs only,
+    no asks (triage counts these). `passed_over`: hours its ready jobs have waited for a start, once past
+    PASSED_OVER_HOURS (final review I2); None under it or none ready."""
     work: int
     ready: int
     top: int | None
     title: str = ''
     jobs: tuple[int, ...] = ()
     parked: bool = False  # the board says `closed, parked`, not held
+    open_jobs: int = 0
+    passed_over: int | None = None
 
 
 NO_WORK = Work(0, 0, None)
@@ -84,8 +89,21 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
                                        if number not in held and number not in blocked and row['stage'] not in UNBUILT]
             out[session_id] = Work(work=len(jobs) + answered, ready=0 if holds else len(ready) + answered,
                                    top=ready[0]['id'] if ready else None, title=ready[0]['title'] if ready else '',
-                                   jobs=tuple(row['id'] for row in ready), parked=parked)
+                                   jobs=tuple(row['id'] for row in ready), parked=parked, open_jobs=len(jobs),
+                                   passed_over=_passed_over(ready, file.starts if file is not None else (), now))
     return out
+
+
+def _passed_over(ready: Iterable[sqlite3.Row], starts: Iterable[Start], now: datetime) -> int | None:
+    """j161 4a aging (final review I2): whole hours since the later of the session's latest start (`go`: a grant
+    spent, a wait freed, an adoption) and its oldest ready job's creation, once over PASSED_OVER_HOURS; None under it,
+    or with no ready job (answered asks alone carry no creation). Unreadable stamps are skipped."""
+    created = [moment for row in ready if (moment := _parse_stamp(row['created_at'])) is not None]
+    if not created:
+        return None
+    since = max([min(created), *(moment for start in starts if (moment := _parse_stamp(start.at)) is not None)])
+    waited = now - since
+    return int(waited.total_seconds() // 3600) if waited > timedelta(hours=PASSED_OVER_HOURS) else None
 
 
 def open_me(work: Work, transcript_gone: bool) -> bool:
@@ -93,10 +111,15 @@ def open_me(work: Work, transcript_gone: bool) -> bool:
     return work.ready > 0 and not transcript_gone
 
 
+def ready_text(work: Work) -> str:
+    """`N ready`, with `, passed over Nh` once aged (final review I1, I2): a running row's head and the open-me line."""
+    return f'{work.ready} ready' + (f', passed over {work.passed_over}h' if work.passed_over is not None else '')
+
+
 def open_me_text(name: str, work: Work, coordinator: bool = False) -> str:
     """The board's and advance's line for a closed session to open (spec Part 1, ruling R9)."""
     top = f' (top: j{work.top} {work.title})' if work.top is not None else ''
-    return f'open me: {name}{" (coordinator)" if coordinator else ""}, {work.ready} ready{top}'
+    return f'open me: {name}{" (coordinator)" if coordinator else ""}, {ready_text(work)}{top}'
 
 
 def reopen_failed_text(name: str) -> str:
@@ -122,15 +145,16 @@ def _stamps_of(data: Mapping, ids: set[str]) -> list[tuple[str, int]]:
 
 
 def triage_due(coordinator: Coordinator | None, ids: set[str], work: Work, now: datetime) -> bool:
-    """j161 4b: more than TRIAGE_OVER open jobs, and no triage stamped today (`triage done`) unless the count rose by
-    TRIAGE_OVER // 2 since it (R7: the stamp lives in the coordinator's data, `triage: {conversationId: {date, count}}`).
-    No coordinator: no triage (the stamp has no home)."""
-    if coordinator is None or work.work <= TRIAGE_OVER:
+    """j161 4b: more than TRIAGE_OVER open jobs (asks not counted, M-c), and no triage stamped today (`triage done`)
+    unless the count rose by TRIAGE_OVER // 2 since it (R7: the stamp lives in the coordinator's data,
+    `triage: {conversationId: {date, count}}`). No coordinator: no triage (the stamp has no home)."""
+    if coordinator is None or work.open_jobs <= TRIAGE_OVER:
         return False
     today = now.astimezone().date().isoformat()
     stamped = [count for date, count in _stamps_of(coordinator.data, ids) if date == today]
-    return not stamped or work.work >= max(stamped) + TRIAGE_OVER // 2
+    return not stamped or work.open_jobs >= max(stamped) + TRIAGE_OVER // 2
 
 
 def triage_text(name: str, work: Work) -> str:
-    return f'triage: {name} holds {work.work} open jobs (over {TRIAGE_OVER})'
+    """Open jobs only (final review M-c): an answered ask is work, never a job to triage."""
+    return f'triage: {name} holds {work.open_jobs} open jobs (over {TRIAGE_OVER})'

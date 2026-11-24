@@ -50,6 +50,23 @@ def test_triage_line_not_at_the_cap(tmp_path):
     assert session(data, 'guns')['triage'] is False and session(data, 'ships')['triage'] is False
 
 
+def test_triage_counts_jobs_never_answered_asks(tmp_path):
+    # final review M-c: an answered ask is work (it waits on the session), not an open job: at the cap, no triage
+    setup_project(tmp_path, jobs=OVER)
+    put_file(tmp_path, SID_A, 'Guns.', asks=[{'id': 1, 'run': '', 'why': 'Which way?', 'at': '2026-10-06T19:50:00Z'}],
+             askLast=1)
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 1, 'Left.', '2026-10-06T19:55:00Z', SID_C)
+    guns = session(board_json(tmp_path, sid=SID_C, pid=102), 'guns')
+    assert (guns['work'], guns['triage']) == (OVER + 1, False)
+    assert triage_lines(board(tmp_path, sid=SID_C, pid=102)) == []
+    own_job(tmp_path, SID_A, 'one more')
+    line = f'triage: guns holds {OVER + 1} open jobs (over {OVER})'
+    assert triage_lines(board(tmp_path, sid=SID_C, pid=102)) == [line]
+    assert cli(tmp_path, 'triage', 'done', **GUNS) == 0  # the stamp counts jobs too: OVER + 1, not OVER + 2
+    assert read_coordinator(tmp_path)['triage'] == {SID_A: {'date': TODAY, 'count': OVER + 1}}
+
+
 def test_triage_needs_a_coordinator(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Guns.')

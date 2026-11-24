@@ -371,7 +371,8 @@ def test_the_coordinator_orders_fewest_ready_first_with_aging_and_keeps_a_grante
     coordinator = ' '.join(text('coordinator.md').split())
     during = coordinator.split('## 4. During the day')[1].split('\n## ')[0]
     assert 'fewest ready jobs first' in during and '`N ready`' in during and 'then warm before cold' in during
-    assert 'PASSED_OVER_HOURS' in during and 'passed over' in during
+    # final review I2: the board marks the row (Python reads PASSED_OVER_HOURS); the model compares no number
+    assert 'a row marked `passed over`' in during and 'PASSED_OVER_HOURS' not in during
     assert 'keeps its place until its ready work is 0 or the user moves it' in during
     assert '`triage:`' in during and 'triage your jobs: read triage.md' in during
     assert 'approved work in progress' in during and 'priority first' in during

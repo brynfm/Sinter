@@ -11,7 +11,8 @@ PRIMITIVES = {'string': str, 'number': (int, float), 'boolean': bool}
 # j161 ruling R6: fields sessions.py writes before board.ts has them, by parent and field (`_ahead`: a board under
 # another type, `here`'s session too), typed here until then; once board.ts names a field, board.ts's type is the one
 # checked.
-AHEAD: dict[str, tuple] = {}  # empty: board.ts names every field (j161 2b typed triage)
+AHEAD: dict[str, tuple] = {  # j161 final review I2: hours, set only once aged; F2 types it in board.ts
+    'sessions.passedOver': ('ref', 'number'), 'notRunning.passedOver': ('ref', 'number')}
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 
 
