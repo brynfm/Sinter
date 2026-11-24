@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
-import { DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice, reopenWritten, wakePrompt, type Inputs, type Memory,
-  type ReopenMemory } from '../hooks/decide.ts'
+import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice,
+  reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
 const MIN = 60_000
 const NOW = Date.parse('2026-10-13T20:00:00Z')
@@ -2047,11 +2047,105 @@ describe('reopen on grant', () => {
     expect(target(reopenBoard({ reopenWaitMinutes: undefined }))).toBe(null)
   })
 
+  // j169 review I1: a reopen seen running is forgotten, so a session closed again the same day can be reopened again.
+  test('test_reopen_again_after_close: a reopen seen running is forgotten; closed again that day, it is the target again', () => {
+    let reopens = reopenWritten(reopenWritten({}, 'ui-0000', '2026-10-13', NOW - 30 * MIN), 'ui-0000', '2026-10-13', NOW - 15 * MIN)
+    const running = reopenBoard({ closedBars: [bar('map')], planNotRunning: [{ item: 'p2', id: 'map-0000' }] })
+    running.sessions.push(session('ui'))
+    reopens = reopenChoice(running, reopens, NOW).reopens
+    expect(reopens['ui-0000']).toBeUndefined()
+    expect(target(reopenBoard(), reopens, NOW + 2 * MIN)).toBe('ui-0000') // closed again: its tries start over
+  })
+
   test('memory keeps today only; fresh memory has no reopens', () => {
     expect(freshMemory().reopens).toEqual({})
     const old = { 'ui-0000': { day: '2026-10-12', attempts: 2, at: NOW - DAY } }
     const choice = reopenChoice(reopenBoard(), old, NOW)
     expect(choice.reopens).toEqual({})
     expect(choice.target?.id).toBe('ui-0000') // a new day: two more tries
+  })
+})
+
+// j169 D6: the coordinator's tick asks `sessions.py close-ask` for the first running row the board marks autoClose,
+// at most CLOSE_ATTEMPTS per (id, startedAt); the board alone says which rows may close.
+describe('close of an idle reopened session', () => {
+  const STARTED = NOW - 30 * MIN
+  const closing = (name: string, over: Partial<BoardSession> = {}) => session(name, { startedAt: STARTED, autoClose: true, ...over })
+  const closeBoard = (sessions: BoardSession[], over: Partial<Board> = {}): Board => ({ ...board(sessions), away: true, ...over })
+  const chosen = (b: Board, closes: CloseMemory = {}) => closeChoice(b, closes, NOW).target?.id ?? null
+
+  test('none when no running row is autoClose', () => {
+    expect(chosen(closeBoard([session('guns', { startedAt: STARTED, autoClose: false }), session('ui', { startedAt: STARTED })]))).toBe(null)
+  })
+
+  test('the first autoClose row in board order is the target, with its name and startedAt', () => {
+    const b = closeBoard([session('guns', { startedAt: STARTED, autoClose: false }), closing('ui'), closing('map')])
+    expect(closeChoice(b, {}, NOW).target).toEqual({ id: 'ui-0000', name: 'ui', startedAt: STARTED })
+  })
+
+  test('only the coordinator caller chooses', () => {
+    const b = closeBoard([closing('ui')], { caller: { name: 'guns', id: 'guns-0000', isCoordinator: false } })
+    expect(chosen(b)).toBe(null)
+  })
+
+  test('attempts spent for a row -> the next autoClose row; all spent -> none', () => {
+    const b = closeBoard([closing('ui'), closing('map')])
+    const spent: CloseMemory = { 'ui-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS } }
+    expect(chosen(b, spent)).toBe('map-0000')
+    expect(chosen(b, { ...spent, 'map-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS } })).toBe(null)
+    expect(chosen(b, { 'ui-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS - 1 } })).toBe('ui-0000')
+  })
+
+  test('the coordinator is never the target, even marked autoClose', () => {
+    expect(chosen(closeBoard([session('coordinator', { id: 'co', startedAt: STARTED, autoClose: true })]))).toBe(null)
+  })
+
+  test('prune: an entry whose row is gone or whose startedAt changed is dropped; the new run starts over', () => {
+    const closes: CloseMemory = {
+      'ui-0000': { startedAt: STARTED - 60 * MIN, attempts: CLOSE_ATTEMPTS }, // an earlier run of ui
+      'gone-0000': { startedAt: STARTED, attempts: 1 }, // no running row
+      'map-0000': { startedAt: STARTED, attempts: 1 },
+    }
+    const choice = closeChoice(closeBoard([closing('ui'), closing('map')]), closes, NOW)
+    expect(choice.closes).toEqual({ 'map-0000': { startedAt: STARTED, attempts: 1 } })
+    expect(choice.target?.id).toBe('ui-0000')
+  })
+
+  test('closeAsked counts per (id, startedAt): a new startedAt starts at one', () => {
+    let closes = closeAsked({}, 'ui-0000', STARTED)
+    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 1 })
+    closes = closeAsked(closes, 'ui-0000', STARTED)
+    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 2 })
+    expect(closeAsked(closes, 'ui-0000', STARTED + MIN)['ui-0000']).toEqual({ startedAt: STARTED + MIN, attempts: 1 })
+    expect(freshMemory().closes).toEqual({})
+    expect(freshMemory().closeAsked).toEqual({})
+  })
+
+  test('news: an asked session gone from the running rows -> one line, dropped from memory', () => {
+    const told = closedNews(closeBoard([session('guns')]), { 'ui-0000': 'ui' }, { 'ui-0000': { startedAt: STARTED, attempts: 1 } }, [])
+    expect(told.news).toEqual([{ key: 'closed:ui-0000', text: 'closed ui (idle, nothing queued)' }])
+    expect(told.asked).toEqual({})
+  })
+
+  test('news: an asked session still running under its attempts -> kept, no line', () => {
+    const told = closedNews(closeBoard([closing('ui')]), { 'ui-0000': 'ui' }, { 'ui-0000': { startedAt: STARTED, attempts: 1 } }, [])
+    expect(told.news).toEqual([])
+    expect(told.asked).toEqual({ 'ui-0000': 'ui' })
+  })
+
+  test('news: still running with its attempts spent, or as a new run -> dropped silently', () => {
+    const spent = closedNews(closeBoard([closing('ui')]), { 'ui-0000': 'ui' }, { 'ui-0000': { startedAt: STARTED, attempts: CLOSE_ATTEMPTS } }, [])
+    expect(spent).toEqual({ asked: {}, news: [] })
+    const anew = closedNews(closeBoard([closing('ui', { startedAt: STARTED + MIN })]), { 'ui-0000': 'ui' },
+      { 'ui-0000': { startedAt: STARTED, attempts: 1 } }, [])
+    expect(anew).toEqual({ asked: {}, news: [] })
+  })
+
+  test('news: the same key replaced, at most NEWS_KEPT kept', () => {
+    const old = Array.from({ length: 10 }, (_, n) => ({ key: `k${n}`, text: `t${n}` }))
+    const told = closedNews(closeBoard([]), { 'ui-0000': 'ui' }, {}, [...old, { key: 'closed:ui-0000', text: 'older' }])
+    expect(told.news.length).toBe(10)
+    expect(told.news.at(-1)).toEqual({ key: 'closed:ui-0000', text: 'closed ui (idle, nothing queued)' })
+    expect(told.news.filter(n => n.key === 'closed:ui-0000').length).toBe(1)
   })
 })
