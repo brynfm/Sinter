@@ -400,11 +400,12 @@ export const decide = (inputs: Inputs): Decision => {
     raised.push({ who: lead.name, key: `needs:${lead.id}`, sig: text, toast: { title: `${lead.name} needs you`, text } })
   }
   // What a session asks of you (`sessions.py ask`): a command to run or a question (j441), told once each, never a wake;
-  // the session is waiting on the user. A question its stuck line says already has its toast above.
+  // the session is waiting on the user. A question its stuck line says already has its toast above. j171 D2, D3: a
+  // `later` ask (work goes on) or a `sameAs` duplicate (shown once, under the older ask) is never told nor relayed.
   const askers = [...sessions.map(s => ({ id: s.id, name: nameOf(s), title: tagged(s), asks: s.asks, stuck: s.status?.stuck ?? '' })),
     ...(lead ? [{ ...lead, title: lead.name }] : [])] // the coordinator is never in a space
   for (const a of askers)
-    for (const ask of (a.asks ?? []).filter(item => !item.answered)) // review M2: answered: never re-told
+    for (const ask of (a.asks ?? []).filter(item => !item.answered && !item.later && !item.sameAs)) // review M2: answered: never re-told
       if (ask.run || ask.why !== a.stuck)
         raised.push({ who: a.name, key: `ask:${a.id}#${ask.id}`, sig: ask.at,
           toast: { title: ask.run ? `${a.title} asks you to run a command` : `${a.title} asks you`, text: ask.why } })
@@ -415,7 +416,7 @@ export const decide = (inputs: Inputs): Decision => {
   if (board.remote)
     for (const s of sessions)
       for (const ask of s.asks ?? [])
-        if (!ask.atPc && !ask.answered) {
+        if (!ask.atPc && !ask.answered && !ask.later && !ask.sameAs) {
           remoteKeys.add(`ask:${s.id}#${ask.id}`)
           reasons.push({ key: `ask:${s.id}#${ask.id}`, sig: ask.at, report: true, text: `${nameOf(s)} asks the user` +
             `${ask.run ? ' to run a command' : ''}, a${ask.id}: ${ask.why} (remote: sessions.py remote; remote.md)` })

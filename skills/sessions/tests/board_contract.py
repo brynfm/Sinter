@@ -97,12 +97,6 @@ def parse(text: str) -> dict:
     return types
 
 
-# j171 D3, D4: written by sessions.py ahead of board.ts (the TS slice adds them to BoardAsk and Board)
-AHEAD.update({'asks.later': ('ref', 'boolean'), 'asks.sameAs': ('ref', 'string'),
-              'Board.askSummary': parse('export type S = { open: number; newToday: number; '
-                                        'oldest: { name: string; id: number; at: string } | null }')['S']})
-
-
 def board_types() -> dict:
     return parse(BOARD_TS.read_text(encoding='utf-8'))
 
