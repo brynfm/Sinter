@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import os
 import re
 from collections import Counter
@@ -599,17 +600,34 @@ def _ms(moment: datetime) -> int:
     return round(moment.timestamp() * 1000)
 
 
+def _whole_ms(value: object) -> int | None:
+    """An OPENED_FILE value as ms: an integer (or a float with no fraction); else None. Python's json takes Infinity,
+    NaN, 1e999: int() of them raised, failing every board and mod tick (T1 m1)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
 def away_of(project: Path, now: datetime) -> Away:
     """Away = remote on AND not present (j169 D1). Present = PRESENCE_FILE's `at` within PRESENT_MINUTES (ahead of
-    now, clocks: counts as now); missing or damaged: not present. A damaged OPENED_FILE reads as {}."""
+    now, clocks: counts as now); damaged: not present. Missing: present: no board extension that writes it has run here
+    (none loaded, or an old one), so away cannot be told (final review M2). OPENED_FILE: damaged reads as {}, an entry
+    not a whole ms is skipped."""
     remote = read_remote(project)
-    seen = _dashboard_json(project, PRESENCE_FILE)
-    at = _parse_moment(seen.get('at')) if isinstance(seen, dict) else None
-    present = at is not None and now - at <= timedelta(minutes=PRESENT_MINUTES)
+    if (project / FILES_DIR / 'dashboard' / PRESENCE_FILE).exists():
+        seen = _dashboard_json(project, PRESENCE_FILE)
+        at = _parse_moment(seen.get('at')) if isinstance(seen, dict) else None
+        present = at is not None and now - at <= timedelta(minutes=PRESENT_MINUTES)
+    else:
+        present = True
     since = _parse_moment(remote.since) if remote.on else None
     entries = _dashboard_json(project, OPENED_FILE)
-    opened = {sid: int(at_ms) for sid, at_ms in entries.items()
-              if isinstance(at_ms, (int, float)) and not isinstance(at_ms, bool)} if isinstance(entries, dict) else {}
+    opened = {sid: ms for sid, ms in ((sid, _whole_ms(value)) for sid, value in entries.items())
+              if ms is not None} if isinstance(entries, dict) else {}
     return Away(away=remote.on and not present, present=present, since_ms=_ms(since) if since is not None else None,
                 opened=opened)
 
@@ -1455,7 +1473,7 @@ def run_close_ask(root: Path, env: Mapping[str, str], now: datetime, session: st
     row = next((item for item in data['sessions'] if item['id'] == who.session_id), None)
     if row is None or not row['autoClose']:
         why = ('it is not a session on the board' if row is None
-               else 'the user is not away (remote off, or VS Code focused lately)' if not data['away']
+               else 'the user is not away (remote off, or VS Code used lately)' if not data['away']
                else 'it cannot close now (work, agents, a grant, an ask, or idle too briefly)' if not row['canClose']
                else 'it has a stuck line or a question open' if row['waitingFor'] or (row['status'] or {}).get('stuck')
                else 'the coordinator did not reopen it in this remote stretch')

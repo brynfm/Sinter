@@ -2,6 +2,7 @@
 (`away`, `present`, `reopenAttended`), and marks a running session the coordinator reopened, now idle with nothing
 queued, `autoClose`; `sessions.py close-ask` asks the claude-board extension to close it (close.json)."""
 import json
+import re
 from datetime import timedelta
 
 import pytest
@@ -39,9 +40,12 @@ def remote_on(root, since=SINCE):
     write_remote(project(root), Remote(on=True, since=_stamp(since), by=SID_C))
 
 
+LEFT = NOW - timedelta(minutes=PRESENT_MINUTES + 30)  # the board extension's last presence stamp: the user left
+
+
 def scene(root, started=STARTED_MS, opened_at=STARTED_MS - 60_000, **record):
     """terrain (102) the coordinator; ships (101) idle past CLOSE_IDLE_MINUTES, nothing queued, started `started`
-    (ms), reopened by the coordinator at `opened_at` (ms); remote on an hour ago; no presence file: away."""
+    (ms), reopened by the coordinator at `opened_at` (ms); remote on an hour ago; presence stamped LEFT: away."""
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102)
@@ -49,6 +53,7 @@ def scene(root, started=STARTED_MS, opened_at=STARTED_MS - 60_000, **record):
     write_record(root, 101, SID_B, statusUpdatedAt=idle_since, startedAt=started, **record)
     put_file(root, SID_B, 'Craft.')
     remote_on(root)
+    presence(root, LEFT)
     if opened_at is not None:
         opened(root, {SID_B: opened_at})
 
@@ -65,14 +70,25 @@ def ships(root):
 
 def test_remote_off_is_never_away(tmp_path):
     crew(tmp_path)
+    presence(tmp_path, LEFT)
     board = data(tmp_path)
     assert (board['away'], board['present'], board['reopenAttended']) == (False, False, False)
 
 
-def test_remote_on_and_no_presence_is_away(tmp_path):
+def test_remote_on_and_stale_presence_is_away(tmp_path):
     scene(tmp_path)
     board = data(tmp_path)
     assert (board['away'], board['present'], board['reopenAttended']) == (True, False, True)
+
+
+def test_no_presence_file_is_present(tmp_path):
+    # final review M2: no presence.json = no board extension that writes it has run here (none loaded, or an old one
+    # not reloaded yet): cannot tell, so never away
+    scene(tmp_path)
+    (dashboard(tmp_path) / PRESENCE_FILE).unlink()
+    board = data(tmp_path)
+    assert (board['away'], board['present'], board['reopenAttended']) == (False, True, False)
+    assert session(board, 'ships')['autoClose'] is False
 
 
 @pytest.mark.parametrize('minutes, present', [(0, True), (5, True), (PRESENT_MINUTES, True),
@@ -156,6 +172,21 @@ def test_damaged_opened_is_empty(tmp_path, text):
     assert ships(tmp_path)['autoClose'] is False
 
 
+@pytest.mark.parametrize('value', ['Infinity', '-Infinity', 'NaN', '1e999', '"x"', str(STARTED_MS - 60_000) + '.5'])
+def test_a_non_finite_or_non_integer_opened_value_is_skipped(tmp_path, capsys, value):
+    # T1 m1: Python's json takes Infinity, NaN and 1e999 (inf); int() of them raised, so every board read and mod tick
+    # failed until the file was mended by hand. Such an entry is skipped; a good one beside it still counts.
+    scene(tmp_path, opened_at=None)
+    good = STARTED_MS - 60_000
+    (dashboard(tmp_path) / OPENED_FILE).write_text('{"%s": %s, "%s": %d}' % (SID_B, value, SID_A, good),
+                                                   encoding='utf-8')
+    assert ships(tmp_path)['autoClose'] is False
+    assert 'ships (' in board_text(tmp_path, capsys)  # the text board is built too
+    (dashboard(tmp_path) / OPENED_FILE).write_text('{"%s": %s, "%s": %d}' % (SID_A, value, SID_B, good),
+                                                   encoding='utf-8')
+    assert ships(tmp_path)['autoClose'] is True
+
+
 def test_not_away_never_auto_closes(tmp_path):
     scene(tmp_path)
     presence(tmp_path, NOW)
@@ -172,6 +203,26 @@ def test_a_stuck_line_or_waiting_for_never_auto_closes(tmp_path):
                  startedAt=STARTED_MS, waitingFor='permission to run tests')
     row = ships(tmp_path)
     assert row['canClose'] is True and row['autoClose'] is False
+
+
+@pytest.mark.parametrize('blocker', ['grant', 'park', 'ask'])
+def test_a_grant_park_or_unanswered_ask_never_auto_closes(tmp_path, blocker):
+    # T1 m3: can_close's own exclusions, pinned at this seam too
+    scene(tmp_path)
+    assert ships(tmp_path)['autoClose'] is True
+    if blocker == 'grant':
+        coordinator_file(tmp_path, SID_C, 102, START + 102,
+                         grants={SID_B: {'name': 'ships', 'count': 1, 'tasks': 'j9', 'granted': '2026-10-06T13:00:00Z',
+                                         'pid': 101, 'procStart': str(START + 101)}})
+    elif blocker == 'park':
+        coordinator_file(tmp_path, SID_C, 102, START + 102,
+                         parks={SID_B: {'by': 'coordinator', 'since': '2026-10-06T19:00:00Z', 'until': None,
+                                        'reason': 'review'}})
+    else:
+        put_file(tmp_path, SID_B, 'Craft.', asks=[{'id': 1, 'run': '', 'why': 'Hull colour?',
+                                                   'at': '2026-10-06T19:50:00Z'}], askLast=1)
+    row = ships(tmp_path)
+    assert (row['canClose'], row['autoClose']) == (False, False)
 
 
 def test_work_or_running_agents_never_auto_close(tmp_path):
@@ -212,6 +263,18 @@ def test_text_board_marks_auto_close(tmp_path, capsys):
     assert 'auto close' not in board_text(tmp_path, capsys)
 
 
+def test_text_board_marks_auto_close_on_a_head_with_status(tmp_path, capsys):
+    # T1 m2: the head with a status line carries the mark inside its parentheses, before the doing text
+    scene(tmp_path)
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'hull done', 'next': [], 'stuck': '',
+                                                'at': '2026-10-06T19:00:00Z'})
+    head = next(line for line in board_text(tmp_path, capsys).splitlines() if line.startswith('ships ('))
+    assert '; status ' in head and head.endswith('; auto close): hull done'), head
+    presence(tmp_path, NOW)
+    head = next(line for line in board_text(tmp_path, capsys).splitlines() if line.startswith('ships ('))
+    assert '; status ' in head and 'auto close' not in head, head
+
+
 # -- close-ask (D5) ------------------------------------------------------------------------------------------------
 
 def close_ask(root, name, capsys):
@@ -225,7 +288,8 @@ def test_close_ask_writes_close_json(tmp_path, capsys):
     assert close_ask(tmp_path, 'ships', capsys) == (0, 'Asked to close ships.\n')
     written = json.loads((dashboard(tmp_path) / CLOSE_FILE).read_text(encoding='utf-8'))
     assert written == {'id': SID_B, 'at': '2026-10-06T20:00:00.000Z'}
-    assert [path.name for path in dashboard(tmp_path).iterdir()] == sorted([CLOSE_FILE, OPENED_FILE])  # no temp left
+    assert sorted(path.name for path in dashboard(tmp_path).iterdir()) == sorted([CLOSE_FILE, OPENED_FILE,
+                                                                                    PRESENCE_FILE])  # no temp left
 
 
 def test_close_ask_by_id_start(tmp_path, capsys):
@@ -252,6 +316,36 @@ def test_close_ask_refuses_when_not_auto_close(tmp_path, capsys):
     scene(tmp_path)
     presence(tmp_path, NOW)
     with pytest.raises(Refusal, match='ships is not marked auto close'):
+        close_ask(tmp_path, 'ships', capsys)
+    assert not (dashboard(tmp_path) / CLOSE_FILE).exists()
+
+
+@pytest.mark.parametrize('blocker, why', [
+    ('present', 'the user is not away (remote off, or VS Code used lately)'),
+    ('remote off', 'the user is not away (remote off, or VS Code used lately)'),
+    ('agents', 'it cannot close now (work, agents, a grant, an ask, or idle too briefly)'),
+    ('stuck', 'it has a stuck line or a question open'),
+    ('question', 'it has a stuck line or a question open'),
+    ('not opened', 'the coordinator did not reopen it in this remote stretch'),
+])
+def test_close_ask_says_why_it_refuses(tmp_path, capsys, blocker, why):
+    # T1 m3: each refusal names its reason, and writes nothing
+    scene(tmp_path)
+    if blocker == 'present':
+        presence(tmp_path, NOW)
+    elif blocker == 'remote off':
+        write_remote(project(tmp_path), Remote(on=False, since=None, by=None))
+    elif blocker == 'agents':
+        sessions.run_agents(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, 1)
+    elif blocker == 'stuck':
+        put_file(tmp_path, SID_B, 'Craft.', status={'doing': '', 'next': [], 'stuck': 'which hull?',
+                                                    'at': '2026-10-06T19:00:00Z'})
+    elif blocker == 'question':
+        write_record(tmp_path, 101, SID_B, statusUpdatedAt=NOW_MS - (sessions.CLOSE_IDLE_MINUTES + 5) * 60_000,
+                     startedAt=STARTED_MS, waitingFor='permission to run tests')
+    else:
+        opened(tmp_path, {})
+    with pytest.raises(Refusal, match=re.escape(f'ships is not marked auto close: {why}.')):
         close_ask(tmp_path, 'ships', capsys)
     assert not (dashboard(tmp_path) / CLOSE_FILE).exists()
 
