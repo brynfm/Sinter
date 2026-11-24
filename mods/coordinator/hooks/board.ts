@@ -102,6 +102,7 @@ export type BoardGone = {
   top?: string // j161: its first ready job ("j12") and that job's title, when ready > 0; absent: none
   topTitle?: string
   triage?: boolean // as BoardSession
+  reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
 }
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
@@ -116,6 +117,7 @@ export type BoardClosedBar = {
   top?: string // as BoardGone
   topTitle?: string
   triage?: boolean
+  reopenFailed?: boolean // as BoardGone
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }
@@ -264,6 +266,13 @@ export type Board = {
   // When `sessions.py roadmap` last wrote its page (its data file's mtime, UTC stamp); null with no page yet. Absent in
   // older data.
   roadmapAt?: string | null
+  // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; whether an attended project reopens too (false until
+  // the open is proven to take no focus); the fresh reopen.json ask holding a place (its session not running yet);
+  // pending plan items whose session is not running, in plan order. Absent in older data.
+  reopenWaitMinutes?: number
+  reopenAttended?: boolean
+  reopening?: { id: string; at: string } | null
+  planNotRunning?: { item: string; id: string }[]
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for
@@ -365,6 +374,10 @@ export type BoardDay = {
   pace?: boolean // j440, j497: the places at once follow the forward pace across accounts
   atOnceNow?: number // the places at once now: atOnce moved by the pace, else atOnce
   paceNote?: string | null // why the pace moved it ("2 - 1: pace 63% of even until the resets")
+  // j161 Part 2: advance's room (the week's share unspent, under the day's total) and the share spent (null: not).
+  // Absent in older data.
+  room?: boolean
+  shareSpent?: number | null
 }
 
 // `sessions.py here --json` (j116): the session's line and its part of the board, for the pane beside its chat.

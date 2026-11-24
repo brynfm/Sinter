@@ -22,8 +22,9 @@ from sessions_accounts import (
     RegistryUnreadable, _resets)
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
-    _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW,
-    ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text, WEEK_DAYS, Who)
+    _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_FAILED_FILE, REOPEN_FILE,
+    REOPEN_WAIT_MINUTES, REQUEST_MAX_AGE, REQUEST_SKEW, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
+    WEEK_DAYS, Who)
 from sessions_pace import places_now
 from sessions_files import load_session_files, _reading, SessionFile, _unlink_once_saved, write_atomic, _writing
 from sessions_coordination import (
@@ -697,6 +698,8 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
     """Why a running session holds a place at once: 'busy' (a turn running), 'cleared' (clearance left), 'spoken'
     (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55): busy or spoken
     only, never its clearance."""
+    if row.record is None:
+        return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
     file = directory.files.get(row.session_id)
     if row.record.status == 'busy':
         return 'busy'
@@ -706,7 +709,8 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
 
 
 def _working(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime) -> list[Row]:
-    """The running sessions holding a place at once (_place), the coordinator apart."""
+    """The running sessions holding a place at once (_place), the coordinator apart; then a fresh reopen ask's
+    closed session (j161 R11), as a Row with no record (`_place`: 'reopening')."""
     working = []
     for row in directory.running:
         record = row.record
@@ -714,7 +718,45 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
             continue  # an empty tab: hidden from the board, so never working
         if _place(coordinator, row, directory, now) is not None:
             working.append(row)
+    pending = reopen_pending(directory, now)
+    if pending is not None:
+        sid = pending['id']
+        working.append(Row(name=directory.display.get(sid), address=None, status='reopening', short_id=sid[:8],
+                           session_id=sid, note=None, is_you=False, changed=False,
+                           folder=directory.root.name or str(directory.root), kind='reopening', open=0,
+                           waiting_on=None))
     return working
+
+
+def _dashboard_json(project: Path, name: str) -> Any:
+    """A JSON file the coordinator mod writes in FILES_DIR/dashboard; None when missing or unreadable."""
+    try:
+        return json.loads((project / FILES_DIR / 'dashboard' / name).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def reopen_pending(directory: Directory, now: datetime) -> dict | None:
+    """The mod's reopen ask (REOPEN_FILE, j161 Part 2) `{id, at}` while it holds a place: under REOPEN_WAIT_MINUTES
+    old (a minute ahead allowed: clocks) and its session not running yet, by any id it has had. Else None."""
+    ask = _dashboard_json(directory.root, REOPEN_FILE)
+    if not isinstance(ask, dict) or not isinstance(ask.get('id'), str) or not ask['id']:
+        return None
+    at = _parse_moment(ask.get('at'))
+    if at is None or not timedelta(minutes=-1) <= now - at < timedelta(minutes=REOPEN_WAIT_MINUTES):
+        return None
+    sid = ask['id']
+    if sid in directory.aliases or any(row.session_id == sid for row in directory.running):
+        return None  # registered: its own place rules count it now
+    return {'id': sid, 'at': ask['at']}
+
+
+def reopen_failed(project: Path, now: datetime) -> set[str]:
+    """Sessions whose second reopen today did not start (REOPEN_FAILED_FILE, the mod's record): `{id: local date}`,
+    today's only."""
+    failed = _dashboard_json(project, REOPEN_FAILED_FILE)
+    today = now.astimezone().date().isoformat()
+    return {sid for sid, day in failed.items() if day == today} if isinstance(failed, dict) else set()
 
 
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
