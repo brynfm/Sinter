@@ -33,7 +33,11 @@ export type Memory = {
   rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
   errorHolds: number // F3: API-error back-offs running since a wake turn last ended without one
+  reopens: ReopenMemory // j161 Part 2: reopen.json asks written today, by closed session (reopenChoice)
 }
+
+// j161 Part 2: per closed session, its reopen asks on `day` (the board's local date), the last written `at` (ms).
+export type ReopenMemory = Record<string, { day: string; attempts: number; at: number }>
 
 // What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
 export type DayRoll = { day: string; dropped: string[] }
@@ -113,6 +117,7 @@ export const freshMemory = (): Memory => ({
   rolled: null,
   placeHeld: {},
   errorHolds: 0,
+  reopens: {},
 })
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
@@ -728,4 +733,52 @@ export const decide = (inputs: Inputs): Decision => {
   if (!day?.open) memory.news = []
   memory.remoteWas = !!board.remote || (memory.remoteWas && !wake?.some(r => r.key === 'remote-ended'))
   return { toasts, wake, nudges, memory, wakeNews }
+}
+
+// j161 Part 2 (reopen on grant, ruling R11): which closed session the coordinator's tick asks the claude-board extension
+// to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy` (exit 75: hold) before it
+// writes, then records the write with reopenWritten. Every number is the board's (no copy of a sessions.py constant):
+// reopenWaitMinutes, day.room/shareSpent (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
+// target: the first pending plan item whose session is not running and is openMe in closedBars (never the coordinator,
+// never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a place
+// free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), the project
+// autonomous or reopenAttended, and under REOPEN_ATTEMPTS today for that session.
+// failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS today passed the wait unregistered: sessions.py reads it
+// (reopen-failed.json) and shows `opened NAME, it did not start` in Needs you, no mod needed to read it.
+// reopens: memory with today's entries only.
+export const REOPEN_ATTEMPTS = 2
+export type ReopenChoice = { target: { id: string; name: string } | null; failed: Record<string, string>; reopens: ReopenMemory }
+
+export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): ReopenChoice => {
+  const today = board.today?.date
+  const kept: ReopenMemory = {}
+  for (const [id, r] of Object.entries(reopens ?? {})) if (today !== undefined && r.day === today) kept[id] = { ...r }
+  const none = { target: null, failed: {}, reopens: kept }
+  if (board.reopenWaitMinutes === undefined || today === undefined) return none // an older sessions.py: never
+  const waitMs = board.reopenWaitMinutes * MIN
+  const closed = board.closedBars ?? []
+  // Registered: running under this id, or no longer a closed bar (running under a new id, its former one aliased).
+  const registered = (id: string) => board.sessions.some(s => s.id === id) || !closed.some(c => c.id === id)
+  const failed: Record<string, string> = {}
+  for (const [id, r] of Object.entries(kept))
+    if (r.attempts >= REOPEN_ATTEMPTS && now - r.at >= waitMs && !registered(id)) failed[id] = r.day
+  const day = board.day
+  const pending = board.reopening != null || Object.entries(kept).some(([id, r]) => now - r.at < waitMs && !registered(id))
+  const allowed = board.caller.isCoordinator && day != null && day.open && !day.pausedUntil && day.room === true &&
+    day.shareSpent == null && day.working < (day.atOnceNow ?? day.atOnce) && !pending &&
+    (board.projectMode?.mode === 'autonomous' || board.reopenAttended === true)
+  if (!allowed) return { ...none, failed }
+  for (const item of board.planNotRunning ?? []) {
+    const bar = closed.find(c => c.id === item.id)
+    if (!bar || !bar.openMe || bar.coordinator || item.id === board.coordinator?.id) continue
+    if ((kept[item.id]?.attempts ?? 0) >= REOPEN_ATTEMPTS) continue
+    return { target: { id: item.id, name: bar.name ?? item.id.slice(0, 8) }, failed, reopens: kept }
+  }
+  return { ...none, failed }
+}
+
+// The memory after a reopen.json write for `id` at `now`: one more attempt today.
+export const reopenWritten = (reopens: ReopenMemory, id: string, day: string, now: number): ReopenMemory => {
+  const before = reopens[id]
+  return { ...reopens, [id]: { day, attempts: before && before.day === day ? before.attempts + 1 : 1, at: now } }
 }

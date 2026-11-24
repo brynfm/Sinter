@@ -1353,11 +1353,13 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
 
   // The text board's open-me line (sessions_workload.open_me_text), its top job when the JSON names one, cut at the
   // board's line width (`lineMax` from the board JSON) as format_board's _cut does: lineMax - 3 characters and `...`.
-  // No lineMax (older data): uncut.
-  const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string },
-                      lineMax?: number): string => {
-    const line = `open me: ${g.name || `(no name) ${String(g.id).slice(0, 8)}`}, ${g.ready || 0} ready`
-      + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
+  // No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start, as
+  // sessions_workload.reopen_failed_text.
+  const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string;
+                           reopenFailed?: boolean }, lineMax?: number): string => {
+    const name = g.name || `(no name) ${String(g.id).slice(0, 8)}`
+    const line = g.reopenFailed ? `opened ${name}, it did not start`
+      : `open me: ${name}, ${g.ready || 0} ready` + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
     return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
   }
 

@@ -21,9 +21,12 @@ import {
 import {
   answered, commandEvent, committedJob, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent,
 } from './jobs.ts'
-import { clock, decide, freshMemory, NEWS_KEPT, TICK_MS, wakePrompt, type DayRoll, type Decision, type Memory, type Toast } from './decide.ts'
 import {
-  PANE, PANE_COMMAND, PANE_TITLE, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
+  clock, decide, freshMemory, NEWS_KEPT, reopenChoice, reopenWritten, TICK_MS, wakePrompt, type DayRoll, type Decision,
+  type Memory, type Toast,
+} from './decide.ts'
+import {
+  PANE, PANE_COMMAND, PANE_TITLE, REOPEN_ASK, REOPEN_FAILED, TERMINAL_ASK, currentJobs, paneLines, paneReadError, paneSessionId, parseHere,
   type PaneDesk,
 } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
@@ -1212,10 +1215,38 @@ const think: Step = async ($, tick) => {
 // last memory, so the next tick decides the same again (Fable review I4).
 const remember: Step = async ($, tick) => {
   if (tick.decision && tick.memoryKey) {
+    await reopen($, tick).catch(error => note($, `reopen failed: ${String(error).slice(0, 160)}`))
     await $.store.set(tick.memoryKey, tick.decision.memory)
     live.roll = null // j68: the stored memory holds the roll now; a tick that failed before here gives it decide again
   }
   return undefined
+}
+
+// j161 Part 2 (reopen on grant): the coordinator's own tick, before its memory is kept. decide.ts's reopenChoice picks
+// the session; `sessions.py busy` exit 75 (a heavy program, a busy machine) holds the write to a later tick; the write
+// is reopen.json {id, at} beside the board's data, counted in memory `reopens`. Sessions whose last try today did not
+// start go to reopen-failed.json (written only when it changes), which sessions.py turns into a Needs-you line.
+const reopen = async ($: EngineInterface, tick: Tick) => {
+  const board = tick.board
+  const memory = tick.decision?.memory
+  if (!board || !memory || !live.dashboard || !board.caller.isCoordinator) return
+  const now = await $.clock.now()
+  const choice = reopenChoice(board, memory.reopens ?? {}, now)
+  memory.reopens = choice.reopens
+  const folder = `${await projectRoot($)}/.claude/session-roles/dashboard`
+  const failed = JSON.stringify(choice.failed)
+  const before = await $.fs.read(`${folder}/${REOPEN_FAILED}`).catch(() => null)
+  if (before !== failed && (before !== null || Object.keys(choice.failed).length > 0))
+    await $.fs.write(`${folder}/${REOPEN_FAILED}`, failed)
+  if (!choice.target || !board.today) return
+  const busy = await runSessions($, ['busy'], 30_000)
+  if (busy.exitCode === 75) {
+    await note($, `reopen of ${choice.target.name} held: sessions.py busy says the machine is busy`)
+    return
+  }
+  await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(now) }))
+  memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, now)
+  await note($, `reopen asked: ${choice.target.name}`)
 }
 
 // The notifications, numbered and kept (the last twenty, across reloads), for the side bar to raise where the
