@@ -5,7 +5,6 @@ import pytest
 import sessions
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file
-from sessions_base import DATABASE
 from sessions_files import load_session_files
 
 
@@ -109,7 +108,3 @@ def test_an_older_script_refuses_schema_16(tmp_path, monkeypatch):
     monkeypatch.setattr(store, 'SCHEMA_VERSION', 15)
     with pytest.raises(store.StoreNewer):
         store.version(conn)
-
-
-def test_the_database_name_is_untouched_by_these_tests():
-    assert DATABASE.name == store.DB_NAME

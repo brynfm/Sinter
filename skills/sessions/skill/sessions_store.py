@@ -783,11 +783,15 @@ def read_sessions(conn: Connection) -> list[dict]:
     return payloads
 
 
-def drop_asks(conn: Connection, conversation_id: str, ids: Iterable[int]) -> None:
-    """Asks taken out of another session's record (j443): the user did that command, or a session's ask holds it."""
+def drop_asks(conn: Connection, conversation_id: str, ids: Iterable[int], unlog: bool = False) -> None:
+    """Asks taken out of another session's record (j443): the user did that command, or a session's ask holds it.
+    `unlog`: their ask_log rows go too (j171 M2: a copy a session's own ask took over is one question, counted once)."""
     key = _key_of(conn, conversation_id)
     if key is not None:
-        conn.executemany('DELETE FROM asks WHERE session = ? AND id = ?', [(key, number) for number in ids])
+        pairs = [(key, number) for number in ids]
+        conn.executemany('DELETE FROM asks WHERE session = ? AND id = ?', pairs)
+        if unlog:
+            conn.executemany('DELETE FROM ask_log WHERE session = ? AND id = ?', pairs)
 
 
 def last_ask_id(conn: Connection) -> int:

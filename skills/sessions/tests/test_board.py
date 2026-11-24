@@ -1,7 +1,7 @@
 """Tests for `board`: one compact page on what every session in the project is doing, for the coordinator."""
 import pytest
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import sessions
 import sessions_store as store
@@ -397,6 +397,12 @@ def test_the_board_says_when_no_day_is_open_or_when_it_closed(tmp_path):
 
 # -- spaces (spec 2026-10-14-spaces-design §3) ----------------------------------------------------
 
+GATES_ASKED = '2026-10-06T19:50:00Z'  # mixed_crew's ask, 10 min before NOW
+# j171 M3: 1 when the ask and NOW share a local day; 0 in a zone whose midnight falls between them (UTC+4)
+GATES_NEW_TODAY = int(datetime.fromisoformat(GATES_ASKED.replace('Z', '+00:00')).astimezone().date()
+                      == NOW.astimezone().date())
+
+
 def mixed_crew(root):
     """guns busy with a command for the user; ships idle, stuck, waiting on guns; terrain the coordinator; UI
     closed, holding a request."""
@@ -406,7 +412,7 @@ def mixed_crew(root):
     put_file(root, SID_A, 'Weapons.', status={'doing': 'attachments plan, task 5', 'next': ['task 6', 'task 7'],
                                               'stuck': '', 'at': '2026-10-06T19:48:00Z'},
              asks=[{'id': 1, 'run': 'Scripts/gates.ps1 -All', 'why': 'the gates need the GPU',
-                    'at': '2026-10-06T19:50:00Z'}])
+                    'at': GATES_ASKED}])
     put_file(root, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'),
              status={'doing': 'nothing', 'next': [], 'stuck': 'which hull?', 'at': '2026-10-06T19:30:00Z'})
     put_file(root, SID_D, 'UI.', backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
@@ -417,7 +423,7 @@ def test_the_board_without_spaces_is_unchanged(tmp_path):
     # Captured whole at 142fbca, before the board learned spaces (plan review R-M8); the first line carries the time.
     mixed_crew(tmp_path)
     assert board(tmp_path).split('\n', 1)[1] == (
-        'Day: none open.\n\nQuestions: 1 open (1 new today); oldest guns a1, 10 min.\n'  # j171 D4
+        f'Day: none open.\n\nQuestions: 1 open ({GATES_NEW_TODAY} new today); oldest guns a1, 10 min.\n'  # j171 D4
         'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
         '  waits on guns: fit the craft guns\nopen me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161
@@ -430,7 +436,7 @@ def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
                 Space('Interface', 'screens.', ('ui',)))
     assert board(tmp_path).split('\n', 1)[1] == (
         'Day: none open.\n\n'
-        'Questions: 1 open (1 new today); oldest guns a1, 10 min.\n'  # j171 D4
+        f'Questions: 1 open ({GATES_NEW_TODAY} new today); oldest guns a1, 10 min.\n'  # j171 D4
         '[Game] 2 running: 1 busy, 2 wait on the user\n'
         'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
         '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'

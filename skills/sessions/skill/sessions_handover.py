@@ -631,11 +631,12 @@ def _called(root: Path, file: SessionFile) -> str:
     return file.name or (read_title(transcript, file.session_id) if transcript else None) or file.session_id[:8]
 
 
-def _drop_copies(root: Path, project: Path, copies: Sequence[tuple[SessionFile, Ask]]) -> str:
-    """Those asks taken out of their sessions' records; what went, as `guns a1, ships a2`."""
+def _drop_copies(root: Path, project: Path, copies: Sequence[tuple[SessionFile, Ask]], taken: bool = False) -> str:
+    """Those asks taken out of their sessions' records; what went, as `guns a1, ships a2`. `taken`: a session's own
+    ask holds them, so their ask_log rows go too (asked-most counts that question once)."""
     with _writing(project) as conn:
         for file, item in copies:
-            store.drop_asks(conn, file.session_id, [item.id])
+            store.drop_asks(conn, file.session_id, [item.id], unlog=taken)
     return ', '.join(f'{_called(root, file)} a{item.id}' for file, item in copies)
 
 
@@ -931,7 +932,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
                       'done with ask --done <id> first.')
     _write_own(caller, payload, previous, 'record the ask')
     if taken:
-        _drop_copies(root, caller.root, taken)
+        _drop_copies(root, caller.root, taken, taken=True)
         print(f'The coordinator asked for it too ({_ask_ids(item for _, item in taken)}); that ask is dropped: one '
               'ask per action.')
     others = {caller.session_id, *(mine.former_ids if mine is not None else ())}
