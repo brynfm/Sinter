@@ -5,7 +5,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, alive, crew, me, project, put_file
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file
 from sessions_base import Refusal, _stamp
 
 SIGHT = 'Which sight first?'
@@ -75,6 +75,15 @@ def test_the_command_line_takes_days_and_refuses_under_one(three, capsys):
     with pytest.raises(Refusal):
         sessions.run_asked_most(three, me(three), NOW, 0, state_of=alive)
 
+
+def test_a_coordinators_ask_taken_over_by_a_sessions_own_counts_once(tmp_path, capsys):
+    crew(tmp_path)  # terrain (SID_C, 102) holds the role
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    push = 'git push origin main'
+    assert sessions.run_ask(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, push, 'pushing needs the user', None) == 0
+    assert sessions.run_ask(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, push, 'pushing needs the user', None) == 0
+    assert most(tmp_path, capsys) == ['Nothing asked twice in 7 days.']
 
 # -- the digest ------------------------------------------------------------------------------------------------------
 
