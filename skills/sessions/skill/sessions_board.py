@@ -943,7 +943,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                  if holder is not None and row.session_id == holder.session_id), None), now, agents)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
         data['reopening'] = reopen_pending(directory, now)
-        data['planNotRunning'] = _plan_not_running(coordinator, directory, caller.root)
+        data['planNotRunning'] = _plan_not_running(coordinator, directory, files, caller.root)
         holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
         day = coordinator.day
@@ -1046,15 +1046,25 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     return data
 
 
-def _plan_not_running(coordinator: Coordinator, directory: Directory, project: Path) -> list[dict]:
+def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Mapping[str, SessionFile],
+                      project: Path) -> list[dict]:
     """Pending plan items whose session is not running and whose named jobs are not all closed (advance's step 2
-    marks those done), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one)."""
+    marks those done), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one). id: the
+    closed session's current id when the item names one it had before a /clear (closedBars are keyed by it)."""
     items = [entry for entry in plan_items(coordinator.data)
              if entry['state'] == 'pending' and _item_row(entry, directory) is None]
     if not items:
         return []
+    closed = [entry.session_id for entry in (*directory.dormant, *directory.old)]
+
+    def current(sid: str) -> str:
+        if sid in closed:
+            return sid
+        return next((now_id for now_id in closed
+                     if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
+
     jobs, _ = _jobs(project, [n for entry in items for n in _plan_named(entry['tasks'])])
-    return [{'item': entry['id'], 'id': entry['sessionId']} for entry in items
+    return [{'item': entry['id'], 'id': current(entry['sessionId'])} for entry in items
             if not all(n not in jobs or jobs[n]['closed_at'] is not None for n in _plan_named(entry['tasks']))]
 
 

@@ -52,7 +52,8 @@ TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triag
 # j161 Part 2: the mod's reopen ask, in FILES_DIR/dashboard beside open-terminal.json (mods/coordinator/hooks/pane.ts
 # REOPEN_ASK, REOPEN_FAILED). A fresh ask holds a place until its session registers or this many minutes pass.
 REOPEN_WAIT_MINUTES = 10
-REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by unlink
+REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by renaming it to
+REOPEN_CLAIMED_FILE = 'reopen.claimed.json'  # R21: same content; holds the place until registered or the wait passes
 REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
 ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list'}
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
