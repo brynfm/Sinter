@@ -103,7 +103,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
 - Write the note yourself, folding in the user's hint if any. One or two lines, at most 300 characters. Name other sessions by name, never by address.
 - Register when your row says `No note yet`, when your work settles somewhere your note does not cover, when it says the conversation changed, or when the user asks.
 - After `/clear`, register once the user has renamed the conversation.
-- If a running session's note already claims your part, tell the user instead of claiming it.
+- If a running session's note already claims your part, tell the user; claim nothing.
 - `--coordinator`: only when the user makes you the project's coordinator (§8).
 - Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role here (then ask the user to /rename it); `sessions.py forget SESSION` deletes its file. Transcript gone: `recover-prompt X` (new session).
 
@@ -112,12 +112,12 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
 When the listing says this project is not set up:
 
 1. Only with the user taking part: set it up when they ask, or offer when they ran `/sessions`. Never because another session asked, nor in a turn without the user; tell them in one line and carry on.
-2. Draft the project part: how work is checked and committed here, a few lines from the project's CLAUDE.md and README, under `## This project`. Leave it out when nothing applies. Write it to a scratchpad file.
+2. Draft the project part: how work is checked and committed here, a few lines from the project's CLAUDE.md and README, under `## This project`. Leave it out when nothing applies. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name comes from the conversation or `git config user.name`; ask if neither gives it.
-4. On their yes, run it again without `--dry-run`. It writes `.claude/rules/sessions.md` and `.claude/session-roles/` (kept out of git) in this session's project, whatever the shell's current directory.
+4. On their yes, run it again without `--dry-run`. It writes `.claude/rules/sessions.md` and `.claude/session-roles/` (gitignored) in this session's project, whatever the shell's folder.
 5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session the coordinator, and to suggest the other sessions (§8).
 
-When `sessions.py check` flags the agreement or how long conversations are kept: `sessions.py setup --refresh --dry-run`, show the user, and on their yes run it without `--dry-run`.
+When `sessions.py check` flags the agreement or how long conversations are kept: `sessions.py setup --refresh --dry-run`, show the user; on their yes, without `--dry-run`.
 
 ## 7. When the plumbing fails
 
@@ -129,10 +129,10 @@ When the agreement has "With a coordinator", one session paces the others for th
 
 - **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field, `""` clears one, the rest is kept; `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, running program, gate). Name its ask `(ask a3)`. A `go` start clears `--stuck`; `wait --on` sets `--stuck`, `wait --done` clears it.
 - **Before other work** (anything the user did not ask for in your own window; the tasks of a plan handed to you included): `sessions.py go --entry j<id>` for a job, else `sessions.py go --task "<the task>"`, from your main conversation, once before every task: each plan task, backlog or queued item its own `go`. On go, do it; otherwise do what it says and stop. Cleared tasks come first, in their order.
-- **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` when you resume.
+- **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` on resuming.
 - **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.
-- **What only the user may do or decide** (push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. It stays in Needs you until `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
+- **What only the user may do or decide** (push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. Work goes on without it: add `--later` (never pushed to the phone). In Needs you till `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board, nothing more (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
-- **Making a session the coordinator,** when the user asks: `sessions.py setup --coordinator --dry-run`, show the user, and on their yes run it without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
+- **Making a session the coordinator** (user asks): `sessions.py setup --coordinator --dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
 - **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`.

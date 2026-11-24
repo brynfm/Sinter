@@ -208,6 +208,11 @@ def test_remote_rules_exist_and_the_coordinator_points_to_them():
     assert len(coordinator.split()) <= 2000
 
 
+def test_a_question_the_work_need_not_wait_for_is_asked_later_and_never_buzzed():  # j171 D6
+    assert 'Work goes on without it: add `--later` (never pushed to the phone).' in text('SKILL.md')
+    assert 'Blocking asks only: `--later` ones wait in the phone list under When you can.' in text('remote.md')
+
+
 def test_every_skill_md_bullet_starts_its_own_line():
     # Final review 1b I1: a deleted bullet took its newline and glued the next bullet onto the line before it.
     assert '.- **' not in text('SKILL.md')

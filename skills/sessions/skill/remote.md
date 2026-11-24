@@ -8,7 +8,7 @@ messages, one question at a time.
   questions go to the board. It goes off when the user is back: a prompt the user types in another session (mod only),
   or `remote off` on "back"; never on the phone leaving.
 - **Every wake while remote:** `sessions.py remote --buzz`; output not empty: one PushNotification with it. Never for
-  routine progress.
+  routine progress. Blocking asks only: `--later` ones wait in the phone list under When you can.
 - **Progress asked from the phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids
   beyond `a<id>`.
 - **Relay a question:** show the user the question and its detail. Their reply goes word for word:
