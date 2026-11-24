@@ -18,3 +18,6 @@ messages, one question at a time.
   but was not marked: `sessions.py ask --for S --at-pc <id>`. Push, history, settings, CLAUDE.md, memory: done in
   your own window (the user approves there) or wait; never by relay.
 - **Ideas, pause, mode, pace from the phone:** the same commands as at the PC (§4, §8).
+- **Open and close while away** (remote on, VS Code unfocused): the mod reopens planned sessions with ready work and
+  closes the ones it reopened once idle with nothing queued. Without the mod: `sessions.py close-ask NAME` for a
+  session the board marks `auto close`.

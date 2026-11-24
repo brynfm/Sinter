@@ -76,6 +76,11 @@ export type BoardSession = {
   work?: number
   ready?: number
   canClose?: boolean
+  // j169 D3, D4: its process start (ms since 1970; null when unknown), and whether the coordinator may close its tab
+  // now (sessions_board.auto_close: user away, reopened by the coordinator, canClose, no stuck line, no question).
+  // Absent in older data.
+  startedAt?: number | null
+  autoClose?: boolean
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
   // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
   passedOver?: number
@@ -270,13 +275,17 @@ export type Board = {
   // When `sessions.py roadmap` last wrote its page (its data file's mtime, UTC stamp); null with no page yet. Absent in
   // older data.
   roadmapAt?: string | null
-  // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; whether an attended project reopens too (false until
-  // the open is proven to take no focus); the fresh reopen.json ask holding a place (its session not running yet);
+  // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; whether an attended project reopens too (j169: while
+  // the user is away); the fresh reopen.json ask holding a place (its session not running yet);
   // pending plan items whose session is not running, in plan order. Absent in older data.
   reopenWaitMinutes?: number
   reopenAttended?: boolean
   reopening?: { id: string; at: string } | null
   planNotRunning?: { item: string; id: string }[]
+  // j169 D1: away = remote on and not present; present = a VS Code window of the project focused within
+  // sessions.py PRESENT_MINUTES (presence.json). reopenAttended = away. Absent in older data.
+  away?: boolean
+  present?: boolean
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for
