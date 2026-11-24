@@ -114,6 +114,7 @@ class Ask:
     answer: str = ''  # the user's words, relayed by the coordinator; read-only here, kept in `ask_answers`
     answered_at: str = ''
     blocks: int | None = None  # the job it holds (`--job`, autonomous mode); None: the whole session. Never a turn's
+    later: bool = False  # j171 D1: `ask --later`, when you can: never buzzed to the phone. A turn's ask: never
 
 
 def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
@@ -258,7 +259,7 @@ def ask_data(item: Ask) -> dict:
     return {'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at,
             **({'job': item.job} if item.job is not None else {}), **({'turn': True} if item.turn else {}),
             **({'dialog': True} if item.dialog else {}), **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {}),
-            **({'blocks': item.blocks} if item.blocks is not None else {})}
+            **({'blocks': item.blocks} if item.blocks is not None else {}), **({'later': True} if item.later else {})}
 
 
 def _ask(item: object) -> Ask | None:
@@ -271,7 +272,7 @@ def _ask(item: object) -> Ask | None:
     return Ask(id=item['id'], run=item['run'], why=why, at=_text(item.get('at')), job=_number(item.get('job')),
                turn=item.get('turn') is True, dialog=item.get('dialog') is True, detail=_lines(item.get('detail')), at_pc=item.get('atPc') is True,
                answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')),
-               blocks=_number(item.get('blocks')))
+               blocks=_number(item.get('blocks')), later=item.get('later') is True)
 
 
 def _session_file(data: object, path: Path) -> SessionFile | None:

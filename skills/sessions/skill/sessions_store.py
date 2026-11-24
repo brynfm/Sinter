@@ -20,7 +20,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -261,11 +261,26 @@ def _key_flag(conn: Connection) -> None:
         conn.execute('ALTER TABLE sessions ADD COLUMN key_flag INTEGER')
 
 
+def _ask_log(conn: Connection) -> None:
+    """Schema 16 (j171 D1, D5): an ask's `later` (when you can: off the phone's buzz), added only where missing; and
+    `ask_log`, every ask ever stored, filled by a trigger: a record rewrite re-inserts its asks, and the log's key
+    keeps that from counting twice. Backfilled from the asks open now. Additive: no row rewritten."""
+    if 'later' not in {row[1] for row in conn.execute('PRAGMA table_info(asks)')}:
+        conn.execute('ALTER TABLE asks ADD COLUMN later INTEGER NOT NULL DEFAULT 0')
+    conn.execute("""CREATE TABLE IF NOT EXISTS ask_log (
+        session INTEGER NOT NULL, id INTEGER NOT NULL, at TEXT NOT NULL, run TEXT NOT NULL, why TEXT NOT NULL,
+        PRIMARY KEY (session, id))""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS ask_logged AFTER INSERT ON asks BEGIN
+        INSERT OR IGNORE INTO ask_log (session, id, at, run, why) VALUES (NEW.session, NEW.id, NEW.at, NEW.run, NEW.why);
+        END""")
+    conn.execute('INSERT OR IGNORE INTO ask_log (session, id, at, run, why) SELECT session, id, at, run, why FROM asks')
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
-    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,)}
+    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,)}
 
 
 class StoreError(Exception):
@@ -384,6 +399,7 @@ def create(conn: Connection) -> None:
         _per_job_blocks(conn)
         _decisions(conn)
         _key_flag(conn)
+        _ask_log(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -676,11 +692,11 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
             if ask['id'] in seen:
                 continue  # a hand-edited record: the first ask under an id stands (final review M3)
             seen.add(ask['id'])
-            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks, later) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (key, ask['id'], ask.get('run') or '', ask.get('why') or '', ask.get('at') or '',
                           ask.get('job'), TURN_DIALOG if ask.get('dialog') else 1 if ask.get('turn') else 0, ask.get('detail') or '',
-                          1 if ask.get('atPc') else 0, ask.get('blocks')))
+                          1 if ask.get('atPc') else 0, ask.get('blocks'), 1 if ask.get('later') else 0))
         kept = ', '.join('?' * len(seen))  # an answer outlives the session's rewrites, not its ask
         conn.execute(f'DELETE FROM ask_answers WHERE session = ? AND id NOT IN ({kept})', (key, *seen))
         _write_backlog(conn, key, payload.get('backlog') or [], stamp)
@@ -758,6 +774,7 @@ def read_sessions(conn: Connection) -> list[dict]:
                       **({'detail': ask['detail']} if ask['detail'] else {}),
                       **({'atPc': True} if ask['at_pc'] else {}),
                       **({'blocks': ask['blocks']} if ask['blocks'] is not None else {}),
+                      **({'later': True} if ask['later'] else {}),
                       **_answer_of(answers.get((key, ask['id'])))}
                      for ask in asks.get(key, [])],
             'askLast': row['ask_last'],
@@ -791,10 +808,10 @@ def add_ask(conn: Connection, conversation_id: str, ask: Mapping) -> int:
         if key is None:
             raise StoreError(conn.path, f'No session record for {conversation_id}: nothing to put the ask on.')
         number = last_ask_id(conn) + 1
-        conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc) '
-                     'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)',
+        conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, later) '
+                     'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
                      (key, number, ask.get('run') or '', ask['why'], ask['at'], ask.get('job'),
-                      ask.get('detail', ''), 1 if ask.get('atPc', False) else 0))
+                      ask.get('detail', ''), 1 if ask.get('atPc', False) else 0, 1 if ask.get('later') else 0))
         conn.execute('UPDATE sessions SET ask_last = MAX(ask_last, ?) WHERE id = ?', (number, key))
     return number
 

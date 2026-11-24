@@ -436,7 +436,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'ask':
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
-                       job=args.job)
+                       job=args.job, later=args.later)
     if args.command == 'board' and args.brief and (args.json or args.publish or args.loop):
         raise Refusal('--brief is the text page alone: it takes no --json, --publish or --loop.')
     if args.command == 'board' and (args.publish or args.loop):
@@ -852,6 +852,8 @@ def build_parser() -> argparse.ArgumentParser:
     asking.add_argument('--job', metavar='J<ID>', help='with --why or --run: the job it holds; in autonomous mode '
                         "only that job's plan items wait")
     asking.add_argument('--text', help="with --for and --answer: the user's answer, word for word")
+    asking.add_argument('--later', action='store_true', help='with --why or --run: when you can; the work carries on '
+                        'without the answer, so the phone is never buzzed for it (default: it blocks)')
     here = commands.add_parser('here', help="this session's own line (job, clearance, next; the coordinator's day): "
                                             "the coordinator mod's status line above the chat box; writes nothing")
     here.add_argument('--json', action='store_true', help="with this session's part of the board, for the mod's "
