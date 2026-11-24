@@ -185,6 +185,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         return 0
 
     failed = False  # install --apply whose self-check says Check: FAIL (D1): its lines print, exit 1
+    made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall') and choice.name == config.ANTIGRAVITY:
@@ -219,18 +220,19 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             vscode = extensions.plan(context) if full else None
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
-                lines = applying.run(context, record, items, args.discard, now)
-                if args.sandbox:  # after the apply: a refused one writes nothing, and a local list exists by now
+                lines, made = applying.run(context, record, items, args.discard, now, args.sandbox)
+                if args.sandbox:  # a repo-side list, after the apply (a refused one writes nothing); a local one: run()
                     applying.record_sandbox_rule(context, record)
-                if not claude:  # read-only check of the written plugin; never refuses
-                    lines += antigravity.validate(context.claude)
+                if not claude:  # read-only check of the written plugin; never refuses; non-zero exit: a cause (M2)
+                    validated = antigravity.validate(context.claude)
+                    lines += validated
+                    more += statusing.validate_causes(validated)
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
                 added, installed = extensions.apply(context, vscode, args.remove_extension)
                 lines += added
-                if not installed:  # the files were written: the check still runs, its line last (D1)
-                    print('\n'.join(lines + statusing.check_lines(context, python_ok(context.values['python']))))
-                    return 1
+                if not installed:  # the files were written: a cause, the check's line last (D1, review M3)
+                    more.append(statusing.EXTENSIONS_FAILED)
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
                 if full:
@@ -250,7 +252,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
-                lines += statusing.check_lines(context, python_ok(context.values['python']))
+                lines += statusing.check_lines(context, python_ok(context.values['python']), made, more)
                 failed = lines[-1] == statusing.CHECK_FAIL
         elif args.command == 'status':
             if not record.machine:

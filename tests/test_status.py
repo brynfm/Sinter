@@ -563,14 +563,66 @@ def test_a_refusal_while_checking_is_a_cause_line(tmp_path, monkeypatch):
     assert code == 1 and lines[-2:] == ['The check could not run: Cannot read the lists.', 'Check: FAIL']
 
 
+def edited_while_installing(monkeypatch):
+    writing(monkeypatch, lambda path, data: b'other' if path.name == 'a.py' else data)
+
+
 def test_a_failed_check_names_rollback_only_when_there_is_a_record_to_go_back_to(tmp_path, monkeypatch):
     world = World(tmp_path)
     a_skill(world)
-    code, lines = checked(world, False)
+    edited_while_installing(monkeypatch)
+    code, lines = checked(world)
     assert code == 1 and not any('rollback' in line for line in lines)  # a first install: rollback would refuse
+    world.cide_file('skills/s/skill/a.py', 'A2')  # edited here and in CIDE: --discard writes CIDE's, edited again
+    code, lines = checked(world, True, LATER, '--machine', 'home', '--discard', 'skills/s/a.py')
+    assert code == 1 and lines[-2:] == ['Undo this install: cide.py rollback, then --apply.', 'Check: FAIL']
+
+
+def test_a_python_only_failure_names_no_rollback(tmp_path):
+    # j172 I2: rollback leaves "python" as it is, so it fixes nothing
+    world = World(tmp_path)
+    a_skill(world)
+    assert checked(world)[0] == 0
     world.cide_file('skills/s/skill/a.py', 'A2')
     code, lines = checked(world, False, LATER, '--machine', 'home')
-    assert code == 1 and lines[-2:] == ['Undo this install: cide.py rollback, then --apply.', 'Check: FAIL']
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert not any('rollback' in line for line in lines)
+
+
+THIRD = datetime(2026, 10, 15, 9, 32, 0)
+
+
+def test_a_failed_check_after_an_apply_that_wrote_nothing_names_no_rollback(tmp_path, monkeypatch):
+    # j172 I2: the newest folder is the apply before; rollback would undo that one
+    world = World(tmp_path)
+    a_skill(world)
+    assert checked(world)[0] == 0
+    world.cide_file('skills/s/skill/a.py', 'A2')
+    assert checked(world, True, LATER, '--machine', 'home')[0] == 0
+
+    def cide_moves_on(path, data):
+        if path.name == 'installed.json':
+            world.cide_file('skills/s/skill/b.py', 'B')
+        return data
+    writing(monkeypatch, cide_moves_on)
+    code, lines = checked(world, True, THIRD, '--machine', 'home')
+    assert code == 1 and 'Nothing to write; the record is up to date.' in lines
+    assert 'newer in CIDE, not installed: skills/s/b.py  [cide.py install, then --apply]' in lines
+    assert lines[-1] == 'Check: FAIL' and not any('rollback' in line for line in lines)
+
+
+def test_a_file_changed_on_both_sides_while_installing_fails_the_check(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+
+    def both(path, data):
+        if path.name == 'installed.json':
+            world.cide_file('skills/s/skill/a.py', 'A2')
+        return b'other' if path.name == 'a.py' else data
+    writing(monkeypatch, both)
+    code, lines = checked(world)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert any(line.startswith('changed on both sides: skills/s/a.py  [adopt overwrites') for line in lines), lines
 
 
 def test_a_file_unknown_to_cide_is_a_note_and_the_check_passes(tmp_path):

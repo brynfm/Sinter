@@ -646,6 +646,23 @@ def test_apply_prints_validate_lines(tmp_path, monkeypatch):
     assert seen == [plugin(world)]
 
 
+def test_a_failed_strict_validate_is_a_cause_and_the_check_fails(tmp_path, monkeypatch):
+    # j172 review M2: a plugin agy rejects never ends Check: pass
+    failed = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=lambda args, **options: process.Ran(1, 'bad\n', ''))
+    monkeypatch.setattr(antigravity, 'validate', lambda root: failed)
+    world = World(tmp_path / 'w')
+    ag(world)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    lines = out.splitlines()
+    assert code == 1 and lines[-1] == 'Check: FAIL', out
+    assert 'Antigravity: agy plugin validate --strict exit 1 (its lines above say why).' in lines
+    passed = REAL_VALIDATE(tmp_path, which=lambda name: '/x/agy', run=lambda args, **options: process.Ran(0, '', ''))
+    monkeypatch.setattr(antigravity, 'validate', lambda root: passed)
+    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    code, out = world.run('install', '--apply', '--harness', 'antigravity', now=NOW)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+
+
 # doctor / status / example list / INSTALL.md (T5)
 
 def test_status_antigravity_header(tmp_path):

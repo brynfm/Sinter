@@ -161,6 +161,8 @@ def test_a_failed_install_of_cides_own_says_so_and_exits_1(tmp_path, monkeypatch
     fake(monkeypatch, Calls(codes={'code': 3}))  # the board installer's command ends `--code code`
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 1 and 'VS Code could not install cide.claude-board (exit 3)' in out
+    # j172 review M3: an unattended caller reads the last line, so the failed step is a cause of Check: FAIL
+    assert out.splitlines()[-2:] == ['Extensions: a step above failed (its line says which).', 'Check: FAIL']
 
 
 def test_a_marketplace_extension_that_fails_is_a_line_and_exit_0(tmp_path, monkeypatch):
