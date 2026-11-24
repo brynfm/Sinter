@@ -121,6 +121,7 @@ export type BoardClosedBar = {
   topTitle?: string
   triage?: boolean
   reopenFailed?: boolean // as BoardGone
+  transcriptGone?: boolean // as BoardGone: lost, drawn apart (j167)
 }
 
 export type BoardJobHistory = { stage: string; at: string; by: string; note: string }

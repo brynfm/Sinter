@@ -285,14 +285,17 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   // j161 (the user: every session's bar, closing tabs must not make the project look smaller): each closed session
   // (closedBars: dormant, then old, work 0 too) as a short dimmed column after the running ones; open-me ones amber.
   // A running id, or the running coordinator's, is never drawn twice. Older data: none.
-  const closedText = (c: BoardClosedBar): string => c.openMe ? `closed, ${c.ready} ready: open me`
+  // j167: a lost one (transcript gone, nothing to reopen) is drawn apart, never amber.
+  const closedText = (c: BoardClosedBar): string => c.transcriptGone ? 'lost: its conversation is gone; recover or forget'
+    : c.openMe ? `closed, ${c.ready} ready: open me`
     : c.ready > 0 ? `closed, ${c.ready} ready` : c.work > 0 ? `closed, ${c.work} held` : 'closed, nothing queued'
   const closedColumns = (board: Board | null | undefined): ClosedColumn[] => {
     if (!board || !Array.isArray(board.closedBars)) return []
     const running = new Set(board.sessions.map(s => s.id))
     if (board.coordinator && board.coordinator.running) running.add(board.coordinator.id)
     return board.closedBars.filter(c => c && !running.has(c.id)).map(c => ({ id: c.id, name: c.name, height: GRAPH_FLOOR,
-      openMe: Boolean(c.openMe), className: `bar closed cold${c.openMe ? ' open-me needs' : ''}`, text: closedText(c) }))
+      openMe: Boolean(c.openMe) && !c.transcriptGone,
+      className: `bar closed cold${c.transcriptGone ? ' lost' : c.openMe ? ' open-me needs' : ''}`, text: closedText(c) }))
   }
 
   // Running agents (the user, 2026-10-22): one box per agent under its session's bar, stacked down from the graph's
