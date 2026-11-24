@@ -118,8 +118,8 @@ def backup_folders(data: Path) -> list:
     return sorted((path for path in root.iterdir() if path.is_dir()), key=_backup_order) if root.is_dir() else []
 
 
-def _read_manifest(folder: Path):
-    """A folder's apply.json as a dict; None when absent or damaged."""
+def read_manifest(folder: Path):
+    """A folder's apply.json as a dict; None when absent or damaged (a write stopped part way: not ready, safe)."""
     try:
         data = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -134,7 +134,7 @@ def rollback_ready(ctx, made) -> bool:
     folders = backup_folders(ctx.data)
     if ctx.harness != CLAUDE or made is None or not folders or folders[-1] != made:
         return False
-    manifest = _read_manifest(made)
+    manifest = read_manifest(made)
     return manifest is not None and manifest.get('record_before') is not None
 
 
@@ -144,7 +144,7 @@ def _before_cide(ctx, made: Path) -> str:
     (an uninstall's) ends the walk. None: `made`."""
     oldest = made
     for folder in reversed([each for each in backup_folders(ctx.data) if each != made]):
-        manifest = _read_manifest(folder)
+        manifest = read_manifest(folder)
         if (not (folder / FIRST_BACKUP_MARK).is_file() or manifest is None or 'record_before' not in manifest
                 or manifest['record_before'] is not None):
             break
@@ -174,21 +174,35 @@ def _with_sandbox_rule(ctx, listed):
     return planning.Item(posix(target), planning.ADD if old is None else planning.REPLACE, old, new, why)
 
 
-def _backup(ctx, items, now, first=False) -> Path:
-    """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
-    settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
-    root = ctx.data / 'cide' / 'backup'
+def new_backup_folder(data: Path, now) -> Path:
+    """Always a NEW folder (j172 M5): `<stamp>`, then `_2`, `_3` in one second. One per apply, uninstall or rollback,
+    so a rollback reads one change's manifest; never a before-CIDE copy, nor a folder of CIDE's own files marked (an
+    uninstall's, review M3)."""
+    root = data / 'cide' / 'backup'
     root.mkdir(parents=True, exist_ok=True)
     stamp, count = now.strftime('%Y-%m-%d_%H%M%S'), 1
-    # Always a NEW folder (j172 M5), made even when nothing is replaced: one per apply, so a rollback reads one apply's
-    # manifest; never a before-CIDE copy, nor a folder of CIDE's own files marked (an uninstall's, review M3).
     while True:
         folder = root / (stamp if count == 1 else f'{stamp}_{count}')
         try:
             folder.mkdir()
-            break
+            return folder
         except FileExistsError:
             count += 1
+
+
+def prune_backups(data: Path) -> None:
+    """The newest BACKUPS_KEPT folders stay, and every before-CIDE one (none marked: the oldest)."""
+    backups = backup_folders(data)
+    marked = set(marked_backups(data)) or set(backups[:1])  # none marked: installed before the mark, oldest kept
+    for old in backups[:-BACKUPS_KEPT]:
+        if old not in marked:
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def _backup(ctx, items, now, first=False) -> Path:
+    """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
+    settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
+    folder = new_backup_folder(ctx.data, now)  # made even when nothing is replaced
     for item in items:
         if item.entry is None and item.old is not None:
             target = folder / item.id
@@ -199,11 +213,7 @@ def _backup(ctx, items, now, first=False) -> Path:
         shutil.copyfile(settings_file, folder / 'settings.json')
     if first:
         (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
-    backups = backup_folders(ctx.data)
-    marked = set(marked_backups(ctx.data)) or set(backups[:1])  # none marked: installed before the mark, oldest kept
-    for old in backups[:-BACKUPS_KEPT]:
-        if old not in marked:
-            shutil.rmtree(old, ignore_errors=True)
+    prune_backups(ctx.data)
     return folder
 
 

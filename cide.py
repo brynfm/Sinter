@@ -56,6 +56,7 @@ from cidelib import pack as packing  # noqa: E402
 from cidelib import packs  # noqa: E402
 from cidelib import plan as planning  # noqa: E402
 from cidelib import plugin_copies  # noqa: E402
+from cidelib import rollback as rolling  # noqa: E402
 from cidelib import status as statusing  # noqa: E402
 from cidelib import uninstall as uninstalling  # noqa: E402
 
@@ -145,6 +146,11 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                                help="claude (default) or antigravity; else the install recorded here, else the list's")
     sub.add_parser('uninstall', help='remove what CIDE installed here and put back what it replaced; plan first'
                    ).add_argument('--apply', action='store_true', help='do it, after a backup')
+    rollback = sub.add_parser('rollback', help='undo the last install from its backup (a second rollback redoes it); '
+                              'plan first')
+    rollback.add_argument('--apply', action='store_true', help='do it, after a backup of what it changes')
+    rollback.add_argument('--discard', action='append', default=[], metavar='ID',
+                          help='with --apply: roll back this item although it was edited since (the edit is kept)')
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
     sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve CIDE's mods").add_argument(
@@ -188,7 +194,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
-        if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall') and choice.name == config.ANTIGRAVITY:
+        if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
         record = planning.load_record(config.harness_dirs(env, choice.name)[1])
         if args.command == 'install':
@@ -266,6 +272,12 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
             lines = uninstalling.main(claude_dir, data, record, args.apply, now)
+        elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
+            if args.discard and not args.apply:
+                raise config.Refusal('--discard goes with --apply.')
+            claude_dir, data = config.harness_dirs(env, choice.name)
+            lines = rolling.main(claude_dir, data, cide_dir, args.apply, args.discard, now)
+            failed = args.apply and lines[-1] == statusing.CHECK_FAIL
         elif args.command == 'copy-plugins':
             lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())
         elif args.command == 'pack':
