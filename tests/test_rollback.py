@@ -1,0 +1,309 @@
+"""cide.py rollback (j172 D5): the newest backup folder's apply undone from its own manifest; a second one redoes it."""
+import json
+import os
+from datetime import datetime
+
+from helpers import World
+
+NOW = datetime(2026, 10, 15, 9, 30, 0)
+LATER = datetime(2026, 10, 15, 9, 31, 0)
+LATEST = datetime(2026, 10, 15, 9, 32, 0)
+LAST = datetime(2026, 10, 15, 9, 33, 0)
+STAMP = '%Y-%m-%d_%H%M%S'
+CLAUDE_MD_TEXT = '# One\n\nText.\n'
+NOTHING = 'The last change here was {what}: nothing to roll back (cide.py uninstall removes CIDE).'
+
+
+def state(world) -> dict:
+    """Every file and folder under the config dir but the backups: path -> bytes (a folder: None)."""
+    root = world.claude / 'cide' / 'backup'
+    return {path.relative_to(world.claude).as_posix(): path.read_bytes() if path.is_file() else None
+            for path in world.claude.rglob('*') if path != root and root not in path.parents}
+
+
+def backups(world) -> list:
+    root = world.claude / 'cide' / 'backup'
+    return sorted(path.name for path in root.iterdir()) if root.is_dir() else []
+
+
+def folder(world, when, suffix=''):
+    return world.claude / 'cide' / 'backup' / (when.strftime(STAMP) + suffix)
+
+
+def manifest(world, when, suffix='') -> dict:
+    return json.loads((folder(world, when, suffix) / 'apply.json').read_text(encoding='utf-8'))
+
+
+def failing_on(name):
+    from cidelib import apply as applying
+    real = applying.write_bytes
+
+    def failing(path, data):
+        if path.name == name:
+            raise OSError('locked')
+        real(path, data)
+    return failing
+
+
+def first_install(world, when=NOW):
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('skills/s/skill/a.py', 'A')
+    world.cide_file('skills/s/skill/b.py', 'B')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+    world.shared({'env': {'A': '1', 'B': 'x'}, 'permissions': {'allow': ['one']}})
+    world.settings({'theirs': True})
+    code, out = world.run('install', '--machine', 'home', '--apply', now=when)
+    assert code == 0, out
+    return state(world)
+
+
+def change_cide(world):
+    """Every kind of item: a replaced, an added and a removed file, a new skill, CLAUDE.md, a changed, a removed and
+    an added setting, a list-valued owned setting."""
+    world.cide_file('skills/s/skill/a.py', 'A2')
+    world.cide_file('skills/s/skill/c.py', 'C')
+    (world.cide / 'skills' / 's' / 'skill' / 'b.py').unlink()
+    world.cide_file('skills/t/skill/SKILL.md', 'T')
+    world.machine({'root': 'C:/Dev', 'skills': ['s', 't'], 'rules': ['one']})
+    world.cide_file('rules/one.md', CLAUDE_MD_TEXT.replace('Text.', 'Text two.'))
+    world.shared({'env': {'A': '2', 'C': 'new'}, 'permissions': {'allow': ['one', 'two']}})
+
+
+def two_installs(world, first=NOW, second=LATER) -> tuple:
+    """(state after the first install, after the second)."""
+    before = first_install(world, first)
+    change_cide(world)
+    code, out = world.run('install', '--apply', now=second)
+    assert code == 0, out
+    after = state(world)
+    assert after != before
+    return before, after
+
+
+def test_a_rollback_puts_every_kind_of_item_back_byte_for_byte(tmp_path):
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    assert world.live_bytes('skills/t/SKILL.md') == b'T' and world.live_bytes('skills/s/b.py') is None
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert lines[0].startswith('Undo the install of 2026-10-15_093100 (') and lines[-1] == 'Check: pass'
+    assert state(world) == before  # added file and skill folder gone, replaced and removed back, settings, record
+    assert world.settings()['theirs'] is True
+    assert 'Extensions and the side bar are outside the install record: rollback leaves them as they are.' in lines
+
+
+def test_a_rollback_puts_the_machine_list_copy_back_byte_for_byte(tmp_path):
+    world = World(tmp_path)
+    source = tmp_path / 'mine.json'
+    mine = {'base': 'home', 'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [],
+            'rules': ['one'], 'settings': {}}
+    source.write_text(json.dumps(mine), encoding='utf-8')
+    assert world.run('install', '--machine-file', str(source), '--apply', now=NOW)[0] == 0
+    before = state(world)
+    source.write_text(json.dumps({**mine, 'rules': [], 'settings': {'env': {'X': '1'}}}), encoding='utf-8')
+    code, out = world.run('install', '--machine-file', str(source), '--apply', now=LATER)
+    assert code == 0, out
+    assert state(world) != before
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0, out
+    assert state(world) == before
+
+
+def test_a_rollback_without_apply_writes_nothing(tmp_path):
+    world = World(tmp_path)
+    _, after = two_installs(world)
+    names = backups(world)
+    code, out = world.run('rollback', now=LATEST)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert lines[0].startswith('Undo the install of 2026-10-15_093100 (')
+    assert any(line.split() == ['remove', 'skills/t/SKILL.md'] for line in lines)
+    assert any(line.split() == ['put', 'back', 'settings:permissions.allow'] for line in lines)
+    assert any(line.startswith('The next install puts ') for line in lines)
+    assert lines[-1] == 'Roll it back: cide.py rollback --apply'
+    assert state(world) == after and backups(world) == names
+
+
+def test_a_discard_goes_with_apply_and_names_an_item_of_the_rollback(tmp_path):
+    world = World(tmp_path)
+    _, after = two_installs(world)
+    names = backups(world)
+    assert world.run('rollback', '--discard', 'skills/s/a.py', now=LATEST) == (1, '--discard goes with --apply.\n')
+    code, out = world.run('rollback', '--apply', '--discard', 'skills/s/nope.py', now=LATEST)
+    assert code == 1 and 'skills/s/nope.py' in out
+    assert state(world) == after and backups(world) == names
+
+
+def test_a_file_edited_since_the_install_refuses_until_discarded_and_the_edit_is_kept(tmp_path):
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    world.live_file('skills/s/a.py', 'mine')
+    names = backups(world)
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1 and 'skills/s/a.py' in out and 'nothing was written' in out
+    assert backups(world) == names and world.live_bytes('skills/s/a.py') == b'mine'
+    code, out = world.run('rollback', '--apply', '--discard', 'skills/s/a.py', now=LATEST)
+    assert code == 0, out
+    assert state(world) == before
+    assert (folder(world, LATEST) / 'skills' / 's' / 'a.py').read_bytes() == b'mine'
+
+
+def test_an_owned_setting_edited_since_the_install_refuses_until_discarded(tmp_path):
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    live = world.settings()
+    live['permissions']['allow'].append('mine')
+    world.settings(live)
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1 and 'settings:permissions.allow' in out and 'nothing was written' in out
+    assert world.settings()['permissions']['allow'] == ['one', 'two', 'mine']
+    code, out = world.run('rollback', '--apply', '--discard', 'settings:permissions.allow', now=LATEST)
+    assert code == 0, out
+    assert state(world) == before
+
+
+def test_a_removed_path_made_again_refuses_until_discarded(tmp_path):
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    world.live_file('skills/s/b.py', 'mine')
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1 and 'skills/s/b.py' in out and 'nothing was written' in out
+    code, out = world.run('rollback', '--apply', '--discard', 'skills/s/b.py', now=LATEST)
+    assert code == 0, out
+    assert state(world) == before
+
+
+def test_a_newest_folder_without_a_manifest_is_refused(tmp_path):
+    world = World(tmp_path)
+    _, after = two_installs(world)
+    older = folder(world, LATEST)
+    older.mkdir()
+    (older / 'skills').mkdir()
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert (code, out) == (1, NOTHING.format(what='an install by older CIDE') + '\n')
+    assert state(world) == after
+
+
+def test_a_first_install_is_refused(tmp_path):
+    world = World(tmp_path)
+    after = first_install(world)
+    code, out = world.run('rollback', '--apply', now=LATER)
+    assert (code, out) == (1, NOTHING.format(what='a first install') + '\n')
+    assert state(world) == after
+
+
+def test_an_uninstall_is_refused(tmp_path):
+    world = World(tmp_path)
+    two_installs(world)
+    code, out = world.run('uninstall', '--apply', now=LATEST)
+    assert code == 0, out
+    after = state(world)
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert (code, out) == (1, NOTHING.format(what='an uninstall') + '\n')
+    assert state(world) == after
+
+
+def test_an_antigravity_record_is_refused(tmp_path):
+    world = World(tmp_path)
+    record = world.home / '.gemini' / 'cide' / 'installed.json'
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({'machine': 'home', 'harness': 'antigravity'}), encoding='utf-8')
+    code, out = world.run('rollback', '--apply', now=NOW)
+    assert (code, out) == (1, 'rollback is for Claude Code only; this install is for Antigravity. Nothing was '
+                              'written.\n')
+
+
+def test_no_record_is_refused(tmp_path):
+    world = World(tmp_path)
+    code, out = world.run('rollback', now=NOW)
+    assert code == 1 and out.startswith('CIDE is not installed here: no install record at ')
+    assert not (world.claude / 'cide').exists()
+
+
+def test_an_interrupted_rollback_finishes_on_the_next_run_and_the_next_redoes(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    before, after = two_installs(world)
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1
+    assert out.splitlines()[-1] == ('Check: FAIL: stopped at settings.json: locked. Run cide.py rollback --apply '
+                                    'again to finish.')
+    assert state(world) not in (before, after)  # CLAUDE.md went back before settings.json stopped it
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == before
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == after
+
+
+def test_a_rollback_undoes_the_part_an_interrupted_install_wrote(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    before = first_install(world)
+    change_cide(world)
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    code, out = world.run('install', '--apply', now=LATER)
+    assert code == 1 and out.splitlines()[-1].startswith('Check: FAIL: stopped at settings.json'), out
+    assert world.live_bytes('skills/s/a.py') == b'A2'
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == before
+
+
+def test_a_second_rollback_redoes_the_install(tmp_path):
+    world = World(tmp_path)
+    before, after = two_installs(world)
+    assert world.run('rollback', '--apply', now=LATEST)[0] == 0
+    assert state(world) == before
+    code, out = world.run('rollback', now=LAST)
+    assert out.splitlines()[0] == ('Redo the install of 2026-10-15_093100 (this undoes the rollback of '
+                                   '2026-10-15_093200)')
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == after
+    assert world.run('rollback', now=LAST)[1].splitlines()[0].startswith('Undo the install of 2026-10-15_093100 (')
+
+
+def test_rollbacks_in_the_same_second_get_their_own_folders(tmp_path):
+    world = World(tmp_path)
+    before, after = two_installs(world, NOW, NOW)
+    assert world.run('rollback', '--apply', now=NOW)[0] == 0
+    assert state(world) == before
+    assert world.run('rollback', '--apply', now=NOW)[0] == 0
+    assert state(world) == after
+    stamp = NOW.strftime(STAMP)
+    assert backups(world) == [stamp, stamp + '_2', stamp + '_3', stamp + '_4']
+    assert manifest(world, NOW, '_3')['rollback']['of'] == stamp + '_2'
+    assert manifest(world, NOW, '_4')['rollback']['of'] == stamp + '_3'
+
+
+def test_names_and_times_out_of_order_refuse(tmp_path):
+    # a clock set back (daylight saving's end): the newest name may not be the newest folder (M7)
+    world = World(tmp_path)
+    _, after = two_installs(world)
+    names = backups(world)
+    made = (folder(world, NOW) / 'apply.json').stat().st_mtime
+    for path in (folder(world, LATER), folder(world, LATER) / 'apply.json'):
+        os.utime(path, (made - 3600, made - 3600))
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1 and 'clock' in out and 'Nothing was written' in out
+    assert state(world) == after and backups(world) == names
+
+
+def test_a_write_that_does_not_hold_fails_the_check(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    two_installs(world)
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes',
+                        lambda path, data: real(path, data + b'!' if path.name == 'a.py' else data))
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1
+    assert out.splitlines()[-2:] == ['Not as the rollback wrote it: skills/s/a.py', 'Check: FAIL']
