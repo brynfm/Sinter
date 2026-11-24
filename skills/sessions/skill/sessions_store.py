@@ -1407,6 +1407,16 @@ def done_jobs_since(conn: Connection, since: str) -> list[sqlite3.Row]:
                             'ORDER BY jobs.owner, jobs.closed_at, jobs.id', (since,)).fetchall()
 
 
+def asks_logged_since(conn: Connection, since: str) -> list[sqlite3.Row]:
+    """j171 D5: every ask the log holds asked at or after `since` (a stamp), oldest first; `session` = the asking
+    session's conversation id. Answered, done or dropped since: still there."""
+    with classified(conn.path):
+        return conn.execute('SELECT sessions.conversation_id AS session, ask_log.id, ask_log.at, ask_log.run, '
+                            'ask_log.why FROM ask_log JOIN sessions ON sessions.id = ask_log.session '
+                            'WHERE ask_log.at >= ? ORDER BY ask_log.at, ask_log.session, ask_log.id',
+                            (since,)).fetchall()
+
+
 def open_asks(conn: Connection) -> list[sqlite3.Row]:
     """Every session's asks with no answer recorded, oldest first; `owner_id` = the asking session's id."""
     with classified(conn.path):

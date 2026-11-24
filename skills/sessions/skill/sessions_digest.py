@@ -14,7 +14,7 @@ from sessions_accounts import _resets, accounts_path, in_use, load as load_accou
 from sessions_base import (
     AGREEMENT, FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, process_state, RecordsUnavailable, Refusal,
     _stamp, State)
-from sessions_files import group_rows, _reading, _writing
+from sessions_files import group_rows, key_of, _reading, _writing
 from sessions_directory import build_directory, Directory, find_caller, _owner_name, _session_caller
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label
@@ -23,6 +23,8 @@ DECIDED_DAYS = 7  # `decided` alone lists this many days back; `digest --since l
 DIGEST_FOLDER = FILES_DIR / 'digest'  # gitignored with the rest of session-roles (sessions_base.EXCLUDES)
 DIGEST_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}-\d{4})(?:-\d+)?\.md')  # local time; `-2`, `-3`: same minute
 TRY_PREFIX = 'Try:'  # an ask so worded is for the user to try, not to answer
+ASKED_MOST_DAYS = 7  # j171 D5: `asked-most`'s default window and the digest's, back from now
+ASKED_MOST_TOP = 10  # the most lines either shows
 
 
 def _directory_or_none(root: Path, env: Mapping[str, str], now: datetime,
@@ -129,6 +131,38 @@ def _wait_group_line(group: list[sqlite3.Row], name: Callable[[str], str]) -> st
             + (' (when you can)' if all(row['later'] for row in group) else ''))
 
 
+def _asked_most(rows: list[sqlite3.Row], name: Callable[[str], str]) -> list[str]:
+    """j171 D5: the logged asks (oldest first) by their key (`key_of`, the one rule): those asked twice or more, by
+    different asks, the most first then the latest; `N x: <the first's run or why> (NAME, NAME)`, names in the order
+    they first asked."""
+    groups: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        groups.setdefault(key_of(row['run'], row['why']), []).append(row)
+    repeated = sorted((group for group in groups.values() if len(group) >= 2),
+                      key=lambda group: (len(group), max(row['at'] for row in group)), reverse=True)
+    return [f'{len(group)} x: {group[0]["run"] or group[0]["why"]} ('
+            + ', '.join(dict.fromkeys(name(row['session']) for row in group)) + ')'
+            for group in repeated[:ASKED_MOST_TOP]]
+
+
+def _asked_most_since(project: Path, since: datetime) -> list[sqlite3.Row]:
+    with _reading(project) as conn:
+        return store.asks_logged_since(conn, _stamp(since)) if conn is not None else []
+
+
+def run_asked_most(root: Path, env: Mapping[str, str], now: datetime, days: int = ASKED_MOST_DAYS,
+                   state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`asked-most`: the asks put to the user most in the last `days` days, from the ask log (j171 D5). Reads only:
+    any session or subagent may run it."""
+    if days < 1:
+        raise Refusal('--days takes a whole number of days, 1 or more.')
+    project = find_caller(root, env, need_records=False).root
+    rows = _asked_most_since(project, now - timedelta(days=days))
+    lines = _asked_most(rows, _namer(root, _directory_or_none(root, env, now, state_of)))
+    print('\n'.join(lines) if lines else f'Nothing asked twice in {days} days.')
+    return 0
+
+
 def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Path, start: datetime,
                  state_of: Callable[[int, int | None], State] = process_state) -> str:
     since = _stamp(start)
@@ -158,6 +192,9 @@ def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Pat
     lines += [f'- {row["why"][len(TRY_PREFIX):].strip()} ({name(row["owner_id"])})' for row in tries] or ['- none']
     lines += ['', '## Waits on you']
     lines += [_wait_group_line(group, name) for group in group_rows(waits)] or ['- none']
+    lines += ['', f'## Asked most ({ASKED_MOST_DAYS} days)']  # j171 D5: back from now, not from the digest's start
+    lines += [f'- {line}' for line in _asked_most(_asked_most_since(project, now - timedelta(days=ASKED_MOST_DAYS)),
+                                                  name)] or ['- none repeated']
     lines += ['', _week_usage(env, now), f'Mode: {mode_label(project)}']
     return '\n'.join(lines) + '\n'
 
