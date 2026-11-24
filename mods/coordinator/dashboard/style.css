@@ -171,6 +171,10 @@ button { font: inherit; color: inherit; }
 .label + .gauges { margin-top: 0; }
 
 .muted { color: var(--text-muted); }
+/* j171: an ask the work goes on without; the asks summary line under Needs you */
+.needs.later .question, .need-item.later .question { color: var(--text-muted); }
+.ask-summary { margin: 0 0 6px; }
+.ask-summary[hidden] { display: none; }
 .dim { color: var(--text-dim); }
 
 /* ---- Header --------------------------------------------------------------------------------------------- */
