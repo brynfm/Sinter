@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from helpers import ROOT
 
@@ -25,6 +26,13 @@ def test_a_second_linux_apply_writes_nothing(tmp_path):
     claude = home / '.claude'
     claude.mkdir(parents=True)
     empty_bin.mkdir()
+    # j172 D1: the apply checks "python3" runs (a Linux box has it); PATH holds only this folder
+    if os.name == 'nt':
+        shutil.copy2(sys.executable, empty_bin / 'python3.exe')
+        for dll in Path(sys.executable).parent.glob('*.dll'):
+            shutil.copy2(dll, empty_bin / dll.name)
+    else:
+        os.symlink(sys.executable, empty_bin / 'python3')
     # VS Code Server's list with both extensions current: no extension step, so no editor command line is ever looked for.
     board = json.loads((cide / 'mods' / 'vscode-board' / 'package.json').read_text(encoding='utf-8'))['version']
     listed = home / '.vscode-server' / 'extensions' / 'extensions.json'
