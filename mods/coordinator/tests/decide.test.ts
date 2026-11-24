@@ -1970,6 +1970,20 @@ describe('reopen on grant', () => {
     expect(written).toEqual(['ui-0000'])
   })
 
+  // Task 4a fix round m5: the board's own record of a failure today holds, whatever the mod's memory says (a reset store).
+  test('a closed bar marked reopenFailed is never chosen, memory empty', () => {
+    expect(target(reopenBoard({ closedBars: [bar('ui', { reopenFailed: true }), bar('map')] }))).toBe('map-0000')
+  })
+
+  // m3: a reopen that started under a new, unlinked id carries the name: registered, so no second try of the same one.
+  test('a running session named as the reopened one counts as registered: no second try', () => {
+    const b = reopenBoard({ sessions: [session('guns', { countsAsWorking: true }), session('ui', { id: 'ui-1111' })] })
+    const reopens = reopenWritten({}, 'ui-0000', '2026-10-13', NOW)
+    const later = reopenChoice(b, reopens, NOW + WAIT * MIN)
+    expect(later.target?.id).not.toBe('ui-0000')
+    expect(reopenChoice(b, reopens, NOW + 2 * MIN).target?.id).toBe('map-0000') // not pending: registered
+  })
+
   test('a fresh reopen on the board (another window, a reload) is pending: no write', () => {
     expect(target(reopenBoard({ reopening: { id: 'ui-0000', at: '2026-10-13T19:58:00.000Z' } }))).toBe(null)
   })
