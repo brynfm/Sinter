@@ -288,7 +288,7 @@ def test_apply_on_a_remote_host_ends_with_where_the_look_goes(tmp_path, monkeypa
     fake(monkeypatch, Calls())
     code, out = world.run('install', '--machine', 'home', '--apply')
     assert code == 0 and 'Installed VS Code cide.claude-board' in out
-    assert out.rstrip().endswith(extensions.LOOK_ELSEWHERE)
+    assert out.rstrip().splitlines()[-2:] == [extensions.LOOK_ELSEWHERE, 'Check: pass']  # j172 D1: check line last
 
 
 # -- j48 spec 3: each editor's list with its own command line: VS Code (`.vscode`, or VS Code Server's `.vscode-server`)
