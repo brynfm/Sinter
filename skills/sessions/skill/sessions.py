@@ -185,7 +185,7 @@ from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
 from sessions_autonomous import run_mode
-from sessions_digest import run_decided, run_digest
+from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
 from sessions_restore import run_restore
 from sessions_work import (run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt, run_stale_jobs,
                            run_triage)
@@ -455,6 +455,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
     if args.command == 'decided':
         return run_decided(root, env, now, args.text, args.where, args.taste, args.job)
+    if args.command == 'asked-most':
+        return run_asked_most(root, env, now, args.days)
     if args.command == 'digest':
         return run_digest(root, env, now, args.since)
     if args.command == 'plan':
@@ -768,6 +770,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                    'printed and saved under .claude/session-roles/digest')
     digesting.add_argument('--since', metavar='DATE|last',
                            help='a local date (2026-11-03), or last: since the newest digest (the default)')
+    asking_most = commands.add_parser('asked-most', help='the questions put to the user most in the last days, from '
+                                                         'the ask log; reads only')
+    asking_most.add_argument('--days', type=int, default=ASKED_MOST_DAYS, metavar='N',
+                             help=f'how many days back (default {ASKED_MOST_DAYS})')
     queue = commands.add_parser('queue', help='record work for a session without a message, so nothing wakes it: any '
                                               'session files it with --job; listing and --drop are the coordinator\'s')
     queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')

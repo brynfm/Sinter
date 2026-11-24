@@ -127,7 +127,8 @@ def section(text, heading):
 def test_digest_sections_in_order(jobs, capsys):
     text = digest(jobs, capsys, None)
     headings = [line for line in text.splitlines() if line.startswith('## ')]
-    assert headings == ['## Done by session', '## Decided for you', '## To try', '## Waits on you']
+    assert headings == ['## Done by session', '## Decided for you', '## To try', '## Waits on you',
+                        '## Asked most (7 days)']  # j171 D5
     assert text.splitlines()[-2:] == ['Week usage: no reading', 'Mode: attended']
 
 
