@@ -1966,9 +1966,23 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
   // j161: running, nothing queued, idle long enough (sessions.py canClose; no TS copy of its rule): a quiet mark.
   const canCloseMark = (s: BoardSession): { text: string; title: string } | null => s.canClose
     ? { text: 'can close', title: 'Nothing queued and idle a while: you may close its tab; it stays on the graph.' } : null
-  const canCloseSpan = (s: BoardSession): HTMLElement | null => {
+  // j161 Part 3: in VS Code a close button (the extension checks again, then closes its one Claude tab); a browser has
+  // no tab to close: the mark only.
+  const closeControl = (s: BoardSession, inVsCode: boolean): { kind: 'button' | 'mark'; text: string; title: string } | null => {
     const mark = canCloseMark(s)
-    return mark ? h('span.dim', { title: mark.title }, mark.text) : null
+    if (!mark) return null
+    return inVsCode
+      ? { kind: 'button', text: 'close', title: 'Close its Claude tab: nothing queued and idle a while (checked again first); it stays on the graph.' }
+      : { kind: 'mark', ...mark }
+  }
+  const canCloseSpan = (s: BoardSession): HTMLElement | null => {
+    const control = closeControl(s, Boolean(vscode))
+    if (!control) return null
+    return control.kind === 'button'
+      ? h('button.ctl.close', { type: 'button', title: control.title,
+        onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'close', id: s.id }) },
+        onkeydown: e => e.stopPropagation() }, control.text)
+      : h('span.dim', { title: control.title }, control.text)
   }
 
   // `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
@@ -2447,7 +2461,7 @@ interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-dat
       spaceGroups, boardView, foldKey,
       signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
       accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
-      stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark,
+      stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, closeControl,
       jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
       jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
       projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,
