@@ -1260,8 +1260,10 @@ const reopen = async ($: EngineInterface, tick: Tick) => {
     return
   }
   if (await placesMoved()) return note($, heldByAdvance)
-  await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(now) }))
-  memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, now)
+  // M-a: clock read again after the waits: the extension drops an ask older than ASK_FRESH_MS (vscode-board board.ts).
+  const written = await $.clock.now()
+  await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(written) }))
+  memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, written)
   await note($, `reopen asked: ${choice.target.name}`)
 }
 
