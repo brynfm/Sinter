@@ -278,7 +278,7 @@ def buzzed(root, capsys, minutes=0):
 
 def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     assert listed(crewed, capsys) == ['Remote is off.', 'Day: none open.', 'Working: nobody.',
-                                      'Waiting on you: 0 (0 at the PC).']
+                                      'Waiting on you: 0 (0 blocking; 0 at the PC).']
     remote(crewed, 'on')
     open_day(crewed)
     put_file(crewed, SID_A, 'Guns.', starts=[start('sights')])
@@ -287,7 +287,7 @@ def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     write_record(crewed, 102, SID_C, status='busy')  # the coordinator reading its own list is not "working"
     assert listed(crewed, capsys) == [
         'Day: normal day, 3 working at once, unlimited tasks; 1 of no limit started.', 'Working: guns, ships.',
-        'Waiting on you: 0 (0 at the PC).']
+        'Waiting on you: 0 (0 blocking; 0 at the PC).']
     open_day(crewed, total=4)
     assert listed(crewed, capsys)[0] == 'Day: normal day, 3 working at once, at most 4 tasks; 1 of 4 started.'
     open_day(crewed, pausedUntil='2026-10-07T00:00:00Z', pauseReason='the user sleeps')
@@ -300,7 +300,7 @@ def test_phone_list_ranks_blocking_asks_first(crewed, capsys):
     say(crewed, SID_A, 100, 'Zoom level?', minutes=1)
     cli(crewed, 'job', 'new', 'Sights', **me(crewed, sid=SID_A, pid=100))
     say(crewed, SID_A, 100, SIGHT, minutes=2)  # asked in its current job: it blocks that job
-    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (0 at the PC).', f'guns a3: {SIGHT}',  # d111 ids
+    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (3 blocking; 0 at the PC).', f'guns a3: {SIGHT}',  # d111 ids
                                           'ships a1: Paint it red?', '  Red', '  Grey', 'guns a2: Zoom level?']
 
 
@@ -316,7 +316,7 @@ def test_phone_list_puts_at_pc_asks_and_permission_prompts_last(crewed, capsys):
     say(crewed, SID_B, 101, SIGHT, minutes=1)
     write_record(crewed, 100, SID_A, status='waiting', waitingFor='approve Bash')
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 3 (2 at the PC).', f'ships a2: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
+        'Waiting on you: 3 (1 blocking; 2 at the PC).', f'ships a2: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
         'guns: waiting for approve Bash.']
 
 
@@ -325,7 +325,7 @@ def test_phone_list_skips_an_answered_ask(crewed, capsys):
     say(crewed, SID_A, 100, SIGHT)
     sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), NOW, None, None, None, state_of=alive, for_session='guns',
                      answer='a1', text='B.')
-    assert listed(crewed, capsys)[2:] == ['Waiting on you: 0 (0 at the PC).']
+    assert listed(crewed, capsys)[2:] == ['Waiting on you: 0 (0 blocking; 0 at the PC).']
 
 
 def test_phone_list_lines_fit_and_name_no_path(crewed, capsys):

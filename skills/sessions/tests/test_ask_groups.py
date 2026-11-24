@@ -1,0 +1,167 @@
+"""j171 D2, D3: one key per ask; different sessions' asks with one key are one item (phone list, buzz, digest); a later
+ask is never buzzed and listed under When you can; creating a duplicate says it is shown once."""
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+
+import sessions
+import sessions_remote
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file
+from sessions_files import Ask, ask_key, group_asks, key_of
+
+SIGHT = 'Which sight first?'
+SIGHT_AGAIN = '  which   SIGHT first? '  # the same question, spaced and cased otherwise
+
+
+@pytest.fixture
+def crewed(tmp_path):
+    crew(tmp_path)  # guns (SID_A, 100), ships (SID_B, 101), terrain (SID_C, 102): terrain holds the role here
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    for sid, note in ((SID_A, 'Guns.'), (SID_B, 'Ships.'), (SID_C, 'Terrain.')):
+        put_file(tmp_path, sid, note)
+    return tmp_path
+
+
+def remote(root, action=None, sid=SID_C, pid=102, **options):
+    return sessions_remote.run_remote(root, me(root, sid=sid, pid=pid), NOW, action, state_of=alive, **options)
+
+
+def say(root, sid, pid, why, minutes=0, run=None, **options):
+    """A session files an ask, `minutes` after NOW."""
+    return sessions.run_ask(root, me(root, sid=sid, pid=pid), NOW + timedelta(minutes=minutes), run, why, None,
+                            state_of=alive, **options)
+
+
+def listed(root, capsys):
+    capsys.readouterr()
+    assert remote(root) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def buzzed(root, capsys):
+    capsys.readouterr()
+    assert remote(root, buzz=True) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def ask(number, why='', run='', at='2026-10-06T14:00:00Z', **fields):
+    return Ask(id=number, run=run, why=why, at=at, **fields)
+
+
+def file(sid):
+    return SimpleNamespace(session_id=sid)
+
+
+# -- the key and the groups -----------------------------------------------------------------------------------------
+
+def test_a_commands_key_collapses_its_spacing_and_keeps_its_case():
+    assert ask_key(ask(1, 'Push?', run='  git   push  origin main ')) == 'run:git push origin main'
+    assert ask_key(ask(1, 'Other words', run='git push origin main')) == ask_key(ask(2, run='git push origin main'))
+    assert ask_key(ask(1, run='git push Origin')) != ask_key(ask(2, run='git push origin'))
+
+
+def test_a_questions_key_folds_spacing_and_case():
+    assert ask_key(ask(1, SIGHT)) == ask_key(ask(2, SIGHT_AGAIN)) == 'why:which sight first?'
+    assert key_of('', SIGHT) != key_of(SIGHT, SIGHT)  # a command's key never meets a question's
+
+
+def test_groups_merge_sessions_oldest_first_in_the_order_of_their_first_member():
+    a, b, c = file(SID_A), file(SID_B), file(SID_C)
+    late = (a, ask(1, SIGHT, at='2026-10-06T14:05:00Z'))
+    early = (b, ask(2, SIGHT_AGAIN, at='2026-10-06T14:01:00Z'))
+    zoom = (c, ask(3, 'Zoom?'))
+    third = (c, ask(4, SIGHT, at='2026-10-06T14:09:00Z'))
+    assert group_asks([zoom, late, early, third]) == [[zoom], [early, late, third]]
+
+
+def test_one_sessions_two_asks_with_one_key_stay_two():
+    a, b = file(SID_A), file(SID_B)
+    one, two, other = (a, ask(1, SIGHT)), (a, ask(2, SIGHT_AGAIN)), (b, ask(3, SIGHT))
+    assert group_asks([one, two, other]) == [[one, other], [two]]
+
+
+# -- the phone list --------------------------------------------------------------------------------------------------
+
+def test_phone_list_shows_a_group_once_blocking_first_then_when_you_can_then_the_pc(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT, later=True)
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)  # blocking: the group blocks
+    say(crewed, SID_B, 101, 'Zoom level?', minutes=2, later=True)
+    say(crewed, SID_A, 100, 'Playtest the recoil?', minutes=3, at_pc='')
+    assert listed(crewed, capsys)[2:] == [
+        'Waiting on you: 3 (1 blocking; 1 at the PC).', f'guns a1: {SIGHT} (also ships a2)', 'When you can:',
+        'ships a3: Zoom level?', 'At the PC:', 'guns a4: Playtest the recoil?']
+
+
+def test_phone_list_has_no_when_you_can_header_without_a_later_ask(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT)
+    assert 'When you can:' not in listed(crewed, capsys)
+
+
+# -- the buzz --------------------------------------------------------------------------------------------------------
+
+def test_a_later_ask_is_never_buzzed_nor_makes_idle_but_is_kept_as_buzzed(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT, later=True)
+    assert buzzed(crewed, capsys) == []
+    assert sessions_remote.read_remote(project(crewed)).buzzed == (f'{SID_A}#1',)
+
+
+def test_a_group_with_a_member_buzzed_before_is_not_new(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT)
+    assert buzzed(crewed, capsys) == ['1 new for you:', f'guns: {SIGHT}', 'Idle: every session waits on you.']
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
+    assert buzzed(crewed, capsys) == []
+    assert sorted(sessions_remote.read_remote(project(crewed)).buzzed) == sorted([f'{SID_A}#1', f'{SID_B}#2'])
+
+
+def test_a_mixed_group_is_said_once_with_the_others_named(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, SIGHT, later=True)
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
+    assert buzzed(crewed, capsys) == ['1 new for you:', f'guns: {SIGHT} (also ships)',
+                                      'Idle: every session waits on you.']
+
+
+# -- the digest ------------------------------------------------------------------------------------------------------
+
+def test_digest_waits_show_a_group_once_and_mark_a_later_one(crewed, capsys):
+    say(crewed, SID_A, 100, SIGHT)
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
+    say(crewed, SID_B, 101, 'Zoom level?', minutes=2, later=True)
+    capsys.readouterr()
+    assert sessions.run_digest(crewed, me(crewed), NOW + timedelta(minutes=5), None, state_of=alive) == 0
+    lines = capsys.readouterr().out.splitlines()
+    start = lines.index('## Waits on you') + 1
+    end = lines.index('', start)
+    assert lines[start:end] == [f'- guns asks: {SIGHT} (also ships a2)', '- ships asks: Zoom level? (when you can)']
+
+
+# -- the note when an ask is created ----------------------------------------------------------------------------------
+
+def test_an_own_ask_matching_another_sessions_says_it_is_shown_once(crewed, capsys):
+    say(crewed, SID_A, 100, SIGHT)
+    capsys.readouterr()
+    say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
+    assert capsys.readouterr().out.rstrip('\n').endswith(' Same as guns a1: shown once.')
+    say(crewed, SID_B, 101, 'Zoom level?', minutes=2)
+    assert 'Same as' not in capsys.readouterr().out
+
+
+def test_an_own_command_ask_matching_another_sessions_says_it_is_shown_once(crewed, capsys):
+    say(crewed, SID_A, 100, 'Push?', run='git push origin main')
+    capsys.readouterr()
+    say(crewed, SID_B, 101, 'Ship it?', minutes=1, run='git  push origin main')
+    assert capsys.readouterr().out.rstrip('\n').endswith(' Same as guns a1: shown once.')
+
+
+def test_an_ask_for_another_session_matching_a_third_says_it_is_shown_once(crewed, capsys):
+    say(crewed, SID_A, 100, SIGHT)
+    capsys.readouterr()
+    assert sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), NOW, None, SIGHT_AGAIN, None, state_of=alive,
+                            for_session='ships') == 0
+    assert capsys.readouterr().out.rstrip('\n').endswith(' Same as guns a1: shown once.')

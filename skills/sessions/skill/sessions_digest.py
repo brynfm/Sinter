@@ -14,7 +14,7 @@ from sessions_accounts import _resets, accounts_path, in_use, load as load_accou
 from sessions_base import (
     AGREEMENT, FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, process_state, RecordsUnavailable, Refusal,
     _stamp, State)
-from sessions_files import _reading, _writing
+from sessions_files import group_rows, _reading, _writing
 from sessions_directory import build_directory, Directory, find_caller, _owner_name, _session_caller
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label
@@ -122,6 +122,13 @@ def _wait_line(row: sqlite3.Row, name: str) -> str:
     return f'- {name}: run `{row["run"]}`' + (f' ({row["why"]})' if row['why'] else '')
 
 
+def _wait_group_line(group: list[sqlite3.Row], name: Callable[[str], str]) -> str:
+    """j171 D3: one line per item, its oldest ask; the others named; a later-only item ends `(when you can)`."""
+    rest = ', '.join(f'{name(row["owner_id"])} a{row["id"]}' for row in group[1:])
+    return (_wait_line(group[0], name(group[0]['owner_id'])) + (f' (also {rest})' if rest else '')
+            + (' (when you can)' if all(row['later'] for row in group) else ''))
+
+
 def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Path, start: datetime,
                  state_of: Callable[[int, int | None], State] = process_state) -> str:
     since = _stamp(start)
@@ -150,7 +157,7 @@ def _digest_text(root: Path, env: Mapping[str, str], now: datetime, project: Pat
     lines += ['', '## To try']
     lines += [f'- {row["why"][len(TRY_PREFIX):].strip()} ({name(row["owner_id"])})' for row in tries] or ['- none']
     lines += ['', '## Waits on you']
-    lines += [_wait_line(row, name(row['owner_id'])) for row in waits] or ['- none']
+    lines += [_wait_group_line(group, name) for group in group_rows(waits)] or ['- none']
     lines += ['', _week_usage(env, now), f'Mode: {mode_label(project)}']
     return '\n'.join(lines) + '\n'
 
