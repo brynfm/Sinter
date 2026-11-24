@@ -2,12 +2,16 @@
 session registers or REOPEN_WAIT_MINUTES pass; the board JSON carries what the mod's choice reads; a reopen that did
 not start twice today shows as `opened NAME, it did not start`."""
 import json
+import os
+import re
 from datetime import timedelta
 
+import pytest
+
 import sessions
-from helpers import NOW, SID_C, SID_D, alive, me, project, write_record
-from sessions_base import FILES_DIR, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_WAIT_MINUTES
-from test_board_json import board_json, closed_entry, bar, closed_session
+from helpers import NOW, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
+from sessions_base import Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_WAIT_MINUTES
+from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
 from test_plan_advance import advance, plan, send, setting, states, status
 
 
@@ -103,3 +107,75 @@ def test_a_failure_recorded_another_day_is_not_shown(tmp_path, capsys):
     out = advance(tmp_path, capsys, as_json=True)
     assert not [need for need in out['needs'] if need['sig'].startswith('reopen-failed:')]
     assert 'reopenFailed' not in closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
+
+
+# -- Task 4a fix round ---------------------------------------------------------------------------------------------
+
+def claimed(root, sid=SID_D, at=NOW):
+    """The extension's claim (R21): reopen.json renamed to REOPEN_CLAIMED_FILE, same content."""
+    ask(root, sid=sid, at=at)
+    folder = project(root) / FILES_DIR / 'dashboard'
+    (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+
+
+def test_claimed_reopen_holds_place(tmp_path, capsys):
+    one_place(tmp_path)
+    claimed(tmp_path)
+    assert board_json(tmp_path, sid=SID_C, pid=102)['reopening'] == {'id': SID_D, 'at': '2026-10-06T20:00:00.000Z'}
+    advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'pending')]  # UI's claimed ask still holds the one place
+
+
+def test_claimed_reopen_holds_place_until_the_wait_passes_or_registered(tmp_path, capsys):
+    one_place(tmp_path)
+    claimed(tmp_path, at=NOW - timedelta(minutes=REOPEN_WAIT_MINUTES))
+    assert board_json(tmp_path, sid=SID_C, pid=102)['reopening'] is None
+    claimed(tmp_path)
+    write_record(tmp_path, 103, SID_D)
+    assert advance(tmp_path, capsys)[0] == send('ships', 'j3')
+
+
+def test_unreadable_reopen_holds_place_by_its_time(tmp_path, capsys):
+    # m4: the mod's write is not atomic; a read mid-write still counts the place, timed by the file's mtime
+    one_place(tmp_path)
+    ask(tmp_path)
+    path = project(tmp_path) / FILES_DIR / 'dashboard' / REOPEN_FILE
+    path.write_text('{"id": "5061', encoding='utf-8')
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    advance(tmp_path, capsys)
+    assert states(tmp_path) == [('p1', 'pending')]
+    stale = (NOW - timedelta(minutes=REOPEN_WAIT_MINUTES)).timestamp()
+    os.utime(path, (stale, stale))
+    assert advance(tmp_path, capsys)[0] == send('ships', 'j3')
+
+
+def test_reopen_registered_under_a_new_id_by_name(tmp_path, capsys):
+    # m3: a reopen that starts under a new, unlinked id, same name: registered, the stand-in lets the place go
+    one_place(tmp_path)
+    ask(tmp_path)
+    write_record(tmp_path, 103, SID_E)
+    write_transcript(tmp_path, SID_E, jsonl(title(SID_E, 'UI')))
+    put_file(tmp_path, SID_E, 'UI.')
+    assert send('ships', 'j3') in advance(tmp_path, capsys)
+
+
+def test_plan_not_running_maps_a_former_id_to_the_closed_session(tmp_path):
+    # m2: a plan item naming the id a closed session had before a /clear points at that session's current id
+    setting(tmp_path, at_once=1)
+    closed_session(tmp_path, status=status('panel'), formerIds=[SID_E])
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    data = sessions.load_coordinator(project(tmp_path)).data
+    data['plan'][0]['sessionId'] = SID_E
+    sessions.write_coordinator(project(tmp_path), data, '2026-10-06T20:00:00Z')
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p1', 'id': SID_D}]
+
+
+def test_the_stand_in_names_the_place_on_the_day_line_and_in_a_grant_refusal(tmp_path, capsys):
+    # m6: the stand-in Row passes _place_name: `UI: reopening`
+    one_place(tmp_path)
+    ask(tmp_path)
+    capsys.readouterr()
+    sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive)
+    assert '1 of 1 places held (UI: reopening)' in capsys.readouterr().out
+    with pytest.raises(Refusal, match=re.escape('1 sessions hold places (UI: reopening)')):
+        sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j3', state_of=alive)

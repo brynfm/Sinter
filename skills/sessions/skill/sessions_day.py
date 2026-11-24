@@ -22,7 +22,7 @@ from sessions_accounts import (
     RegistryUnreadable, _resets)
 from sessions_base import (
     ACTIVE_MINUTES, AT_ONCE_MAX, _clock, DEFAULT_AT_ONCE, FILES_DIR, GRANT_MAX, _line, _named, notebook_line,
-    _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_FAILED_FILE, REOPEN_FILE,
+    _parse_moment, _parse_stamp, parse_filetime, process_state, Record, Refusal, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE,
     REOPEN_WAIT_MINUTES, REQUEST_MAX_AGE, REQUEST_SKEW, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
     WEEK_DAYS, Who)
 from sessions_pace import places_now
@@ -721,7 +721,7 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
     pending = reopen_pending(directory, now)
     if pending is not None:
         sid = pending['id']
-        working.append(Row(name=directory.display.get(sid), address=None, status='reopening', short_id=sid[:8],
+        working.append(Row(name=directory.display.get(sid), address=None, status='reopening', short_id=sid[:8] or 'unknown',
                            session_id=sid, note=None, is_you=False, changed=False,
                            folder=directory.root.name or str(directory.root), kind='reopening', open=0,
                            waiting_on=None))
@@ -737,18 +737,40 @@ def _dashboard_json(project: Path, name: str) -> Any:
 
 
 def reopen_pending(directory: Directory, now: datetime) -> dict | None:
-    """The mod's reopen ask (REOPEN_FILE, j161 Part 2) `{id, at}` while it holds a place: under REOPEN_WAIT_MINUTES
-    old (a minute ahead allowed: clocks) and its session not running yet, by any id it has had. Else None."""
-    ask = _dashboard_json(directory.root, REOPEN_FILE)
+    """The mod's reopen ask (REOPEN_FILE, j161 Part 2), or the extension's claim of it (REOPEN_CLAIMED_FILE, R21),
+    `{id, at}` while it holds a place: under REOPEN_WAIT_MINUTES old (a minute ahead allowed: clocks) and its session
+    not running yet, by any id it has had or (a new, unlinked id) by its name. Else None. A file present but unreadable
+    (read mid-write: the mod's write is not atomic) holds the place too, timed by its mtime, id ''."""
+    for name in (REOPEN_FILE, REOPEN_CLAIMED_FILE):
+        ask = _reopen_ask(directory.root / FILES_DIR / 'dashboard' / name)
+        if ask is None:
+            continue
+        sid, at = ask
+        if not timedelta(minutes=-1) <= now - at < timedelta(minutes=REOPEN_WAIT_MINUTES):
+            continue
+        shown = directory.display.get(sid) if sid else None
+        if sid and (sid in directory.aliases or any(row.session_id == sid or (shown and row.name == shown)
+                                                    for row in directory.running)):
+            continue  # registered: its own place rules count it now
+        return {'id': sid, 'at': at.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
+    return None
+
+
+def _reopen_ask(path: Path) -> tuple[str, datetime] | None:
+    """A reopen file's (id, at): None when missing or holding no id; ('', mtime) when unreadable."""
+    try:
+        text = path.read_text(encoding='utf-8')
+        mtime = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    except OSError:
+        return None
+    try:
+        ask = json.loads(text)
+    except ValueError:
+        return '', mtime
     if not isinstance(ask, dict) or not isinstance(ask.get('id'), str) or not ask['id']:
         return None
     at = _parse_moment(ask.get('at'))
-    if at is None or not timedelta(minutes=-1) <= now - at < timedelta(minutes=REOPEN_WAIT_MINUTES):
-        return None
-    sid = ask['id']
-    if sid in directory.aliases or any(row.session_id == sid for row in directory.running):
-        return None  # registered: its own place rules count it now
-    return {'id': sid, 'at': ask['at']}
+    return (ask['id'], at) if at is not None else None
 
 
 def reopen_failed(project: Path, now: datetime) -> set[str]:
