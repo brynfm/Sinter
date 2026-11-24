@@ -99,6 +99,14 @@ def test_the_board_json_leaves_out_a_closed_session_with_its_transcript_and_noth
     assert board(tmp_path, capsys, as_json=True)['notRunning'] == []
 
 
+def test_the_graph_bar_of_a_lost_session_says_so_and_a_kept_one_does_not(tmp_path, capsys):
+    # j167: the graph draws a lost session apart from a merely closed one
+    setting(tmp_path, held=False)
+    bars = {bar['id']: bar for bar in board(tmp_path, capsys, as_json=True)['closedBars']}
+    assert bars[SID_E]['transcriptGone'] is True
+    assert 'transcriptGone' not in bars[SID_C]
+
+
 def test_a_closed_session_with_its_transcript_carries_no_transcript_gone_field(tmp_path, capsys):
     setting(tmp_path, lost_transcript=True)
     closed = board(tmp_path, capsys, as_json=True)['notRunning']

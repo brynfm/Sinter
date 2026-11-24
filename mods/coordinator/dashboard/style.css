@@ -321,6 +321,8 @@ button { font: inherit; color: inherit; }
 /* A cold cache: a message to it re-writes its whole context, so the fill is what a wake costs. */
 .bar.holds { border-top: 2px solid var(--text); } /* one of the day's places: Places counts these */
 .bar.cold { opacity: 0.5; }
+/* j167: a lost session (transcript gone): a dashed outline, no fill, so it never reads as a closed one to reopen. */
+.bar.closed.lost { background: none; box-shadow: none; outline: 1px dashed var(--text-muted); outline-offset: -1px; opacity: 0.6; }
 .bar:hover, .bar.pointed { filter: brightness(1.25); }
 .bar:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 
