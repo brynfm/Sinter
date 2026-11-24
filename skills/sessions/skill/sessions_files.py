@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -16,7 +17,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -27,6 +28,8 @@ from sessions_base import (
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
+
+_Item = TypeVar('_Item')
 
 
 def project_root(folder: Path) -> Path:
@@ -121,6 +124,48 @@ def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
     """The asks that wait on the user (j142): one with an answer recorded waits on its session, to read it; as the
     phone list, the roadmap count and the dashboard's Needs you count."""
     return [item for item in asks if not item.answer]
+
+
+def _folded(text: str) -> str:
+    return ' '.join(text.split()).casefold()
+
+
+def key_of(run: str, why: str) -> str:
+    """j171 D3: one ask's key from its fields: the command, spacing collapsed; a question, folded."""
+    command = ' '.join((run or '').split())
+    return f'run:{command}' if command else f'why:{_folded(why or "")}'
+
+
+def ask_key(ask: Ask) -> str:
+    """j171 D3: asks of different sessions with one key are one item for the user."""
+    return key_of(ask.run, ask.why)
+
+
+def _grouped(items: list[_Item], key: Callable[[_Item], str], owner: Callable[[_Item], str],
+             order: Callable[[_Item], tuple]) -> list[list[_Item]]:
+    """The one grouping rule (j171 D3): same key, different owners; each group oldest first; groups in the order of
+    their first member in `items`. One owner's two asks with one key stay two groups."""
+    groups: list[list[_Item]] = []
+    for item in items:
+        found = next((group for group in groups if key(group[0]) == key(item)
+                      and all(owner(member) != owner(item) for member in group)), None)
+        if found is None:
+            groups.append([item])
+        else:
+            found.append(item)
+    return [sorted(group, key=order) for group in groups]
+
+
+def group_asks(items: list[tuple[SessionFile, Ask]]) -> list[list[tuple[SessionFile, Ask]]]:
+    """Open asks as the user's items (j171 D3): phone list, buzz, digest; the oldest of a group is the one shown."""
+    return _grouped(items, lambda item: ask_key(item[1]), lambda item: item[0].session_id,
+                    lambda item: (item[1].at, item[1].id))
+
+
+def group_rows(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
+    """`group_asks` for `store.open_asks` rows (digest): the same rule over the row's run, why, owner, at and id."""
+    return _grouped(rows, lambda row: key_of(row['run'], row['why']), lambda row: row['owner_id'],
+                    lambda row: (row['at'], row['id']))
 
 
 # A stuck line names its ask. Freeing a line on an answer (j145) takes `(ask a3)` only: a bare `a4` ("paper a4") is text.

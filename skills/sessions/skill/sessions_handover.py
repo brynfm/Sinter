@@ -24,7 +24,7 @@ from sessions_base import (
     Queued, read_title, Refusal, RUN_MAX, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX, _stuck_kind,
     STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_files import (
-    Ask, ASK_NAME, ASK_WORD, Entry, free_text, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
+    Ask, ASK_NAME, ASK_WORD, ask_key, asks_on_user, Entry, _folded, free_text, key_of, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, _unprintable, write_session_file, _writing)
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
@@ -639,8 +639,16 @@ def _drop_copies(root: Path, project: Path, copies: Sequence[tuple[SessionFile, 
     return ', '.join(f'{_called(root, file)} a{item.id}' for file, item in copies)
 
 
-def _folded(text: str) -> str:
-    return ' '.join(text.split()).casefold()
+def _same_as(root: Path, files: Mapping[str, SessionFile], skip: Iterable[str], run: str, why: str,
+             dropped: Iterable[tuple[SessionFile, Ask]] = ()) -> str:
+    """j171 D3: ` Same as NAME aN: shown once.` when another session's open ask (not one just `dropped`) has this
+    one's key (the oldest); '' else. The ask is stored all the same; phone list, buzz and digest show it once."""
+    key, left_out = key_of(run, why), set(skip)
+    gone = {(file.session_id, item.id) for file, item in dropped}
+    same = sorted(((item.at, item.id, file) for file in files.values() if file.session_id not in left_out
+                   for item in asks_on_user(file.asks)
+                   if (file.session_id, item.id) not in gone and ask_key(item) == key), key=lambda found: found[:2])
+    return f' Same as {_called(root, same[0][2])} a{same[0][1]}: shown once.' if same else ''
 
 
 def _place_back(root: Path, env: Mapping[str, str], now: datetime, who: Who, row: Row | None, found: Ask,
@@ -783,7 +791,7 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
-          f'{_named(who)} --done {number_given}.')
+          f'{_named(who)} --done {number_given}.{_same_as(root, files, [who.session_id], "", line)}')
     return 0
 
 
@@ -926,13 +934,15 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
         _drop_copies(root, caller.root, taken)
         print(f'The coordinator asked for it too ({_ask_ids(item for _, item in taken)}); that ask is dropped: one '
               'ask per action.')
+    others = {caller.session_id, *(mine.former_ids if mine is not None else ())}
+    same = _same_as(root, files, others, run or '', line, taken)
     if run is not None:
         print(f'Asked the user to run it, as a{number}: {run}. Tell them in one line and stop; when they say it '
-              f'ran: sessions.py ask --done {number}.')
+              f'ran: sessions.py ask --done {number}.{same}')
     else:
         stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
         print(f'Asked the user, as a{number}: {line}{stop} Ask it in your window too; it stays in Needs you until '
-              f'they answer, then sessions.py ask --done {number}.')
+              f'they answer, then sessions.py ask --done {number}.{same}')
     return 0
 
 

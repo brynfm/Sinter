@@ -12,7 +12,8 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import _cut, NOT_SET_UP, process_state, Refusal, State, _stamp
-from sessions_files import Ask, asks_on_user, DIALOG_MARK, load_session_files, SessionFile, _reading, _writing
+from sessions_files import (Ask, asks_on_user, DIALOG_MARK, group_asks, load_session_files, SessionFile, _reading,
+                            _writing)
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
@@ -207,6 +208,25 @@ def _ask_text(directory: Directory, file: SessionFile, ask: Ask) -> str:
     return f'{who} (run): {ask.why}: {ask.run}' if ask.run else f'{who}: {ask.why}'
 
 
+Group = list[tuple[SessionFile, Ask]]  # j171 D3: one item for the user; its oldest member first
+
+
+def _blocking(group: Group) -> bool:
+    """An item blocks when any member does (j171 D3); a later ask alone waits for when the user can."""
+    return any(not ask.later for _, ask in group)
+
+
+def _at_pc(group: Group) -> bool:
+    """An item waits for the PC only when every member does: one the phone can answer keeps it on the list."""
+    return all(ask.at_pc for _, ask in group)
+
+
+def _also(directory: Directory, group: Group, ids: bool = True) -> str:
+    """` (also NAME aN, NAME aN)` for the members after the oldest; '' for one alone."""
+    rest = [_name(directory, file) + (f' a{ask.id}' if ids else '') for file, ask in group[1:]]
+    return f' (also {", ".join(rest)})' if rest else ''
+
+
 def phone_list(caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
                coordinator: Coordinator | None, now: datetime) -> list[str]:
     """The phone list: the day, who works, what waits on the user (blocking first), then what needs the PC.
@@ -220,18 +240,23 @@ def phone_list(caller: Caller, directory: Directory, files: Mapping[str, Session
         head = (f'Day: {_day_text(day)}; {_started_today(day, files.values())} of '
                 f'{"no limit" if day.total is None else day.total} started.')
     working = ', '.join(_row_name(directory, row) for row in _others(directory) if _is_busy(row))
-    asks = _open_asks(directory, files)
+    groups = group_asks(_open_asks(directory, files))
     prompts = _prompts(directory)
-    at_pc = [item for item in asks if item[1].at_pc]
+    at_pc = [group for group in groups if _at_pc(group)]
+    blocking = [group for group in groups if not _at_pc(group) and _blocking(group)]
+    later = [group for group in groups if not _at_pc(group) and not _blocking(group)]
     out = [head, f'Working: {working or "nobody"}.',
-           f'Waiting on you: {len(asks) + len(prompts)} ({len(at_pc) + len(prompts)} at the PC).']
-    for file, ask in asks:
-        if not ask.at_pc:
-            out.append(_ask_text(directory, file, ask))
-            out.extend(f'  {line}' for line in ask.detail.splitlines())
+           f'Waiting on you: {len(groups) + len(prompts)} ({len(blocking)} blocking; '
+           f'{len(at_pc) + len(prompts)} at the PC).']
+    for index, group in enumerate(blocking + later):
+        if index == len(blocking):
+            out.append('When you can:')
+        file, ask = group[0]
+        out.append(_ask_text(directory, file, ask) + _also(directory, group))
+        out.extend(f'  {line}' for line in ask.detail.splitlines())
     if at_pc or prompts:
         out.append('At the PC:')
-        out.extend(_ask_text(directory, file, ask) for file, ask in at_pc)
+        out.extend(_ask_text(directory, *group[0]) + _also(directory, group) for group in at_pc)
         out.extend(prompts)
     return [_cut(line) for line in out]
 
@@ -239,12 +264,15 @@ def phone_list(caller: Caller, directory: Directory, files: Mapping[str, Session
 def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinator: Coordinator | None,
                remote: Remote, now: datetime) -> tuple[list[str], Remote]:
     """What is new for the phone since the last buzz, and the switch as it stands after saying it."""
-    asks = _open_asks(directory, files)
-    keys = [f'{file.session_id}#{ask.id}' for file, ask in asks]
-    new = [(file, ask) for (file, ask), key in zip(asks, keys) if key not in remote.buzzed]
+    groups = group_asks(_open_asks(directory, files))
+    keys = [[f'{file.session_id}#{ask.id}' for file, ask in group] for group in groups]
+    # j171 D2, D3: an item is new when none of its members was buzzed; a later-only item is never said, yet kept
+    new = [group for group, members in zip(groups, keys)
+           if _blocking(group) and not any(key in remote.buzzed for key in members)]
     lines = [f'{len(new)} new for you:'] if new else []
-    lines += [f'{_name(directory, file)}' + (f' ({DIALOG_MARK})' if ask.dialog else '') + f': {ask.why}'
-              + (' (at the PC)' if ask.at_pc else '') for file, ask in new]
+    lines += [f'{_name(directory, group[0][0])}' + (f' ({DIALOG_MARK})' if group[0][1].dialog else '')
+              + f': {group[0][1].why}' + (' (at the PC)' if _at_pc(group) else '') + _also(directory, group, ids=False)
+              for group in new]
     today = now.astimezone().date().isoformat()
     buzzed_day, idle_day = remote.buzzed_day, remote.idle_day
     day = coordinator.day if coordinator is not None else None
@@ -252,10 +280,11 @@ def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinat
             and _started_today(day, files.values()) >= day.total):
         lines.append(f'Day done: {day.total} of {day.total} started.')
         buzzed_day = today
-    if idle_day != today and (asks or _prompts(directory)) and not any(map(_is_busy, _others(directory))):
+    if (idle_day != today and (any(map(_blocking, groups)) or _prompts(directory))
+            and not any(map(_is_busy, _others(directory)))):
         lines.append('Idle: every session waits on you.')
         idle_day = today
-    after = dataclasses.replace(remote, buzzed=tuple(keys), buzzed_day=buzzed_day, idle_day=idle_day)
+    after = dataclasses.replace(remote, buzzed=tuple(key for members in keys for key in members), buzzed_day=buzzed_day, idle_day=idle_day)
     return [_cut(line) for line in lines], after
 
 
