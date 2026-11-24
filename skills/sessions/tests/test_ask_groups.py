@@ -12,6 +12,7 @@ from sessions_files import Ask, ask_key, group_asks, key_of
 
 SIGHT = 'Which sight first?'
 SIGHT_AGAIN = '  which   SIGHT first? '  # the same question, spaced and cased otherwise
+SIGHT_STORED = ' '.join(SIGHT_AGAIN.split())  # as `ask` stores it: one line, spacing collapsed
 
 
 @pytest.fixture
@@ -76,6 +77,16 @@ def test_groups_merge_sessions_oldest_first_in_the_order_of_their_first_member()
     assert group_asks([zoom, late, early, third]) == [[zoom], [early, late, third]]
 
 
+def test_a_groups_blocking_ask_is_shown_first_before_an_older_later_or_at_pc_one():
+    # j171 re-review m1: phone, board and digest name the one ask decide.ts toasts
+    a, b, c = file(SID_A), file(SID_B), file(SID_C)
+    later = (a, ask(1, SIGHT, at='2026-10-06T14:01:00Z', later=True))
+    at_pc = (b, ask(2, SIGHT, at='2026-10-06T14:02:00Z', at_pc=True))
+    blocking = (c, ask(3, SIGHT_AGAIN, at='2026-10-06T14:03:00Z'))
+    assert group_asks([later, at_pc, blocking]) == [[blocking, later, at_pc]]
+    assert group_asks([later, at_pc]) == [[later, at_pc]]
+
+
 def test_one_sessions_two_asks_with_one_key_stay_two():
     a, b = file(SID_A), file(SID_B)
     one, two, other = (a, ask(1, SIGHT)), (a, ask(2, SIGHT_AGAIN)), (b, ask(3, SIGHT))
@@ -91,7 +102,7 @@ def test_phone_list_shows_a_group_once_blocking_first_then_when_you_can_then_the
     say(crewed, SID_B, 101, 'Zoom level?', minutes=2, later=True)
     say(crewed, SID_A, 100, 'Playtest the recoil?', minutes=3, at_pc='')
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 3 (1 blocking; 1 at the PC).', f'guns a1: {SIGHT} (also ships a2)', 'When you can:',
+        'Waiting on you: 3 (1 blocking; 1 at the PC).', f'ships a2: {SIGHT_STORED} (also guns a1)', 'When you can:',
         'ships a3: Zoom level?', 'At the PC:', 'guns a4: Playtest the recoil?']
 
 
@@ -115,7 +126,7 @@ def test_a_blocking_ask_joining_a_buzzed_later_group_is_said_once(crewed, capsys
     say(crewed, SID_A, 100, SIGHT, later=True)
     assert buzzed(crewed, capsys) == []
     say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
-    assert buzzed(crewed, capsys) == ['1 new for you:', f'guns: {SIGHT} (also ships)',
+    assert buzzed(crewed, capsys) == ['1 new for you:', f'ships: {SIGHT_STORED} (also guns)',
                                       'Idle: every session waits on you.']
     assert buzzed(crewed, capsys) == []
 
@@ -133,7 +144,7 @@ def test_a_mixed_group_is_said_once_with_the_others_named(crewed, capsys):
     remote(crewed, 'on')
     say(crewed, SID_A, 100, SIGHT, later=True)
     say(crewed, SID_B, 101, SIGHT_AGAIN, minutes=1)
-    assert buzzed(crewed, capsys) == ['1 new for you:', f'guns: {SIGHT} (also ships)',
+    assert buzzed(crewed, capsys) == ['1 new for you:', f'ships: {SIGHT_STORED} (also guns)',
                                       'Idle: every session waits on you.']
 
 

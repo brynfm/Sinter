@@ -156,16 +156,26 @@ def _grouped(items: list[_Item], key: Callable[[_Item], str], owner: Callable[[_
     return [sorted(group, key=order) for group in groups]
 
 
+def _shown_first(group: list[_Item], waits: Callable[[_Item], bool]) -> list[_Item]:
+    """The group's shown ask first: its oldest that is neither later nor at-PC (`waits` false), else its oldest; the
+    rest oldest first. Guards: decide.ts toasts and wakes only a non-sameAs ask, so a blocking member must be shown;
+    the phone, the board and the digest name the same one."""
+    shown = next((item for item in group if not waits(item)), group[0])
+    return [shown, *(item for item in group if item is not shown)]
+
+
 def group_asks(items: list[tuple[SessionFile, Ask]]) -> list[list[tuple[SessionFile, Ask]]]:
-    """Open asks as the user's items (j171 D3): phone list, buzz, digest; the oldest of a group is the one shown."""
-    return _grouped(items, lambda item: ask_key(item[1]), lambda item: item[0].session_id,
-                    lambda item: (item[1].at, item[1].id))
+    """Open asks as the user's items (j171 D3): phone list, buzz, board, digest; each group's shown ask first."""
+    groups = _grouped(items, lambda item: ask_key(item[1]), lambda item: item[0].session_id,
+                      lambda item: (item[1].at, item[1].id))
+    return [_shown_first(group, lambda item: item[1].later or item[1].at_pc) for group in groups]
 
 
 def group_rows(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
     """`group_asks` for `store.open_asks` rows (digest): the same rule over the row's run, why, owner, at and id."""
-    return _grouped(rows, lambda row: key_of(row['run'], row['why']), lambda row: row['owner_id'],
-                    lambda row: (row['at'], row['id']))
+    groups = _grouped(rows, lambda row: key_of(row['run'], row['why']), lambda row: row['owner_id'],
+                      lambda row: (row['at'], row['id']))
+    return [_shown_first(group, lambda row: bool(row['later']) or bool(row['at_pc'])) for group in groups]
 
 
 # A stuck line names its ask. Freeing a line on an answer (j145) takes `(ask a3)` only: a bare `a4` ("paper a4") is text.
