@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
-import { DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, wakePrompt, type Inputs, type Memory } from '../hooks/decide.ts'
+import { DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice, reopenWritten, wakePrompt, type Inputs, type Memory,
+  type ReopenMemory } from '../hooks/decide.ts'
 
 const MIN = 60_000
 const NOW = Date.parse('2026-10-13T20:00:00Z')
@@ -1931,5 +1932,112 @@ describe('an answered ask waits on its session, not the user (j142)', () => {
     const busy = { ...s, isBusy: true, idleMinutes: 0, asks: [answered()] }
     const after = decide(inputs(board([busy]), { memory: first.memory, now: NOW + 5 * MIN }))
     expect(after.memory.delivered[KEY]).toBeUndefined()
+  })
+})
+
+// j161 Part 2 (Task 4a): the reopen choice, the coordinator's own tick. Two closed ready sessions (ui, map), one place
+// free (1 of 2 working), autonomous, room, today 2026-10-13.
+describe('reopen on grant', () => {
+  const WAIT = 10
+  const DAY = 24 * 60 * MIN
+  const bar = (name: string, over: object = {}) =>
+    ({ id: `${name}-0000`, name, space: null, work: 1, ready: 1, openMe: true, ...over })
+  const reopenBoard = (over: Partial<Board> = {}, day: Partial<NonNullable<Board['day']>> = {}): Board => ({
+    ...board([session('guns', { countsAsWorking: true })], { working: 1, atOnceNow: 2, room: true, shareSpent: null, ...day }),
+    closedBars: [bar('ui'), bar('map')],
+    planNotRunning: [{ item: 'p1', id: 'ui-0000' }, { item: 'p2', id: 'map-0000' }],
+    reopenWaitMinutes: WAIT,
+    reopenAttended: false,
+    reopening: null,
+    today: { date: '2026-10-13', endsAt: '2026-10-13T23:00:00Z' },
+    projectMode: { mode: 'autonomous', dayStart: '08:00', label: 'autonomous' },
+    ...over,
+  })
+  const target = (b: Board, reopens: ReopenMemory = {}, now = NOW) => reopenChoice(b, reopens, now).target?.id ?? null
+
+  test('test_reopen_one_per_place: two closed ready, one place, three ticks -> one write', () => {
+    const b = reopenBoard()
+    let reopens: ReopenMemory = {}
+    const written: string[] = []
+    for (const at of [NOW, NOW + 2 * MIN, NOW + 4 * MIN]) {
+      const choice = reopenChoice(b, reopens, at)
+      reopens = choice.reopens
+      if (choice.target) {
+        written.push(choice.target.id)
+        reopens = reopenWritten(reopens, choice.target.id, '2026-10-13', at)
+      }
+    }
+    expect(written).toEqual(['ui-0000'])
+  })
+
+  test('a fresh reopen on the board (another window, a reload) is pending: no write', () => {
+    expect(target(reopenBoard({ reopening: { id: 'ui-0000', at: '2026-10-13T19:58:00.000Z' } }))).toBe(null)
+  })
+
+  test('test_reopen_attempt_cap: two that did not start -> failed for today, writes stop for it', () => {
+    const b = reopenBoard()
+    let reopens = reopenWritten({}, 'ui-0000', '2026-10-13', NOW)
+    expect(reopenChoice(b, reopens, NOW + (WAIT - 1) * MIN).target).toBe(null) // still pending
+    const second = reopenChoice(b, reopens, NOW + WAIT * MIN)
+    expect(second.target?.id).toBe('ui-0000') // the first did not start: one more
+    expect(second.failed).toEqual({})
+    reopens = reopenWritten(second.reopens, 'ui-0000', '2026-10-13', NOW + WAIT * MIN)
+    const after = reopenChoice(b, reopens, NOW + 2 * WAIT * MIN)
+    expect(after.failed).toEqual({ 'ui-0000': '2026-10-13' })
+    expect(after.target?.id).toBe('map-0000') // the next item; ui stays as it is today
+    expect(reopenChoice(reopenBoard({ today: { date: '2026-10-14', endsAt: '' } }), reopens, NOW + DAY).failed).toEqual({})
+  })
+
+  test('a session that registered is no failure and holds nothing', () => {
+    const reopens = reopenWritten(reopenWritten({}, 'ui-0000', '2026-10-13', NOW - 30 * MIN), 'ui-0000', '2026-10-13', NOW - 15 * MIN)
+    const b = reopenBoard({ closedBars: [bar('map')], planNotRunning: [{ item: 'p2', id: 'map-0000' }] },
+      { working: 1 })
+    b.sessions.push(session('ui'))
+    const choice = reopenChoice(b, reopens, NOW)
+    expect(choice.failed).toEqual({})
+    expect(choice.target?.id).toBe('map-0000')
+  })
+
+  test('test_reopen_skips_held_only: a closed session with no ready work is never the target', () => {
+    expect(target(reopenBoard({ closedBars: [bar('ui', { ready: 0, openMe: false }), bar('map')] }))).toBe('map-0000')
+  })
+
+  test('test_reopen_not_coordinator: the closed coordinator is never the target', () => {
+    expect(target(reopenBoard({ closedBars: [bar('ui', { coordinator: true }), bar('map')] }))).toBe('map-0000')
+    const co = reopenBoard()
+    co.coordinator = { ...co.coordinator!, id: 'ui-0000' }
+    expect(target(co)).toBe('map-0000')
+  })
+
+  test('test_reopen_respects_room_share: no room, share spent or no place free -> no write', () => {
+    expect(target(reopenBoard({}, { room: false }))).toBe(null)
+    expect(target(reopenBoard({}, { shareSpent: 50 }))).toBe(null)
+    expect(target(reopenBoard({}, { working: 2 }))).toBe(null)
+    expect(target(reopenBoard({}, { room: undefined }))).toBe(null) // an older sessions.py: never
+  })
+
+  test('day closed or paused -> no write', () => {
+    expect(target(reopenBoard({}, { open: false }))).toBe(null)
+    expect(target(reopenBoard({}, { pausedUntil: '2026-10-13T21:00:00Z' }))).toBe(null)
+    expect(target(reopenBoard({ day: null }))).toBe(null)
+  })
+
+  test('attended: only with reopenAttended true', () => {
+    const attended = { projectMode: { mode: 'attended', dayStart: '08:00', label: 'attended' } }
+    expect(target(reopenBoard(attended))).toBe(null)
+    expect(target(reopenBoard({ ...attended, reopenAttended: true }))).toBe('ui-0000')
+  })
+
+  test('only the coordinator chooses; an older sessions.py (no reopenWaitMinutes) never', () => {
+    expect(target(reopenBoard({ caller: { name: 'guns', id: 'guns-0000', isCoordinator: false } }))).toBe(null)
+    expect(target(reopenBoard({ reopenWaitMinutes: undefined }))).toBe(null)
+  })
+
+  test('memory keeps today only; fresh memory has no reopens', () => {
+    expect(freshMemory().reopens).toEqual({})
+    const old = { 'ui-0000': { day: '2026-10-12', attempts: 2, at: NOW - DAY } }
+    const choice = reopenChoice(reopenBoard(), old, NOW)
+    expect(choice.reopens).toEqual({})
+    expect(choice.target?.id).toBe('ui-0000') // a new day: two more tries
   })
 })

@@ -12,6 +12,10 @@ export const PANE_TITLE = 'Session'
 export const PANE_COMMAND = 'session-pane'
 // Beside the board's data: Open terminal's ask, which the claude-board extension takes (vscode-board/extension.js).
 export const TERMINAL_ASK = 'open-terminal.json'
+// j161 Part 2: the coordinator's reopen ask {id, at} (extension claims it by unlink), and its record of sessions whose
+// last reopen today did not start {id: local date}, which sessions.py reads (sessions_base REOPEN_FILE, REOPEN_FAILED_FILE).
+export const REOPEN_ASK = 'reopen.json'
+export const REOPEN_FAILED = 'reopen-failed.json'
 
 export type Tone = 'heading' | 'plain' | 'dim' | 'warning'
 // A job row's `head` (handle, stage, age) is its press target; the rest of `text` wraps under it (j271).
