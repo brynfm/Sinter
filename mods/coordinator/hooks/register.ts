@@ -129,6 +129,7 @@ const live = {
   committed: null as { hash: string; job: number; at: number } | null,
   lastToolMs: null as number | null, // the main loop's last tool call, start or end: a long turn is not idle (j161 I2)
   finishedSending: null as string | null, // the commit hash whose notice is entering now
+  toolsInFlight: 0, // tool calls of any loop not yet answered: a long one is no idle time (j161 N1)
   usageSuspect: false,
   wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
   lastWakeAt: null as number | null,
@@ -892,18 +893,29 @@ const finishedCheck = async ($: EngineInterface, board: Board) => {
   const now = await $.clock.now()
   if (live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS) return
   if (live.asked !== null || live.finishedSending === commit.hash) return // review I3: a question waits on the user
+  // N1: an agent at work or a call still running is no idle time (the prompt would queue and enter at the turn's end)
+  if (live.toolsInFlight > 0 || agentsRunning(live.agents, now) > 0) return
   if (now - Math.max(commit.at, live.lastActiveMs ?? commit.at, live.lastToolMs ?? commit.at) < minutes * MIN) return
   if (!job.current || job.owner.id !== id) return
-  const reached = job.finishedAt ? Date.parse(job.finishedAt) : null // sessions.py's rule (review I1)
+  const parsed = job.finishedAt ? Date.parse(job.finishedAt) : Number.NaN // sessions.py's rule (review I1)
+  const reached = Number.isFinite(parsed) ? parsed : null
   const own = board.sessions.find(row => row.id === id)
   const doingNothing = own !== undefined && !own.status?.doing
   if (!doingNothing && (reached === null || commit.at < reached)) return
   const told = ((await $.store.get(FINISHED_KEY)) as Record<string, string> | undefined) ?? {}
   if (told[id] === commit.hash) return
-  // Marked told only once it entered (review m2): a dropped or failed one is tried at the next check.
-  live.finishedSending = commit.hash
+  // Marked told only once it entered (review m2): a dropped or failed one is tried at the next check, with no
+  // back-off (a drop costs no turn). A store write failing after it entered repeats it after the next idle span.
   const text = `j${commit.job} still open: job j${commit.job} done, or say what is left (coordinator mod)`
-  $.prompt.submit({ text }).then(async result => {
+  let submitted: ReturnType<typeof $.prompt.submit>
+  live.finishedSending = commit.hash
+  try {
+    submitted = $.prompt.submit({ text })
+  } catch (error) {
+    live.finishedSending = null // N3: a submit that throws at once leaves nothing entering
+    throw error
+  }
+  submitted.then(async result => {
     if (result.drop !== undefined) return
     const now = ((await $.store.get(FINISHED_KEY)) as Record<string, string> | undefined) ?? {}
     const kept = Object.entries(now).filter(([key]) => key !== id).slice(-(FINISHED_KEPT - 1))
@@ -2089,7 +2101,7 @@ export const register: Register = (on, options) => {
   // answer (D4); a question dialog while remote is in force (D2).
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) agentHeard(live.agents, e.agentId, await $.clock.now())
-    else live.lastToolMs = await $.clock.now()
+    live.lastToolMs = await $.clock.now() // every loop's (N1): a subagent's work is no idle time
     if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
     if (e.tool === 'AskUserQuestion') {
       const refusal = await remoteRefusal($, e.agentId !== undefined)
@@ -2099,9 +2111,15 @@ export const register: Register = (on, options) => {
     if (question !== null) questionAsked($, question, true)
     const command = (e as { command?: unknown }).command
     const started = typeof command === 'string' && factCommand(command) ? await $.clock.now() : undefined
-    const result = await next(e)
+    live.toolsInFlight += 1
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } finally {
+      live.toolsInFlight -= 1
+    }
     if (question !== null) questionAnswered($, question)
-    if (e.agentId === undefined) live.lastToolMs = await $.clock.now()
+    live.lastToolMs = await $.clock.now()
     const commit = answered(result) && isShellTool(e.tool) && typeof command === 'string' ? committedJob(command, result.text) : null
     if (commit !== null) live.committed = { ...commit, at: await $.clock.now() }
     if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string' && SETS_UP.test(command)) {
