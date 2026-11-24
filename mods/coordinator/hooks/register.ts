@@ -22,7 +22,7 @@ import {
   answered, commandEvent, committedJob, compileGates, factCommand, factEvent, toolEvent, withResult, type JobEvent,
 } from './jobs.ts'
 import {
-  clock, decide, freshMemory, NEWS_KEPT, reopenChoice, reopenWritten, TICK_MS, wakePrompt, type DayRoll, type Decision,
+  clock, closeAsked, closeChoice, closedNews, decide, freshMemory, NEWS_KEPT, reopenChoice, reopenWritten, TICK_MS, wakePrompt, type DayRoll, type Decision,
   type Memory, type Toast,
 } from './decide.ts'
 import {
@@ -1223,6 +1223,7 @@ const think: Step = async ($, tick) => {
 const remember: Step = async ($, tick) => {
   if (tick.decision && tick.memoryKey) {
     await reopen($, tick).catch(error => note($, `reopen failed: ${String(error).slice(0, 160)}`))
+    await closeStep($, tick).catch(error => note($, `close failed: ${String(error).slice(0, 160)}`))
     await $.store.set(tick.memoryKey, tick.decision.memory)
     live.roll = null // j68: the stored memory holds the roll now; a tick that failed before here gives it decide again
   }
@@ -1265,6 +1266,32 @@ const reopen = async ($: EngineInterface, tick: Tick) => {
   await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(written) }))
   memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, written)
   await note($, `reopen asked: ${choice.target.name}`)
+}
+
+// j169 D6 (close when idle): the coordinator's own tick, after reopen, before its memory is kept. First the sessions an
+// earlier close-ask took: gone from the board -> news for the next wake (closedNews). Then decide.ts's closeChoice
+// picks at most one running row the board marks autoClose; `sessions.py close-ask` re-checks it and writes close.json
+// for the claude-board extension. Exit 0: counted, remembered by name; exit 2: the board moved, refusal noted, not
+// counted; any other exit: noted, counted (a run that keeps failing stops at CLOSE_ATTEMPTS). No busy hold: a close
+// frees memory.
+const closeStep = async ($: EngineInterface, tick: Tick) => {
+  const board = tick.board
+  const memory = tick.decision?.memory
+  if (!board || !memory || !live.dashboard || !board.caller.isCoordinator) return
+  const told = closedNews(board, memory.closeAsked, memory.closes, memory.news)
+  memory.closeAsked = told.asked
+  memory.news = told.news
+  const choice = closeChoice(board, memory.closes, await $.clock.now())
+  memory.closes = choice.closes
+  const target = choice.target
+  if (!target) return
+  const ran = await runSessions($, ['close-ask', target.id], 30_000)
+  const said = (ran.stdout + ran.stderr).trim().split('\n')[0].slice(0, 160)
+  if (ran.exitCode === 2) return note($, `close of ${target.name} refused: ${said}`)
+  memory.closes = closeAsked(memory.closes, target.id, target.startedAt)
+  if (ran.exitCode !== 0) return note($, `close of ${target.name} failed (exit ${ran.exitCode})${said ? `: ${said}` : ''}`)
+  memory.closeAsked = { ...memory.closeAsked, [target.id]: target.name }
+  await note($, `close asked: ${target.name}`)
 }
 
 // The notifications, numbered and kept (the last twenty, across reloads), for the side bar to raise where the

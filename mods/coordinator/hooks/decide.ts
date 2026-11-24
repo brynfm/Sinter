@@ -34,10 +34,15 @@ export type Memory = {
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
   errorHolds: number // F3: API-error back-offs running since a wake turn last ended without one
   reopens: ReopenMemory // j161 Part 2: reopen.json asks written today, by closed session (reopenChoice)
+  closes?: CloseMemory // j169 D6: close-ask runs, by running session (closeChoice); absent in older memory
+  closeAsked?: Record<string, string> // j169 m6: sessions a close-ask took, id -> name, until seen gone (closedNews)
 }
 
 // j161 Part 2: per closed session, its reopen asks on `day` (the board's local date), the last written `at` (ms).
 export type ReopenMemory = Record<string, { day: string; attempts: number; at: number }>
+
+// j169 D6: per running session, close-ask runs counted for its process run (`startedAt`, the board's ms).
+export type CloseMemory = Record<string, { startedAt: number | null; attempts: number }>
 
 // What `sessions.py day roll --json` did when it opened a new day (j68, autonomous projects).
 export type DayRoll = { day: string; dropped: string[] }
@@ -118,6 +123,8 @@ export const freshMemory = (): Memory => ({
   placeHeld: {},
   errorHolds: 0,
   reopens: {},
+  closes: {},
+  closeAsked: {},
 })
 
 // j55: names the grant it carries on: its tasks line (`N tasks` when empty) and when it was granted.
@@ -764,6 +771,8 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
     const bar = closed.find(c => c.id === id)
     return board.sessions.some(s => s.id === id) || !bar || runningNamed(bar.name)
   }
+  // j169 review I1: a reopen seen running is forgotten, so a session closed later the same day can be reopened again.
+  for (const id of Object.keys(kept)) if (registered(id)) delete kept[id]
   const failed: Record<string, string> = {}
   for (const [id, r] of Object.entries(kept))
     if (r.attempts >= REOPEN_ATTEMPTS && now - r.at >= waitMs && !registered(id)) failed[id] = r.day
@@ -787,4 +796,54 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
 export const reopenWritten = (reopens: ReopenMemory, id: string, day: string, now: number): ReopenMemory => {
   const before = reopens[id]
   return { ...reopens, [id]: { day, attempts: before && before.day === day ? before.attempts + 1 : 1, at: now } }
+}
+
+// j169 D6 (close when idle): which running session the coordinator's tick asks `sessions.py close-ask` to close. Pure;
+// the rule is the board's (`autoClose`: sessions_board.auto_close), never copied here. target: the first running row
+// (board order) marked autoClose, never the coordinator, under CLOSE_ATTEMPTS for its process run; only on the
+// coordinator's own board. closes: memory without entries whose row is gone or whose startedAt changed (review I5: a
+// new process run starts fresh). `now` unused: the board carries every time rule.
+export const CLOSE_ATTEMPTS = 2
+export type CloseChoice = { target: { id: string; name: string; startedAt: number | null } | null; closes: CloseMemory }
+
+export const closeChoice = (board: Board, closes: CloseMemory | undefined, _now: number): CloseChoice => {
+  const kept: CloseMemory = {}
+  for (const [id, c] of Object.entries(closes ?? {})) {
+    const row = board.sessions.find(s => s.id === id)
+    if (row && (row.startedAt ?? null) === c.startedAt) kept[id] = { ...c }
+  }
+  if (!board.caller.isCoordinator) return { target: null, closes: kept }
+  for (const s of board.sessions) {
+    if (s.autoClose !== true || s.id === board.coordinator?.id) continue
+    if ((kept[s.id]?.attempts ?? 0) >= CLOSE_ATTEMPTS) continue
+    return { target: { id: s.id, name: s.name, startedAt: s.startedAt ?? null }, closes: kept }
+  }
+  return { target: null, closes: kept }
+}
+
+// The memory after a close-ask run counted for `id`: one more for that process run; a new startedAt starts at one.
+export const closeAsked = (closes: CloseMemory, id: string, startedAt: number | null): CloseMemory => {
+  const before = closes[id]
+  return { ...closes, [id]: { startedAt, attempts: before && before.startedAt === startedAt ? before.attempts + 1 : 1 } }
+}
+
+// j169 m6: sessions a close-ask took (`asked`, id -> name), checked against this board. Gone from the running rows ->
+// a news line for the coordinator's next wake (the phone) and forgotten. Still running with its attempts spent, or
+// as a new process run -> forgotten silently (the board's can-close line stays for the user). Read `closes` before
+// closeChoice prunes it.
+export const closedNews = (board: Board, asked: Record<string, string> | undefined, closes: CloseMemory | undefined,
+  news: Reason[]): { asked: Record<string, string>; news: Reason[] } => {
+  const kept: Record<string, string> = {}
+  let told = news
+  for (const [id, name] of Object.entries(asked ?? {})) {
+    const row = board.sessions.find(s => s.id === id)
+    if (!row) {
+      const line = { key: `closed:${id}`, text: `closed ${name} (idle, nothing queued)` }
+      told = [...told.filter(n => n.key !== line.key), line].slice(-NEWS_KEPT)
+      continue
+    }
+    const counted = closes?.[id]
+    if (counted && counted.startedAt === (row.startedAt ?? null) && counted.attempts < CLOSE_ATTEMPTS) kept[id] = name
+  }
+  return { asked: kept, news: told }
 }
