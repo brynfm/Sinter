@@ -3,8 +3,10 @@ skills, agents and CLAUDE.md only (`"install": "files"`), no hooks, settings, no
 writes nothing. Runs a copy of this working tree's tracked files as its own process."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +23,13 @@ def test_a_cloud_apply_writes_only_skills_agents_and_claude_md_and_a_second_writ
     claude = home / '.claude'
     claude.mkdir(parents=True)
     empty_bin.mkdir()
+    # j172 D1: the apply checks "python3" runs (a cloud box has it); PATH holds only this folder
+    if os.name == 'nt':
+        shutil.copy2(sys.executable, empty_bin / 'python3.exe')
+        for dll in Path(sys.executable).parent.glob('*.dll'):
+            shutil.copy2(dll, empty_bin / dll.name)
+    else:
+        os.symlink(sys.executable, empty_bin / 'python3')
     (claude / 'settings.json').write_bytes(SEEDED)
     env = {'HOME': str(home), 'USERPROFILE': str(home), 'CLAUDE_CONFIG_DIR': str(claude), 'PATH': str(empty_bin)}
     if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start

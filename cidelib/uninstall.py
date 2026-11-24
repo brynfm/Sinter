@@ -16,6 +16,8 @@ REMOVE, RESTORE, KEPT = 'remove', 'restore', 'kept'
 RESTORED_MARK = 'RESTORED.txt'  # uninstall used this before-CIDE copy; a later install's own copy is the next one
 WINDOWS = sys.platform == 'win32'  # the logon task (sessions.py restore --task on) is Windows only
 TASK_PREFIX = 'CIDE restore '  # sessions_restore._restore_task's name: 'CIDE restore <project>[ (<account>)]'
+EMPTY_RECORD = ('The install record is empty: nothing to uninstall safely. cide.py install rebuilds the record; '
+                'cide.py status shows what is here.')
 
 
 @dataclass(frozen=True)
@@ -173,8 +175,10 @@ def run(claude: Path, data: Path, record, now) -> list:
 
 
 def main(claude: Path, data: Path, record, apply: bool, now) -> list:
-    if not record.machine and not record.files and not record.settings:
-        raise Refusal(f'CIDE is not installed here: no install record at {posix(planning.record_path(data))}.')
+    if not record.files and not record.settings:  # j172 D6: an empty record, machine name or not, would restore blind
+        if not record.machine and not planning.record_path(data).exists():
+            raise Refusal(f'CIDE is not installed here: no install record at {posix(planning.record_path(data))}.')
+        raise Refusal(EMPTY_RECORD)
     if not apply:
         found, _, note = steps(claude, data, record)
         return format_plan(claude, data, record, found, note) + [

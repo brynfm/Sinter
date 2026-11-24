@@ -457,3 +457,125 @@ def test_the_hook_reads_the_model_from_its_input_and_says_the_fable_line(tmp_pat
     done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'cide-notice.py')], input=b'{"model": "fable"}',
                           capture_output=True, env=hook_env(world), cwd=world.home, timeout=30)
     assert any('/model opus' in line for line in done.stdout.decode().splitlines())
+
+LATER = datetime(2026, 10, 15, 9, 31, 0)
+
+
+# j172 D1: install --apply checks itself: the record from disk, the plan and lists recomputed; LAST line Check: ...
+
+def writing(monkeypatch, change):
+    """write_bytes through `change(path, data)`: returns the bytes to write, or None to skip the write."""
+    from cidelib import apply as applying
+    real = applying.write_bytes
+
+    def write(path, data):
+        data = change(path, data)
+        if data is not None:
+            real(path, data)
+    monkeypatch.setattr(applying, 'write_bytes', write)
+
+
+def a_skill(world):
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.cide_file('skills/s/skill/a.py', 'A')
+    world.machine({'root': 'C:/Dev', 'python': 'python', 'skills': ['s'], 'rules': ['one']})
+
+
+def checked(world, python_ok=True, now=NOW, *flags) -> tuple:
+    code, out = world.run('install', *(flags or ('--machine', 'home')), '--apply', python_ok=python_ok, now=now)
+    return code, out.splitlines()
+
+
+def test_self_check_passes_on_a_clean_install(tmp_path):
+    from cidelib import config, plan
+    from cidelib import status as statusing
+    world = World(tmp_path)
+    installed(world)
+    record = plan.load_record(world.claude)
+    context = config.load(world.cide, world.env, record.machine, record, harness=config.select_harness(None, world.env))
+    assert statusing.self_check(context, True) == []
+    assert statusing.self_check(context, False)[0].startswith('Python: "python" does not run Python here')
+
+
+def test_a_file_edited_while_installing_fails_the_check(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+    writing(monkeypatch, lambda path, data: b'other' if path.name == 'a.py' else data)
+    code, lines = checked(world)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert any(line.startswith('edited here, not in CIDE: skills/s/a.py  [keep it:') for line in lines)
+
+
+def test_a_file_missing_after_the_install_fails_the_check(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+    writing(monkeypatch, lambda path, data: None if path.name == 'a.py' else data)
+    code, lines = checked(world)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert 'recorded but missing here: skills/s/a.py  [cide.py install, then --apply]' in lines
+
+
+def test_an_item_still_to_write_after_the_install_fails_the_check(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+
+    def cide_moves_on(path, data):  # CIDE gains a file while the record is written
+        if path.name == 'installed.json':
+            world.cide_file('skills/s/skill/b.py', 'B')
+        return data
+    writing(monkeypatch, cide_moves_on)
+    code, lines = checked(world)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert 'newer in CIDE, not installed: skills/s/b.py  [cide.py install, then --apply]' in lines
+
+
+def test_python_not_running_fails_the_check(tmp_path):
+    world = World(tmp_path)
+    a_skill(world)
+    code, lines = checked(world, python_ok=False)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    assert any(line.startswith('Python: "python" does not run Python here') for line in lines)
+
+
+def test_a_record_missing_on_disk_fails_the_check_though_the_apply_held_it(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+    writing(monkeypatch, lambda path, data: None if path.name == 'installed.json' else data)
+    code, lines = checked(world)
+    assert code == 1 and lines[-1] == 'Check: FAIL'
+    record = (world.claude / 'cide' / 'installed.json').as_posix()
+    assert f'The install record is missing: {record}.  [cide.py install, then --apply]' in lines
+
+
+def test_a_refusal_while_checking_is_a_cause_line(tmp_path, monkeypatch):
+    from cidelib import config, plan
+    world = World(tmp_path)
+    a_skill(world)
+    real, calls = plan.build, []
+
+    def build(ctx, record):
+        calls.append(1)
+        if len(calls) > 1:
+            raise config.Refusal('Cannot read the lists.')
+        return real(ctx, record)
+    monkeypatch.setattr(plan, 'build', build)
+    code, lines = checked(world)
+    assert code == 1 and lines[-2:] == ['The check could not run: Cannot read the lists.', 'Check: FAIL']
+
+
+def test_a_failed_check_names_rollback_only_when_there_is_a_record_to_go_back_to(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    a_skill(world)
+    code, lines = checked(world, False)
+    assert code == 1 and not any('rollback' in line for line in lines)  # a first install: rollback would refuse
+    world.cide_file('skills/s/skill/a.py', 'A2')
+    code, lines = checked(world, False, LATER, '--machine', 'home')
+    assert code == 1 and lines[-2:] == ['Undo this install: cide.py rollback, then --apply.', 'Check: FAIL']
+
+
+def test_a_file_unknown_to_cide_is_a_note_and_the_check_passes(tmp_path):
+    world = World(tmp_path)
+    a_skill(world)
+    world.live_file('skills/mine/SKILL.md', 'M')
+    code, lines = checked(world)
+    assert code == 0 and lines[-2:] == ['Note: 1 here but unknown to CIDE: cide.py status lists them.', 'Check: pass']

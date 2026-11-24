@@ -184,6 +184,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             print(line)
         return 0
 
+    failed = False  # install --apply whose self-check says Check: FAIL (D1): its lines print, exit 1
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall') and choice.name == config.ANTIGRAVITY:
@@ -227,8 +228,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                     lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
                 added, installed = extensions.apply(context, vscode, args.remove_extension)
                 lines += added
-                if not installed:
-                    print('\n'.join(lines))
+                if not installed:  # the files were written: the check still runs, its line last (D1)
+                    print('\n'.join(lines + statusing.check_lines(context, python_ok(context.values['python']))))
                     return 1
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
@@ -248,6 +249,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, worktree)
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
+            if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
+                lines += statusing.check_lines(context, python_ok(context.values['python']))
+                failed = lines[-1] == statusing.CHECK_FAIL
         elif args.command == 'status':
             if not record.machine:
                 lines = [f'CIDE is not installed here: cide.py install '
@@ -288,7 +292,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         print(error)
         return 1
     print('\n'.join(lines))
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':
