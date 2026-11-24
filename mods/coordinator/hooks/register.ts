@@ -218,6 +218,7 @@ const live = {
   deskProjectFolder: null as string | null, // Claude Code's folder for this project, once found (j22)
   holdDone: true, // the `holdDone` option: routine Dones held once advance sent the next work (j549 D3)
   advanceChain: Promise.resolve() as Promise<unknown>, // one `sessions.py advance` at a time
+  placeChanges: 0, // advance runs that sent a grant or failed (places unknown): a reopen decided before one is stale
   loopChain: Promise.resolve() as Promise<unknown>, // one /loop end at a time: an overlapping tick sees the first's result
   advanceSaid: '', // the last advance failure noted: told once per change
   addressNames: new Map<string, string>(), // session names by addressKey, from every advance answer: a Done's sender
@@ -415,6 +416,7 @@ type Tick = {
   reading?: Reading
   decision?: Decision
   advance?: Advance | null // this tick's `sessions.py advance --json`; absent: not run
+  placeChanges?: number // live.placeChanges as the board was read: the reopen choice's places are as of then
   memoryKey?: string
   before?: Omit<BeforeWake, 'news'> // the memory a wake changes, as loaded before decide (F4)
   notices?: Notice[]
@@ -851,6 +853,7 @@ const readTheBoard: Step = async ($, tick) => {
     return live.dashboard ? undefined : ROLE_RECHECK_MS
   }
   tick.board = got.board
+  tick.placeChanges = live.placeChanges
   live.boardReadAt = await $.clock.now()
   live.jobs = got.board.jobs ?? []
   live.dayOpen = !!got.board.day?.open
@@ -990,7 +993,11 @@ const advanceOnce = ($: EngineInterface): Promise<{ advance: Advance | null; why
 
 // Advance, one run at a time (a board read's and a Done's may overlap), then its grants sent as the mod's Carry on is.
 const advancePlan = async ($: EngineInterface): Promise<Advance | null> => {
-  const run = live.advanceChain.then(() => advanceOnce($))
+  // Counted inside the chain: a reopen awaiting the chain sees every advance done before it (review I1).
+  const run = live.advanceChain.then(() => advanceOnce($)).then(ran => {
+    if (ran.advance === null || ran.advance.sends.length > 0) live.placeChanges++
+    return ran
+  })
   live.advanceChain = run.catch(() => {})
   const { advance, why } = await run
   if (advance === null) {
@@ -1239,11 +1246,20 @@ const reopen = async ($: EngineInterface, tick: Tick) => {
   if (before !== failed && (before !== null || Object.keys(choice.failed).length > 0))
     await $.fs.write(`${folder}/${REOPEN_FAILED}`, failed)
   if (!choice.target || !board.today) return
+  // I1: an advance since the board read (this tick's, a Done's) that granted or failed may hold the free place now.
+  const placesMoved = async () => {
+    await live.advanceChain
+    return live.placeChanges !== tick.placeChanges
+  }
+  const heldByAdvance = `reopen of ${choice.target.name} held: an advance since the board read granted or failed`
+  if (await placesMoved()) return note($, heldByAdvance)
   const busy = await runSessions($, ['busy'], 30_000)
-  if (busy.exitCode === 75) {
-    await note($, `reopen of ${choice.target.name} held: sessions.py busy says the machine is busy`)
+  if (busy.exitCode !== 0) { // m1: only a clean 0 lets it go; 75 busy, else the check itself failed
+    await note($, `reopen of ${choice.target.name} held: ` + (busy.exitCode === 75
+      ? 'sessions.py busy says the machine is busy' : `sessions.py busy failed (exit ${busy.exitCode})`))
     return
   }
+  if (await placesMoved()) return note($, heldByAdvance)
   await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(now) }))
   memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, now)
   await note($, `reopen asked: ${choice.target.name}`)

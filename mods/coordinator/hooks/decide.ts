@@ -757,8 +757,13 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
   if (board.reopenWaitMinutes === undefined || today === undefined) return none // an older sessions.py: never
   const waitMs = board.reopenWaitMinutes * MIN
   const closed = board.closedBars ?? []
-  // Registered: running under this id, or no longer a closed bar (running under a new id, its former one aliased).
-  const registered = (id: string) => board.sessions.some(s => s.id === id) || !closed.some(c => c.id === id)
+  // Registered: running under this id, or no longer a closed bar (running under a new id, its former one aliased), or
+  // (a new id nothing links: review m3) a running session carries the closed one's name.
+  const runningNamed = (name: string | null | undefined) => !!name && board.sessions.some(s => s.name === name)
+  const registered = (id: string) => {
+    const bar = closed.find(c => c.id === id)
+    return board.sessions.some(s => s.id === id) || !bar || runningNamed(bar.name)
+  }
   const failed: Record<string, string> = {}
   for (const [id, r] of Object.entries(kept))
     if (r.attempts >= REOPEN_ATTEMPTS && now - r.at >= waitMs && !registered(id)) failed[id] = r.day
@@ -771,6 +776,7 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
   for (const item of board.planNotRunning ?? []) {
     const bar = closed.find(c => c.id === item.id)
     if (!bar || !bar.openMe || bar.coordinator || item.id === board.coordinator?.id) continue
+    if (bar.reopenFailed || runningNamed(bar.name)) continue // the board's record of today's failure; running anew
     if ((kept[item.id]?.attempts ?? 0) >= REOPEN_ATTEMPTS) continue
     return { target: { id: item.id, name: bar.name ?? item.id.slice(0, 8) }, failed, reopens: kept }
   }
