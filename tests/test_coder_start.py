@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT
+from helpers import ROOT, working_python3
 
 SCRIPT = ROOT / 'scripts' / 'coder-start.sh'
 NOTHING = 'Nothing to write; the record is up to date.'
@@ -57,13 +57,15 @@ class Workspace:
     """A fake workspace: its home (CIDE_DIR defaults to home/cide), a Claude config dir, and a bin folder first on PATH
     holding a `python3` shim. PATH holds git's folder and nothing else of this machine's: no editor command line."""
 
-    def __init__(self, tmp: Path, url: str):
+    def __init__(self, tmp: Path, url: str, python_folder: Path | None = None):
         self.home, self.bin = tmp / 'home', tmp / 'bin'
         self.claude, self.clone = self.home / '.claude', self.home / 'cide'
         self.claude.mkdir(parents=True)
         self.bin.mkdir()
         self.shim('python3', f'exec "{Path(sys.executable).as_posix()}" "$@"')
         places = [str(self.bin), str(Path(GIT).parent)]
+        if python_folder is not None:  # j172 D1: install's check runs `python3` itself, not through sh's shim
+            places.append(str(python_folder))
         if sys.platform != 'win32':
             places += ['/usr/bin', '/bin']
         self.env = {'HOME': str(self.home), 'USERPROFILE': str(self.home), 'CLAUDE_CONFIG_DIR': str(self.claude),
@@ -107,9 +109,17 @@ class Workspace:
                               encoding='utf-8', errors='replace', timeout=180, cwd=cwd)
 
 
+@pytest.fixture(scope='module')
+def python_folder(tmp_path_factory):
+    """One working python3 for the module's workspaces (a Windows copy is ~7 MB: once, not per test)."""
+    folder = tmp_path_factory.mktemp('python3')
+    working_python3(folder)
+    return folder
+
+
 @pytest.fixture
-def workspace(tmp_path, origin):
-    return Workspace(tmp_path, origin[0])
+def workspace(tmp_path, origin, python_folder):
+    return Workspace(tmp_path, origin[0], python_folder)
 
 
 def said(run) -> str:
