@@ -99,6 +99,11 @@ def open_me_text(name: str, work: Work, coordinator: bool = False) -> str:
     return f'open me: {name}{" (coordinator)" if coordinator else ""}, {work.ready} ready{top}'
 
 
+def reopen_failed_text(name: str) -> str:
+    """In place of the open-me line once the coordinator mod's second reopen today did not start (j161 Part 2)."""
+    return f'opened {name}, it did not start'
+
+
 def top_data(work: Work) -> dict:
     """`top` ("j12") and `topTitle` of a closed entry in the board JSON: only when a ready job is named (ledger m3)."""
     return {'top': f'j{work.top}', 'topTitle': work.title} if work.top is not None else {}

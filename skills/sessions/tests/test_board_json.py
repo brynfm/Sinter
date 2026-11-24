@@ -123,7 +123,8 @@ def test_the_day_and_each_sessions_clearance_and_whether_it_counts_as_working(tm
     data = board_json(tmp_path, sid=SID_C, pid=102)
     assert data['day'] == {'open': True, 'mode': 'normal', 'since': '2026-10-06T19:12:00Z', 'closed': None,
                            'atOnce': 3, 'total': 20, 'working': 1, 'started': 1, 'running': 1, 'pausedUntil': None,
-                           'pauseReason': None, 'pace': False, 'atOnceNow': 3, 'paceNote': None}  # running: a working session on today's start (j92: done = started - running)
+                           'pauseReason': None, 'pace': False, 'atOnceNow': 3, 'paceNote': None,
+                           'room': True, 'shareSpent': None}  # running: a working session on today's start (j92: done = started - running)
     guns, ships = session(data, 'guns'), session(data, 'ships')
     assert guns['cleared'] == {'left': 2, 'count': 3, 'tasks': 'attachments tasks 5-7',
                                'grantedAt': '2026-10-06T19:30:00Z', 'jobs': []}  # j126: no job handle in the grant

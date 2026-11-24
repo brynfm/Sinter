@@ -16,12 +16,12 @@ from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, 
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
-                          _no_longer_cleared, past_share, _releases, _releases_kept, _spoken, _started_today,
-                          _take_back, _working)
+                          _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,
+                          _started_today, _take_back, _working)
 from sessions_pace import places_now
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
-from sessions_workload import NO_WORK, open_me, open_me_text, session_work
+from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work
 
 
 def _handles(numbers) -> str:
@@ -254,14 +254,19 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
 
         # 5. Needs you (j161 R9): a closed session with ready work, not the coordinator: open it. Raised whether or not
         # another session is ready (spec [M2]); its own key per session and ready jobs.
+        # j161 Part 2: the mod's second reopen today did not start -> `opened NAME, it did not start` in its place.
         if filling and spent_share is None:
             works = session_work(caller.root, directory, current, now, files)
+            failed = reopen_failed(caller.root, now)
             for entry in (*directory.dormant, *directory.old):
                 work = works.get(entry.session_id, NO_WORK)
                 if not entry.coordinator and entry.session_id not in directory.aliases and open_me(
                         work, entry.transcript_gone):
-                    needs.append({'sig': _sig('closed', [entry.session_id], list(work.jobs)),
-                                  'text': open_me_text(entry.name or entry.short_id, work)})
+                    name = entry.name or entry.short_id
+                    needs.append({'sig': _sig('reopen-failed', [entry.session_id], list(work.jobs)),
+                                  'text': reopen_failed_text(name)} if entry.session_id in failed else
+                                 {'sig': _sig('closed', [entry.session_id], list(work.jobs)),
+                                  'text': open_me_text(name, work)})
         paused = day is not None and day.open and day.paused_at(now)
 
         if changed:

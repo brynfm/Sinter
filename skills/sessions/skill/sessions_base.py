@@ -49,6 +49,11 @@ CLOSE_IDLE_MINUTES = HOLD_IDLE_MINUTES  # j161: idle this long with no work -> t
 PASSED_OVER_HOURS = 24  # j161 4a: a session with ready work passed over this long goes first in the coordinator's order
 INTAKE_STALE_DAYS = 14  # j161 4b: an intake job older than this goes to the user in a triage turn, never dropped alone
 TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triaged (once a day, or +TRIAGE_OVER // 2)
+# j161 Part 2: the mod's reopen ask, in FILES_DIR/dashboard beside open-terminal.json (mods/coordinator/hooks/pane.ts
+# REOPEN_ASK, REOPEN_FAILED). A fresh ask holds a place until its session registers or this many minutes pass.
+REOPEN_WAIT_MINUTES = 10
+REOPEN_FILE = 'reopen.json'  # {id, at}: the mod writes, the claude-board extension claims by unlink
+REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's sessions whose 2nd reopen did not start
 ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list'}
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
 BUSY = 'The sessions database is busy (another write holds it): try again in a moment.'
