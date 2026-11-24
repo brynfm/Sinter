@@ -199,6 +199,10 @@ def test_remote_rules_exist_and_the_coordinator_points_to_them():
     assert len(remote.split()) <= 350
     for words in ('remote --buzz', 'ask --for', '--answer'):
         assert words in remote, words
+    # j169 final review M4: without the mod the coordinator relays the board's lines and asks a close itself
+    no_mod = ' '.join(remote.split()).split('Without the mod:')[1]
+    for words in ('`open me`', '`auto close`', 'sessions.py close-ask NAME', 'board extension'):
+        assert words in no_mod, words
     coordinator = text('coordinator.md')
     assert 'remote.md' in coordinator
     assert len(coordinator.split()) <= 2000
