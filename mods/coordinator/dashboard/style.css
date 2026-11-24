@@ -613,7 +613,7 @@ button.run:hover { border-color: var(--amber); }
 button.run:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 /* term after a session's state, or beside its name (Needs you, Jobs). While its terminal is open, an accent chip
    (user, 2026-10-14: white did not stand out; accent text alone sits too near the muted grey). */
-.ctl.term { flex: none; }
+.ctl.term, .ctl.close { flex: none; }
 .ctl.term.open, .ctl.term.open:hover { color: var(--scrim); background: var(--accent); border-color: var(--accent); font-weight: var(--bold); }
 .who { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
 .ctl.reopen { margin-right: 8px; }
