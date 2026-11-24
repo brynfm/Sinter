@@ -77,6 +77,8 @@ export type BoardSession = {
   ready?: number
   canClose?: boolean
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
+  // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
+  passedOver?: number
 }
 
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
@@ -102,6 +104,7 @@ export type BoardGone = {
   top?: string // j161: its first ready job ("j12") and that job's title, when ready > 0; absent: none
   topTitle?: string
   triage?: boolean // as BoardSession
+  passedOver?: number // as BoardSession
   reopenFailed?: boolean // j161 Part 2: the mod's 2nd reopen today did not start: `opened NAME, it did not start`
 }
 

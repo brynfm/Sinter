@@ -91,9 +91,15 @@ test('random shell text never crashes the parse or the rules', () => {
   }
 })
 
+// The engine's HookBudget.ms per dispatch (mods/docs/2026-10-13-mods-design.md): past it the hook times out and the
+// command is refused unjudged (crash.ts).
+const HOOK_BUDGET_MS = 10_000
+// Half the budget: still far inside it; a shared CI runner's slow wall clock (linux, 2036 ms against the old 2000) passes.
+const JUDGE_BOUND_MS = HOOK_BUDGET_MS / 2
+
 test('a long command is judged quickly, far inside the hook budget', () => {
   const long = Array.from({ length: 2000 }, (_, at) => `git add f${at}.txt && cd d${at} || echo "$(pwd)"`).join('; ')
   const started = performance.now()
   for (const shell of ['bash', 'powershell'] as const) judge(parse(long, shell, { cwd: 'C:/Dev/Acme' }), () => true)
-  expect(performance.now() - started).toBeLessThan(2000)
+  expect(performance.now() - started).toBeLessThan(JUDGE_BOUND_MS)
 })
