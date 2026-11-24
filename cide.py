@@ -10,6 +10,7 @@
     python cide.py adopt ID                   keep this machine's edit: copy it into CIDE
     python cide.py keep-local PATH            this machine's own: status stops listing it
     python cide.py uninstall [--apply]        remove what CIDE installed, put back what it replaced; plan first
+    python cide.py rollback [--apply]         undo the last install (twice: redo it); plan first
     python cide.py copy-plugins               refresh third-party/ from the installed marketplace plugins
     python cide.py packs                      is each third-party/ copy still its source's current text?
     python cide.py pack [--out DIR]           a zip of CIDE for a colleague (no docs, no tests), with VERSION
