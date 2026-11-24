@@ -1062,6 +1062,24 @@ describe('remote: new asks wake the coordinator', () => {
     ])
   })
 
+  // j171 D2, D3: an ask the work goes on without, or another session's ask again, is neither toasted nor relayed.
+  test('a later ask is neither toasted nor wakes it; a blocking one beside it is, as before', () => {
+    const d = decide(inputs(remote([guns([ask(1, { later: true }), ask(2, { why: 'which mode?' })])])))
+    expect(d.toasts).toEqual([{ title: 'guns asks you', text: 'which mode?' }])
+    expect(keys(d.wake)).toEqual(['ask:guns-0000#2'])
+  })
+
+  test('an ask with sameAs is neither toasted nor wakes it', () => {
+    const d = decide(inputs(remote([guns([ask(1, { sameAs: 'ships a3' })])])))
+    expect(d.toasts).toEqual([])
+    expect(d.wake).toBeNull()
+  })
+
+  test('off remote a later or sameAs ask is not toasted either', () => {
+    const d = decide(inputs(remote([guns([ask(1, { later: true }), ask(2, { sameAs: 'ships a3' })])], false)))
+    expect(d.toasts).toEqual([])
+  })
+
   test("an ask for the PC, one already answered, or the coordinator's own wakes nothing", () => {
     expect(decide(inputs(remote([guns([ask(1, { atPc: true }), ask(2, { answered: true })])]))).wake).toBeNull()
     const b = remote([])

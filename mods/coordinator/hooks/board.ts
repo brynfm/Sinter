@@ -31,8 +31,9 @@ export type BoardQueued = { id: number; job: string; queued: string; sender?: { 
 // What a session asks of the user (`sessions.py ask`): a command (`run`), or with `run` empty a question or decision
 // (j441); `job` the job it was asked in; `blocks` the job it holds (`ask --job`, j68 T5; absent or null: the whole session); `turn` the mod made it from a turn that ended on a question; `now` that
 // question is the session's last word, waiting on the user's reply now (j444); `dialog` its question tool's dialog is
-// open: only the PC answers it (j152).
-export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; blocks?: number | null; turn?: boolean; dialog?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean }
+// open: only the PC answers it (j152). `later` work goes on without it: never toasted, woken or buzzed; `sameAs`
+// "NAME aN": another running session's older ask with the same key, shown once (j171 D2, D3). Absent: neither.
+export type BoardAsk = { id: number; run: string; why: string; at: string; job?: number | null; blocks?: number | null; turn?: boolean; dialog?: boolean; now?: boolean; detail?: string; atPc?: boolean; answered?: boolean; later?: boolean; sameAs?: string }
 // A named group of sessions (the agreement's `## Spaces`; sessions.py spaces design §1): grouping only.
 export type BoardSpace = { name: string; purpose: string; sessions: string[]; folders: string[] }
 // A session parked (`sessions.py park`, j55): never ready, nudged, placed or granted. `until` null: until lifted.
@@ -266,6 +267,8 @@ export type Board = {
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
   // coordinator runs. Absent in older data.
   remote?: boolean
+  // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
+  askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null }
   // The token view (sessions.py tokens, j743): read from the store, never a scan; null before the first scan or on
   // any read error. Absent in older data.
   tokens?: TokensSummary | null
