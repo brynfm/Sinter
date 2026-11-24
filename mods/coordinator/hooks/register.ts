@@ -1272,8 +1272,8 @@ const reopen = async ($: EngineInterface, tick: Tick) => {
 // earlier close-ask took: gone from the board -> news for the next wake (closedNews). Then decide.ts's closeChoice
 // picks at most one running row the board marks autoClose; `sessions.py close-ask` re-checks it and writes close.json
 // for the claude-board extension. Exit 0: counted, remembered by name; exit 2: the board moved, refusal noted, not
-// counted; any other exit: noted, counted (a run that keeps failing stops at CLOSE_ATTEMPTS). No busy hold: a close
-// frees memory.
+// counted; any other exit, or a run that throws (timeout, denial: t2m3): noted, counted (a run that keeps failing
+// stops at CLOSE_ATTEMPTS). No busy hold: a close frees memory.
 const closeStep = async ($: EngineInterface, tick: Tick) => {
   const board = tick.board
   const memory = tick.decision?.memory
@@ -1285,7 +1285,13 @@ const closeStep = async ($: EngineInterface, tick: Tick) => {
   memory.closes = choice.closes
   const target = choice.target
   if (!target) return
-  const ran = await runSessions($, ['close-ask', target.id], 30_000)
+  let ran: Awaited<ReturnType<typeof runSessions>>
+  try {
+    ran = await runSessions($, ['close-ask', target.id], 30_000)
+  } catch (error) {
+    memory.closes = closeAsked(memory.closes, target.id, target.startedAt)
+    return note($, `close of ${target.name} failed: ${String(error).slice(0, 160)}`)
+  }
   const said = (ran.stdout + ran.stderr).trim().split('\n')[0].slice(0, 160)
   if (ran.exitCode === 2) return note($, `close of ${target.name} refused: ${said}`)
   memory.closes = closeAsked(memory.closes, target.id, target.startedAt)

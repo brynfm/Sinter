@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
 import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice,
-  reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
+  REOPEN_ATTEMPTS_TOTAL, reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
 const MIN = 60_000
 const NOW = Date.parse('2026-10-13T20:00:00Z')
@@ -2053,8 +2053,37 @@ describe('reopen on grant', () => {
     const running = reopenBoard({ closedBars: [bar('map')], planNotRunning: [{ item: 'p2', id: 'map-0000' }] })
     running.sessions.push(session('ui'))
     reopens = reopenChoice(running, reopens, NOW).reopens
-    expect(reopens['ui-0000']).toBeUndefined()
+    // its tries forgotten; the day's total stays (final review M3)
+    expect(reopens['ui-0000']).toEqual({ day: '2026-10-13', attempts: 0, at: NOW - 15 * MIN, total: 2 })
     expect(target(reopenBoard(), reopens, NOW + 2 * MIN)).toBe('ui-0000') // closed again: its tries start over
+  })
+
+  // Final review M3: a session that starts, is seen running, then dies is reopened at most REOPEN_ATTEMPTS_TOTAL times
+  // a day: being seen running clears its tries, never that total.
+  test('test_reopen_daily_total: starts, is seen, dies, over and over -> reopened REOPEN_ATTEMPTS_TOTAL times that day', () => {
+    const running = reopenBoard({ closedBars: [bar('map')], planNotRunning: [{ item: 'p2', id: 'map-0000' }] })
+    running.sessions.push(session('ui'))
+    let reopens: ReopenMemory = {}
+    let at = NOW
+    const asked: string[] = []
+    for (let i = 0; i < REOPEN_ATTEMPTS_TOTAL + 2; i++) {
+      const choice = reopenChoice(reopenBoard(), reopens, at)
+      reopens = choice.reopens
+      if (choice.target?.id === 'ui-0000') {
+        asked.push(choice.target.id)
+        reopens = reopenWritten(reopens, 'ui-0000', '2026-10-13', at)
+      }
+      at += 2 * MIN
+      reopens = reopenChoice(running, reopens, at).reopens // it started and was seen running
+      at += 2 * MIN // then it died: closed again
+    }
+    expect(REOPEN_ATTEMPTS_TOTAL).toBe(4)
+    expect(asked.length).toBe(REOPEN_ATTEMPTS_TOTAL)
+    const after = reopenChoice(reopenBoard(), reopens, at)
+    expect(after.target?.id).toBe('map-0000') // the next item; ui waits for tomorrow
+    expect(after.failed).toEqual({}) // it did start: no 'did not start' line
+    const tomorrow = reopenBoard({ today: { date: '2026-10-14', endsAt: '' } })
+    expect(reopenChoice(tomorrow, reopens, at + DAY).target?.id).toBe('ui-0000')
   })
 
   test('memory keeps today only; fresh memory has no reopens', () => {
@@ -2104,7 +2133,7 @@ describe('close of an idle reopened session', () => {
     const closes: CloseMemory = {
       'ui-0000': { startedAt: STARTED - 60 * MIN, attempts: CLOSE_ATTEMPTS }, // an earlier run of ui
       'gone-0000': { startedAt: STARTED, attempts: 1 }, // no running row
-      'map-0000': { startedAt: STARTED, attempts: 1 },
+      'map-0000': { startedAt: STARTED, attempts: 1, justAsked: true }, // its grace ends here: closedNews ran first
     }
     const choice = closeChoice(closeBoard([closing('ui'), closing('map')]), closes, NOW)
     expect(choice.closes).toEqual({ 'map-0000': { startedAt: STARTED, attempts: 1 } })
@@ -2113,10 +2142,10 @@ describe('close of an idle reopened session', () => {
 
   test('closeAsked counts per (id, startedAt): a new startedAt starts at one', () => {
     let closes = closeAsked({}, 'ui-0000', STARTED)
-    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 1 })
+    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 1, justAsked: true })
     closes = closeAsked(closes, 'ui-0000', STARTED)
-    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 2 })
-    expect(closeAsked(closes, 'ui-0000', STARTED + MIN)['ui-0000']).toEqual({ startedAt: STARTED + MIN, attempts: 1 })
+    expect(closes['ui-0000']).toEqual({ startedAt: STARTED, attempts: 2, justAsked: true })
+    expect(closeAsked(closes, 'ui-0000', STARTED + MIN)['ui-0000']).toEqual({ startedAt: STARTED + MIN, attempts: 1, justAsked: true })
     expect(freshMemory().closes).toEqual({})
     expect(freshMemory().closeAsked).toEqual({})
   })
@@ -2139,6 +2168,28 @@ describe('close of an idle reopened session', () => {
     const anew = closedNews(closeBoard([closing('ui', { startedAt: STARTED + MIN })]), { 'ui-0000': 'ui' },
       { 'ui-0000': { startedAt: STARTED, attempts: 1 } }, [])
     expect(anew).toEqual({ asked: {}, news: [] })
+  })
+
+  // T2 t2m1: kept only while the row is autoClose, plus one tick of grace after the last ask.
+  test('news: an asked row no longer autoClose is dropped after one tick of grace; the user closing it later says nothing', () => {
+    const closes = closeAsked({}, 'ui-0000', STARTED) // tick N: asked
+    const back = closeBoard([closing('ui', { autoClose: false })]) // the user came back and works in it
+    let told = closedNews(back, { 'ui-0000': 'ui' }, closes, [])
+    expect(told.asked).toEqual({ 'ui-0000': 'ui' }) // tick N+1: grace
+    const after = closeChoice(back, closes, NOW).closes
+    told = closedNews(back, told.asked, after, told.news)
+    expect(told).toEqual({ asked: {}, news: [] }) // tick N+2: dropped silently
+    told = closedNews(closeBoard([]), told.asked, closeChoice(closeBoard([]), after, NOW).closes, told.news)
+    expect(told.news).toEqual([]) // closed by the user later: no line
+  })
+
+  test('news: a close landing one tick after the last ask still makes its line', () => {
+    const closes = closeAsked(closeAsked({}, 'ui-0000', STARTED), 'ui-0000', STARTED) // the last ask (CLOSE_ATTEMPTS)
+    const still = closeBoard([closing('ui')])
+    let told = closedNews(still, { 'ui-0000': 'ui' }, closes, [])
+    expect(told.asked).toEqual({ 'ui-0000': 'ui' }) // still running the tick after: grace
+    told = closedNews(closeBoard([]), told.asked, closeChoice(still, closes, NOW).closes, told.news)
+    expect(told.news).toEqual([{ key: 'closed:ui-0000', text: 'closed ui (idle, nothing queued)' }])
   })
 
   test('news: the same key replaced, at most NEWS_KEPT kept', () => {
