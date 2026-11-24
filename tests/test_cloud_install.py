@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import World
+from helpers import World, working_python3
 from test_linux_install import tracked_copy
 from cidelib import config
 
@@ -22,14 +22,7 @@ def test_a_cloud_apply_writes_only_skills_agents_and_claude_md_and_a_second_writ
     tracked_copy(cide)
     claude = home / '.claude'
     claude.mkdir(parents=True)
-    empty_bin.mkdir()
-    # j172 D1: the apply checks "python3" runs (a cloud box has it); PATH holds only this folder
-    if os.name == 'nt':
-        shutil.copy2(sys.executable, empty_bin / 'python3.exe')
-        for dll in Path(sys.executable).parent.glob('*.dll'):
-            shutil.copy2(dll, empty_bin / dll.name)
-    else:
-        os.symlink(sys.executable, empty_bin / 'python3')
+    working_python3(empty_bin)  # j172 D1: the apply checks "python3" runs (a cloud box has it); PATH holds only it
     (claude / 'settings.json').write_bytes(SEEDED)
     env = {'HOME': str(home), 'USERPROFILE': str(home), 'CLAUDE_CONFIG_DIR': str(claude), 'PATH': str(empty_bin)}
     if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start

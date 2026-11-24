@@ -18,6 +18,8 @@ PYTHON = 'Python'
 LISTS = (EDITED_HERE, NEWER, BOTH, MISSING_HERE, UNKNOWN, PYTHON)
 CAUSES = (EDITED_HERE, NEWER, BOTH, MISSING_HERE, PYTHON)  # fail an install's self-check (D1); UNKNOWN is a note
 CHECK_PASS, CHECK_FAIL = 'Check: pass', 'Check: FAIL'
+EXTENSIONS_FAILED = 'Extensions: a step above failed (its line says which).'  # review M3: a cause of Check: FAIL
+VALIDATE_EXIT = re.compile(r'agy plugin validate --strict: exit (-?\d+)')
 HINTS = {EDITED_HERE: 'keep it: cide.py adopt <id>; drop it: cide.py install --apply --discard <id>',
          NEWER: 'cide.py install, then --apply',
          BOTH: 'adopt overwrites CIDE\'s newer version (git shows it); --discard drops this machine\'s',
@@ -115,16 +117,16 @@ def _check(ctx, python_ok) -> tuple:
     named = hints(ctx)
     path = planning.record_path(ctx.data)
     if not path.is_file():  # the apply held a record in memory; only the one on disk counts
-        return [f'The install record is missing: {posix(path)}.  [{named[MISSING_HERE]}]'], []
+        return [f'The install record is missing: {posix(path)}.  [{named[MISSING_HERE]}]'], [], True
     try:
         record = planning.load_record(ctx.data)
         found = lists(ctx, record, planning.build(ctx, record), python_ok)
     except (Refusal, OSError) as error:
-        return [f'The check could not run: {error}'], []
+        return [f'The check could not run: {error}'], [], True
     causes = [f'{name}: {each}' + (f'  [{named[name]}]' if name in named else '')
               for name in CAUSES for each in found[name]]
     notes = [f'Note: {len(found[UNKNOWN])} {UNKNOWN}: cide.py status lists them.'] if found[UNKNOWN] else []
-    return causes, notes
+    return causes, notes, len(causes) > len(found[PYTHON])  # Python alone: rollback fixes nothing (review I2)
 
 
 def self_check(ctx, python_ok) -> list:
@@ -132,12 +134,23 @@ def self_check(ctx, python_ok) -> list:
     return _check(ctx, python_ok)[0]
 
 
-def check_lines(ctx, python_ok) -> list:
-    """Notes, cause lines, rollback only when it would accept (D5), then LAST `Check: pass` or `Check: FAIL`."""
-    causes, notes = _check(ctx, python_ok)
+def validate_causes(lines: list) -> list:
+    """Review M2: a non-zero `agy plugin validate --strict` exit (antigravity.validate's first line) is a cause."""
+    match = VALIDATE_EXIT.fullmatch(lines[0]) if lines else None
+    return [f'Antigravity: agy plugin validate --strict exit {match[1]} (its lines above say why).'] \
+        if match and match[1] != '0' else []
+
+
+def check_lines(ctx, python_ok, made=None, more=()) -> list:
+    """Notes, cause lines (the check's, then `more`: the apply's other steps, M2/M3), rollback only when it would undo
+    this apply (`made`, its folder) and a cause of the check's is past Python (D5, review I2), then LAST `Check: pass`
+    or `Check: FAIL`."""
+    causes, notes, undoable = _check(ctx, python_ok)
+    undo = (['Undo this install: cide.py rollback, then --apply.']
+            if causes and undoable and applying.rollback_ready(ctx, made) else [])
+    causes += list(more)
     if not causes:
         return notes + [CHECK_PASS]
-    undo = ['Undo this install: cide.py rollback, then --apply.'] if applying.rollback_ready(ctx) else []
     return notes + causes + undo + [CHECK_FAIL]
 
 

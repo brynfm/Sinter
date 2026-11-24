@@ -9,6 +9,34 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 
+def working_python3(folder: Path) -> None:
+    """A `python3` that runs, in `folder` (a PATH of only it; j172 D1 checks it). Windows: a copy of the base
+    interpreter (a venv's python.exe is a launcher) with its folder's DLLs; POSIX: a link. Probed once: a copy that
+    does not print 1 (Store Python, no PythonCore registry entry: uv, pyenv-win) skips the test (review M4)."""
+    import os
+    import shutil
+    import subprocess
+    import pytest
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == 'nt':
+        base = Path(getattr(sys, '_base_executable', '') or sys.executable)
+        target = folder / 'python3.exe'
+        shutil.copy2(base, target)
+        for dll in base.parent.glob('*.dll'):
+            shutil.copy2(dll, folder / dll.name)
+    else:
+        target = folder / 'python3'
+        os.symlink(sys.executable, target)
+    env = {'PATH': str(folder), **({'SYSTEMROOT': os.environ['SYSTEMROOT']} if 'SYSTEMROOT' in os.environ else {})}
+    try:
+        done = subprocess.run([str(target), '-c', 'print(1)'], env=env, capture_output=True, timeout=30)
+        runs = done.stdout.strip() == b'1'
+    except (OSError, subprocess.SubprocessError):
+        runs = False
+    if not runs:
+        pytest.skip(f'a copy of this Python does not run from a bare folder ({base if os.name == "nt" else target})')
+
+
 class World:
     def __init__(self, tmp: Path, home_name: str = 'home', cide_name: str = 'CIDE'):
         self.cide = tmp / cide_name

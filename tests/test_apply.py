@@ -730,3 +730,157 @@ def test_an_apply_that_writes_and_checks_clean_ends_check_pass(tmp_path):
     skill(world, {'SKILL.md': 'S'})
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0 and out.splitlines()[-1] == 'Check: pass'
+
+
+THIRD = datetime(2026, 10, 15, 9, 32, 0)
+
+
+def own_list(tmp_path):
+    source = tmp_path / 'mine.json'
+    source.write_text(json.dumps({'base': 'home', 'system': 'windows', 'python': 'python', 'skills': [],
+                                  'third_party': [], 'rules': ['one'], 'settings': {}}), encoding='utf-8')
+    return source
+
+
+def test_a_sandbox_apply_with_a_list_file_holds_the_rule_in_the_manifests_list_item(tmp_path):
+    # j172 I1: the sandbox rule goes into the local list inside the apply, so new_sha is the live list's
+    world = World(tmp_path)
+    world.cide_file('rules/sandbox.md', '# Sandboxed\n')
+    code, out = world.run('install', '--machine-file', str(own_list(tmp_path)), '--sandbox', '--apply', now=NOW)
+    assert code == 0, out
+    live = world.claude / 'cide' / 'machine.json'
+    assert json.loads(live.read_text(encoding='utf-8'))['rules'] == ['one', 'sandbox']
+    lists = [item for item in manifest(world)['items'] if item['kind'] == 'machine_list']
+    assert lists == [{'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': None,
+                      'new_sha': plan.sha(live.read_bytes())}]
+
+
+def test_a_sandbox_apply_on_the_recorded_local_list_is_a_manifest_item_with_its_old_bytes(tmp_path):
+    world = World(tmp_path)
+    world.cide_file('rules/sandbox.md', '# Sandboxed\n')
+    assert world.run('install', '--machine-file', str(own_list(tmp_path)), '--apply', now=NOW)[0] == 0
+    live = world.claude / 'cide' / 'machine.json'
+    before = live.read_bytes()
+    code, out = world.run('install', '--sandbox', '--apply', now=LATER)
+    assert code == 0, out
+    assert json.loads(live.read_text(encoding='utf-8'))['rules'] == ['one', 'sandbox']
+    lists = [item for item in manifest(world, LATER)['items'] if item['kind'] == 'machine_list']
+    assert lists == [{'id': 'cide/machine.json', 'kind': 'machine_list', 'old_sha': plan.sha(before),
+                      'new_sha': plan.sha(live.read_bytes())}]
+    assert (backup_folder(world, LATER) / 'cide' / 'machine.json').read_bytes() == before
+
+
+def test_an_interrupted_apply_that_wrote_nothing_names_no_rollback(tmp_path, monkeypatch):
+    # j172 I2: no folder of its own, so rollback would undo the apply before it
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    assert world.run('install', '--apply', now=LATER)[0] == 0
+    from cidelib import apply as applying
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('installed.json'))
+    code, out = world.run('install', '--apply', now=THIRD)
+    assert code == 1
+    assert out.splitlines()[-1] == 'Check: FAIL: stopped at cide/installed.json: locked. Run the same install again.'
+    assert not backup_folder(world, THIRD).exists()
+
+
+def another_session_writes_settings(world, monkeypatch, settings_text):
+    """While SKILL.md is written, another session rewrites settings.json (review M1)."""
+    from cidelib import apply as applying
+    real = applying.write_bytes
+
+    def write(path, data):
+        if path.name == 'SKILL.md':
+            (world.claude / 'settings.json').write_text(settings_text(), encoding='utf-8')
+        real(path, data)
+    monkeypatch.setattr(applying, 'write_bytes', write)
+
+
+def test_a_settings_change_made_while_the_files_are_written_is_kept(tmp_path, monkeypatch):
+    # j172 M1: settings.json read again just before its write; the early read kept for the refusal and `old`
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.shared({'env': {'A': '1'}})
+    world.settings({'theirs': True})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.shared({'env': {'A': '2'}})
+    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    another_session_writes_settings(world, monkeypatch,
+                                    lambda: json.dumps({**world.settings(), 'model': 'theirs'}, indent=2))
+    code, out = world.run('install', '--apply', now=LATER)
+    assert code == 0, out
+    assert world.settings()['model'] == 'theirs' and world.settings()['env']['A'] == '2'
+    assert world.settings()['theirs'] is True
+    assert [item.get('old') for item in manifest(world, LATER)['items'] if item['kind'] == 'setting'] == ['1']
+
+
+def test_a_settings_file_unreadable_at_its_write_stops_the_apply_there(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.shared({'env': {'A': '1'}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    world.shared({'env': {'A': '2'}})
+    world.cide_file('skills/s/skill/SKILL.md', 'S2')
+    another_session_writes_settings(world, monkeypatch, lambda: '{not json')
+    code, out = world.run('install', '--apply', now=LATER)
+    assert code == 1
+    last = out.splitlines()[-1]
+    assert last.startswith('Check: FAIL: stopped at settings.json: The settings file cannot be read: '), last
+    assert last.endswith('. Run the same install again, or cide.py rollback.') and 'Nothing was written' not in last
+    assert (world.claude / 'settings.json').read_text(encoding='utf-8') == '{not json'
+
+
+def test_a_retried_first_apply_names_the_first_folder_as_before_cide(tmp_path, monkeypatch):
+    # j172 M5: the retry's own folder holds CIDE's part-written files; the true originals are in the first one
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    world.shared({'env': {'A': '1'}})
+    world.settings({'theirs': True})
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 1
+    assert world.live_bytes('skills/s/SKILL.md') == b'S'  # part written: a retry's folder would hold it as original
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=LATER)
+    assert code == 0, out
+    assert plan.load_record(world.claude).before_cide == backup_folder(world).name
+    assert (backup_folder(world, LATER) / 'skills' / 's' / 'SKILL.md').read_bytes() == b'S'
+
+
+def test_a_first_apply_after_an_uninstall_names_its_own_folder_as_before_cide(tmp_path):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    code, out = world.run('uninstall', '--apply', now=LATER)
+    assert code == 0, out
+    assert world.run('install', '--machine', 'home', '--apply', now=THIRD)[0] == 0
+    assert plan.load_record(world.claude).before_cide == backup_folder(world, THIRD).name
+
+
+def test_a_discarded_edit_puts_the_live_value_in_the_manifest_not_the_recorded_one(tmp_path):
+    # j172 review M6: `old` is the live entry before the write
+    world = World(tmp_path)
+    world.shared({'env': {'A': '1'}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    settings = world.settings()
+    settings['env']['A'] = 'mine'
+    world.settings(settings)
+    world.shared({'env': {'A': '2'}})
+    code, out = world.run('install', '--apply', '--discard', 'settings:env.A', now=LATER)
+    assert code == 0, out
+    assert manifest(world, LATER)['items'] == [
+        {'id': 'settings:env.A', 'kind': 'setting', 'path': ['env', 'A'], 'hook': False, 'old': 'mine', 'new': '2'}]
+
+
+def test_a_stop_at_the_very_first_live_write_leaves_the_manifest(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    skill(world, {'SKILL.md': 'S'})
+    from cidelib import apply as applying
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('SKILL.md'))
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1
+    assert out.splitlines()[-1] == 'Check: FAIL: stopped at skills/s/SKILL.md: locked. Run the same install again.'
+    assert world.live_bytes('skills/s/SKILL.md') is None
+    assert manifest(world)['items'][0]['id'] == 'skills/s/SKILL.md'

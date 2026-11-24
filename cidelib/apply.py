@@ -118,16 +118,60 @@ def backup_folders(data: Path) -> list:
     return sorted((path for path in root.iterdir() if path.is_dir()), key=_backup_order) if root.is_dir() else []
 
 
-def rollback_ready(ctx) -> bool:
-    """`cide.py rollback` would accept (D5): the newest backup folder holds apply.json with a record before it, so not
-    a first install, an uninstall or an older CIDE's apply; Claude harness only (M16). Lines name rollback only then."""
-    folders = backup_folders(ctx.data)
-    if ctx.harness != CLAUDE or not folders:
-        return False
+def _read_manifest(folder: Path):
+    """A folder's apply.json as a dict; None when absent or damaged."""
     try:
-        return json.loads((folders[-1] / MANIFEST).read_text(encoding='utf-8')).get('record_before') is not None
-    except (OSError, ValueError, AttributeError):
+        data = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def rollback_ready(ctx, made) -> bool:
+    """`cide.py rollback` would accept AND undo this apply (D5, review I2): `made` (this apply's folder; None = it made
+    none) is the newest backup folder and holds apply.json with a record before it (not a first install, an uninstall
+    or an older CIDE's apply); Claude harness only (M16). Lines name rollback only then."""
+    folders = backup_folders(ctx.data)
+    if ctx.harness != CLAUDE or made is None or not folders or folders[-1] != made:
         return False
+    manifest = _read_manifest(made)
+    return manifest is not None and manifest.get('record_before') is not None
+
+
+def _before_cide(ctx, made: Path) -> str:
+    """A first apply's before-CIDE folder (review M5): the oldest of the marked first-apply folders (apply.json, record
+    before null) just before `made`, each left by an interrupted first apply, so the true originals; any other folder
+    (an uninstall's) ends the walk. None: `made`."""
+    oldest = made
+    for folder in reversed([each for each in backup_folders(ctx.data) if each != made]):
+        manifest = _read_manifest(folder)
+        if (not (folder / FIRST_BACKUP_MARK).is_file() or manifest is None or 'record_before' not in manifest
+                or manifest['record_before'] is not None):
+            break
+        oldest = folder
+    return oldest.name
+
+
+def _with_sandbox_rule(ctx, listed):
+    """`install --sandbox` on a local list (review I1): the rule goes into this machine's own copy inside the apply, so
+    the manifest's list item holds it. The copy's bytes as run() writes them: the file given now, else the live copy."""
+    if ctx.machine_name != LOCAL:
+        return listed  # a repo list or machine.local.json: record_sandbox_rule, outside the manifest by design
+    target = local_list(ctx.data)
+    old = target.read_bytes() if target.is_file() else None
+    base = listed.new if listed is not None else old
+    if base is None:
+        return listed
+    try:
+        data = json.loads(base.decode('utf-8-sig'))
+    except ValueError as error:
+        raise Refusal(f'The local list cannot be read: {posix(target)} ({error}). Nothing was written.') from None
+    rules = list(data.get('rules', []))
+    if SANDBOX_RULE in rules:
+        return listed
+    new = (json.dumps({**data, 'rules': [*rules, SANDBOX_RULE]}, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+    why = (listed.why + ', ' if listed is not None else '') + 'rules/sandbox.md added (install --sandbox)'
+    return planning.Item(posix(target), planning.ADD if old is None else planning.REPLACE, old, new, why)
 
 
 def _backup(ctx, items, now, first=False) -> Path:
@@ -212,7 +256,9 @@ def _setting_change(item, live: dict) -> dict:
     return out
 
 
-def run(ctx, record, items: list, discard: list, now) -> list:
+def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> tuple:
+    """(lines, the backup folder this apply made or None). `sandbox`: install --sandbox (a local list takes the rule
+    here, review I1)."""
     worktree = worktree_text(ctx.cide, applying=True)
     if worktree:  # review M7: a dev worktree never re-points the live marketplace
         raise Refusal(worktree)
@@ -228,6 +274,8 @@ def run(ctx, record, items: list, discard: list, now) -> list:
                       (' ' + planning.own_route(ctx, blocked) if planning.own_route(ctx, blocked) else ''))
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
+    if sandbox:
+        listed = _with_sandbox_rule(ctx, listed)
     written = changing + ([listed] if listed is not None else [])
     record_file = planning.record_path(ctx.data)
     first = not record_file.exists()
@@ -240,11 +288,11 @@ def run(ctx, record, items: list, discard: list, now) -> list:
     # Before any write: a settings.json that cannot be read refuses with nothing written; the manifest's `old` values.
     live = owned_settings.load(ctx.claude / 'settings.json') if entries else {}
     version = cide_version(ctx.cide)
-    out = []
+    out, folder = [], None
     if written or first:
         folder = _backup(ctx, items if first else changing, now, first)
-        if first:  # uninstall restores from this one (review M2), never another marked folder
-            record.before_cide = folder.name
+        if first:  # uninstall restores from this one (review M2), or a retried first apply's first (review M5)
+            record.before_cide = _before_cide(ctx, folder)
         if listed is not None and listed.old is not None:
             kept = folder / list_id
             kept.parent.mkdir(parents=True, exist_ok=True)
@@ -271,12 +319,15 @@ def run(ctx, record, items: list, discard: list, now) -> list:
                 for folder in prune_folders(ctx.claude, [item.id for item in removals])]
         if entries:
             at = 'settings.json'
+            # Read again (review M1): another session's change while the files were written stays; the early read
+            # refused before any write and gave the manifest's `old`.
+            current = owned_settings.load(ctx.claude / 'settings.json')
             for item in entries:
                 if item.new is None:
-                    owned_settings.remove(live, item.entry)
+                    owned_settings.remove(current, item.entry)
                 else:
-                    owned_settings.write(live, item.entry, item.new)
-            write_bytes(ctx.claude / 'settings.json', owned_settings.dump(live))
+                    owned_settings.write(current, item.entry, item.new)
+            write_bytes(ctx.claude / 'settings.json', owned_settings.dump(current))
         for item in claude_md:
             at = CLAUDE_MD
             write_bytes(ctx.claude / CLAUDE_MD, item.new)
@@ -294,9 +345,10 @@ def run(ctx, record, items: list, discard: list, now) -> list:
                            for item in items if item.entry is not None and item.new is not None}
         at = posix(record_file.relative_to(ctx.data))
         write_bytes(record_file, planning.record_json(record))
-    except OSError as error:  # the part written stays: the manifest is in the folder for rollback (D5)
-        undo = ', or cide.py rollback' if rollback_ready(ctx) else ''
-        raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {error}. Run the same install again{undo}.']))
+    except (OSError, Refusal) as error:  # the part written stays: the manifest is in the folder for rollback (D5)
+        undo = ', or cide.py rollback' if rollback_ready(ctx, folder) else ''
+        reason = str(error).replace(' Nothing was written.', '').rstrip('.')  # part was written by now
+        raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {reason}. Run the same install again{undo}.']))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)
                if written else 'Nothing to write; the record is up to date.')
@@ -304,7 +356,7 @@ def run(ctx, record, items: list, discard: list, now) -> list:
            for item in changing):
         out.append('A marketplace or plugin changed: in VS Code run "Developer: Reload Window" (or restart each open '
                    'session); /reload-plugins can miss a newly installed mod (CIDE #14).')
-    return out
+    return out, folder
 
 
 def _save_json(path: Path, data):
@@ -317,6 +369,8 @@ def record_sandbox_rule(ctx, record) -> None:
     takes it as `rules_add` (j114), so a rule added to the kind later still arrives; a `rules` key the local list
     already has is appended to as before (it names every rule itself)."""
     path, name = machine_source(record, ctx.cide, ctx.data)
+    if name == LOCAL:  # this machine's own copy: run() wrote it, in the manifest (review I1)
+        return
     listed = read_json(path, f'The machine list "{name}"')
     rules = list(listed.get('rules', []))
     if ctx.overlay_path is None:
