@@ -146,7 +146,7 @@ const live = {
   loopToldAt: null as number | null, // a tick told the model to end its /loop: ticks within LOOP_TELL_MS are dropped
   gates: [] as RegExp[], // the board's gate patterns (R15)
   badGates: '', // the patterns last named as unreadable
-  pageCopied: false,
+  pageStamp: null as string | null, // the mod's page files when last copied (j166)
   log: [] as string[],
   tick: 0, // the running tick's number: a tick given up as stale finds a newer number and changes nothing
   tickRunning: false,
@@ -1134,7 +1134,7 @@ const moveStateHeld = async ($: EngineInterface, key: string) => {
   await $.state.set(HELD_DONES_STATE, [])
 }
 
-// The page itself, from the plugin into the project, once a load and only where it changed.
+// The page itself, from the plugin into the project, only where it changed.
 const copyPageFiles = async ($: EngineInterface, from: string, to: string) => {
   for (const file of PAGE_FILES) {
     const text = await $.fs.read(`${$.plugin.root}/${from}/${file}`)
@@ -1148,13 +1148,32 @@ const copyPageFiles = async ($: EngineInterface, from: string, to: string) => {
   }
 }
 
+// j166: the mod loads in place from its folder, so an install or pull changes the page's files under a running
+// coordinator. Their names, sizes and times, one listing a folder each tick; a new stamp copies again. A folder that
+// cannot be listed stamps the same each time: copied once a load, as before.
+const pageStamp = async ($: EngineInterface) => {
+  const parts: string[] = []
+  for (const from of ['dashboard', 'roadmap']) {
+    try {
+      for (const entry of await $.fs.list(`${$.plugin.root}/${from}`)) {
+        if (PAGE_FILES.includes(entry.name)) parts.push(`${from}/${entry.name}:${entry.size}:${entry.mtimeMs}`)
+      }
+    } catch {
+      parts.push(`${from}:unlisted`)
+    }
+  }
+  return parts.sort().join('|')
+}
+
 const copyPage: Step = async $ => {
-  if (live.pageCopied || !live.dashboard) return undefined
+  if (!live.dashboard) return undefined
+  const stamp = await pageStamp($)
+  if (stamp === live.pageStamp) return undefined
   await copyPageFiles($, 'dashboard', live.dashboard)
   // j33: a roadmap page already written keeps up too; else it stayed old until the next `sessions.py roadmap`.
   const roadmap = live.dashboard.replace(/dashboard$/, 'roadmap')
   if (await $.fs.exists(`${roadmap}/index.html`)) await copyPageFiles($, 'roadmap', roadmap)
-  live.pageCopied = true
+  live.pageStamp = stamp
   return undefined
 }
 
