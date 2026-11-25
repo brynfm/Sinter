@@ -299,6 +299,23 @@ def test_a_first_install_is_refused(tmp_path):
     assert state(world) == after
 
 
+def test_a_first_install_stopped_part_way_is_named_as_such(tmp_path, monkeypatch):
+    world = World(tmp_path)  # final M6: no record yet, so uninstall would say CIDE is not installed
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    try:
+        first_install(world)
+    except AssertionError:
+        pass
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    assert not (world.claude / 'cide' / 'installed.json').exists()
+    stopped = state(world)
+    code, out = world.run('rollback', '--apply', now=LATER)
+    assert (code, out) == (1, 'A first install stopped part way: run the same install again.\n')
+    assert state(world) == stopped
+
+
 def test_an_uninstall_is_refused(tmp_path):
     world = World(tmp_path)
     two_installs(world)
