@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 import sessions_external as external
-from helpers import (NOW, SID_A, SID_C, SID_D, alive, cli, coordinated, coordinator_file, crew, drop_coordinator, me,
-                     project, put_file, sessions, store)
+from helpers import (NOW, SID_A, SID_C, SID_D, alive, cli, coordinated, coordinator_file, crew, drop_coordinator, jsonl,
+                     me, project, put_file, sessions, store, title, write_record, write_transcript)
 
 STAMP = '2026-10-06T20:00:00Z'
 NAME = 'antigravity:builder'
@@ -285,34 +285,168 @@ def _said(capsys, call, *args, **options):
     return capsys.readouterr().out
 
 
+UNSEEN = {  # what the target hears of an uncleared job: as of a job that is not there
+    'backlog': 'Nothing open.',
+    'status --next': '--next j{number}: not an open job of yours (sessions.py jobs lists them); name the task in words.',
+    'here': 'no current task',
+    'go --entry': 'You have no open j{number} (see backlog).',
+    'jobs': 'No jobs.',
+    'job': 'There is no j{number} (sessions.py jobs --all lists them).',
+}
+
+
+def _views(root, capsys, number):
+    """What each command shows the target (guns) of job `number`, and the coordinator's board json; refusals as
+    printed."""
+    guns = me(root, sid=SID_A, pid=100)
+    return {
+        'backlog': _said(capsys, sessions.run_backlog, root, guns, NOW, None, state_of=alive),
+        'status --next': _said(capsys, sessions.run_status, root, guns, NOW, None, [f'j{number}'], None,
+                               state_of=alive),
+        'here': _said(capsys, sessions.run_here, root, guns, NOW, state_of=alive),
+        'here --json': _said(capsys, sessions.run_here, root, guns, NOW, state_of=alive, as_json=True),
+        'go --entry': _said(capsys, sessions.run_go, root, guns, NOW, entry=f'j{number}', state_of=alive),
+        'board --json': _said(capsys, sessions.run_board, root, me(root, sid=SID_C, pid=102), NOW,
+                              state_of=alive, as_json=True),
+        'jobs': _said(capsys, sessions.run_jobs, root, guns, NOW),
+        'job': _said(capsys, sessions.run_job, root, guns, NOW, [f'j{number}']),
+    }
+
+
+def _ids(out):
+    return [job['id'] for job in json.loads(out)['jobs']]
+
+
 def test_an_uncleared_job_shows_nowhere_to_its_target(crewed, capsys):
     registered(crewed)
-    send(crewed, text='Secret outside work\nbody')
+    send(crewed, text=f'Secret outside work{chr(10)}body')
     number = _jobs(crewed)[0]['id']
     capsys.readouterr()
-    guns = me(crewed, sid=SID_A, pid=100)
-    seen = {
-        'backlog': _said(capsys, sessions.run_backlog, crewed, guns, NOW, None, state_of=alive),
-        'status --next': _said(capsys, sessions.run_status, crewed, guns, NOW, None, [f'j{number}'], None,
-                               state_of=alive),
-        'here': _said(capsys, sessions.run_here, crewed, guns, NOW, state_of=alive),
-        'here --json': _said(capsys, sessions.run_here, crewed, guns, NOW, state_of=alive, as_json=True),
-        'go --entry': _said(capsys, sessions.run_go, crewed, guns, NOW, entry=f'j{number}', state_of=alive),
-        'board --json': _said(capsys, sessions.run_board, crewed, me(crewed, sid=SID_C, pid=102), NOW,
-                              state_of=alive, as_json=True),
-        'jobs': _said(capsys, sessions.run_jobs, crewed, guns, NOW),
-    }
+    seen = _views(crewed, capsys, number)
+    for where, said in UNSEEN.items():
+        assert seen[where] == said.format(number=number) + chr(10), where
+    for where in ('here --json', 'board --json'):
+        assert number not in _ids(seen[where]), where
+    assert json.loads(seen['here --json'])['session']['status'] is None
     for where, out in seen.items():
         assert 'Secret outside work' not in out, where
-        if where not in ('status --next', 'go --entry'):  # those two may echo the handle the caller typed
-            assert f'j{number}' not in out, where
-    assert 'There is no' in _said(capsys, sessions.run_job, crewed, guns, NOW, [f'j{number}'])
     row = _jobs(crewed)[0]
     assert (row['current'], row['next_rank'], row['closed_at']) == (0, None, None)
     with sessions._writing(project(crewed)) as conn:
         store.close_job(conn, number, 'dropped', STAMP, 'command')
-    assert 'not a job of yours' in _said(capsys, sessions.run_job, crewed, guns, NOW, [f'j{number}', 'reopen'])
+    assert _said(capsys, sessions.run_job, crewed, me(crewed, sid=SID_A, pid=100), NOW, [f'j{number}', 'reopen']) == (
+        f'j{number} is not a job of yours (sessions.py jobs --all lists them).' + chr(10))
     assert _jobs(crewed)[0]['closed_at'] == STAMP
+
+
+def test_the_same_commands_show_a_cleared_job(crewed, capsys):
+    """The control: each view above shows the job once cleared, so their silence before is the predicate's (backlog
+    lists handovers only: no control there)."""
+    number = _cleared(crewed, f'Secret outside work{chr(10)}body')
+    capsys.readouterr()
+    seen = _views(crewed, capsys, number)
+    assert seen['status --next'].startswith(f'Status saved. Next: j{number}.')
+    assert f'next j{number}' in seen['here']
+    assert seen['go --entry'] == 'Not cleared: no day is open. Write your status line and stop.' + chr(10)
+    assert seen['jobs'].startswith(f'j{number}  intake  Secret outside work  ')
+    assert seen['job'].startswith(HEADER)
+    for where in ('here --json', 'board --json'):
+        assert number in _ids(seen[where]), where
+    assert json.loads(seen['here --json'])['session']['status']['next'] == ['Secret outside work']
+
+
+TAMPERED = f'x{chr(10)}{MIMIC}'  # a title rewritten in the database (same-user write) to forge a backlog line
+
+
+def _tampered(root):
+    """A cleared outside job of guns whose stored title holds a forged line."""
+    number = _cleared(root, f'Fix the gun{chr(10)}body')
+    with sessions._writing(project(root)) as conn:
+        conn.execute('UPDATE jobs SET title = ? WHERE id = ?', (TAMPERED, number))
+    return number
+
+
+def test_every_job_read_hands_a_tampered_outside_title_back_clean(crewed):
+    number = _tampered(crewed)
+    with sessions._writing(project(crewed)) as conn:
+        owner = store.key_of(conn, SID_A)
+        conn.execute('UPDATE jobs SET next_rank = 0 WHERE id = ?', (number,))
+        reads = {'job': [store.job(conn, number)], 'open_jobs': store.open_jobs(conn, owner),
+                 'next_job_titles': store.next_job_titles(conn), 'board_jobs': store.board_jobs(conn, STAMP)[0],
+                 'job_list': store.job_list(conn, owner, False), 'jobs_not_dropped': store.jobs_not_dropped(conn)}
+        store.make_current(conn, number, STAMP)
+        reads['current_job'] = [store.current_job(conn, owner)]
+        store.close_job(conn, number, 'done', STAMP, 'session')
+        reads['done_jobs_since'] = store.done_jobs_since(conn, STAMP)
+    for where, rows in reads.items():  # the records payload's next titles: the command test's here --json
+        assert [row['title'] for row in rows] == ['x'], where
+
+
+def test_a_tampered_outside_title_forges_no_line_in_any_command(crewed, capsys):
+    number = _tampered(crewed)
+    capsys.readouterr()
+    guns = me(crewed, sid=SID_A, pid=100)
+    seen = _views(crewed, capsys, number)  # status --next puts it on guns' next list
+    seen['board'] = _said(capsys, sessions.run_board, crewed, me(crewed, sid=SID_C, pid=102), NOW, state_of=alive)
+    for action in ('current', 'drop', 'reopen'):
+        seen[f'job {action}'] = _said(capsys, sessions.run_job, crewed, guns, NOW, [f'j{number}', action])
+    assert seen['job current'] == f'j{number} is your current job: x.' + chr(10)
+    assert seen['job drop'].startswith(f'Closed j{number} (dropped): x.')
+    assert seen['job reopen'].startswith(f'Reopened j{number} at intake, your current job: x.')
+    assert json.loads(seen['here --json'])['session']['status']['next'] == ['x']
+    for where, out in seen.items():
+        assert 'j99.' not in out, where
+
+
+def test_send_to_a_parked_session_files_its_job(crewed, capsys):
+    registered(crewed)
+    put_file(crewed, SID_D, 'UI: screens.', name='UI')  # not running: parked by the coordinator
+    coordinator_file(crewed, SID_C, 102, 134357832219800188 + 102,
+                     parks={SID_D: {'by': 'coordinator', 'since': '2026-10-06T15:00:00Z', 'until': None,
+                                    'reason': 'resting'}})
+    assert send(crewed, to='UI') == 0
+    [row] = _jobs(crewed)
+    assert capsys.readouterr().out == external.FILED.format(id=row['id'], session='UI') + chr(10)
+    with sessions._reading(project(crewed)) as conn:
+        assert row['owner'] == store.key_of(conn, SID_D)
+
+
+def test_send_to_a_name_two_sessions_share_says_so(crewed):
+    registered(crewed)
+    write_record(crewed, 103, SID_D)
+    write_transcript(crewed, SID_D, jsonl(title(SID_D, 'guns')))
+    said = refused(send, crewed, to='guns')
+    assert said.startswith('2 sessions are called guns: name one by the start of its id')
+    assert _jobs(crewed) == []
+
+
+def test_a_name_removed_while_send_runs_files_nothing(crewed, monkeypatch):
+    """The registry check stands inside the write that files the job: a remove landing after the early check (here
+    while the target is found) still stops it."""
+    registered(crewed)
+    found = external._send_target
+
+    def removed_meanwhile(*args, **options):
+        target = found(*args, **options)
+        with sessions._writing(project(crewed)) as conn:
+            store.remove_external(conn, NAME)
+        return target
+
+    monkeypatch.setattr(external, '_send_target', removed_meanwhile)
+    assert refused(send, crewed) == external.UNREGISTERED.format(name=NAME)
+    assert _jobs(crewed) == []
+
+
+@pytest.mark.parametrize('text', ['', '   ', f' {chr(10)}{chr(9)} {chr(0x200b)}'])
+def test_blank_text_is_refused(crewed, text):
+    registered(crewed)
+    assert refused(send, crewed, text=text) == external.BLANK
+    assert _jobs(crewed) == []
+
+
+def test_the_facade_answers_no_names_with_the_raised_text():
+    """sessions_external comes before sessions_raised in _PARTS: a shared name would answer with the wrong text."""
+    assert sessions.NO_NAMES == sessions.sessions_raised.NO_NAMES
 
 
 # -- framing of outside text ----------------------------------------------------------------------------------------

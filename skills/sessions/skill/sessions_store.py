@@ -14,8 +14,10 @@ import re
 import sqlite3
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import sessions_next as next_lines
 
@@ -121,7 +123,8 @@ def _list_status_lines(conn: Connection) -> None:
         except ValueError:
             raw = []
         lines = [line for line in raw if isinstance(line, str) and line.strip()] if isinstance(raw, list) else []
-        for said in import_next(conn, row['session'], lines, row['at'] or stamp, stamp) if lines else ():
+        for said in (import_next(conn, row['session'], lines, row['at'] or stamp, stamp, visible_only=False)
+                     if lines else ()):
             print(f'sessions.db upgrade: {said}', file=sys.stderr)
     conn.execute("UPDATE statuses SET next = '[]'")
 
@@ -383,6 +386,44 @@ def _read_only(error: sqlite3.OperationalError) -> bool:
     return (code & 0xFF) == 8 if isinstance(code, int) else 'readonly' in str(error).lower()
 
 
+# -- outside text (j58): the cleaner, here so every row read can use it ----------------------------------------------
+
+TITLE_MAX = 120
+UNTITLED = '(untitled)'
+# controls, formats (bidi, zero width), surrogates, private use, unassigned, Unicode line and paragraph breaks
+DROPPED_CATEGORIES = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'})
+KEPT_CONTROLS = frozenset({'\n', '\t'})
+
+
+def sanitize(text: str) -> str:
+    """Every line break -> `\\n`; drops each character that could forge a line, hide text or reorder it."""
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    return ''.join(character for character in text
+                   if character in KEPT_CONTROLS or unicodedata.category(character) not in DROPPED_CATEGORIES)
+
+
+def title_of(text: str) -> str:
+    """First non-blank line of the sanitised text, stripped, cut to TITLE_MAX; none -> `(untitled)`."""
+    for line in sanitize(text).split('\n'):
+        stripped = line.strip()
+        if stripped:
+            return stripped[:TITLE_MAX].rstrip()
+    return UNTITLED
+
+
+def _row(cursor: sqlite3.Cursor, values: tuple[Any, ...]) -> sqlite3.Row:
+    """Each row as sqlite3.Row; a job row of origin `external` (it names origin and title) with its title cleaned
+    again by title_of: stored outside text is same-user writable, so every print path gets the clean title (j58 I1).
+    A title that is no text reads `(untitled)`."""
+    if 'external' in values:
+        names = [column[0] for column in cursor.description]
+        if 'origin' in names and 'title' in names and values[names.index('origin')] == 'external':
+            at = names.index('title')
+            title = values[at]
+            values = (*values[:at], title_of(title if isinstance(title, str) else ''), *values[at + 1:])
+    return sqlite3.Row(cursor, values)
+
+
 def connect(path: Path, read_only: bool = False) -> Connection:
     """A connection in autocommit mode (Python issues no BEGIN of its own: spec J8). Read-write sets the journal to
     DELETE, which a database left in WAL would otherwise keep; read-only opens an existing file only."""
@@ -396,7 +437,7 @@ def connect(path: Path, read_only: bool = False) -> Connection:
                 raise StoreReadOnly(path, f'{path.parent} cannot be written')
             conn = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None, factory=Connection)
     conn.path = path
-    conn.row_factory = sqlite3.Row
+    conn.row_factory = _row
     if not read_only:
         with classified(path):
             conn.execute('PRAGMA journal_mode = DELETE')
@@ -793,8 +834,8 @@ def read_sessions(conn: Connection) -> list[dict]:
         answers = {(row['session'], row['id']): row for row in conn.execute('SELECT * FROM ask_answers')}
         backlog = _grouped(conn.execute("SELECT * FROM jobs WHERE origin = 'handover' AND closed_at IS NULL "
                                         'ORDER BY owner, backlog_order, id'), 'owner')
-        listed = _grouped(conn.execute('SELECT id, owner, title FROM jobs WHERE next_rank IS NOT NULL '
-                                       'ORDER BY owner, next_rank, id'), 'owner')
+        listed = _grouped(conn.execute('SELECT id, owner, title, origin FROM jobs WHERE next_rank IS NOT NULL '
+                                       f'AND {_VISIBLE_JOB} ORDER BY owner, next_rank, id'), 'owner')
         currents = {row['owner']: row['id'] for row in conn.execute('SELECT id, owner FROM jobs WHERE current = 1')}
         listed_at = {row['owner']: row['at'] for row in conn.execute(
             'SELECT jobs.owner, MAX(job_history.at) AS at FROM job_history JOIN jobs ON jobs.id = job_history.job '
@@ -997,7 +1038,7 @@ def statuses_with_conversation(conn: Connection) -> list[sqlite3.Row]:
 def next_job_titles(conn: Connection) -> list[sqlite3.Row]:
     """Open jobs with a next rank: title and owner's conversation id, by rank then id."""
     with classified(conn.path):
-        return conn.execute('SELECT jobs.title, sessions.conversation_id FROM jobs '
+        return conn.execute('SELECT jobs.title, jobs.origin, sessions.conversation_id FROM jobs '
                             'JOIN sessions ON sessions.id = jobs.owner '
                             f'WHERE jobs.closed_at IS NULL AND jobs.next_rank IS NOT NULL AND {_VISIBLE_JOB} '
                             'ORDER BY jobs.next_rank, jobs.id').fetchall()
@@ -1073,15 +1114,18 @@ def job(conn: Connection, number: int) -> sqlite3.Row | None:
 
 def current_job(conn: Connection, owner: int) -> sqlite3.Row | None:
     with classified(conn.path):
-        return conn.execute(f'{_JOB_SELECT} WHERE jobs.owner = ? AND jobs.current = 1', (owner,)).fetchone()
+        return conn.execute(f'{_JOB_SELECT} WHERE jobs.owner = ? AND jobs.current = 1 AND {_VISIBLE_JOB}',
+                            (owner,)).fetchone()
 
 
 def open_jobs(conn: Connection, owner: int) -> list[sqlite3.Row]:
     """The owner's open jobs: current first, then set aside (newest first), then the rest by id."""
-    return _open_jobs(conn, owner, f' AND {_VISIBLE_JOB}')
+    return _open_jobs(conn, owner, visible_only=True)
 
 
-def _open_jobs(conn: Connection, owner: int, visible: str) -> list[sqlite3.Row]:
+def _open_jobs(conn: Connection, owner: int, visible_only: bool) -> list[sqlite3.Row]:
+    """`visible_only` False: the 3 -> 4 upgrade, on jobs with no cleared_at column (no outside row yet)."""
+    visible = f' AND {_VISIBLE_JOB}' if visible_only else ''
     with classified(conn.path):
         return conn.execute(f'{_JOB_SELECT} WHERE jobs.owner = ? AND jobs.closed_at IS NULL{visible} '
                             'ORDER BY jobs.current '
@@ -1280,12 +1324,12 @@ def set_next_list(conn: Connection, owner: int, entries: Iterable[tuple[int | No
     return listed, new, dropped, kept
 
 
-def import_next(conn: Connection, owner: int, lines: Iterable[str], at: str, stamp: str) -> list[str]:
+def import_next(conn: Connection, owner: int, lines: Iterable[str], at: str, stamp: str,
+                visible_only: bool = True) -> list[str]:
     """A status line's next lines onto the owner's list as an upgrade or a JSON import takes them (R50, R52):
-    rules 1-2 and new, never refused; returns what was left out, said."""
-    # an upgrade from before 17 runs this on jobs without cleared_at: no outside row exists there yet
-    columns = {row['name'] for row in conn.execute('PRAGMA table_info(jobs)')}
-    jobs = open_jobs(conn, owner) if 'cleared_at' in columns else _open_jobs(conn, owner, '')
+    rules 1-2 and new, never refused; returns what was left out, said. `visible_only` False: the 3 -> 4
+    upgrade (_list_status_lines), whose jobs have no cleared_at yet."""
+    jobs = _open_jobs(conn, owner, visible_only)
     listing = next_lines.resolve(list(lines), jobs, strict=False)
     set_next_list(conn, owner, zip(listing.ids, listing.titles), stamp, 'import', created=at or stamp)
     return list(listing.skipped) + [f'j{number} is current: left off' for number in listing.left_off]
@@ -1393,7 +1437,8 @@ def project_counts(conn: Connection) -> list[sqlite3.Row]:
 def project_jobs(conn: Connection, number: int) -> list[sqlite3.Row]:
     """Every job linked to the project, open or closed, by owner then id."""
     with classified(conn.path):
-        return conn.execute(f'{_JOB_SELECT} WHERE jobs.project = ? ORDER BY jobs.owner, jobs.id', (number,)).fetchall()
+        return conn.execute(f'{_JOB_SELECT} WHERE jobs.project = ? AND {_VISIBLE_JOB} ORDER BY jobs.owner, '
+                            'jobs.id', (number,)).fetchall()
 
 
 def job_list(conn: Connection, owner: int | None, closed: bool, since: str | None = None,
@@ -1475,7 +1520,8 @@ def done_jobs_since(conn: Connection, since: str) -> list[sqlite3.Row]:
     """Jobs closed done at or after `since`, by owner, then in the order they closed."""
     with classified(conn.path):
         return conn.execute(f"{_JOB_SELECT} WHERE jobs.closed_how = 'done' AND jobs.closed_at >= ? "
-                            'ORDER BY jobs.owner, jobs.closed_at, jobs.id', (since,)).fetchall()
+                            f'AND {_VISIBLE_JOB} ORDER BY jobs.owner, jobs.closed_at, jobs.id',
+                            (since,)).fetchall()
 
 
 def asks_logged_since(conn: Connection, since: str) -> list[sqlite3.Row]:
