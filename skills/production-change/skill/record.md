@@ -1,30 +1,31 @@
 # The change record (production-change step 8)
 
 Reader: the change manager and approvers; it decides approval. It answers what we are doing, what happens if it
-goes wrong, and why that is acceptable. An approver who reads only the header and STAC can decide; every section
-below STAC is the evidence. Execution detail lives in the runbook, reached by a link.
+goes wrong, and why that is acceptable. An approver who reads only the header and the Executive Summary knows what
+changes, why and when; Risk and Impact (STAC) lets them decide; every section below it is the evidence. Execution
+detail lives in the runbook, reached by a link.
 
 ## Shape
 
-In this order, within these budgets; the whole record under 950 words. A gap reads `_(pending)_`.
+In this order, within these budgets; the whole record under 1000 words. A gap reads `_(pending)_`.
 
 | # | Section | Contains | Budget |
 |---|---|---|---|
 | 1 | Header | title; drafted line; verdict line; sources; runbook link | 6 lines |
-| 2 | STAC | Scope, Technical impact, Approvals, Communication, Contingency | 120 words |
-| 3 | Identity | related services, category, summary | 50 words |
-| 4 | Description / Justification | what changes; the driver (incident, advisory, vulnerability, milestone, capacity, end of support) | 110 words |
-| 5 | Schedule | start, end, computed fields as `_(computed by <ITSM>)_` | 4 lines |
-| 6 | Classification | one line per field: the profile's, else built-in | one line each |
-| 7 | Risk Evaluation | Worst case, Abort-safe, Blast radius, Working hours | 200 words |
-| 8 | What Changes | material changes; known issues inherited at the target version | 120 words, 6 bullets |
-| 9 | Implementation Shape | stages, what each does to the service, elapsed time, then `Full steps: <runbook link>` | 80 words |
-| 10 | Validation | where proven before production; what proves success; what triggers backout | 110 words |
-| 11 | Backout | the revert path in outline; abort-safe or not; how long; then `Full steps: <runbook link>` | 90 words |
+| 2 | Executive Summary | at most three sentences: what changes (system, action); why (the driver); when, and the service impact | 70 words |
+| 3 | Description and Justification | what changes in detail; the driver (incident, advisory, vulnerability, milestone, capacity, end of support); material changes; known issues inherited at the target version | 200 words |
+| 4 | Risk and Impact (STAC) | Scope; Technical impact and blast radius; Worst case; Abort-safe and contingency; Working hours; Approvals; Communication | 250 words |
+| 5 | Identity | related services, category, summary | 50 words |
+| 6 | Schedule | start, end, computed fields as `_(computed by <ITSM>)_` | 4 lines |
+| 7 | Classification | one line per field: the profile's, else built-in | one line each |
+| 8 | Implementation Shape | stages, what each does to the service, elapsed time, then `Full steps: <runbook link>` | 80 words |
+| 9 | Validation | where proven before production; what proves success; what triggers backout | 110 words |
+| 10 | Backout | the revert path in outline; abort-safe or not; how long; then `Full steps: <runbook link>` | 90 words |
 
-The gate needs these headings exactly: `## STAC`, `## Identity`, `## Description / Justification`, `## Schedule`,
-`## Classification`, `## Risk Evaluation`, `## What Changes`, `## Implementation Shape`, `## Validation`,
-`## Backout`. `## Outcome` (step 12) and any gate log come after the approved body and are not budgeted.
+The gate needs these headings exactly, in this order, the first right after the header: `## Executive Summary`,
+`## Description and Justification`, `## Risk and Impact (STAC)`, `## Identity`, `## Schedule`, `## Classification`,
+`## Implementation Shape`, `## Validation`, `## Backout`. `## Outcome` (step 12) and any gate log come after the
+approved body and are not budgeted.
 
 Header. No em-dash anywhere in the record (the gate counts it): an empty field reads `none`.
 
@@ -36,13 +37,22 @@ Header. No em-dash anywhere in the record (the gate counts it): an empty field r
 
 Status: draft, submitted, approved, successful, backed out, failed or cancelled.
 
-STAC: five labels, each a conclusion the approver can act on.
+Executive Summary: three sentences, in this order, plain words an approver outside the team understands.
+
+    Both vault cluster nodes move from firmware 4.1.9 to 4.2.1, one node at a time. The vendor advisory closes a
+    certificate rotation defect that stops secret reads at renewal. The work runs on 2026-10-20 from 18:00 to 19:00,
+    and users notice nothing because the peer node serves throughout.
+
+Risk and Impact (STAC): seven labels, each a conclusion the approver can act on.
 
     **Scope.** Two 100 G optical links between core01/02 and dist03/04. Physical only; no switch configuration is written.
-    **Technical impact.** A MAC-table flush on dist03/04, sub-second and lossless. Nothing on the new side carries traffic yet.
+    **Technical impact and blast radius.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding unicast
+    on every VLAN including 602 (storage) until relearn. Sub-second, no packet loss.
+    **Worst case.** A link flaps during the patch and the flush repeats until it is unplugged.
+    **Abort-safe and contingency.** Yes: unplug the fibre; nothing to revert.
+    **Working hours.** Out-of-hours from 18:00, putting the MAC flush outside business hours.
     **Approvals.** Peer reviewer plus team lead, change board notified.
     **Communication.** Network owner and monitoring on-call before; both again at close.
-    **Contingency.** Unplug the fibre; nothing to revert.
 
 ## Built-in fields (no profile)
 
@@ -55,16 +65,16 @@ give the forward-recovery path).
 
 ## One fact, one home
 
-STAC alone may name a fact another section owns, in one sentence without its reasoning. Every other section is the
-only home of its material:
+The Executive Summary alone may name a fact another section owns, in one sentence without its reasoning. Every
+other section is the only home of its material:
 
 | Fact | Its one home |
 |---|---|
-| What physically changes, and why now | Description / Justification |
-| The mechanism that reaches production | Risk Evaluation, Blast radius |
-| Whether a failed attempt reverts cleanly | Risk Evaluation, Abort-safe |
-| Why the window sits where it does | Risk Evaluation, Working hours |
-| Version-level behaviour changes, inherited defects | What Changes |
+| What physically changes, and why now | Description and Justification |
+| Version-level behaviour changes, inherited defects | Description and Justification |
+| The mechanism that reaches production | Risk and Impact, Technical impact and blast radius |
+| Whether a failed attempt reverts cleanly | Risk and Impact, Abort-safe and contingency |
+| Why the window sits where it does | Risk and Impact, Working hours |
 | What the operator types, and in what order | Runbook |
 | The revert steps themselves | Runbook |
 
@@ -80,15 +90,15 @@ could have been.
 
 A labelled essay becomes label plus finding:
 
-    **Blast radius.** One real mechanism: when Po10 transitions to forwarding the CIST registers a topology change,
-    and dist03/04 flush their MAC tables, briefly flooding unicast until relearn. Frames still deliver. No MST
-    instance mapping exists on either pair, so every VLAN sits in MST0 and the flush covers all of them, including
-    602, which fronts the storage array. Sub-second and lossless, but not zero.
+    **Technical impact and blast radius.** One real mechanism: when Po10 transitions to forwarding the CIST registers
+    a topology change, and dist03/04 flush their MAC tables, briefly flooding unicast until relearn. Frames still
+    deliver. No MST instance mapping exists on either pair, so every VLAN sits in MST0 and the flush covers all of
+    them, including 602, which fronts the storage array. Sub-second and lossless, but not zero.
 
 becomes
 
-    **Blast radius.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding unicast on every VLAN
-    including 602 (storage) until relearn. Sub-second, no packet loss.
+    **Technical impact and blast radius.** Po10 reaching forwarding flushes the MAC tables on dist03/04, flooding
+    unicast on every VLAN including 602 (storage) until relearn. Sub-second, no packet loss.
 
 An argued counterfactual becomes the decision:
 
@@ -102,6 +112,8 @@ becomes
 
 ## The gate
 
-`check_record.py` (step 9) checks what a regex can: the word budgets, the sections and their order, the verdict line,
-the em-dash rate (0.4 per 100 words), labelled paragraphs over two sentences, a four-word phrase restated in three
-or more sections, more than one "X, not Y"; it warns on an argued counterfactual.
+`check_record.py` (step 9) checks what a regex can: the word budgets, the sections and their order, the Executive
+Summary first and at most three sentences, the verdict line, the em-dash rate (0.4 per 100 words), labelled
+paragraphs over two sentences, a four-word phrase restated in three or more sections, more than one "X, not Y"; it
+warns on an argued counterfactual. Given the runbook, it checks that every step running a script says what the
+script does (runbook.md).

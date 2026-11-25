@@ -1,6 +1,7 @@
-"""The production-change gate (spec docs/2026-10-17-production-change-design.md): his check_record.py, ported with
-its logic unchanged. Each gate fails its fault, a record inside the contract passes, and the output survives a
-non-cp1252 character on Windows."""
+"""The production-change gate (spec docs/2026-10-17-production-change-design.md): his check_record.py, ported; the
+record shape and the runbook check from issue #44 (j183). Each gate fails its fault, a record inside the contract
+passes, and the output survives a non-cp1252 character on Windows."""
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -16,24 +17,33 @@ Drafted 2026-10-17 · Ticket: none · Task: j7 · Project: none · Status: draft
 Sources: docs/runbooks/vault-firmware.md; vendor release notes 4.2.1
 Runbook: 2026-10-20-patch-vault-runbook.md
 
-## STAC
+## Executive Summary
+
+Both vault nodes move from firmware 4.1.9 to 4.2.1, one at a time. The vendor advisory closes a certificate rotation
+defect. The work runs on 2026-10-20 from 18:00 to 19:00, and users notice nothing because the peer node serves.
+
+## Description and Justification
+
+**What changes.** Both nodes move from 4.1.9 to 4.2.1.
+**Driver.** The vendor advisory closes a certificate rotation defect.
+**Material changes.** Audit log format gains a node field.
+**Known issues.** The web console caches the old version string until a reload.
+
+## Risk and Impact (STAC)
 
 **Scope.** Firmware on the two vault nodes, one node at a time.
-**Technical impact.** Each node reboots once; the peer serves during the reboot.
+**Technical impact and blast radius.** Each node reboots once; the peer serves during the reboot.
+**Worst case.** A node fails to boot on the new image.
+**Abort-safe and contingency.** Yes. The console reflash restores the old image in ten minutes.
+**Working hours.** Out of hours from 18:00.
 **Approvals.** Peer reviewer plus team lead.
 **Communication.** Monitoring on-call before and after.
-**Contingency.** Reflash the previous image from the node console.
 
 ## Identity
 
 **Related services.** Vault cluster.
 **Category.** Infrastructure.
 **Summary.** Patch vault cluster firmware to 4.2.1.
-
-## Description / Justification
-
-**What changes.** Both nodes move from 4.1.9 to 4.2.1.
-**Driver.** The vendor advisory closes a certificate rotation defect.
 
 ## Schedule
 
@@ -48,19 +58,6 @@ Runbook: 2026-10-20-patch-vault-runbook.md
 **Reason.** Maintenance.
 **Risk.** Low.
 **Impact.** Transparent, not degradation.
-
-## Risk Evaluation
-
-**Worst case.** A node fails to boot on the new image.
-**Abort-safe.** Yes. The console reflash restores the old image in ten minutes.
-**Blast radius.** None while the peer serves; a double failure would stop secret reads for the reflash time.
-**Working hours.** Out of hours from 18:00.
-
-## What Changes
-
-- Certificate rotation defect fixed.
-- Audit log format gains a node field.
-- Known issue: the web console caches the old version string until a reload.
 
 ## Implementation Shape
 
@@ -82,6 +79,9 @@ Full steps: [runbook](2026-10-20-patch-vault-runbook.md)
 """
 
 THREE_SENTENCE_SCOPE = '**Scope.** Firmware on the two vault nodes. One node at a time. The peer serves.'
+RESTATED = ' Certificate rotation defect fixed now.'
+SUMMARY_END = 'users notice nothing because the peer node serves.'
+SUMMARY_SECTION = PASSING[PASSING.index('## Executive Summary'):PASSING.index('## Description and Justification')]
 FAULTS = {
     'budget': PASSING.replace('**Driver.** The vendor',
                               '**Driver.** ' + ' '.join(f'filler{i}' for i in range(700)) + ' The vendor'),
@@ -90,13 +90,15 @@ FAULTS = {
     'em-dash': PASSING.replace('**Worst case.** A node', '**Worst case.** A node — one — of — two — nodes — maybe —'),
     'paragraphs': PASSING.replace('**Scope.** Firmware on the two vault nodes, one node at a time.',
                                   THREE_SENTENCE_SCOPE),
-    'repetition': PASSING.replace('**Approvals.** Peer', '**Approvals.** Certificate rotation defect fixed. Peer')
-                         .replace('**Driver.** The vendor advisory closes a certificate rotation defect.',
-                                  '**Driver.** Certificate rotation defect fixed by the vendor.'),
+    'repetition': PASSING.replace('**Approvals.** Peer reviewer plus team lead.', '**Approvals.** Peer reviewer.' + RESTATED)
+                         .replace('**Category.** Infrastructure.', '**Category.** Infrastructure.' + RESTATED)
+                         .replace('**Proven.** Rehearsed on the lab pair last week.', '**Proven.** Lab pair.' + RESTATED),
     'contrastive': PASSING.replace('**Reason.** Maintenance.', '**Reason.** Maintenance, not incident.'),
-    # Identity over its 50 words while the record stays under 950: only the per-section budget trips (final review 3).
+    # Identity over its 50 words while the record stays under its whole budget: only the per-section budget trips.
     'section-size': PASSING.replace('**Related services.** Vault cluster.',
                                     '**Related services.** ' + ' '.join(f'service{i}' for i in range(60)) + '.'),
+    # j183 (issue #44): the summary is at most three sentences, and the first section after the header.
+    'summary': PASSING.replace(SUMMARY_END, SUMMARY_END + ' A fourth sentence restates the window.'),
 }
 
 
@@ -137,12 +139,67 @@ def test_an_outcome_after_the_body_is_not_budgeted(tmp_path):
     assert code == 0, out
 
 
-def test_the_runbook_and_a_missing_file_are_refused(tmp_path):
-    code, _, err = gate(tmp_path, PASSING, '2026-10-20-patch-vault-runbook.md')
-    assert code == 2 and 'applies to the change record' in err, err
+def test_a_missing_file_is_refused(tmp_path):
     done = subprocess.run([sys.executable, '-I', str(GATE), str(tmp_path / 'nope.md')], capture_output=True,
                           encoding='utf-8', errors='replace')
     assert done.returncode == 2 and 'no such record' in done.stderr, done.stderr
+
+
+def test_a_summary_after_another_section_fails_summary(tmp_path):
+    moved = PASSING.replace(SUMMARY_SECTION, '').replace('## Backout', SUMMARY_SECTION + '## Backout')
+    code, out, _ = gate(tmp_path, moved)
+    assert code == 1 and 'FAIL  summary' in out, out
+
+
+# j183 (issue #44): approvers never open the scripts, so every runbook step that runs one says what it does.
+WHAT_IT_DOES = """
+    **What it does.** Runs on node 1 as root. Reads the image file; writes the boot partition, then reboots node 1
+    once. Stops without writing when the image checksum differs. No typed confirmation. Never touches node 2. Logs to
+    /var/log/fw-flash.log.
+"""
+RUNBOOK = """# Runbook: patch vault cluster firmware to 4.2.1
+
+Window 2026-10-20 18:00 to 19:00. Record: [record](2026-10-20-patch-vault.md)
+
+## Numbered steps
+
+1. [admin] Drain node 1 from the load balancer.
+
+    ```
+    vaultctl drain node1
+    ```
+
+2. [admin] Flash the image on node 1.
+
+    ```
+    sudo bash /opt/fw/flash.sh --image 4.2.1
+    ```
+{what}
+3. [admin] Check health: `vaultctl status node1` shows healthy.
+
+## Reference detail
+
+- Files: /opt/fw/flash.sh, /opt/fw/verify.py (inventory only).
+"""
+FLASH = 'sudo bash /opt/fw/flash.sh --image 4.2.1'
+BACKSLASH = chr(92)
+
+
+@pytest.mark.parametrize('command', [FLASH, './flash.sh', 'python3 tools/flash.py', f'pwsh -File .{BACKSLASH}flash.ps1',
+                                     'bash /opt/fw/flash', f'C:{BACKSLASH}fw{BACKSLASH}flash.ps1 -Node 1'])
+def test_a_runbook_step_that_runs_a_script_without_what_it_does_fails(tmp_path, command):
+    text = RUNBOOK.replace('{what}', '').replace(FLASH, command)
+    code, out, _ = gate(tmp_path, text, '2026-10-20-patch-vault-runbook.md')
+    assert code == 1 and 'FAIL  scripts' in out and 'step 2' in out, out
+
+
+def test_a_runbook_whose_script_steps_say_what_they_do_passes(tmp_path):
+    code, out, _ = gate(tmp_path, RUNBOOK.replace('{what}', WHAT_IT_DOES), '2026-10-20-patch-vault-runbook.md')
+    assert code == 0 and 'PASS  scripts' in out and 'RESULT: PASS' in out, out
+    # No script step at all: nothing to explain; the record's gates never run on a runbook.
+    code, out, _ = gate(tmp_path, RUNBOOK.replace('{what}', '').replace(FLASH, 'fwctl flash'),
+                        '2026-10-20-patch-vault-runbook.md')
+    assert code == 0 and 'budget' not in out, out
 
 
 def test_a_failing_detail_with_an_arrow_still_reports(tmp_path):
@@ -152,3 +209,51 @@ def test_a_failing_detail_with_an_arrow_still_reports(tmp_path):
     code, out, _ = gate(tmp_path, text)
     assert code == 1, out
     assert 'FAIL  paragraphs' in out and 'RESULT: FAIL' in out, out
+
+
+def gate_module():
+    spec = importlib.util.spec_from_file_location('check_record', GATE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Task review (j183): commands that run a script, however prefixed, and lines that only name or handle one.
+@pytest.mark.parametrize('line', ['sudo -u svc ./x.sh', 'powershell.exe -ExecutionPolicy Bypass -File C:/x/y.ps1',
+                                  './deploy', 'ssh -p 22 host /opt/x.sh', 'time ./x.sh', 'nohup ./x.sh &',
+                                  'env A=1 /opt/x.sh', '. ./env.sh', 'sh x.sh', '$ bash /opt/fw/flash',
+                                  '1. [admin] Run `sudo ./x.sh` on node 1.', 'cd /opt && ./x.sh'])
+def test_a_script_run_is_seen_however_it_is_written(line):
+    assert gate_module().runs_script(line), line
+
+
+@pytest.mark.parametrize('line', ['2. [admin] Drain node 1/2 from the pool.', 'Confirm source /var/log is quiet.',
+                                  'check python /usr/bin', 'cp /tmp/x.sh /opt/x.sh', 'scp run.sh host:/opt/',
+                                  'mv a.py /bak/', 'python -m pip list', 'bash -c "echo hi"', 'vi settings.py',
+                                  'Edit `settings.py` and set the port.'])
+def test_a_line_that_names_or_handles_a_script_runs_none(line):
+    assert gate_module().runs_script(line) is None, line
+
+
+def test_a_what_it_does_block_at_the_margin_counts_and_a_loose_script_warns(tmp_path):
+    margin = RUNBOOK.replace('{what}', '\n**What it does.** Runs on node 1 as root; flashes and reboots it once.\n')
+    code, out, _ = gate(tmp_path, margin, '2026-10-20-patch-vault-runbook.md')
+    assert code == 0 and 'PASS  scripts' in out, out
+    loose = RUNBOOK.replace('{what}', WHAT_IT_DOES).replace('## Numbered steps', 'Prepare: `./prepare.sh`\n\n## Numbered steps')
+    code, out, _ = gate(tmp_path, loose, '2026-10-20-patch-vault-runbook.md')
+    assert code == 0 and 'WARN  scripts' in out and './prepare.sh' in out, out
+
+
+def test_the_summary_may_restate_and_counts_e_g_as_no_sentence_end(tmp_path):
+    restating = PASSING.replace('**Approvals.** Peer reviewer plus team lead.', '**Approvals.** Peer reviewer.' + RESTATED) \
+                       .replace('**Category.** Infrastructure.', '**Category.** Infrastructure.' + RESTATED) \
+                       .replace(SUMMARY_END, SUMMARY_END.replace('serves.', 'serves (e.g. the certificate rotation defect fixed now).'))
+    code, out, _ = gate(tmp_path, restating)
+    assert code == 0 and 'PASS  summary' in out and 'PASS  repetition' in out, out
+
+
+def test_a_summary_over_its_words_fails_section_size(tmp_path):
+    long = PASSING.replace(SUMMARY_END, SUMMARY_END[:-1] + ' ' + ' '.join(f'word{i}' for i in range(40)) + '.')
+    code, out, _ = gate(tmp_path, long)
+    assert code == 1 and 'FAIL  section-size' in out and 'Executive Summary' in out, out

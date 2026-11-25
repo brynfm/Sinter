@@ -51,24 +51,33 @@ Drafted 2026-10-17 · Ticket: none · Task: none · Project: none · Status: dra
 Sources: docs/runbooks/vault-firmware.md; vendor release notes 4.2.1
 Runbook: 2026-10-20-patch-vault-runbook.md
 
-## STAC
+## Executive Summary
+
+Both vault nodes move from firmware 4.1.9 to 4.2.1, one at a time. The vendor advisory closes a certificate rotation
+defect. The work runs on 2026-10-20 from 18:00 to 19:00, and users notice nothing because the peer node serves.
+
+## Description and Justification
+
+**What changes.** Both nodes move from 4.1.9 to 4.2.1.
+**Driver.** The vendor advisory closes a certificate rotation defect.
+**Material changes.** Audit log format gains a node field.
+**Known issues.** The web console caches the old version string until a reload.
+
+## Risk and Impact (STAC)
 
 **Scope.** Firmware on the two vault nodes, one node at a time.
-**Technical impact.** Each node reboots once; the peer serves during the reboot.
+**Technical impact and blast radius.** Each node reboots once; the peer serves during the reboot.
+**Worst case.** A node fails to boot on the new image.
+**Abort-safe and contingency.** Yes. The console reflash restores the old image in ten minutes.
+**Working hours.** Out of hours from 18:00.
 **Approvals.** Peer reviewer plus team lead.
 **Communication.** Monitoring on-call before and after.
-**Contingency.** Reflash the previous image from the node console.
 
 ## Identity
 
 **Related services.** Vault cluster.
 **Category.** Infrastructure.
 **Summary.** Patch vault cluster firmware to 4.2.1.
-
-## Description / Justification
-
-**What changes.** Both nodes move from 4.1.9 to 4.2.1.
-**Driver.** The vendor advisory closes a certificate rotation defect.
 
 ## Schedule
 
@@ -83,19 +92,6 @@ Runbook: 2026-10-20-patch-vault-runbook.md
 **Reason.** Maintenance.
 **Risk.** Low.
 **Impact.** Transparent, not degradation.
-
-## Risk Evaluation
-
-**Worst case.** A node fails to boot on the new image.
-**Abort-safe.** Yes. The console reflash restores the old image in ten minutes.
-**Blast radius.** None while the peer serves; a double failure would stop secret reads for the reflash time.
-**Working hours.** Out of hours from 18:00.
-
-## What Changes
-
-- Certificate rotation defect fixed.
-- Audit log format gains a node field.
-- Known issue: the web console caches the old version string until a reload.
 
 ## Implementation Shape
 
