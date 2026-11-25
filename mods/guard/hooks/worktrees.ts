@@ -28,6 +28,27 @@ export const worktreeLine = async ($: EngineInterface, root: string): Promise<st
   return ran.exitCode === 0 ? ran.stdout.trim() : ''
 }
 
+// j175 (proven 2026-11-25, Claude Code 2.1.330): Claude Code compares the session folder with git's worktree path
+// case-sensitively; VS Code opens folders as `c:`, git says `C:`, so every isolation worktree is refused and left
+// locked. A refusal whose two paths differ only in case gets this hint; none once Claude Code fixes the compare.
+const REFUSAL = /Refusing to use (\S+) as an isolation worktree: git resolves its working tree to (\S+) \(/
+export const driveCaseHint = (text: string | undefined): string => {
+  const found = REFUSAL.exec(text ?? '')
+  if (!found) return ''
+  const asked = slashes(found[1] ?? '')
+  const resolved = slashes(found[2] ?? '')
+  if (asked === resolved || asked.toLowerCase() !== resolved.toLowerCase()) return ''
+  const name = asked.split('/').pop() ?? ''
+  return `Claude Code refused this worktree only because the drive letter case differs (${asked.slice(0, 2)} vs ` +
+    `${resolved.slice(0, 2)}): its check is case-sensitive and VS Code opens folders with a lowercase drive. Run this ` +
+    'agent without isolation, one builder at a time in the main tree; parallel builders need a session started with ' +
+    "an uppercase drive (PowerShell: Set-Location 'C:\\<folder>'; claude). The refused worktree is left locked: " +
+    `git worktree unlock "${asked}", then sessions.py worktrees --clean ${name}. (guard mod, j175)`
+}
+
+const resultText = (ran: { text?: string; result?: unknown }) =>
+  ran.text ?? (typeof ran.result === 'string' ? ran.result : '')
+
 export const registerWorktrees = (on: On) => {
   const told = new Map<string, string>() // project root -> the line last told there
 
@@ -35,12 +56,14 @@ export const registerWorktrees = (on: On) => {
     const ran = await next(e)
     if (e.agentId !== undefined || ran.deny !== undefined) return ran // the controller's own calls only
     try {
+      const hint = driveCaseHint(resultText(ran))
+      const hinted = hint ? { ...ran, context: [...(ran.context ?? []), hint] } : ran
       const root = slashes(await $.session.root())
       const line = await worktreeLine($, root)
       const before = told.get(root)
       told.set(root, line) // '' too: a line that comes back after a quiet call is news again
-      if (!line || before === line) return ran
-      return { ...ran, context: [...(ran.context ?? []), `${line} (guard mod)`] }
+      if (!line || before === line) return hinted
+      return { ...hinted, context: [...(hinted.context ?? []), `${line} (guard mod)`] }
     } catch {
       return ran
     }

@@ -1,9 +1,10 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { driveCaseHint } from '../hooks/worktrees.ts'
 
 // A project with agent worktrees: the Agent tool answers, and `sessions.py worktrees --brief` prints `brief` (a list:
 // one per run, in turn). `runs` lists each command the guard ran, `agents` each Agent call that reached the tool.
-type World = { folder?: boolean; brief?: string | string[]; exitCode?: number; runFails?: boolean }
+type World = { folder?: boolean; brief?: string | string[]; exitCode?: number; runFails?: boolean; answer?: string }
 
 // A Windows-style path is relative on a POSIX engine (the fs hook would see it under the mod's folder), so the fixtures take the
 // host's own absolute spelling: `C:/Dev/...` beside Windows, `/dev/...` elsewhere.
@@ -15,7 +16,7 @@ const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 
 const LINE = 'Agent worktrees here: 3 (2 removable now). Once ...: python sessions.py worktrees --clean'
 
-const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = false }: World = {}) => {
+const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = false, answer }: World = {}) => {
   const runs: { argv: readonly string[]; cwd?: string }[] = []
   const agents: string[] = []
   const briefs = Array.isArray(brief) ? [...brief] : null
@@ -30,7 +31,7 @@ const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = f
   })
   on('tool.call', { tool: 'Agent' }, ($, e) => {
     agents.push((e as { description: string }).description)
-    return { result: { agentId: 'a1' } as never }
+    return { result: (answer ?? { agentId: 'a1' }) as never }
   })
   return { runs, agents }
 }
@@ -86,4 +87,33 @@ test('a script that cannot start fails open and the agent runs once', async ($, 
 test('a non-zero exit adds nothing', async ($, on) => {
   world(on, { exitCode: 2 })
   expect((await $.tool.call(AGENT as never)).context ?? []).toEqual([])
+})
+
+// j175 (2026-11-25, Claude Code 2.1.330): a VS Code session's folder is `c:/...`; Claude Code compares it with git's
+// `C:/...` case-sensitively and refuses the worktree, leaving it locked.
+const WIN = (path: string) => path.split('/').join(BACKSLASH)
+const NAME = 'agent-a957d2489582118b0'
+const refusal = (asked: string, resolved: string) =>
+  `Refusing to use ${WIN(asked)} as an isolation worktree: git resolves its working tree to ${resolved} (a core.worktree ` +
+  'redirect, or a checkout discovered above it), so commands run there would write outside the worktree. Remove the redirect, ' +
+  "restore the worktree's own .git, or recreate the worktree, then retry."
+const CASE_ONLY = refusal(`c:/Dev/App/.claude/worktrees/${NAME}`, `C:/Dev/App/.claude/worktrees/${NAME}`)
+
+test('j175: a refusal that differs only in the drive letter case is explained, with the way out and the cleanup', () => {
+  const hint = driveCaseHint(CASE_ONLY)
+  expect(hint).toContain('only because the drive letter case differs (c: vs C:)')
+  expect(hint).toContain('Run this agent without isolation')
+  expect(hint).toContain(`git worktree unlock "c:/Dev/App/.claude/worktrees/${NAME}"`)
+  expect(hint).toContain(`worktrees --clean ${NAME}`)
+  expect(driveCaseHint(refusal(`c:/Dev/App/.claude/worktrees/${NAME}`, `C:/Dev/Other/.claude/worktrees/${NAME}`))).toBe('')
+  expect(driveCaseHint('Agent finished.')).toBe('')
+  expect(driveCaseHint(undefined)).toBe('')
+})
+
+test('j175: the refused Agent call carries the hint, before the worktree line', async ($, on) => {
+  world(on, { answer: CASE_ONLY })
+  const result = await $.tool.call(AGENT as never)
+  expect(result.context?.length).toBe(2)
+  expect(result.context?.[0]).toContain('only because the drive letter case differs')
+  expect(result.context?.[1]).toBe(`${LINE} (guard mod)`)
 })
