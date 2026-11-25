@@ -382,6 +382,19 @@ def test_names_and_times_out_of_order_refuse(tmp_path):
     assert state(world) == after and backups(world) == names
 
 
+def test_any_folder_made_after_the_newest_name_refuses(tmp_path):
+    # T2 M1: the clock fell back after two changes; the newest two names still agree, an older name is newest
+    world = World(tmp_path)
+    two_installs(world)
+    assert world.run('rollback', '--apply', now=LATEST)[0] == 0
+    after, names = state(world), backups(world)
+    made = (folder(world, LATEST) / 'apply.json').stat().st_mtime
+    os.utime(folder(world, NOW) / 'apply.json', (made + 3600, made + 3600))
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 1 and 'clock' in out and folder(world, NOW).name in out and 'Nothing was written' in out, out
+    assert state(world) == after and backups(world) == names
+
+
 def test_a_write_that_does_not_hold_fails_the_check(tmp_path, monkeypatch):
     world = World(tmp_path)
     two_installs(world)
