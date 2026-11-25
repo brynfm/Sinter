@@ -617,16 +617,16 @@ def _whole_ms(value: object) -> int | None:
 
 def away_of(project: Path, now: datetime) -> Away:
     """Away = remote on AND not present (j169 D1). Present = PRESENCE_FILE's `at` within PRESENT_MINUTES (ahead of
-    now, clocks: counts as now); damaged: not present. Missing: present: no board extension that writes it has run here
-    (none loaded, or an old one), so away cannot be told (final review M2). OPENED_FILE: damaged reads as {}, an entry
-    not a whole ms is skipped."""
+    now, clocks: counts as now); damaged or missing: not present (j182: a window not reloaded since the board install
+    writes none; remote on alone then says away). OPENED_FILE: damaged reads as {}, an entry not a whole ms is
+    skipped."""
     remote = read_remote(project)
     if (project / FILES_DIR / 'dashboard' / PRESENCE_FILE).exists():
         seen = _dashboard_json(project, PRESENCE_FILE)
         at = _parse_moment(seen.get('at')) if isinstance(seen, dict) else None
         present = at is not None and now - at <= timedelta(minutes=PRESENT_MINUTES)
     else:
-        present = True
+        present = False
     since = _parse_moment(remote.since) if remote.on else None
     entries = _dashboard_json(project, OPENED_FILE)
     opened = {sid: ms for sid, ms in ((sid, _whole_ms(value)) for sid, value in entries.items())
