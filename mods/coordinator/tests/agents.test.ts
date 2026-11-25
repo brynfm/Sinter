@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
-  agentFailedText, agentMeta, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
+  AGENT_STOPS_KEPT, AGENT_STOPS_MAX, agentFailedText, agentMeta, agentStopped, agentStepped, DESK_META_WAIT_MS, DESK_RECORDS_KEPT, deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows,
   deskSpawned, deskStarted, deskStepped, deskTotal, type Desk, type Running, withJobLine,
 } from '../hooks/agents.ts'
 
@@ -122,4 +122,24 @@ test('j129: the failed-agent text names the agent, its description when it has o
     'Your agent "Build T2" (a1) stopped on an API error at 14:05. If you were waiting on it, resume it now (SendMessage to a1; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)')
   expect(agentFailedText('a1', '', '14:05')).toBe(
     'Your agent (a1) stopped on an API error at 14:05. If you were waiting on it, resume it now (SendMessage to a1; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)')
+})
+
+test('j173: an agent stopped on an API error AGENT_STOPS_MAX times is reported stuck, never resumed again', () => {
+  expect(AGENT_STOPS_MAX).toBe(3)
+  expect(agentFailedText('a1', 'Build T2', '14:05', 2)).toBe(agentFailedText('a1', 'Build T2', '14:05'))
+  expect(agentFailedText('a1', 'Build T2', '14:05', 3)).toBe(
+    'Your agent "Build T2" (a1) stopped on an API error at 14:05, its 3rd stop. Do not resume it again: report it stuck ' +
+    "(your status line's stuck, or tell the user), then carry on another way. (coordinator mod)")
+  expect(agentFailedText('a1', '', '14:05', 4)).toContain('(a1) stopped on an API error at 14:05, its 4th stop. Do not resume it again')
+})
+
+test('j173: stops are counted per agent id, the oldest dropped past AGENT_STOPS_KEPT', () => {
+  const stops = new Map<string, number>()
+  expect(agentStopped(stops, 'a1')).toBe(1)
+  expect(agentStopped(stops, 'a2')).toBe(1)
+  expect(agentStopped(stops, 'a1')).toBe(2)
+  for (let i = 0; i < AGENT_STOPS_KEPT; i++) agentStopped(stops, `x${i}`)
+  expect(stops.size).toBe(AGENT_STOPS_KEPT)
+  expect(stops.has('a2')).toBe(false)
+  expect(agentStopped(stops, 'a1')).toBe(1) // dropped too: a fresh count, never a wrong "stuck"
 })
