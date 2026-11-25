@@ -182,10 +182,15 @@ def _advice(cide: Path, start, end) -> str:
     """M8: the next install puts the undone commit back; how to stay back."""
     good = proven.origin_good(cide)
     token = str(end).split()[0] if end else ''
+    back = f'The next install puts {_short(end)} back.'
     if good and not (token and good.startswith(token)):
-        return f'The next install puts {_short(end)} back. To stay back: git checkout origin/good'
-    return (f'The next install puts {_short(end)} back. To stay back: git checkout {_short(start)}, then install with '
-            f'--unproven only on the user\'s yes')
+        return f'{back} To stay back: git checkout origin/good'
+    first = str(start).split()[0] if start else ''
+    if len(first) < 7 or any(char not in '0123456789abcdef' for char in first):
+        return back  # T2 M8: no commit before it (older record, a zip's `no git`): no checkout to name
+    gated = good and proven._is_ancestor(cide, first, good) is not True  # no origin/good: never gated
+    return f'{back} To stay back: git checkout {_short(start)}' + (
+        ', then install with --unproven only on the user\'s yes' if gated else '')
 
 
 def _dropped_marks(record_file: Path, record_goal: str) -> list:
