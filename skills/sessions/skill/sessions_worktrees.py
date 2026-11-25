@@ -18,12 +18,13 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import NO_WINDOW, Refusal, State, process_state
+from sessions_base import (NO_WINDOW, Refusal, State, _out_of_view, _record_data, config_root, process_state,
+                           this_machine_stamp)
 
 STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
 MAX_AGENT_WORKTREES = 5  # more at once than parallel work needs: piling up
@@ -45,11 +46,31 @@ BUILD_SUFFIXES = ('.pyc', '.pyo', '.o', '.obj', '.pdb')
 CLAUDE_LOCK = re.compile(r'claude agent\b.*?\(pid (\d{1,10})\b')
 
 
+def owner_in_view(pid: int, env: Mapping[str, str] | None = None, stamp: str | None = None) -> bool:
+    """Whether this process sees the PID namespace of the Claude Code process that took a lock (sessions_base's
+    out-of-view rule, CIDE #5). Not inside the Bash sandbox (SANDBOX_RUNTIME=1: its own namespace, every host pid reads
+    ended); not when a session record of this machine is from another namespace (this process is elsewhere); not when
+    the owner's own record carries another stamp. Tests replace it."""
+    env = os.environ if env is None else env
+    if env.get('SANDBOX_RUNTIME') == '1':
+        return False
+    root = config_root(env)
+    stamp = this_machine_stamp(root, env)[0] if stamp is None else stamp
+    for path in (root / 'sessions').glob('*.json'):
+        data = _record_data(path)
+        domain = data.get('pidDomain') if data is not None else None
+        if data is None or not isinstance(domain, str) or domain.casefold() == stamp.casefold():
+            continue
+        if _out_of_view(domain, stamp) or int(data['pid']) == pid:
+            return False
+    return True
+
+
 def owner_running(pid: int) -> bool:
     """Whether the process that took a Claude agent lock still runs. Anything short of a sure 'gone' counts as running:
-    a reused pid keeps a lock, never frees one. Tests replace it."""
+    a reused pid keeps a lock, never frees one; a pid this process cannot see (owner_in_view) too. Tests replace it."""
     try:
-        return process_state(pid, None) is not State.GONE
+        return not owner_in_view(pid) or process_state(pid, None) is not State.GONE
     except Exception:  # ctypes or the OS could not answer: keep the lock
         return True
 
@@ -453,7 +474,10 @@ def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> Non
         removed = _git(main, 'worktree', 'remove', str(tree.path))
         if removed.returncode != 0:
             if tree.locked:  # the lock back as it was: a kept tree is left as found
-                _git(main, 'worktree', 'lock', '--reason', tree.lock_reason, str(tree.path))
+                relocked = _git(main, 'worktree', 'lock', '--reason', tree.lock_reason, str(tree.path))
+                if relocked.returncode != 0:
+                    tree.reasons.append(f'its lock is gone: git worktree lock failed ({relocked.stderr.strip()[:120]}); '
+                                        f'lock it again by hand (reason: {tree.lock_reason})')
             tree.reasons.append(
                 f'git worktree remove failed ({removed.stderr.strip()[:160]}); if a program holds a file there, the '
                 f'folder may be partly deleted: close it, delete the folder, then git worktree remove '
