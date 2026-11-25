@@ -434,6 +434,38 @@ describe('needs you: a stuck line or a prompt waiting', () => {
   })
 })
 
+// j181 (a105, user 2026-11-25: quiet both). Report 2026-11-09: four wakes in a row, "2 places free; ready: tests;
+// security: stuck", for a job waiting on the user's yes and one its plan puts after another. Neither is a free place;
+// cleared and idle on one, each wakes once, then not again until its state changes.
+describe('j181: waiting on your yes, or on a planned dependency: one wake, then quiet', () => {
+  const job = (id: number, owner: string, held: boolean): BoardJob => ({
+    id, handle: `j${id}`, title: `Job ${id}`, text: '', owner: { id: `${owner}-0000`, name: owner }, stage: 'intake',
+    stageAt: '2026-10-13T19:00:00Z', createdAt: '2026-10-13T19:00:00Z', plan: null, origin: 'next', from: null,
+    current: false, setAside: null, closedAt: null, closedHow: null, closedToday: false, waiting: null, held, history: [],
+  })
+  const JOBS = [job(20, 'tests', false), job(8, 'security', true)]
+  const yes = { id: 3, run: '', why: 'OK to start j20?', at: '2026-10-13T19:50:00Z', blocks: 20 }
+  const tests = session('tests', { cold: true, queued: [{ id: 20, job: 'Test map', queued: '2026-10-13T19:00:00Z' }], asks: [yes] })
+  const security = session('security', { status: status({ next: ['Audit'], nextJobs: [8] }) })
+
+  test('neither is a free place: no wake on any tick', () => {
+    const out = ticks({ ...board([tests, security], { working: 0 }), jobs: JOBS }, 6)
+    expect(out.flatMap(d => keys(d.wake))).toEqual([])
+    // Control: the yes answered and the dependency done, both are ready: one free wake.
+    const free = ticks({ ...board([{ ...tests, asks: [] }, security], { working: 0 }), jobs: [job(20, 'tests', false), job(8, 'security', false)] }, 6)
+    expect(free.flatMap(d => keys(d.wake))).toEqual(['free'])
+    expect(free[0].wake?.[0].text).toBe('0 of 2 working; ready: tests, security')
+  })
+
+  test('cleared and idle on them: each wakes once as stuck, then quiet', () => {
+    const idleTests = { ...tests, idleMinutes: 30, cleared: cleared(1) }
+    const idleSecurity = session('security', { idleMinutes: 30, cleared: cleared(1),
+      status: status({ next: ['Audit'], nextJobs: [8], stuck: 'j8 comes after j12 by plan', stuckKind: 'blocked', stuckJob: 8 }) })
+    const out = ticks({ ...board([idleTests, idleSecurity], { working: 0 }), jobs: JOBS }, 6)
+    expect(out.flatMap(d => keys(d.wake)).sort()).toEqual(['stuck:security-0000', 'stuck:tests-0000'])
+  })
+})
+
 describe('when the coordinator is woken', () => {
   const stalled = board([session('guns', { idleMinutes: 12, cleared: cleared(2) })])
 
