@@ -3,7 +3,8 @@
 agent is done and whose work is on the main branch. The harness removes an agent's worktree only when it is unchanged,
 so one holding commits stays, with its build folder, until someone removes it (a Rust project 2026-10-28: 22, 114 GiB).
 
-Removable = not locked, on its own branch, no uncommitted change, every commit its branch or its HEAD ever held (the
+Removable = not locked (Claude Code's own agent lock aside, j185: its process ended, or the tree named, clean and with
+no commits of its own; --clean unlocks it first), on its own branch, no uncommitted change, every commit its branch or its HEAD ever held (the
 reflogs: commits reset away or made on a detached HEAD too; an amend's replaced commit excepted) on the main branch
 (`git cherry`: merged or cherry-picked; a squash of several commits does not match them, and a merge commit not on the
 main branch cannot be judged: kept), and its agent done: named by the controller (`--clean agent-<id>`, its task
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import NO_WINDOW, Refusal
+from sessions_base import NO_WINDOW, Refusal, State, process_state
 
 STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
 MAX_AGENT_WORKTREES = 5  # more at once than parallel work needs: piling up
@@ -39,6 +40,18 @@ BUILD_FOLDERS = frozenset({'target', 'build', 'dist', 'out', 'bin', 'obj', 'node
                            '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', 'venv', '.tox', '.gradle', '.cache',
                            'binaries', 'intermediate', 'deriveddatacache'})
 BUILD_SUFFIXES = ('.pyc', '.pyo', '.o', '.obj', '.pdb')
+# Claude Code's own lock (2.1.332): `claude agent agent-<id> (pid N[ start T])`. It locks before its isolation check and
+# never unlocks when the check refuses (j185), so a refused agent leaves a locked, untouched tree behind.
+CLAUDE_LOCK = re.compile(r'claude agent\b.*?\(pid (\d{1,10})\b')
+
+
+def owner_running(pid: int) -> bool:
+    """Whether the process that took a Claude agent lock still runs. Anything short of a sure 'gone' counts as running:
+    a reused pid keeps a lock, never frees one. Tests replace it."""
+    try:
+        return process_state(pid, None) is not State.GONE
+    except Exception:  # ctypes or the OS could not answer: keep the lock
+        return True
 
 
 @dataclass
@@ -58,6 +71,9 @@ class AgentWorktree:
     loose_size: tuple[int, int] | None = None  # (files, bytes) of `loose`, measured for a named tree only
     reasons: list[str] = field(default_factory=list)  # why it is kept whoever asks; empty = merged and clean
     outcome: str = ''  # what --clean did
+    lock_reason: str = ''  # git's lock reason, when locked
+    lock_note: str = ''  # why --clean may unlock it first (a Claude agent lock it frees); '' = it never unlocks it
+    owner_live: bool = False  # that lock's process still runs: freed only because named, clean, no commits of its own
 
     @property
     def name(self) -> str:
@@ -299,7 +315,7 @@ def scan(cwd: Path, now: float, into: str | None = None,
         if wanted and path.name not in wanted:
             continue
         candidates.append(AgentWorktree(path, _short(block.get('branch')), 'locked' in block, 'prunable' in block,
-                                        named=path.name in wanted))
+                                        named=path.name in wanted, lock_reason=block.get('locked', '')))
     missing = wanted - {tree.name for tree in candidates}
     if missing:
         raise Refusal(f"No agent worktree {', '.join(sorted(missing))} here: `worktrees` lists them.")
@@ -312,8 +328,7 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
     stamps: list[float] = []
     if tree.gone:
         tree.reasons.append("folder gone (--clean removes git's entry for it; the branch stays)")
-    if tree.locked:
-        tree.reasons.append('locked')
+    live_owner = _judge_lock(tree) if tree.locked else None
     if tree.branch is None:
         tree.reasons.append('no branch (detached HEAD)')
     elif tree.branch != own:
@@ -341,7 +356,49 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
     if tree.rewound:
         tree.reasons.append(f"{_plural(tree.rewound, 'commit')} no longer on its branch (reset away or made on a "
                             f'detached HEAD), not on {into}: look by hand')
+    if live_owner is not None:  # named, its lock's process running: freed only when the agent left nothing there
+        if tree.reasons or tree.loose or _own_commits(main, tree) != 0:
+            tree.reasons.insert(0, f'locked by live pid {live_owner} (a named one is unlocked only when clean, with '
+                                   'no commits of its own)')
+        else:
+            tree.owner_live = True
+            tree.lock_note = f'locked by live pid {live_owner}, but named, clean, no commits of its own'
     return tree
+
+
+def _lock_owner(reason: str) -> int | None:
+    """The pid in Claude Code's own lock reason (CLAUDE_LOCK), else None: any other lock is someone's on purpose."""
+    found = CLAUDE_LOCK.match(reason)
+    pid = int(found.group(1)) if found else 0
+    return pid if 0 < pid < 2 ** 31 else None
+
+
+def _judge_lock(tree: AgentWorktree) -> int | None:
+    """A lock keeps the tree, except Claude Code's own whose process has ended: --clean unlocks that one first. A live
+    one's pid comes back for a named tree, judged once the rest is known; unnamed, it keeps the tree."""
+    owner = _lock_owner(tree.lock_reason)
+    if owner is None:
+        tree.reasons.append('locked')
+    elif not owner_running(owner):
+        tree.lock_note = f'locked by pid {owner}, which has ended'
+    elif tree.named:
+        return owner
+    else:
+        tree.reasons.append(f'locked by live pid {owner}')
+    return None
+
+
+def _own_commits(main: Path, tree: AgentWorktree) -> int | None:
+    """Commits its branch or its HEAD ever held beyond the commit the branch was made from (the branch reflog's oldest
+    entry): 0 = the agent never committed, merged or not. None when git cannot tell."""
+    tip = f'refs/heads/{tree.branch}'
+    log = _reflog(main, tip)
+    if log is None:
+        return None
+    logs = log + (_reflog(tree.path, 'HEAD') or [])
+    shas = list(dict.fromkeys(sha for sha, _, _ in logs))
+    ran = _git(main, 'rev-list', '--count', tip, *shas, '--not', log[-1][0])
+    return int(ran.stdout) if ran.returncode == 0 and ran.stdout.strip().isdigit() else None
 
 
 def _changed_since_scan(main: Path, into: str, tree: AgentWorktree) -> str:
@@ -374,9 +431,18 @@ def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> Non
         if not tree.removable(now) or tree.branch != BRANCH_PREFIX + tree.name:
             continue  # its own branch only, whatever the verdict said
         changed = _changed_since_scan(main, into, tree)
+        if tree.owner_live and not changed and _own_commits(main, tree) != 0:
+            changed = 'commits of its own'
         if changed:
             tree.reasons.append(f'changed since the scan: {changed}')
             continue
+        if tree.locked:  # only a Claude agent lock --clean frees gets here (lock_note; removable() keeps the rest)
+            if not tree.lock_note:
+                continue
+            unlocked = _git(main, 'worktree', 'unlock', str(tree.path))
+            if unlocked.returncode != 0:
+                tree.reasons.append(_failed(unlocked, 'git worktree unlock'))
+                continue
         if tree.loose:  # only a named tree gets here with these (removable()): say what goes, before it goes
             files, size = _measure(tree.path, tree.loose)
             print(f"  ignored files deleted with {tree.name}: {_plural(files, 'file')}, {_plural(size, 'byte')}")
@@ -386,12 +452,15 @@ def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> Non
                 print(f'    ... {len(tree.loose) - FILES_SHOWN} more')
         removed = _git(main, 'worktree', 'remove', str(tree.path))
         if removed.returncode != 0:
+            if tree.locked:  # the lock back as it was: a kept tree is left as found
+                _git(main, 'worktree', 'lock', '--reason', tree.lock_reason, str(tree.path))
             tree.reasons.append(
                 f'git worktree remove failed ({removed.stderr.strip()[:160]}); if a program holds a file there, the '
                 f'folder may be partly deleted: close it, delete the folder, then git worktree remove '
                 f'{tree.path.as_posix()} and git branch -D {tree.branch} (its work is on {into})')
             continue
         removed_text = f'removed (ignored content deleted: {_listed(tree.ignored)})' if tree.ignored else 'removed'
+        removed_text += f'; {tree.lock_note}: unlocked first' if tree.locked else ''
         # read again: a commit made after the scan (an agent still finishing) is on the branch alone now
         unmerged, rewound, _, kept = _history(main, into, tree.branch)
         if unmerged or rewound or kept:
@@ -452,6 +521,12 @@ def _verdict(tree: AgentWorktree, now: float) -> str:
         return tree.outcome
     if tree.reasons:
         return 'kept: ' + '; '.join(tree.reasons)
+    text = _open_verdict(tree, now)
+    return f'{text}; {tree.lock_note}: --clean unlocks it first' if tree.lock_note else text
+
+
+def _open_verdict(tree: AgentWorktree, now: float) -> str:
+    """The verdict of a tree no reason keeps."""
     if tree.waiting(now):
         return f'nothing unmerged, active in the last day: once its agent is done, --clean {tree.name}'
     if tree.held_by_files(now):

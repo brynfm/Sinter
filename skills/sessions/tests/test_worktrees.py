@@ -138,6 +138,78 @@ def test_a_locked_worktree_is_kept(repo, capsys):
     assert path.exists()
 
 
+def claude_locked(repo: Path, name: str, pid: int, *commits: str) -> Path:
+    """An agent worktree locked as Claude Code locks one before its isolation check (j185), which never unlocks it
+    when the check refuses."""
+    path = agent(repo, name, *commits)
+    git(repo, 'worktree', 'lock', '--reason', f'claude agent {name} (pid {pid})', str(path))
+    return path
+
+
+def owners(monkeypatch, running: set[int]) -> None:
+    monkeypatch.setattr(sessions_worktrees, 'owner_running', lambda pid: pid in running)
+
+
+def test_a_claude_agent_lock_whose_process_ended_is_released_and_the_tree_removed(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l1', 4242)
+    owners(monkeypatch, set())
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-l1' not in branches(repo)  # git refuses a locked tree: unlocked first
+    assert 'removed' in out and 'pid 4242' in out and 'unlocked first' in out
+
+
+def test_a_claude_agent_lock_whose_process_ended_still_keeps_unmerged_work(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l2', 4242, 'not on main\n')
+    owners(monkeypatch, set())
+    assert run(repo, now=LATER, clean=True, names=['agent-l2']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and '1 commit not on main' in out
+    assert 'locked' in git(repo, 'worktree', 'list', '--porcelain')  # never unlocked when kept
+
+
+def test_a_claude_agent_lock_whose_process_runs_keeps_the_tree(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l3', 4243)
+    owners(monkeypatch, {4243})
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'kept: locked by live pid 4243' in out
+
+
+def test_named_a_live_lock_on_a_clean_tree_with_no_commits_of_its_own_is_released_and_said(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l4', 4244)
+    owners(monkeypatch, {4244})
+    assert run(repo, clean=True, names=['agent-l4']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-l4' not in branches(repo)
+    assert 'live pid 4244' in out and 'no commits of its own' in out and 'unlocked first' in out
+
+
+def test_named_a_live_lock_on_a_dirty_tree_is_kept(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l5', 4245)
+    (path / 'notes.txt').write_text('never committed\n', encoding='utf-8')
+    owners(monkeypatch, {4245})
+    assert run(repo, clean=True, names=['agent-l5']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'kept: locked by live pid 4245' in out and '1 uncommitted change' in out
+
+
+def test_named_a_live_lock_on_a_tree_with_commits_of_its_own_is_kept_even_when_merged(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l6', 4246, 'done\n')
+    git(repo, 'merge', '-q', '--ff-only', 'worktree-agent-l6')
+    owners(monkeypatch, {4246})
+    assert run(repo, clean=True, names=['agent-l6']) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'kept: locked by live pid 4246' in out
+
+
+def test_the_lock_owner_check_sees_this_process_running_and_an_ended_one_gone():
+    ended = subprocess.run([sys.executable, '-c', 'import os; print(os.getpid())'], capture_output=True, text=True,
+                           check=True)
+    assert sessions_worktrees.owner_running(os.getpid())
+    assert not sessions_worktrees.owner_running(int(ended.stdout))
+
+
 def test_a_detached_worktree_is_kept(repo, capsys):
     path = repo / '.claude' / 'worktrees' / 'agent-d2'
     git(repo, 'worktree', 'add', '-q', '--detach', str(path), 'HEAD')
