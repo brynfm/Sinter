@@ -175,14 +175,69 @@ def test_a_removed_path_made_again_refuses_until_discarded(tmp_path):
 
 
 def test_a_newest_folder_without_a_manifest_is_refused(tmp_path):
+    # an older CIDE's install: its folder holds no apply.json, and it wrote the record after making the folder
     world = World(tmp_path)
     _, after = two_installs(world)
     older = folder(world, LATEST)
     older.mkdir()
     (older / 'skills').mkdir()
+    record = world.claude / 'cide' / 'installed.json'
+    made = older.stat().st_mtime
+    os.utime(record, (made + 60, made + 60))
     code, out = world.run('rollback', '--apply', now=LAST)
-    assert (code, out) == (1, NOTHING.format(what='an install by older CIDE') + '\n')
+    assert code == 1 and 'an install by older CIDE' in out and older.as_posix() in out, out
+    assert 'Nothing was written' in out
     assert state(world) == after
+
+
+def test_a_newest_folder_a_change_stopped_in_before_its_manifest_is_looked_past(tmp_path):
+    # Final M3: killed between making its folder and writing apply.json, so it wrote nothing live
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    stopped = folder(world, LATEST)
+    stopped.mkdir()
+    (stopped / 'skills').mkdir()
+    record = world.claude / 'cide' / 'installed.json'
+    made = stopped.stat().st_mtime
+    os.utime(record, (made - 60, made - 60))
+    code, out = world.run('rollback', now=LAST)
+    assert code == 0 and f'Skipped {stopped.as_posix()}' in out, out
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert out.splitlines()[0].startswith('Undo the install of 2026-10-15_093100 (')
+    assert state(world) == before
+
+
+def test_an_uninstall_stopped_part_way_is_never_looked_past(tmp_path, monkeypatch):
+    # its folder holds no apply.json and the record stays, but it wrote live files: its mark refuses
+    world = World(tmp_path)
+    two_installs(world)
+    from cidelib import apply as applying
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    assert world.run('uninstall', '--apply', now=LATEST)[0] == 1
+    monkeypatch.undo()
+    after = state(world)
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 1 and 'an uninstall stopped part way' in out and folder(world, LATEST).as_posix() in out, out
+    assert state(world) == after
+
+
+def test_a_backup_that_cannot_be_written_stops_the_install_and_leaves_no_folder(tmp_path, monkeypatch):
+    # Final M3: an OSError making the backup (disk full) is a Check: FAIL line; the half folder goes
+    world = World(tmp_path)
+    before = first_install(world)
+    change_cide(world)
+    names = backups(world)
+    from cidelib import apply as applying
+
+    def full(data):
+        raise OSError('disk full')
+    monkeypatch.setattr(applying, 'prune_backups', full)
+    code, out = world.run('install', '--apply', now=LATER)
+    assert code == 1
+    assert out.splitlines()[-1] == ('Check: FAIL: stopped at backup: disk full. Nothing was written. Run the same '
+                                    'install again.'), out
+    assert backups(world) == names and state(world) == before
 
 
 def test_a_first_install_is_refused(tmp_path):

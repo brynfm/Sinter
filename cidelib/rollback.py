@@ -81,8 +81,22 @@ def _short(commit) -> str:
     return first[:7] if all(char in '0123456789abcdef' for char in first) and len(first) >= 40 else str(commit)
 
 
+def _stopped_unwritten(folder: Path, record_file: Path) -> bool:
+    """Final M3: a change stopped between making its folder and writing its manifest, so it wrote nothing live: no
+    apply.json, no done or uninstall mark, and the record not written since the folder was made (an older CIDE's
+    install writes it after; equal times refuse)."""
+    marks = (applying.MANIFEST, applying.INSTALL_DONE_MARK, DONE_MARK, applying.UNINSTALL_MARK)
+    if any((folder / mark).exists() for mark in marks):
+        return False
+    try:
+        return record_file.stat().st_mtime < _made(folder)
+    except OSError:
+        return False
+
+
 def _target(data: Path) -> tuple:
-    """(newest backup folder, its manifest), or the refusal saying why there is nothing to roll back."""
+    """(newest backup folder with a manifest, its manifest, the newer folders looked past), or the refusal saying why
+    there is nothing to roll back."""
     record_file = planning.record_path(data)
     folders = applying.backup_folders(data)
     if not folders:
@@ -93,9 +107,23 @@ def _target(data: Path) -> tuple:
         raise Refusal(f'The two newest backups were made in the other order than their names say ({folders[-2].name} '
                       f'after {folders[-1].name}; the clock went back?): rollback cannot tell which change was last. '
                       f'Nothing was written.')
+    skipped = []
+    while folders and record_file.exists() and _stopped_unwritten(folders[-1], record_file):
+        skipped.append(folders.pop())
+    if not folders:
+        raise Refusal(f'No backup here but of changes stopped before they wrote anything '
+                      f'({", ".join(posix(each) for each in skipped)}): nothing to roll back.')
     folder = folders[-1]
     if not (folder / applying.MANIFEST).exists():  # uninstall deletes the record; an older CIDE's apply wrote none
-        raise Refusal(NOTHING.format(what='an uninstall' if not record_file.exists() else 'an install by older CIDE'))
+        if not record_file.exists():
+            raise Refusal(NOTHING.format(what='an uninstall'))
+        if (folder / applying.UNINSTALL_MARK).exists():
+            raise Refusal(f'The last change here was an uninstall stopped part way ({posix(folder)}): run cide.py '
+                          f'uninstall --apply again to finish it. Nothing was written.')
+        if not any((folder / mark).exists() for mark in (applying.INSTALL_DONE_MARK, DONE_MARK)):
+                raise Refusal(f'The newest backup ({posix(folder)}) holds no {applying.MANIFEST} and the install record '
+                          f'was written after it: an install by older CIDE, so rollback cannot tell what it changed. '
+                          f'Nothing was written.')
     manifest = applying.read_manifest(folder)
     if manifest is None or not isinstance(manifest.get('items'), list) or 'record_before' not in manifest:
         raise Refusal(f'The newest backup\'s manifest cannot be read: {posix(folder / applying.MANIFEST)}. Nothing '
@@ -104,7 +132,7 @@ def _target(data: Path) -> tuple:
         raise Refusal(NOTHING.format(what='a first install'))
     if not record_file.exists():
         raise Refusal(NOT_INSTALLED.format(path=posix(record_file)))
-    return folder, manifest
+    return folder, manifest, skipped
 
 
 def _story(folder: Path, manifest: dict) -> tuple:
@@ -175,7 +203,7 @@ def _changed(step: Step) -> dict:
 
 
 def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) -> list:
-    folder, manifest = _target(data)
+    folder, manifest, skipped = _target(data)
     planned = _plan(claude, data, folder, manifest)
     steps = planned['steps']
     unknown = [each for each in discard if each not in {step.item['id'] for step in steps}]
@@ -194,6 +222,8 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
                               f'written.')
     head = [planned['title']] + ([f'Finishing the rollback stopped part way: {posix(folder)}'] if planned['finish']
                                  else [])
+    head += [f'Skipped {posix(each)}: a change stopped before it wrote anything (no {applying.MANIFEST}); delete it by '
+             f'hand.' for each in skipped]
     tail = ([_advice(cide, planned['start'], planned['end'])] if planned['undone'] else []) + [OUTSIDE]
     if not apply:
         lines = head + [f'  {_verb(step):<9} {step.item["id"]}' for step in writes if step not in edited]

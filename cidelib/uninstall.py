@@ -140,6 +140,7 @@ def run(claude: Path, data: Path, record, now) -> list:
     changing = [step for step in found if step.action != KEPT]
     items = [planning.Item(step.id, step.action, step.old, step.new, step.why, step.entry) for step in changing]
     backup = applying._backup(types.SimpleNamespace(claude=claude, data=data), items, now)
+    (backup / applying.UNINSTALL_MARK).write_text(f'cide.py uninstall started: {now.isoformat()}.\n', encoding='utf-8')
     out = [f'Backup: {posix(backup)}'] + ([note] if note else [])
     files = [step for step in changing if step.entry is None]
     for step in files:
