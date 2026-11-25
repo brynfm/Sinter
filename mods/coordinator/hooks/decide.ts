@@ -73,6 +73,7 @@ export type Decision = { toasts: Toast[]; wake: Reason[] | null; nudges: Nudge[]
 const MIN = 60_000
 export const STALL_MINUTES = 10
 const NUDGE_WAIT_MS = 5 * MIN // a Carry on that changed nothing by then: the coordinator is woken
+export const RESET_NUDGES_PER_TICK = 2 // Carry ons at a usage reset, a tick (j173: no stampede)
 export const NEWS_KEPT = 10
 const DAY_MS = 24 * 60 * MIN
 // A cold session whose only ready work is items other sessions filed for it is no free place until it holds this many,
@@ -475,17 +476,21 @@ export const decide = (inputs: Inputs): Decision => {
     memory.news = memory.news.filter(n => n.key !== `nudged:${id}`)
   }
   const canNudge = inputs.nudge && lead !== null && !!day?.open && !held
+  // j173 (no stampede): at most RESET_NUDGES_PER_TICK a tick, longest idle first; the rest wait their turn, neither
+  // Carry on nor wake this tick (`reset` holds both kinds), so the sessions do not all start heavy work together.
   const reset = new Set<string>()
-  for (const s of stalled) {
+  const resetDue = stalled
+    .filter(s => inputs.nudge && lead !== null && !!day?.open && !Number.isNaN(resetAt(s)) && memory.resetNudged[s.id] !== s.limitedUntil)
+    .sort((a, b) => (b.idleMinutes ?? 0) - (a.idleMinutes ?? 0))
+  for (const [turn, s] of resetDue.entries()) {
     const until = resetAt(s)
-    if (!inputs.nudge || lead === null || !day?.open || Number.isNaN(until) || memory.resetNudged[s.id] === s.limitedUntil)
-      continue
+    reset.add(s.id)
+    if (turn >= RESET_NUDGES_PER_TICK || lead === null) continue
     nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead, s.cleared!) })
     memory.resetNudged[s.id] = s.limitedUntil!
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now } // still stalled five minutes on: the coordinator
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (its usage limit reset at ${clock(until)})` }
     memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
-    reset.add(s.id)
   }
   const wakeFor = stalled.filter(s => {
     if (reset.has(s.id)) return false

@@ -116,7 +116,7 @@ one (CronDelete). **Without the mod**, before the user leaves a day running, giv
 Each tick or mod wake: `sessions.py advance` (send its `Send` lines), `board --brief`, then:
 
 - `cleared: k of N left` with k above 0, `idle for` some minutes, no `waits on`, no `stuck,` or `run:` line: it
-  stopped part way, or it waits on an agent of its own. Send it once, noted in the notebook: `Carry on
+  stopped part way, or it waits on an agent of its own. Send it once (two a tick, longest idle first), noted in the notebook: `Carry on
   from <your name> (<your id>): if your task stopped part way (a usage limit or an error), carry on from your
   status line. If you wait on an agent of yours, reply "Waiting on an agent" and keep waiting. If you need the
   user, send Stuck.` No reply by the next tick: stuck (§4). The mod sends it for you (`the mod sent X Carry on`): note that. `after the mod's Carry

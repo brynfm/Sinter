@@ -37,7 +37,7 @@ import { SESSIONS_TOOL, SESSIONS_TOOL_SPEC, isShellTool, sessionsCall, sessionsT
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
-  agentEnded, agentFailedText, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
+  agentEnded, agentFailedText, agentStopped, agentHeard, agentMeta, agentStarted, agentStepped, agentsRunning, deskEnded, deskListed, deskMetaDue, deskMetaRead,
   deskRows, deskSpawned,
   deskStarted, deskStepped, deskTotal, hasJobLine, type Desk, type Running, withJobLine,
 } from './agents.ts'
@@ -206,6 +206,7 @@ const live = {
   levelSent: new Set<string>(), // j25: agents whose model and effort went to the current job
   terminalNote: null as string | null, // why the pane's last Open terminal opened none; cleared by the next press
   agents: new Map() as Running, // this session's agents running now (agents.ts)
+  agentStops: new Map<string, number>(), // API-error stops per agent id (agents.ts agentStopped, j173)
   agentsSaved: null as number | null, // the count `sessions.py agents` last saved; null: none yet by this load
   agentsQueued: false, // a save waits for the burst to settle
   agentsChain: Promise.resolve(), // one save at a time, in order
@@ -2310,7 +2311,8 @@ export const register: Register = (on, options) => {
       deskEnded(live.desk, live.agents, e.agentId)
       deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw
       reportAgents($)
-      if (failed !== null) await tellAgentFailed($, agentFailedText(e.agentId, failed.description, failed.at))
+      if (failed !== null)
+        await tellAgentFailed($, agentFailedText(e.agentId, failed.description, failed.at, agentStopped(live.agentStops, e.agentId)))
     }
     ensureStarted($)
     return next(e)

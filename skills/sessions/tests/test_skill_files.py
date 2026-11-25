@@ -290,6 +290,13 @@ def test_suggest_md_offers_a_security_session_in_every_project_with_an_audit_pla
     assert 'How many run, and when, the coordinator and the user decide.' in suggest
     assert 'one a day' not in suggest
 
+def test_coordinator_md_wakes_stalled_sessions_two_a_tick_longest_idle_first():
+    # j173 (SRE overload, 2026-11-25): after a usage reset every stalled session woke in one tick; the mod paces its
+    # Carry ons (decide.ts RESET_NUDGES_PER_TICK), the coordinator's own text the same for a setup without the mod.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'Send it once (two a tick, longest idle first), noted in the notebook' in coordinator
+
+
 
 def test_suggest_md_offers_a_platform_session_once_a_project_is_hosted():
     # j177 (2026-11-25): a platform role beside security, backup and tests; one per hosting estate; owns hosting

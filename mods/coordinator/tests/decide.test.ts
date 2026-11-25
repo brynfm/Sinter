@@ -1388,6 +1388,17 @@ describe('Carry on at a usage limit reset (j279)', () => {
     expect(decide(inputs(board([stuck]), on())).nudges).toEqual([])
   })
 
+  test('j173: no stampede: two Carry ons a tick at a reset, longest idle first; the rest wait their turn, unwoken', () => {
+    const sessions = [limited('guns', RESET, { idleMinutes: 60 }), limited('ships', RESET, { idleMinutes: 120 }),
+      limited('maps', RESET, { idleMinutes: 90 })]
+    const [first, second, third] = ticks(board(sessions), 3, 2, on())
+    expect(first.nudges.map(n => n.id)).toEqual(['ships-0000', 'maps-0000'])
+    expect(first.wake).toBeNull()
+    expect(second.nudges.map(n => n.id)).toEqual(['guns-0000'])
+    expect(second.wake).toBeNull()
+    expect(third.nudges).toEqual([])
+  })
+
   test('with the option off, the coordinator is woken as for any stall, told of the reset', () => {
     const [first, second] = ticks(board([limited('guns', RESET)]), 2)
     expect(keys(first.wake)).toEqual(['stalled:guns-0000'])

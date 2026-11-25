@@ -167,7 +167,29 @@ export const hasJobLine = (prompt: string): boolean => JOB_LINE.test(prompt)
 export const withJobLine = (prompt: string, job: number | null): string =>
   job === null || hasJobLine(prompt) ? prompt : `Job: j${job}\n${prompt}`
 
+// j173 (SRE overload: retries that never stop feed the next outage): an agent's API-error stops, by id. At the
+// AGENT_STOPS_MAX-th its session is told to report it stuck, not resume it again. Insertion order = age; past
+// AGENT_STOPS_KEPT the oldest goes (a fresh count, never a wrong "stuck").
+export const AGENT_STOPS_MAX = 3
+export const AGENT_STOPS_KEPT = 100
+export const agentStopped = (stops: Map<string, number>, id: string): number => {
+  const count = (stops.get(id) ?? 0) + 1
+  stops.delete(id)
+  stops.set(id, count)
+  for (const old of stops.keys()) {
+    if (stops.size <= AGENT_STOPS_KEPT) break
+    stops.delete(old)
+  }
+  return count
+}
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
+
 // j129: told to the agent's own session when the agent stopped on an API error (nothing else says it is gone).
-export const agentFailedText = (id: string, description: string, at: string): string =>
-  `Your agent ${description === '' ? '' : `"${description}" `}(${id}) stopped on an API error at ${at}. ` +
-  `If you were waiting on it, resume it now (SendMessage to ${id}; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)`
+export const agentFailedText = (id: string, description: string, at: string, stops = 1): string => {
+  const agent = `Your agent ${description === '' ? '' : `"${description}" `}(${id}) stopped on an API error at ${at}`
+  if (stops >= AGENT_STOPS_MAX)
+    return `${agent}, its ${ordinal(stops)} stop. Do not resume it again: report it stuck ` +
+      `(your status line's stuck, or tell the user), then carry on another way. (coordinator mod)`
+  return `${agent}. ` +
+    `If you were waiting on it, resume it now (SendMessage to ${id}; after a usage limit, wait for the reset), or carry on another way. (coordinator mod)`
+}
