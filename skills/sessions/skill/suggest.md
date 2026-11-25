@@ -44,6 +44,12 @@ the script in this folder, as in SKILL.md.
    riskiest first. How many run, and when, the coordinator and the user decide. It fixes nothing in other sessions'
    files: findings go to their owners. A session already holding the project's security work takes the role.
    Starter prompt: write the audit plan, then audit its riskiest unit.
+   **Platform, once a project is hosted, outside the sizing rule:** a `platform` session opens with the project's
+   first server, domain or CI job; one per hosting estate (projects sharing servers and accounts share one). It owns
+   the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in other
+   sessions' files: findings go to their owners. It closes when idle with nothing queued and reopens on its next job.
+   Starter prompt: run the small-scale hosting checklist (stacks piece) over the estate, riskiest gap first; no such
+   piece yet: say so and list the estate (servers, domains, accounts, CI) with what each runbook lacks.
    **Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session opens when a stack is
    chosen or replaced, or an architecture change touches two or more sessions' parts. It leads that project
    (projects.md): `/project-analysis`, the user decides, `/project-design`, build pieces handed to their owners by

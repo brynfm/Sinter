@@ -291,6 +291,17 @@ def test_suggest_md_offers_a_security_session_in_every_project_with_an_audit_pla
     assert 'one a day' not in suggest
 
 
+def test_suggest_md_offers_a_platform_session_once_a_project_is_hosted():
+    # j177 (2026-11-25): a platform role beside security, backup and tests; one per hosting estate; owns hosting
+    # accounts and runbooks; closes when idle; starter runs the hosting checklist, or says it is not there yet.
+    suggest = ' '.join(text('suggest.md').split())
+    assert '**Platform, once a project is hosted, outside the sizing rule:** a `platform` session' in suggest
+    assert "first server, domain or CI job; one per hosting estate" in suggest
+    assert 'the cloud, DNS and registrar accounts, and their runbooks' in suggest
+    assert 'It closes when idle with nothing queued' in suggest
+    assert 'small-scale hosting checklist (stacks piece)' in suggest and 'no such piece yet: say so' in suggest
+
+
 
 def test_suggest_md_allows_vertical_slices_and_the_coordinator_sequences_hotspot_files():
     # j57 (GitHub #31): a part may be a feature end to end; files every slice touches are listed and reworked one task
