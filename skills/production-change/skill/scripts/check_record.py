@@ -363,9 +363,12 @@ def _is_script(word: str) -> bool:
 
 
 def _runs_script(command: str) -> bool:
-    words = PROMPT.sub("", command.strip()).split()
+    stripped = command.strip()
+    words = PROMPT.sub("", stripped).split()
+    prefixed = PROMPT.match(stripped) is not None  # `$ x`, `sudo x`: a command, never a listed file
     while words:  # prefixes: sudo [-u svc], env A=1, time, ssh [-p 22] host
         word = words[0]
+        prefixed = prefixed or word in PREFIXES or word == "ssh" or "=" in word
         if word in PREFIXES or "=" in word and not word.startswith("-"):
             words.pop(0)
         elif word.startswith("-") and len(words) > 1:
@@ -393,17 +396,19 @@ def _runs_script(command: str) -> bool:
             if head in SHELLS and not word.startswith("-") and word[:1] in ("/", "$", "~") or word.startswith("./"):
                 return True
         return False
-    if head.startswith(("./", "../", ".\\")):
-        return True
-    # A bare name alone (`settings.py` in a sentence) names a file; with a path or arguments it runs.
-    return _is_script(head) and (len(words) > 1 or "/" in head or "\\" in head)
+    # A path alone on its line (a file inventory, `settings.py` in a sentence) names a file; with arguments or a
+    # prefix it runs; `./x` runs even alone. A script given no argument as a bare absolute path is missed: say sudo.
+    if len(words) == 1 and not prefixed:
+        return head.startswith(("./", "../", ".\\"))
+    return _is_script(head) or head.startswith(("./", "../", ".\\"))
 
 
 def runs_script(line: str) -> "str | None":
     """The first command in a line that runs a script, else None: the line itself, then each inline code span."""
-    texts = [STEP_LEAD.sub("", line)] + re.findall(r"`([^`\n]+)`", line)
+    spans = re.findall(r"`([^`\n]+)`", line)
+    texts = [STEP_LEAD.sub("", line)] + [span for span in spans if len(span.split()) > 1]  # `./x.sh` alone: a name
     for text in texts:
-        for command in re.split(r"&&|\|\||;|\|", text.replace("`", " ")):
+        for command in re.split(r"&&|\|\||;|\|", re.sub(r"`[^`\n]*`", " ", text) if text is texts[0] else text):
             if _runs_script(command):
                 return command.strip()
     return None

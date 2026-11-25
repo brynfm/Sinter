@@ -223,7 +223,8 @@ def gate_module():
 @pytest.mark.parametrize('line', ['sudo -u svc ./x.sh', 'powershell.exe -ExecutionPolicy Bypass -File C:/x/y.ps1',
                                   './deploy', 'ssh -p 22 host /opt/x.sh', 'time ./x.sh', 'nohup ./x.sh &',
                                   'env A=1 /opt/x.sh', '. ./env.sh', 'sh x.sh', '$ bash /opt/fw/flash',
-                                  '1. [admin] Run `sudo ./x.sh` on node 1.', 'cd /opt && ./x.sh'])
+                                  '1. [admin] Run `sudo ./x.sh` on node 1.', 'cd /opt && ./x.sh', './x.sh',
+                                  '$ /opt/fw/flash.sh', 'sudo /opt/fw/flash.sh', '/opt/fw/flash.sh --image 4.2.1'])
 def test_a_script_run_is_seen_however_it_is_written(line):
     assert gate_module().runs_script(line), line
 
@@ -231,7 +232,9 @@ def test_a_script_run_is_seen_however_it_is_written(line):
 @pytest.mark.parametrize('line', ['2. [admin] Drain node 1/2 from the pool.', 'Confirm source /var/log is quiet.',
                                   'check python /usr/bin', 'cp /tmp/x.sh /opt/x.sh', 'scp run.sh host:/opt/',
                                   'mv a.py /bak/', 'python -m pip list', 'bash -c "echo hi"', 'vi settings.py',
-                                  'Edit `settings.py` and set the port.'])
+                                  'Edit `settings.py` and set the port.', '    /opt/a.sh', '- /opt/a.sh',
+                                  '  scripts/a.py', 'C:/x/a.ps1', 'Edit `./x.sh` and save.',
+                                  'The file `./x.sh` holds config.'])
 def test_a_line_that_names_or_handles_a_script_runs_none(line):
     assert gate_module().runs_script(line) is None, line
 
@@ -240,7 +243,7 @@ def test_a_what_it_does_block_at_the_margin_counts_and_a_loose_script_warns(tmp_
     margin = RUNBOOK.replace('{what}', '\n**What it does.** Runs on node 1 as root; flashes and reboots it once.\n')
     code, out, _ = gate(tmp_path, margin, '2026-10-20-patch-vault-runbook.md')
     assert code == 0 and 'PASS  scripts' in out, out
-    loose = RUNBOOK.replace('{what}', WHAT_IT_DOES).replace('## Numbered steps', 'Prepare: `./prepare.sh`\n\n## Numbered steps')
+    loose = RUNBOOK.replace('{what}', WHAT_IT_DOES).replace('## Numbered steps', 'Prepare: `sudo ./prepare.sh --dry-run`\n\n## Numbered steps')
     code, out, _ = gate(tmp_path, loose, '2026-10-20-patch-vault-runbook.md')
     assert code == 0 and 'WARN  scripts' in out and './prepare.sh' in out, out
 
