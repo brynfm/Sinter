@@ -621,6 +621,10 @@ def _identity(root: Path, env: Mapping[str, str], caller: Caller, now: datetime)
             'updatedAt': _stamp(now)}
 
 
+class UnknownSession(Refusal):
+    """resolve_session found no session by that name or id: a caller may answer it in its own words (send)."""
+
+
 def resolve_session(directory: Directory, text: str, include_closed: bool = False,
                     files: Mapping[str, SessionFile] | None = None) -> Who:
     """A session named as the listing names it, or by the start of its conversation id (at least eight
@@ -659,7 +663,7 @@ def resolve_session(directory: Directory, text: str, include_closed: bool = Fals
     if by_address:
         raise Refusal(f'{key} is an address, which changes at every restart: use the session\'s name '
                       f'({by_address[0][0] or by_address[0][1][:8]}).')
-    raise Refusal(f'No session in this project is called {key}: the listing shows who is (/sessions).')
+    raise UnknownSession(f'No session in this project is called {key}: the listing shows who is (/sessions).')
 
 
 def _owner_name(root: Path, directory: Directory, owner_id: str) -> str:
