@@ -796,8 +796,8 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
         if done:
             marks = ', '.join('?' * len(done))
             for found in conn.execute(f"SELECT id FROM jobs WHERE (origin = 'queued' OR (origin = 'external' AND "
-                                      f'cleared_at IS NOT NULL)) AND closed_at IS NULL AND id IN ({marks})',
-                                      done).fetchall():  # j58 Q2: cleared outside work closes as queued work does
+                                      f'cleared_at IS NOT NULL AND owner = ?)) AND closed_at IS NULL AND id IN ({marks})',
+                                      (key, *done)).fetchall():  # j58 Q2, R26: only its owner closes outside work
                 close_job(conn, found['id'], 'done', stamp, 'command')
 
 
@@ -1256,9 +1256,11 @@ def reopen_job(conn: Connection, number: int, stamp: str, by: str) -> str:
     """A closed job open again (CIDE #19), at its last stage before it closed, and its owner's current job; that
     stage."""
     with classified(conn.path):
-        found = conn.execute('SELECT origin, cleared_at FROM jobs WHERE id = ?', (number,)).fetchone()
+        found = conn.execute('SELECT origin, cleared_at, closed_how FROM jobs WHERE id = ?', (number,)).fetchone()
         if found is not None and found['origin'] == 'external' and found['cleared_at'] is None:
             raise ValueError(f'j{number} is outside work the coordinator has not cleared: never reopened')  # j58 R5
+        if found is not None and found['origin'] == 'external' and found['closed_how'] == 'dropped':
+            raise ValueError(f'j{number} is outside work that was dropped: never reopened')  # j58 R27
         rows = conn.execute('SELECT stage FROM job_history WHERE job = ? ORDER BY rowid', (number,)).fetchall()
         stage = next((row['stage'] for row in reversed(rows) if row['stage'] != 'done'), 'intake')
         conn.execute('UPDATE jobs SET closed_at = NULL, closed_how = NULL, stage = ?, stage_at = ? WHERE id = ?',

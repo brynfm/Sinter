@@ -392,7 +392,7 @@ def test_a_tampered_outside_title_forges_no_line_in_any_command(crewed, capsys):
         seen[f'job {action}'] = _said(capsys, sessions.run_job, crewed, guns, NOW, [f'j{number}', action])
     assert seen['job current'] == f'j{number} is your current job: x.' + chr(10)
     assert seen['job drop'].startswith(f'Closed j{number} (dropped): x.')
-    assert seen['job reopen'].startswith(f'Reopened j{number} at intake, your current job: x.')
+    assert seen['job reopen'] == f'j{number} is outside work that was dropped: it stays dropped.' + chr(10)  # R27
     assert json.loads(seen['here --json'])['session']['status']['next'] == ['x']
     for where, out in seen.items():
         assert 'j99.' not in out, where

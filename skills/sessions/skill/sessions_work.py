@@ -289,6 +289,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         target = next((item for item in items if item.id == number), None)
         if target is None:
             raise Refusal(f'{who.name} has no queued j{number}: queue {who.name} lists what it has.')
+        if target.external is not None:  # j58 R28: one drop path for outside work
+            raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}
@@ -478,6 +480,8 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal(f'j{number} is not a job of yours (sessions.py jobs --all lists them).')
     if found['closed_at'] is None:
         raise Refusal(f'j{number} is open: nothing to reopen.')
+    if found['origin'] == 'external' and found['closed_how'] == 'dropped':  # j58 R27: the coordinator's drop stands
+        raise Refusal(f'j{number} is outside work that was dropped: it stays dropped.')
     stage = store.reopen_job(conn, number, stamp, 'session')
     print(f"Reopened j{number} at {stage}, your current job: {found['title']}.")
     return 0

@@ -131,8 +131,8 @@ def _queued_data(item: Queued, directory: Directory) -> dict:
     if item.sender is not None:
         current = directory.aliases.get(item.sender.session_id, item.sender.session_id)
         data['sender'] = {'id': current, 'name': directory.display.get(current) or item.sender.name}
-    if item.external is not None:  # j58 R21: its outside name, and its text framed as every print path frames it
-        data.update({'from': item.external, 'text': frame_external(item.external, item.text or item.job)})
+    if item.external is not None:  # j58 R21, R25: its outside name marks it; its body never rides the board
+        data['from'] = item.external
     return data
 
 

@@ -25,9 +25,9 @@ export type BoardRequest = { from: string; job: string; received: string }
 export type BoardWait = { name: string; job: string; since: string; id?: string; cold?: boolean }
 // Work queued for a session (`sessions.py queue`); absent in data from before the queue. `sender`: the session that
 // filed it (warm and cold, spec 2026-10-17 D3: any session may), its id now; absent on the coordinator's own items.
-// `from`, `text`: cleared outside work (j58), its outside name and its text pre-framed; absent on any other item.
+// `from`: cleared outside work (j58), its outside name; absent on any other item. Its body never rides the board (R25).
 export type BoardQueued = {
-  id: number; job: string; queued: string; sender?: { id: string; name: string }; from?: string; text?: string
+  id: number; job: string; queued: string; sender?: { id: string; name: string }; from?: string
 }
 // A command the sandbox refused that the user must run (`sessions.py ask`): printable ASCII only. Absent in data
 // from before asks.
