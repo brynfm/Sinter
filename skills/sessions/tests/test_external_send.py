@@ -269,9 +269,12 @@ def test_send_reads_the_text_from_a_file(crewed):
     assert _jobs(crewed)[0]['title'] == 'From a file'
 
 
-def test_send_without_external_is_not_built_yet(tmp_path, capsys):
-    assert cli(tmp_path, 'send', '--to', 'external:antigravity:builder', '--text', 'hi') == 2
-    assert 'send --to external:<name> is not built yet' in capsys.readouterr().out
+def test_send_without_external_is_a_sessions_reply(crewed, capsys):
+    registered(crewed)
+    assert cli(crewed, 'send', '--to', f'external:{NAME}', '--text', 'hi') == 2  # no session: the reply's gate
+    assert 'CLAUDE_CODE_SESSION_ID' in capsys.readouterr().out
+    assert external.run_send(crewed, me(crewed), NOW, None, f'external:{NAME}', 'hi', None, state_of=alive) == 0
+    assert 'inbox --external' in capsys.readouterr().out
 
 
 # -- invisible until cleared ----------------------------------------------------------------------------------------
