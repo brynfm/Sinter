@@ -1547,9 +1547,10 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
-    sessions_gh_closed.clear_closed_quietly(root, env, now)  # j189: asks for closed GitHub issues clear first
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
+    if sessions_gh_closed.clear_closed_quietly(root, env, now, caller, files):  # j189: asks for closed issues clear
+        directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
     if as_json:
         print(json.dumps(board_data(root, caller, directory, files, now, state_of, env)))
     else:
