@@ -104,6 +104,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_updates            updates: Anthropic's changelog and model table against what CIDE relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
+    sessions_rename             rename-project: CIDE's stores follow a project folder rename (j187)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, cide/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
@@ -163,12 +164,14 @@ import sessions_tokens_read
 import sessions_raised
 import sessions_tokens
 import sessions_tokens_jobs
+import sessions_rename
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
 from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_worktrees import run_worktrees
+from sessions_rename import run_rename_project
 from sessions_base import (
     AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, DEFAULT_AT_ONCE, FALLBACK,
     FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
@@ -562,6 +565,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_raised(root, now)
     if args.command == 'worktrees':
         return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
+    if args.command == 'rename-project':
+        return run_rename_project(root, env, now, args.old, args.new, args.apply, args.history)
     if args.command == 'updates':
         return run_updates(root, now)
     if args.command == 'tokens':
@@ -996,6 +1001,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                               'report the rest')
     worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
     worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")
+    rename = commands.add_parser('rename-project', help="after a project folder rename: CIDE's stores follow "
+                                                     '(dry run unless --apply; j187)')
+    rename.add_argument('--from', dest='old', required=True, help='the old folder, absolute (gone)')
+    rename.add_argument('--to', dest='new', required=True, help='the new folder, absolute (there)')
+    rename.add_argument('--apply', action='store_true', help='do the steps, not only print them')
+    rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder")
     tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
                                                 '(j743)')
     tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')
@@ -1092,7 +1103,8 @@ _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordinati
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
-          sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
+          sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
+          sessions_rename)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
