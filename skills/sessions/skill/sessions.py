@@ -100,6 +100,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_advance            plan, advance
     sessions_spaces             space, survey
     sessions_raised             raise, raised: CIDE work noticed in any project (j1)
+    sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
     sessions_updates            updates: Anthropic's changelog and model table against what CIDE relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
@@ -162,6 +163,7 @@ import sessions_busy
 import sessions_worktrees
 import sessions_tokens_read
 import sessions_raised
+import sessions_gh_closed
 import sessions_tokens
 import sessions_tokens_jobs
 import sessions_rename
@@ -439,6 +441,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_forget(root, env, now, args.session)
     if args.command == 'recover-prompt':
         return run_recover_prompt(root, env, now, args.session)
+    if args.command == 'ask' and args.check_closed:
+        if any(value is not None for value in (args.why, args.for_session, args.detail, args.answer, args.text, args.job)):
+            raise Refusal('ask --check-closed takes no other option: it clears the asks for closed GitHub issues.')
+        return sessions_gh_closed.run_check_closed(root, env, now)
     if args.command == 'ask':
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
@@ -878,6 +884,8 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument('--run', help=f'the command, 1-{RUN_MAX} printable ASCII characters on one line')
     which.add_argument('--done', help='the user ran or answered it: its id (a3, or 3), or all')
     which.add_argument('--ran', help='the user ran this command: every ask for it in the project clears')
+    which.add_argument('--check-closed', action='store_true', help='clear the asks `gh issue close N` whose GitHub '
+                       'issue is closed (the board does it on its own; this is the one-off)')
     asking.add_argument('--why', help='one line: why the user must run it; alone, the question or decision')
     asking.add_argument('--for', dest='for_session', metavar='SESSION', help="the coordinator: a question that is "
                         "this session's, on its card (--why); its asks (alone); one answered (--done)")
