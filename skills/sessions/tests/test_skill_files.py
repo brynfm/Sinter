@@ -307,13 +307,13 @@ def test_coordinator_md_routes_hosting_work_to_the_platform_session():
 
 def test_suggest_md_offers_a_platform_session_once_a_project_is_hosted():
     # j177 (2026-11-25): a platform role beside security, backup and tests; one per hosting estate; owns hosting
-    # accounts and runbooks; closes when idle; starter runs the hosting checklist, or says it is not there yet.
+    # accounts and runbooks; closes when idle; starter lists the estate, then runs the hosting-checklist piece (j178).
     suggest = ' '.join(text('suggest.md').split())
     assert '**Platform, once a project is hosted, outside the sizing rule:** a `platform` session' in suggest
     assert "first server, domain or CI job; one per hosting estate" in suggest
     assert 'the cloud, DNS and registrar accounts, and their runbooks' in suggest
     assert 'It closes when idle with nothing queued' in suggest
-    assert 'small-scale hosting checklist (stacks piece)' in suggest and 'no such piece yet: say so' in suggest
+    assert 'then run the stacks piece `hosting-checklist` over it, `do now` items first' in suggest
 
 
 
