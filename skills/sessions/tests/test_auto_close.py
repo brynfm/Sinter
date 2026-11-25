@@ -81,14 +81,13 @@ def test_remote_on_and_stale_presence_is_away(tmp_path):
     assert (board['away'], board['present'], board['reopenAttended']) == (True, False, True)
 
 
-def test_no_presence_file_is_present(tmp_path):
-    # final review M2: no presence.json = no board extension that writes it has run here (none loaded, or an old one
-    # not reloaded yet): cannot tell, so never away
+def test_remote_on_and_no_presence_file_is_away(tmp_path):
+    # j182 (reverses final review M2): a VS Code window not reloaded since the board install never writes presence.json;
+    # counted present, remote on all night reopened nothing. Remote on is the user's word that they are away.
     scene(tmp_path)
     (dashboard(tmp_path) / PRESENCE_FILE).unlink()
     board = data(tmp_path)
-    assert (board['away'], board['present'], board['reopenAttended']) == (False, True, False)
-    assert session(board, 'ships')['autoClose'] is False
+    assert (board['away'], board['present'], board['reopenAttended']) == (True, False, True)
 
 
 @pytest.mark.parametrize('minutes, present', [(0, True), (5, True), (PRESENT_MINUTES, True),
