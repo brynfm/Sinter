@@ -110,7 +110,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
-    sessions_external           outside text made safe to print: sanitiser, title, framing, names, process chain (j58)
+    sessions_external           external, send --external: outside work in; its text made safe to print (j58)
 """
 
 from __future__ import annotations
@@ -147,6 +147,7 @@ import sessions_work
 import sessions_day
 import sessions_key
 import sessions_fable
+import sessions_external
 import sessions_board
 import sessions_publish
 import sessions_roadmap
@@ -193,6 +194,7 @@ from sessions_work import (run_adopt, run_forget, run_job, run_jobs, run_queue, 
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
+from sessions_external import run_external, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
@@ -501,6 +503,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_requests(root, env, now)
     if args.command == 'account':
         return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into)
+    if args.command == 'external':
+        return run_external(root, env, now, args.action, args.name)
+    if args.command == 'send':
+        return run_send(root, env, now, args.external, args.to, args.text, args.text_file)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -788,6 +794,18 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument('--drop', help="the coordinator withdraws a queued job, by its handle (j7)")
     queue.add_argument('--project', help='with --job: link the queued job to a project (p<id>)')
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
+    outside = commands.add_parser('external', help='the outside harnesses (harness:role) that may file work here; '
+                                                   "add and remove: the coordinator's, on the user's word")
+    outside.add_argument('action', nargs='?', choices=('add', 'remove'), help='alone: list the names')
+    outside.add_argument('name', nargs='?', help='harness:role, lowercase letters, digits and hyphens')
+    sending = commands.add_parser('send', help='from a harness outside Claude Code: file work for a session here; '
+                                              "it waits for the coordinator's clear")
+    sending.add_argument('--external', metavar='NAME', help='the sending harness, a name `external` lists')
+    sending.add_argument('--to', required=True, help='the session: its name, or the start of its id; running '
+                                                     'or parked')
+    sent = sending.add_mutually_exclusive_group()
+    sent.add_argument('--text', help='the work, as an argument; its first line is its title')
+    sent.add_argument('--text-file', help='a file holding the work, or - for standard input')
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
@@ -1063,7 +1081,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_handover, sessions_digest, sessions_work, sessions_busy,
+          sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
