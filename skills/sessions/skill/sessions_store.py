@@ -999,7 +999,7 @@ def next_job_titles(conn: Connection) -> list[sqlite3.Row]:
     with classified(conn.path):
         return conn.execute('SELECT jobs.title, sessions.conversation_id FROM jobs '
                             'JOIN sessions ON sessions.id = jobs.owner '
-                            'WHERE jobs.closed_at IS NULL AND jobs.next_rank IS NOT NULL '
+                            f'WHERE jobs.closed_at IS NULL AND jobs.next_rank IS NOT NULL AND {_VISIBLE_JOB} '
                             'ORDER BY jobs.next_rank, jobs.id').fetchall()
 
 
@@ -1020,13 +1020,16 @@ def waits_count(conn: Connection) -> int:
 def jobs_not_dropped(conn: Connection) -> list[sqlite3.Row]:
     """Every job, open or closed, but those dropped or merged."""
     with classified(conn.path):
-        return conn.execute("SELECT * FROM jobs WHERE closed_how IS NULL OR closed_how NOT IN ('dropped', "
-                            "'merged')").fetchall()
+        return conn.execute("SELECT * FROM jobs WHERE (closed_how IS NULL OR closed_how NOT IN ('dropped', "
+                            f"'merged')) AND {_VISIBLE_JOB}").fetchall()
 
 
 # -- jobs: stages, the current job, history (spec stage 2)--------------------------------------------------------
 
 _JOB_SELECT = 'SELECT jobs.*, sessions.conversation_id AS owner_id FROM jobs JOIN sessions ON sessions.id = jobs.owner'
+# j58: outside work stays out of every session and board listing until the coordinator clears it; the coordinator's
+# own reads of uncleared rows use their own query
+_VISIBLE_JOB = "(jobs.origin != 'external' OR jobs.cleared_at IS NOT NULL)"
 _SETTABLE = frozenset({'title', 'plan_file', 'plan_task', 'plan_done', 'plan_total'})
 
 
@@ -1074,8 +1077,13 @@ def current_job(conn: Connection, owner: int) -> sqlite3.Row | None:
 
 def open_jobs(conn: Connection, owner: int) -> list[sqlite3.Row]:
     """The owner's open jobs: current first, then set aside (newest first), then the rest by id."""
+    return _open_jobs(conn, owner, f' AND {_VISIBLE_JOB}')
+
+
+def _open_jobs(conn: Connection, owner: int, visible: str) -> list[sqlite3.Row]:
     with classified(conn.path):
-        return conn.execute(f'{_JOB_SELECT} WHERE jobs.owner = ? AND jobs.closed_at IS NULL ORDER BY jobs.current '
+        return conn.execute(f'{_JOB_SELECT} WHERE jobs.owner = ? AND jobs.closed_at IS NULL{visible} '
+                            'ORDER BY jobs.current '
                             'DESC, jobs.set_aside IS NULL, jobs.set_aside DESC, jobs.id', (owner,)).fetchall()
 
 
@@ -1202,6 +1210,9 @@ def reopen_job(conn: Connection, number: int, stamp: str, by: str) -> str:
     """A closed job open again (CIDE #19), at its last stage before it closed, and its owner's current job; that
     stage."""
     with classified(conn.path):
+        found = conn.execute('SELECT origin, cleared_at FROM jobs WHERE id = ?', (number,)).fetchone()
+        if found is not None and found['origin'] == 'external' and found['cleared_at'] is None:
+            raise ValueError(f'j{number} is outside work the coordinator has not cleared: never reopened')  # j58 R5
         rows = conn.execute('SELECT stage FROM job_history WHERE job = ? ORDER BY rowid', (number,)).fetchall()
         stage = next((row['stage'] for row in reversed(rows) if row['stage'] != 'done'), 'intake')
         conn.execute('UPDATE jobs SET closed_at = NULL, closed_how = NULL, stage = ?, stage_at = ? WHERE id = ?',
@@ -1271,7 +1282,10 @@ def set_next_list(conn: Connection, owner: int, entries: Iterable[tuple[int | No
 def import_next(conn: Connection, owner: int, lines: Iterable[str], at: str, stamp: str) -> list[str]:
     """A status line's next lines onto the owner's list as an upgrade or a JSON import takes them (R50, R52):
     rules 1-2 and new, never refused; returns what was left out, said."""
-    listing = next_lines.resolve(list(lines), open_jobs(conn, owner), strict=False)
+    # an upgrade from before 17 runs this on jobs without cleared_at: no outside row exists there yet
+    columns = {row['name'] for row in conn.execute('PRAGMA table_info(jobs)')}
+    jobs = open_jobs(conn, owner) if 'cleared_at' in columns else _open_jobs(conn, owner, '')
+    listing = next_lines.resolve(list(lines), jobs, strict=False)
     set_next_list(conn, owner, zip(listing.ids, listing.titles), stamp, 'import', created=at or stamp)
     return list(listing.skipped) + [f'j{number} is current: left off' for number in listing.left_off]
 
@@ -1385,7 +1399,7 @@ def job_list(conn: Connection, owner: int | None, closed: bool, since: str | Non
              limit: int = 50) -> list[sqlite3.Row]:
     """Open jobs (one owner's or all, by owner, current first) or closed ones (newest first, at most `limit`,
     closed at or after `since`)."""
-    where, args = ['jobs.closed_at IS NOT NULL' if closed else 'jobs.closed_at IS NULL'], []
+    where, args = ['jobs.closed_at IS NOT NULL' if closed else 'jobs.closed_at IS NULL', _VISIBLE_JOB], []
     if owner is not None:
         where.append('jobs.owner = ?')
         args.append(owner)
@@ -1404,8 +1418,8 @@ def board_jobs(conn: Connection, today: str, limit: int = 50) -> tuple[list[sqli
     """The board's jobs (stage 3): every open job, every job closed at or after `today` (a stamp), and the newest
     `limit` closed (today's among them), by id; with each one's history, oldest row first. One read, so jobs and
     history agree."""
-    where = ('jobs.closed_at IS NULL OR jobs.closed_at >= ? OR jobs.id IN (SELECT id FROM jobs WHERE closed_at IS '
-             'NOT NULL ORDER BY closed_at DESC, id DESC LIMIT ?)')
+    where = ('(jobs.closed_at IS NULL OR jobs.closed_at >= ? OR jobs.id IN (SELECT id FROM jobs WHERE closed_at IS '
+             f'NOT NULL ORDER BY closed_at DESC, id DESC LIMIT ?)) AND {_VISIBLE_JOB}')
     with classified(conn.path):
         rows = conn.execute(f'{_JOB_SELECT} WHERE {where} ORDER BY jobs.id', (today, limit)).fetchall()
         found: dict[int, list] = {}
@@ -1559,6 +1573,43 @@ def queue_work(conn: Connection, owner_id: str, owner_name: str, sender: int | N
         assert number is not None  # the INSERT made a row
         _history(conn, number, 'intake', stamp, 'command', 'new')
     return number
+
+
+def add_external(conn: Connection, name: str, stamp: str) -> None:
+    """An outside harness name the coordinator lets file work (j58); a name already kept stays as it was."""
+    with classified(conn.path):
+        conn.execute('INSERT OR IGNORE INTO externals (name, added_at) VALUES (?, ?)', (name, stamp))
+
+
+def remove_external(conn: Connection, name: str) -> None:
+    with classified(conn.path):
+        conn.execute('DELETE FROM externals WHERE name = ?', (name,))
+
+
+def externals(conn: Connection) -> list[str]:
+    with classified(conn.path):
+        return [row['name'] for row in conn.execute('SELECT name FROM externals ORDER BY name')]
+
+
+def file_external(conn: Connection, owner_row_id: int, name: str, title: str, text: str, stamp: str) -> int:
+    """Outside work for a session (j58), in the open write transaction: one job of origin `external` under the
+    owner's row, uncleared (no listing shows it until the coordinator clears it: _VISIBLE_JOB)."""
+    with classified(conn.path):
+        number = conn.execute("INSERT INTO jobs (owner, title, text, origin, origin_name, created_at, stage, stage_at) "
+                              "VALUES (?, ?, ?, 'external', ?, ?, 'intake', ?)",
+                              (owner_row_id, title, text, name, stamp, stamp)).lastrowid
+        assert number is not None  # the INSERT made a row
+        _history(conn, number, 'intake', stamp, 'command', 'new')
+    return number
+
+
+def open_external_count(conn: Connection, name: str | None) -> int:
+    """Open uncleared outside jobs: one name's, or the whole project's (None)."""
+    query = "SELECT COUNT(*) FROM jobs WHERE origin = 'external' AND closed_at IS NULL AND cleared_at IS NULL"
+    with classified(conn.path):
+        if name is None:
+            return conn.execute(query).fetchone()[0]
+        return conn.execute(f'{query} AND origin_name = ?', (name,)).fetchone()[0]
 
 
 def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> list[int]:
