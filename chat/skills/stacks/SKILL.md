@@ -57,6 +57,7 @@ missing here = not packed; say so, never guess its content.
      [python-stdlib-cli](pieces/python-stdlib-cli.md).
    - CI and tests: [ci-pipelines](pieces/ci-pipelines.md); browser tests
      [playwright-python](pieces/playwright-python.md) (needs a machine with a browser; not in chat).
+   - A project's first server, domain or CI job: [hosting-checklist](pieces/hosting-checklist.md).
    - A choice worth keeping a record of: [decision-records](pieces/decision-records.md).
    - Work judged by looking at images (renders, screenshots, review sheets): [visual-review](pieces/visual-review.md).
    - Trailers, stills, thumbnails or carousels for a project's audience:

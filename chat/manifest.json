@@ -253,6 +253,11 @@
           "why": "Dash-only: a hand-written JS module inside a Dash app"
         },
         {
+          "path": "pieces/hosting-checklist.md",
+          "source": "skills/stacks/skill/pieces/hosting-checklist.md",
+          "action": "copy"
+        },
+        {
           "path": "pieces/csv-datatables.md",
           "source": "skills/stacks/skill/pieces/csv-datatables.md",
           "action": "copy"
