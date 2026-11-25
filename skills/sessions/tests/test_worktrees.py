@@ -481,6 +481,62 @@ def test_the_full_listing_shows_each_trees_size_on_disk_and_their_total(repo, ca
     assert '  On disk: 3.0 MB in all (2 agent worktrees).' in lines
 
 
+def outside_folder(tmp_path) -> Path:
+    """2 MiB in a folder beside the measured one."""
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'store.bin').write_bytes(b'0' * 2 * sessions_worktrees.MB)
+    return outside
+
+
+def measured_folder(tmp_path) -> Path:
+    folder = tmp_path / 'tree'
+    folder.mkdir()
+    (folder / 'a.txt').write_bytes(b'x' * 100)
+    return folder
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='a junction is a Windows folder link')
+def test_the_size_walk_never_follows_a_junction(tmp_path):
+    """j188 review M4: os.path.islink says False for a junction, so os.walk went through it (pnpm's node_modules)."""
+    outside = outside_folder(tmp_path)
+    folder = measured_folder(tmp_path)
+    subprocess.run(['cmd', '/c', 'mklink', '/J', str(folder / 'linked'), str(outside)], check=True, capture_output=True)
+    assert (folder / 'linked' / 'store.bin').is_file()  # the junction works
+    assert sessions_worktrees._measure(folder, ['.']) == (1, 100)
+    assert sessions_worktrees._measure(folder, ['linked'])[1] < sessions_worktrees.MB  # named alone: still not walked
+
+
+def test_the_size_walk_never_follows_a_symlink(tmp_path):
+    outside = outside_folder(tmp_path)
+    folder = measured_folder(tmp_path)
+    try:
+        os.symlink(outside, folder / 'linked', target_is_directory=True)
+        os.symlink(outside / 'store.bin', folder / 'store.bin')
+    except OSError as error:  # Windows without the symlink privilege (no Developer Mode)
+        pytest.skip(f'no symlinks here: {error}')
+    assert sessions_worktrees._measure(folder, ['.']) == (1, 100)
+
+
+def test_the_size_walk_takes_sizes_from_the_folder_reads_not_a_stat_per_file(tmp_path, monkeypatch):
+    """j188 review M5: a stat per file made a bare `worktrees` slow on big trees (a Rust target/: 1e5 files and more)."""
+    folder = measured_folder(tmp_path)
+    for index in range(50):
+        (folder / f'f{index}.txt').write_bytes(b'y')
+    calls = []
+    real_stat, real_lstat = os.stat, os.lstat
+
+    def counted(real):
+        def call(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+        return call
+    monkeypatch.setattr(os, 'stat', counted(real_stat))
+    monkeypatch.setattr(os, 'lstat', counted(real_lstat))
+    assert sessions_worktrees._measure(folder, ['.']) == (51, 150)
+    assert len(calls) < 10, len(calls)
+
+
 def test_the_brief_line_measures_no_folder(repo, monkeypatch):
     """--brief runs after every Agent call: it walks no tree."""
     agent(repo, 'agent-m3')

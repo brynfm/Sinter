@@ -16,7 +16,8 @@ Cannot fail open: without a printed path Claude Code has no worktree, so any err
 j188, disk: an asset-heavy repo's trees took ~14 GB each (LFS files smudged), a Rust project's 22 trees 114 GiB.
 - `worktree add` runs with GIT_LFS_SKIP_SMUDGE=1: LFS files stay pointers; a note when the repo has any filter=lfs path.
 - Before adding (never on resume): refused when the checkout estimate (blob bytes of the tree checked out, `git ls-tree
-  -r -l`; an LFS file counts as its pointer) is over MAX_TREE_MB, or would leave the disk under MIN_FREE_GB free.
+  -r -l`; an LFS file counts as its pointer) is over MAX_TREE_MB, or would leave the disk under MIN_FREE_GB free; also
+  when a partial clone lacks blobs of that tree (sizes unknown; the estimate fetches none).
 Git calls only; a post-checkout hook may still run. Not unlocked or locked: Claude Code leaves a hook's worktree to the
 WorktreeRemove hook (worktree-remove.py)."""
 import json
@@ -32,10 +33,11 @@ FOLDER = ('.claude', 'worktrees')  # where Claude Code puts them under the top l
 BRANCH_PREFIX = 'worktree-'  # Claude Code's branch for worktree NAME: worktree-NAME
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashes up for git under VS Code
 MAX_TREE_MB = 2048  # a tree whose checkout is estimated over this (MiB) is refused: the one source of the cap
-MIN_FREE_GB = 20  # a tree that would leave less than this free (GiB) on its disk is refused: the one source of the floor
+MIN_FREE_GB = 20  # a tree that would leave less than this free (GiB) on its disk is refused: the floor's one source
 MB = 1024 * 1024
 GB = 1024 * MB
 SKIP_LFS = {'GIT_LFS_SKIP_SMUDGE': '1'}  # env for `worktree add`: git-lfs writes pointers, downloads nothing
+NO_LAZY_FETCH = {'GIT_NO_LAZY_FETCH': '1'}  # env for the estimate (git 2.44+): a missing blob is never fetched
 LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree for ones the task needs'
 FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
 
@@ -84,15 +86,24 @@ def megabytes(size: float) -> str:
 
 
 def checkout_bytes(root: str, rev: str) -> int:
-    """Estimated checkout size of `rev`: the sum of its tree's blob sizes (an LFS file: its pointer; a submodule: 0)."""
-    listed = git(root, 'ls-tree', '-r', '-l', '-z', rev)
+    """Estimated checkout size of `rev`: the sum of its tree's blob sizes (an LFS file: its pointer; a submodule: 0).
+    Partial clone: a blob not local is never fetched to size it (git fetched them one by one: past the hook's timeout on
+    a big tree); any such blob refuses, its size unknown."""
+    listed = git(root, 'ls-tree', '-r', '-l', '-z', rev, extra_env=NO_LAZY_FETCH)
     if listed.returncode != 0:
         raise Refused(f'git ls-tree {rev} failed in {root}: {listed.stderr.strip()}')
-    total = 0
+    total = unknown = 0
     for entry in listed.stdout.split('\0'):
-        fields = entry.partition('\t')[0].split()  # mode, type, object, size ('-' for a submodule)
-        if len(fields) == 4 and fields[3].isdigit():
+        fields = entry.partition('\t')[0].split()  # mode, type, object, size (not local: BAD)
+        if len(fields) != 4 or fields[1] != 'blob':
+            continue  # a submodule (commit), or the empty tail
+        if fields[3].isdigit():
             total += int(fields[3])
+        else:
+            unknown += 1
+    if unknown:
+        raise Refused(f'refused: partial clone: sizes unknown for {unknown} files of {rev} (not local; none fetched to '
+                      f'measure them); {FIX}')
     return total
 
 

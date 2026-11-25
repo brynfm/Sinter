@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -46,16 +47,30 @@ def lower_drive(path) -> str:
     return text[0].lower() + text[1:] if len(text) > 1 and text[1] == ':' else text
 
 
-def hook(script: Path, run_in: Path, **payload) -> subprocess.CompletedProcess:
+# The create hook's own main() (JSON on stdin, the path on stdout), its disk reader fixed (j188 review M2): a test never
+# depends on the test machine's free disk. argv: the hook file, then GiB free.
+FIXED_DISK = ('import importlib.util, sys, types; '
+              'spec = importlib.util.spec_from_file_location("worktree_create", sys.argv[1]); '
+              'hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); '
+              'make = hook.create; usage = types.SimpleNamespace(free=int(float(sys.argv[2]) * 1024 ** 3)); '
+              'hook.create = lambda cwd, name: make(cwd, name, disk_usage=lambda path: usage); '
+              'sys.exit(hook.main())')
+PLENTY_GIB = 1024
+
+
+def hook(script: Path, run_in: Path, disk_free_gib: float | None = None, **payload) -> subprocess.CompletedProcess:
     """A hook run as Claude Code runs it, its process in run_in (a tmp folder): a payload missing a field never
-    reaches the CIDE checkout through the process's own folder."""
-    return subprocess.run([sys.executable, str(script)], input=json.dumps(payload).encode('utf-8'),
-                          capture_output=True, timeout=60, cwd=run_in)
+    reaches the CIDE checkout through the process's own folder. disk_free_gib: the create hook with that much free."""
+    command = [sys.executable, str(script)] if disk_free_gib is None else \
+        [sys.executable, '-c', FIXED_DISK, str(script), str(disk_free_gib)]
+    return subprocess.run(command, input=json.dumps(payload).encode('utf-8'), capture_output=True, timeout=60,
+                          cwd=run_in)
 
 
-def create(repo: Path, name: str) -> subprocess.CompletedProcess:
-    return hook(CREATE, repo.parent, hook_event_name='WorktreeCreate', session_id='s1', cwd=lower_drive(repo),
-                name=name)
+def create(repo: Path, name: str, disk_free_gib: float | None = PLENTY_GIB) -> subprocess.CompletedProcess:
+    """disk_free_gib None: the hook file itself, reading the real disk."""
+    return hook(CREATE, repo.parent, disk_free_gib, hook_event_name='WorktreeCreate', session_id='s1',
+                cwd=lower_drive(repo), name=name)
 
 
 def remove(repo: Path, path) -> subprocess.CompletedProcess:
@@ -283,6 +298,52 @@ def test_a_leftover_branch_is_measured_by_its_own_tree_not_by_head(repo):
     assert not (repo / '.claude' / 'worktrees' / 'agent-s6').exists()
     path, _ = hook_module.create(lower_drive(repo), 'agent-s7', max_tree_mb=1, disk_usage=free_disk(500))  # HEAD: small
     assert Path(path).is_dir()
+
+
+def test_the_floor_counts_the_tree_free_space_just_above_it_less_the_tree_is_refused(repo):
+    """j188 review M3: free alone is over the floor; free minus the estimate (1.6 MB) is under it."""
+    big_file(repo, 'asset.bin')
+    hook_module = create_module()
+    with pytest.raises(hook_module.Refused) as refused:
+        hook_module.create(lower_drive(repo), 'agent-f1', min_free_gb=1, disk_usage=free_disk(1 + 1 / 1024))
+    assert 'after this tree' in str(refused.value) and 'under the floor of 1 GiB' in str(refused.value)
+    assert not (repo / '.claude' / 'worktrees' / 'agent-f1').exists() and branches(repo) == {'main'}
+
+
+def test_a_partial_clone_missing_blobs_is_refused_and_nothing_is_fetched_to_measure(repo, tmp_path):
+    """j188 review M1: `ls-tree -l` fetched each missing blob of a partial clone one by one before the decision."""
+    git(repo, 'config', 'uploadpack.allowFilter', 'true')
+    clone = tmp_path / 'clone'
+    git(tmp_path, 'clone', '-q', '--no-checkout', '--filter=blob:none', repo.as_uri(), str(clone))
+
+    def missing() -> list:
+        listed = git(clone, 'rev-list', '--objects', '--missing=print', 'HEAD')
+        return [line for line in listed.splitlines() if line.startswith('?')]
+    before = missing()
+    assert len(before) == 2  # .gitignore, base.txt: no blob of HEAD is local
+    done = create(clone, 'agent-p1')
+    assert done.returncode == 1 and done.stdout == b''
+    assert b'partial clone: sizes unknown for 2 files' in done.stderr
+    assert b'run this agent in the main folder' in done.stderr
+    assert missing() == before  # the estimate fetched none
+    assert not (clone / '.claude' / 'worktrees' / 'agent-p1').exists() and branches(clone) == {'main'}
+
+
+def test_a_hook_run_by_subprocess_reads_the_disk_the_test_gives_it_never_the_real_one(repo):
+    """j188 review M2: the subprocess tests hold on a test machine with little free disk."""
+    done = create(repo, 'agent-d1', disk_free_gib=0)
+    assert done.returncode == 1 and done.stdout == b'' and b'under the floor of' in done.stderr
+    assert not (repo / '.claude' / 'worktrees' / 'agent-d1').exists()
+    assert made(repo, 'agent-d2').is_dir()  # the helper's default: plenty free
+
+
+def test_the_hook_file_itself_makes_a_tree_reading_the_real_disk(repo):
+    floor = create_module().MIN_FREE_GB
+    if shutil.disk_usage(repo).free < (floor + 1) * 1024 ** 3:
+        pytest.skip(f'under {floor + 1} GiB free here: the hook refuses by design')
+    done = create(repo, 'agent-d3', disk_free_gib=None)
+    assert done.returncode == 0, done.stderr.decode()
+    assert Path(done.stdout.decode('utf-8')).is_dir()
 
 
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
