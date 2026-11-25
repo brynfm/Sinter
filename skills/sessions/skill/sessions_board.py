@@ -36,7 +36,7 @@ from sessions_directory import (
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
-from sessions_external import frame_external
+from sessions_external import _one_line, BOARD_MORE, board_line, BOARD_SHOWN, frame_external
 from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting, _reached_finish, stale_jobs
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
@@ -230,6 +230,29 @@ def _stuck_job_view(row) -> dict:
             'closedAt': row['closed_at'], 'origin': row['origin']}
 
 
+def _sees_outside(caller: Caller, holder: Record | None) -> bool:
+    """Who the board shows uncleared outside work to (j58 T5): the coordinator, who clears it, and the user (no
+    session in the env: a terminal, the dashboard). An ordinary session sees none: not its work until cleared."""
+    return not caller.session_id or (holder is not None and caller.own is not None and holder.pid == caller.own.pid)
+
+
+def _outside_waiting(root: Path, project: Path, directory: Directory) -> tuple[list[dict], int]:
+    """Uncleared open outside jobs, oldest first: the first BOARD_SHOWN as board --json's `outside` (title cleaned,
+    unescaped), and how many more."""
+    with _reading(project) as conn:
+        rows = store.uncleared_externals(conn) if conn is not None else []
+    shown = [{'id': row['id'], 'name': _one_line(row['origin_name'] or '') or 'unnamed',
+              'session': _one_line(_owner_name(root, directory, row['owner_id']) or row['session_name'] or '')
+              or 'a session', 'title': store.title_of(row['title'] or '')} for row in rows[:BOARD_SHOWN]]
+    return shown, max(0, len(rows) - BOARD_SHOWN)
+
+
+def _outside_lines(shown: Sequence[dict], more: int) -> list[str]:
+    """The text board's clearing lines: BOARD_LINE each, fitted to BOARD_LINE_MAX; then BOARD_MORE."""
+    return [board_line(item['id'], item['name'], item['session'], item['title'], BOARD_LINE_MAX) for item in shown] \
+        + ([BOARD_MORE.format(n=more)] if more else [])
+
+
 def _board_job_rows(project: Path, now: datetime) -> list:
     """The text board's jobs, read once: the stuck sweep and the Jobs block share them."""
     with _reading(project) as conn:
@@ -383,6 +406,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     questions = _questions_line(_ask_summary(directory, _shown_asks(directory), now), now)
     if questions:  # j171 D4: above the rows whose asks it counts
         lines.append(questions)
+    if _sees_outside(caller, holder):  # j58 T5: outside work waiting for the coordinator's clear or drop
+        lines += _outside_lines(*_outside_waiting(root, caller.root, directory))
     rows = [row for row in directory.running
             if (holder is None or row.session_id != holder.session_id) and not row.empty]
     empty = sum(1 for row in directory.running if row.empty)
@@ -890,6 +915,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
                                                                          markers),
                                                       'total': row['plan_total']},
             'origin': row['origin'],
+            'clearedAt': row['cleared_at'],  # j58: when the coordinator cleared outside work; null for any other job
             'from': _job_sender(row),
             'current': bool(row['current']), 'setAside': row['set_aside'], 'closedAt': row['closed_at'],
             'closedHow': row['closed_how'], 'closedToday': bool(row['closed_at']) and row['closed_at'] >= today,
@@ -1049,7 +1075,10 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     shown = _shown_asks(directory)  # j171: grouped once for the whole board
     same_as = _same_as(directory, shown)
     data['askSummary'] = _ask_summary(directory, shown, now)
-    data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
+    # j58 T5 (R6): uncleared outside work for the coordinator's and the user's board; an ordinary session's: none
+    data['outside'], data['outsideMore'] = (_outside_waiting(root, caller.root, directory)
+                                            if _sees_outside(caller, holder) else ([], 0))
+    data['spaces'] =[{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)

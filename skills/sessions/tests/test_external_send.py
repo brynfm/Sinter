@@ -328,6 +328,9 @@ def test_an_uncleared_job_shows_nowhere_to_its_target(crewed, capsys):
     for where in ('here --json', 'board --json'):
         assert number not in _ids(seen[where]), where
     assert json.loads(seen['here --json'])['session']['status'] is None
+    board = json.loads(seen.pop('board --json'))  # j58 T5: the coordinator's board names it for clearing, there only
+    assert board.pop('outside') == [{'id': number, 'name': NAME, 'session': 'guns', 'title': 'Secret outside work'}]
+    assert 'Secret outside work' not in json.dumps(board) and 'body' not in json.dumps(board['jobs'])
     for where, out in seen.items():
         assert 'Secret outside work' not in out, where
     row = _jobs(crewed)[0]

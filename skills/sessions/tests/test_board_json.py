@@ -339,8 +339,8 @@ def test_jobs_carry_every_field_the_page_draws(tmp_path):
     assert job == {
         'id': 1, 'handle': 'j1', 'title': 'Fit the gun', 'text': '', 'owner': {'id': SID_A, 'name': 'guns'},
         'stage': 'intake', 'stageAt': '2026-10-06T20:00:00Z', 'createdAt': '2026-10-06T20:00:00Z',
-        'plan': {'file': 'docs/p.md', 'task': 3, 'done': 2, 'total': None}, 'origin': 'request', 'from': None,
-        'current': True, 'setAside': None, 'closedAt': None, 'closedHow': None, 'closedToday': False,
+        'plan': {'file': 'docs/p.md', 'task': 3, 'done': 2, 'total': None}, 'origin': 'request', 'clearedAt': None,
+        'from': None, 'current': True, 'setAside': None, 'closedAt': None, 'closedHow': None, 'closedToday': False,
         'waiting': 'you', 'project': None, 'after': [], 'held': False, 'facts': {},
         'finishedAt': None,
         'history': [{'stage': 'intake', 'at': '2026-10-06T20:00:00Z', 'by': 'session', 'note': 'new'}]}
