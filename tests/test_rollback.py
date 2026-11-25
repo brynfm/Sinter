@@ -327,6 +327,53 @@ def test_an_interrupted_rollback_finishes_on_the_next_run_and_the_next_redoes(tm
     assert state(world) == after
 
 
+def test_finishing_a_stopped_rollback_over_an_edit_keeps_the_edit(tmp_path, monkeypatch):
+    # T2 M5: --discard while finishing; the user's settings.json kept in the stopped rollback's discarded/
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    from cidelib import apply as applying
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    assert world.run('rollback', '--apply', now=LATEST)[0] == 1
+    monkeypatch.undo()
+    live = world.settings()
+    live['permissions']['allow'].append('mine')
+    world.settings(live)
+    mine = (world.claude / 'settings.json').read_bytes()
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 1 and 'settings:permissions.allow' in out and 'nothing was written' in out, out
+    code, out = world.run('rollback', '--apply', '--discard', 'settings:permissions.allow', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert f'Finishing the rollback stopped part way: {folder(world, LATEST).as_posix()}' in out.splitlines()
+    assert state(world) == before
+    assert (folder(world, LATEST) / 'discarded' / 'settings.json').read_bytes() == mine
+
+
+def test_hook_entries_added_removed_and_replaced_go_back(tmp_path):
+    # T2 M5: a hook entry, keyed by its command, is CIDE's most common setting
+    world = World(tmp_path)
+
+    def hook(name, timeout=30):
+        return {'type': 'command', 'command': f'{{python}} "{{claude}}/hooks/{name}.py"', 'timeout': timeout}
+    for name in ('h', 'g', 'k'):
+        world.cide_file(f'hooks/{name}.py', name.upper())
+    world.shared({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [hook('h'), hook('g')]}]}})
+    world.settings({'hooks': {'SessionStart': [{'matcher': 'startup', 'hooks': [{'type': 'command',
+                                                                                 'command': 'mine'}]}]}})
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    before = state(world)
+    world.shared({'hooks': {'SessionStart': [{'matcher': 'compact', 'hooks': [hook('h', 60), hook('k')]}]}})
+    assert world.run('install', '--apply', now=LATER)[0] == 0
+    after = state(world)
+    hooks = sorted((item['id'].split('/hooks/')[1], 'old' in item, 'new' in item)
+                   for item in manifest(world, LATER)['items'] if item.get('hook'))
+    assert hooks == [('g.py"', True, False), ('h.py"', True, True), ('k.py"', False, True)]
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == before
+    assert world.settings()['hooks']['SessionStart'][0]['hooks'] == [{'type': 'command', 'command': 'mine'}]
+    assert world.run('rollback', '--apply', now=LAST)[0] == 0 and state(world) == after
+
+
 def test_a_rollback_undoes_the_part_an_interrupted_install_wrote(tmp_path, monkeypatch):
     world = World(tmp_path)
     before = first_install(world)
