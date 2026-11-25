@@ -103,9 +103,12 @@ def _target(data: Path) -> tuple:
         if not record_file.exists():
             raise Refusal(NOT_INSTALLED.format(path=posix(record_file)))
         raise Refusal(f'No backup here ({posix(data / "cide" / "backup")}): nothing to roll back.')
-    if len(folders) > 1 and _made(folders[-1]) < _made(folders[-2]):  # M7: a clock set back misorders local names
-        raise Refusal(f'The two newest backups were made in the other order than their names say ({folders[-2].name} '
-                      f'after {folders[-1].name}; the clock went back?): rollback cannot tell which change was last. '
+    # M7, T2 M1: a clock set back misorders local names. No record: an uninstall refuses below (its RESTORED.txt
+    # touches an older folder that may hold no apply.json).
+    later = max(folders[:-1], key=_made, default=None) if record_file.exists() else None
+    if later is not None and _made(folders[-1]) < _made(later):
+        raise Refusal(f'The backups were made in another order than their names say ({later.name} after '
+                      f'{folders[-1].name}; the clock went back?): rollback cannot tell which change was last. '
                       f'Nothing was written.')
     skipped = []
     while folders and record_file.exists() and _stopped_unwritten(folders[-1], record_file):
