@@ -296,6 +296,14 @@ def test_coordinator_md_wakes_stalled_sessions_two_a_tick_longest_idle_first():
     coordinator = ' '.join(text('coordinator.md').split())
     assert 'Send it once (two a tick, longest idle first), noted in the notebook' in coordinator
 
+def test_coordinator_md_routes_hosting_work_to_the_platform_session():
+    # j179 (2026-11-25): server, DNS, cloud, registrar and CI-account work goes to the platform session; with none,
+    # the project's own session does it with the hosting-checklist stacks piece.
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert ("1. Hosting (server, DNS, cloud, registrar, CI): `platform` session; none: the project's own, "
+            'with stacks piece `hosting-checklist`.') in coordinator
+
+
 
 def test_suggest_md_offers_a_platform_session_once_a_project_is_hosted():
     # j177 (2026-11-25): a platform role beside security, backup and tests; one per hosting estate; owns hosting

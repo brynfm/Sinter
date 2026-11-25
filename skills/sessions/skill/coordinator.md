@@ -28,7 +28,7 @@ unblocks others first.
 - Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices, open questions,
   ownership) edited in place; a dated part (decisions, checkpoints) newest first; the day's list: `sessions.py
   plan`. Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives
-  you to the /sessions skill's maintainer (its owning session, else the user).
+  you to the /sessions skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
   `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
   shows the /loop? Else ask the user to restart it.
@@ -36,11 +36,11 @@ unblocks others first.
 ## 3. Starting the day (on the user's word)
 
 From board and notebook, propose two to six items in order: the session, its tasks up to one that delivers, why
-now (delivers, unblocks, milestone). First approved work in progress, before new design or spec. The numbers: places at once (`--pace on`: the week's pace
+now (delivers, unblocks, milestone). First approved work in progress, then new design. The numbers: places at once (`--pace on`: the week's pace
 moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item, in order,
 `sessions.py plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task
-one, each backlog or queued item one), then `sessions.py advance`: send each `Send` line's text to its address,
+one, backlog or queued item one), then `sessions.py advance`: send each `Send` line's text to its address,
 no `notify_when_idle`: its Done or Stuck is your signal.
 
 ## 4. During the day
@@ -140,17 +140,18 @@ where no session's note covers them: follow `suggest.md`.
 
 Find a report's owner, cheapest first; stop once clear:
 
-1. The listing's notes and the board: who owns that part, who worked near it today. A report naming a folder:
-   `sessions.py space` shows which space holds it; ask that space's sessions first.
-2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them (messages and
-   file names, not code).
-3. A Sonnet subagent reading the code and recent commits names the likely owner.
+1. Hosting (server, DNS, cloud, registrar, CI): `platform` session; none: the project's own,
+   with stacks piece `hosting-checklist`. The listing's notes and the board: who owns that part, who worked near
+   it today. A report naming a folder: `sessions.py space` shows which space holds it; ask its sessions first.
+2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them (messages, not
+   code).
+3. A Sonnet subagent reading code and recent commits names the likely owner.
 4. A question to the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
    in a paragraph>. Why I think so: <one line>.` No, naming another: ask that one.
 
-Then queue it for each owner (§4): the user's words, how to reproduce it, why
+Then queue it for each owner (§4): the user's words, how to reproduce, why
 theirs. A bug that stops use goes first: day open, grant its owner
-for it now; else first in the next day's plan. No owner:
+now; else first in the next day's plan. No owner:
 tell the user, and suggest a session (§8). Never ask the user defect-check questions.
 
 ## 10. Milestones
