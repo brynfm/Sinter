@@ -59,7 +59,7 @@ REOPEN_FAILED_FILE = 'reopen-failed.json'  # {id: local date}: the mod's session
 # writes presence (a project window focused and used lately: the user is at the PC) and what it opened; Python owns
 # every rule on them.
 PRESENT_MINUTES = 10  # a focus this recent = present: remote stays on after return until a prompt elsewhere (D1)
-PRESENCE_FILE = 'presence.json'  # {at: ISO}: the extension, each minute while focused and active; missing = present
+PRESENCE_FILE = 'presence.json'  # {at: ISO}: the extension, each minute while focused and active; missing = not present (j182)
 OPENED_FILE = 'opened.json'  # {id: openedAt ms}: the extension's reopens; only such sessions may auto close (D3)
 CLOSE_FILE = 'close.json'  # {id, at}: `sessions.py close-ask` writes (D5); the extension that opened that tab claims it
 CLOSE_CLAIMED_FILE = 'close.claimed.json'  # the claim: close.json renamed, same content (D7)
