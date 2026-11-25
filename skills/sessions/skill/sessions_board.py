@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import sessions_gh_closed  # beside this script: asks for closed GitHub issues clear (j189)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -1541,11 +1542,12 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
               brief: bool = False) -> int:
     """`board`: what every session in this project is doing, on one page, for the coordinator; with `--json`, the
     same as data for the coordinator mod (ASCII, so a piped cp1252 stdout never fails); with `--brief`, the page
-    without its Jobs block (j55 D4). It writes nothing and clears nothing out, so any session, or a subagent, may
-    run it."""
+    without its Jobs block (j55 D4). It clears only the asks for GitHub issues now closed (j189); any session, or a
+    subagent, may run it."""
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
+    sessions_gh_closed.clear_closed_quietly(root, env, now)  # j189: asks for closed GitHub issues clear first
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     if as_json:
