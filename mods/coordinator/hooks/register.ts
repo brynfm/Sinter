@@ -1188,11 +1188,24 @@ const heavy: Step = async ($, tick) => {
   return undefined
 }
 
+// memory: and notices: by project path (j187): a folder name collides across projects and changes on a rename. A
+// value kept under the folder name (before j187) is read once, moved under the path, the old key deleted.
+const byProject = async <T>($: EngineInterface, prefix: string, name: string): Promise<{ key: string; value: T | undefined }> => {
+  const key = `${prefix}${await projectRoot($)}`
+  const value = (await $.store.get(key)) as T | undefined
+  if (value !== undefined) return { key, value }
+  const old = (await $.store.get(`${prefix}${name}`)) as T | undefined
+  if (old === undefined) return { key, value }
+  await $.store.set(key, old)
+  await $.store.delete(`${prefix}${name}`)
+  return { key, value: old }
+}
+
 const think: Step = async ($, tick) => {
   tick.usage = await usageNow($)
   if (!tick.board) return undefined
-  const key = `memory:${tick.board.projectName}`
-  const memory = ((await $.store.get(key)) as Memory | undefined) ?? freshMemory()
+  const { key, value } = await byProject<Memory>($, 'memory:', tick.board.projectName)
+  const memory = value ?? freshMemory()
   if (live.refusedWake) {
     const { keys: refused, before } = live.refusedWake
     for (const reason of refused) delete memory.delivered[reason]
@@ -1323,8 +1336,8 @@ const closeStep = async ($: EngineInterface, tick: Tick) => {
 // The notifications, numbered and kept (the last twenty, across reloads), for the side bar to raise where the
 // system's own cannot reach: a VS Code window on a remote machine.
 const recordNotices = async ($: EngineInterface, project: string, toasts: Toast[]): Promise<Notice[]> => {
-  const key = `notices:${project}`
-  const kept = ((await $.store.get(key)) as { last: number; items: Notice[] } | undefined) ?? { last: 0, items: [] }
+  const { key, value } = await byProject<{ last: number; items: Notice[] }>($, 'notices:', project)
+  const kept = value ?? { last: 0, items: [] }
   if (toasts.length === 0) return kept.items
   const at = iso(await $.clock.now())
   let last = kept.last
