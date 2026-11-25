@@ -101,6 +101,8 @@ def test_tests_generated_vendored_mapped_and_non_code_files_are_exempt(repo, sim
     for path in [*EXEMPT, 'gen/unset.py']:
         repo.write(path, lines(9))
     repo.commit()
+    repo.write('.gitignore', 'ignored/\n')
+    repo.write('ignored/big.py', lines(9))  # untracked and ignored: never listed
     repo.write('pkg/grown.py', lines(9))
     result = repo.cli('sizes', '--json')
     assert sorted(flag['path'] for flag in json.loads(result.out)) == ['gen/unset.py', 'pkg/grown.py'], result.out
@@ -169,8 +171,44 @@ def test_loaded_by_path_under_another_name_its_siblings_import(tmp_path):
             'module = importlib.util.module_from_spec(spec)\n'
             'sys.modules[spec.name] = module\n'
             'spec.loader.exec_module(module)\n'
-            'print(module.testing_sizes.testing is module, callable(module.read_records))\n')
+            'print(module.testing_sizes._testing() is module, callable(module.read_records))\n')
     proc = subprocess.run([sys.executable, '-c', code, str(SKILL / 'testing.py')], cwd=tmp_path, capture_output=True,
                           text=True, env={**os.environ, 'PYTHONPATH': ''}, creationflags=NO_WINDOW)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.split() == ['True', 'True']
+
+
+def test_the_sizes_module_imports_first_without_a_cycle(tmp_path):
+    """`import testing_sizes` before testing has loaded: it reads testing only when a function runs."""
+    code = ('import sys\n'
+            'sys.path.insert(0, sys.argv[1])\n'
+            'import testing_sizes\n'
+            'print(testing_sizes.FileLines().soft == testing_sizes.SOFT_LINES, "testing" in sys.modules)\n')
+    proc = subprocess.run([sys.executable, '-c', code, str(SKILL)], cwd=tmp_path, capture_output=True, text=True,
+                          env={**os.environ, 'PYTHONPATH': ''}, creationflags=NO_WINDOW)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ['True', 'False']
+
+
+def test_nothing_to_test_still_prints_the_touched_flags(repo, simple_map):
+    repo.write_map(simple_map(fileLines=LIMITS))
+    base = repo.commit()
+    repo.write('docs/tool.py', lines(5))  # docs/** is no_tests: nothing to test
+    result = repo.cli('run', '--since', base)
+    assert result.code == 0 and 'NOTHING TO TEST' in result.out, result.out
+    assert f'SOFT 5 docs/tool.py {SHOWN}' in result.out.splitlines()
+
+
+def test_the_summary_names_files_checked_and_changed(mapped):
+    mapped.write('a/one.py', lines(1))
+    mapped.write('a/two.py', lines(1))
+    mapped.commit()
+    mapped.write('a/two.py', lines(2))
+    mapped.write('a/three.py', lines(1))  # untracked: changed too
+    last = mapped.cli('sizes').out.splitlines()[-1]
+    assert last.startswith('sizes: 3 code files checked, 2 changed since HEAD'), last
+
+
+@pytest.mark.parametrize('data, count', [(b'', 0), (b'a', 1), (b'a\n', 1), (b'a\r\nb', 2), (b'a\r\nb\r\n', 2)])
+def test_count_lines_with_and_without_a_last_newline_and_crlf(data, count):
+    assert testing_sizes.count_lines(data) == count

@@ -1634,10 +1634,13 @@ def _run(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': message}))
         return 2
+    plan.size_flags = testing_sizes.flagged(root, plan.touched, config.file_lines)
+    sizes_said = [testing_sizes.flag_text(flag, config.file_lines) for flag in plan.size_flags]  # exit unchanged
     if plan.nothing_to_test:
         report.data.update(scope=plan.scope, full=False, selected=[], not_running=plan.not_running,
-                           nothing_to_test=True)
-        report.say(f'testing.py run: {plan.scope}')
+                           nothing_to_test=True, sizeFlags=plan.size_flags)
+        for text in [f'testing.py run: {plan.scope}', *sizes_said]:
+            report.say(text)
         report.say('NOTHING TO TEST: no target reads the changed paths (nothing run, nothing proven)')
         for name, why in plan.not_running.items():
             if 'full tier' in why:
@@ -1655,15 +1658,14 @@ def _run(args: argparse.Namespace) -> int:
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root) is None:
             cannot[unit] = _cannot_start_reason(argv, os.environ)
 
-    plan.size_flags = testing_sizes.flagged(root, plan.touched, config.file_lines)
     report.data.update(scope=plan.scope, full=plan.full, selected=plan.units, not_running=plan.not_running,
                        sizeFlags=plan.size_flags)
     report.say(f'testing.py run: {plan.scope}; {len(to_run)} to run, {len(plan.reused)} reused, '
                f'{len(plan.not_running)} not running')
     for text in plan.notes:
         report.note(text)
-    for flag in plan.size_flags:  # never changes the exit code
-        report.say(testing_sizes.flag_text(flag, config.file_lines))
+    for text in sizes_said:
+        report.say(text)
     seen: set[int] = set()
     for unit in plan.units:
         record = plan.reused.get(unit)

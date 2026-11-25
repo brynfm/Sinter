@@ -79,7 +79,8 @@ def test_a_linked_skill_folder_keeps_the_layout(tmp_path):
     """Absolute, never resolved: the plugin's skill folder links elsewhere, the script still finds ~/.gemini/cide."""
     real = tmp_path / 'clone' / 'testing'
     real.mkdir(parents=True)
-    (real / 'testing.py').write_bytes(SCRIPTS[0].read_bytes())
+    for script in SCRIPTS[0].parent.glob('*.py'):  # testing.py imports its sibling modules
+        (real / script.name).write_bytes(script.read_bytes())
     linked = tmp_path / '.gemini' / 'config' / 'plugins' / 'cide' / 'skills' / 'testing'
     folder_link(real, linked)
     module = load_from(linked / 'testing.py', 'testing_through_a_link')
