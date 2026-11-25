@@ -1,0 +1,317 @@
+"""j172 D2-D4: the `canary` key, the proven branch `good` a canary's clean install moves (prove), the gate on other
+machines (gate). Tmp git repos only (init, commit, a bare origin, fetch): never the real repo's refs."""
+import json
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from helpers import ROOT, World
+from cidelib import antigravity, config, proven, rollback
+
+NOW = datetime(2026, 11, 25, 9, 30, 0)
+NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
+
+
+def git(cwd: Path, *args: str, check=True) -> str:
+    return subprocess.run(['git', '-c', 'user.name=Test Person', '-c', 'user.email=test@example.com',
+                           '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', '-c', 'pull.ff=only', *args],
+                          cwd=cwd, check=check, capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo: Path, text: str, name='file.txt') -> str:
+    (repo / name).write_text(text + '\n', encoding='utf-8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', text)
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+def with_origin(repo: Path) -> Path:
+    """A bare `origin` beside `repo` holding its main; origin/main fetched."""
+    origin = repo.parent / 'origin.git'
+    git(repo.parent, 'init', '-q', '--bare', '-b', 'main', str(origin))
+    git(repo, 'remote', 'add', 'origin', str(origin))
+    git(repo, 'push', '-q', 'origin', 'main')
+    git(repo, 'fetch', '-q', 'origin')
+    return origin
+
+
+def new_repo(folder: Path, origin=True) -> tuple:
+    """`folder` a repo with commit one; (folder, its sha); with a bare origin holding it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    git(folder, 'init', '-q', '-b', 'main')
+    one = commit(folder, 'one')
+    if origin:
+        with_origin(folder)
+    return folder, one
+
+
+def ref(repo: Path, name: str):
+    done = subprocess.run(['git', 'rev-parse', '--verify', '-q', name], cwd=repo, capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=False):
+    return proven.prove(repo, canary, harness, list(dirty), extensions_failed)
+
+
+def proven_line(sha: str) -> str:
+    return f'Proven: good = {sha[:7]} (share it: git push origin good).'
+
+
+# D2: the canary key.
+
+def test_no_repo_machine_list_sets_canary():
+    lists = sorted((ROOT / 'machines').glob('*.json'))
+    assert lists
+    for path in lists:
+        assert config.CANARY_KEY not in json.loads(path.read_text(encoding='utf-8-sig')), path.name
+
+
+def test_canary_is_read_on_every_list_load_path_and_absent_is_false(tmp_path):
+    world = World(tmp_path)
+    assert config.is_canary(config.load(world.cide, world.env, 'home')) is False  # the repo list: absent
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    assert config.is_canary(config.load(world.cide, world.env, 'home')) is True  # machine.local.json over its kind
+    own = world.cide_file('own.json', json.dumps({'system': 'windows', 'root': '{home}/dev', 'rules': ['one'],
+                                                  'canary': True}))
+    assert config.is_canary(config.load(world.cide, world.env, '', machine_file=own)) is True  # --machine-file
+    copy = config.local_list(config.harness_dirs(world.env, config.CLAUDE)[1])
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(own.read_bytes())
+    assert config.is_canary(config.load(world.cide, world.env, config.LOCAL)) is True  # the local copy
+
+
+def test_a_canary_that_is_not_true_or_false_is_refused(tmp_path):
+    world = World(tmp_path)
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': 'yes'}))
+    with pytest.raises(config.Refusal, match='"canary" in .*machine.local.json must be true or false'):
+        config.load(world.cide, world.env, 'home')
+
+
+# D3: prove.
+
+def test_a_tree_equal_to_origin_main_proves_origin_main_and_creates_good(tmp_path):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'commit', '-q', '--amend', '-m', 'same tree, own commit')
+    assert ref(repo, 'HEAD') != one
+    assert prove(repo) == [proven_line(one)]
+    assert ref(repo, 'refs/heads/good') == one
+
+
+def test_head_behind_origin_main_proves_head(tmp_path):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    commit(repo, 'two')
+    git(repo, 'push', '-q', 'origin', 'main')
+    git(repo, 'switch', '-q', '--detach', one)
+    assert prove(repo) == [proven_line(one)]
+    assert ref(repo, 'refs/heads/good') == one
+
+
+def test_a_head_off_origin_main_proves_nothing(tmp_path):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    side = git(repo, 'commit-tree', f'{one}^{{tree}}', '-p', one, '-m', 'origin moved on')
+    git(repo, 'push', '-q', 'origin', f'{side}:refs/heads/main')
+    commit(repo, 'local only')  # diverged: neither holds the other
+    assert prove(repo) == [NOT_PROVEN]
+    assert ref(repo, 'refs/heads/good') is None
+
+
+def test_good_moves_only_forward(tmp_path):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'update-ref', 'refs/heads/good', one)
+    two = commit(repo, 'two')
+    git(repo, 'push', '-q', 'origin', 'main')
+    assert prove(repo) == [proven_line(two)]  # behind: fast-forward
+    assert ref(repo, 'refs/heads/good') == two
+    git(repo, 'switch', '-q', '--detach', one)
+    kept = f'Proven: {one[:7]}; good stays at {two[:7]} (it moves only forward).'
+    assert prove(repo) == [kept]  # good ahead: left
+    assert ref(repo, 'refs/heads/good') == two
+    sideways = git(repo, 'commit-tree', f'{one}^{{tree}}', '-m', 'unrelated')
+    git(repo, 'update-ref', 'refs/heads/good', sideways)
+    assert prove(repo) == [f'Proven: {one[:7]}; good stays at {sideways[:7]} (it moves only forward).']
+    assert ref(repo, 'refs/heads/good') == sideways
+
+
+def test_no_proof_on_dirt_failed_extensions_a_non_canary_or_antigravity(tmp_path):
+    repo, _ = new_repo(tmp_path / 'CIDE')
+    assert prove(repo, dirty=['rules/one.md']) == []
+    assert prove(repo, extensions_failed=True) == []
+    assert prove(repo, canary=False) == []
+    assert prove(repo, harness=config.ANTIGRAVITY) == []
+    assert ref(repo, 'refs/heads/good') is None
+
+
+def test_a_folder_inside_another_repo_proves_nothing(tmp_path):
+    outer, _ = new_repo(tmp_path / 'outer', origin=False)
+    inner = outer / 'CIDE'
+    inner.mkdir()
+    commit(inner, 'inner')
+    with_origin(outer)
+    assert prove(inner) == []
+    assert ref(outer, 'refs/heads/good') is None
+
+
+def test_no_origin_main_proves_nothing(tmp_path):
+    repo, _ = new_repo(tmp_path / 'CIDE', origin=False)
+    assert prove(repo) == []
+    assert ref(repo, 'refs/heads/good') is None
+
+
+# D4: gate.
+
+def test_head_is_proven_by_its_tree_or_as_an_ancestor_of_origin_good(tmp_path):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'push', '-q', 'origin', 'main:good')
+    git(repo, 'commit', '-q', '--amend', '-m', 'same tree, own commit')
+    assert proven.gate(repo, False) == ([], True)  # by tree
+    git(repo, 'switch', '-q', '--detach', one)
+    two = commit(repo, 'two')
+    git(repo, 'push', '-q', 'origin', f'{two}:refs/heads/good')
+    git(repo, 'switch', '-q', '--detach', one)
+    assert proven.gate(repo, False) == ([], True)  # by ancestor
+
+
+def unproven_line(head: str, good: str, behind: str) -> str:
+    return (f'Not yet installed cleanly on the canary machine: {head[:7]}. Proven: origin/good = {good[:7]}{behind}. '
+            'Fetch it: git fetch origin good. Or wait for the canary install.')
+
+
+def test_an_unproven_head_gets_the_line_with_its_count(tmp_path, monkeypatch):
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'push', '-q', 'origin', 'main:good')
+    commit(repo, 'two')
+    three = commit(repo, 'three')
+    assert proven.gate(repo, False) == ([unproven_line(three, one, ' (2 commits behind HEAD)')], False)
+    git(repo, 'switch', '-q', '--detach', f'{three}~1')
+    two = ref(repo, 'HEAD')
+    assert proven.gate(repo, False) == ([unproven_line(two, one, ' (1 commit behind HEAD)')], False)
+    monkeypatch.setattr(proven, '_behind', lambda cide, good, head: None)  # rev-list failed: no count
+    assert proven.gate(repo, False) == ([unproven_line(two, one, '')], False)
+
+
+def test_no_origin_good_or_a_canary_means_no_gate(tmp_path):
+    repo, _ = new_repo(tmp_path / 'CIDE')
+    commit(repo, 'two')
+    assert proven.gate(repo, False) == ([], True)  # no origin/good
+    git(repo, 'push', '-q', 'origin', 'HEAD~1:refs/heads/good')
+    assert proven.gate(repo, False)[1] is False
+    assert proven.gate(repo, True) == ([], True)  # a canary
+
+
+def test_which_pull_forms_bring_origin_good(tmp_path):
+    """I7: `git pull` fetches every branch the clone tracks, origin/good too; `git pull origin main` updates only
+    origin/main. The gate line names `git fetch origin good` either way."""
+    canary, one = new_repo(tmp_path / 'canary')
+    origin = canary.parent / 'origin.git'
+    git(canary, 'push', '-q', 'origin', 'main:good')
+    for name in ('plain', 'named'):
+        git(tmp_path, 'clone', '-q', str(origin), name)
+    two = commit(canary, 'two')
+    git(canary, 'push', '-q', 'origin', 'main', 'main:good')
+    git(tmp_path / 'plain', 'pull', '-q')
+    git(tmp_path / 'named', 'pull', '-q', 'origin', 'main')
+    assert ref(tmp_path / 'plain', 'refs/remotes/origin/good') == two
+    assert ref(tmp_path / 'named', 'refs/remotes/origin/good') == one  # still the old one
+    git(tmp_path / 'named', 'fetch', '-q', 'origin', 'good')
+    assert ref(tmp_path / 'named', 'refs/remotes/origin/good') == two
+    assert 'Fetch it: git fetch origin good.' in unproven_line(two, one, '')
+
+
+# Through cide.py.
+
+def committed_world(tmp_path, canary=False) -> World:
+    world = World(tmp_path)
+    if canary:
+        world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    git(world.cide, 'init', '-q', '-b', 'main')
+    git(world.cide, 'add', '-A')
+    git(world.cide, 'commit', '-q', '-m', 'one')
+    with_origin(world.cide)
+    return world
+
+
+def test_a_canary_install_that_checks_clean_moves_good_before_the_check_line(tmp_path):
+    world = committed_world(tmp_path, canary=True)
+    head = ref(world.cide, 'HEAD')
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0, out
+    assert out.splitlines()[-2:] == [proven_line(head), 'Check: pass'], out
+    assert ref(world.cide, 'refs/heads/good') == head
+
+
+def test_a_machine_that_is_no_canary_moves_no_good(tmp_path):
+    world = committed_world(tmp_path)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and 'Proven' not in out, out
+    assert ref(world.cide, 'refs/heads/good') is None
+
+
+def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated(tmp_path, monkeypatch):
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
+    monkeypatch.setattr(antigravity, 'validate', lambda root: [])
+    world = World(tmp_path)
+    world.cide_file('skills/s/skill/SKILL.md', 'S')
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
+    for name in ('guard.py', 'hooks.json'):
+        world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    git(world.cide, 'init', '-q', '-b', 'main')
+    git(world.cide, 'add', '-A')
+    git(world.cide, 'commit', '-q', '-m', 'one')
+    with_origin(world.cide)
+    code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and 'Proven' not in out, out
+    assert ref(world.cide, 'refs/heads/good') is None
+    git(world.cide, 'push', '-q', 'origin', 'main:good')
+    (world.cide / config.LOCAL_LIST_DEFAULT).unlink()  # no longer the canary
+    git(world.cide, 'commit', '-q', '-am', 'two')
+    code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home')
+    assert code == 0 and 'Not yet installed cleanly on the canary machine' in out, out
+
+
+def test_an_unproven_install_plan_says_so_and_apply_refuses_unless_unproven(tmp_path):
+    world = committed_world(tmp_path)
+    one = ref(world.cide, 'HEAD')
+    git(world.cide, 'push', '-q', 'origin', 'main:good')
+    world.cide_file('rules/one.md', '# One\n\nNewer.\n')
+    git(world.cide, 'commit', '-q', '-am', 'two')
+    two = ref(world.cide, 'HEAD')
+    line = unproven_line(two, one, ' (1 commit behind HEAD)')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and line in out.splitlines(), out
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 1 and out.startswith(line) and '--unproven' in out and "only on the user's yes" in out, out
+    assert 'Nothing was written.' in out and not (world.claude / 'cide').exists()
+    assert world.run('install', '--machine', 'home', '--unproven')[0] == 1  # goes with --apply
+    code, out = world.run('install', '--machine', 'home', '--apply', '--unproven', now=NOW)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert b'Newer.' in world.live_bytes('CLAUDE.md')
+
+
+def test_without_origin_good_and_on_the_canary_there_is_no_gate(tmp_path):
+    world = committed_world(tmp_path)
+    world.cide_file('rules/one.md', '# One\n\nNewer.\n')
+    git(world.cide, 'commit', '-q', '-am', 'two')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and 'Not yet installed' not in out, out
+    git(world.cide, 'push', '-q', 'origin', 'HEAD~1:refs/heads/good')
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    git(world.cide, 'add', '-A')
+    git(world.cide, 'commit', '-q', '-m', 'the canary')
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and 'Not yet installed' not in out, out
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)  # HEAD not pushed: not proven
+    assert code == 0 and out.splitlines()[-2:] == [NOT_PROVEN, 'Check: pass'], out
+    git(world.cide, 'push', '-q', 'origin', 'main')
+    world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
+    code, out = world.run('install', '--machine', 'home', '--apply', '--uncommitted', now=NOW)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass' and 'Proven' not in out, out  # dirt: no proof
+    assert ref(world.cide, 'refs/heads/good') is None
+
+
+def test_rollback_reads_origin_good_from_proven(monkeypatch, tmp_path):
+    monkeypatch.setattr(proven, 'origin_good', lambda cide: 'f' * 40)
+    assert rollback._advice(tmp_path, 'a' * 40, 'b' * 40).endswith('git checkout origin/good')

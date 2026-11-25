@@ -90,6 +90,22 @@ provides when Claude Code opens here. It changes nothing until the user answers,
   path matters because the install records it and the mods are read from it.
 - An update first backs up everything it replaces, to `<claude>/cide/backup/`. A changed mod needs `/reload-plugins` in each
   open session; a newly installed one, VS Code's "Developer: Reload Window" (or a restart of the session).
+- Every install checks itself when it is done. Its last line is `Check: pass` or `Check: FAIL`, and the lines above a
+  FAIL say what is wrong.
+- `cide.py rollback` shows how it would undo the last install, and `cide.py rollback --apply` undoes it. A file or
+  setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
+  too, and your edit stays in the backup.
+
+## Home machine first
+
+One machine installs each update before the others: the owner's home PC, marked with `"canary": true` in its
+`machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub, the install marks that
+commit as proven on the branch `good`. Share it with `git push origin good`.
+
+The other machines install only what the home PC installed cleanly. When a clone is ahead of that, the plan says so and
+`--apply` refuses. Once the home PC has installed the same commit and shared `good`, `git fetch origin good` (or a plain
+`git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone with no
+`good` branch on GitHub installs as before.
 
 ## Removing CIDE
 
