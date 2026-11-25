@@ -13,7 +13,7 @@ from cidelib.config import Refusal, posix
 
 MISSING = owned_settings.MISSING
 FILE, SETTING, MACHINE_LIST = 'file', 'setting', 'machine_list'
-DONE_MARK = 'ROLLED-BACK.txt'  # a rollback's own folder, once all of it is written
+DONE_MARK = applying.ROLLBACK_DONE_MARK  # a rollback's own folder, once all of it is written
 NOTHING = 'The last change here was {what}: nothing to roll back (cide.py uninstall removes CIDE).'
 NOT_INSTALLED = 'CIDE is not installed here: no install record at {path}.'
 OUTSIDE = 'Extensions and the side bar are outside the install record: rollback leaves them as they are.'
