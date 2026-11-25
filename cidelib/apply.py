@@ -7,7 +7,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from cidelib import plan as planning
 from cidelib import proven
@@ -26,6 +26,9 @@ FIRST_BACKUP_MARK = 'BEFORE-CIDE.txt'
 FIRST_BACKUP_TEXT = ('This machine before CIDE was first installed: its files and settings.json as they were. Kept for '
                      'good; cide.py uninstall restores from here.\n')
 MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
+INSTALL_DONE_MARK = 'INSTALLED.txt'  # an install's folder once its record is written; none = it stopped (final I1)
+ROLLBACK_DONE_MARK = 'ROLLED-BACK.txt'  # a rollback's folder once all of it is written (rollback.DONE_MARK)
+MISSING_FILE = object()  # a folder where a file was written: never the state an install left
 BACKUP_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}_\d{6})(?:_(\d+))?')  # <date>_<time>, then _2, _3 in one second
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
@@ -132,6 +135,112 @@ def rollback_ready(ctx, made) -> bool:
         return False
     manifest = read_manifest(made)
     return manifest is not None and manifest.get('record_before') is not None
+
+
+def stopped_rollback(data: Path):
+    """Final M1: the newest backup folder when it is a rollback stopped part way (its manifest, no done mark); else
+    None. An install over it would call the half-reverted files edited and offer adopt (old bytes into CIDE)."""
+    folders = backup_folders(data)
+    manifest = read_manifest(folders[-1]) if folders else None
+    if manifest is None or not isinstance(manifest.get('rollback'), dict):
+        return None
+    return None if (folders[-1] / ROLLBACK_DONE_MARK).is_file() else folders[-1]
+
+
+def _stopped_install(ctx, record_file: Path):
+    """Final I1: (folder, manifest) of the install this apply finishes: the newest backup folder holds an install's
+    manifest (no `rollback` key, a record before it) without INSTALL_DONE_MARK, and its `record_before` is the record
+    on disk byte for byte (nothing finished since). None otherwise, or when an item cannot be read (no carry)."""
+    folders = backup_folders(ctx.data)
+    if not folders or not record_file.is_file() or (folders[-1] / INSTALL_DONE_MARK).is_file():
+        return None
+    manifest = read_manifest(folders[-1])
+    if (manifest is None or 'rollback' in manifest or not isinstance(manifest.get('record_before'), str)
+            or not isinstance(manifest.get('items'), list) or not all(map(_carriable, manifest['items']))):
+        return None
+    try:
+        if record_file.read_bytes() != manifest['record_before'].encode('utf-8'):
+            return None
+    except OSError:
+        return None
+    return folders[-1], manifest
+
+
+def _carriable(item) -> bool:
+    """A manifest item the carry can read: a setting with a key path, or a file / list copy whose id stays inside."""
+    if not isinstance(item, dict) or not isinstance(item.get('id'), str):
+        return False
+    if item.get('kind') == 'setting':
+        return isinstance(item.get('path'), list)
+    parts = PurePosixPath(item['id']).parts
+    return (item.get('kind') in ('file', 'machine_list') and bool(parts) and '\\' not in item['id']
+            and not PurePosixPath(item['id']).is_absolute() and '..' not in parts and ':' not in parts[0])
+
+
+def _live_state(ctx, item: dict, settings: dict):
+    """An item's state on this machine now, in its manifest's terms: a sha or None, a setting's value or MISSING."""
+    if item['kind'] == 'setting':
+        entry = owned_settings.Entry(item['id'].removeprefix('settings:'), tuple(item['path']), item.get('new'),
+                                     bool(item.get('hook')))
+        return owned_settings.read(settings, entry)
+    path = (ctx.data if item['kind'] == 'machine_list' else ctx.claude) / item['id']
+    return planning.sha(path.read_bytes()) if path.is_file() else None if not path.exists() else MISSING_FILE
+
+
+
+def _same_state(one, other) -> bool:
+    if any(each is owned_settings.MISSING or each is MISSING_FILE for each in (one, other)):
+        return one is other
+    return json.dumps(one, sort_keys=True) == json.dumps(other, sort_keys=True)
+
+
+def _carried(ctx, stopped, settings: dict) -> list:
+    """Final I1: the stopped install's items this machine still holds as it wrote them (live == `new`), its order.
+    Their `old` goes into this apply's manifest, so one rollback puts back the machine before the FIRST attempt; that
+    manifest carried its own predecessor's, so a chain of stops carries through."""
+    if stopped is None:
+        return []
+    states = [(item, item.get('new', owned_settings.MISSING) if item['kind'] == 'setting' else item.get('new_sha'))
+              for item in stopped[1]['items']]
+    return [item for item, new in states if _same_state(_live_state(ctx, item, settings), new)]
+
+
+def _merge_carried(carried: list, own: list) -> list:
+    """Carried items first, then this apply's; an id in both: one item, the carried `old` (the earliest state)."""
+    earlier = {item['id']: item for item in carried}
+    merged = []
+    for item in own:
+        first = earlier.get(item['id'])
+        if first is not None:
+            item = {key: value for key, value in item.items() if key not in ('old', 'old_sha')}
+            if item['kind'] == 'setting':
+                item.update({'old': first['old']} if 'old' in first else {})
+            else:
+                item['old_sha'] = first.get('old_sha')
+                if item['kind'] == 'file':
+                    item['action'] = ('add' if item['old_sha'] is None else 'remove' if item['new_sha'] is None
+                                      else 'replace')
+                item = {key: item[key] for key in ('id', 'kind', 'action', 'old_sha', 'new_sha') if key in item}
+        merged.append(item)
+    own_ids = {item['id'] for item in own}
+    return [item for item in carried if item['id'] not in own_ids] + merged
+
+
+def _carry_old_bytes(stopped_folder: Path, folder: Path, carried: list) -> None:
+    """The stopped install's copies of the carried items' old bytes, over this folder's (theirs are earlier); its
+    settings.json likewise when a setting is carried (none there: that install made the file)."""
+    for item in carried:
+        if item['kind'] != 'setting' and item.get('old_sha') is not None:
+            source = stopped_folder / item['id']
+            if source.is_file():
+                target = folder / item['id']
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read_bytes())
+    if any(item['kind'] == 'setting' for item in carried):
+        if (stopped_folder / 'settings.json').is_file():
+            shutil.copyfile(stopped_folder / 'settings.json', folder / 'settings.json')
+        else:
+            (folder / 'settings.json').unlink(missing_ok=True)
 
 
 def _before_cide(ctx, made: Path) -> str:
@@ -291,11 +400,14 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
     entries = [item for item in changing if item.entry is not None]
     claude_md = [item for item in changing if item.id == CLAUDE_MD]
     list_id = posix(local_list(ctx.data).relative_to(ctx.data))
+    stopped = None if first else _stopped_install(ctx, record_file)  # final I1: this apply finishes that one
     # Before any write: a settings.json that cannot be read refuses with nothing written; the manifest's `old` values.
-    live = owned_settings.load(ctx.claude / 'settings.json') if entries else {}
+    with_settings = entries or (stopped is not None and any(item['kind'] == 'setting' for item in stopped[1]['items']))
+    live = owned_settings.load(ctx.claude / 'settings.json') if with_settings else {}
+    carried = _carried(ctx, stopped, live)
     version = cide_version(ctx.cide)
     out, folder = [], None
-    if written or first:
+    if written or first or carried:
         folder = _backup(ctx, items if first else changing, now, first)
         if first:  # uninstall restores from this one (review M2), or a retried first apply's first (review M5)
             record.before_cide = _before_cide(ctx, folder)
@@ -303,15 +415,19 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             kept = folder / list_id
             kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_bytes(listed.old)
+        if carried:
+            _carry_old_bytes(stopped[0], folder, carried)
+        own = ([_file_change(item.id, item.old, item.new) for item in adds + removals] +
+               [_setting_change(item, live) for item in entries] +
+               [_file_change(item.id, item.old, item.new) for item in claude_md] +
+               ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
+                  'new_sha': _sha_or_none(listed.new)}] if listed is not None else []))
         manifest = {'record_before': record_file.read_bytes().decode('utf-8') if not first else None,
-                    'from_commit': record.commit or None, 'to_commit': version,
-                    'items': [_file_change(item.id, item.old, item.new) for item in adds + removals] +
-                             [_setting_change(item, live) for item in entries] +
-                             [_file_change(item.id, item.old, item.new) for item in claude_md] +
-                             ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
-                                'new_sha': _sha_or_none(listed.new)}] if listed is not None else [])}
+                    'from_commit': record.commit or None, 'to_commit': version, 'items': _merge_carried(carried, own)}
         (folder / MANIFEST).write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
         out.append(f'Backup: {posix(folder)}')
+        if carried:
+            out.append(f'Finishing the install stopped part way ({posix(stopped[0])}): one rollback undoes both.')
     at = ''  # what was being written when an OSError stopped the apply (D1)
     try:
         for item in adds:
@@ -351,6 +467,9 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
                            for item in items if item.entry is not None and item.new is not None}
         at = posix(record_file.relative_to(ctx.data))
         write_bytes(record_file, planning.record_json(record))
+        if folder is not None:  # final I1: without it, the next install carries this one's items
+            at = INSTALL_DONE_MARK
+            (folder / INSTALL_DONE_MARK).write_text(f'This install finished: {now.isoformat()}.\n', encoding='utf-8')
     except (OSError, Refusal) as error:  # the part written stays: the manifest is in the folder for rollback (D5)
         undo = ', or cide.py rollback' if rollback_ready(ctx, folder) else ''
         reason = str(error).replace(' Nothing was written.', '').rstrip('.')  # part was written by now

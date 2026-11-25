@@ -257,6 +257,36 @@ def test_a_rollback_undoes_the_part_an_interrupted_install_wrote(tmp_path, monke
     assert state(world) == before
 
 
+def test_stopped_installs_run_again_then_rolled_back_are_undone_whole(tmp_path, monkeypatch):
+    # Final I1: each retry carries the stopped run's written items (a chain of two stops),
+    # so one rollback puts back the machine as it was before the FIRST attempt; a second redoes the finished install.
+    world = World(tmp_path)
+    before = first_install(world)
+    change_cide(world)
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('c.py'))
+    code, out = world.run('install', '--apply', now=LATER)
+    assert code == 1 and out.splitlines()[-1].startswith('Check: FAIL: stopped at skills/s/c.py'), out
+    assert world.live_bytes('skills/s/a.py') == b'A2'
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    code, out = world.run('install', '--apply', now=LATEST)
+    assert code == 1 and out.splitlines()[-1].startswith('Check: FAIL: stopped at settings.json'), out
+    assert 'Finishing the install stopped part way (' in out and world.live_bytes('skills/s/b.py') is None
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    code, out = world.run('install', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    after = state(world)
+    assert (folder(world, LAST) / 'INSTALLED.txt').is_file() and not (folder(world, LATEST) / 'INSTALLED.txt').exists()
+    code, out = world.run('rollback', '--apply', now=datetime(2026, 10, 15, 9, 34, 0))
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == before  # a.py A, b.py back, c.py and skill t gone, settings, CLAUDE.md, the record
+    code, out = world.run('rollback', '--apply', now=datetime(2026, 10, 15, 9, 35, 0))
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == after
+
+
 def test_a_second_rollback_redoes_the_install(tmp_path):
     world = World(tmp_path)
     before, after = two_installs(world)
