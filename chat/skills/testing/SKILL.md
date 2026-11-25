@@ -31,6 +31,8 @@ No repository or test runner here: choose tests by reading the change.
 - `python <skill folder>/testing.py check-map`: every file's category; exit 1 while any path matches no target,
   `full_on` or `no_tests`.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
+- `python <skill folder>/testing.py sizes`: code files past the soft or hard line limit (`fileLines` in the map);
+  exit 1 when a file new or grown since HEAD (`--since REF`) is past hard: split it along a seam first.
 
 Exit codes: 0 = PASS, REUSED, or NOTHING TO TEST (no target reads the paths: nothing proven). 1 = a failure or
 timeout: fix it. 2 = map error, bad `--since`, nothing changed, or NOT COVERED paths: the reason says which.

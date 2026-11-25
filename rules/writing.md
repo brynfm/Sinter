@@ -8,6 +8,9 @@ Code (Claude is its reader): comments terse, same style; what, why, which constr
 or `docs/evidence/`; a design decision (feel, intent, the user's choices) not in that system's spec -> add it to the spec
 before cutting it; no comment that restates the code. Names clear, full-word, in the language's own convention (`isLoggedIn`, `retry_count`):
 never abbreviate to save tokens: cryptic names cause wrong edits. Trim a file's long comments when already editing it, never as a sweep across others' files.
+Code files: one reason to change each, behind a small interface. Past the soft line limit (`testing.py sizes`), split
+along that seam before adding more; a new or growing file never passes the hard limit. Generated code, data tables and
+tests are exempt. Never split code that belongs together just to shrink it.
 
 # Writing for people
 
