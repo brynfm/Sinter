@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Sequence
 
-import testing  # this running module: testing.py registers itself under that name before importing this one
-
 SOFT_LINES = 800   # past it: a warning, split on the next touch
 HARD_LINES = 2000  # past it: a new or grown file fails (exit 1); an unchanged one warns
 CODE_SUFFIXES = frozenset({'.py', '.pyw', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.c',
@@ -27,6 +25,13 @@ SPLIT_HINT = 'split along a seam (one reason to change per file) before adding m
 STATUS_ORDER = {'HARD': 0, 'SOFT': 1}
 
 
+def _testing() -> Any:
+    """testing.py's module, imported when a function runs: no import cycle at load. Run as a script, testing.py
+    registers itself under that name first, so this is the running module, never a second copy."""
+    import testing  # noqa: PLC0415
+    return testing
+
+
 @dataclass(frozen=True)
 class FileLines:
     soft: int = SOFT_LINES
@@ -36,6 +41,7 @@ class FileLines:
 
 def parse_limits(data: dict[str, Any]) -> FileLines:
     """The map's `fileLines` (absent: the defaults); raises testing.ConfigError with the reason."""
+    testing = _testing()
     raw = testing._check_keys(data.get('fileLines', {}), LIMIT_KEYS, 'fileLines')
     soft, hard = raw.get('soft', SOFT_LINES), raw.get('hard', HARD_LINES)
     for key, value in (('soft', soft), ('hard', hard)):
@@ -66,6 +72,7 @@ def _generated(root: Path, paths: Sequence[str]) -> set[str]:
     """Paths whose linguist-generated attribute is set or true, in ONE git call; git failing: none."""
     if not paths:
         return set()
+    testing = _testing()
     out = testing._git(root, 'check-attr', '-z', '--stdin', GENERATED_ATTRIBUTE,
                        stdin=b''.join(testing._encode(path) + b'\0' for path in paths))
     fields = out.split('\0') if out is not None else []
@@ -75,7 +82,7 @@ def _generated(root: Path, paths: Sequence[str]) -> set[str]:
 
 def checked_paths(root: Path, paths: Sequence[str], limits: FileLines) -> list[str]:
     """The code files among `paths` the limits apply to: tests, generated, vendored and the map's exempt aside."""
-    exempt = DEFAULT_EXEMPT + limits.exempt
+    exempt, testing = DEFAULT_EXEMPT + limits.exempt, _testing()
     code = [path for path in paths if is_code(path) and not testing.matches(exempt, path)]
     generated = _generated(root, code)
     return [path for path in code if path not in generated]
@@ -99,7 +106,7 @@ def _grew(root: Path, base: str | None, path: str, lines: int) -> bool:
     """New since base (no base: an unborn branch, every file new), or more lines than base's blob."""
     if base is None:
         return True
-    proc = testing._run_git(root, ['show', f'{base}:{path}'])
+    proc = _testing()._run_git(root, ['show', f'{base}:{path}'])
     if proc is None:  # git did not run: never fail a file on that
         return False
     return proc.returncode != 0 or lines > count_lines(proc.stdout)
@@ -120,6 +127,7 @@ def add_parser(commands: Any) -> None:
 
 
 def command(args: argparse.Namespace) -> int:
+    testing = _testing()
     root = testing.repo_root(Path.cwd())
     if root is None:
         print('sizes: not inside a git repository', file=sys.stderr)
@@ -151,6 +159,9 @@ def command(args: argparse.Namespace) -> int:
             print(flag_text(flag, limits))
         hard = sum(flag['status'] == 'HARD' for flag in flags) - grew
         soft = sum(flag['status'] == 'SOFT' for flag in flags)
-        print(f'sizes: {len(checked)} code files since {since} (soft {limits.soft}, hard {limits.hard}): '
+        changed = testing.changed_paths(root, since, None, None) if base is not None else None
+        count = len(set(checked) & set(changed.paths)) if changed is not None else len(checked)  # no commit: all new
+        print(f'sizes: {len(checked)} code files checked, {count} changed since {since} '
+              f'(soft {limits.soft}, hard {limits.hard}): '
               f'{grew} HARD+GREW, {hard} HARD, {soft} SOFT')
     return 1 if grew else 0

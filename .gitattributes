@@ -36,3 +36,9 @@
 /.claude/rules/knowledge.md export-ignore
 /.claude/rules/areas export-ignore
 /.claude/rules/areas/** export-ignore
+# Committed build output of the mods' TypeScript (mods/build/built.json lists it): `testing.py sizes` skips it.
+/mods/cide-look/extension.js linguist-generated
+/mods/coordinator/dashboard/app.js linguist-generated
+/mods/coordinator/roadmap/app.js linguist-generated
+/mods/vscode-board/board.js linguist-generated
+/mods/vscode-board/extension.js linguist-generated
