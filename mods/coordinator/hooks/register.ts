@@ -1191,7 +1191,7 @@ const heavy: Step = async ($, tick) => {
 // memory: and notices: by project path (j187): a folder name collides across projects and changes on a rename. A
 // value kept under the folder name (before j187) is read once, moved under the path, the old key deleted.
 const byProject = async <T>($: EngineInterface, prefix: string, name: string): Promise<{ key: string; value: T | undefined }> => {
-  const key = `${prefix}${await projectRoot($)}`
+  const key = `${prefix}${(await projectRoot($)).replace(/^[a-z]:/, drive => drive.toUpperCase())}` // VS Code says c:, the CLI C:
   const value = (await $.store.get(key)) as T | undefined
   if (value !== undefined) return { key, value }
   const old = (await $.store.get(`${prefix}${name}`)) as T | undefined
