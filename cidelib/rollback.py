@@ -204,6 +204,21 @@ def _dropped_marks(record_file: Path, record_goal: str) -> list:
     return [str(each) for each in live if each not in goal]
 
 
+def _later_commit(record_file: Path, manifest: dict):
+    """Final M2: the live record's commit when an install that wrote no file (so made no folder) wrote the record after
+    the newest change; None when the record holds that change's `to_commit`, or is its `record_before` (an install
+    stopped before its record)."""
+    try:
+        live = record_file.read_bytes()
+        commit = json.loads(live.decode('utf-8')).get('commit')
+    except (OSError, ValueError, AttributeError):
+        return None
+    if (not commit or 'to_commit' not in manifest or commit == manifest['to_commit']
+            or live == str(manifest.get('record_before')).encode('utf-8')):
+        return None
+    return commit
+
+
 def _verb(step: Step) -> str:
     return 'remove' if step.goal is None or step.goal is MISSING else 'put back'
 
@@ -251,10 +266,14 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
     head += [f'Skipped {posix(each)}: a change stopped before it wrote anything (no {applying.MANIFEST}); delete it by '
              f'hand.' for each in skipped]
     record_file = planning.record_path(data)
+    later = None if planned['finish'] else _later_commit(record_file, manifest)
+    if later:
+        head.append(f'The record was written again since that change, at {_short(later)}, by an install that wrote no '
+                    f'file: the rollback puts back the record from before that change.')
     marks = _dropped_marks(record_file, planned['record_goal'])
     tail = ([f'The record put back drops keep-local marks made since that change: {", ".join(marks)}. Mark each '
              f'again after: cide.py keep-local <path>.'] if marks else [])
-    tail += ([_advice(cide, planned['start'], planned['end'])] if planned['undone'] else []) + [OUTSIDE]
+    tail += ([_advice(cide, planned['start'], later or planned['end'])] if planned['undone'] else []) + [OUTSIDE]
     if not apply:
         lines = head + [f'  {_verb(step):<9} {step.item["id"]}' for step in writes if step not in edited]
         lines += [f'  {"edited":<9} {step.item["id"]}' for step in edited]

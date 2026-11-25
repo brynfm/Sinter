@@ -125,6 +125,29 @@ def test_a_rollback_without_apply_writes_nothing(tmp_path):
     assert state(world) == after and backups(world) == names
 
 
+def test_a_record_written_since_by_an_install_that_wrote_no_file_is_named(tmp_path):
+    world = World(tmp_path)  # final M2: rollback targets the last install that wrote a file; the later record goes too
+    version = world.cide / 'VERSION'
+    version.write_text('a' * 40 + ' 2026-10-15\n', encoding='utf-8')
+    first_install(world)
+    change_cide(world)
+    version.write_text('b' * 40 + ' 2026-10-15\n', encoding='utf-8')
+    assert world.run('install', '--apply', now=LATER)[0] == 0
+    version.write_text('c' * 40 + ' 2026-10-15\n', encoding='utf-8')
+    code, out = world.run('install', '--apply', now=LATEST)
+    assert code == 0 and 'Nothing to write; the record is up to date.' in out, out
+    assert backups(world)[-1] == folder(world, LATER).name
+    line = ('The record was written again since that change, at ccccccc, by an install that wrote no file: the '
+            'rollback puts back the record from before that change.')
+    for args in (('rollback',), ('rollback', '--apply')):
+        code, out = world.run(*args, now=LAST)
+        lines = out.splitlines()
+        assert code == 0 and line in lines, out
+        assert 'The next install puts ccccccc back. To stay back: git checkout aaaaaaa' in lines, out
+    code, out = world.run('rollback', now=LAST)  # the redo: its record is the one the rollback replaced
+    assert code == 0 and line not in out.splitlines(), out
+
+
 def test_a_discard_goes_with_apply_and_names_an_item_of_the_rollback(tmp_path):
     world = World(tmp_path)
     _, after = two_installs(world)
