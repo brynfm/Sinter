@@ -235,6 +235,7 @@ def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():
     expected = json.loads((ROOT / 'machines' / 'linux-sandbox.json').read_text(encoding='utf-8'))
     expected['rules'].remove('sandbox')
     expected['skills'].remove('redesign-page')  # review A-F11: one project's Dash GUI skill
+    assert set(linux['settings'].pop('hooks')) == {'WorktreeCreate', 'WorktreeRemove'}  # j188: not on the sandbox list
     assert linux == expected
     assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.claude-board']
 

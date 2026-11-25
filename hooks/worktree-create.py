@@ -13,11 +13,16 @@ again, nothing made; a locked one (git's `initializing`: an add stopped part way
 left with no worktree is attached as is (never -b/-B). `.worktreeinclude` and sparse checkout are not applied: a
 warning on stderr. Names with `/` are not supported (Claude Code's own mapping of them unread).
 Cannot fail open: without a printed path Claude Code has no worktree, so any error is a message on stderr, exit 1.
-Git calls only; `worktree add` may run LFS smudge or a post-checkout hook, which may reach the network. Not unlocked or
-locked: Claude Code leaves a hook's worktree to the WorktreeRemove hook (worktree-remove.py)."""
+j188, disk: an asset-heavy repo's trees took ~14 GB each (LFS files smudged), a Rust project's 22 trees 114 GiB.
+- `worktree add` runs with GIT_LFS_SKIP_SMUDGE=1: LFS files stay pointers; a note when the repo has any filter=lfs path.
+- Before adding (never on resume): refused when the checkout estimate (blob bytes of the tree checked out, `git ls-tree
+  -r -l`; an LFS file counts as its pointer) is over MAX_TREE_MB, or would leave the disk under MIN_FREE_GB free.
+Git calls only; a post-checkout hook may still run. Not unlocked or locked: Claude Code leaves a hook's worktree to the
+WorktreeRemove hook (worktree-remove.py)."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,17 +31,25 @@ NAME = re.compile(r'[A-Za-z0-9._-]{1,64}')  # one folder name: no separator, no 
 FOLDER = ('.claude', 'worktrees')  # where Claude Code puts them under the top level
 BRANCH_PREFIX = 'worktree-'  # Claude Code's branch for worktree NAME: worktree-NAME
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashes up for git under VS Code
+MAX_TREE_MB = 2048  # a tree whose checkout is estimated over this (MiB) is refused: the one source of the cap
+MIN_FREE_GB = 20  # a tree that would leave less than this free (GiB) on its disk is refused: the one source of the floor
+MB = 1024 * 1024
+GB = 1024 * MB
+SKIP_LFS = {'GIT_LFS_SKIP_SMUDGE': '1'}  # env for `worktree add`: git-lfs writes pointers, downloads nothing
+LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree for ones the task needs'
+FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
 
 
 class Refused(Exception):
     """A reason this hook makes no worktree: the message for stderr."""
 
 
-def git(cwd: str, *args: str) -> subprocess.CompletedProcess:
+def git(cwd: str, *args: str, extra_env: 'dict | None' = None) -> subprocess.CompletedProcess:
     # stdin closed: Git for Windows asks "Should I try again? (y/n)" on a held file only when it can read an answer
     try:
         return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8',
                               errors='replace', stdin=subprocess.DEVNULL,
+                              env=None if extra_env is None else {**os.environ, **extra_env},
                               creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     except OSError as error:  # no git on PATH, or cwd gone
         raise Refused(f'git could not run in {cwd}: {error}') from error
@@ -66,8 +79,46 @@ def warnings(root: str) -> list:
     return found
 
 
-def create(cwd: str, name: str) -> tuple:
-    """(the worktree's absolute path, made or found; notes for stderr); Refused when neither."""
+def megabytes(size: float) -> str:
+    return f'{size / MB:,.1f} MB' if size < 10 * MB else f'{size / MB:,.0f} MB'
+
+
+def checkout_bytes(root: str, rev: str) -> int:
+    """Estimated checkout size of `rev`: the sum of its tree's blob sizes (an LFS file: its pointer; a submodule: 0)."""
+    listed = git(root, 'ls-tree', '-r', '-l', '-z', rev)
+    if listed.returncode != 0:
+        raise Refused(f'git ls-tree {rev} failed in {root}: {listed.stderr.strip()}')
+    total = 0
+    for entry in listed.stdout.split('\0'):
+        fields = entry.partition('\t')[0].split()  # mode, type, object, size ('-' for a submodule)
+        if len(fields) == 4 and fields[3].isdigit():
+            total += int(fields[3])
+    return total
+
+
+def check_room(root: str, rev: str, max_tree_mb: float, min_free_gb: float, disk_usage) -> None:
+    """Refused when `rev`'s checkout is estimated over the cap, or would leave its disk under the free floor."""
+    estimate = checkout_bytes(root, rev)
+    if estimate > max_tree_mb * MB:
+        raise Refused(f'refused: the checkout of {rev} is estimated at {megabytes(estimate)} (tracked file bytes), over '
+                      f'the cap of {max_tree_mb} MB (MAX_TREE_MB in hooks/worktree-create.py): {FIX}')
+    free = disk_usage(root).free
+    if free - estimate < min_free_gb * GB:
+        raise Refused(f'refused: {free / GB:,.1f} GiB free on the disk of {root}, {(free - estimate) / GB:,.1f} GiB '
+                      f'after this tree (estimated {megabytes(estimate)}), under the floor of {min_free_gb} GiB '
+                      f'(MIN_FREE_GB in hooks/worktree-create.py): {FIX}')
+
+
+def has_lfs_paths(root: str) -> bool:
+    """Any tracked path with the filter=lfs attribute (git-lfs need not be installed)."""
+    listed = git(root, 'ls-files', '-z', ':(attr:filter=lfs)')
+    return listed.returncode == 0 and bool(listed.stdout.strip('\0'))
+
+
+def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: float = MIN_FREE_GB,
+           disk_usage=shutil.disk_usage) -> tuple:
+    """(the worktree's absolute path, made or found; notes for stderr); Refused when neither. The cap, the floor and
+    the disk reader are parameters for tests; the hook runs with the module's constants."""
     if '/' in name or '\\' in name:
         raise Refused(f'worktree name {name!r} refused: a name with "/" is not supported by the CIDE worktree hook')
     if not NAME.fullmatch(name) or name == '.' or '..' in name:
@@ -89,16 +140,21 @@ def create(cwd: str, name: str) -> tuple:
             return path, []  # resume by name
         raise Refused(f'{path} is already a worktree, not on branch {branch} or its folder gone: look by hand')
     notes = warnings(root)
-    if git(root, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0:
+    attach = git(root, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0
+    if attach:
         holder = [block['worktree'] for block in blocks if block.get('branch') == f'refs/heads/{branch}']
         if holder:
             raise Refused(f'branch {branch} is checked out in {holder[0]}: look by hand')
-        made = git(root, 'worktree', 'add', path, branch)  # no -b/-B: git refuses a branch checked out elsewhere
+    check_room(root, f'refs/heads/{branch}' if attach else 'HEAD', max_tree_mb, min_free_gb, disk_usage)
+    if attach:  # no -b/-B: git refuses a branch checked out elsewhere
+        made = git(root, 'worktree', 'add', path, branch, extra_env=SKIP_LFS)
         notes.append(f'attached existing branch {branch} (left with no worktree)')
     else:
-        made = git(root, 'worktree', 'add', '-b', branch, path, 'HEAD')
+        made = git(root, 'worktree', 'add', '-b', branch, path, 'HEAD', extra_env=SKIP_LFS)
     if made.returncode != 0:
         raise Refused(f'git worktree add {path} failed: {made.stderr.strip()}')
+    if has_lfs_paths(root):
+        notes.append(LFS_NOTE)
     return path, notes
 
 

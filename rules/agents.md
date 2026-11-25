@@ -63,6 +63,8 @@ Worktrees (each holds its own build output; only an unchanged one is removed by 
 - Parallel builds of a compiled project share one build folder (Rust: one `CARGO_TARGET_DIR` in every brief), else say
   the disk each takes before starting.
 - An agent in a worktree commits before it reports.
+- CIDE's WorktreeCreate hook keeps LFS files as pointers and refuses a tree over its size cap or below its
+  free-disk floor (constants in `hooks/worktree-create.py`): then run that agent in the main tree, one at a time.
 - Its work on the main branch and its task closed (no fix will resume it): the controller runs `sessions.py worktrees
   --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes only those idle a day. It reports what it keeps, never deletes that. The guard mod says after
   an Agent call what is removable.
