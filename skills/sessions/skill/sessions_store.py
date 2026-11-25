@@ -1672,6 +1672,17 @@ def external_job(conn: Connection, number: int) -> sqlite3.Row | None:
                             "jobs.owner WHERE jobs.id = ? AND jobs.origin = 'external'", (number,)).fetchone()
 
 
+def uncleared_externals(conn: Connection) -> list[sqlite3.Row]:
+    """Open outside jobs the coordinator has not cleared, oldest first, with their owner's conversation id: the
+    board's own read for its clearing lines (j58 T5), past _VISIBLE_JOB; the board shows them only to the coordinator
+    and the user."""
+    with classified(conn.path):
+        return conn.execute('SELECT jobs.id, jobs.origin, jobs.origin_name, jobs.title, sessions.conversation_id AS '
+                            'owner_id, sessions.name AS session_name FROM jobs JOIN sessions ON sessions.id = jobs.owner '
+                            "WHERE jobs.origin = 'external' AND jobs.cleared_at IS NULL AND jobs.closed_at IS NULL "
+                            'ORDER BY jobs.id').fetchall()
+
+
 def clear_external(conn: Connection, number: int, stamp: str) -> bool:
     """The coordinator clears an open uncleared outside job (j58): its target lists it from now on. False: no such row."""
     with classified(conn.path):

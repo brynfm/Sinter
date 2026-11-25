@@ -148,6 +148,8 @@ export type BoardJob = {
   createdAt: string
   plan: { file: string; task: number | null; done: number; total: number | null } | null
   origin: string
+  // j58: when the coordinator cleared outside work (origin 'external'); null for any other job. Absent in older data.
+  clearedAt?: string | null
   from: string | null
   current: boolean
   setAside: string | null
@@ -168,6 +170,9 @@ export type BoardJob = {
   finishedAt?: string | null
   history: BoardJobHistory[]
 }
+
+// One uncleared outside job on the board (j58): its id, the outside name that filed it, the session it is for.
+export type BoardOutside = { id: number; name: string; session: string; title: string }
 
 export type BoardJobFacts = {
   committed?: { count: number; last: string }
@@ -272,6 +277,11 @@ export type Board = {
   remote?: boolean
   // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
   askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null }
+  // j58: outside work (filed by a harness outside Claude Code) waiting for the coordinator's clear, oldest first, the
+  // first few (sessions.py BOARD_SHOWN), then how many more; only on the coordinator's and the user's board, else
+  // [] and 0. `title` cleaned, unescaped: outside text, unverified. Absent in older data.
+  outside?: BoardOutside[]
+  outsideMore?: number
   // The token view (sessions.py tokens, j743): read from the store, never a scan; null before the first scan or on
   // any read error. Absent in older data.
   tokens?: TokensSummary | null

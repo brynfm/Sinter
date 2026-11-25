@@ -46,6 +46,24 @@ FILED = "Filed j{id} for {session}: waits for the coordinator's clear."
 NUDGE = 'Carry on: sessions.py backlog has new work for you.'
 EMPTY_INBOX = 'No messages for {name}.'
 BOARD_LINE = 'from outside {name} -> {session} (unverified): "{title}" (external show j{id}; clear or drop)'
+BOARD_MORE = '+{n} more from outside'
+BOARD_SHOWN = 5  # uncleared outside jobs the board names one per line, oldest first; the rest counted in BOARD_MORE
+CUT_MARK = '...'
+
+
+def board_line(number: int, name: str, session: str, title: str, most: int) -> str:
+    """BOARD_LINE for one uncleared outside job: name and session one-lined, the title cleaned again with each `"`
+    escaped `\\"`. Longer than `most`: the title cut inside its quotes (CUT_MARK), never in an escape, so the handle
+    and the verbs stay on the line."""
+    name, session = _one_line(name) or 'unnamed', _one_line(session) or 'a session'
+    escaped = title_of(title).replace('"', '\\"')
+    line = BOARD_LINE.format(name=name, session=session, title=escaped, id=number)
+    over = len(line) - most
+    if over <= 0:
+        return line
+    kept = escaped[:max(0, len(escaped) - over - len(CUT_MARK))].rstrip('\\')  # a half escape: its backslash goes
+    return BOARD_LINE.format(name=name, session=session, title=kept + CUT_MARK, id=number)
+
 
 def _one_line(value: str) -> str:
     """A header field: sanitised, whitespace runs (newlines too) -> one space, so the header stays one line."""
