@@ -8,10 +8,11 @@ import os
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 import sessions_tokens
 from sessions_base import RecordsUnavailable, Refusal, State, load_records, record_state, this_machine_stamp
@@ -20,6 +21,12 @@ from sessions_tokens_jobs import project_key_of
 ORDER = ('Order: 1 rename the folder (yours, done)  2 this command  3 restart every Claude session in the project.')
 DOUBLE = ('A tokens scan after the history folder moved and before this command reads its transcripts again under '
           'the new name: this command keeps those rows and drops the old copies.')
+
+
+class Step(NamedTuple):
+    line: str
+    ok: bool
+    acted: bool = False  # history: moved or would; tokens: rewrote or would
 
 
 def testing_module(env: Mapping[str, str]) -> ModuleType:
@@ -64,21 +71,21 @@ def _move_line(source: Path, target: Path) -> str:
             else f'mv "{source}" "{target}"')
 
 
-def _testing_step(env: Mapping[str, str], old: Path, new: Path, apply: bool) -> tuple[str, bool]:
+def _testing_step(env: Mapping[str, str], old: Path, new: Path, apply: bool) -> Step:
     testing = testing_module(env)
     source = testing.record_base(env) / testing.record_key(old)
     target = testing.record_dir(new, env)
     if not source.is_dir():
-        return f'Testing record: none kept for the old folder ({source}): nothing to move.', True
+        return Step(f'Testing record: none kept for the old folder ({source}): nothing to move.', True)
     if target.is_dir() and any(target.iterdir()):
-        return (f'Testing record: refused: {target} already holds runs (a test run since the rename). Merge or delete '
-                f'one of the two by hand, then run this again.'), False
+        return Step(f'Testing record: refused: {target} already holds runs (a test run since the rename). Merge or '
+                    f'delete one of the two by hand, then run this again.', False)
     if not apply:
-        return f'Testing record: would move {source} to {target}.', True
+        return Step(f'Testing record: would move {source} to {target}.', True)
     if target.is_dir():
         target.rmdir()
     os.replace(source, target)
-    return f'Testing record: moved {source} to {target}.', True
+    return Step(f'Testing record: moved {source} to {target}.', True)
 
 
 def _live_in(root: Path, env: Mapping[str, str], old: Path) -> int | None:
@@ -93,30 +100,43 @@ def _live_in(root: Path, env: Mapping[str, str], old: Path) -> int | None:
 
 
 def _history_step(root: Path, env: Mapping[str, str], old: Path, new: Path, apply: bool,
-                  history: bool) -> tuple[str, bool]:
+                  history: bool) -> Step:
+    """Moved, or merged into a new folder a session there already made (transcripts are uuid-named): refused on a
+    name both hold."""
     projects = root / 'projects'
     source = _find(projects, project_key_of(old))
     if source is None:
-        return f'History: none under {projects / project_key_of(old)}: nothing to move.', True
-    target = projects / _moved_name(source.name, project_key_of(new))
-    by_hand = f'with every Claude session closed: {_move_line(source, target)}, then run this again'
-    if _find(projects, project_key_of(new)) is not None:
-        return (f'History: refused: {target} exists (a session ran in the new folder). By hand, with every Claude '
-                f'session closed: move the contents of {source} into it, delete {source}, then run this again.'), \
-            not history  # a refusal only when asked to move
+        return Step(f'History: none under {projects / project_key_of(old)}: nothing to move.', True)
+    existing = _find(projects, project_key_of(new))
+    target = existing or projects / _moved_name(source.name, project_key_of(new))
+    by_hand = (f'with every Claude session closed: move the contents of {source} into {target}, delete {source}, then '
+               f'run this again' if existing else
+               f'with every Claude session closed: {_move_line(source, target)}, then run this again')
     if not history:
-        return f'History: not moved (--history moves it). By hand, {by_hand}.', True
+        return Step(f'History: not moved (--history moves it). By hand, {by_hand}.', True)
+    if existing is not None:
+        held = {entry.name.casefold() for entry in existing.iterdir()}
+        clash = sorted(entry.name for entry in source.iterdir() if entry.name.casefold() in held)
+        if clash:
+            return Step(f'History: refused: {target} already holds {", ".join(clash[:5])}. By hand, {by_hand}.', False)
     pid = _live_in(root, env, old)
     if pid is not None:
         who = f'pid {pid}' if pid else 'unreadable records'
-        return f'History: refused: a running Claude session works in the old folder ({who}). By hand, {by_hand}.', False
+        return Step(f'History: refused: a running Claude session works in the old folder ({who}). By hand, {by_hand}.',
+                    False)
+    verb = 'merge' if existing else 'move'
     if not apply:
-        return f'History: would move {source} to {target}.', True
+        return Step(f'History: would {verb} {source} {"into" if existing else "to"} {target}.', True, True)
     try:
-        os.replace(source, target)
+        if existing is None:
+            os.replace(source, target)
+        else:
+            for entry in sorted(source.iterdir()):
+                os.replace(entry, target / entry.name)
+            source.rmdir()
     except OSError as error:
-        return f'History: refused: {error}. By hand, {by_hand}.', False
-    return f'History: moved {source} to {target}.', True
+        return Step(f'History: refused: {error}. By hand, {by_hand}.', False)
+    return Step(f'History: {verb}d {source} {"into" if existing else "to"} {target}.', True, True)
 
 
 def _old_paths(connection: sqlite3.Connection, slug: str) -> tuple[dict[str, set[str]], set[str]]:
@@ -151,60 +171,95 @@ def _rewrite(connection: sqlite3.Connection, moves: dict[str, str], dropped: set
         raise
 
 
-def _tokens_step(root: Path, old: Path, new: Path, apply: bool, now: datetime, history_moves: bool) -> tuple[str, bool]:
-    """Rewritten only once the history folder left the old name: else the next scan reads it again at the old paths
-    (rows kept, new keys) and counts it twice."""
-    projects, old_slug = root / 'projects', project_key_of(old)
-    still = _find(projects, old_slug)
-    if still is not None and (apply or not history_moves):
-        return (f'Tokens: not rewritten: the transcripts are still in {still}, where the next scan reads them; the '
-                'store follows the history folder.'), True
-    reader = sessions_tokens.read_store(root)
-    if reader is None:
-        return 'Tokens: no store yet: nothing to rewrite.', True
-    try:
-        found, every = _old_paths(reader, old_slug)
-        parents = {row[0] for row in reader.execute('SELECT DISTINCT parent_path FROM agent_links')
-                   if _same(row[0].split('/', 1)[0], old_slug)}
-    finally:
-        reader.close()
+class _Plan(NamedTuple):
+    moves: dict[str, str]  # old path -> new path
+    dropped: set[str]  # old paths deleted: the new path already kept, or another spelling of the same file moves
+    segment: str
+    counts: str
+    again: str
+
+
+def _plan(connection: sqlite3.Connection, projects: Path, old_slug: str, new: Path) -> _Plan | None:
+    found, every = _old_paths(connection, old_slug)
+    parents = {row[0] for row in connection.execute('SELECT DISTINCT parent_path FROM agent_links')
+               if _same(row[0].split('/', 1)[0], old_slug)}
     olds = set().union(*found.values()) | parents
     if not olds:
-        return f'Tokens: no rows under {old_slug}/: nothing to rewrite.', True
+        return None
     there = _find(projects, project_key_of(new))
     segment = there.name if there is not None else _moved_name(next(iter(olds)).split('/', 1)[0], project_key_of(new))
     moves = {path: segment + '/' + path.split('/', 1)[1] for path in olds}
     dropped = {path for path, moved in moves.items() if moved in every}
+    # one file under two spellings of the old segment (a case-only folder change): keep the one whose spelling the
+    # new segment carries, drop the rest: both already count the same file
+    by_target: dict[str, list[str]] = {}
+    for path in sorted(set(moves) - dropped):
+        by_target.setdefault(moves[path], []).append(path)
+    spellings = 0
+    for paths in by_target.values():
+        if len(paths) > 1:
+            keep = next((p for p in paths if _moved_name(p.split('/', 1)[0], project_key_of(new)) == segment), paths[0])
+            extra = [p for p in paths if p != keep]
+            dropped.update(extra)
+            spellings += len(extra)
     counts = f'{len(olds)} transcripts from {old_slug}/ to {segment}/'
     again = f'; {len(dropped)} read again under the new name since: the old rows dropped' if dropped else ''
+    if spellings:
+        again += f' ({spellings} the same file under another spelling of the old name)'
+    return _Plan(moves, dropped, segment, counts, again)
+
+
+def _tokens_step(root: Path, old: Path, new: Path, apply: bool, now: datetime, history_moves: bool) -> Step:
+    """Rewritten only once the history folder left the old name: else the next scan reads it again at the old paths
+    (rows kept, new keys) and counts it twice. --apply reads its plan under the scan lock: a scan just before it
+    may have read the moved transcripts already."""
+    projects, old_slug = root / 'projects', project_key_of(old)
+    still = _find(projects, old_slug)
+    if still is not None and (apply or not history_moves):
+        return Step(f'Tokens: not rewritten: the transcripts are still in {still}, where the next scan reads them; '
+                    'the store follows the history folder.', True)
     if not apply:
-        return f'Tokens: would rewrite {counts}, after a copy of tokens.db{again}.', True
+        reader = sessions_tokens.read_store(root)
+        if reader is None:
+            return Step('Tokens: no store yet: nothing to rewrite.', True)
+        try:
+            plan = _plan(reader, projects, old_slug, new)
+        finally:
+            reader.close()
+        if plan is None:
+            return Step(f'Tokens: no rows under {old_slug}/: nothing to rewrite.', True)
+        return Step(f'Tokens: would rewrite {plan.counts}, after a copy of tokens.db{plan.again}.', True, True)
+    path = sessions_tokens.db_path(root)
+    if not path.is_file():
+        return Step('Tokens: no store yet: nothing to rewrite.', True)
     holder = sessions_tokens._take_lock(root)
     if holder is not None:
-        return f'Tokens: refused: a tokens scan is running (pid {holder or "unknown"}): run this again when it ends.', False
+        return Step(f'Tokens: refused: a tokens scan is running (pid {holder or "unknown"}): run this again when it '
+                    'ends.', False)
     try:
-        path = sessions_tokens.db_path(root)
-        backup = path.with_name(f'tokens.db.bak-{now.strftime("%Y%m%d-%H%M%S")}')
-        source, copy = sqlite3.connect(path), sqlite3.connect(backup)
-        try:
-            source.backup(copy)
-        finally:
-            copy.close()
-            source.close()
         connection = sessions_tokens.open_store(root)
         try:
-            _rewrite(connection, moves, dropped, segment)
+            plan = _plan(connection, projects, old_slug, new)
+            if plan is None:
+                return Step(f'Tokens: no rows under {old_slug}/: nothing to rewrite.', True)
+            backup = path.with_name(f'tokens.db.bak-{now.strftime("%Y%m%d-%H%M%S")}')
+            copy = sqlite3.connect(backup)
+            try:
+                connection.backup(copy)
+            finally:
+                copy.close()
+            _rewrite(connection, plan.moves, plan.dropped, plan.segment)
         finally:
             connection.close()
     finally:
         sessions_tokens._release_lock(root)
-    return f'Tokens: rewrote {counts} (copy first: {backup}){again}.', True
+    return Step(f'Tokens: rewrote {plan.counts} (copy first: {backup}){plan.again}.', True, True)
 
 
-def _worktrees_step(old: Path, new: Path, apply: bool) -> tuple[str, bool]:
+def _worktrees_step(old: Path, new: Path, apply: bool) -> Step:
     admin = new / '.git' / 'worktrees'
     if not admin.is_dir() or not any(admin.iterdir()):
-        return 'Worktrees: none linked: nothing to repair.', True
+        return Step('Worktrees: none linked: nothing to repair.', True)
     moved: list[str] = []
     for entry in sorted(admin.iterdir()):
         try:
@@ -218,22 +273,23 @@ def _worktrees_step(old: Path, new: Path, apply: bool) -> tuple[str, bool]:
     command = ['git', '-C', str(new), 'worktree', 'repair', *moved]
     shown = f'git -C "{new}" worktree repair' + ''.join(f' "{path}"' for path in moved)
     if not apply:
-        return f'Worktrees: would run {shown}', True
+        return Step(f'Worktrees: would run {shown}', True)
     ran = subprocess.run(command, capture_output=True, text=True, timeout=120)
     said = (ran.stdout + ran.stderr).strip().replace('\n', '; ')[:300]
-    return f'Worktrees: ran {shown}: exit {ran.returncode}{": " + said if said else ""}', ran.returncode == 0
+    return Step(f'Worktrees: ran {shown}: exit {ran.returncode}{": " + said if said else ""}', ran.returncode == 0)
 
 
 def _left_lines(old: Path, new: Path) -> list[str]:
     key = old.as_posix()
+    root_key = key[0].upper() + key[1:] if key[1:2] == ':' else key  # the mod's byProject: drive letter upper-cased
     lines = [f'Coordinator mod (its own store, not changed): backup:{key} (the next backup runs at once), '
-             f'heldDones:{key} (Dones held there are never delivered), memory:{key} and notices:{key} (start fresh: '
-             'a notice already shown may show once more).']
+             f'heldDones:{key} (Dones held there are never delivered), memory:{root_key} and notices:{root_key} '
+             '(start fresh: a notice already shown may show once more).']
     try:
         text = (new / 'docs' / 'backup.md').read_text(encoding='utf-8')
     except OSError:
         return lines
-    names = (key.casefold(), str(old).casefold(), old.name.casefold())
+    names = (key.casefold(), str(old).casefold())  # path forms only: a bare folder name hits unrelated lines
     named = [f'  line {number}: {line.strip()}' for number, line in enumerate(text.splitlines(), 1)
              if any(name in line.casefold() for name in names)]
     return lines + (['docs/backup.md names the old folder (not changed):', *named] if named else [])
@@ -252,13 +308,21 @@ def run_rename_project(root: Path, env: Mapping[str, str], now: datetime, old_te
         raise Refusal(f'{old} still exists: rename the folder first (close its sessions), then run this.')
     print(f'rename-project: {old} -> {new}.' + ('' if apply else ' Dry run: nothing changed; --apply does it.'))
     print(ORDER)
-    steps = [_testing_step(env, old, new, apply)]
-    steps.append(_history_step(root, env, old, new, apply, history))
-    steps.append(_tokens_step(root, old, new, apply, now, steps[-1][0].startswith('History: would move')))
-    steps.append(_worktrees_step(old, new, apply))
-    for line, _ in steps:
-        print(line)
+    def done(name: str, step: Callable[[], Step]) -> Step:
+        """Each step's line printed as it ends; an error is its own line, so the moves before it still show."""
+        try:
+            result = step()
+        except Exception as error:  # noqa: BLE001 - any failure: reported, the next steps still run
+            result = Step(f'{name}: failed: {error}', False)
+        print(result.line, flush=True)
+        return result
+
+    testing = done('Testing record', lambda: _testing_step(env, old, new, apply))
+    moved = done('History', lambda: _history_step(root, env, old, new, apply, history))
+    tokens = done('Tokens', lambda: _tokens_step(root, old, new, apply, now, moved.acted))
+    worktrees = done('Worktrees', lambda: _worktrees_step(old, new, apply))
     for line in _left_lines(old, new):
         print(line)
-    print(DOUBLE)
-    return 0 if all(ok for _, ok in steps) or not apply else 2
+    if tokens.acted:
+        print(DOUBLE)
+    return 0 if all(step.ok for step in (testing, moved, tokens, worktrees)) else 2
