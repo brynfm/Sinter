@@ -143,3 +143,12 @@ test('j173: stops are counted per agent id, the oldest dropped past AGENT_STOPS_
   expect(stops.has('a2')).toBe(false)
   expect(agentStopped(stops, 'a1')).toBe(1) // dropped too: a fresh count, never a wrong "stuck"
 })
+
+test('j173 review M3: an agent that ends without an error starts its count again (usage-limit stops do not add up)', () => {
+  const stops = new Map<string, number>()
+  agentStopped(stops, 'a1')
+  agentStopped(stops, 'a1')
+  expect(agentStopped(stops, 'a1', false)).toBe(0)
+  expect(stops.has('a1')).toBe(false)
+  expect(agentStopped(stops, 'a1')).toBe(1)
+})

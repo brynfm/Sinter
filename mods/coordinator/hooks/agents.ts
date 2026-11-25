@@ -169,10 +169,15 @@ export const withJobLine = (prompt: string, job: number | null): string =>
 
 // j173 (SRE overload: retries that never stop feed the next outage): an agent's API-error stops, by id. At the
 // AGENT_STOPS_MAX-th its session is told to report it stuck, not resume it again. Insertion order = age; past
-// AGENT_STOPS_KEPT the oldest goes (a fresh count, never a wrong "stuck").
+// AGENT_STOPS_KEPT the oldest goes (a fresh count, never a wrong "stuck"). An end without an error clears it: stops
+// across usage windows of an agent that then ran on never add up to "stuck" (review M3).
 export const AGENT_STOPS_MAX = 3
 export const AGENT_STOPS_KEPT = 100
-export const agentStopped = (stops: Map<string, number>, id: string): number => {
+export const agentStopped = (stops: Map<string, number>, id: string, failed = true): number => {
+  if (!failed) {
+    stops.delete(id)
+    return 0
+  }
   const count = (stops.get(id) ?? 0) + 1
   stops.delete(id)
   stops.set(id, count)

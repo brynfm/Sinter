@@ -2311,8 +2311,8 @@ export const register: Register = (on, options) => {
       deskEnded(live.desk, live.agents, e.agentId)
       deskSeen($, e.agentId, 0, await $.clock.now(), true) // the total stays; the row leaves with this redraw
       reportAgents($)
-      if (failed !== null)
-        await tellAgentFailed($, agentFailedText(e.agentId, failed.description, failed.at, agentStopped(live.agentStops, e.agentId)))
+      const stops = agentStopped(live.agentStops, e.agentId, failed !== null)
+      if (failed !== null) await tellAgentFailed($, agentFailedText(e.agentId, failed.description, failed.at, stops))
     }
     ensureStarted($)
     return next(e)
