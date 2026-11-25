@@ -19,6 +19,7 @@ NOT_INSTALLED = 'CIDE is not installed here: no install record at {path}.'
 OUTSIDE = 'Extensions and the side bar are outside the install record: rollback leaves them as they are.'
 AGAIN = 'Run cide.py rollback --apply again to finish.'
 RECORD_ID = 'cide/installed.json'
+NOT_A_FILE = '<not a file>'  # T2 M2: a folder where an item's file goes; never a sha, so never source or goal
 
 
 @dataclass
@@ -57,7 +58,9 @@ def _live(claude: Path, data: Path, item: dict, settings: dict):
     if item['kind'] == SETTING:
         return owned_settings.read(settings, _entry(item))
     path = _path(claude, data, item)
-    return planning.sha(path.read_bytes()) if path.is_file() else None
+    if path.is_file():
+        return planning.sha(path.read_bytes())
+    return NOT_A_FILE if path.exists() else None
 
 
 def _states(item: dict) -> tuple:
@@ -216,6 +219,10 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
     edited = [step for step in steps if step not in back and not _same(step.live, step.source)]
     blocked = [step for step in edited if step.item['id'] not in discard]
     writes = [step for step in steps if step not in back]
+    not_files = [step.item['id'] for step in steps if step.item['kind'] != SETTING and step.live == NOT_A_FILE]
+    if apply and not_files:  # a file cannot replace it, and it is the user's: even --discard refuses
+        raise Refusal('Not a file now, so nothing was written: ' + ', '.join(not_files) + '. Move each away (rollback '
+                      'never deletes it), then run cide.py rollback --apply again.')
     for step in writes:
         if step.item['kind'] != SETTING and step.goal is not None:
             kept = planned['goal_folder'] / _relative(step.item['id'])
@@ -234,6 +241,9 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
         lines += [f'  {"put back":<9} {RECORD_ID}']
         if back:
             lines.append(f'Already as the rollback leaves them: {len(back)} (an install or rollback stopped part way).')
+        if not_files:
+            lines.append('Not a file now, so --apply refuses even with --discard: ' + ', '.join(not_files) + '. Move '
+                         'each away first.')
         if edited:
             lines.append('Edited since that change, so --apply refuses: ' + ', '.join(step.item['id'] for step in edited)
                          + '. To roll back anyway: --discard <id> for each (the edit is kept in the rollback\'s backup).')
