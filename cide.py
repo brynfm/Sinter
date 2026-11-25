@@ -5,7 +5,8 @@
     python cide.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
     python cide.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
     python cide.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
-    python cide.py install --apply --unproven   a commit the canary machine has not installed cleanly (user's yes only)
+    python cide.py install --apply --unproven   a commit the canary machine has not installed cleanly
+                                                (only on the user's yes)
     python cide.py install --harness antigravity ...   CIDE as a Google Antigravity plugin (~/.gemini)
     python cide.py status [--brief]           how this machine differs from CIDE
     python cide.py adopt ID                   keep this machine's edit: copy it into CIDE

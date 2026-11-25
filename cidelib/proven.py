@@ -50,9 +50,10 @@ def short(commit: str) -> str:
     return commit[:7]
 
 
-def _is_ancestor(cide: Path, older: str, newer: str) -> bool:
+def _is_ancestor(cide: Path, older: str, newer: str):
+    """True or False; None when git could not compare (no git, timeout, shallow history: any exit but 0 and 1)."""
     done = _git(cide, 'merge-base', '--is-ancestor', older, newer)
-    return done is not None and done.returncode == 0
+    return None if done is None or done.returncode not in (0, 1) else done.returncode == 0
 
 
 def _behind(cide: Path, good: str, head: str):
@@ -74,7 +75,7 @@ def prove(cide: Path, canary: bool, harness: str, dirty: list, extensions_failed
     head, main, head_tree, main_tree = found
     if head_tree == main_tree:
         commit = main
-    elif _is_ancestor(cide, head, main):
+    elif _is_ancestor(cide, head, main) is True:
         commit = head
     else:
         return [NOT_PROVEN]
@@ -87,12 +88,15 @@ def _move_good(cide: Path, commit: str) -> str:
     old = found[0] if found else None
     if old == commit:
         return PROVEN.format(short=short(commit))
-    if old is not None and not _is_ancestor(cide, old, commit):
+    forward = True if old is None else _is_ancestor(cide, old, commit)
+    if forward is None:
+        return NOT_MOVED.format(short=short(commit), reason=f'git could not compare {short(old)} and {short(commit)}.')
+    if not forward:
         return KEPT.format(short=short(commit), good=short(old))
     done = _git(cide, 'update-ref', '-m', 'cide install: proven on the canary', GOOD, commit, old or '')
     if done is None or done.returncode != 0:
         said = done.stderr.decode(errors='replace').strip().splitlines() if done is not None else []
-        return NOT_MOVED.format(short=short(commit), reason=said[0] if said else 'git did not run.')
+        return NOT_MOVED.format(short=short(commit), reason=said[0] if said else 'git did not run or did not finish.')
     return PROVEN.format(short=short(commit))
 
 
@@ -105,7 +109,7 @@ def gate(cide: Path, canary: bool) -> tuple:
     if found is None:
         return [], True
     head, good, head_tree, good_tree = found
-    if head_tree == good_tree or _is_ancestor(cide, head, good):
+    if head_tree == good_tree or _is_ancestor(cide, head, good) is True:
         return [], True
     count = _behind(cide, good, head)
     behind = '' if count is None else f' ({count} commit{"" if count == 1 else "s"} behind HEAD)'

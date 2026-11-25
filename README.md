@@ -104,8 +104,8 @@ commit as proven on the branch `good`. Share it with `git push origin good`.
 
 The other machines install only what the home PC installed cleanly. When a clone is ahead of that, the plan says so and
 `--apply` refuses. Once the home PC has installed the same commit and shared `good`, `git fetch origin good` (or a plain
-`git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone with no
-`good` branch on GitHub installs as before.
+`git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone that has
+never fetched a `good` branch installs as before.
 
 ## Removing CIDE
 

@@ -135,6 +135,46 @@ def test_good_moves_only_forward(tmp_path):
     assert ref(repo, 'refs/heads/good') == sideways
 
 
+def test_good_moved_by_another_writer_before_the_update_is_never_moved_back(tmp_path, monkeypatch):
+    # Review M1: update-ref gets the old value it read, so a move in between makes it fail, not overwrite.
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'update-ref', 'refs/heads/good', one)
+    two = commit(repo, 'two')
+    git(repo, 'push', '-q', 'origin', 'main')
+    three = git(repo, 'commit-tree', f'{two}^{{tree}}', '-p', two, '-m', 'three')
+    real = proven._git
+
+    def racing(cide, *args):
+        if args[0] == 'update-ref':
+            git(repo, 'update-ref', 'refs/heads/good', three)  # the other writer
+        return real(cide, *args)
+    monkeypatch.setattr(proven, '_git', racing)
+    line, = prove(repo)
+    assert line.startswith(f'Proven: {two[:7]}; good not moved: '), line
+    assert ref(repo, 'refs/heads/good') == three
+
+
+def test_a_git_error_while_comparing_or_updating_says_so(tmp_path, monkeypatch):
+    # Review M2: merge-base exit 1 = not an ancestor; any other code or no git = could not compare.
+    repo, one = new_repo(tmp_path / 'CIDE')
+    git(repo, 'update-ref', 'refs/heads/good', one)
+    two = commit(repo, 'two')
+    git(repo, 'push', '-q', 'origin', 'main')
+    real = proven._git
+    broken = {}
+
+    def failing(cide, *args):
+        return broken[args[0]](args) if args[0] in broken else real(cide, *args)
+    monkeypatch.setattr(proven, '_git', failing)
+    for result in (None, subprocess.CompletedProcess([], 128, b'', b'fatal: shallow')):
+        broken['merge-base'] = lambda args, result=result: result
+        assert prove(repo) == [f'Proven: {two[:7]}; good not moved: git could not compare {one[:7]} and {two[:7]}.']
+    del broken['merge-base']
+    broken['update-ref'] = lambda args: None
+    assert prove(repo) == [f'Proven: {two[:7]}; good not moved: git did not run or did not finish.']
+    assert ref(repo, 'refs/heads/good') == one
+
+
 def test_no_proof_on_dirt_failed_extensions_a_non_canary_or_antigravity(tmp_path):
     repo, _ = new_repo(tmp_path / 'CIDE')
     assert prove(repo, dirty=['rules/one.md']) == []
