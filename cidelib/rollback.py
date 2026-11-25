@@ -188,6 +188,17 @@ def _advice(cide: Path, start, end) -> str:
             f'--unproven only on the user\'s yes')
 
 
+def _dropped_marks(record_file: Path, record_goal: str) -> list:
+    """T2 M4: keep-local marks the live record holds and the record put back lacks (keep-local and adopt write no
+    backup, so nothing else names them)."""
+    try:
+        live = json.loads(record_file.read_text(encoding='utf-8')).get('keep_local') or []
+        goal = json.loads(record_goal).get('keep_local') or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(each) for each in live if each not in goal]
+
+
 def _verb(step: Step) -> str:
     return 'remove' if step.goal is None or step.goal is MISSING else 'put back'
 
@@ -234,7 +245,11 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
                                  else [])
     head += [f'Skipped {posix(each)}: a change stopped before it wrote anything (no {applying.MANIFEST}); delete it by '
              f'hand.' for each in skipped]
-    tail = ([_advice(cide, planned['start'], planned['end'])] if planned['undone'] else []) + [OUTSIDE]
+    record_file = planning.record_path(data)
+    marks = _dropped_marks(record_file, planned['record_goal'])
+    tail = ([f'The record put back drops keep-local marks made since that change: {", ".join(marks)}. Mark each '
+             f'again after: cide.py keep-local <path>.'] if marks else [])
+    tail += ([_advice(cide, planned['start'], planned['end'])] if planned['undone'] else []) + [OUTSIDE]
     if not apply:
         lines = head + [f'  {_verb(step):<9} {step.item["id"]}' for step in writes if step not in edited]
         lines += [f'  {"edited":<9} {step.item["id"]}' for step in edited]
@@ -252,7 +267,6 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
         raise Refusal('Edited since that change, so nothing was written: ' +
                       ', '.join(step.item['id'] for step in blocked) + '. To roll back anyway: cide.py rollback '
                       '--apply --discard <id> for each (the edit is kept in the rollback\'s backup).')
-    record_file = planning.record_path(data)
     done_in = folder if planned['finish'] else _new_folder(claude, data, folder, manifest, planned, writes, now)
     if planned['finish']:
         _keep_discarded(claude, data, folder, [step for step in writes if step in edited])
