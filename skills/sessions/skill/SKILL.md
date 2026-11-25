@@ -9,7 +9,7 @@ The user runs one Claude session per part of a project, so each keeps its contex
 
 - Run it with the `sessions` tool (`args`: the words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
-- The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in your context: read that file now.
+- The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
 - **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen`, `job new "<title>"` or `job j<id> --merge j<id>`.
 
@@ -102,7 +102,7 @@ The first line must stand alone: the receiver's preview shows only it. Carry eve
 
     sessions.py register --note "<Part>: <what you own: systems, folders, docs>. Not: <neighbouring things another session owns>."
 
-- Write it yourself, folding in the user's hint. One or two lines, at most 300 characters. Name other sessions by name, never by address.
+- Write the note yourself, folding in the user's hint. One or two lines, at most 300 characters. Name other sessions by name, never by address.
 - Register when your row says `No note yet` or the conversation changed, when your work settles outside your note, or the user asks.
 - After `/clear`, register once the user has renamed the conversation.
 - A running session's note already claims your part: tell the user; claim nothing.
@@ -117,7 +117,7 @@ When the listing says this project is not set up:
 2. Draft the project part: how work is checked and committed here, a few lines from CLAUDE.md and README, under `## This project`. None applies: leave it out. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask.
 4. On their yes, run it again without `--dry-run`. It writes `.claude/rules/sessions.md` and `.claude/session-roles/` (gitignored) in this session's project, whatever the shell's folder.
-5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session the coordinator and suggest others (§8).
+5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session the coordinator and to suggest others (§8).
 
 When `sessions.py check` flags the agreement or how long conversations are kept: `sessions.py setup --refresh --dry-run`, show the user; on their yes, without `--dry-run`.
 

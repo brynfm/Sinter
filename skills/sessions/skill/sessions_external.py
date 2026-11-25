@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -217,6 +218,11 @@ UNREAD_FULL = ('{name} has {most} replies it has not read, the most one name may
                '(inbox --external {name}).')
 PRIVATE = ('The text holds a name this project keeps private (private-names.local.txt): a reply to an outside agent '
            'carries none.')
+PRIVATE_NOT_UTF8 = ('private-names.local.txt is not UTF-8 text, so a reply cannot be checked for private names: save it '
+                    'as UTF-8, then send again.')
+NEEDS_EXTERNAL = 'Outside Claude Code, send names its sender: add --external NAME (a name sessions.py external lists).'
+REPLY_UNREADABLE = ("Could not read Claude Code's session records, so this session cannot be named as the reply's "
+                    'sender: tell the user in one line.')
 REPLY_PREFIX = 'external:'
 INSIDE =('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
           '--job "<one line>".')
@@ -407,13 +413,27 @@ def private_names(project: Path) -> list[str]:
         lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
     except OSError:
         return []
+    except UnicodeDecodeError as error:  # fail closed: an unreadable list checks nothing
+        raise Refusal(PRIVATE_NOT_UTF8) from error
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
     return [kept for kept in (name[1:] if name[:1] in ('~', '!') else name for name in names) if kept.strip()]
 
 
+# blank-rendering letters NFKC keeps (Hangul fillers) and marks that join nothing visible (CGJ, variation selectors)
+_BLANK = frozenset([0x3164, 0x115F, 0x1160, 0x034F, *range(0xFE00, 0xFE10)])
+
+
+def _comparable(text: str) -> str:
+    """A copy for the private-name check only (stored text unchanged): NFKC folds fullwidth and other look-alike
+    forms; marks (Mn), formats (Cf) and _BLANK dropped, so nothing invisible splits a name; casefolded."""
+    normal = unicodedata.normalize('NFKC', text)
+    return ''.join(char for char in normal
+                   if ord(char) not in _BLANK and unicodedata.category(char) not in ('Mn', 'Cf')).casefold()
+
+
 def _holds_private(project: Path, text: str) -> bool:
-    folded = text.casefold()
-    return any(name.casefold() in folded for name in private_names(project))
+    folded = _comparable(text)
+    return any(name and name in folded for name in map(_comparable, private_names(project)))
 
 
 def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str | None, text_file: str | None,
@@ -422,8 +442,8 @@ def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str
     inbox reads it. Outside readers are untrusted: the text is cleaned, capped, refused when it holds a private name;
     at most UNREAD_PER_NAME wait per name."""
     if not to.startswith(REPLY_PREFIX):
-        raise Refusal(NOT_REPLY)
-    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
+        raise Refusal(NOT_REPLY if 'CLAUDE_CODE_SESSION_ID' in env else NEEDS_EXTERNAL)
+    caller = _session_caller(root, env, unreadable=REPLY_UNREADABLE)
     name = to[len(REPLY_PREFIX):].strip()
     if not valid_name(name):
         raise Refusal(BAD_NAME.format(name=_one_line(name)))
@@ -443,6 +463,8 @@ def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str
     directory = build_directory(root, env, now, state_of, caller=caller)
     from_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
         caller.session_id[:8]
+    if _holds_private(caller.root, from_name):  # the header reaches the outside reader too: the id instead
+        from_name = caller.session_id[:8]
     with _writing(caller.root) as conn:
         if name not in store.externals(conn):  # removed since the check above: the write decides
             raise Refusal(UNREGISTERED.format(name=name))
