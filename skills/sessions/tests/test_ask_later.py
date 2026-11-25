@@ -70,7 +70,7 @@ def _session(conn, sid):
 
 def test_schema_16_logs_a_new_ask_once_and_a_reinsert_logs_nothing(tmp_path):
     conn = _made(tmp_path)
-    assert store.SCHEMA_VERSION == 16
+    assert store.SCHEMA_VERSION >= 16
     store.begin_write(conn)
     key = _session(conn, SID_A)
     conn.execute("INSERT INTO asks (session, id, run, why, at) VALUES (?, 1, '', 'Which map?', 't1')", (key,))
@@ -96,7 +96,7 @@ def test_a_schema_15_database_upgrades_with_asks_kept_and_the_log_backfilled(tmp
     store.begin_write(conn)
     store.upgrade(conn, store.version(conn))
     store.commit(conn)
-    assert store.version(conn) == 16
+    assert store.version(conn) == store.SCHEMA_VERSION
     assert [tuple(row) for row in conn.execute('SELECT id, run, why, at, later FROM asks')] == [
         (4, 'git push', 'Push?', 't4', 0)]
     assert [tuple(row) for row in conn.execute('SELECT session, id, at, run, why FROM ask_log')] == [

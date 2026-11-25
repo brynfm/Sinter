@@ -20,7 +20,7 @@ from pathlib import Path
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -64,7 +64,7 @@ _JOBS_V4 = """CREATE TABLE jobs_v4 (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner INTEGER NOT NULL REFERENCES sessions(id),
         title TEXT NOT NULL, text TEXT NOT NULL,
-        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log', 'next')),
+        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log', 'next', 'external')),
         origin_from INTEGER REFERENCES sessions(id), origin_id TEXT, origin_name TEXT NOT NULL DEFAULT '',
         owner_name TEXT,
         created_at TEXT NOT NULL, closed_at TEXT,
@@ -83,23 +83,32 @@ _JOB_INDEXES = ('CREATE INDEX jobs_open ON jobs (owner, origin) WHERE closed_at 
                 'CREATE UNIQUE INDEX jobs_current ON jobs (owner) WHERE current = 1')
 
 
-def _rebuild_jobs(conn: Connection) -> None:
-    """3 -> 4 (R51): jobs remade with origin `next` and `next_rank`; ids, the id sequence, job_history and the
-    indexes kept. The drop deletes the sequence's row and the copy sets it to max(id): the old value is read first.
-    Foreign keys were never enforced, so a broken reference is old data: said, kept."""
+def _remake_jobs(conn: Connection, table: str, create: str, indexes: Iterable[str], columns: str | None = None) -> None:
+    """jobs replaced by `table`, which `create` makes: `columns` copied (None: each column both tables hold; a test's
+    hand-made older table may lack some); ids, the id sequence, the rows naming jobs(id) and `indexes` kept. The drop
+    deletes the sequence's row and the copy sets it to max(id): the old value is read first. Foreign keys were never
+    enforced, so a broken reference is old data: said, kept. The file's one DROP of jobs (test_job_store guards it)."""
     if conn.execute('PRAGMA foreign_keys').fetchone()[0]:  # the drop deletes every row: job_history's key would
         raise RuntimeError('The jobs rebuild needs foreign keys off (connect leaves them off).')  # refuse it
     found = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'jobs'").fetchone()
-    old = found['seq'] if found is not None else 0
-    conn.execute(_JOBS_V4)
-    conn.execute(f'INSERT INTO jobs_v4 ({_JOB_COLUMNS}) SELECT {_JOB_COLUMNS} FROM jobs')
+    old = found[0] if found is not None else 0
+    conn.execute(create)
+    if columns is None:
+        held = {row[1] for row in conn.execute('PRAGMA table_info(jobs)')}
+        columns = ', '.join(row[1] for row in conn.execute(f'PRAGMA table_info({table})') if row[1] in held)
+    conn.execute(f'INSERT INTO {table} ({columns}) SELECT {columns} FROM jobs')
     conn.execute('DROP TABLE jobs')
-    conn.execute('ALTER TABLE jobs_v4 RENAME TO jobs')
+    conn.execute(f'ALTER TABLE {table} RENAME TO jobs')
     raise_job_sequence(conn, old)
-    for statement in _JOB_INDEXES:
+    for statement in indexes:
         conn.execute(statement)
     for problem in conn.execute('PRAGMA foreign_key_check').fetchall():
         print(f'sessions.db: {tuple(problem)} names a missing row; kept as it was', file=sys.stderr)
+
+
+def _rebuild_jobs(conn: Connection) -> None:
+    """3 -> 4 (R51): jobs remade with origin `next` and `next_rank`; job_history kept."""
+    _remake_jobs(conn, 'jobs_v4', _JOBS_V4, _JOB_INDEXES, _JOB_COLUMNS)
 
 
 def _list_status_lines(conn: Connection) -> None:
@@ -150,7 +159,7 @@ SCHEMA = (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner INTEGER NOT NULL REFERENCES sessions(id),
         title TEXT NOT NULL, text TEXT NOT NULL,
-        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log')),
+        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log', 'external')),
         origin_from INTEGER REFERENCES sessions(id), origin_id TEXT, origin_name TEXT NOT NULL DEFAULT '',
         owner_name TEXT,
         created_at TEXT NOT NULL, closed_at TEXT,
@@ -169,6 +178,7 @@ SCHEMA = (
 
 # 4 -> 5 (projects spec): a delivery date, its reason, tasks linked from any session, task-after-task holds.
 # Foreign keys stay off (the jobs rebuild needs them off): sessions.py checks every reference before it writes.
+_JOBS_PROJECT_INDEX = 'CREATE INDEX jobs_project ON jobs (project) WHERE project IS NOT NULL'
 _PROJECTS = (
     """CREATE TABLE projects (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -188,7 +198,7 @@ _PROJECTS = (
     """CREATE TABLE job_after (
         job INTEGER NOT NULL REFERENCES jobs(id), after INTEGER NOT NULL REFERENCES jobs(id),
         PRIMARY KEY (job, after), CHECK (job <> after))""",
-    'CREATE INDEX jobs_project ON jobs (project) WHERE project IS NOT NULL',
+    _JOBS_PROJECT_INDEX,
 )
 
 # Schema 6 (analysis and design spec): a project's documents folder, absolute or relative to the workspace root.
@@ -276,11 +286,50 @@ def _ask_log(conn: Connection) -> None:
     conn.execute('INSERT OR IGNORE INTO ask_log (session, id, at, run, why) SELECT session, id, at, run, why FROM asks')
 
 
+# Schema 17 (j58, cross-harness inbox): jobs remade (SQLite cannot alter a CHECK): origin `external` = filed by an
+# outside harness; `cleared_at`, `cleared_by` = the coordinator cleared it. Columns in an upgraded table's order:
+# _JOBS_V4's, schema 5's project and phase, schema 11's model and effort, then the two new.
+_JOBS_V17 = """CREATE TABLE jobs_v17 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner INTEGER NOT NULL REFERENCES sessions(id),
+        title TEXT NOT NULL, text TEXT NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log', 'next', 'external')),
+        origin_from INTEGER REFERENCES sessions(id), origin_id TEXT, origin_name TEXT NOT NULL DEFAULT '',
+        owner_name TEXT,
+        created_at TEXT NOT NULL, closed_at TEXT,
+        closed_how TEXT CHECK (closed_how IN ('done', 'dropped', 'merged')),
+        backlog_order INTEGER,
+        stage TEXT NOT NULL DEFAULT 'intake' CHECK (stage IN
+            ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')),
+        stage_at TEXT, current INTEGER NOT NULL DEFAULT 0, set_aside TEXT,
+        plan_file TEXT, plan_task INTEGER, plan_done INTEGER, plan_total INTEGER,
+        next_rank INTEGER,
+        project INTEGER REFERENCES projects(id),
+        phase TEXT CHECK (phase IS NULL OR phase IN ('analysis', 'design', 'build', 'rollout')),
+        model TEXT, effort TEXT,
+        cleared_at TEXT, cleared_by TEXT CHECK (cleared_by IN ('coordinator')),
+        CHECK (next_rank IS NULL OR (current = 0 AND closed_at IS NULL)))"""
+# An outside harness's name, once added; the coordinator's messages to one, read_at NULL until it reads them.
+_INBOX = (
+    'CREATE TABLE IF NOT EXISTS externals (name TEXT PRIMARY KEY, added_at TEXT NOT NULL)',
+    """CREATE TABLE IF NOT EXISTS outbox (
+        id INTEGER PRIMARY KEY, to_name TEXT NOT NULL, from_session TEXT NOT NULL, from_name TEXT NOT NULL,
+        text TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT)""",
+)
+
+
+def _rebuild_jobs_v17(conn: Connection) -> None:
+    """16 -> 17: jobs remade from _JOBS_V17 by its own columns, each copied by name; job_history, job_after and
+    job_facts kept (ids kept)."""
+    _remake_jobs(conn, 'jobs_v17', _JOBS_V17, (*_JOB_INDEXES, _JOBS_PROJECT_INDEX))
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
-    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,)}
+    11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
+    16: (_rebuild_jobs_v17, *_INBOX)}
 
 
 class StoreError(Exception):
@@ -400,6 +449,9 @@ def create(conn: Connection) -> None:
         _decisions(conn)
         _key_flag(conn)
         _ask_log(conn)
+        _rebuild_jobs_v17(conn)  # the upgrade's own step: a fresh table and an upgraded one alike
+        for statement in _INBOX:
+            conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
