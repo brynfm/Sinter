@@ -320,6 +320,20 @@ def test_an_antigravity_record_is_refused(tmp_path):
                               'written.\n')
 
 
+def test_a_damaged_record_is_put_back_by_a_rollback(tmp_path):
+    world = World(tmp_path)  # final M5: rollback reads the record as bytes only; it is the command that mends it
+    before, _ = two_installs(world)
+    record = world.claude / 'cide' / 'installed.json'
+    record.write_bytes(b'{"machine": "home", broken')
+    code, out = world.run('install', now=LATEST)
+    assert code == 1, out  # the parsed load still refuses everything else
+    code, out = world.run('rollback', now=LATEST)
+    assert code == 0 and out.splitlines()[-1] == 'Roll it back: cide.py rollback --apply', out
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    assert state(world) == before
+
+
 def test_no_record_is_refused(tmp_path):
     world = World(tmp_path)
     code, out = world.run('rollback', now=NOW)
