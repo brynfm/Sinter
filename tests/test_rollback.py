@@ -174,6 +174,21 @@ def test_a_removed_path_made_again_refuses_until_discarded(tmp_path):
     assert state(world) == before
 
 
+def test_a_removed_path_made_again_as_a_folder_refuses_even_with_discard(tmp_path):
+    # T2 M2: a file cannot be written over a folder, and the folder is the user's: refused before any write
+    world = World(tmp_path)
+    _, after = two_installs(world)
+    world.live_file('skills/s/b.py/mine.txt', 'mine')
+    after['skills/s/b.py'], after['skills/s/b.py/mine.txt'] = None, b'mine'
+    names = backups(world)
+    code, out = world.run('rollback', now=LATEST)
+    assert code == 0 and 'skills/s/b.py' in out.split('Not a file now')[1], out
+    for extra in ([], ['--discard', 'skills/s/b.py']):
+        code, out = world.run('rollback', '--apply', *extra, now=LATEST)
+        assert code == 1 and out.startswith('Not a file now, so nothing was written: skills/s/b.py.'), out
+        assert state(world) == after and backups(world) == names
+
+
 def test_a_newest_folder_without_a_manifest_is_refused(tmp_path):
     # an older CIDE's install: its folder holds no apply.json, and it wrote the record after making the folder
     world = World(tmp_path)
