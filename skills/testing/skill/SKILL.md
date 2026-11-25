@@ -6,7 +6,7 @@ description: Use when giving a project its test map, when a test run flags OVER 
 # testing: run what a change can affect; reuse a passed run on identical content
 
 Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is absent), from the project folder.
-Tiers (targeted per step and task, full at key gates): the `testing` rule. Here: the map, the routine.
+Tiers: the `testing` rule. Here: the map, the routine.
 
 **Role:** the project's `tests` session (else the only session) owns `.claude/tests.json`, the budgets, slow and flaky
 tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's feature-test findings to their owners.
@@ -18,8 +18,10 @@ tests, the test lines in its CLAUDE.md, CI test rules. Hands another session's f
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
+- `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
+  (`--since REF`). `run` lists changed ones.
 
-**Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST (no target reads the paths). 1 = a failure or timeout: fix it.
+**Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED paths: the reason says.
 3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed.
 
@@ -28,11 +30,11 @@ paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tes
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `CIDE_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`): `runs.jsonl`, `status.json`, logs. Reuse = same content id, this machine, within `reuse_max_age_hours` (24). `CIDE_TESTS_NOW`: test clock, never in a real run.
+**Record** (per machine, uncommitted): `{claude}/cide/tests/<repo>/` (`CIDE_TESTS_DIR`). Reuse = same content id, within `reuse_max_age_hours`. `CIDE_TESTS_NOW`: test clock, never in a real run.
 
-**Flags** -> check mode: OVER BUDGET (past `budget_minutes` or `budget_seconds`), SLOWER (1.5x
+**Flags** -> check mode: OVER BUDGET (past a budget), SLOWER (1.5x
 its recent median), FELL BACK (full_on forced full runs), CHECK DUE (30 days since `checked`, or a raised flag).
 
-**Modes**, read only the file for the job:
+**Modes** (read only the job's file):
 1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.
 2. `${CLAUDE_SKILL_DIR}/check.md`: a flag is raised, or CHECK DUE.

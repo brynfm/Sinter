@@ -22,6 +22,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    `.gitattributes`, CI): a change forces the full tier and joins every reuse id. `shared_inputs`: files every target
    reads (a shared conftest, a toolchain pin).
    `tool_versions` / `env_keys`: tool versions and env values a result depends on (joins every reuse id).
+   `fileLines` (optional): `{"soft": N, "hard": N, "exempt": [globs]}` replaces the `sizes` command's line limits
+   (defaults: `SOFT_LINES`, `HARD_LINES` in testing_sizes.py); `exempt` adds to its tests, generated, vendored globs.
 6. Full tier: the gate script's real command -> `full.command`, `covers` = `"all"` or the target names it runs (read
    the script, not its name). No such script -> omit `command`: the full tier runs every target. The gate's own checks:
    tests' temp = a folder of the run's (TEMP/TMP or TMPDIR, set after the compile, gone with the run), and a passing

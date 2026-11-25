@@ -66,6 +66,7 @@ Kind of project (mix where it spans two):
 **Code** (web, desktop, game, tool): the stacks skill's `INDEX.md` picks the stack by realm in step 3; the stack's
 entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 1's list). A
 package it ships (installer, bundle): building it and starting the result is a gate.
+Split code by area from the start, one reason to change per file; `testing.py sizes` checks file length.
 
 **Work system / deployment**: start at project-analysis (need, options, the user's decision), then project-design,
 then production-change for each rollout. Gates are the deployment's own checks: config lint, a test-environment
