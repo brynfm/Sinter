@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -185,19 +186,62 @@ def _is_build(path: str) -> bool:
     return (path.endswith('/') and name in BUILD_FOLDERS) or name.endswith(BUILD_SUFFIXES)
 
 
+def _entry_is_link(entry: os.DirEntry[str]) -> bool:
+    """A symlink or a junction (os.path.islink says False for a junction, so os.walk went through it: j188 review)."""
+    if entry.is_symlink():
+        return True
+    if sys.version_info >= (3, 12):
+        return entry.is_junction()
+    attributes = getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0)
+    return entry.is_dir(follow_symlinks=False) and bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _path_is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    if sys.version_info >= (3, 12):
+        return os.path.isjunction(path)
+    try:
+        attributes = getattr(path.lstat(), 'st_file_attributes', 0)
+    except OSError:
+        return False
+    return path.is_dir() and bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _walk(top: Path) -> tuple[int, int]:
+    """(files, bytes) under folder `top`, sizes from the folder reads' own data (Windows: no call per file). A symlink
+    or junction is neither followed nor counted (pnpm's junctions: files twice; one to an outside store: all of it)."""
+    files = size = 0
+    folders = [str(top)]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if _entry_is_link(entry):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            folders.append(entry.path)
+                        else:
+                            size += entry.stat(follow_symlinks=False).st_size
+                            files += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return files, size
+
+
 def _measure(root: Path, paths: Sequence[str]) -> tuple[int, int]:
-    """(files, bytes) under the ignored entries `paths`; what cannot be read counts for nothing."""
+    """(files, bytes) under the ignored entries `paths`; what cannot be read counts for nothing. An entry that is itself
+    a link counts as one file of the link's own size, never followed."""
     files = size = 0
     for path in paths:
         target = root / path
-        if target.is_dir() and not target.is_symlink():
-            for folder, _, names in os.walk(target):
-                for name in names:
-                    try:
-                        size += (Path(folder) / name).lstat().st_size
-                        files += 1
-                    except OSError:
-                        pass
+        if target.is_dir() and not _path_is_link(target):
+            walked_files, walked_size = _walk(target)
+            files += walked_files
+            size += walked_size
         else:
             try:
                 size += target.lstat().st_size
@@ -212,7 +256,7 @@ def _megabytes(size: int) -> str:
 
 
 def _size_on_disk(tree: AgentWorktree) -> int:
-    """Bytes of the whole tree folder (its `.git` is a small file; symlinks not followed); 0 once it is gone."""
+    """Bytes of the whole tree folder (its `.git` is a small file; links not followed); 0 once it is gone."""
     return _measure(tree.path, ['.'])[1]
 
 
