@@ -666,6 +666,16 @@
           "action": "copy"
         },
         {
+          "path": "testing_records.py",
+          "source": "skills/testing/skill/testing_records.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_sizes.py",
+          "source": "skills/testing/skill/testing_sizes.py",
+          "action": "copy"
+        },
+        {
           "path": "adopt.md",
           "source": "skills/testing/skill/adopt.md",
           "action": "chat",
