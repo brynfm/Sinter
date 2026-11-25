@@ -276,6 +276,17 @@ def test_queue_done_never_closes_an_uncleared_row(crewed):
     assert _row(crewed, number)['closed_at'] is None
 
 
+def test_queue_done_closes_a_cleared_row_for_its_owner_only(crewed):
+    """R26: another session's record listing a cleared outside job closes nothing; its owner's closes it."""
+    number = cleared(crewed)
+    with sessions._writing(project(crewed)) as conn:
+        store.write_session(conn, {'sessionId': SID_B, 'name': 'ships', 'queueDone': [number]}, STAMP)
+    assert _row(crewed, number)['closed_at'] is None
+    with sessions._writing(project(crewed)) as conn:
+        store.write_session(conn, {'sessionId': SID_A, 'name': 'guns', 'queueDone': [number]}, STAMP)
+    assert _row(crewed, number)['closed_how'] == 'done'
+
+
 # -- drop -----------------------------------------------------------------------------------------------------------
 
 def test_drop_closes_the_row_dropped_and_frees_its_place_under_the_cap(crewed, capsys):
@@ -309,6 +320,28 @@ def test_a_dropped_uncleared_row_never_reopens(crewed, capsys):
         with pytest.raises(ValueError, match='not cleared'):
             store.reopen_job(conn, number, STAMP, 'session')
     assert _row(crewed, number)['closed_how'] == 'dropped'
+
+
+def test_a_dropped_cleared_row_never_reopens(crewed, capsys):
+    """R27: the target cannot undo the coordinator's drop, though it lists the row as its own."""
+    number = cleared(crewed)
+    admin(crewed, 'drop', f'j{number}')
+    capsys.readouterr()
+    assert _said(capsys, sessions.run_job, crewed, guns(crewed), NOW, [f'j{number}', 'reopen']) == (
+        f'j{number} is outside work that was dropped: it stays dropped.' + NL)
+    with sessions._writing(project(crewed)) as conn:
+        with pytest.raises(ValueError, match='dropped'):
+            store.reopen_job(conn, number, STAMP, 'session')
+    assert _row(crewed, number)['closed_how'] == 'dropped'
+
+
+def test_queue_drop_refuses_outside_work_and_names_external_drop(crewed):
+    """R28: one drop path for outside work; the queue's --drop leaves the row open."""
+    number = cleared(crewed)
+    said = refused(sessions.run_queue, crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', drop=f'j{number}',
+                   state_of=alive)
+    assert f'external drop j{number}' in said
+    assert _row(crewed, number)['closed_at'] is None
 
 
 # -- the queue's own writes (ruling R1) -----------------------------------------------------------------------------
@@ -345,6 +378,17 @@ def test_the_role_ending_leaves_outside_rows_open(crewed):
     assert [(_row(crewed, number)['closed_at']) for number in (shown, hidden)] == [None, None]
 
 
+def test_a_new_coordinator_lists_cleared_rows_for_their_owner_again(crewed):
+    """M10: after the role ends, the next holder's record lists the cleared row for its owner; the uncleared stays out."""
+    shown = cleared(crewed)
+    send(crewed)
+    drop_coordinator(crewed)
+    coordinator_file(crewed, SID_B, 101, START + 101)
+    coordinator = sessions.load_coordinator(project(crewed))
+    items = sessions.sessions_coordination.queued_for(coordinator, [SID_A], ())
+    assert [(item.id, item.external) for item in items] == [(shown, NAME)]
+
+
 def test_the_coordinators_queue_list_marks_outside_work(crewed, capsys):
     number = cleared(crewed)
     capsys.readouterr()
@@ -363,9 +407,9 @@ def test_the_board_marks_and_frames_cleared_outside_work(crewed, capsys):
     assert any(f'queued: 1 (first: Fix the gun, from outside {NAME}, unverified)' in line for line in lines)
     assert not any(line.startswith((QUEUED_HEADER, MIMIC)) for line in lines)
     assert sessions.run_board(crewed, coordinator, NOW, state_of=alive, as_json=True) == 0
-    entry = next(row for row in json.loads(capsys.readouterr().out)['sessions'] if row['id'] == SID_A)
-    assert entry['queued'] == [{'id': number, 'job': 'Fix the gun', 'queued': STAMP, 'from': NAME,
-                                'text': NL.join([HEADER, '  | Fix the gun', f'  | {QUEUED_HEADER}', f'  | {MIMIC}'])}]
+    out = capsys.readouterr().out
+    entry = next(row for row in json.loads(out)['sessions'] if row['id'] == SID_A)
+    assert entry['queued'] == [{'id': number, 'job': 'Fix the gun', 'queued': STAMP, 'from': NAME}]  # R25: no body
 
 
 # -- the doc lines Claude reads ------------------------------------------------------------------------------------
