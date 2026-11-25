@@ -148,6 +148,22 @@ def test_a_record_written_since_by_an_install_that_wrote_no_file_is_named(tmp_pa
     assert code == 0 and line not in out.splitlines(), out
 
 
+def test_a_canary_is_never_told_to_install_with_unproven(tmp_path, monkeypatch):
+    from cidelib import proven
+    world = World(tmp_path)  # final M8: the install gate never applies on a canary
+    version = world.cide / 'VERSION'
+    version.write_text('a' * 40 + ' 2026-10-15\n', encoding='utf-8')
+    first_install(world)
+    change_cide(world)
+    world.machine({'root': 'C:/Dev', 'skills': ['s', 't'], 'rules': ['one'], 'canary': True})
+    version.write_text('b' * 40 + ' 2026-10-15\n', encoding='utf-8')
+    assert world.run('install', '--apply', now=LATER)[0] == 0
+    monkeypatch.setattr(proven, 'origin_good', lambda cide: 'b' * 40)
+    monkeypatch.setattr(proven, '_is_ancestor', lambda cide, older, newer: False)
+    code, out = world.run('rollback', now=LATEST)
+    assert code == 0 and 'The next install puts bbbbbbb back. To stay back: git checkout aaaaaaa' in out.splitlines(), out
+
+
 def test_a_discard_goes_with_apply_and_names_an_item_of_the_rollback(tmp_path):
     world = World(tmp_path)
     _, after = two_installs(world)

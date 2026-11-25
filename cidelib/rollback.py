@@ -180,9 +180,10 @@ def _plan(claude: Path, data: Path, folder: Path, manifest: dict) -> dict:
             'title': title, 'undone': result, 'install': install, 'start': start, 'end': end}
 
 
-def _advice(cide: Path, start, end) -> str:
-    """M8: the next install puts the undone commit back; how to stay back."""
-    good = proven.origin_good(cide)
+def _advice(cide: Path, start, end, canary: bool = False) -> str:
+    """M8: the next install puts the undone commit back; how to stay back. The install gate (proven.gate) never
+    applies on a canary or without origin/good: no origin/good checkout and no --unproven there (final M8)."""
+    good = None if canary else proven.origin_good(cide)
     token = str(end).split()[0] if end else ''
     back = f'The next install puts {_short(end)} back.'
     if good and not (token and good.startswith(token)):
@@ -241,7 +242,7 @@ def _changed(step: Step) -> dict:
     return {'id': item['id'], 'kind': FILE, 'action': action, 'old_sha': step.live, 'new_sha': step.goal}
 
 
-def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) -> list:
+def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now, canary: bool = False) -> list:
     folder, manifest, skipped = _target(data)
     planned = _plan(claude, data, folder, manifest)
     steps = planned['steps']
@@ -275,7 +276,8 @@ def main(claude: Path, data: Path, cide: Path, apply: bool, discard: list, now) 
     marks = _dropped_marks(record_file, planned['record_goal'])
     tail = ([f'The record put back drops keep-local marks made since that change: {", ".join(marks)}. Mark each '
              f'again after: cide.py keep-local <path>.'] if marks else [])
-    tail += ([_advice(cide, planned['start'], later or planned['end'])] if planned['undone'] else []) + [OUTSIDE]
+    tail += ([_advice(cide, planned['start'], later or planned['end'], canary)] if planned['undone'] else []) + \
+        [OUTSIDE]
     if not apply:
         lines = head + [f'  {_verb(step):<9} {step.item["id"]}' for step in writes if step not in edited]
         lines += [f'  {"edited":<9} {step.item["id"]}' for step in edited]
