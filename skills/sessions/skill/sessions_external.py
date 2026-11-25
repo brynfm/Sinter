@@ -15,7 +15,7 @@ from typing import Any
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
-    AGREEMENT, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX)
+    AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX)
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator
 from sessions_directory import build_directory, Caller, find_caller, resolve_session, _session_caller, UnknownSession
 from sessions_files import _input_text, load_session_files, _reading, _writing
@@ -184,8 +184,10 @@ def in_process_chain(pid: int) -> bool:
 
 # -- the commands: external (the registry), send --external (work in) ------------------------------------------------
 
-ADMIN_ONLY = ("external add and remove are the coordinator's: run them in the coordinator's own window, on the "
-              "user's word.")
+ADMIN_ONLY = ("external add, remove, show, clear and drop are the coordinator's: run them in the coordinator's own "
+              "window; add and remove on the user's word.")
+NO_OUTSIDE_JOB = 'There is no outside job j{id} (the board lists them: external show j<id>).'
+JOB_ACTIONS = ('show', 'clear', 'drop')
 BAD_NAME = '{name} is not an outside name: harness:role, lowercase letters, digits and hyphens, each part 1-32.'
 NAMES_FULL = 'This project keeps {most} outside names, the most it may: remove one first (external remove <name>).'
 NO_EXTERNAL_NAMES = "No outside names here: the coordinator adds one (external add <harness:role>) on the user's word."
@@ -214,11 +216,13 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
         if name_or_job is not None:
             raise Refusal('external takes add NAME or remove NAME; alone it lists the names.')
         return _list_names(root, env)
-    if action not in ('add', 'remove'):
-        raise Refusal(f'external takes add or remove, not {_one_line(action)}.')
+    if action not in ('add', 'remove', *JOB_ACTIONS):
+        raise Refusal(f'external takes add, remove, show, clear or drop, not {_one_line(action)}.')
     if name_or_job is None:
-        raise Refusal(f'external {action} takes a name: harness:role.')
+        raise Refusal(f'external {action} takes ' + ('a job: j<id>.' if action in JOB_ACTIONS else 'a name: harness:role.'))
     project = _coordinator_project(root, env, state_of, in_chain)
+    if action in JOB_ACTIONS:
+        return _outside_job(project, now, action, name_or_job)
     name = name_or_job.strip()
     if not valid_name(name):
         raise Refusal(BAD_NAME.format(name=_one_line(name_or_job)))
@@ -234,6 +238,40 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
             raise Refusal(f'{name} is not kept here (sessions.py external lists the names).')
         store.remove_external(conn, name)
     print(f'Removed {name}: it files nothing more here.')
+    return 0
+
+
+def _outside_job(project: Path, now: datetime, action: str, handle: str) -> int:
+    """show, clear, drop of one outside job (j58 R19: store.external_job, the coordinator's own read). Only show
+    prints outside text, under SHOW_HEADER; clear and drop never repeat it."""
+    match = JOB_HANDLE.fullmatch(handle.strip())
+    if match is None:
+        raise Refusal(f'{_one_line(handle) or "Nothing"} is not a job: name it j<id>.')
+    number = int(match.group(1))
+    with (_reading(project) if action == 'show' else _writing(project)) as conn:
+        row = store.external_job(conn, number) if conn is not None else None
+        if conn is None or row is None:
+            raise Refusal(NO_OUTSIDE_JOB.format(id=number))
+        name, owner = _one_line(row['origin_name'] or '') or 'unnamed', _one_line(row['session_name'] or '') or 'a session'
+        if action == 'show':
+            state = (f"closed {row['closed_how']}" if row['closed_at'] is not None
+                     else f"cleared {_clock(row['cleared_at'])}" if row['cleared_at'] is not None
+                     else f'waits for your clear (external clear j{number} or external drop j{number})')
+            print(_frame(SHOW_HEADER, row['text'] or row['title'] or ''))
+            print(f'j{number} from outside {name} for {owner}: {state}.')
+            return 0
+        if row['closed_at'] is not None:
+            raise Refusal(f"j{number} is closed ({row['closed_how']}): nothing to {action}.")
+        if action == 'clear':
+            if row['cleared_at'] is not None:
+                raise Refusal(f'j{number} is cleared already: {owner} lists it in its backlog.')
+            store.clear_external(conn, number, _stamp(now))
+        else:
+            store.drop_external(conn, number, _stamp(now))
+    if action == 'clear':
+        print(f'Cleared j{number} for {owner}: its backlog lists it; it starts only when go says go.')
+    else:
+        print(f'Dropped j{number} (from outside {name}, for {owner}).')
     return 0
 
 

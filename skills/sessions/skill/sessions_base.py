@@ -924,6 +924,7 @@ class Queued:
     text: str
     queued: str
     sender: Who | None = None  # the session that filed it; None: the coordinator queued it
+    external: str | None = None  # j58: cleared outside work, its outside name (no sender)
 
     @property
     def handle(self) -> str:
@@ -937,8 +938,10 @@ def _queued(item: object) -> Queued | None:
     filed = (Who(name=_text(sender.get('name')) or sender['id'][:8], session_id=sender['id'])
              if isinstance(sender, dict) and isinstance(sender.get('id'), str) and SESSION_ID.fullmatch(sender['id'])
              else None)
+    outside = item.get('external')
     return Queued(id=item['id'], job=_text(item.get('job'))[:LINE_MAX], text=text if isinstance(text, str) else '',
-                  queued=_text(item.get('queued')), sender=filed)
+                  queued=_text(item.get('queued')), sender=filed,
+                  external=_text(outside) or 'unnamed' if isinstance(outside, str) else None)
 
 
 def _queue_items(data: Mapping[str, object]) -> dict[str, tuple[str, list[Queued]]]:

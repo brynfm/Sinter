@@ -300,6 +300,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         print(f'{who.name}: nothing queued.' if not items else '\n'.join(
             [f'{who.name}:'] + [f'  {item.handle}  {item.job}  (queued {_clock(item.queued)}'
                                 + (f' by {item.sender.name}' if item.sender is not None else '') + ')'
+                                if item.external is None else
+                                f'  {item.handle}  {item.job}  (from outside {item.external}, unverified)'
                                 for item in items]))
         return 0
     text = _input_text(text_file, 'text') if text_file is not None else text or ''
