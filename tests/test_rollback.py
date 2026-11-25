@@ -314,7 +314,10 @@ def test_an_interrupted_rollback_finishes_on_the_next_run_and_the_next_redoes(tm
     assert code == 1
     assert out.splitlines()[-1] == ('Check: FAIL: stopped at settings.json: locked. Run cide.py rollback --apply '
                                     'again to finish.')
-    assert state(world) not in (before, after)  # CLAUDE.md went back before settings.json stopped it
+    stopped = state(world)  # T2 M6: reverse order, the record last: CLAUDE.md back, settings.json and after it not
+    assert stopped['CLAUDE.md'] == before['CLAUDE.md'] != after['CLAUDE.md']
+    for each in ('settings.json', 'cide/installed.json', 'skills/s/a.py'):
+        assert stopped[each] == after[each] != before[each], each
     monkeypatch.setattr(applying, 'write_bytes', real)
     code, out = world.run('rollback', '--apply', now=LAST)
     assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
