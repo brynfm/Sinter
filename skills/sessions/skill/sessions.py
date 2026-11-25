@@ -1006,7 +1006,7 @@ def build_parser() -> argparse.ArgumentParser:
     rename.add_argument('--from', dest='old', required=True, help='the old folder, absolute (gone)')
     rename.add_argument('--to', dest='new', required=True, help='the new folder, absolute (there)')
     rename.add_argument('--apply', action='store_true', help='do the steps, not only print them')
-    rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder")
+    rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder; close every Claude session of the old folder first")
     tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
                                                 '(j743)')
     tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')
