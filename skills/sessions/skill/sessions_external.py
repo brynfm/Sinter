@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unicodedata
 from collections.abc import Callable
+from typing import Any
 
 from sessions_base import TEXT_MAX  # one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
 
@@ -39,8 +40,8 @@ NUDGE = 'Carry on: sessions.py backlog has new work for you.'
 EMPTY_INBOX = 'No messages for {name}.'
 BOARD_LINE = 'from outside {name} -> {session} (unverified): "{title}" (external show j{id}; clear or drop)'
 
-# controls, formats (bidi, zero width), surrogates, private use, Unicode line and paragraph breaks
-DROPPED_CATEGORIES = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Zl', 'Zp'})
+# controls, formats (bidi, zero width), surrogates, private use, unassigned, Unicode line and paragraph breaks
+DROPPED_CATEGORIES = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'})
 KEPT_CONTROLS = frozenset({'\n', '\t'})
 
 
@@ -83,6 +84,35 @@ def valid_name(name: str) -> bool:
     return isinstance(name, str) and NAME_PATTERN.fullmatch(name) is not None
 
 
+def _kernel32() -> Any:
+    import ctypes
+    return ctypes.WinDLL('kernel32', use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
+
+
+def _windows_created(pid: int) -> int | None:
+    """Creation time of `pid` (FILETIME, 100 ns ticks); unreadable (gone, denied) -> None."""
+    import ctypes
+    from ctypes import wintypes
+
+    query_limited_information = 0x1000
+    kernel32 = _kernel32()
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(query_limited_information, False, pid)
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel),
+                                        ctypes.byref(user)):
+            return None
+        return (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _windows_parents() -> dict[int, int]:
     """pid -> parent pid for every process, from one Toolhelp32 snapshot."""
     import ctypes
@@ -96,7 +126,7 @@ def _windows_parents() -> dict[int, int]:
                     ('szExeFile', ctypes.c_wchar * 260)]
 
     snapshot_processes = 0x00000002
-    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
+    kernel32 = _kernel32()
     kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
@@ -128,27 +158,39 @@ def _posix_parent(pid: int) -> int | None:
     return int(found) if ran.returncode == 0 and found else None
 
 
+def walk_chain(pid: int, start: int, parent_of: Callable[[int], int | None],
+               created_of: Callable[[int], int | None] | None) -> bool:
+    """True when `pid` is `start` or an ancestor reached by `parent_of`. `created_of` given (Windows: a parent pid
+    outlives its process and may be reused): each hop's parent must be readable and created no later than its child,
+    else the chain breaks (False). None (Linux, macOS: an orphan is re-parented, its parent pid is always live): no
+    check. Stops on a loop, a pid <= 0 or CHAIN_HOPS_MAX hops."""
+    current: int | None = start
+    seen: set[int] = set()
+    for _ in range(CHAIN_HOPS_MAX):
+        if current is None or current <= 0 or current in seen:
+            return False
+        if current == pid:
+            return True
+        seen.add(current)
+        parent = parent_of(current)
+        if parent is not None and created_of is not None:
+            child_created, parent_created = created_of(current), created_of(parent)
+            if child_created is None or parent_created is None or parent_created > child_created:
+                return False  # a reused pid: that process is no ancestor
+        current = parent
+    return False
+
+
 def in_process_chain(pid: int) -> bool:
-    """True when `pid` is this process or one of its ancestors; any error or unknown platform -> False."""
+    """True when `pid` is this process itself (own pid counts) or one of its ancestors; any error or unknown platform
+    -> False."""
     try:
         if pid <= 0:
             return False
-        parent_of: Callable[[int], int | None]
         if sys.platform == 'win32':
-            parent_of = _windows_parents().get
-        elif sys.platform.startswith('linux') or sys.platform == 'darwin':
-            parent_of = _posix_parent
-        else:
-            return False
-        current: int | None = os.getpid()
-        seen: set[int] = set()
-        for _ in range(CHAIN_HOPS_MAX):
-            if current is None or current <= 0 or current in seen:
-                return False
-            if current == pid:
-                return True
-            seen.add(current)
-            current = parent_of(current)
+            return walk_chain(pid, os.getpid(), _windows_parents().get, _windows_created)
+        if sys.platform.startswith('linux') or sys.platform == 'darwin':
+            return walk_chain(pid, os.getpid(), _posix_parent, None)
         return False
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError, AttributeError):
+    except Exception:  # ruling: any error -> False, never a crash in a gate
         return False

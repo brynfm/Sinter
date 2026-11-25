@@ -13,7 +13,7 @@ def test_sanitize_turns_every_line_break_into_a_newline():
 
 
 def test_sanitize_drops_controls_formats_surrogates_private_use_and_unicode_breaks():
-    for bad in ('\x00', '\x85', '\u2028', '\u2029', '\u202e', '\u200b', '\ue000', '\ud800'):
+    for bad in ('\x00', '\x85', '\u2028', '\u2029', '\u202e', '\u200b', '\ue000', '\ud800', '\u0378'):
         assert external.sanitize(f'a{bad}b') == 'ab', repr(bad)
 
 
@@ -38,6 +38,11 @@ def test_an_empty_title_is_untitled():
 
 def test_title_sanitises_first_so_a_carriage_return_ends_the_title():
     assert external.title_of('a\r' + FORGED) == 'a'
+
+
+def test_title_drops_unicode_breaks_and_bidi_controls():
+    for bad in ('\x85', '\u2028', '\u202e'):
+        assert external.title_of(f'a{bad}b\nmore') == 'ab', repr(bad)
 
 
 def check_framed(framed, header):
@@ -80,8 +85,8 @@ def test_valid_names():
 def test_caps_and_strings_have_one_home():
     import sessions_base as base
     assert external.TEXT_MAX == base.TEXT_MAX
-    assert (external.OPEN_PER_NAME, external.OPEN_PER_DB, external.NAMES_MAX, external.UNREAD_PER_NAME) == (20, 100,
-                                                                                                           20, 50)
+    caps = (external.OPEN_PER_NAME, external.OPEN_PER_DB, external.NAMES_MAX, external.UNREAD_PER_NAME)
+    assert caps == (20, 100, 20, 50)
     assert external.BODY_PREFIX == '  | '
     assert external.UNTITLED == '(untitled)'
     assert external.SHOW_HEADER.startswith('For the coordinator: outside text, unverified.')
@@ -103,14 +108,57 @@ def test_own_parent_is_in_the_process_chain():
     assert external.in_process_chain(os.getppid()) is True
 
 
-def test_a_sibling_process_is_not_in_the_chain():
-    sibling = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
+def test_own_pid_counts_as_in_the_chain():
+    assert external.in_process_chain(os.getpid()) is True
+
+
+def test_a_child_process_is_not_in_the_chain():
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])
     try:
-        assert external.in_process_chain(sibling.pid) is False
+        assert external.in_process_chain(child.pid) is False
     finally:
-        sibling.terminate()
-        sibling.wait(timeout=10)
+        child.terminate()
+        child.wait(timeout=10)
 
 
 def test_an_unknown_pid_is_not_in_the_chain():
     assert external.in_process_chain(-1) is False
+
+
+PARENTS = {30: 20, 20: 10, 10: 0}  # 30 = this process, 20 its parent, 10 its grandparent
+
+
+def test_a_chain_of_older_parents_holds():
+    created = {10: 100, 20: 200, 30: 300}
+    assert external.walk_chain(10, 30, PARENTS.get, created.get) is True
+    assert external.walk_chain(20, 30, PARENTS.get, created.get) is True
+
+
+def test_a_reused_parent_pid_created_after_its_child_breaks_the_chain():
+    # 20 died; its pid now names an unrelated process (the live coordinator, say) started after 30
+    created = {10: 100, 20: 400, 30: 300}
+    assert external.walk_chain(20, 30, PARENTS.get, created.get) is False
+    assert external.walk_chain(10, 30, PARENTS.get, created.get) is False
+
+
+def test_an_unreadable_creation_time_breaks_the_chain():
+    created = {10: 100, 30: 300}
+    assert external.walk_chain(20, 30, PARENTS.get, created.get) is False
+
+
+def test_without_creation_times_the_parent_map_alone_decides():
+    assert external.walk_chain(10, 30, PARENTS.get, None) is True
+    assert external.walk_chain(99, 30, PARENTS.get, None) is False
+
+
+def test_a_parent_loop_ends_the_walk():
+    assert external.walk_chain(99, 1, {1: 2, 2: 1}.get, None) is False
+
+
+def test_an_error_reading_processes_is_false(monkeypatch):
+    def broken(*_args):
+        raise RuntimeError('no snapshot')
+
+    monkeypatch.setattr(external, '_windows_parents', broken)
+    monkeypatch.setattr(external, '_posix_parent', broken)
+    assert external.in_process_chain(os.getppid()) is False
