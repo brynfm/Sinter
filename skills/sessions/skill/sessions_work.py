@@ -455,6 +455,8 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal(f'j{number} is not a job of yours (sessions.py jobs --all lists them).')
     if found['closed_at'] is None:
         raise Refusal(f'j{number} is open: nothing to reopen.')
+    if found['origin'] == 'external' and found['cleared_at'] is None:  # j58 R5: the store refuses it too
+        raise Refusal(f'j{number} is outside work the coordinator has not cleared: it is never reopened.')
     stage = store.reopen_job(conn, number, stamp, 'session')
     print(f"Reopened j{number} at {stage}, your current job: {found['title']}.")
     return 0
