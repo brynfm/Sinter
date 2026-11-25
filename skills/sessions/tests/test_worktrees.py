@@ -203,11 +203,70 @@ def test_named_a_live_lock_on_a_tree_with_commits_of_its_own_is_kept_even_when_m
     assert path.exists() and 'kept: locked by live pid 4246' in out
 
 
-def test_the_lock_owner_check_sees_this_process_running_and_an_ended_one_gone():
+def ended_pid() -> int:
     ended = subprocess.run([sys.executable, '-c', 'import os; print(os.getpid())'], capture_output=True, text=True,
                            check=True)
+    return int(ended.stdout)
+
+
+def test_the_lock_owner_check_sees_this_process_running_and_an_ended_one_gone(monkeypatch):
+    monkeypatch.setattr(sessions_worktrees, 'owner_in_view', lambda pid: True, raising=False)  # not the real ~/.claude
     assert sessions_worktrees.owner_running(os.getpid())
-    assert not sessions_worktrees.owner_running(int(ended.stdout))
+    assert not sessions_worktrees.owner_running(ended_pid())
+
+
+def test_a_claude_agent_lock_whose_pid_this_process_cannot_see_counts_as_running(repo, capsys, monkeypatch):
+    pid = ended_pid()  # reads ended from here, as every host pid does from inside the Bash sandbox
+    path = claude_locked(repo, 'agent-l7', pid)
+    monkeypatch.setattr(sessions_worktrees, 'owner_in_view', lambda pid: False, raising=False)
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and f'kept: locked by live pid {pid}' in out
+
+
+def test_the_view_check_reads_the_sandbox_and_the_session_records(tmp_path):
+    view = getattr(sessions_worktrees, 'owner_in_view')
+    host, sandbox = 'linux:m1:pid:[1]', 'linux:m1:pid:[2]'
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    assert view(4242, env, host)  # no records: nothing says this process is elsewhere
+    assert not view(4242, {**env, 'SANDBOX_RUNTIME': '1'}, host)
+    (tmp_path / 'sessions').mkdir()
+    (tmp_path / 'sessions' / '4242.json').write_text(
+        '{"pid": 4242, "sessionId": "abc", "pidDomain": "linux:m1:pid:[1]"}', encoding='utf-8')
+    assert view(4242, env, host)
+    assert not view(4242, env, sandbox)  # the host's record, read from another PID namespace
+    assert not view(77, env, sandbox)  # any pid: this process sees none of the host's
+    (tmp_path / 'sessions' / '5151.json').write_text(
+        '{"pid": 5151, "sessionId": "def", "pidDomain": "win32:other"}', encoding='utf-8')
+    assert not view(5151, env, host)  # the owner's record is another machine's
+    assert view(4242, env, host)
+
+
+def failing_git(monkeypatch, *failing: tuple) -> None:
+    real = sessions_worktrees._git
+
+    def fake(cwd, *args):
+        if args[:2] in failing:
+            return subprocess.CompletedProcess(['git', *args], 1, '', 'fatal: made to fail')
+        return real(cwd, *args)
+    monkeypatch.setattr(sessions_worktrees, '_git', fake)
+
+
+def test_a_failed_remove_puts_the_claude_lock_back_as_it_was(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l8', 4247)
+    owners(monkeypatch, set())
+    failing_git(monkeypatch, ('worktree', 'remove'))
+    assert run(repo, now=LATER, clean=True) == 0
+    assert path.exists() and 'locked claude agent agent-l8 (pid 4247)' in git(repo, 'worktree', 'list', '--porcelain')
+
+
+def test_a_failed_relock_says_the_lock_is_gone(repo, capsys, monkeypatch):
+    path = claude_locked(repo, 'agent-l9', 4248)
+    owners(monkeypatch, set())
+    failing_git(monkeypatch, ('worktree', 'remove'), ('worktree', 'lock'))
+    assert run(repo, now=LATER, clean=True) == 0
+    out = capsys.readouterr().out
+    assert path.exists() and 'lock is gone' in out
 
 
 def test_a_detached_worktree_is_kept(repo, capsys):

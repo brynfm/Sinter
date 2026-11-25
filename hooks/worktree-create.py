@@ -6,11 +6,14 @@ then refuses the worktree when that path differs, case-sensitively, from `git re
 (`sessions.py worktrees --clean` frees such leftovers). With this hook it runs no `git worktree add` of its own: it
 takes the absolute path printed on stdout as is and runs the same check, which passes, the path being git's spelling.
 
-Input (stdin JSON): `cwd`, `name`. Output: the worktree's absolute path, alone on stdout, at
-`<git top level of cwd>/.claude/worktrees/<name>` on branch `worktree-<name>` from HEAD, as Claude Code makes it. The
-same name again (resume by name): that registered worktree on that branch is printed again, nothing made.
+Input (stdin JSON): `cwd` (required: never the process's own folder), `name`. Output: the worktree's absolute path,
+alone on stdout, at `<git top level of cwd>/.claude/worktrees/<name>` on branch `worktree-<name>` from HEAD, as Claude
+Code makes it. The same name again (resume by name): that registered, unlocked worktree on that branch is printed
+again, nothing made; a locked one (git's `initializing`: an add stopped part way) is refused. A branch `worktree-<name>`
+left with no worktree is attached as is (never -b/-B). `.worktreeinclude` and sparse checkout are not applied: a
+warning on stderr. Names with `/` are not supported (Claude Code's own mapping of them unread).
 Cannot fail open: without a printed path Claude Code has no worktree, so any error is a message on stderr, exit 1.
-Git calls only, no network: well inside its timeout (a checkout of a large tree is the long part). Not unlocked or
+Git calls only; `worktree add` may run LFS smudge or a post-checkout hook, which may reach the network. Not unlocked or
 locked: Claude Code leaves a hook's worktree to the WorktreeRemove hook (worktree-remove.py)."""
 import json
 import os
@@ -44,20 +47,29 @@ def same_path(first: str, second: str) -> bool:
     return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
 
 
-def registered(root: str, path: str) -> dict | None:
-    """The `git worktree list --porcelain` block of the worktree at path, or None."""
+def worktree_blocks(root: str) -> list:
+    """`git worktree list --porcelain`: one dict per worktree (`locked` present when locked, its value the reason)."""
     listed = git(root, 'worktree', 'list', '--porcelain')
     if listed.returncode != 0:
         raise Refused(f'git worktree list failed in {root}: {listed.stderr.strip()}')
-    for block in listed.stdout.split('\n\n'):
-        fields = dict(line.partition(' ')[::2] for line in block.splitlines() if line)
-        if fields.get('worktree') and same_path(fields['worktree'], path):
-            return fields
-    return None
+    return [dict(line.partition(' ')[::2] for line in block.splitlines() if line)
+            for block in listed.stdout.split('\n\n') if block.strip()]
 
 
-def create(cwd: str, name: str) -> str:
-    """The worktree's absolute path, made or found; Refused when neither."""
+def warnings(root: str) -> list:
+    """What Claude Code's own creation would apply and this hook does not."""
+    found = []
+    if os.path.isfile(os.path.join(root, '.worktreeinclude')):
+        found.append(f'{root}/.worktreeinclude is not applied: its files are not copied into the worktree')
+    if git(root, 'config', '--bool', '--get', 'core.sparseCheckout').stdout.strip() == 'true':
+        found.append('sparse checkout (core.sparseCheckout) is not applied: the worktree has every file')
+    return found
+
+
+def create(cwd: str, name: str) -> tuple:
+    """(the worktree's absolute path, made or found; notes for stderr); Refused when neither."""
+    if '/' in name or '\\' in name:
+        raise Refused(f'worktree name {name!r} refused: a name with "/" is not supported by the CIDE worktree hook')
     if not NAME.fullmatch(name) or name == '.' or '..' in name:
         raise Refused(f'worktree name {name!r} refused: letters, digits, ".", "_", "-" only, 1-64, no ".."')
     top = git(cwd, 'rev-parse', '--show-toplevel')
@@ -66,15 +78,28 @@ def create(cwd: str, name: str) -> str:
     root = str(Path(top.stdout.strip()))  # git's spelling (`C:`), native separators
     path = str(Path(root).joinpath(*FOLDER, name))
     branch = BRANCH_PREFIX + name
-    found = registered(root, path)
-    if found is not None:
-        if found.get('branch') == f'refs/heads/{branch}' and Path(path).is_dir():
-            return path  # resume by name
+    blocks = worktree_blocks(root)
+    found = [block for block in blocks if same_path(block.get('worktree', ''), path)]
+    if found:
+        if 'locked' in found[0]:  # git locks `initializing` during add and leaves it when the add is killed
+            raise Refused(f'{path} is locked ({found[0]["locked"] or "no reason"}), maybe an add stopped part way: look '
+                          f'in it; if nothing there is wanted, git worktree unlock "{path}", then git worktree remove '
+                          f'"{path}", then try again')
+        if found[0].get('branch') == f'refs/heads/{branch}' and Path(path).is_dir():
+            return path, []  # resume by name
         raise Refused(f'{path} is already a worktree, not on branch {branch} or its folder gone: look by hand')
-    made =git(root, 'worktree', 'add', '-b', branch, path, 'HEAD')
+    notes = warnings(root)
+    if git(root, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0:
+        holder = [block['worktree'] for block in blocks if block.get('branch') == f'refs/heads/{branch}']
+        if holder:
+            raise Refused(f'branch {branch} is checked out in {holder[0]}: look by hand')
+        made = git(root, 'worktree', 'add', path, branch)  # no -b/-B: git refuses a branch checked out elsewhere
+        notes.append(f'attached existing branch {branch} (left with no worktree)')
+    else:
+        made = git(root, 'worktree', 'add', '-b', branch, path, 'HEAD')
     if made.returncode != 0:
         raise Refused(f'git worktree add {path} failed: {made.stderr.strip()}')
-    return path
+    return path, notes
 
 
 def main() -> int:
@@ -82,14 +107,18 @@ def main() -> int:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig') or '{}')
         if not isinstance(payload, dict):
             raise Refused('hook input is not a JSON object')
-        cwd = payload.get('cwd') or os.getcwd()
-        path = create(str(cwd), str(payload.get('name') or ''))
+        cwd = payload.get('cwd')
+        if not isinstance(cwd, str) or not cwd:
+            raise Refused('hook input has no cwd: nothing made (never the process folder)')
+        path, notes = create(cwd, str(payload.get('name') or ''))
     except Refused as refusal:
         sys.stderr.write(f'CIDE worktree-create: {refusal}\n')
         return 1
     except Exception as error:  # anything else: still no path, so still a failure Claude Code reports
         sys.stderr.write(f'CIDE worktree-create: {type(error).__name__}: {error}\n')
         return 1
+    for note in notes:
+        sys.stderr.write(f'CIDE worktree-create: warning: {note}\n')
     sys.stdout.buffer.write(path.encode('utf-8'))  # the path alone: Claude Code reads stdout whole
     sys.stdout.buffer.flush()
     return 0
