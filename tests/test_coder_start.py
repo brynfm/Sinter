@@ -272,6 +272,22 @@ def test_a_good_gone_from_origin_no_longer_holds_main_back(workspace, tmp_path):
     assert 'refs/remotes/origin/good' not in git('-C', workspace.clone, 'for-each-ref', '--format=%(refname)')
 
 
+def test_a_failed_read_of_good_never_drops_it_for_unproven_main(workspace, tmp_path):
+    # Final M7: a passing fault on good's fetch while main's works is no "origin has no good": the stale origin/good
+    # stays and the copy already here is installed, never unproven main.
+    url = bare_origin(tmp_path / 'good.git', good=PARENT)
+    log_install(workspace)
+    assert workspace.start(CIDE_URL=url, CIDE_FOLLOW='main').returncode == 0
+    workspace.shim('git', 'case "$*" in *refs/heads/good*) echo "fatal: unable to access origin" >&2; exit 128;; esac\n'
+                          f'exec "{Path(GIT).as_posix()}" "$@"')
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 0, said(run)
+    assert 'Could not fetch CIDE: installing the copy already here.' in run.stdout, said(run)
+    assert 'origin has no good branch' not in run.stdout, said(run)
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
+    assert git('-C', workspace.clone, 'rev-parse', 'refs/remotes/origin/good') == PARENT
+
+
 def test_a_pinned_commit_ahead_of_good_installs(workspace, tmp_path):
     url = bare_origin(tmp_path / 'good.git', good=PARENT)
     run = workspace.start(CIDE_URL=url, CIDE_REF=HEAD)

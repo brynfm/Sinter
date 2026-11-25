@@ -177,12 +177,16 @@ fetch() {  # git fetch from origin; no auto gc or maintenance after it: a local 
 main_spec=+refs/heads/main:refs/remotes/origin/main  # full names: a tag named main must not win
 good_spec=+refs/heads/good:refs/remotes/origin/good
 if [ -n "$follow" ]; then
-    # good = the newest commit the canary installed cleanly (j172); the install's gate passes on it. One fetch for both
-    # fails when origin has no good: its error is hidden, and main alone is fetched (a real failure shows there).
-    if fetch "$main_spec" "$good_spec" 2>/dev/null; then
+    # good = the newest commit the canary installed cleanly (j172); the install's gate passes on it. origin answers
+    # first: exit 2 = it has no good; any other failure = it could not be asked, never read as "no good" (final M7:
+    # that dropped a stale good and installed unproven main unattended).
+    has_good=0
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$dir" ls-remote --exit-code origin refs/heads/good \
+        >/dev/null || has_good=$?
+    if [ "$has_good" = 0 ] && fetch "$main_spec" "$good_spec"; then
         log 'Following main: origin has a good branch (proven on the canary machine), so good is checked out.'
         check_out refs/remotes/origin/good
-    elif fetch "$main_spec"; then
+    elif [ "$has_good" = 2 ] && fetch "$main_spec"; then
         # A good left from the clone or an older fetch, now gone from origin, must not hold main back at the gate.
         git -c core.hooksPath=/dev/null -C "$dir" update-ref -d refs/remotes/origin/good 2>/dev/null || true
         log 'Following main: origin has no good branch, so main is checked out.'
