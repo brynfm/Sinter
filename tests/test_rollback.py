@@ -327,6 +327,28 @@ def test_an_interrupted_rollback_finishes_on_the_next_run_and_the_next_redoes(tm
     assert state(world) == after
 
 
+def test_an_install_after_a_stopped_rollback_refuses_until_it_is_finished(tmp_path, monkeypatch):
+    world = World(tmp_path)  # final M1: else the half-reverted files plan as edited and adopt offers the old bytes
+    two_installs(world)
+    from cidelib import apply as applying
+    real = applying.write_bytes
+    monkeypatch.setattr(applying, 'write_bytes', failing_on('settings.json'))
+    code, out = world.run('rollback', '--apply', now=LATEST)
+    assert code == 1, out
+    monkeypatch.setattr(applying, 'write_bytes', real)
+    stopped = state(world)
+    refusal = (f'A rollback stopped part way ({folder(world, LATEST)}): finish it first with cide.py rollback --apply. '
+               f'Nothing was written.\n')
+    for args in (('install',), ('install', '--apply')):
+        code, out = world.run(*args, now=LAST)
+        assert (code, out) == (1, refusal), args
+        assert state(world) == stopped
+    code, out = world.run('rollback', '--apply', now=LAST)
+    assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
+    code, out = world.run('install', now=LAST)
+    assert code == 0 and 'stopped part way' not in out, out
+
+
 def test_finishing_a_stopped_rollback_over_an_edit_keeps_the_edit(tmp_path, monkeypatch):
     # T2 M5: --discard while finishing; the user's settings.json kept in the stopped rollback's discarded/
     world = World(tmp_path)
