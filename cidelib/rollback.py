@@ -135,6 +135,8 @@ def _target(data: Path) -> tuple:
         raise Refusal(f'The newest backup\'s manifest cannot be read: {posix(folder / applying.MANIFEST)}. Nothing '
                       f'was written.')
     if manifest['record_before'] is None:
+        if not record_file.exists() and not (folder / applying.INSTALL_DONE_MARK).exists():  # final M6
+            raise Refusal('A first install stopped part way: run the same install again.')
         raise Refusal(NOTHING.format(what='a first install'))
     if not record_file.exists():
         raise Refusal(NOT_INSTALLED.format(path=posix(record_file)))
