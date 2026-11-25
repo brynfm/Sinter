@@ -45,6 +45,8 @@ LOCAL = 'local'  # the machine whose list is its own copy, <claude>/cide/machine
 LOCAL_LIST_DEFAULT = 'machine.local.json'  # <cide>/machine.local.json: where the setup writes one; gitignored
 INSTALL_KEY = 'install'  # a list's "install": absent = the full install
 INSTALL_FILES = 'files'  # j131 cloud: skills, agents, CLAUDE.md only; no hooks, notice copy, settings, extensions
+CANARY_KEY = 'canary'  # j172 D2: true = the machine that installs first and proves `good`; machine.local.json or a
+                       # local copy only, never machines/*.json (test); absent = false
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
@@ -431,6 +433,11 @@ def local_list(claude: Path) -> Path:
     return claude / 'cide' / 'machine.json'
 
 
+def is_canary(ctx: Context) -> bool:
+    """D2: the list (machine.local.json laid over its kind, or the local copy) says `"canary": true`."""
+    return ctx.machine.get(CANARY_KEY) is True
+
+
 def machine_source(record, cide: Path, claude: Path, machine_file=None, machine=None) -> tuple[Path, str]:
     """The one place a machine list is found (review I1), (file, machine name): the --machine-file given now (recorded
     `local` on --apply); `local`, named or recorded: this machine's own copy, <claude>/cide/machine.json; else the repo
@@ -603,6 +610,9 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
         machine, sandbox = with_sandbox_rule(machine, sandbox_source(env))
     if INSTALL_KEY in machine and machine[INSTALL_KEY] != INSTALL_FILES:
         raise Refusal(f'"{INSTALL_KEY}" in {label} must be "{INSTALL_FILES}", or left out for the full install.')
+    if CANARY_KEY in machine and not isinstance(machine[CANARY_KEY], bool):
+        named = posix(overlay[0]) if overlay is not None and CANARY_KEY in overlay[1] else label
+        raise Refusal(f'"{CANARY_KEY}" in {named} must be true or false.')
     if machine.get(INSTALL_KEY) == INSTALL_FILES:  # j131 review: a setting there would be dropped without a word
         for key in ('settings', SETTINGS_REMOVE):
             if machine.get(key):

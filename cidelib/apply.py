@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from cidelib import plan as planning
+from cidelib import proven
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, PROFILE_HEADING, PROFILE_RULE,
                             Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_holding, list_path, local_list,
@@ -84,15 +85,10 @@ def write_bytes(path: Path, data: bytes):
 def cide_version(cide: Path) -> str:
     """The record's name for the installed CIDE: the commit when `cide` is a clone's top folder; else VERSION's first
     line (`pack` adds it to a zip: `<sha> <YYYY-MM-DD>`); else `no git` (GitHub's Download ZIP). A zip unpacked inside
-    another repo is not that repo's commit: git answers with a prefix there."""
-    try:
-        done = subprocess.run(['git', '-C', str(cide), 'rev-parse', '--show-prefix', 'HEAD'], capture_output=True,
-                              timeout=10, creationflags=NO_WINDOW)
-        prefix, _, commit = done.stdout.decode().partition('\n')
-        if done.returncode == 0 and not prefix.strip() and commit.strip():
-            return commit.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
+    another repo is not that repo's commit: git answers with a prefix there (proven.own_commits, the one repo guard)."""
+    found = proven.own_commits(cide, 'HEAD')
+    if found:
+        return found[0]
     try:
         lines = (cide / VERSION_FILE).read_text(encoding='utf-8-sig').splitlines()
     except (OSError, ValueError):

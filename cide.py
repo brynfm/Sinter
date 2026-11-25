@@ -5,6 +5,7 @@
     python cide.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
     python cide.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
     python cide.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
+    python cide.py install --apply --unproven   a commit the canary machine has not installed cleanly (user's yes only)
     python cide.py install --harness antigravity ...   CIDE as a Google Antigravity plugin (~/.gemini)
     python cide.py status [--brief]           how this machine differs from CIDE
     python cide.py adopt ID                   keep this machine's edit: copy it into CIDE
@@ -57,6 +58,7 @@ from cidelib import pack as packing  # noqa: E402
 from cidelib import packs  # noqa: E402
 from cidelib import plan as planning  # noqa: E402
 from cidelib import plugin_copies  # noqa: E402
+from cidelib import proven  # noqa: E402
 from cidelib import rollback as rolling  # noqa: E402
 from cidelib import status as statusing  # noqa: E402
 from cidelib import uninstall as uninstalling  # noqa: E402
@@ -129,6 +131,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     install.add_argument('--discard', action='append', default=[], metavar='ID')
     install.add_argument('--remove-extension', action='append', default=[], metavar='ID',
                          help='with --apply: uninstall this extra VS Code extension (only on the user\'s yes)')
+    install.add_argument('--unproven', action='store_true',
+                         help='with --apply: install a commit the canary machine has not installed cleanly (only on '
+                              'the user\'s yes)')
     install.add_argument('--uncommitted', action='store_true',
                          help='with --apply: send shipped files with uncommitted changes anyway; else refused')
     install.add_argument('--sandbox', action='store_true',
@@ -205,6 +210,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 raise config.Refusal('--remove-extension goes with --apply.')
             if args.uncommitted and not args.apply:
                 raise config.Refusal('--uncommitted goes with --apply.')
+            if args.unproven and not args.apply:
+                raise config.Refusal('--unproven goes with --apply.')
             dirty = packing.install_dirty(cide_dir)
             if dirty and args.apply and not args.uncommitted:
                 raise config.Refusal(f'Shipped files have uncommitted changes, and install copies the folder as it is: '
@@ -215,6 +222,10 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             renamed = config.renamed_refusal(context, record)
             if renamed:  # before any plan or write: a projects folder or profile never changes quietly
                 raise config.Refusal(renamed)
+            canary = config.is_canary(context)
+            gated, proved = proven.gate(cide_dir, canary)  # D4: other machines install what the canary proved
+            if args.apply and not proved and not args.unproven:
+                raise config.Refusal(proven.refusal(gated))
             claude = context.harness == config.CLAUDE
             full = claude and not config.files_only(context)  # files-only (j131): no extensions, packs, marketplace
             for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
@@ -253,14 +264,20 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines.insert(0, 'The machine list names no profile rule: CLAUDE.md takes the rendered # Profile first.')
             if dirty and not args.apply:
                 lines.insert(0, f'Uncommitted shipped files: {packing.shown_paths(dirty)}. --apply refuses until they are committed.')
+            if gated and not args.apply:
+                lines[:0] = gated
             worktree = config.worktree_text(cide_dir, applying=False)
             if worktree:  # an apply refused before this point
                 lines.insert(0, worktree)
             if context.renamed_from:
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
-                lines += statusing.check_lines(context, python_ok(context.values['python']), made, more)
-                failed = lines[-1] == statusing.CHECK_FAIL
+                checked = statusing.check_lines(context, python_ok(context.values['python']), made, more)
+                failed = checked[-1] == statusing.CHECK_FAIL
+                if not failed:  # D3 after Check: pass; D1 order: proven lines, then the check's
+                    checked[:0] = proven.prove(cide_dir, canary, context.harness, dirty,
+                                               statusing.EXTENSIONS_FAILED in more)
+                lines += checked
         elif args.command == 'status':
             if not record.machine:
                 lines = [f'CIDE is not installed here: cide.py install '

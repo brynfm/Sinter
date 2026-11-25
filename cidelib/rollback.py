@@ -2,12 +2,12 @@
 rollback's own folder holds the reverse manifest, so a second rollback redoes the install; one stopped part way (no
 DONE_MARK) is finished by the next run. Plan first; --apply writes, then checks each item against its target (I5)."""
 import json
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from cidelib import apply as applying
 from cidelib import plan as planning
+from cidelib import proven
 from cidelib import settings as owned_settings
 from cidelib.config import Refusal, posix
 
@@ -81,17 +81,6 @@ def _short(commit) -> str:
     return first[:7] if all(char in '0123456789abcdef' for char in first) and len(first) >= 40 else str(commit)
 
 
-def _good(cide: Path):
-    """origin/good's commit when `cide` is a clone's own top folder holding it (D3's guard); else None."""
-    try:
-        done = subprocess.run(['git', '-C', str(cide), 'rev-parse', '--show-prefix', 'origin/good^{commit}'],
-                              capture_output=True, timeout=10, creationflags=applying.NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    prefix, _, commit = done.stdout.decode(errors='replace').partition('\n')
-    return commit.strip() if done.returncode == 0 and not prefix.strip() and commit.strip() else None
-
-
 def _target(data: Path) -> tuple:
     """(newest backup folder, its manifest), or the refusal saying why there is nothing to roll back."""
     record_file = planning.record_path(data)
@@ -157,7 +146,7 @@ def _plan(claude: Path, data: Path, folder: Path, manifest: dict) -> dict:
 
 def _advice(cide: Path, start, end) -> str:
     """M8: the next install puts the undone commit back; how to stay back."""
-    good = _good(cide)
+    good = proven.origin_good(cide)
     token = str(end).split()[0] if end else ''
     if good and not (token and good.startswith(token)):
         return f'The next install puts {_short(end)} back. To stay back: git checkout origin/good'

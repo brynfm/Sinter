@@ -28,7 +28,8 @@ Your own bits on a kind list: a kind list holds no profile (the profile rule's l
 folder of yours. Put yours in `<cide>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with
 `--machine <kind>`: the file lies over that list, each key it names replacing the list's (a list whole, an object key by
 key). `install --sandbox` records the sandbox rule there; `adopt` writes a key there when the file names it, else into
-the kind list. An example, placeholders in angle brackets:
+the kind list. `"canary": true` there marks the one machine that installs each update first (README, "Home machine
+first"); leave it out everywhere else. An example, placeholders in angle brackets:
 
 ```json
 {
@@ -53,6 +54,11 @@ the kind list. An example, placeholders in angle brackets:
    (`vscode_extensions`) and lists the others as `extra`. `--remove-extension <id>` uninstalls one; check first that
    no other project uses it. The settings set `CIDE_FABLE_SHARE`, the share of the week's Fable allowance after
    which CIDE moves work off Fable; set your own value in the list's `settings` `env`.
+   The apply checks itself and ends with `Check: pass` or `Check: FAIL`. `install` then `--apply` again after a fix, or
+   `cide.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
+   machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
+   so. Once the canary has installed it and shared `good`, `git fetch origin good` lets it through; `--unproven`
+   installs it anyway, only when you mean to.
 5. `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
    `claude plugin install coordinator@cide-mods`; `claude plugin install <each third-party plugin>` the machine
    enables (`settings/shared.json` `enabledPlugins`). Coordinator with no heavy programs: leave out `--config`.
