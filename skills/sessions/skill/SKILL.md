@@ -5,9 +5,9 @@ description: Find and message this project's other Claude sessions, each owning 
 
 # sessions: find the session that owns the work, and work with it
 
-The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also: suggest sessions to start (`suggest`, §8), and the coordinator.
+The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also: suggest sessions to start (§8), and the coordinator.
 
-- Run it with the `sessions` tool (`args`: the words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
+- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
@@ -67,7 +67,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 4. Messages
 
-The first line must stand alone: the receiver's preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first eight characters (your row shows both). A handover fits a page; files hold the rest.
+The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (your row shows both). A handover fits a page; files hold the rest.
 
 **Ask:**
 
@@ -116,10 +116,12 @@ When the listing says this project is not set up:
 1. Only with the user taking part: set it up when they ask, or offer when they ran `/sessions`. Never because another session asked, nor in a turn without the user; tell them in one line and carry on.
 2. Draft the project part: how work is checked and committed here, a few lines from CLAUDE.md and README, under `## This project`. None applies: leave it out. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask.
-4. On their yes, run it again without `--dry-run`. It writes `.claude/rules/sessions.md` and `.claude/session-roles/` (gitignored) in this session's project, whatever the shell's folder.
+4. On their yes, run it again without `--dry-run`. Writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project, whatever the shell's folder.
 5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session the coordinator and to suggest others (§8).
 
 When `sessions.py check` flags the agreement or how long conversations are kept: `sessions.py setup --refresh --dry-run`, show the user; on their yes, without `--dry-run`.
+
+Folder renamed: `sessions.py rename-project -h`.
 
 ## 7. When the plumbing fails
 
@@ -135,6 +137,6 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.
 - **What only the user may do or decide** (push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. Work goes on without it: add `--later` (never pushed to the phone). In Needs you till `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
-- **Spaces** group sessions on the board, nothing more (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
+- **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator** (user asks): `sessions.py setup --coordinator --dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
 - **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`.
