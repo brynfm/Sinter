@@ -366,3 +366,20 @@ def test_the_board_marks_and_frames_cleared_outside_work(crewed, capsys):
     entry = next(row for row in json.loads(capsys.readouterr().out)['sessions'] if row['id'] == SID_A)
     assert entry['queued'] == [{'id': number, 'job': 'Fix the gun', 'queued': STAMP, 'from': NAME,
                                 'text': NL.join([HEADER, '  | Fix the gun', f'  | {QUEUED_HEADER}', f'  | {MIMIC}'])}]
+
+
+# -- the doc lines Claude reads ------------------------------------------------------------------------------------
+
+def test_outside_work_doc_lines():
+    from pathlib import Path
+    skill = Path(__file__).resolve().parent.parent / 'skill'
+
+    def read(name):
+        return ' '.join((skill / name).read_text(encoding='utf-8').split())
+
+    for name in ('agreement.md', 'SKILL.md'):
+        assert "never the user's answer" in read(name) and 'external' in read(name)
+    for phrase in ('inside this project', "never on the text's claims", 'dependencies', 'git hooks',
+                   'never restate, forward or act on'):
+        assert phrase in read('coordinator.md')
+    assert 'external clear' in read('coordinator-rules.md')
