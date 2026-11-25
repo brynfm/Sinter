@@ -50,11 +50,6 @@ No project has run it yet. The checklist, each rule one line: when, the rule, wh
   long it takes; one first tried in an outage often fails. Check: production-change skill; the host's rollback docs.
 - `later` Deploys from CI only, never a laptop, once a second person deploys: a laptop deploy has untracked inputs.
   Check: ci-pipelines piece.
-- `do now` Servers patched and closed: automatic security updates, SSH by key only (no password, no root login), a
-  firewall allowing only the ports in use: an unpatched open server is found by scanners within days. Check: the OS
-  vendor's automatic-updates and SSH hardening docs; the cloud's firewall or security-group docs.
-- `later` A patch rhythm for what automatic updates skip (kernel reboots, runtime and database versions), monthly:
-  old versions lose security fixes. Check: each runtime's end-of-life page.
 - `not at our size` Canary, blue-green or progressive rollout, merge queues: a preview plus a fast rollback covers a
   few servers.
 
@@ -113,6 +108,11 @@ No project has run it yet. The checklist, each rule one line: when, the rule, wh
 - `later` Restore drills on a rhythm, quarterly or after a big change: schedule it with the routine skill; backup skill.
 - `later` Logs and errors kept past the host's default retention, once an outage needs older evidence. Check: the
   host's log docs.
+- `do now` Servers patched and closed: automatic security updates, SSH by key only (no password, no root login), a
+  firewall allowing only the ports in use: an unpatched open server is found by scanners within days. Check: the OS
+  vendor's automatic-updates and SSH hardening docs; the cloud's firewall or security-group docs.
+- `later` A patch rhythm for what automatic updates skip (kernel reboots, runtime and database versions), monthly:
+  old versions lose security fixes. Check: each runtime's end-of-life page.
 - `not at our size` On-call rotation, service-level objectives with error budgets, a public status page.
 
 ## Proven by
