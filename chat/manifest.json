@@ -79,10 +79,10 @@
       "variant": "chat/skills/production-change/SKILL.md",
       "variant_of": "skills/production-change/skill/SKILL.md",
       "pins": {
-        "skills/production-change/skill/SKILL.md": "e4bf04e033530669f62fb12e27f8867539ee8e1772173ce53e4edf2929a5dcc5",
-        "skills/production-change/skill/profile-halo.md": "7964dab150bc4669f6fcf2dca37f2bb8f66f1a9841acb2f1116bd4fde38212d8",
-        "skills/production-change/skill/record.md": "baa20c45399910dc448f8a0950cecb1ccc58c43a533e43edc53c90a409e2d9a8",
-        "skills/production-change/skill/runbook.md": "efc55b7cc91279ef354c3a670883b693b325dd85973d0ffbb5c18e563da02bac"
+        "skills/production-change/skill/SKILL.md": "186b65bf6863082327d348bdad71bc7b7f1977d3dac08f7193665f48b7b3bf81",
+        "skills/production-change/skill/profile-halo.md": "3a21e455e1d304489285036e623b79a3dac29d5f06c18b7b8e15372b9a90ceb9",
+        "skills/production-change/skill/record.md": "eb6ccf57b5bb60855af5b4a379ba541f3fc3761c45d1d3249c918eddf2367fcd",
+        "skills/production-change/skill/runbook.md": "2606e43ec9489ba2171d45917cdaea84d7aa6590a0406d0fcf95fb65c83f0389"
       },
       "files": [
         {

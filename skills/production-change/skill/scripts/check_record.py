@@ -3,22 +3,29 @@
 
 Checks the countable half of the output contract so SKILL.md can spend its
 words on judgement instead of rules a regex can enforce. Run it against the
-change record (not the runbook) before presenting the draft:
+change record, then the runbook, before presenting the draft:
 
   python <skill folder>/scripts/check_record.py <changes folder>/<slug>.md
+  python <skill folder>/scripts/check_record.py <changes folder>/<slug>-runbook.md
 
 Exit status is 0 when every gate passes, 1 when any FAIL is reported.
 WARN lines never fail the run; they are prompts to re-read a passage.
 
-Gates, and the baseline that motivated each (seven records, 2026-06 to 2026-09):
+Record gates, and the baseline that motivated each (seven records, 2026-06 to 2026-09; approvers 2026-11):
 
-  budget        record <= 950 words          six of seven records ran 1092-1770
+  budget        record <= 1000 words         six of seven records ran 1092-1770
   sections      required, in contract order  STAC drifted in as a mid-document restatement
+  summary       first, <= 3 sentences        approvers could not tell what changes and why from the opening
   verdict       header carries the one-liner  risk/abort-safety sat 50+ lines down
   em-dash       <= 0.4 per 100 words         measured 1.4-1.8, one every ~60 words
   paragraphs    <= 2 sentences per **Label.** one record had 19 labelled essays
   repetition    no 4-gram in 3+ sections     the MAC-flush mechanism was told three times
   contrastive   <= 1 "X, not Y"              "flooding, not loss" / "likely, not proven"
+
+Runbook gate (a file whose name ends in -runbook):
+
+  scripts       each numbered step that runs  approvers saw `bash /path/x.sh` and no word of what it does
+                a script has **What it does.**
 """
 from __future__ import annotations
 
@@ -28,21 +35,22 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-WORD_BUDGET = 950
+WORD_BUDGET = 1000
 EM_DASH_PER_100W = 0.4
 MAX_SENTENCES_AFTER_LABEL = 2
+MAX_SUMMARY_SENTENCES = 3
+SUMMARY = "Executive Summary"
 MAX_CONTRASTIVE = 1
 REPEAT_SECTION_THRESHOLD = 3
 SHINGLE = 4
 
 REQUIRED_SECTIONS = [
-    "STAC",
+    SUMMARY,
+    "Description and Justification",
+    "Risk and Impact (STAC)",
     "Identity",
-    "Description / Justification",
     "Schedule",
     "Classification",
-    "Risk Evaluation",
-    "What Changes",
     "Implementation Shape",
     "Validation",
     "Backout",
@@ -50,11 +58,10 @@ REQUIRED_SECTIONS = [
 
 # Sections whose word budget is checked individually.
 SECTION_BUDGETS = {
-    "STAC": 120,
+    SUMMARY: 70,
+    "Description and Justification": 200,
+    "Risk and Impact (STAC)": 250,
     "Identity": 50,
-    "Description / Justification": 110,
-    "Risk Evaluation": 200,
-    "What Changes": 120,
     "Implementation Shape": 80,
     "Validation": 110,
     "Backout": 90,
@@ -123,6 +130,7 @@ def sentences(text: str) -> "list[str]":
     # Protect common abbreviations and version/section numbers from the split.
     text = re.sub(r"(?<=\b[A-Z])\.(?=\s)", "\x00", text)
     text = re.sub(r"(?<=\d)\.(?=\d)", "\x01", text)
+    text = re.sub(r"\b(e\.g|i\.e|approx|etc|vs)\.(?=\s)", lambda m: m.group(1) + "\x01", text)
     raw = re.split(r"(?<=[.!?])\s+", text)
     return [s.replace("\x00", ".").replace("\x01", ".") for s in raw if s.strip()]
 
@@ -190,6 +198,20 @@ def check_section_budgets(body: str, rep: Report) -> None:
         rep.fail("section-size", "; ".join(over))
     else:
         rep.ok("section-size", "every budgeted section within its allowance")
+
+
+def check_summary(body: str, rep: Report) -> None:
+    """Issue #44: the opening tells what changes, why, and when with its impact; nothing comes before it."""
+    sections = split_sections(body)
+    if not sections or sections[0][0] != SUMMARY:
+        first = sections[0][0] if sections else "none"
+        rep.fail("summary", f"{SUMMARY} must be the first section after the header (first: {first})")
+        return
+    n = len(sentences(strip_code(sections[0][1])))
+    if n > MAX_SUMMARY_SENTENCES:
+        rep.fail("summary", f"{n} sentences, at most {MAX_SUMMARY_SENTENCES}: what changes, why, when and the impact")
+    else:
+        rep.ok("summary", f"first, {n} sentence(s)")
 
 
 def check_verdict(body: str, rep: Report) -> None:
@@ -268,6 +290,8 @@ def check_label_paragraphs(body: str, rep: Report) -> None:
 def check_repetition(body: str, rep: Report) -> None:
     seen: "defaultdict[tuple, set]" = defaultdict(set)
     for heading, section_body in split_sections(body):
+        if heading == SUMMARY:  # it may name what another section owns (record.md)
+            continue
         toks = content_tokens(strip_link_targets(strip_code(section_body)))
         for i in range(len(toks) - SHINGLE + 1):
             seen[tuple(toks[i: i + SHINGLE])].add(heading)
@@ -316,26 +340,138 @@ def check_counterfactual(body: str, rep: Report) -> None:
         )
 
 
+# Runbook gate (issue #44). Each line of a step, and each inline code span, is read as commands (split at ; && || |
+# and a newline); a command runs a script when, past its prefixes (sudo, env, time, ssh <host> ...), its command word
+# is a script path, or an interpreter given a script. A file command (cp, mv, chmod ...) only handles one; prose
+# starts with no such word.
+SCRIPT_EXTENSIONS = ("sh", "bash", "zsh", "ksh", "py", "ps1", "pl", "rb", "js", "mjs", "bat", "cmd")
+SHELLS = {"bash", "sh", "zsh", "ksh", "source", "."}
+INTERPRETERS = SHELLS | {"python", "python3", "py", "pwsh", "powershell", "powershell.exe", "perl", "ruby", "node"}
+INLINE_FLAGS = {"-c", "-m", "-command", "-encodedcommand", "-e"}  # code on the command line, no script file
+PREFIXES = {"sudo", "env", "time", "nohup", "exec", "nice", "&", "call", "stdbuf", "timeout"}
+VALUE_FLAGS = {"-u", "-g", "-C", "-n", "-p"}  # a prefix flag whose value is the next word (sudo -u svc)
+SSH_VALUE_FLAGS = {"-p", "-i", "-l", "-o", "-F", "-J"}
+STEP = re.compile(r"^(\d+)[.)]\s")
+STEP_LEAD = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+(?:\[[^\]]*\]\s*)?")  # list marker and [role]
+PROMPT = re.compile(r"^(?:\$|>|PS>|#)\s+")
+WHAT_IT_DOES = re.compile(r"^\s*(?:\*\*)?What it does\b", flags=re.MULTILINE | re.IGNORECASE)
+
+
+def _is_script(word: str) -> bool:
+    name = word.strip("'\"`()")
+    return "." in name and name.rsplit(".", 1)[1].lower() in SCRIPT_EXTENSIONS and not name.endswith("/")
+
+
+def _runs_script(command: str) -> bool:
+    words = PROMPT.sub("", command.strip()).split()
+    while words:  # prefixes: sudo [-u svc], env A=1, time, ssh [-p 22] host
+        word = words[0]
+        if word in PREFIXES or "=" in word and not word.startswith("-"):
+            words.pop(0)
+        elif word.startswith("-") and len(words) > 1:
+            words.pop(0)
+            if word in VALUE_FLAGS:
+                words.pop(0)
+        elif word == "ssh":
+            words.pop(0)
+            while words and words[0].startswith("-"):
+                if words.pop(0) in SSH_VALUE_FLAGS and words:
+                    words.pop(0)
+            if words:
+                words.pop(0)  # the host
+        else:
+            break
+    if not words:
+        return False
+    head = words[0].strip("'\"`()")
+    if head in INTERPRETERS or head.lower() in INTERPRETERS:
+        for word in words[1:]:
+            if word.lower() in INLINE_FLAGS:
+                return False
+            if _is_script(word):
+                return True
+            if head in SHELLS and not word.startswith("-") and word[:1] in ("/", "$", "~") or word.startswith("./"):
+                return True
+        return False
+    if head.startswith(("./", "../", ".\\")):
+        return True
+    # A bare name alone (`settings.py` in a sentence) names a file; with a path or arguments it runs.
+    return _is_script(head) and (len(words) > 1 or "/" in head or "\\" in head)
+
+
+def runs_script(line: str) -> "str | None":
+    """The first command in a line that runs a script, else None: the line itself, then each inline code span."""
+    texts = [STEP_LEAD.sub("", line)] + re.findall(r"`([^`\n]+)`", line)
+    for text in texts:
+        for command in re.split(r"&&|\|\||;|\|", text.replace("`", " ")):
+            if _runs_script(command):
+                return command.strip()
+    return None
+
+
+def runbook_steps(text: str) -> "tuple[list[tuple[str, str]], list[str]]":
+    """(steps, outside): each top-level numbered step's text, its fenced and following lines included, to the next
+    step or heading; and the lines before the first step or after a heading, outside every step."""
+    steps: "list[tuple[str, list[str]]]" = []
+    open_step: "list[str] | None" = None
+    outside: "list[str]" = []
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            match = STEP.match(line)
+            if match:
+                open_step = [line]
+                steps.append((match.group(1), open_step))
+                continue
+            if line.startswith("#"):
+                open_step = None
+                continue
+        (open_step if open_step is not None else outside).append(line)
+    return [(number, "\n".join(lines)) for number, lines in steps], outside
+
+
+def check_scripts(text: str, rep: Report) -> None:
+    steps, outside = runbook_steps(text)
+    script_steps = []
+    bare = []
+    for number, step in steps:
+        runs = [found for found in map(runs_script, step.splitlines()) if found]
+        if not runs:
+            continue
+        script_steps.append(number)
+        if not WHAT_IT_DOES.search(strip_code(step)):
+            bare.append(f"step {number} ({runs[0]})")
+    if bare:
+        rep.fail("scripts", f"{len(bare)} step(s) run a script with no **What it does.** block: " + "; ".join(bare))
+    else:
+        rep.ok("scripts", f"{len(script_steps)} step(s) run a script, each with **What it does.**")
+    loose = [found for found in map(runs_script, outside) if found]
+    if loose:
+        rep.warn("scripts", f"a script runs outside a numbered step ({loose[0]}): make it a step with **What it does.**")
+
+
 def main() -> int:
     # FAIL details echo record text (a verdict carries →): a cp1252 console would crash mid-report.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("record", type=Path, help="path to the change record")
+    ap.add_argument("record", type=Path, help="path to the change record, or its runbook (<slug>-runbook.md)")
     args = ap.parse_args()
 
     if not args.record.is_file():
         print(f"error: no such record: {args.record}", file=sys.stderr)
         return 2
-    if args.record.stem.endswith("-runbook"):
-        print("error: this gate applies to the change record, not the runbook", file=sys.stderr)
-        return 2
-
     text = args.record.read_text(encoding="utf-8")
-    body = approved_body(text)
-
     rep = Report()
+    if args.record.stem.endswith("-runbook"):
+        check_scripts(text, rep)
+        return finish("runbook gate", args.record, rep)
+
+    body = approved_body(text)
     check_budget(body, rep)
     check_sections(body, rep)
+    check_summary(body, rep)
     check_section_budgets(body, rep)
     check_verdict(body, rep)
     check_em_dash(body, rep)
@@ -343,8 +479,11 @@ def main() -> int:
     check_repetition(body, rep)
     check_contrastive(body, rep)
     check_counterfactual(body, rep)
+    return finish("change-record gate", args.record, rep)
 
-    print(f"change-record gate: {args.record}")
+
+def finish(name: str, path: Path, rep: Report) -> int:
+    print(f"{name}: {path}")
     for line in rep.lines:
         print("  " + line)
     print("  " + ("RESULT: FAIL" if rep.failed else "RESULT: PASS"))

@@ -173,7 +173,7 @@ def test_record_contract_names_every_gate_section():
     record = skill_text('production-change', 'record.md')
     for section in gate.REQUIRED_SECTIONS:
         assert f'## {section}' in record, section
-    assert '950' in record
+    assert f'under {gate.WORD_BUDGET} words' in record
 
 
 def test_the_halo_example_shows_no_tenants_values_as_halos():

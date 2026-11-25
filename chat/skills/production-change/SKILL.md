@@ -23,7 +23,7 @@
   folder out of git; never edit `.gitignore`. On a cloud machine (`CLAUDE_CODE_REMOTE` = true) the machine is thrown
   away: record and runbook must be committed and pushed or they are lost.
 - A profile drafted at step 3: written to `docs/changes/change-profile.md` on the user's word.
-- Gate: `python <skill folder>/scripts/check_record.py docs/changes/<slug>.md`.
+- Gate: `python <skill folder>/scripts/check_record.py docs/changes/<slug>.md`, then `docs/changes/<slug>-runbook.md`.
 - After PASS, and after each later step that changes the record (ticket, outcome): when the folder is tracked, commit
   record and runbook; on a cloud machine push the working branch.
 
@@ -60,10 +60,10 @@ from the user (that team's doc, an upload or a repo file); never write another a
 8. **Write** record and runbook together (`record.md`, `runbook.md`). Slug: start date, then the summary in lowercase
    with each non-alphanumeric run as `-`. Files: `<slug>.md` (record), `<slug>-runbook.md`. Then the humanizer skill's
    pass on the record's prose (embedded mode), if present: commands, ids, times and the record's sections stay.
-9. **Gate.** `python <skill folder>/scripts/check_record.py <folder>/<slug>.md` (the record, never the runbook).
-   Exit 0 = RESULT: PASS; 1 = a FAIL; 2 = no such file, or a runbook given. Fix every FAIL by cutting, or moving
-   content to the runbook, never by dropping a section; read each WARN; run again. Show the gate's output. Recap only
-   after PASS.
+9. **Gate.** `python <skill folder>/scripts/check_record.py <folder>/<slug>.md` (the record), then the same on
+   `<folder>/<slug>-runbook.md` (each script step says what it does). Exit 0 = RESULT: PASS; 1 = a FAIL; 2 = no such
+   file. Fix every FAIL by cutting, or moving content to the runbook, never by dropping a section; read each WARN;
+   run again. Show the gate's output. Recap only after both PASS.
 10. **Recap.** Both files (downloads in chat, paths in Claude Code), the verdict line, the gate result, the word
     count, pending sections and gaps, computed fields left blank; with an ITSM, the form to paste into and which part
     goes in which field (profile).
