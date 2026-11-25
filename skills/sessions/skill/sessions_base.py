@@ -63,7 +63,8 @@ PRESENCE_FILE = 'presence.json'  # {at: ISO}: the extension, each minute while f
 OPENED_FILE = 'opened.json'  # {id: openedAt ms}: the extension's reopens; only such sessions may auto close (D3)
 CLOSE_FILE = 'close.json'  # {id, at}: `sessions.py close-ask` writes (D5); the extension that opened that tab claims it
 CLOSE_CLAIMED_FILE = 'close.claimed.json'  # the claim: close.json renamed, same content (D7)
-ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list'}
+ORIGIN_WORDS = {'request': 'your request', 'queued': 'queued', 'log': 'log', 'next': 'next list',
+                'external': 'from outside'}  # external: the fallback when the row names no harness (j58)
 BOARD_CLOSED_MAX = 50  # the newest closed jobs the board carries, today's among them (spec stage 3: Earlier)
 BUSY = 'The sessions database is busy (another write holds it): try again in a moment.'
 READ_ONLY = ('{path} is read-only here (the Bash sandbox mounts .claude read-only). Sessions state: run '

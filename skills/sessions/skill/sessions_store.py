@@ -1066,8 +1066,9 @@ def _promote(conn: Connection, owner: int) -> None:
 
 
 def job(conn: Connection, number: int) -> sqlite3.Row | None:
+    """One job by id; an uncleared outside job reads as missing (j58 R19): its target never sees it by handle."""
     with classified(conn.path):
-        return conn.execute(f'{_JOB_SELECT} WHERE jobs.id = ?', (number,)).fetchone()
+        return conn.execute(f'{_JOB_SELECT} WHERE jobs.id = ? AND {_VISIBLE_JOB}', (number,)).fetchone()
 
 
 def current_job(conn: Connection, owner: int) -> sqlite3.Row | None:

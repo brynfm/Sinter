@@ -1,6 +1,6 @@
-"""Outside text made safe to print (j58): sanitiser, title, framing, harness names, the caller's process chain.
-Pure: no store, no files. Stored outside text is same-user writable: every print path sanitises again.
-Part of sessions.py, one module per area (j207)."""
+"""Outside work (j58): text made safe to print (sanitiser, title, framing), harness names, the caller's process
+chain; the `external` registry and `send --external`. Everything above run_external is pure. Stored outside text is
+same-user writable: every print path sanitises again. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,19 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from sessions_base import TEXT_MAX  # one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
+import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
+    AGREEMENT, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX)
+from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator
+from sessions_directory import build_directory, Caller, find_caller, resolve_session, _session_caller
+from sessions_files import _input_text, load_session_files, _reading, _writing
+from sessions_park import park_key, park_of
+from sessions_remote import is_holder
 
 TITLE_MAX = 120
 OPEN_PER_NAME = 20  # open (uncleared) externals one outside name may hold
@@ -194,3 +203,143 @@ def in_process_chain(pid: int) -> bool:
         return False
     except Exception:  # ruling: any error -> False, never a crash in a gate
         return False
+
+
+# -- the commands: external (the registry), send --external (work in) ------------------------------------------------
+
+ADMIN_ONLY = ("external add and remove are the coordinator's: run them in the coordinator's own window, on the "
+              "user's word.")
+BAD_NAME = '{name} is not an outside name: harness:role, lowercase letters, digits and hyphens, each part 1-32.'
+NAMES_FULL = 'This project keeps {most} outside names, the most it may: remove one first (external remove <name>).'
+NO_NAMES = "No outside names here: the coordinator adds one (external add <harness:role>) on the user's word."
+NOT_BUILT = 'send --to external:<name> is not built yet.'
+INSIDE = ('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
+          '--job "<one line>".')
+UNREGISTERED = ("{name} is not a registered outside name (sessions.py external lists them): the coordinator adds one "
+                "on the user's word.")
+TO_COORDINATOR = 'The coordinator takes no outside work: send it to the session that will do it.'
+NOT_RUNNING = '{to} is no running or parked session here: send to {names}.'
+TOO_LONG = 'The text is {length} characters once cleaned: the most is {most}.'
+NAME_FULL = ("{name} has {most} outside jobs the coordinator has not cleared, the most one name may hold: send more "
+             'once it clears or drops some.')
+PROJECT_FULL = ('This project holds {most} outside jobs the coordinator has not cleared, the most it keeps: send more '
+                'once it clears or drops some.')
+
+
+def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str | None, name_or_job: str | None,
+                 state_of: Callable[[int, int | None], State] = process_state,
+                 in_chain: Callable[[int], bool] = in_process_chain) -> int:
+    """`external`: the outside names that may file work here; alone it lists them (anyone, a session or not). add,
+    remove: the coordinator's session only, and only from inside its process chain (security review I2: the env
+    routes, the chain proves). `in_chain`: the seam tests replace."""
+    if action is None:
+        if name_or_job is not None:
+            raise Refusal('external takes add NAME or remove NAME; alone it lists the names.')
+        return _list_names(root, env)
+    if action not in ('add', 'remove'):
+        raise Refusal(f'external takes add or remove, not {_one_line(action)}.')
+    if name_or_job is None:
+        raise Refusal(f'external {action} takes a name: harness:role.')
+    project = _coordinator_project(root, env, state_of, in_chain)
+    name = name_or_job.strip()
+    if not valid_name(name):
+        raise Refusal(BAD_NAME.format(name=_one_line(name_or_job)))
+    with _writing(project) as conn:
+        kept = store.externals(conn)
+        if action == 'add':
+            if name not in kept and len(kept) >= NAMES_MAX:
+                raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
+            store.add_external(conn, name, _stamp(now))
+            print(f'Added {name}: it may file work here (send --external {name}); you clear each job it files.')
+            return 0
+        if name not in kept:
+            raise Refusal(f'{name} is not kept here (sessions.py external lists the names).')
+        store.remove_external(conn, name)
+    print(f'Removed {name}: it files nothing more here.')
+    return 0
+
+
+def _list_names(root: Path, env: Mapping[str, str]) -> int:
+    project = find_caller(root, env, need_records=False).root
+    if not (project / AGREEMENT).is_file():
+        raise Refusal(NOT_SET_UP)
+    with _reading(project) as conn:
+        names = store.externals(conn) if conn is not None else []
+    print('\n'.join(names) if names else NO_NAMES)
+    return 0
+
+
+def _coordinator_project(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State],
+                         in_chain: Callable[[int], bool]) -> Path:
+    """The project of an admin verb's caller: a session (no env: refused) that holds the coordinator role
+    (is_holder) and whose process chain holds the coordinator's live process."""
+    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        raise Refusal(NO_COORDINATOR)
+    holder = holder_record(coordinator, caller.records, state_of)
+    if holder is None or is_holder(caller, coordinator, state_of) is not True or not in_chain(holder.pid):
+        raise Refusal(ADMIN_ONLY)
+    return caller.root
+
+
+def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | None, to: str, text: str | None,
+             text_file: str | None, state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`send --external NAME --to SESSION`: a harness outside Claude Code (no session in its env) files work for a
+    running or parked session of the project its working folder is in. The job waits uncleared, unseen by its target,
+    until the coordinator clears it. Without --external (a session's outbox): not built yet."""
+    if external is None:
+        raise Refusal(NOT_BUILT)
+    if 'CLAUDE_CODE_SESSION_ID' in env:
+        raise Refusal(INSIDE)
+    if (text is None) == (text_file is None):
+        raise Refusal('Give the work as --text or --text-file, one of them.')
+    outside_env = {key: value for key, value in env.items() if key != 'CLAUDE_PID'}  # the working folder, no record
+    caller = find_caller(root, outside_env)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    coordinator = project_coordinator(caller.root)
+    if coordinator is None:
+        raise Refusal(NO_COORDINATOR)
+    with _reading(caller.root) as conn:
+        kept = store.externals(conn) if conn is not None else []
+    if external not in kept:
+        raise Refusal(UNREGISTERED.format(name=_one_line(external)))
+    target, key = _send_target(root, outside_env, now, caller, coordinator, to, state_of)
+    clean = sanitize(text if text is not None else _input_text(text_file or '', 'text'))
+    if len(clean) > TEXT_MAX:
+        raise Refusal(TOO_LONG.format(length=len(clean), most=TEXT_MAX))
+    with _writing(caller.root) as conn:
+        if store.open_external_count(conn, external) >= OPEN_PER_NAME:
+            raise Refusal(NAME_FULL.format(name=external, most=OPEN_PER_NAME))
+        if store.open_external_count(conn, None) >= OPEN_PER_DB:
+            raise Refusal(PROJECT_FULL.format(most=OPEN_PER_DB))
+        number = store.file_external(conn, store.party(conn, key, target), external, title_of(clean), clean,
+                                     _stamp(now))
+    print(FILED.format(id=number, session=target))
+    return 0
+
+
+def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
+                 to: str, state_of: Callable[[int, int | None], State]) -> tuple[str, str]:
+    """The session `--to` names, running or parked, never the coordinator: its name and the key its work is kept
+    under (park_key, as the queue keys it). Closed or unknown: refused, naming the running sessions."""
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    files = load_session_files(caller.root)
+    holder = holder_record(coordinator, caller.records, state_of)
+    running = {row.session_id: row for row in directory.running}
+    try:
+        who = resolve_session(directory, to, files=files)
+    except Refusal:
+        who = None
+    if who is not None:
+        file = directory.files.get(who.session_id) or files.get(who.session_id)
+        row = running.get(who.session_id)
+        if (row is not None and row.coordinator) or (holder is not None and holder.session_id == who.session_id) \
+                or _holds_role(who.session_id, file, coordinator):
+            raise Refusal(TO_COORDINATOR)
+        if row is not None or park_of(coordinator, who.session_id, file, now) is not None:
+            return who.name, park_key(who.session_id, file)
+    names = sorted({row.name or row.short_id for row in directory.running
+                    if not row.coordinator and (holder is None or row.session_id != holder.session_id)})
+    raise Refusal(NOT_RUNNING.format(to=_one_line(to), names=', '.join(names) if names else 'none: none runs now'))

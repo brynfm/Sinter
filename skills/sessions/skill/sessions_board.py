@@ -36,7 +36,8 @@ from sessions_directory import (
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
-from sessions_work import _job_line, _job_progress, _job_sender, _job_waiting, _reached_finish, stale_jobs
+from sessions_external import frame_external
+from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting, _reached_finish, stale_jobs
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
@@ -870,9 +871,13 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
     for row in rows:
         owner, owner_name = named(row['owner_id'])
         joined = projects_by_id.get(row['project']) if row['project'] is not None else None
+        text = '' if row['closed_at'] and row['closed_at'] < today else row['text'] or ''
+        if row['origin'] == 'external':  # j58: outside text pre-framed for the dashboard, the pane and here --json
+            text = frame_external(row['origin_name'] or '', text) if text else ''
         out.append({
-            'id': row['id'], 'handle': f"j{row['id']}", 'title': row['title'] or '',
-            'text': '' if row['closed_at'] and row['closed_at'] < today else row['text'] or '',
+            'id': row['id'], 'handle': f"j{row['id']}",
+            'title': _job_title(row) if row['origin'] == 'external' else row['title'] or '',
+            'text': text,
             'owner': {'id': owner, 'name': owner_name}, 'stage': row['stage'],
             'stageAt': row['stage_at'] or row['created_at'], 'createdAt': row['created_at'],
             'plan': None if not row['plan_file'] else {'file': row['plan_file'], 'task': row['plan_task'],

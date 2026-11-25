@@ -36,6 +36,7 @@ from sessions_directory import (
     _session_caller)
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
+from sessions_external import _one_line as external_one_line, frame_external, title_of
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
 from sessions_park import park_key
 from sessions_setup import _git
@@ -374,9 +375,12 @@ def _job_progress(row) -> str:
 
 def _job_sender(row) -> str | None:
     """Who a job came from: a handover's sender, or the session that filed queued work (D3; the coordinator's own
-    queued items name none); None for the rest."""
+    queued items name none), or the outside harness that sent it (j58, its name re-cleaned: the database is
+    same-user writable); None for the rest."""
     if row['origin'] == 'queued':
         return row['origin_name'] or None
+    if row['origin'] == 'external':
+        return external_one_line(row['origin_name'] or '') or None
     return None if row['origin'] in ORIGIN_WORDS else (row['origin_name'] or (row['origin_id'] or '')[:8])
 
 
@@ -384,7 +388,24 @@ def _job_origin(row) -> str:
     sender = _job_sender(row)
     if row['origin'] == 'queued':
         return f'queued from {sender}' if sender else ORIGIN_WORDS['queued']
+    if row['origin'] == 'external':  # j58 R18
+        return f'from outside {sender}' if sender else ORIGIN_WORDS['external']
     return ORIGIN_WORDS.get(row['origin']) or f"from {sender}"
+
+
+def _job_title(row) -> str:
+    """A job's title to print; an outside job's re-cleaned (same-user writable database, j58)."""
+    if row['origin'] == 'external':
+        return title_of(row['title'] or '')
+    return row['title'] or '(no title)'
+
+
+def _job_shown(row, block: str) -> str:
+    """`job`'s show of one job: an outside job's text first, framed (EXTERNAL_HEADER, body behind `  | `), then its
+    block, ours; any other job's block alone."""
+    if row['origin'] != 'external':
+        return block
+    return frame_external(row['origin_name'] or '', row['text'] or row['title'] or '') + '\n' + block
 
 
 def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
@@ -415,7 +436,7 @@ def _job_line(row, now: datetime, files: Mapping[str, SessionFile], owner: str |
         tags.append(f'waiting on {waiting}')
     tags += links
     front = f"  [{'; '.join(lead)}]" if lead else ''
-    return f"j{row['id']}  {_job_progress(row)}{front}  {row['title'] or '(no title)'}  ({'; '.join(tags)})"
+    return f"j{row['id']}  {_job_progress(row)}{front}  {_job_title(row)}  ({'; '.join(tags)})"
 
 
 def _job_block(row, now: datetime, files: Mapping[str, SessionFile], history=None, owner: str | None = None,
@@ -455,8 +476,6 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal(f'j{number} is not a job of yours (sessions.py jobs --all lists them).')
     if found['closed_at'] is None:
         raise Refusal(f'j{number} is open: nothing to reopen.')
-    if found['origin'] == 'external' and found['cleared_at'] is None:  # j58 R5: the store refuses it too
-        raise Refusal(f'j{number} is outside work the coordinator has not cleared: it is never reopened.')
     stage = store.reopen_job(conn, number, stamp, 'session')
     print(f"Reopened j{number} at {stage}, your current job: {found['title']}.")
     return 0
@@ -530,9 +549,10 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             links = _link_tags(found, *_link_facts(conn)) if found is not None and conn is not None else []
         if history is not None:
             owner = _owner_name(root, build_directory(root, env, now, caller=caller), found['owner_id'])
-            print(_job_block(found, now, files, history, owner, links))
+            print(_job_shown(found, _job_block(found, now, files, history, owner, links)))
         else:
-            print(_job_block(found, now, files, links=links) if found is not None else 'No current job.')
+            print(_job_shown(found, _job_block(found, now, files, links=links)) if found is not None
+                  else 'No current job.')
         return 0
     stamp = _stamp(now)
     with _writing(caller.root) as conn:
