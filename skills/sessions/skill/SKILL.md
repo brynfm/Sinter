@@ -20,10 +20,10 @@ The user runs one Claude session per part of a project, so each keeps its contex
     sessions.py         this project's sessions
     sessions.py all     every project's, each row tagged with its folder
 
-Each row: name, address, status, id (first eight characters), tags, note. Match the work to names and notes, then `SendMessage` to the address in the second column, bare.
+Each row: name, address, status, id (first eight chars), tags, note. Match the work to names and notes, then `SendMessage` to the second column's address, bare.
 
-- `(N open)`: requests it holds. `(waiting on X)`: it waits for X's answer. `(coordinator)`: the project's coordinator (§8).
-- Status `waiting (…)`: it waits on a question for the user; say so.
+- `(N open)`: requests it holds. `(waiting on X)`: it awaits X's answer. `(coordinator)`: the project's coordinator (§8).
+- Status `waiting (…)`: it waits on a question for the user; say so to the user.
 - `unverified`: its process could not be checked. Send as usual.
 - `(unknown: check ListAgents)`: no address recorded. `(shares X)`: another session has X too;
   the second column is this one's.
