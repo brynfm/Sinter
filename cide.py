@@ -97,6 +97,16 @@ def _context(cide_dir: Path, env, record, machine, machine_file=None, root=None,
     return config.load(cide_dir, env, name, record, machine_file, root, harness)
 
 
+def _canary(cide_dir: Path, env, choice) -> bool:
+    """Final M8: rollback's advice names --unproven only where the install gate applies (never on a canary). A record
+    or list that cannot be read counts as no canary: rollback still runs (final M5), the advice may name the flag."""
+    try:
+        record = planning.load_record(config.harness_dirs(env, choice.name)[1])
+        return bool(record.machine) and config.is_canary(_context(cide_dir, env, record, None, harness=choice))
+    except (config.Refusal, OSError, ValueError):
+        return False
+
+
 def _install_flags(args, context) -> str:
     """The flags `Write it:` repeats: the list (a local one already recorded needs none), a new --root, the harness."""
     if args.machine_file is not None:
@@ -305,7 +315,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
             claude_dir, data = config.harness_dirs(env, choice.name)
-            lines = rolling.main(claude_dir, data, cide_dir, args.apply, args.discard, now)
+            lines = rolling.main(claude_dir, data, cide_dir, args.apply, args.discard, now,
+                                 _canary(cide_dir, env, choice))
             failed = args.apply and lines[-1] == statusing.CHECK_FAIL
         elif args.command == 'copy-plugins':
             lines = plugin_copies.copy_all(config.config_dir(env), cide_dir / 'third-party', now.date().isoformat())

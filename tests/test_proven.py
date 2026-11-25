@@ -426,3 +426,7 @@ def test_rollback_advice_names_unproven_only_where_the_gate_applies(monkeypatch,
     monkeypatch.setattr(proven, '_is_ancestor', lambda cide, older, newer: False)
     assert rollback._advice(tmp_path, start, end) == (back + ' To stay back: git checkout aaaaaaa, then install with '
                                                       "--unproven only on the user's yes")
+    # final M8: a canary is never gated: the commit before, no --unproven, whatever origin/good holds
+    assert rollback._advice(tmp_path, start, end, canary=True) == back + ' To stay back: git checkout aaaaaaa'
+    monkeypatch.setattr(proven, 'origin_good', lambda cide: 'f' * 40)
+    assert rollback._advice(tmp_path, start, end, canary=True) == back + ' To stay back: git checkout aaaaaaa'
