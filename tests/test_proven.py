@@ -411,3 +411,18 @@ def test_without_origin_good_and_on_the_canary_there_is_no_gate(tmp_path):
 def test_rollback_reads_origin_good_from_proven(monkeypatch, tmp_path):
     monkeypatch.setattr(proven, 'origin_good', lambda cide: 'f' * 40)
     assert rollback._advice(tmp_path, 'a' * 40, 'b' * 40).endswith('git checkout origin/good')
+
+
+def test_rollback_advice_names_unproven_only_where_the_gate_applies(monkeypatch, tmp_path):
+    # T2 M8: no origin/good = no gate; an unknown start names no checkout
+    back, start, end = 'The next install puts bbbbbbb back.', 'a' * 40, 'b' * 40
+    monkeypatch.setattr(proven, 'origin_good', lambda cide: None)
+    assert rollback._advice(tmp_path, start, end) == back + ' To stay back: git checkout aaaaaaa'
+    assert rollback._advice(tmp_path, None, end) == back
+    assert rollback._advice(tmp_path, 'no git', end) == back
+    monkeypatch.setattr(proven, 'origin_good', lambda cide: end)  # the undone commit is origin/good
+    monkeypatch.setattr(proven, '_is_ancestor', lambda cide, older, newer: True)
+    assert rollback._advice(tmp_path, start, end) == back + ' To stay back: git checkout aaaaaaa'
+    monkeypatch.setattr(proven, '_is_ancestor', lambda cide, older, newer: False)
+    assert rollback._advice(tmp_path, start, end) == (back + ' To stay back: git checkout aaaaaaa, then install with '
+                                                      "--unproven only on the user's yes")
