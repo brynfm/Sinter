@@ -229,10 +229,12 @@ git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE
 ```
 
 `CIDE_REF` pins a commit, so a new CIDE reaches the workspaces only when that value changes. Take the commit from
-main's history, never from a pull request. Setting `CIDE_FOLLOW=main` instead takes the newest main on every start.
-Anything pushed to main then runs in every workspace at its next start, with that workspace's access, and following
-main needs an https or ssh `CIDE_URL`. Two more settings: `CIDE_DIR`, an absolute path (default `~/cide`), and
-`CIDE_MACHINE` (default `linux`).
+main's history, never from a pull request. The pin is your own choice, so the workspace installs it even when the
+canary machine has not installed that commit yet. Setting `CIDE_FOLLOW=main` instead takes, on every start, the newest
+commit the canary machine installed cleanly (the `good` branch), or the newest main when the repository has no `good`
+branch. Whatever reaches that branch then runs in every workspace at its next start, with that workspace's access, and
+following main needs an https or ssh `CIDE_URL`. Two more settings: `CIDE_DIR`, an absolute path (default `~/cide`),
+and `CIDE_MACHINE` (default `linux`).
 
 For a private repository, sign-in comes from the workspace's git credential helper (Coder's external auth). The script
 refuses a URL with a password in it, or with a user name on anything other than ssh, and a clone whose git config
@@ -240,10 +242,10 @@ holds a credential.
 
 The script stops before installing when its settings are wrong or the checked-out commit is not the pinned one. The
 install itself fails, and Coder shows the script as failed, when a file CIDE installed was edited in the workspace (the
-output names the file and both ways to resolve it) or when the clone holds uncommitted files. If the fetch fails, a
-pinned workspace installs only the pinned commit, and only when the clone already has it. A workspace following main
-installs the copy it already has. On the first start the editor may not be installed yet, and the extensions then
-arrive on the next start.
+output names the file and both ways to resolve it), when the clone holds uncommitted files, or when the install's own
+check after writing fails. If the fetch fails, a pinned workspace installs only the pinned commit, and only when the
+clone already has it. A workspace following main installs the copy it already has. On the first start the editor may
+not be installed yet, and the extensions then arrive on the next start.
 
 Claude Code itself comes from the template's claude-code module. Give it a dedicated, empty projects folder as
 `workdir`, never the home folder or the CIDE clone. The module marks that folder as trusted, and any repository cloned

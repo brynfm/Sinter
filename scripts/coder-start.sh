@@ -2,12 +2,14 @@
 # CIDE in a Coder workspace: coder_script (run_on_start, start_blocks_login) fetches CIDE at a pinned commit into a
 # clone, then runs `cide.py install --apply` unattended. INSTALL.md "Coder workspaces"; spec j48 call 4.
 # Env: CIDE_URL (required; no password, and no user but ssh's: sign-in = the workspace's credential helper), CIDE_REF
-# (40-hex commit), CIDE_FOLLOW=main (opt-in: newest main, CIDE_REF ignored), CIDE_DIR (absolute; default $HOME/cide),
-# CIDE_MACHINE (default linux). Empty = unset.
+# (40-hex commit), CIDE_FOLLOW=main (opt-in: origin's good when it has one, else newest main; CIDE_REF ignored),
+# CIDE_DIR (absolute; default $HOME/cide), CIDE_MACHINE (default linux). Empty = unset.
 # Exit: 2 bad input, before any git call; 3 the clone holds a credential, another origin or a setting that runs a
 # command, its checkout failed, or HEAD is not the pinned commit; 4 nothing to install (no clone; the fetch failed and
 # the clone is not at the pin; or, following main, the fetch failed and the clone has nothing checked out yet, as on a
-# first start); else cide.py install's exit code (1 = an edited file or uncommitted shipped files: its lines say which).
+# first start); else cide.py install's exit code (1 = an edited file, uncommitted shipped files or a failed self-check:
+# its lines say which). The install's gate on commits the canary has not proven (j172) never refuses here: following
+# main checks out origin's good when it has one, and a pin is the workspace owner's choice (--unproven).
 # Fetch and checkout run with the clone's hooks and fsmonitor off: git runs no command the clone names.
 # Prints CIDE_DIR and git's own output (which names CIDE_URL and the commit once they passed the checks); never a value
 # it refuses.
@@ -75,8 +77,6 @@ if [ -n "$follow" ]; then
     else
         log 'Following main (CIDE_FOLLOW=main).'
     fi
-    fetch_ref=refs/heads/main  # the branch: a tag named main must not win
-    target=FETCH_HEAD
 else
     case $ref in
         *[!0123456789abcdef]*) ref_ok=0 ;;
@@ -86,8 +86,6 @@ else
         log 'CIDE_REF must be a full 40-character commit id in lowercase (or set CIDE_FOLLOW=main to follow main).'
         exit 2
     fi
-    fetch_ref=$ref
-    target=$ref
 fi
 
 if [ -n "${CIDE_DIR:-}" ]; then
@@ -172,12 +170,28 @@ if [ ! -e "$dir/.git" ]; then
     fi
 fi
 check_clone
-# No auto gc or maintenance after the fetch: a local gc setting can name a command (j63 review M4).
-if git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false -C "$dir" \
-    fetch origin "$fetch_ref"; then
-    check_out "$target"
-elif [ -n "$follow" ]; then
-    log 'Could not fetch CIDE: installing the copy already here.'
+fetch() {  # git fetch from origin; no auto gc or maintenance after it: a local gc setting can name a command (j63 M4)
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false -C "$dir" \
+        fetch origin "$@"
+}
+main_spec=+refs/heads/main:refs/remotes/origin/main  # full names: a tag named main must not win
+good_spec=+refs/heads/good:refs/remotes/origin/good
+if [ -n "$follow" ]; then
+    # good = the newest commit the canary installed cleanly (j172); the install's gate passes on it. One fetch for both
+    # fails when origin has no good: its error is hidden, and main alone is fetched (a real failure shows there).
+    if fetch "$main_spec" "$good_spec" 2>/dev/null; then
+        log 'Following main: origin has a good branch (proven on the canary machine), so good is checked out.'
+        check_out refs/remotes/origin/good
+    elif fetch "$main_spec"; then
+        # A good left from the clone or an older fetch, now gone from origin, must not hold main back at the gate.
+        git -c core.hooksPath=/dev/null -C "$dir" update-ref -d refs/remotes/origin/good 2>/dev/null || true
+        log 'Following main: origin has no good branch, so main is checked out.'
+        check_out refs/remotes/origin/main
+    else
+        log 'Could not fetch CIDE: installing the copy already here.'
+    fi
+elif fetch "$ref"; then
+    check_out "$ref"
 elif git -C "$dir" cat-file -e "$ref^{commit}"; then
     log 'Could not fetch CIDE: the pinned commit is here already, so that is checked out.'
     check_out "$ref"
@@ -190,6 +204,10 @@ if [ ! -f "$dir/cide.py" ]; then
     exit 4
 fi
 
-# 4. Install unattended: its exit code is this script's.
+# 4. Install unattended: its exit code is this script's. A pin passes --unproven (the owner chose it); a commit from
+# before the gate (no cidelib/proven.py) knows no such flag.
 cd "$dir"
+if [ -z "$follow" ] && [ -f cidelib/proven.py ]; then
+    exec "$python" cide.py install --machine "$machine" --apply --unproven </dev/null
+fi
 exec "$python" cide.py install --machine "$machine" --apply </dev/null
