@@ -85,6 +85,23 @@ def test_install_sandbox_records_the_rule_in_the_machine_list(tmp_path, monkeypa
     assert 'Sandboxed Bash' not in world.run('install')[1]  # the list names it now: nothing found, nothing to say
 
 
+def test_a_machine_list_that_cannot_take_the_rule_is_a_cause_after_the_apply(tmp_path, monkeypatch):
+    """Final M4: the files are written by then: the apply's lines stay, the failure is a cause, Check: FAIL last."""
+    from cidelib import apply as applying
+    world, _ = sandbox_world(tmp_path, monkeypatch)
+
+    def locked(path, data):
+        raise OSError('locked')
+    monkeypatch.setattr(applying, '_save_json', locked)
+    code, out = world.run('install', '--machine', 'home', '--sandbox', '--apply', now=NOW)
+    lines = out.splitlines()
+    assert code == 1 and lines[-1] == 'Check: FAIL', out
+    assert any(line.startswith('Written: ') for line in lines), out
+    assert ('The machine list does not name rules/sandbox.md: locked. CLAUDE.md has it now; run install --sandbox '
+            '--apply again to record it.') in lines, out
+    assert world.live_bytes('CLAUDE.md') == ('# One\n\nText.\n' + SANDBOX_TEXT).encode('utf-8')
+
+
 def test_the_sandbox_linux_list_takes_the_sandbox_rule_and_the_rule_file_exists():
     """Reads the real repo: a Team plan sandboxes Bash from the server (CIDE #9, #21)."""
     cide = Path(__file__).resolve().parents[1]
