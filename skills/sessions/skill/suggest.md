@@ -48,8 +48,8 @@ the script in this folder, as in SKILL.md.
    first server, domain or CI job; one per hosting estate (projects sharing servers and accounts share one). It owns
    the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in other
    sessions' files: findings go to their owners. It closes when idle with nothing queued and reopens on its next job.
-   Starter prompt: run the small-scale hosting checklist (stacks piece) over the estate, riskiest gap first; no such
-   piece yet: say so and list the estate (servers, domains, accounts, CI) with what each runbook lacks.
+   Starter prompt: list the estate (servers, domains, accounts, CI), then run the stacks piece `hosting-checklist`
+   over it, `do now` items first, riskiest gap first.
    **Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session opens when a stack is
    chosen or replaced, or an architecture change touches two or more sessions' parts. It leads that project
    (projects.md): `/project-analysis`, the user decides, `/project-design`, build pieces handed to their owners by
