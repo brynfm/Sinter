@@ -209,8 +209,16 @@ JOB_ACTIONS = ('show', 'clear', 'drop')
 BAD_NAME = '{name} is not an outside name: harness:role, lowercase letters, digits and hyphens, each part 1-32.'
 NAMES_FULL = 'This project keeps {most} outside names, the most it may: remove one first (external remove <name>).'
 NO_EXTERNAL_NAMES = "No outside names here: the coordinator adds one (external add <harness:role>) on the user's word."
-NOT_BUILT = 'send --to external:<name> is not built yet.'
-INSIDE = ('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
+NOT_REPLY = ('From a session, send goes to an outside agent: --to external:<name>. Work for a session: queue SESSION '
+             '--job "<one line>".')
+INBOX_INSIDE = ('inbox --external is for a harness outside Claude Code: a Claude session reads its own work with '
+                'sessions.py backlog.')
+UNREAD_FULL = ('{name} has {most} replies it has not read, the most one name may hold: send more once it reads them '
+               '(inbox --external {name}).')
+PRIVATE = ('The text holds a name this project keeps private (private-names.local.txt): a reply to an outside agent '
+           'carries none.')
+REPLY_PREFIX = 'external:'
+INSIDE =('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
           '--job "<one line>".')
 UNREGISTERED = ("{name} is not a registered outside name (sessions.py external lists them): the coordinator adds one "
                 "on the user's word.")
@@ -321,9 +329,9 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | 
              text_file: str | None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`send --external NAME --to SESSION`: a harness outside Claude Code (no session in its env) files work for a
     running or parked session of the project its working folder is in. The job waits uncleared, unseen by its target,
-    until the coordinator clears it. Without --external (a session's outbox): not built yet."""
+    until the coordinator clears it. Without --external: a session's reply to an outside name (_reply)."""
     if external is None:
-        raise Refusal(NOT_BUILT)
+        return _reply(root, env, now, to, text, text_file, state_of)
     if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(INSIDE)
     if (text is None) == (text_file is None):
@@ -383,3 +391,86 @@ def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Call
     names = sorted({row.name or row.short_id for row in directory.running
                     if not row.coordinator and (holder is None or row.session_id != holder.session_id)})
     raise Refusal(NOT_RUNNING.format(to=_one_line(to), names=', '.join(names) if names else 'none: none runs now'))
+
+
+# -- the outbox: a session's reply out, read by the outside agent with inbox --external --------------------------------
+
+PRIVATE_NAMES = 'private-names.local.txt'  # the owner's list in the project root; CIDE's own repo keeps one
+
+
+def private_names(project: Path) -> list[str]:
+    """The project's private names, stdlib only (the installed skill never imports cidelib). Format source:
+    cidelib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment; a
+    leading `~` (any case, inside words) or `!` (exact case) dropped here: every name matches any case, inside words
+    too, stricter than pack and safe for text going outside."""
+    try:
+        lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return []
+    names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
+    return [kept for kept in (name[1:] if name[:1] in ('~', '!') else name for name in names) if kept.strip()]
+
+
+def _holds_private(project: Path, text: str) -> bool:
+    folded = text.casefold()
+    return any(name.casefold() in folded for name in private_names(project))
+
+
+def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str | None, text_file: str | None,
+           state_of: Callable[[int, int | None], State]) -> int:
+    """`send --to external:NAME`: the calling session's reply to a registered outside name, unread until that name's
+    inbox reads it. Outside readers are untrusted: the text is cleaned, capped, refused when it holds a private name;
+    at most UNREAD_PER_NAME wait per name."""
+    if not to.startswith(REPLY_PREFIX):
+        raise Refusal(NOT_REPLY)
+    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
+    name = to[len(REPLY_PREFIX):].strip()
+    if not valid_name(name):
+        raise Refusal(BAD_NAME.format(name=_one_line(name)))
+    if (text is None) == (text_file is None):
+        raise Refusal('Give the reply as --text or --text-file, one of them.')
+    with _reading(caller.root) as conn:
+        kept = store.externals(conn) if conn is not None else []
+    if name not in kept:
+        raise Refusal(UNREGISTERED.format(name=name))
+    clean = sanitize(text if text is not None else _input_text(text_file or '', 'text'))
+    if not clean.strip():
+        raise Refusal('The reply is blank once cleaned: give its text.')
+    if len(clean) > TEXT_MAX:
+        raise Refusal(TOO_LONG.format(length=len(clean), most=TEXT_MAX))
+    if _holds_private(caller.root, clean):
+        raise Refusal(PRIVATE)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    from_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
+        caller.session_id[:8]
+    with _writing(caller.root) as conn:
+        if name not in store.externals(conn):  # removed since the check above: the write decides
+            raise Refusal(UNREGISTERED.format(name=name))
+        if len(store.unread_outbox(conn, name)) >= UNREAD_PER_NAME:
+            raise Refusal(UNREAD_FULL.format(name=name, most=UNREAD_PER_NAME))
+        store.post_outbox(conn, name, caller.session_id, from_name, clean, _stamp(now))
+    print(f'Sent to {name}: it reads it with sessions.py inbox --external {name}.')
+    return 0
+
+
+def run_inbox(root: Path, env: Mapping[str, str], now: datetime, external: str, peek: bool) -> int:
+    """`inbox --external NAME [--peek]`: a harness outside Claude Code reads the replies sessions sent it, oldest
+    first, each framed (OUTBOX_HEADER, body behind BODY_PREFIX); read ones marked read unless --peek."""
+    if 'CLAUDE_CODE_SESSION_ID' in env:
+        raise Refusal(INBOX_INSIDE)
+    name = external.strip()
+    if not valid_name(name):
+        raise Refusal(BAD_NAME.format(name=_one_line(external)))
+    outside_env = {key: value for key, value in env.items() if key != 'CLAUDE_PID'}  # the working folder, no record
+    caller = find_caller(root, outside_env, need_records=False)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    with (_reading(caller.root) if peek else _writing(caller.root)) as conn:
+        if conn is None or name not in store.externals(conn):
+            raise Refusal(UNREGISTERED.format(name=name))
+        rows = store.unread_outbox(conn, name)
+        if rows and not peek:
+            store.mark_read(conn, [row['id'] for row in rows], _stamp(now))
+    print('\n'.join(frame_outbox(row['from_name'], row['text']) for row in rows) if rows else
+          EMPTY_INBOX.format(name=name))
+    return 0

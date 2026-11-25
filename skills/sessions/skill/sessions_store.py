@@ -1664,6 +1664,28 @@ def open_external_count(conn: Connection, name: str | None) -> int:
         return conn.execute(f'{query} AND origin_name = ?', (name,)).fetchone()[0]
 
 
+def post_outbox(conn: Connection, to_name: str, from_session: str, from_name: str, text: str, stamp: str) -> int:
+    """A session's reply to an outside name (j58 T6), unread until that name's inbox reads it."""
+    with classified(conn.path):
+        number = conn.execute('INSERT INTO outbox (to_name, from_session, from_name, text, created_at) '
+                              'VALUES (?, ?, ?, ?, ?)', (to_name, from_session, from_name, text, stamp)).lastrowid
+        assert number is not None  # the INSERT made a row
+    return number
+
+
+def unread_outbox(conn: Connection, name: str) -> list[sqlite3.Row]:
+    """One outside name's unread replies, oldest first."""
+    with classified(conn.path):
+        return conn.execute('SELECT * FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id',
+                            (name,)).fetchall()
+
+
+def mark_read(conn: Connection, ids: Iterable[int], stamp: str) -> None:
+    with classified(conn.path):
+        conn.executemany('UPDATE outbox SET read_at = ? WHERE id = ? AND read_at IS NULL',
+                         [(stamp, number) for number in ids])
+
+
 def external_job(conn: Connection, number: int) -> sqlite3.Row | None:
     """One outside job as the coordinator's verbs read it (external show|clear|drop, j58 R19), cleared or not, open or
     closed, with its owner's session name: their own query, past _VISIBLE_JOB. None for any other id."""

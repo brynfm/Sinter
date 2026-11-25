@@ -110,7 +110,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
-    sessions_external           external, send --external: outside work in; its text made safe to print (j58)
+    sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ from sessions_work import (run_adopt, run_forget, run_job, run_jobs, run_queue, 
 from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
                           run_requests, run_usage, run_usage_fable)
 from sessions_fable import run_fable
-from sessions_external import run_external, run_send
+from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
@@ -507,6 +507,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_external(root, env, now, args.action, args.name)
     if args.command == 'send':
         return run_send(root, env, now, args.external, args.to, args.text, args.text_file)
+    if args.command == 'inbox':
+        return run_inbox(root, env, now, args.external, args.peek)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -800,13 +802,19 @@ def build_parser() -> argparse.ArgumentParser:
                          help="alone: list the names; show, clear, drop: an outside job, the coordinator's")
     outside.add_argument('name', nargs='?', help='harness:role, lowercase letters, digits and hyphens; or j<id>')
     sending = commands.add_parser('send', help='from a harness outside Claude Code: file work for a session here; '
-                                              "it waits for the coordinator's clear")
+                                              "it waits for the coordinator's clear. From a session: --to "
+                                              'external:NAME replies to an outside agent')
     sending.add_argument('--external', metavar='NAME', help='the sending harness, a name `external` lists')
     sending.add_argument('--to', required=True, help='the session: its name, or the start of its id; running '
-                                                     'or parked')
+                                                     'or parked; from a session: external:NAME')
     sent = sending.add_mutually_exclusive_group()
     sent.add_argument('--text', help='the work, as an argument; its first line is its title')
     sent.add_argument('--text-file', help='a file holding the work, or - for standard input')
+    reading = commands.add_parser('inbox', help='from a harness outside Claude Code: read the replies sessions sent '
+                                               'it, oldest first')
+    reading.add_argument('--external', metavar='NAME', required=True, help='the reading harness, a name `external` '
+                                                                         'lists')
+    reading.add_argument('--peek', action='store_true', help='leave them unread')
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
