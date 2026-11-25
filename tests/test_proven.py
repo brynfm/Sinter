@@ -1,6 +1,8 @@
 """j172 D2-D4: the `canary` key, the proven branch `good` a canary's clean install moves (prove), the gate on other
 machines (gate). Tmp git repos only (init, commit, a bare origin, fetch): never the real repo's refs."""
 import json
+import re
+import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +14,36 @@ from cidelib import antigravity, config, proven, rollback
 
 NOW = datetime(2026, 11, 25, 9, 30, 0)
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
+SEEDS = {}  # root budget (T3 M3): repos + bare origins built once per module, copied per test
+
+
+@pytest.fixture(scope='module', autouse=True)
+def seeds(tmp_path_factory):
+    SEEDS.clear()
+    SEEDS['root'] = tmp_path_factory.mktemp('seeds')
+    yield
+    SEEDS.clear()
+
+
+def from_seed(name: str, build, folder: Path, whole=True) -> str:
+    """Copy seed `name` (a repo with `origin.git` beside it, made once by `build(seed_folder)` -> its HEAD sha) to
+    `folder` (`whole` = working tree too, else `.git` only) and `folder.parent / 'origin.git'`; origin points at the
+    copy. Each test gets its own copy: no test sees another's refs."""
+    seed = SEEDS['root'] / name / 'CIDE'
+    if name not in SEEDS:
+        SEEDS[name] = build(seed)
+    if whole:
+        shutil.copytree(seed, folder)
+    else:
+        shutil.copytree(seed / '.git', folder / '.git')
+    origin = folder.parent / 'origin.git'
+    shutil.copytree(seed.parent / 'origin.git', origin)
+    config_file = folder / '.git' / 'config'
+    text, count = re.subn(r'(?m)^(\s*url = ).*$', lambda found: found.group(1) + origin.as_posix(),
+                          config_file.read_text(encoding='utf-8'))
+    assert count == 1, text
+    config_file.write_text(text, encoding='utf-8')
+    return SEEDS[name]
 
 
 def git(cwd: Path, *args: str, check=True) -> str:
@@ -39,12 +71,23 @@ def with_origin(repo: Path) -> Path:
 
 def new_repo(folder: Path, origin=True) -> tuple:
     """`folder` a repo with commit one; (folder, its sha); with a bare origin holding it."""
+    if origin:
+        return folder, from_seed('repo', build_repo, folder)
     folder.mkdir(parents=True, exist_ok=True)
     git(folder, 'init', '-q', '-b', 'main')
-    one = commit(folder, 'one')
-    if origin:
-        with_origin(folder)
-    return folder, one
+    return folder, commit(folder, 'one')
+
+
+def build_repo(seed: Path) -> str:
+    _, one = new_repo(seed, origin=False)
+    with_origin(seed)
+    return one
+
+
+def push(repo: Path, source: str, branch='main') -> None:
+    """What `git push origin <source>:<branch>` leaves in the clone: its origin/<branch>. proven reads only
+    these refs (never fetches), so the bare origin is not updated: a real push costs ~0.1 s (root budget)."""
+    git(repo, 'update-ref', f'refs/remotes/origin/{branch}', source)
 
 
 def ref(repo: Path, name: str):
@@ -103,7 +146,7 @@ def test_a_tree_equal_to_origin_main_proves_origin_main_and_creates_good(tmp_pat
 def test_head_behind_origin_main_proves_head(tmp_path):
     repo, one = new_repo(tmp_path / 'CIDE')
     commit(repo, 'two')
-    git(repo, 'push', '-q', 'origin', 'main')
+    push(repo, 'main')
     git(repo, 'switch', '-q', '--detach', one)
     assert prove(repo) == [proven_line(one)]
     assert ref(repo, 'refs/heads/good') == one
@@ -112,7 +155,7 @@ def test_head_behind_origin_main_proves_head(tmp_path):
 def test_a_head_off_origin_main_proves_nothing(tmp_path):
     repo, one = new_repo(tmp_path / 'CIDE')
     side = git(repo, 'commit-tree', f'{one}^{{tree}}', '-p', one, '-m', 'origin moved on')
-    git(repo, 'push', '-q', 'origin', f'{side}:refs/heads/main')
+    push(repo, side)
     commit(repo, 'local only')  # diverged: neither holds the other
     assert prove(repo) == [NOT_PROVEN]
     assert ref(repo, 'refs/heads/good') is None
@@ -122,7 +165,7 @@ def test_good_moves_only_forward(tmp_path):
     repo, one = new_repo(tmp_path / 'CIDE')
     git(repo, 'update-ref', 'refs/heads/good', one)
     two = commit(repo, 'two')
-    git(repo, 'push', '-q', 'origin', 'main')
+    push(repo, 'main')
     assert prove(repo) == [proven_line(two)]  # behind: fast-forward
     assert ref(repo, 'refs/heads/good') == two
     git(repo, 'switch', '-q', '--detach', one)
@@ -140,7 +183,7 @@ def test_good_moved_by_another_writer_before_the_update_is_never_moved_back(tmp_
     repo, one = new_repo(tmp_path / 'CIDE')
     git(repo, 'update-ref', 'refs/heads/good', one)
     two = commit(repo, 'two')
-    git(repo, 'push', '-q', 'origin', 'main')
+    push(repo, 'main')
     three = git(repo, 'commit-tree', f'{two}^{{tree}}', '-p', two, '-m', 'three')
     real = proven._git
 
@@ -159,7 +202,7 @@ def test_a_git_error_while_comparing_or_updating_says_so(tmp_path, monkeypatch):
     repo, one = new_repo(tmp_path / 'CIDE')
     git(repo, 'update-ref', 'refs/heads/good', one)
     two = commit(repo, 'two')
-    git(repo, 'push', '-q', 'origin', 'main')
+    push(repo, 'main')
     real = proven._git
     broken = {}
 
@@ -204,12 +247,12 @@ def test_no_origin_main_proves_nothing(tmp_path):
 
 def test_head_is_proven_by_its_tree_or_as_an_ancestor_of_origin_good(tmp_path):
     repo, one = new_repo(tmp_path / 'CIDE')
-    git(repo, 'push', '-q', 'origin', 'main:good')
+    push(repo, 'main', 'good')
     git(repo, 'commit', '-q', '--amend', '-m', 'same tree, own commit')
     assert proven.gate(repo, False) == ([], True)  # by tree
     git(repo, 'switch', '-q', '--detach', one)
     two = commit(repo, 'two')
-    git(repo, 'push', '-q', 'origin', f'{two}:refs/heads/good')
+    push(repo, two, 'good')
     git(repo, 'switch', '-q', '--detach', one)
     assert proven.gate(repo, False) == ([], True)  # by ancestor
 
@@ -221,7 +264,7 @@ def unproven_line(head: str, good: str, behind: str) -> str:
 
 def test_an_unproven_head_gets_the_line_with_its_count(tmp_path, monkeypatch):
     repo, one = new_repo(tmp_path / 'CIDE')
-    git(repo, 'push', '-q', 'origin', 'main:good')
+    push(repo, 'main', 'good')
     commit(repo, 'two')
     three = commit(repo, 'three')
     assert proven.gate(repo, False) == ([unproven_line(three, one, ' (2 commits behind HEAD)')], False)
@@ -236,7 +279,7 @@ def test_no_origin_good_or_a_canary_means_no_gate(tmp_path):
     repo, _ = new_repo(tmp_path / 'CIDE')
     commit(repo, 'two')
     assert proven.gate(repo, False) == ([], True)  # no origin/good
-    git(repo, 'push', '-q', 'origin', 'HEAD~1:refs/heads/good')
+    push(repo, 'HEAD~1', 'good')
     assert proven.gate(repo, False)[1] is False
     assert proven.gate(repo, True) == ([], True)  # a canary
 
@@ -263,14 +306,27 @@ def test_which_pull_forms_bring_origin_good(tmp_path):
 # Through cide.py.
 
 def committed_world(tmp_path, canary=False) -> World:
+    """A World whose CIDE folder is committed (commit one) and on a bare origin; `.git` from a seed World with the
+    same files."""
+    world = plain_world(tmp_path, canary)
+    from_seed(f'world-{canary}', lambda seed: build_world(seed.parent, canary), world.cide, whole=False)
+    return world
+
+
+def plain_world(tmp_path, canary) -> World:
     world = World(tmp_path)
     if canary:
         world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    return world
+
+
+def build_world(seed_parent: Path, canary) -> str:
+    world = plain_world(seed_parent, canary)
     git(world.cide, 'init', '-q', '-b', 'main')
     git(world.cide, 'add', '-A')
     git(world.cide, 'commit', '-q', '-m', 'one')
     with_origin(world.cide)
-    return world
+    return ref(world.cide, 'HEAD')
 
 
 def test_a_canary_install_that_checks_clean_moves_good_before_the_check_line(tmp_path):
@@ -305,7 +361,7 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
     code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home', '--apply', now=NOW)
     assert code == 0 and 'Proven' not in out, out
     assert ref(world.cide, 'refs/heads/good') is None
-    git(world.cide, 'push', '-q', 'origin', 'main:good')
+    push(world.cide, 'main', 'good')
     (world.cide / config.LOCAL_LIST_DEFAULT).unlink()  # no longer the canary
     git(world.cide, 'commit', '-q', '-am', 'two')
     code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home')
@@ -315,7 +371,7 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
 def test_an_unproven_install_plan_says_so_and_apply_refuses_unless_unproven(tmp_path):
     world = committed_world(tmp_path)
     one = ref(world.cide, 'HEAD')
-    git(world.cide, 'push', '-q', 'origin', 'main:good')
+    push(world.cide, 'main', 'good')
     world.cide_file('rules/one.md', '# One\n\nNewer.\n')
     git(world.cide, 'commit', '-q', '-am', 'two')
     two = ref(world.cide, 'HEAD')
@@ -337,7 +393,7 @@ def test_without_origin_good_and_on_the_canary_there_is_no_gate(tmp_path):
     git(world.cide, 'commit', '-q', '-am', 'two')
     code, out = world.run('install', '--machine', 'home')
     assert code == 0 and 'Not yet installed' not in out, out
-    git(world.cide, 'push', '-q', 'origin', 'HEAD~1:refs/heads/good')
+    push(world.cide, 'HEAD~1', 'good')
     world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     git(world.cide, 'add', '-A')
     git(world.cide, 'commit', '-q', '-m', 'the canary')
@@ -345,7 +401,7 @@ def test_without_origin_good_and_on_the_canary_there_is_no_gate(tmp_path):
     assert code == 0 and 'Not yet installed' not in out, out
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)  # HEAD not pushed: not proven
     assert code == 0 and out.splitlines()[-2:] == [NOT_PROVEN, 'Check: pass'], out
-    git(world.cide, 'push', '-q', 'origin', 'main')
+    push(world.cide, 'main')
     world.cide_file('rules/one.md', '# One\n\nNot committed.\n')
     code, out = world.run('install', '--machine', 'home', '--apply', '--uncommitted', now=NOW)
     assert code == 0 and out.splitlines()[-1] == 'Check: pass' and 'Proven' not in out, out  # dirt: no proof
