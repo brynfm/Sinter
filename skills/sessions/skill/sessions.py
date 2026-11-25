@@ -110,6 +110,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
+    sessions_external           outside text made safe to print: sanitiser, title, framing, names, process chain (j58)
 """
 
 from __future__ import annotations
