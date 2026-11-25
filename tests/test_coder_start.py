@@ -39,11 +39,21 @@ HEAD = git('-C', ROOT, 'rev-parse', 'HEAD')
 PARENT = git('-C', ROOT, 'rev-parse', 'HEAD~1')
 
 
-def bare_origin(folder: Path) -> str:
-    """A bare origin at `folder`: main = ROOT's HEAD, old = the commit before it. Its file:// URL."""
-    git('clone', '-q', '--bare', ROOT, folder)
+def branches(repo: Path) -> list:
+    return git('-C', repo, 'for-each-ref', '--format=%(refname)', 'refs/heads').split()
+
+
+def bare_origin(folder: Path, good: str | None = None, source: Path = ROOT) -> str:
+    """A bare origin at `folder`: main = ROOT's HEAD, old = the commit before it, good = `good` when given. Its file://
+    URL. No other branch: `source`'s own (its `good` above all) must never gate a workspace here (review I2)."""
+    git('clone', '-q', '--bare', source, folder)
+    deletes = ''.join(f'delete {name}\n' for name in branches(folder))
+    # bytes: text mode on Windows would send CRLF, and update-ref takes the CR as part of the name
+    subprocess.run(['git', '-C', str(folder), 'update-ref', '--stdin'], input=deletes.encode('utf-8'), check=True)
     git('-C', folder, 'update-ref', 'refs/heads/main', HEAD)
     git('-C', folder, 'update-ref', 'refs/heads/old', PARENT)
+    if good is not None:
+        git('-C', folder, 'update-ref', 'refs/heads/good', good)
     return folder.as_uri()
 
 
@@ -205,6 +215,7 @@ def test_follow_main_checks_out_fetch_head_detached(workspace, origin):
     run = workspace.start(CIDE_FOLLOW='main', CIDE_REF='not-a-commit')
     assert run.returncode == 0, said(run)
     assert 'Following main (CIDE_FOLLOW=main): CIDE_REF is ignored.' in run.stdout
+    assert 'Following main: origin has no good branch, so main is checked out.' in run.stdout
     assert 'Written: ' in run.stdout
     assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == origin[1]
     assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
@@ -216,6 +227,82 @@ def test_follow_main_takes_the_branch_not_a_tag_named_main(workspace, tmp_path):
     run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
     assert run.returncode == 0, said(run)
     assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+
+
+# j172 review I1: the install's gate refuses a HEAD origin/good does not hold; nobody is there to pass --unproven.
+GOOD_LINE = 'Following main: origin has a good branch (proven on the canary machine), so good is checked out.'
+
+
+def log_install(workspace) -> Path:
+    """A `python3` shim that logs its arguments and installs nothing: the log's path."""
+    log = workspace.bin.parent / 'python3-args.txt'
+    workspace.shim('python3', f'echo "$*" > "{log.as_posix()}"')
+    return log
+
+
+def test_follow_main_installs_origin_good_when_it_is_behind_main(workspace, tmp_path):
+    url = bare_origin(tmp_path / 'good.git', good=PARENT)
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 0, said(run)
+    assert GOOD_LINE in run.stdout and 'Written: ' in run.stdout
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
+
+
+def test_a_later_start_fetches_the_moved_good(workspace, tmp_path):
+    url = bare_origin(tmp_path / 'good.git', good=PARENT)
+    log = log_install(workspace)
+    assert workspace.start(CIDE_URL=url, CIDE_FOLLOW='main').returncode == 0
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
+    git('-C', tmp_path / 'good.git', 'update-ref', 'refs/heads/good', HEAD)
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 0, said(run)
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+    assert log.read_text(encoding='utf-8').split() == ['cide.py', 'install', '--machine', 'linux', '--apply']
+
+
+def test_a_good_gone_from_origin_no_longer_holds_main_back(workspace, tmp_path):
+    url = bare_origin(tmp_path / 'good.git', good=PARENT)
+    git('clone', '-q', '--no-checkout', url, workspace.clone)  # the clone holds origin/good
+    git('-C', tmp_path / 'good.git', 'update-ref', '-d', 'refs/heads/good')
+    log_install(workspace)
+    run = workspace.start(CIDE_URL=url, CIDE_FOLLOW='main')
+    assert run.returncode == 0, said(run)
+    assert 'Following main: origin has no good branch, so main is checked out.' in run.stdout
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+    assert 'refs/remotes/origin/good' not in git('-C', workspace.clone, 'for-each-ref', '--format=%(refname)')
+
+
+def test_a_pinned_commit_ahead_of_good_installs(workspace, tmp_path):
+    url = bare_origin(tmp_path / 'good.git', good=PARENT)
+    run = workspace.start(CIDE_URL=url, CIDE_REF=HEAD)
+    assert run.returncode == 0, said(run)
+    assert 'Written: ' in run.stdout and 'Not yet installed cleanly' not in run.stdout
+    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+
+
+def test_a_pin_from_before_the_gate_gets_no_unproven_flag(workspace, origin):
+    added = git('-C', ROOT, 'log', '--diff-filter=A', '--format=%H', '--', 'cidelib/proven.py').split()
+    if not added:
+        pytest.skip('no history of cidelib/proven.py here (a shallow clone)')
+    before = git('-C', ROOT, 'rev-parse', f'{added[-1]}~1')
+    log = log_install(workspace)
+    run = workspace.start(CIDE_REF=before)
+    assert run.returncode == 0, said(run)
+    assert log.read_text(encoding='utf-8').split() == ['cide.py', 'install', '--machine', 'linux', '--apply']
+    assert workspace.start(CIDE_REF=HEAD).returncode == 0
+    assert log.read_text(encoding='utf-8').split()[-1] == '--unproven'
+
+
+def test_a_good_branch_in_the_source_repo_never_reaches_the_origin(tmp_path):
+    # I2: clone --bare copies every local branch; the real repo's `good` (made by a canary install) must not gate here.
+    source = tmp_path / 'source.git'
+    git('clone', '-q', '--bare', ROOT, source)
+    for name in ('good', 'side'):
+        git('-C', source, 'update-ref', f'refs/heads/{name}', PARENT)
+    bare_origin(tmp_path / 'plain.git', source=source)
+    assert branches(tmp_path / 'plain.git') == ['refs/heads/main', 'refs/heads/old']
+    bare_origin(tmp_path / 'gated.git', good=PARENT, source=source)
+    assert branches(tmp_path / 'gated.git') == ['refs/heads/good', 'refs/heads/main', 'refs/heads/old']
 
 
 def test_head_mismatch_exits_3(workspace, origin):
