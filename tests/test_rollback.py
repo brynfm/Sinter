@@ -189,6 +189,19 @@ def test_a_removed_path_made_again_as_a_folder_refuses_even_with_discard(tmp_pat
         assert state(world) == after and backups(world) == names
 
 
+def test_a_keep_local_mark_made_since_the_install_is_named_as_going(tmp_path):
+    # T2 M4: keep-local rewrites the record without a backup; the record put back drops the mark
+    world = World(tmp_path)
+    before, _ = two_installs(world)
+    assert world.run('keep-local', 'skills/mine')[0] == 0
+    line = ('The record put back drops keep-local marks made since that change: skills/mine. Mark each again after: '
+            'cide.py keep-local <path>.')
+    for extra in ([], ['--apply']):
+        code, out = world.run('rollback', *extra, now=LATEST)
+        assert code == 0 and line in out.splitlines(), out
+    assert state(world) == before
+
+
 def test_a_newest_folder_without_a_manifest_is_refused(tmp_path):
     # an older CIDE's install: its folder holds no apply.json, and it wrote the record after making the folder
     world = World(tmp_path)
