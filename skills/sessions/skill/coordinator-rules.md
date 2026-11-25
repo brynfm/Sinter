@@ -13,4 +13,4 @@ One session here, marked `(coordinator)` in the listing, keeps track of the othe
   before every task, each task of a plan its own (`--entry j<id>` for a job, else `--task "<the task>"`).
   Do the tasks you were cleared for first, in their order. When it says stop, stop.
 - What <user> asks you in your own window, a whole plan included, goes ahead; the coordinator never stops it.
-- Outside work (`external clear`/`drop`): decide by the clear policy in coordinator.md.
+- Outside work (`external clear`/`drop`): the coordinator decides, by coordinator.md's clear policy.
