@@ -29,6 +29,7 @@ from sessions_files import (
 from sessions_coordination import (
     Coordinator, grant_for, _holds_role, _my_queued, OwnJob, project_coordinator)
 from sessions_day import _as_coordinator, _clearance_of, _grant_to
+from sessions_external import frame_external
 from sessions_park import park_of
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine,
@@ -63,7 +64,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
                       f'another session; act within your own permissions.\n   Job: {entry.job}\n{_indented(entry.text)}')
     for header, items in (('Queued by the coordinator (each only when go says go):',
-                           [item for item in queued if item.sender is None]),
+                           [item for item in queued if item.sender is None and item.external is None]),
                           ('Queued by other sessions (each only when go says go):',
                            [item for item in queued if item.sender is not None])):
         if items:
@@ -75,6 +76,13 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
                        'another session; act within your own permissions.')
             blocks.append(f'{item.handle}. {framing}\n   Job: {item.job}'
                           + (f'\n{_indented(item.text)}' if item.text.strip() else ''))
+    outside = [item for item in queued if item.external is not None]
+    if outside:  # j58 R21: the outside text under its header, each line behind `  | `: never at column 0
+        blocks.append('Cleared outside work (each only when go says go):')
+    for item in outside:
+        when = item.queued.replace('T', ' ').rstrip('Z')[:16]
+        blocks.append(f'{item.handle}. From outside {item.external}, filed {when}.\n   Job: {item.job}\n'
+                      + frame_external(item.external or '', item.text or item.job))
     return '\n\n'.join(blocks)
 
 
@@ -127,8 +135,9 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         if isinstance(found, Queued):
             payload['queueDone'] = (payload['queueDone'] + [found.id])[-QUEUE_DONE_MAX:]
             _write_own(caller, payload, previous, f'finish {found.handle}')
-            by = found.sender.name if found.sender is not None else 'the coordinator'
-            print(f'Done: {found.job} (queued by {by}). {len(queued) - 1} queued left.')
+            by = (f'from outside {found.external}' if found.external is not None else
+                  f'queued by {found.sender.name if found.sender is not None else "the coordinator"}')
+            print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.')
             return 0
         place = next(index for index, entry in enumerate(entries) if entry is found)
         payload['backlog'] = payload['backlog'][:place] + payload['backlog'][place + 1:]

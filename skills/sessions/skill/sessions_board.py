@@ -119,6 +119,8 @@ def _board_details(file: SessionFile | None, queued: list[Queued] | None = None)
 
 def _queued_text(item: Queued) -> str:
     """A queued job's line on the text board, with who filed it when a session did (D3)."""
+    if item.external is not None:  # j58 R21: outside work says so; its title is one cleaned line
+        return f'{item.job}, from outside {item.external}, unverified'
     return item.job + (f', from {item.sender.name}' if item.sender is not None else '')
 
 
@@ -129,6 +131,8 @@ def _queued_data(item: Queued, directory: Directory) -> dict:
     if item.sender is not None:
         current = directory.aliases.get(item.sender.session_id, item.sender.session_id)
         data['sender'] = {'id': current, 'name': directory.display.get(current) or item.sender.name}
+    if item.external is not None:  # j58 R21: its outside name, and its text framed as every print path frames it
+        data.update({'from': item.external, 'text': frame_external(item.external, item.text or item.job)})
     return data
 
 

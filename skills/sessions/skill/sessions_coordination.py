@@ -399,7 +399,8 @@ def _queue_data(queue: Mapping[str, tuple[str, list[Queued]]]) -> dict:
     """The queue as COORDINATOR_FILE holds it, empty keys left out."""
     return {key: {'name': name, 'items': [{'id': q.id, 'job': q.job, 'text': q.text, 'queued': q.queued,
                                            **({'sender': {'id': q.sender.session_id, 'name': q.sender.name}}
-                                              if q.sender is not None else {})}
+                                              if q.sender is not None else {}),
+                                           **({'external': q.external} if q.external is not None else {})}
                                           for q in items]}
             for key, (name, items) in queue.items() if items}
 

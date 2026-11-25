@@ -795,8 +795,9 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
         _write_backlog(conn, key, payload.get('backlog') or [], stamp)
         if done:
             marks = ', '.join('?' * len(done))
-            for found in conn.execute(f"SELECT id FROM jobs WHERE origin = 'queued' AND closed_at IS NULL "
-                                      f'AND id IN ({marks})', done).fetchall():
+            for found in conn.execute(f"SELECT id FROM jobs WHERE (origin = 'queued' OR (origin = 'external' AND "
+                                      f'cleared_at IS NOT NULL)) AND closed_at IS NULL AND id IN ({marks})',
+                                      done).fetchall():  # j58 Q2: cleared outside work closes as queued work does
                 close_job(conn, found['id'], 'done', stamp, 'command')
 
 
@@ -1585,6 +1586,8 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str) -> list[int]:
                                   entry.get('queued') or '', stamp if closed else None, 'done' if closed else None,
                                   stage, stamp))
                     _history(conn, number, stage, stamp, 'command', 'new')
+                elif found['origin'] == 'external':
+                    continue  # j58 R1: outside work is never written back through the queue: owner, title, text kept
                 elif found['origin'] != 'queued':
                     raise ValueError(f'queue id {number} is job {number}, which is not queued work (write the '
                                      'coordinator before any backlog in a fixture)')
@@ -1659,6 +1662,38 @@ def open_external_count(conn: Connection, name: str | None) -> int:
         return conn.execute(f'{query} AND origin_name = ?', (name,)).fetchone()[0]
 
 
+def external_job(conn: Connection, number: int) -> sqlite3.Row | None:
+    """One outside job as the coordinator's verbs read it (external show|clear|drop, j58 R19), cleared or not, open or
+    closed, with its owner's session name: their own query, past _VISIBLE_JOB. None for any other id."""
+    with classified(conn.path):
+        return conn.execute('SELECT jobs.*, sessions.name AS session_name FROM jobs JOIN sessions ON sessions.id = '
+                            "jobs.owner WHERE jobs.id = ? AND jobs.origin = 'external'", (number,)).fetchone()
+
+
+def clear_external(conn: Connection, number: int, stamp: str) -> bool:
+    """The coordinator clears an open uncleared outside job (j58): its target lists it from now on. False: no such row."""
+    with classified(conn.path):
+        found = conn.execute("SELECT stage FROM jobs WHERE id = ? AND origin = 'external' AND closed_at IS NULL "
+                             'AND cleared_at IS NULL', (number,)).fetchone()
+        if found is None:
+            return False
+        conn.execute("UPDATE jobs SET cleared_at = ?, cleared_by = 'coordinator' WHERE id = ?", (stamp, number))
+        _history(conn, number, found['stage'], stamp, 'command', 'cleared by the coordinator')
+        return True
+
+
+def drop_external(conn: Connection, number: int, stamp: str) -> bool:
+    """The coordinator drops an open outside job (j58), cleared or not: closed dropped, its name's place under the
+    cap free again. False: no such row."""
+    with classified(conn.path):
+        found = conn.execute("SELECT 1 FROM jobs WHERE id = ? AND origin = 'external' AND closed_at IS NULL",
+                             (number,)).fetchone()
+        if found is None:
+            return False
+        close_job(conn, number, 'dropped', stamp, 'command', 'dropped by the coordinator')
+        return True
+
+
 def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> list[int]:
     """Queued jobs the queue no longer holds, closed dropped; one an open job comes after kept open (P4)."""
     targets, kept = _after_targets(conn), []
@@ -1672,21 +1707,23 @@ def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> l
 
 def read_coordinator(conn: Connection) -> dict | None:
     """The coordinator's data as last written, its `queue` from the open queued jobs (by id, under each owner's
-    current conversation id), an item filed by a session carrying its `sender` {id, name}; None when no session took
-    the role."""
+    current conversation id), an item filed by a session carrying its `sender` {id, name}, and the open cleared outside
+    jobs carrying `external` (their outside name: j58 R1, the target's backlog reads them here); None when no session
+    took the role."""
     with classified(conn.path):
         row = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
         if row is None:
             return None
         jobs = conn.execute('SELECT jobs.*, sessions.conversation_id FROM jobs JOIN sessions ON sessions.id = '
-                            "jobs.owner WHERE jobs.origin = 'queued' AND jobs.closed_at IS NULL "
-                            'ORDER BY jobs.id').fetchall()
+                            "jobs.owner WHERE (jobs.origin = 'queued' OR (jobs.origin = 'external' AND "
+                            'jobs.cleared_at IS NOT NULL)) AND jobs.closed_at IS NULL ORDER BY jobs.id').fetchall()
     data = json.loads(row['data'])
     queue: dict[str, dict] = {}
     for job in jobs:
         held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
         held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['text'], 'queued': job['created_at'],
-                              **({'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
+                              **({'external': job['origin_name'] or ''} if job['origin'] == 'external' else
+                                 {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
                                  if job['origin_name'] and job['origin_id'] else {})})
     if queue:
         data['queue'] = queue

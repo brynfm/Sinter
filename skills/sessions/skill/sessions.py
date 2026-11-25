@@ -796,8 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
     outside = commands.add_parser('external', help='the outside harnesses (harness:role) that may file work here; '
                                                    "add and remove: the coordinator's, on the user's word")
-    outside.add_argument('action', nargs='?', choices=('add', 'remove'), help='alone: list the names')
-    outside.add_argument('name', nargs='?', help='harness:role, lowercase letters, digits and hyphens')
+    outside.add_argument('action', nargs='?', choices=('add', 'remove', 'show', 'clear', 'drop'),
+                         help="alone: list the names; show, clear, drop: an outside job, the coordinator's")
+    outside.add_argument('name', nargs='?', help='harness:role, lowercase letters, digits and hyphens; or j<id>')
     sending = commands.add_parser('send', help='from a harness outside Claude Code: file work for a session here; '
                                               "it waits for the coordinator's clear")
     sending.add_argument('--external', metavar='NAME', help='the sending harness, a name `external` lists')
