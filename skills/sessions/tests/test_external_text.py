@@ -1,7 +1,9 @@
 """j58 T2: outside text made safe to print: sanitiser, title, framing, names, the process chain."""
+import ast
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import sessions_external as external
 
@@ -99,11 +101,41 @@ def test_caps_and_strings_have_one_home():
         'from outside a:b -> builder (unverified): "T" (external show j7; clear or drop)')
 
 
+def _cidelib_imports(source):
+    """Every import of cidelib in `source`, any form (ast: statements after `;`, under try/if, continued lines);
+    comments naming cidelib are no import."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names if alias.name.startswith('cidelib')]
+        elif isinstance(node, ast.ImportFrom) and (node.module or '').startswith('cidelib'):
+            found.append(node.module)
+        elif isinstance(node, ast.Call):
+            called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, 'attr', '')
+            first = node.args[0] if node.args else None
+            if called in ('__import__', 'import_module') and isinstance(first, ast.Constant) \
+                    and str(first.value).startswith('cidelib'):
+                found.append(first.value)
+    return found
+
+
+def test_the_cidelib_guard_sees_every_import_form():
+    lf, backslash = chr(10), chr(92)
+    for source in ('try:' + lf + '    import cidelib' + lf + 'except ImportError:' + lf + '    pass',
+                   'if X:' + lf + '    import cidelib', 'x = 1; import cidelib',
+                   'from ' + backslash + lf + '    cidelib import pack', 'import cidelib.pack as p',
+                   'def f():' + lf + '    from cidelib import pack', "__import__('cidelib')",
+                   "importlib.import_module('cidelib.pack')"):
+        assert _cidelib_imports(source), source
+    assert _cidelib_imports('# cidelib/pack.py names the format' + lf + 'import os') == []
+
+
 def test_the_installed_skill_never_imports_cidelib():
-    # imports only: a comment may name cidelib/pack.py as the private-names format's source (j58 T6 R8)
-    lines = open(external.__file__, encoding='utf-8').read().splitlines()
-    assert not [line for line in lines if 'cidelib' in line and line.strip().startswith(('import', 'from'))]
-    assert '__import__' not in ''.join(lines) and 'importlib' not in ''.join(lines)
+    # every module the skill installs (j58 T6 R35); a comment may name cidelib/pack.py as a format's source (R8)
+    modules = sorted(Path(external.__file__).parent.glob('**/*.py'))
+    assert len(modules) > 5
+    found = {path.name: _cidelib_imports(path.read_text(encoding='utf-8')) for path in modules}
+    assert {name: imports for name, imports in found.items() if imports} == {}
 
 
 def test_own_parent_is_in_the_process_chain():

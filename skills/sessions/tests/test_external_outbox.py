@@ -1,5 +1,6 @@
 """j58 T6: the outbox, the way back. A session replies to an outside agent (`send --to external:NAME`); the outside
 agent reads with `inbox --external NAME [--peek]`. Outside readers are untrusted: replies carry nothing sensitive."""
+import shutil
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,79 @@ def test_the_private_names_reader_keeps_the_pack_format(tmp_path):
                     encoding='utf-8')
     assert external.private_names(tmp_path) == ['Alpha', 'Beta', 'Gamma']
     assert external.private_names(tmp_path / 'none') == []
+
+
+def test_a_session_named_after_a_private_name_replies_under_its_id(crewed):
+    # R32: the header's sender name reaches the untrusted reader too
+    registered(crewed)
+    private_names(crewed, 'GUNS' + LF)
+    assert reply(crewed) == 0
+    (row,) = rows(crewed)
+    assert (row['from_name'], row['text']) == (SID_A[:8], 'Done: the gun fits.')
+
+
+def test_the_private_check_runs_on_the_cleaned_text(crewed):
+    registered(crewed)
+    private_names(crewed, 'Zorblax' + LF)
+    split = 'ask Zor' + chr(0x200b) + 'blax'
+    assert store.sanitize(split) == 'ask Zorblax'  # cleaning drops the zero-width space: the check sees the name
+    assert 'private' in refused(reply, crewed, split)
+    assert rows(crewed) == []
+
+
+@pytest.mark.parametrize('text', ['ask Zor' + chr(0x034f) + 'blax', 'ask Zor' + chr(0xfe00) + 'blax',
+                                  'ask Zor' + chr(0x3164) + 'blax',
+                                  'ask ' + ''.join(chr(ord(letter) + 0xfee0) for letter in 'Zorblax')])
+def test_invisible_and_look_alike_characters_hide_no_private_name(crewed, text):
+    # R34: these survive cleaning; the check compares a normalised copy
+    registered(crewed)
+    private_names(crewed, 'Zorblax' + LF)
+    assert 'private' in refused(reply, crewed, text)
+    assert rows(crewed) == []
+
+
+def test_the_normalised_copy_is_for_the_check_only(crewed):
+    registered(crewed)
+    private_names(crewed, 'Zorblax' + LF)
+    text = 'Done' + chr(0x034f) + ' ' + chr(0xff21)
+    assert reply(crewed, text) == 0
+    assert rows(crewed)[0]['text'] == store.sanitize(text) == text
+
+
+def test_a_private_names_file_not_in_utf8_refuses_the_reply(crewed):
+    registered(crewed)
+    (project(crewed) / 'private-names.local.txt').write_bytes(b'Zorbl' + bytes([0xe6]) + b'x' + LF.encode())
+    words = refused(reply, crewed, 'nothing private here')
+    assert 'UTF-8' in words and LF not in words
+    assert rows(crewed) == []
+
+
+def test_a_reply_without_the_records_says_why(crewed):
+    registered(crewed)
+    shutil.rmtree(crewed / 'sessions')  # Claude Code's records cannot be read
+    words = refused(reply, crewed)
+    assert 'reply' in words and 'coordinator role' not in words
+    assert rows(crewed) == []
+
+
+def test_send_from_outside_without_external_says_to_add_it(crewed):
+    registered(crewed)
+    words = refused(external.run_send, crewed, outside(crewed), NOW, None, 'ships', 'hi', None, state_of=alive)
+    assert '--external NAME' in words and 'From a session' not in words
+
+
+def test_a_removed_name_loses_its_unread_replies(crewed, capsys):
+    # R33: a name added again later reads no reply meant for the one removed; read ones stay as the record
+    registered(crewed)
+    assert reply(crewed, 'first') == 0 and inbox(crewed) == 0 and reply(crewed, 'second') == 0
+    coordinator = me(crewed, sid=SID_C, pid=102)
+    assert external.run_external(crewed, coordinator, NOW, 'remove', NAME, state_of=alive,
+                                 in_chain=lambda pid: pid == 102) == 0
+    assert [(row['text'], row['read_at'] is not None) for row in rows(crewed)] == [('first', True)]
+    registered(crewed)
+    capsys.readouterr()
+    assert inbox(crewed) == 0
+    assert capsys.readouterr().out == f'No messages for {NAME}.' + LF
 
 
 # -- inbox --external NAME --------------------------------------------------------------------------------------------

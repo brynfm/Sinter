@@ -1634,8 +1634,10 @@ def add_external(conn: Connection, name: str, stamp: str) -> None:
 
 
 def remove_external(conn: Connection, name: str) -> None:
+    """The name gone, with its unread replies: a name added again later never reads what was meant for this one."""
     with classified(conn.path):
         conn.execute('DELETE FROM externals WHERE name = ?', (name,))
+        conn.execute('DELETE FROM outbox WHERE to_name = ? AND read_at IS NULL', (name,))
 
 
 def externals(conn: Connection) -> list[str]:
@@ -1681,6 +1683,7 @@ def unread_outbox(conn: Connection, name: str) -> list[sqlite3.Row]:
 
 
 def mark_read(conn: Connection, ids: Iterable[int], stamp: str) -> None:
+    """Stamp these replies read; only rows still unread are stamped (a read one keeps its first stamp)."""
     with classified(conn.path):
         conn.executemany('UPDATE outbox SET read_at = ? WHERE id = ? AND read_at IS NULL',
                          [(stamp, number) for number in ids])
