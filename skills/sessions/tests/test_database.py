@@ -1,6 +1,7 @@
 """Tests for sessions.py on its database (spec 2026-10-15 stage 1a): the JSON files read until the first write
 imports them; one transaction per command; busy, damaged and newer databases."""
 import json
+import sqlite3
 
 import pytest
 
@@ -372,3 +373,180 @@ def test_free_text_is_stripped_and_refuses_empty_long_and_control_characters():
             free_text('detail', bad)
         assert raised.value.args[0].startswith(f'detail must be 1-{sessions.RUN_MAX} characters')
     assert free_text('detail', 'x' * sessions.RUN_MAX) == 'x' * sessions.RUN_MAX
+
+
+# Schema 17 (j58 T1): jobs rebuilt by its own columns, origin `external`, the clear columns, externals and outbox.
+# Version 16's jobs by hand: today's create makes 17, and a dropped column cannot give the old origin CHECK back.
+V16_JOBS = """CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner INTEGER NOT NULL REFERENCES sessions(id),
+        title TEXT NOT NULL, text TEXT NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('handover', 'queued', 'request', 'log', 'next')),
+        origin_from INTEGER REFERENCES sessions(id), origin_id TEXT, origin_name TEXT NOT NULL DEFAULT '',
+        owner_name TEXT,
+        created_at TEXT NOT NULL, closed_at TEXT,
+        closed_how TEXT CHECK (closed_how IN ('done', 'dropped', 'merged')),
+        backlog_order INTEGER,
+        stage TEXT NOT NULL DEFAULT 'intake' CHECK (stage IN
+            ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')),
+        stage_at TEXT, current INTEGER NOT NULL DEFAULT 0, set_aside TEXT,
+        plan_file TEXT, plan_task INTEGER, plan_done INTEGER, plan_total INTEGER,
+        next_rank INTEGER,
+        CHECK (next_rank IS NULL OR (current = 0 AND closed_at IS NULL)))"""
+V16_JOB_STEPS = (  # the ALTERs of schemas 5 and 11, then the indexes, verbatim from the store
+    *(statement for statement in (*store._PROJECTS, *store._JOB_AGENT_LEVEL)
+      if statement.startswith('ALTER TABLE jobs')),
+    *store._JOB_INDEXES,
+    *(statement for statement in store._PROJECTS if statement.startswith('CREATE INDEX jobs_project')))
+V16_ROWS = (  # listed next, current, closed: project, phase, model and effort set
+    {'id': 5, 'title': 'Fit the gun', 'text': 'The whole message.', 'origin': 'next',
+     'created_at': '2026-11-02T10:00:00Z', 'stage': 'plan', 'stage_at': '2026-11-03T10:00:00Z',
+     'plan_file': 'docs/gun-plan.md', 'plan_task': 2, 'plan_done': 1, 'plan_total': 4, 'next_rank': 1, 'project': 3,
+     'phase': 'build', 'model': 'opus', 'effort': 'xhigh'},
+    {'id': 9, 'title': 'Paint the hull', 'text': 'Grey.', 'origin': 'handover', 'origin_id': 'm7',
+     'origin_name': 'ships', 'owner_name': 'guns', 'created_at': '2026-11-04T10:00:00Z', 'backlog_order': 2,
+     'stage': 'build', 'stage_at': '2026-11-05T10:00:00Z', 'current': 1, 'project': 3, 'phase': 'design',
+     'model': 'sonnet', 'effort': 'high'},
+    {'id': 12, 'title': 'Old map', 'text': 'Done.', 'origin': 'request', 'created_at': '2026-11-01T10:00:00Z',
+     'closed_at': '2026-11-06T10:00:00Z', 'closed_how': 'done', 'stage': 'done', 'stage_at': '2026-11-06T10:00:00Z',
+     'set_aside': '2026-11-05T09:00:00Z', 'model': 'haiku', 'effort': 'medium'})
+
+
+def v16_database(root):
+    """The project's database at version 16, three jobs in it, and rows in each table naming jobs(id)."""
+    put_file(root, SID_A, 'Weapons.')
+    with sessions._writing(project(root)) as conn:
+        owner = store.key_of(conn, SID_A)
+        conn.execute("INSERT INTO projects (id, name, start, created_at) VALUES (3, 'Fleet', '2026-11-01', "
+                     "'2026-11-01T09:00:00Z')")
+        for table in ('jobs', 'externals', 'outbox'):
+            conn.execute(f'DROP TABLE IF EXISTS {table}')
+        for statement in (V16_JOBS, *V16_JOB_STEPS):
+            conn.execute(statement)
+        for row in V16_ROWS:
+            values = {'owner': owner, **row}
+            conn.execute(f'INSERT INTO jobs ({", ".join(values)}) VALUES ({", ".join("?" * len(values))})',
+                         tuple(values.values()))
+        conn.execute('UPDATE jobs SET origin_from = owner WHERE id = 9')
+        conn.execute("INSERT INTO job_history (job, stage, at, by, note) VALUES (5, 'plan', '2026-11-03T10:00:00Z', "
+                     "'session', ''), (9, 'build', '2026-11-05T10:00:00Z', 'mod', 'picked up')")
+        conn.execute('INSERT INTO job_after (job, after) VALUES (5, 9)')
+        conn.execute("INSERT INTO job_facts (job, kind, value, at) VALUES (9, 'committed', 'abc1234', "
+                     "'2026-11-05T11:00:00Z')")
+        store.raise_job_sequence(conn, 40)
+        conn.execute('PRAGMA user_version = 16')
+
+
+def fresh_database(root):
+    conn = store.connect(root / 'fresh' / store.DB_NAME)
+    store.begin_write(conn)
+    store.create(conn)
+    store.commit(conn)
+    return conn
+
+
+def columns(conn, table='jobs'):
+    return [row['name'] for row in conn.execute(f'PRAGMA table_info({table})')]
+
+
+def jobs_of(conn):
+    return [dict(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')]
+
+
+def naming_jobs(conn):
+    return {table: [tuple(row) for row in conn.execute(f'SELECT * FROM {table} ORDER BY rowid')]
+            for table in ('job_history', 'job_after', 'job_facts')}
+
+
+def schema_of(conn):
+    return [tuple(row) for row in conn.execute(
+        "SELECT type, name, sql FROM sqlite_master WHERE tbl_name IN ('jobs', 'externals', 'outbox') ORDER BY name")]
+
+
+def test_upgrade_16_to_17_keeps_every_job_row_and_column(tmp_path):
+    v16_database(tmp_path)
+    old = store.connect(db(tmp_path), read_only=True)
+    try:
+        old_columns, old_jobs, old_naming = columns(old), jobs_of(old), naming_jobs(old)
+    finally:
+        old.close()
+    assert old_columns[-4:] == ['project', 'phase', 'model', 'effort'] and len(old_jobs) == 3
+    with sessions._writing(project(tmp_path)) as conn:  # current code: brought forward first
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 17
+        assert columns(conn) == old_columns + ['cleared_at', 'cleared_by']
+        assert [{name: job[name] for name in old_columns} for job in jobs_of(conn)] == old_jobs
+        assert {(job['cleared_at'], job['cleared_by']) for job in jobs_of(conn)} == {(None, None)}
+        assert naming_jobs(conn) == old_naming and store.last_job_id(conn) == 40  # ids and their sequence kept
+        assert {'jobs_open', 'jobs_current', 'jobs_project'} <= {
+            row['name'] for row in conn.execute('PRAGMA index_list(jobs)')}
+        upgraded_columns, upgraded_schema = columns(conn), schema_of(conn)
+    fresh = fresh_database(tmp_path)
+    try:
+        assert columns(fresh) == upgraded_columns
+        assert schema_of(fresh) == upgraded_schema  # same table text, CHECKs and indexes either way
+    finally:
+        fresh.close()
+
+
+def test_upgrade_under_a_concurrent_reader(tmp_path):
+    v16_database(tmp_path)
+    other = store.connect(db(tmp_path), read_only=True)  # another reader, open across the upgrade between reads
+    try:
+        assert 'cleared_at' not in columns(other) and other.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 3
+        with sessions._reading(project(tmp_path)) as conn:  # a read meeting version 16 upgrades first
+            assert conn.execute('PRAGMA user_version').fetchone()[0] == 17
+            assert [row['id'] for row in conn.execute('SELECT id FROM jobs ORDER BY id')] == [5, 9, 12]
+            assert columns(conn)[-2:] == ['cleared_at', 'cleared_by']
+        assert columns(other)[-2:] == ['cleared_at', 'cleared_by']  # its next read sees the new schema
+        assert [row['id'] for row in other.execute('SELECT id FROM jobs ORDER BY id')] == [5, 9, 12]
+    finally:
+        other.close()
+
+
+def add_job(conn, origin, cleared_by=None):
+    conn.execute("INSERT INTO jobs (owner, title, text, origin, origin_name, created_at, cleared_by) VALUES "
+                 "(1, 'Check the build', 'From another harness.', ?, 'codex', '2026-11-25T10:00:00Z', ?)",
+                 (origin, cleared_by))
+
+
+def test_external_origin_accepted_after_upgrade_and_on_create(tmp_path):
+    v16_database(tmp_path)
+    fresh = fresh_database(tmp_path)
+    try:
+        with sessions._writing(project(tmp_path)) as upgraded:
+            for conn in (upgraded, fresh):
+                add_job(conn, 'external')
+                assert conn.execute('SELECT origin FROM jobs ORDER BY id DESC').fetchone()[0] == 'external'
+                with pytest.raises(sqlite3.IntegrityError):
+                    add_job(conn, 'elsewhere')  # the CHECK is kept, one word wider
+    finally:
+        fresh.close()
+
+
+def test_cleared_by_takes_only_the_coordinator(tmp_path):
+    fresh = fresh_database(tmp_path)
+    try:
+        add_job(fresh, 'external', 'coordinator')
+        with pytest.raises(sqlite3.IntegrityError):
+            add_job(fresh, 'external', 'session')
+    finally:
+        fresh.close()
+
+
+def test_externals_and_outbox_tables_exist(tmp_path):
+    v16_database(tmp_path)
+    fresh = fresh_database(tmp_path)
+    try:
+        with sessions._reading(project(tmp_path)) as upgraded:
+            for conn in (upgraded, fresh):
+                assert columns(conn, 'externals') == ['name', 'added_at']
+                assert columns(conn, 'outbox') == ['id', 'to_name', 'from_session', 'from_name', 'text', 'created_at',
+                                                   'read_at']
+        fresh.execute("INSERT INTO externals (name, added_at) VALUES ('codex', '2026-11-25T10:00:00Z')")
+        with pytest.raises(sqlite3.IntegrityError):
+            fresh.execute("INSERT INTO externals (name, added_at) VALUES ('codex', '2026-11-25T11:00:00Z')")
+        fresh.execute("INSERT INTO outbox (to_name, from_session, from_name, text, created_at) VALUES "
+                      "('codex', 'abc', 'guns', 'Done.', '2026-11-25T10:00:00Z')")
+        assert tuple(fresh.execute('SELECT id, read_at FROM outbox').fetchone()) == (1, None)
+    finally:
+        fresh.close()

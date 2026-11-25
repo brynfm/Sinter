@@ -205,7 +205,7 @@ def test_a_queued_job_listed_under_another_session_leaves_both_current_jobs_whol
 def test_no_code_deletes_a_job_or_rewrites_its_history(tmp_path):
     """j383 (the user 2026-10-20): job records are kept for ever, and job_history (a row with its time at each stage
     change, intake to done) is append-only: a timesheet reads both. A job closes, never goes; the one DROP is the
-    schema 3 -> 4 rebuild, after its rows are copied across."""
+    jobs rebuild (schemas 3 -> 4 and 16 -> 17), after its rows are copied across."""
     import re
     from pathlib import Path
     skill = Path(store.__file__).parent
