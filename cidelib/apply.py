@@ -28,6 +28,7 @@ FIRST_BACKUP_TEXT = ('This machine before CIDE was first installed: its files an
 MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
 INSTALL_DONE_MARK = 'INSTALLED.txt'  # an install's folder once its record is written; none = it stopped (final I1)
 ROLLBACK_DONE_MARK = 'ROLLED-BACK.txt'  # a rollback's folder once all of it is written (rollback.DONE_MARK)
+UNINSTALL_MARK = 'UNINSTALLING.txt'  # an uninstall's folder, before its first live write: rollback never looks past it
 MISSING_FILE = object()  # a folder where a file was written: never the state an install left
 BACKUP_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}_\d{6})(?:_(\d+))?')  # <date>_<time>, then _2, _3 in one second
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -308,17 +309,21 @@ def _backup(ctx, items, now, first=False) -> Path:
     """`first`: no install record yet, so the folder is the machine before CIDE: every live file the plan names and
     settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
     folder = new_backup_folder(ctx.data, now)  # made even when nothing is replaced
-    for item in items:
-        if item.entry is None and item.old is not None:
-            target = folder / item.id
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(item.old)
-    settings_file = ctx.claude / 'settings.json'
-    if (first or any(item.entry is not None for item in items)) and settings_file.is_file():
-        shutil.copyfile(settings_file, folder / 'settings.json')
-    if first:
-        (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
-    prune_backups(ctx.data)
+    try:
+        for item in items:
+            if item.entry is None and item.old is not None:
+                target = folder / item.id
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(item.old)
+        settings_file = ctx.claude / 'settings.json'
+        if (first or any(item.entry is not None for item in items)) and settings_file.is_file():
+            shutil.copyfile(settings_file, folder / 'settings.json')
+        if first:
+            (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
+        prune_backups(ctx.data)
+    except BaseException:  # final M3: a half folder (no apply.json) would block every later rollback
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return folder
 
 
@@ -406,30 +411,35 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
     live = owned_settings.load(ctx.claude / 'settings.json') if with_settings else {}
     carried = _carried(ctx, stopped, live)
     version = cide_version(ctx.cide)
-    out, folder = [], None
-    if written or first or carried:
-        folder = _backup(ctx, items if first else changing, now, first)
-        if first:  # uninstall restores from this one (review M2), or a retried first apply's first (review M5)
-            record.before_cide = _before_cide(ctx, folder)
-        if listed is not None and listed.old is not None:
-            kept = folder / list_id
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            kept.write_bytes(listed.old)
-        if carried:
-            _carry_old_bytes(stopped[0], folder, carried)
-        own = ([_file_change(item.id, item.old, item.new) for item in adds + removals] +
-               [_setting_change(item, live) for item in entries] +
-               [_file_change(item.id, item.old, item.new) for item in claude_md] +
-               ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
-                  'new_sha': _sha_or_none(listed.new)}] if listed is not None else []))
-        manifest = {'record_before': record_file.read_bytes().decode('utf-8') if not first else None,
-                    'from_commit': record.commit or None, 'to_commit': version, 'items': _merge_carried(carried, own)}
-        (folder / MANIFEST).write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
-        out.append(f'Backup: {posix(folder)}')
-        if carried:
-            out.append(f'Finishing the install stopped part way ({posix(stopped[0])}): one rollback undoes both.')
+    out, folder, live_next = [], None, False  # live_next: the manifest is written, so live writes may follow
     at = ''  # what was being written when an OSError stopped the apply (D1)
-    try:
+    try:  # final M3: the backup and its manifest too; stopped there, the half folder goes (nothing live written)
+        if written or first or carried:
+            at = 'backup'
+            folder = _backup(ctx, items if first else changing, now, first)
+            if first:  # uninstall restores from this one (review M2), or a retried first apply's first (review M5)
+                record.before_cide = _before_cide(ctx, folder)
+            if listed is not None and listed.old is not None:
+                kept = folder / list_id
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_bytes(listed.old)
+            if carried:
+                _carry_old_bytes(stopped[0], folder, carried)
+            own = ([_file_change(item.id, item.old, item.new) for item in adds + removals] +
+                   [_setting_change(item, live) for item in entries] +
+                   [_file_change(item.id, item.old, item.new) for item in claude_md] +
+                   ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
+                      'new_sha': _sha_or_none(listed.new)}] if listed is not None else []))
+            manifest = {'record_before': record_file.read_bytes().decode('utf-8') if not first else None,
+                        'from_commit': record.commit or None, 'to_commit': version,
+                        'items': _merge_carried(carried, own)}
+            at = MANIFEST
+            (folder / MANIFEST).write_bytes(
+                (json.dumps(manifest, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
+            out.append(f'Backup: {posix(folder)}')
+            if carried:
+                out.append(f'Finishing the install stopped part way ({posix(stopped[0])}): one rollback undoes both.')
+        live_next = True
         for item in adds:
             at = item.id
             write_bytes(ctx.claude / item.id, item.new)
@@ -471,8 +481,12 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             at = INSTALL_DONE_MARK
             (folder / INSTALL_DONE_MARK).write_text(f'This install finished: {now.isoformat()}.\n', encoding='utf-8')
     except (OSError, Refusal) as error:  # the part written stays: the manifest is in the folder for rollback (D5)
-        undo = ', or cide.py rollback' if rollback_ready(ctx, folder) else ''
         reason = str(error).replace(' Nothing was written.', '').rstrip('.')  # part was written by now
+        if not live_next:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise Stopped(f'Check: FAIL: stopped at {at}: {reason}. Nothing was written. Run the same install again.')
+        undo = ', or cide.py rollback' if rollback_ready(ctx, folder) else ''
         raise Stopped('\n'.join(out + [f'Check: FAIL: stopped at {at}: {reason}. Run the same install again{undo}.']))
     counts = {action: sum(1 for item in written if item.action == action) for action in planning.CHANGES}
     out.append('Written: ' + ', '.join(f'{count} {action}' for action, count in counts.items() if count)
