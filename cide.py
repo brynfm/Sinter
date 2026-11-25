@@ -203,7 +203,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         choice = config.select_harness(getattr(args, 'harness', None), env)
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
-        record = planning.load_record(config.harness_dirs(env, choice.name)[1])
+        # final M5: rollback reads the record as bytes alone: a damaged one is what it may put back
+        record = None if args.command == 'rollback' else planning.load_record(config.harness_dirs(env, choice.name)[1])
         if args.command == 'install':
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
