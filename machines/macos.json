@@ -48,6 +48,30 @@
       "guard@cide-mods": true,
       "screen-share@cide-mods": true,
       "coordinator@cide-mods": true
+    },
+    "hooks": {
+      "WorktreeCreate": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "{python} \"{claude}/hooks/worktree-create.py\"",
+              "timeout": 300
+            }
+          ]
+        }
+      ],
+      "WorktreeRemove": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "{python} \"{claude}/hooks/worktree-remove.py\"",
+              "timeout": 300
+            }
+          ]
+        }
+      ]
     }
   }
 }

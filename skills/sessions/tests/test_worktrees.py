@@ -468,6 +468,29 @@ def test_an_ignored_build_folder_is_named_in_the_listing_and_the_outcome(repo, c
     assert not path.exists() and 'removed (ignored content deleted: target/)' in out
 
 
+def test_the_full_listing_shows_each_trees_size_on_disk_and_their_total(repo, capsys):
+    """j188: an asset-heavy repo's two agent trees held 28.6 GB unseen. Size = the whole folder, build output too."""
+    first = agent(repo, 'agent-m1')
+    agent(repo, 'agent-m2')
+    (first / 'target').mkdir()
+    (first / 'target' / 'big.bin').write_bytes(b'0' * 3 * sessions_worktrees.MB)
+    assert run(repo) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert '  3.0 MB  ' in next(line for line in lines if line.startswith('  agent-m1  '))
+    assert '  0.0 MB  ' in next(line for line in lines if line.startswith('  agent-m2  '))
+    assert '  On disk: 3.0 MB in all (2 agent worktrees).' in lines
+
+
+def test_the_brief_line_measures_no_folder(repo, monkeypatch):
+    """--brief runs after every Agent call: it walks no tree."""
+    agent(repo, 'agent-m3')
+
+    def walked(*args):
+        raise AssertionError('--brief measured a folder')
+    monkeypatch.setattr(sessions_worktrees, '_measure', walked)
+    assert run(repo, brief=True) == 0
+
+
 def merged_with_notes(repo, name):
     """A merged agent worktree holding an ignored non-build folder (notes/: 2 files, 17 bytes) and a build folder."""
     path = agent(repo, name, 'done\n')

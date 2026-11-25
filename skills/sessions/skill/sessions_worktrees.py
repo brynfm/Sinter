@@ -10,7 +10,9 @@ reflogs: commits reset away or made on a detached HEAD too; an amend's replaced 
 main branch cannot be judged: kept), and its agent done: named by the controller (`--clean agent-<id>`, its task
 closed) or idle a day. A builder resumed for review fixes works on in the same worktree after its first commits merge,
 so recent activity keeps an unnamed one. Everything else is kept and reported, never deleted. Agent branches whose
-worktree is gone are listed, never deleted. Part of sessions.py, one module per area (j207)."""
+worktree is gone are listed, never deleted. The full listing gives each tree's size on disk and their total (j188: an
+asset-heavy repo's two trees held 28.6 GB unseen); --brief walks no folder. Part of sessions.py, one module per area
+(j207)."""
 
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ AGENT_PREFIX = 'agent-'
 BRANCH_PREFIX = 'worktree-'  # the Agent tool's branch for folder NAME: worktree-NAME
 NAMES_SHOWN = 3  # names a brief line lists before "..."
 FILES_SHOWN = 20  # ignored paths a named clean lists before "..."
+MB = 1024 * 1024
 REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
 # Ignored content a removal deletes unlisted: an ignored folder with one of these names, or a file with one of these
 # suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under CIDE's ignored
@@ -202,6 +205,15 @@ def _measure(root: Path, paths: Sequence[str]) -> tuple[int, int]:
             except OSError:
                 pass
     return files, size
+
+
+def _megabytes(size: int) -> str:
+    return f'{size / MB:,.1f} MB' if size < 10 * MB else f'{size / MB:,.0f} MB'
+
+
+def _size_on_disk(tree: AgentWorktree) -> int:
+    """Bytes of the whole tree folder (its `.git` is a small file; symlinks not followed); 0 once it is gone."""
+    return _measure(tree.path, ['.'])[1]
 
 
 def _status(path: Path) -> tuple[int, list[str]]:
@@ -576,10 +588,14 @@ def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = F
         _clean(main, into, trees, stamp)
     if trees:
         print(f'Agent worktrees in {main.as_posix()} (work goes to {into}):')
+        total = 0
         for tree in trees:
             idle = tree.idle_hours(stamp)
+            size = _size_on_disk(tree)
+            total += size
             print(f"  {tree.name}  {tree.branch or '-'}  idle {'?' if idle is None else _hours(idle)}  "
-                  f'{_verdict(tree, stamp)}')
+                  f'{_megabytes(size)}  {_verdict(tree, stamp)}')
+        print(f"  On disk: {_megabytes(total)} in all ({_plural(len(trees), 'agent worktree')}).")
         if not clean and any(not tree.reasons for tree in trees):
             print(f'{_command()} worktrees --clean removes the removable ones; --clean NAME also one whose agent is '
                   'done.')

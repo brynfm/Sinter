@@ -74,6 +74,38 @@ def test_machine_settings_merge_over_shared_and_retire_is_split_off(tmp_path):
     assert context.retire == {'hooks': ['old'], 'files': [], 'settings': []}
 
 
+WORKTREE_HOOKS = {'WorktreeCreate': 'worktree-create.py', 'WorktreeRemove': 'worktree-remove.py'}
+
+
+@pytest.mark.parametrize('kind', ['windows', 'linux', 'macos'])
+def test_a_kind_list_adds_the_worktree_hooks_and_every_shared_hook_survives(tmp_path, kind):
+    """j188: the kind lists' settings.hooks merge over shared.json's event by event (config.deep_merge): the real files,
+    merged, hold every shared event's hooks unchanged and the two worktree hooks, no matcher."""
+    import json
+    from helpers import ROOT
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
+    machine = json.loads((ROOT / 'machines' / f'{kind}.json').read_text(encoding='utf-8'))
+    world = World(tmp_path)
+    world.shared(shared)
+    world.machine({**machine, 'root': '{home}/dev'})
+    context = ctx(world)
+    hooks = config.desired_settings(context)['hooks']
+    for event, groups in config.expand(shared['hooks'], context.values).items():
+        assert hooks[event] == groups, event
+    assert 'SessionStart' in hooks and set(hooks) == set(shared['hooks']) | set(WORKTREE_HOOKS)
+    for event, script in WORKTREE_HOOKS.items():
+        command = f'{context.values["python"]} "{context.values["claude"]}/hooks/{script}"'
+        assert hooks[event] == [{'hooks': [{'type': 'command', 'command': command, 'timeout': 300}]}], event
+
+
+@pytest.mark.parametrize('kind', ['cloud', 'linux-sandbox'])
+def test_the_cloud_and_sandbox_lists_run_no_worktree_hook(kind):
+    import json
+    from helpers import ROOT
+    machine = json.loads((ROOT / 'machines' / f'{kind}.json').read_text(encoding='utf-8'))
+    assert not set(WORKTREE_HOOKS) & set(machine.get('settings', {}).get('hooks', {}))
+
+
 def test_a_bad_machine_name_is_refused(tmp_path):
     with pytest.raises(config.Refusal, match='machine name'):
         ctx(World(tmp_path), '../x')

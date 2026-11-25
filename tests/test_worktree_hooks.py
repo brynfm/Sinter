@@ -1,11 +1,15 @@
 """hooks/worktree-create.py and hooks/worktree-remove.py (j185), run by subprocess as Claude Code runs them (JSON on
 stdin, the path on stdout), on throwaway git repositories in tmp_path, the hook's own process in tmp_path too: every
 write stays there."""
+import functools
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -163,6 +167,122 @@ def test_create_warns_that_sparse_checkout_is_not_applied(repo):
     done = create(repo, 'agent-a9')
     assert done.returncode == 0, done.stderr.decode()
     assert b'sparse' in done.stderr and b'not applied' in done.stderr
+
+
+def create_module():
+    """The create hook loaded in this process: a test passes its cap, floor and disk reader as parameters."""
+    spec = importlib.util.spec_from_file_location('worktree_create', CREATE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def free_disk(gib: float, asked: list | None = None):
+    """A shutil.disk_usage stand-in: `gib` GiB free on any path; each path asked goes in `asked`."""
+    def usage(path):
+        if asked is not None:
+            asked.append(path)
+        return SimpleNamespace(free=int(gib * 1024 ** 3))
+    return usage
+
+
+def big_file(tree: Path, name: str, size: int = 1_600_000) -> None:
+    """A tracked file of `size` bytes (over 1 MiB): `ls-tree -l` counts it whole, compressed or not."""
+    (tree / name).write_bytes(b'x' * size)
+    git(tree, 'add', name)
+    git(tree, 'commit', '-q', '-m', f'add {name}')
+
+
+def test_create_runs_worktree_add_with_lfs_smudge_skipped(repo, tmp_path, monkeypatch):
+    """j188: an asset-heavy repo's trees took ~14 GB each, LFS files smudged. GIT_LFS_SKIP_SMUDGE=1 reaches the processes
+    `worktree add` starts: a post-checkout hook stands in for git-lfs's smudge filter and writes what it saw."""
+    monkeypatch.delenv('GIT_LFS_SKIP_SMUDGE', raising=False)
+    seen = tmp_path / 'seen.txt'
+    hooks = tmp_path / 'git-hooks'
+    hooks.mkdir()
+    script = hooks / 'post-checkout'
+    script.write_text(f'#!/bin/sh\necho "${{GIT_LFS_SKIP_SMUDGE:-unset}}" > "{seen.as_posix()}"\n', encoding='utf-8',
+                      newline='\n')
+    script.chmod(0o755)
+    git(repo, 'config', 'core.hooksPath', hooks.as_posix())
+    done = create(repo, 'agent-l1')
+    assert done.returncode == 0, done.stderr.decode()
+    assert seen.read_text(encoding='utf-8').strip() == '1'
+    assert b'LFS files left as pointers' not in done.stderr  # no filter=lfs path in this repo
+
+
+def test_create_notes_that_lfs_files_stay_pointers_when_the_repo_has_an_lfs_path(repo):
+    (repo / 'model.bin').write_bytes(b'not a pointer\n')
+    git(repo, 'add', 'model.bin')
+    git(repo, 'commit', '-q', '-m', 'asset')
+    # the attribute after the file: git-lfs, installed or not, never cleans it; only the note is checked
+    (repo / '.gitattributes').write_text('*.bin filter=lfs diff=lfs merge=lfs -text\n', encoding='utf-8')
+    git(repo, 'add', '.gitattributes')
+    git(repo, 'commit', '-q', '-m', 'lfs')
+    done = create(repo, 'agent-l2')
+    assert done.returncode == 0, done.stderr.decode()
+    assert b'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree' in done.stderr
+
+
+def test_create_refuses_a_tree_over_its_size_cap_and_makes_no_tree_or_branch(repo):
+    big_file(repo, 'asset.bin')
+    hook_module = create_module()
+    with pytest.raises(hook_module.Refused) as refused:
+        hook_module.create(lower_drive(repo), 'agent-s1', max_tree_mb=1, disk_usage=free_disk(500))
+    text = str(refused.value)
+    assert 'over the cap of 1 MB (MAX_TREE_MB in hooks/worktree-create.py)' in text and hook_module.FIX in text
+    assert not (repo / '.claude' / 'worktrees' / 'agent-s1').exists() and branches(repo) == {'main'}
+    assert len(git(repo, 'worktree', 'list').splitlines()) == 1
+
+
+def test_a_size_refusal_goes_to_stderr_under_the_hooks_prefix_with_nothing_on_stdout(repo, monkeypatch, capsys):
+    big_file(repo, 'asset.bin')
+    hook_module = create_module()
+    monkeypatch.setattr(hook_module, 'create', functools.partial(hook_module.create, max_tree_mb=1))
+    payload = json.dumps({'hook_event_name': 'WorktreeCreate', 'cwd': lower_drive(repo), 'name': 'agent-s2'})
+    monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(payload.encode('utf-8'))))
+    assert hook_module.main() == 1
+    out, err = capsys.readouterr()
+    assert out == '' and err.startswith('CIDE worktree-create: refused: the checkout of HEAD is estimated at 1.5 MB')
+
+
+def test_create_refuses_when_the_tree_would_leave_its_disk_under_the_free_floor(repo):
+    hook_module = create_module()
+    asked = []
+    with pytest.raises(hook_module.Refused) as refused:
+        hook_module.create(lower_drive(repo), 'agent-s3', disk_usage=free_disk(hook_module.MIN_FREE_GB - 1, asked))
+    text = str(refused.value)
+    assert f'{hook_module.MIN_FREE_GB - 1:.1f} GiB free' in text and hook_module.FIX in text
+    assert f'under the floor of {hook_module.MIN_FREE_GB} GiB (MIN_FREE_GB in hooks/worktree-create.py)' in text
+    assert [Path(path).resolve() for path in asked] == [repo.resolve()]  # the disk the tree goes on
+    assert not (repo / '.claude' / 'worktrees' / 'agent-s3').exists() and branches(repo) == {'main'}
+
+
+def test_create_makes_the_tree_under_the_cap_and_above_the_floor(repo):
+    big_file(repo, 'asset.bin')
+    hook_module = create_module()
+    path, notes = hook_module.create(lower_drive(repo), 'agent-s4', max_tree_mb=2, min_free_gb=20,
+                                     disk_usage=free_disk(21))
+    assert (Path(path) / 'asset.bin').is_file() and 'worktree-agent-s4' in branches(repo) and notes == []
+
+
+def test_resume_by_name_is_never_refused_by_size_or_disk(repo):
+    first = made(repo, 'agent-s5')
+    hook_module = create_module()
+    assert hook_module.create(lower_drive(repo), 'agent-s5', max_tree_mb=0, disk_usage=free_disk(0)) == (str(first), [])
+
+
+def test_a_leftover_branch_is_measured_by_its_own_tree_not_by_head(repo):
+    git(repo, 'switch', '-q', '-c', 'worktree-agent-s6')
+    big_file(repo, 'asset.bin')
+    git(repo, 'switch', '-q', 'main')
+    hook_module = create_module()
+    with pytest.raises(hook_module.Refused) as refused:
+        hook_module.create(lower_drive(repo), 'agent-s6', max_tree_mb=1, disk_usage=free_disk(500))
+    assert 'the checkout of refs/heads/worktree-agent-s6' in str(refused.value)
+    assert not (repo / '.claude' / 'worktrees' / 'agent-s6').exists()
+    path, _ = hook_module.create(lower_drive(repo), 'agent-s7', max_tree_mb=1, disk_usage=free_disk(500))  # HEAD: small
+    assert Path(path).is_dir()
 
 
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):

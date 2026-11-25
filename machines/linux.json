@@ -65,6 +65,30 @@
         "Read(~/.claude/.credentials.json)",
         "Read(~/.claude/history*)"
       ]
+    },
+    "hooks": {
+      "WorktreeCreate": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "{python} \"{claude}/hooks/worktree-create.py\"",
+              "timeout": 300
+            }
+          ]
+        }
+      ],
+      "WorktreeRemove": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "{python} \"{claude}/hooks/worktree-remove.py\"",
+              "timeout": 300
+            }
+          ]
+        }
+      ]
     }
   }
 }
