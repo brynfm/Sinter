@@ -100,8 +100,10 @@ def test_caps_and_strings_have_one_home():
 
 
 def test_the_installed_skill_never_imports_cidelib():
-    source = open(external.__file__, encoding='utf-8').read()
-    assert 'cidelib' not in source
+    # imports only: a comment may name cidelib/pack.py as the private-names format's source (j58 T6 R8)
+    lines = open(external.__file__, encoding='utf-8').read().splitlines()
+    assert not [line for line in lines if 'cidelib' in line and line.strip().startswith(('import', 'from'))]
+    assert '__import__' not in ''.join(lines) and 'importlib' not in ''.join(lines)
 
 
 def test_own_parent_is_in_the_process_chain():
