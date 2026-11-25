@@ -223,6 +223,10 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             renamed = config.renamed_refusal(context, record)
             if renamed:  # before any plan or write: a projects folder or profile never changes quietly
                 raise config.Refusal(renamed)
+            stopped = applying.stopped_rollback(context.data)  # final M1: else half-reverted files plan as edited
+            if stopped:
+                raise config.Refusal(f'A rollback stopped part way ({stopped}): finish it first with cide.py rollback '
+                                     f'--apply. Nothing was written.')
             canary = config.is_canary(context)
             gated, proved = proven.gate(cide_dir, canary)  # D4: other machines install what the canary proved
             if args.apply and not proved and not args.unproven:
