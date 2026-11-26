@@ -1,7 +1,7 @@
 # humanizer
 
-Origin: https://github.com/blader/humanizer. Upstream commit 0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0 (v3.1.0),
-`SKILL.md` copied unchanged on 2026-10-29 as `humanizer/SKILL.md`.
+Origin: https://github.com/blader/humanizer. Upstream commit a32f24407364c74c812b43c15926d638bee1e072 (v4.0.0
+plus unreleased changes), `SKILL.md` copied unchanged on 2026-11-26 as `humanizer/SKILL.md`.
 Licence: LICENSE beside this file (MIT).
 Upstream paths: SKILL.md -> humanizer/SKILL.md
 Why a copy: every machine takes it (`machines/*.json` `third_party`), including those whose policy blocks

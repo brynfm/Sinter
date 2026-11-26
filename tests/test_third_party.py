@@ -297,7 +297,7 @@ def test_every_machine_takes_the_humanizer_pack_at_its_pinned_commit():
         assert 'humanizer' in json.loads(path.read_text(encoding='utf-8'))['third_party'], path.name
     head = (HUMANIZER / 'humanizer' / 'SKILL.md').read_text(encoding='utf-8').split('---')[1]
     assert 'name: humanizer' in head
-    assert 'Upstream commit 0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0' in (HUMANIZER / 'SOURCE.md').read_text(
+    assert 'Upstream commit a32f24407364c74c812b43c15926d638bee1e072' in (HUMANIZER / 'SOURCE.md').read_text(
         encoding='utf-8')
 
 

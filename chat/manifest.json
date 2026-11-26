@@ -573,7 +573,7 @@
       },
       "origin": "humanizer",
       "pins": {
-        "third-party/humanizer/humanizer/SKILL.md": "0612f1dfb1672b0ea9b97e139bf1f06cabe98d8b27424fe8ff01e1fb4cc99cad"
+        "third-party/humanizer/humanizer/SKILL.md": "3013910ef5433dab12f0d2b86d9cf9e3421a253ef986518a68ef07aa29629bdc"
       },
       "files": [
         {
@@ -1960,7 +1960,7 @@
   "origins": {
     "humanizer": {
       "url": "https://github.com/blader/humanizer",
-      "commit": "0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0",
+      "commit": "a32f24407364c74c812b43c15926d638bee1e072",
       "licence": "MIT",
       "licence_file": "third-party/humanizer/LICENSE"
     },
