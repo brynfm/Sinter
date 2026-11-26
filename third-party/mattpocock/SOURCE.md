@@ -1,7 +1,7 @@
 # mattpocock
 
-Origin: https://github.com/mattpocock/skills. Upstream commit 59db609eb1e18aaf59b63284d0e52255aff0c63c
-(2026-10-27), copied 2026-10-29; each skill's folder whole, less its `agents/` folder (`openai.yaml`, other agents'
+Origin: https://github.com/mattpocock/skills. Upstream commit 6f7f7831a625f040a8e06a0e7954826b87ce775a
+(2026-11-25), copied 2026-11-26; each skill's folder whole, less its `agents/` folder (`openai.yaml`, other agents'
 metadata).
 Licence: LICENSE beside this file (MIT, Copyright (c) 2026 Matt Pocock).
 Upstream paths: skills/engineering/codebase-design -> codebase-design, skills/engineering/diagnosing-bugs ->

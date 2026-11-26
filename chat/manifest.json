@@ -1499,7 +1499,7 @@
       },
       "pins": {
         "third-party/mattpocock/codebase-design/SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
-        "third-party/mattpocock/codebase-design/DESIGN-IT-TWICE.md": "52b52e75655a27aea59c6966b410bac82448968ad46ef1ebb9f07c274e3ae010"
+        "third-party/mattpocock/codebase-design/DESIGN-IT-TWICE.md": "c222ab5a82e0405672eb9062d62496139a08828e45d07fc5f18e4952c10fac1a"
       },
       "origin": "mattpocock",
       "surfaces": {
@@ -1543,7 +1543,7 @@
       },
       "pins": {
         "third-party/mattpocock/domain-modeling/SKILL.md": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
-        "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
+        "third-party/mattpocock/domain-modeling/GLOSSARY-FORMAT.md": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6",
         "third-party/mattpocock/domain-modeling/ADR-FORMAT.md": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0"
       },
       "origin": "mattpocock",
@@ -1584,7 +1584,7 @@
         "description": "Grill the user relentlessly about a plan, decision or idea. Use when the user wants to stress-test their thinking or says grill me."
       },
       "pins": {
-        "third-party/mattpocock/grilling/SKILL.md": "befdff1e27a1dfe2a294d5871169ac1afe16d983911daa4f32627514a48c1e15"
+        "third-party/mattpocock/grilling/SKILL.md": "a146842ed93ca43d833550fa9adf02e58cb63c83fea9d4b4522995b82242d4e2"
       },
       "origin": "mattpocock",
       "surfaces": {
@@ -1599,7 +1599,7 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "dispatch a sub-agent to find it;",
+              "old": "dispatch a sub-agent with a fresh context window to find it;",
               "new": "look it up, with a sub-agent where you have one;",
               "count": 1
             },
@@ -1975,7 +1975,7 @@
     },
     "mattpocock": {
       "url": "https://github.com/mattpocock/skills",
-      "commit": "59db609eb1e18aaf59b63284d0e52255aff0c63c",
+      "commit": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
       "licence": "MIT",
       "licence_file": "third-party/mattpocock/LICENSE"
     },
