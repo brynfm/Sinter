@@ -23,7 +23,7 @@ MAX_CHECKS = 5  # gh calls per invocation: the board's timer must stay cheap
 RECHECK_MINUTES = 15  # per (repo, issue): no sooner than this after the last check, failed or not
 GH_SECONDS = 8  # one gh call
 TOTAL_SECONDS = 20  # no new gh call once this much of the invocation (git lookup included) has passed: worst case
-# about 28 s + the board's own work, under the mod's 60 s board timeout (register.ts runSessions)
+# about 28 s + the board's own work, under the mod's 60 s board timeout (run.ts runSessions)
 GIT_SECONDS = 5
 CACHE_FILE = '_closed_issue_checks.json'  # `_` prefix: never read as a session's file; {"owner/name#N": ISO stamp}
 CACHE_KEEP = timedelta(days=1)

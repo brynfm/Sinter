@@ -1,5 +1,5 @@
 // j54: a question this session puts to the person reaches the board's Needs you (user 2026-10-15). Pure;
-// register.ts runs `sessions.py asked` with what these find.
+// person.ts runs `sessions.py asked` with what these find.
 
 // A prompt the person wrote answers a question; another session's, a plugin's or a timer's does not. VS Code's chat
 // panel reaches the engine as `sdk`; a non-meta `unclassified` counts: a question cleared early costs less than one

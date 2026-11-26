@@ -1,5 +1,6 @@
-// The tick's steps, in the order register.ts's runStep calls them (each in its own short timer callback): upkeep,
-// the usage budget, the day roll, live.json, the page, decide and its notices, wake and nudge, the dashboard's data.
+// The tick's steps, each in its own short timer callback. Run order = register.ts STEP_NAMES (runStep calls by index),
+// not file order: agreement, enginePid, tidy, tokens, the day roll, register.ts's board read, live.json, the budget,
+// the Fable reading, the page, heavy, think (decide), notify, nudge, wake, remember, publish (the dashboard's data).
 
 import type { EngineInterface } from 'claude-code'
 import { type Advance, digestText } from './advance.ts'

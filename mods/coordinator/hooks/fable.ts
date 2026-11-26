@@ -1,6 +1,6 @@
-// j116 Fable spend guard, the pure parts (spec docs/2026-11-12-fable-spend-guard-spec.md D3-D5); register.ts talks to
-// the engine. The verdict is sessions.py's (`fable --json`, D2: mod first, never mod only); the mod caches it, applies
-// it to Fable steps and spawns, and says so once per reset.
+// j116 Fable spend guard, the pure parts (spec docs/2026-11-12-fable-spend-guard-spec.md D3-D5); fableguard.ts talks
+// to the engine. The verdict is sessions.py's (`fable --json`, D2: mod first, never mod only); the mod caches it,
+// applies it to Fable steps and spawns, and says so once per reset.
 
 import type { BoardFableGuard as FableGuard, FableCause } from './board.ts'
 

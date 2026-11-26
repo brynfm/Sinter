@@ -1,6 +1,7 @@
 // j105: the `sessions` tool (user 2026-10-15): a session runs sessions.py with no shell, so no quoting breaks a
 // line, a handover's text goes in the same call, and a subagent's write is refused here, not only by the skill's
-// rule. Pure; register.ts registers it and runs the script.
+// rule. Pure; steps.ts registers it (registerSessionsTool), register.ts runs
+// the script.
 
 export const SESSIONS_TOOL = 'mcp__coordinator__sessions'
 
