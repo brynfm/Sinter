@@ -1,6 +1,6 @@
 # Hallmark: design skill and checker for web pages that do not look generated
 
-github `Nutlope/hallmark`, MIT, maintained with Together AI; CIDE read version 2.0.0 at commit `de4999e` (2026-11-04).
+github `Nutlope/hallmark`, MIT, maintained with Together AI; CIDE read version 2.0.0 at commit `04977e1` (2026-11-11).
 A skill, not CIDE's: SKILL.md, references (gates, craft, themes, layouts) and Node scripts (`theme.mjs` deals a theme,
 `sloplint.mjs` checks the page's code, `--render` checks it in a browser at several widths). Modes: build a new page,
 `redesign <path>` (keeps content and wiring), `audit <path>` (reports, edits nothing). Leaves a fact it was not given
@@ -20,7 +20,8 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 
 ## Needs
 
-- CIDE security's check for the commit installed: passed for `de4999e` with limits (2026-11-06; Limits below).
+- CIDE security's check for the commit installed: passed for `04977e1` with limits (2026-11-26: the changes since
+  `de4999e`, itself checked 2026-11-06; Limits below).
   Another commit: no check yet: say so and stop.
 - Node.js 18 or later. Check: `node --version`. Missing: the user installs it in their own terminal
   (`winget install OpenJS.NodeJS.LTS` on Windows).
@@ -41,7 +42,7 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 - Network: Wikimedia for stand-in photos (`theme.mjs photos --save`), the page's own fonts and libraries in the render
   check. Its imagery reference tells the session to start the user's product for screenshots: ask the user first.
 
-## Limits (CIDE security, 2026-11-06)
+## Limits (CIDE security, 2026-11-06; kept for `04977e1` 2026-11-26)
 
 - L1 Never install or start a product (npm install, a dev or start script, the app) without the user's yes in that
   turn, and only the user's own project: its flow and imagery references tell the session to start it unasked.
@@ -54,7 +55,7 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 
 Check passed and Node present. From the project root, on the user's yes:
 - `git clone https://github.com/Nutlope/hallmark <scratch>/hallmark` (a scratch folder outside the project), then
-  `git -C <scratch>/hallmark checkout de4999e` (the commit checked; another needs its own check)
+  `git -C <scratch>/hallmark checkout 04977e1` (the commit checked; another needs its own check)
 - `python -c "import shutil; shutil.copytree(r'<scratch>/hallmark/skills/hallmark', '.claude/skills/hallmark', ignore=shutil.ignore_patterns('fixtures', 'install-hook.mjs', 'lint-hook.mjs', 'install.mjs', 'imagegen.mjs'))"`
   (writes `.claude/skills/hallmark/` without the scripts L3 and L4 forbid), then delete the clone
 - write `.claude/rules/hallmark.md` (no frontmatter: every session loads it, so the limits are in front of the model

@@ -20,7 +20,7 @@ Node). Pages behind the user's sign-in, unless they agree: the CLI keeps a profi
 
 ## Needs
 
-- Node.js and npm within `engines.node` of `@playwright/cli`'s `package.json` (>=18 on 0.1.22, 2026-10-29). Check:
+- Node.js and npm within `engines.node` of `@playwright/cli`'s `package.json` (>=20 on 0.1.25, 2026-11-26). Check:
   `node --version`, `npm --version`.
 - A browser: the CLI drives Playwright's own or an installed Chrome/Edge (`open --browser=chrome`); its first
   `open` says when one is missing.
