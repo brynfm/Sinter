@@ -86,7 +86,8 @@ async function dailyProjectStep($: EngineInterface, prefix: string, command: str
   await $.store.set(key, { at: now })
   try {
     const ran = await runSessions($, [command])
-    const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
+    const output = ran.exitCode === 0 ? ran.stdout : ran.stdout + ran.stderr // a failure's reason may be on stderr (argparse)
+    const said = output.trim().split('\n').join(' ').slice(0, 200)
     await note($, ran.exitCode === 0 ? `${command}: ${said}` : `${command} failed (exit ${ran.exitCode}): ${said}`)
   } catch (error) {
     await note($, `${command} failed: ${String(error).slice(0, 160)}`)
