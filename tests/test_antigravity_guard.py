@@ -237,3 +237,63 @@ def test_hook_output_never_raises(raw, home):
 def test_hook_output_judges_a_payload_with_bad_utf8(home):
     raw = b'{"toolCall": {"args": {"command": "python"}}, "x": "\xff"}'
     assert json.loads(guard.hook_output(raw, home, 'linux'))['decision'] == 'deny'
+
+
+# --- j58 T9: the inbox verbs of sessions.py + session-identity env changes (G7, G8) ---
+
+SESSIONS = '~/.claude/skills/sessions/sessions.py'
+ENV_DENIED = [
+    'export CLAUDE_PID=1', 'export CLAUDE_CODE_SESSION_ID=abc', 'export CLAUDE_PID', 'unset CLAUDE_PID',
+    'unset CLAUDE_CODE_SESSION_ID', 'env -u CLAUDE_PID ls', 'env -uCLAUDE_PID ls', 'env --unset=CLAUDE_PID ls',
+    'env CLAUDE_PID=1 ls', 'CLAUDE_PID=1 ls', 'CLAUDE_CODE_SESSION_ID=x python3 y.py', 'ls; export CLAUDE_PID=1',
+    'export CLAUDE_PID=1; python3 sessions.py inbox --external a:b', 'export A=1 CLAUDE_PID=2',
+    "bash -c 'export CLAUDE_PID=1'",
+    f'CLAUDE_PID=1 python3 {SESSIONS} inbox --external a:b',
+]
+ENV_ALLOWED = ['export A=1', 'unset B', 'env -u A ls', 'echo CLAUDE_PID', 'echo $CLAUDE_PID', 'export MYCLAUDE_PID=1']
+VERB_ALLOWED = [
+    'python3 sessions.py inbox --external a:b', f'python3 {SESSIONS} inbox --external a:b --peek',
+    f'python3 {SESSIONS} inbox', f'python3 {SESSIONS} send --external a:b --to s1 --text hi',
+    f'python3 {SESSIONS} send --to s1 --external=a:b --text-file x.txt', f'python3 {SESSIONS} external',
+    f'python3 {SESSIONS} external -h', f'python3 {SESSIONS} -h', f'python3 {SESSIONS} inbox -h',
+    'echo sessions.py job', 'cat sessions.py', 'python3 other.py job j3 done',
+]
+VERB_DENIED = [
+    f'python3 {SESSIONS} job j3 done', 'python3 sessions.py status', 'python3 sessions.py send --to s1 --text hi',
+    'python3 sessions.py external add a:b', 'python3 sessions.py external drop j3', 'python3 sessions.py',
+    'ls && python3 sessions.py go', 'python3 sessions.py inbox --external a:b; python3 sessions.py job j3 done',
+    'python3 sessions.py -x job j3 done', "bash -c 'python3 sessions.py job j3 done'",
+]
+
+
+@pytest.mark.parametrize('command', ENV_DENIED)
+def test_env_change_denied(command, home):
+    said = verdict(command, home)
+    assert said and 'CLAUDE_PID' in said and 'CLAUDE_CODE_SESSION_ID' in said, said
+
+
+@pytest.mark.parametrize('command', ENV_ALLOWED)
+def test_env_other_allowed(command, home):
+    assert verdict(command, home) is None
+
+
+@pytest.mark.parametrize('command', VERB_ALLOWED)
+def test_sessions_verb_allowed(command, home):
+    assert verdict(command, home) is None
+
+
+@pytest.mark.parametrize('command', VERB_DENIED)
+def test_sessions_verb_denied(command, home):
+    said = verdict(command, home)
+    assert said and 'inbox' in said and 'send --external' in said, said
+
+
+def test_inbox_rule_denies_through_main_on_linux(home):
+    out = json.loads(run_main(json.dumps(payload('python3 sessions.py job j3 done')), home, platform='linux'))
+    assert out['decision'] == 'deny' and 'sessions.py' in out['reason']
+
+
+def test_inbox_rule_windows_allows_all(home):
+    """The win32 early return in main() skips every rule, these included."""
+    for command in ('python3 sessions.py job j3 done', 'export CLAUDE_PID=1'):
+        assert run_main(json.dumps(payload(command)), home, platform='win32') == ''

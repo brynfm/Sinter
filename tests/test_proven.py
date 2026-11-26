@@ -351,7 +351,7 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
     world = World(tmp_path)
     world.cide_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
-    for name in ('guard.py', 'hooks.json'):
+    for name in ('guard.py', 'hooks.json', 'skills/cide-inbox/SKILL.md'):
         world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
     world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     git(world.cide, 'init', '-q', '-b', 'main')
