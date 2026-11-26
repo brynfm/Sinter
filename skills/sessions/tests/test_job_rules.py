@@ -62,6 +62,8 @@ def plan(root, name='plan.md', tasks=12, title='Fit the gun'):
     ('VAR=1 bash -x scripts/task-start plan.md 3', [('task-start', ('plan.md', '3'))]),
     ("python -c \"print('a<<b')\"\ntask-start plan.md 1", [('task-start', ('plan.md', '1'))]),
     ("cat <<< 'x'\ntask-start plan.md 1", [('task-start', ('plan.md', '1'))]),
+    ('task-brief -C sub plan.md 3', [('task-brief', ('plan.md', '3'))]),  # superpowers 7.0.2: -C DIR first
+    ('bash scripts/review-package -C sub plan.md abc HEAD', [('review-package', ('plan.md', 'abc', 'HEAD'))]),
 ])
 def test_an_invocation_is_a_plan_script_in_command_position(tmp_path, command, found):
     assert [(i.script, i.args) for i in jobs.parse_shell(command, tmp_path).invocations] == found
@@ -69,6 +71,17 @@ def test_an_invocation_is_a_plan_script_in_command_position(tmp_path, command, f
 
 def test_a_cd_before_an_invocation_is_where_its_plan_resolves(tmp_path):
     assert jobs.parse_shell('cd sub && task-start plan.md 1', tmp_path).invocations[0].folder == tmp_path / 'sub'
+
+
+def test_a_dash_c_folder_is_where_its_plan_resolves_and_a_cd_before_it_counts(tmp_path):
+    assert jobs.parse_shell('task-brief -C sub plan.md 3', tmp_path).invocations[0].folder == tmp_path / 'sub'
+    found = jobs.parse_shell('cd a && review-package -C ../b plan.md abc HEAD', tmp_path).invocations[0]
+    assert found.folder == tmp_path / 'b' and found.args == ('plan.md', 'abc', 'HEAD')
+
+
+def test_dash_c_is_read_only_where_the_script_takes_it(tmp_path):
+    # task-start and task-done (executing-plans) have no -C: their words stay as written.
+    assert jobs.parse_shell('task-start -C sub plan.md 3', tmp_path).invocations[0].args == ('-C', 'sub', 'plan.md', '3')
 
 
 @pytest.mark.parametrize('command, matched', [
