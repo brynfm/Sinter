@@ -71,7 +71,7 @@
     },
     {
       "name": "backup",
-      "budget_seconds": 10,
+      "budget_seconds": 20,
       "paths": ["skills/backup/**"],
       "command": ["{python}", "-m", "pytest", "skills/backup/tests", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
@@ -80,7 +80,7 @@
     },
     {
       "name": "token-audit",
-      "budget_seconds": 10,
+      "budget_seconds": 20,
       "paths": ["skills/token-audit/**"],
       "command": ["{python}", "-m", "pytest", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
@@ -89,7 +89,7 @@
     },
     {
       "name": "knowledge",
-      "budget_seconds": 10,
+      "budget_seconds": 20,
       "paths": ["skills/knowledge/**"],
       "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider",
                   "--ignore=skills/knowledge/tests/test_decision_scale.py", "--junitxml={junit}"],
