@@ -34,7 +34,14 @@ export const stripEmit = (source: string, sourceName: string, strip: (code: stri
   return [HEADER(sourceName), ...lines].join('\n')
 }
 
-export const checkIntegrity = (bytes: Uint8Array, integrity: string): boolean => {
+// One classic script from a page's parts (stripEmit outputs, in run order): index.html and every copy list keep one
+// file. Each part's lines, its header dropped, inside one strict IIFE: the parts share one scope, as the type check's
+// global script files do, and the page's own globals stay untouched.
+export const joinParts = (parts: { name: string; text: string }[]): string =>
+  [HEADER(parts.map(part => part.name).join(', ')), '(() => {', "'use strict'",
+    ...parts.flatMap(part => part.text.split('\n').slice(1)), '})()', ''].join('\n')
+
+export const checkIntegrity =(bytes: Uint8Array, integrity: string): boolean => {
   if (!integrity.startsWith('sha512-')) return false
   return createHash('sha512').update(bytes).digest('base64') === integrity.slice('sha512-'.length)
 }

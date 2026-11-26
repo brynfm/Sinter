@@ -10,8 +10,8 @@ import { stripTypeScriptTypes } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import type * as TS from 'typescript'
 import {
-  HEADER, cacheDir, checkIntegrity, download, ensureCache, extractTgz, hashText, manifestText, orphans, ownFolderDiagnostic,
-  stripEmit, typeOnly, writeIfChanged, type LockPackage,
+  HEADER, cacheDir, checkIntegrity, download, ensureCache, extractTgz, hashText, joinParts, manifestText, orphans,
+  ownFolderDiagnostic, stripEmit, typeOnly, writeIfChanged, type LockPackage,
 } from './lib.mts'
 
 process.removeAllListeners('warning') // stripTypeScriptTypes is experimental: its warning is noise here
@@ -29,6 +29,15 @@ test('stripEmit keeps every line and trims only what stripping left', () => {
   assert.equal(lines[3], 'const t = `k  ')
   assert.equal(lines[2], "const a         = 'x'")
   assert.equal(lines[5], '')
+})
+
+test('joinParts: the parts in order in one strict IIFE, under one header naming them all', () => {
+  const first = stripEmit('const a: number = 1\n', 'a.ts', strip)
+  const second = stripEmit('const b = a + 1\n', 'b.ts', strip)
+  const body = [...first.split('\n').slice(1), ...second.split('\n').slice(1)] // each part's lines, its header dropped
+  const lines = joinParts([{ name: 'a.ts', text: first }, { name: 'b.ts', text: second }]).split('\n')
+  assert.deepEqual(lines, [HEADER('a.ts, b.ts'), '(() => {', "'use strict'", ...body, '})()', ''])
+  assert.ok(lines.includes('const b = a + 1') && !lines.join('\n').includes(': number'))
 })
 
 test('hashText ignores CRLF', () => {
