@@ -21,6 +21,9 @@ GENERATED = '// Generated from '
 # Every output's inputs hold these besides its own .ts and its folder's tsconfig.json (build.mts records them).
 BUILD_INPUTS = ('build/build.mts', 'build/lib.mts', 'build/lock.json')
 SKIPPED_FOLDERS = {'test', 'node_modules'}
+# build.mts JOINED: outputs joined from their tsconfig's `files` parts (lib.mts joinParts), not one .ts each.
+JOINED = ('coordinator/dashboard/app.js',)
+HEADER_END = ' by mods/build/build.mts: edit the .ts and rebuild.'
 
 
 def hash_text(text: str) -> str:
@@ -29,7 +32,18 @@ def hash_text(text: str) -> str:
 
 
 def header(source_name: str) -> str:
-    return f'// Generated from {source_name} by mods/build/build.mts: edit the .ts and rebuild.'
+    return f'{GENERATED}{source_name}{HEADER_END}'
+
+
+def joined_parts(mods: Path, key: str, first_line: str):
+    """The parts a joined output's header names, when its tsconfig's `files` lists each, in that order; else None.
+    Type-only parts emit nothing, so the header may skip some."""
+    if not (first_line.startswith(GENERATED) and first_line.endswith(HEADER_END)):
+        return None
+    files = json.loads(_read(mods / Path(key).parent / 'tsconfig.json') or '{}').get('files', [])
+    names = first_line[len(GENERATED):-len(HEADER_END)].split(', ')
+    places = [files.index(name) for name in names if name in files]
+    return names if len(places) == len(names) and places == sorted(set(places)) else None
 
 
 def blank_comments_and_strings(text: str) -> str:
@@ -84,14 +98,26 @@ def problems(mods: Path) -> list:
             continue
         if hash_text(text) != entry['sha256']:
             found.append(f'{key} edited by hand: edit {name}.ts and rebuild')
-        if text.replace('\r\n', '\n').split('\n')[0] != header(f'{name}.ts'):
+        first_line = text.replace('\r\n', '\n').split('\n')[0]
+        if key in JOINED:
+            parts = joined_parts(mods, key, first_line)
+            if parts is None:
+                found.append(f'{key}: first line is not the generated header naming its tsconfig parts in order')
+            else:
+                texts = [_read(mods / Path(key).parent / part) for part in parts]
+                # Each part's lines in place; the header, `(() => {`, 'use strict' and `})()` add four.
+                expected = 4 + sum(len(part.replace('\r\n', '\n').split('\n')) for part in texts if part is not None)
+                if None not in texts and len(text.splitlines()) != expected:
+                    found.append(f'{key}: {len(text.splitlines())} lines for {expected} from its parts')
+        elif first_line != header(f'{name}.ts'):
             found.append(f'{key}: first line is not the generated header')
         for number, line in enumerate(text.splitlines(), 1):
             if RUNTIME_MODULE_SYNTAX.match(line):
                 found.append(f'{key}:{number}: runtime import/export in generated JS')
         source_text = _read(mods / source_key)
         # Type stripping keeps every line in place, and the header adds one.
-        if source_text is not None and len(text.splitlines()) != len(source_text.splitlines()) + 1:
+        if (key not in JOINED and source_text is not None
+                and len(text.splitlines()) != len(source_text.splitlines()) + 1):
             found.append(f'{key}: {len(text.splitlines())} lines for {len(source_text.splitlines())} in {source_key}')
         for source, digest in entry['inputs'].items():
             listed.add(source)
@@ -139,6 +165,46 @@ def rebuild_manifest(mods: Path, extra_inputs=(), leave_out=()):
 
 def test_fresh_pair_passes(tmp_path):
     assert problems(built_tree(tmp_path)) == []
+
+
+JOINED_KEY = 'coordinator/dashboard/app.js'
+
+
+def joined_tree(tmp: Path, header_line=None, drop_line=False) -> Path:
+    """mods/ holding the board page as parts (types.ts emits nothing; a.ts and app.ts joined into app.js as build.mts
+    joinParts writes it) and a built.json that says they match."""
+    mods = tmp / 'mods'
+    for name in BUILD_INPUTS:
+        (mods / name).parent.mkdir(parents=True, exist_ok=True)
+        (mods / name).write_text('{}\n', encoding='utf-8', newline='\n')
+    page = mods / 'coordinator' / 'dashboard'
+    page.mkdir(parents=True)
+    sources = {'types.ts': 'type N = number\n', 'a.ts': 'const a: N = 1\n', 'app.ts': 'const b = a + 1\n'}
+    (page / 'tsconfig.json').write_text(json.dumps({'files': list(sources)}) + '\n', encoding='utf-8', newline='\n')
+    for name, text in sources.items():
+        (page / name).write_text(text, encoding='utf-8', newline='\n')
+    body = ['const a    = 1', '', 'const b = a + 1', ''][:3 if drop_line else 4]
+    lines = [header_line or header('a.ts, app.ts'), '(() => {', "'use strict'", *body, '})()', '']
+    (page / 'app.js').write_text('\n'.join(lines), encoding='utf-8', newline='\n')
+    inputs = [f'coordinator/dashboard/{name}' for name in (*sources, 'tsconfig.json')] + list(BUILD_INPUTS)
+    output = {'sha256': hash_text(_read(page / 'app.js')),
+              'inputs': {key: hash_text(_read(mods / key)) for key in inputs}}
+    (mods / MANIFEST).write_text(json.dumps({'outputs': {JOINED_KEY: output}}), encoding='utf-8')
+    return mods
+
+
+def test_joined_output_passes(tmp_path):
+    assert problems(joined_tree(tmp_path)) == []
+
+
+def test_joined_output_missing_a_line_named(tmp_path):
+    assert problems(joined_tree(tmp_path, drop_line=True)) == [f'{JOINED_KEY}: 7 lines for 8 from its parts']
+
+
+@pytest.mark.parametrize('names', ['a.ts, b.ts', 'app.ts, a.ts'])
+def test_joined_header_naming_parts_out_of_its_tsconfig_named(tmp_path, names):
+    found = problems(joined_tree(tmp_path, header_line=header(names)))
+    assert found == [f'{JOINED_KEY}: first line is not the generated header naming its tsconfig parts in order']
 
 
 def test_hand_edited_output_named(tmp_path):
