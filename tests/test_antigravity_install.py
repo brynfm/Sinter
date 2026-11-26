@@ -469,6 +469,7 @@ def test_rules_over_23000_refused(tmp_path):
     world.cide_file('rules/one.md', b'x' * 23001)
     code, out = world.run('install', '--machine', 'home')
     assert code == 1 and '23,001 bytes, 1 over the 23,000-byte limit' in out, out
+    assert '--machine-file harness/antigravity/machine-example.json' in out, out  # the list built for it (j184)
     world.cide_file('rules/one.md', b'x' * 23000)
     code, out = world.run('install', '--machine', 'home')
     assert code == 0, out
