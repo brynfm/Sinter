@@ -2,9 +2,8 @@
 the phone list and the roadmap count it: the text board, its space and `here` counts, the jobs list's Needs you and
 advance's blocker and ready say so too."""
 import sessions
-import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project, \
-    put_file, with_spaces
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, answer, cli, coordinated, coordinator_file, crew, me, \
+    project, put_file, with_spaces
 from sessions import Space
 from test_advance_autonomous import advance, ask, free_setting, needs_of, setting, stuck
 from test_board import board
@@ -13,12 +12,6 @@ from test_here import paced
 
 QUESTION = 'Which sight first?'
 ASKED = {'id': 1, 'run': '', 'why': QUESTION, 'at': '2026-10-06T19:50:00Z'}
-
-
-def answer(root, sid=SID_A, number=1):
-    """The user's words for an ask, as the coordinator (terrain) records them by relay."""
-    with sessions._writing(project(root)) as conn:
-        store.put_answer(conn, sid, number, 'B.', '2026-10-06T19:55:00Z', SID_C)
 
 
 def test_the_text_board_shows_an_answered_ask_as_answered_never_asks_you(tmp_path):

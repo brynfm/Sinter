@@ -12,8 +12,12 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 - Works from a plain terminal or inside a Claude Code session, in a project that is set up. Names come from the
   database; no transcript is read.
 - Output: one line of JSON, ASCII only (non-ASCII text is `\u` escaped), then a newline.
-- Exit code first. 0 = the line is the export. Non-zero (2 for a refused flag or project, 1 for a newer database) =
-  stdout is `{"error": "<text>"}` (one key, `error`); never parse it as an export. Flags argparse rejects print to stderr, exit 2.
+- Exit code first. 0 = the line is the export. Any other code: stdout is `{"error": "<text>"}` (one key, `error`);
+  never parse it as an export.
+  - 2: refused (a bad flag value, an unknown project, a project not set up), or the database is busy: another command
+    holds it; retry in a few seconds.
+  - 1: any other failure: a newer database, a damaged one (tell the user, stop), a file that cannot be written.
+- Flags argparse rejects (unknown or missing values) print a usage message to stderr, not JSON, and exit 2.
 - No database yet, or one never filled: the normal object with empty `projects` and `jobs`, exit 0. With `--project`:
   the unknown-project error.
 
@@ -39,7 +43,7 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 | `as_of` | stamp | UTC `YYYY-MM-DDTHH:MM:SSZ` | When the command started, before it read. |
 | `since` | stamp or null | | The `--since` stamp, else null. |
 | `project` | int or null | | The `--project` id, else null. |
-| `dates_rule` | text | | Fixed sentence: CIDE holds actual dates only (created, stage changes, closed, a project's start and due); no planned task dates. |
+| `dates_rule` | text | | Fixed sentence, exactly: "CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no planned task dates." Do not parse it. |
 | `projects` | list | | Project objects, by `id` ascending. |
 | `jobs` | list | | Job objects, by `id` ascending. |
 
@@ -99,26 +103,26 @@ outside entries not yet cleared.
 | `owner` | text or null | | Owner session's stored name, else the name kept on the job; null when neither. |
 | `counted` | bool | | False when closed dropped or merged. |
 | `created_at` | stamp or null | | |
-| `stage_at` | stamp or null | | When `stage` last changed. |
+| `stage_at` | stamp or null | | When `stage` was last set (a close or reopen sets it too). |
 | `closed_at` | stamp or null | | Null = open. |
 | `closed_how` | text or null | `done`, `dropped`, `merged` | Null = open. |
 | `merged_into` | int or null | | See "after and merged_into". |
 | `after` | list of int | | Ids of jobs this one comes after, ascending. |
 | `set_aside` | stamp or null | | When set aside; null = not. |
 | `waiting_on` | list | | See "waiting_on". Always empty for a closed job. |
-| `history` | list | | One entry per stage change, oldest first (by row order). |
+| `history` | list | | One entry per recorded step, oldest first (by row order): a stage entered, or a step at the same stage (project link, queue, clear, drop, merge, reopen). |
 | `text` | text | | Text only. The job's text, cleaned (see Rules). |
 
 Job history entry:
 
 | Key | Type | Values | Meaning |
 |---|---|---|---|
-| `stage` | text | as `stage` | The stage entered. |
+| `stage` | text | as `stage` | The job's stage after the step. |
 | `at` | stamp or null | | |
 | `by` | text | `mod`, `session`, `command`, `import` | What wrote it. |
 | `note` | text | | Text only. The note recorded with it. |
 
-History is a stage timeline. Earlier closes and reopens are not machine-readable from it; the close facts are the
+History is a timeline of steps. Earlier closes and reopens are not machine-readable from it; the close facts are the
 job's `closed_at` and `closed_how`.
 
 ## after and merged_into
@@ -127,8 +131,9 @@ job's `closed_at` and `closed_how`.
 - In a full export every id they hold is a job in `jobs`. In a filtered export (`--project`, `--since`) they may name
   jobs outside it.
 - `merged_into` is read from the merge note in the job's history, so it is set only when `closed_how` is `merged`, the
-  note is the exact form `merged into j<id>`, and that job is in the export. A merged job can have `merged_into` null.
-  A reopened job has null. The target may itself be merged: the reader follows the chain.
+  note is the exact form `merged into j<id>`, and that id is a visible job. Of several such notes the newest wins. A
+  merged job can have `merged_into` null. A reopened job has null. The target may itself be merged: the reader
+  follows the chain.
 
 ## waiting_on
 
@@ -137,8 +142,8 @@ Open jobs only. One item per wait. No ask, wait or status text is ever exported,
 | Key | Type | Values | Meaning |
 |---|---|---|---|
 | `kind` | text | `user`, `session`, `blocked` | Who or what it waits on. |
-| `ask` | int or null | | `user` items only. The ask's id; null for a status line saying it waits on the user with no ask behind it. |
-| `name` | text or null | | `session` items only. The stored name of the session waited on; null when unknown. |
+| `ask` | int or null | | `user` items only; absent from the other kinds. The ask's id; null for a status line saying it waits on the user with no ask behind it. |
+| `name` | text or null | | `session` items only; absent from the other kinds. The waited-on session's stored name as its row holds it now; null when unknown or unnamed. |
 | `since` | stamp or null | | See below. |
 
 `since` by kind:
@@ -151,18 +156,19 @@ Items are ordered by `since`, nulls first. Items with the same `since` are order
 `user`.
 
 Each item sits on the job it names when that job is open; otherwise on its owner's current job; otherwise it is left
-out. A wait that repeats another, or an answered ask, gives no item.
+out. A wait that repeats another, an answered ask, or an ask marked later gives no item.
 
 ## Rules
 
 - Stamps are UTC `YYYY-MM-DDTHH:MM:SSZ`. A stored stamp that is empty or malformed prints null. Dates (`start`, `due`)
   are local `YYYY-MM-DD`.
 - A null stamp never matches `--since`.
-- Names (`lead`, `owner`, `name`) are the stored name or null. No session or conversation ids are exported.
+- Names (`lead`, `owner`, `name`) are the stored name or null. A stored name that is only the start of the session's
+  id counts as none. No session or conversation ids are exported.
 - Text only keys (`due_why`, `docs`, `change`, `text`, `note`) appear only with `--with-text`, at the end of their
-  object. Job `text` is cleaned (line breaks normalised; characters that could forge a
-  line, hide text or reorder it are dropped). Other free text prints as stored, and may hold such characters: do not
-  assume it is clean. The line itself is always ASCII-escaped JSON.
+  object. All of them are cleaned: line breaks normalised; characters that could forge a line, hide text or reorder it
+  dropped. Outside entries' titles are cleaned too. Other titles and names print as stored, and may hold such
+  characters: do not assume they are clean. The line itself is always ASCII-escaped JSON.
 
 ## History promise
 
@@ -178,6 +184,8 @@ An event filter, not a mirror.
   `set_aside`, a history entry's `at`, a `waiting_on` item's `since`.
 - An edit with no stamp is not an event: a title, `after`, a phase alone, or a wait ending. A reader that needs a
   mirror takes the full export.
+- A status line's `since` moves with every status write of its session, so a stuck job can be listed again with no
+  change of its own.
 - Use: keep the last `as_of`, pass it back. The boundary second may repeat: dedupe by id.
 - A command's write is stamped at its start and may commit after a concurrent export's `as_of`. Pass back `as_of`
   minus 60 seconds.

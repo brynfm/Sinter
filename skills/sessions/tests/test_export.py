@@ -15,10 +15,10 @@ import sessions_base
 import sessions_projects
 import sessions_store as store
 import sessions_work
-from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, crew, me, project
-from test_answered_asks import answer
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, answer, cli, crew, crewed,  # noqa: F401 (a fixture)
+                     jsonl, me, message, project, write_transcript)
 from test_delivery_projects import linked_setting, new_project, new_task, run, ships
-from test_external_clear import NL, cleared, crewed, send  # noqa: F401 (crewed: a fixture)
+from test_external_clear import NL, cleared, send
 from test_project_json import setting as dropped_setting
 
 TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs']
@@ -48,6 +48,9 @@ JOB_TYPES = {
     'stage_at': (str, NULL), 'closed_at': (str, NULL), 'closed_how': (str, NULL), 'merged_into': (int, NULL),
     'after': (list,), 'set_aside': (str, NULL), 'waiting_on': (list,), 'history': (list,), 'text': (str,)}
 JOB_HISTORY_TYPES = {'stage': (str,), 'at': (str, NULL), 'by': (str,), 'note': (str,)}
+WAITING_KIND_KEYS = {'user': ['kind', 'ask', 'since'], 'session': ['kind', 'name', 'since'],
+                     'blocked': ['kind', 'since']}
+WAITING_TYPES = {'kind': (str,), 'ask': (int, NULL), 'name': (str, NULL), 'since': (str, NULL)}
 
 # Value sets (D8, D9): a value only ever added within v1.
 STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')
@@ -222,10 +225,26 @@ def test_with_text_keys_pinned(tmp_path, capsys):
         for item in job['history']:
             typed(item, JOB_HISTORY_TYPES)
     assert found['jobs'][0]['text'] == 'Pick one' + chr(10) + 'then buy it'  # through the store's sanitize
+    assert found['jobs'][0]['history'][0]['note'] == 'new'
+    assert shown['docs'] is None
     plain = export(tmp_path, capsys)
     assert 'due_why' not in plain['projects'][0] and 'docs' not in plain['projects'][0]
     assert all('text' not in job and all('note' not in item for item in job['history']) for job in plain['jobs'])
     assert all('change' not in item for item in plain['projects'][0]['history'])
+
+
+def test_with_text_every_free_text_cleaned(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    dirty = 'Line one' + chr(13) + chr(10) + 'line two' + chr(0x202e)  # a CRLF and a bidi override
+    clean = 'Line one' + chr(10) + 'line two'
+    edit(tmp_path, ('UPDATE projects SET due_why = ?, docs = ? WHERE id = 1', (dirty, 'docs/' + dirty)),
+         ('UPDATE project_history SET change = ? WHERE rowid = (SELECT MIN(rowid) FROM project_history)', (dirty,)),
+         ('UPDATE job_history SET note = ? WHERE rowid = (SELECT MIN(rowid) FROM job_history WHERE job = 1)',
+          (dirty,)))
+    found = export(tmp_path, capsys, '--with-text')
+    [shown] = found['projects']
+    assert (shown['due_why'], shown['docs'], shown['history'][0]['change']) == (clean, 'docs/' + clean, clean)
+    assert found['jobs'][0]['history'][0]['note'] == clean
 
 
 def test_blank_and_malformed_stamps_print_null(tmp_path, capsys):
@@ -313,6 +332,24 @@ def test_names_from_db(tmp_path, capsys):
     # the stored names, never the transcripts' titles (guns, ships, terrain)
     assert [job['owner'] for job in found['jobs']] == ['Gun crew', 'Old ships', None]
     assert [shown['lead'] for shown in found['projects']] == ['Gun crew', None, None]
+
+
+def untitled_ships(root):
+    """ships's transcript with no title: the directory names it by the start of its id."""
+    write_transcript(root, SID_B, jsonl(message('Hull work.', sid=SID_B)))
+
+
+def test_queue_to_untitled_session_owner_null(crewed, capsys):
+    tmp_path = crewed  # queue needs a coordinator
+    untitled_ships(tmp_path)
+    run(tmp_path, capsys, 'status', '--doing', 'The hull', env=ships(tmp_path))  # a row, so queue finds it
+    run(tmp_path, capsys, 'queue', SID_B[:8], '--job', 'Paint the hull')  # j1, stored under ships's id start
+    conn = store.connect(database(tmp_path))
+    try:
+        assert conn.execute('SELECT owner_name FROM jobs WHERE id = 1').fetchone()['owner_name'] == SID_B[:8]
+    finally:
+        conn.close()
+    assert [job['owner'] for job in export(tmp_path, capsys)['jobs']] == [None]  # an id's start is no name (D6)
 
 
 # -- the read path (D3) --------------------------------------------------------------------------------------------
@@ -419,7 +456,14 @@ def test_merge_note_round_trips(tmp_path, capsys):
     match = sessions_base.MERGE_NOTE_PATTERN.fullmatch(written)
     assert match is not None and int(match.group(1)) == 1
     assert by_id(found)[2]['merged_into'] == 1
-    assert 'merged into j' not in inspect.getsource(sessions_work)  # the writer goes through MERGE_NOTE
+
+
+def test_merge_writer_formats_merge_note(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sessions_work, 'MERGE_NOTE', 'folded into j{target}')  # the writer's own constant
+    merged_pair(tmp_path, capsys)
+    found = by_id(export(tmp_path, capsys, '--with-text'))
+    assert found[2]['history'][-1]['note'] == 'folded into j1'  # written through MERGE_NOTE.format
+    assert found[2]['merged_into'] is None  # the reader's pattern no longer matches it
 
 
 def test_merge_with_why_refused(tmp_path, capsys):
@@ -552,17 +596,50 @@ def test_orders(tmp_path, capsys):
 # -- the history promise (D14) -------------------------------------------------------------------------------------
 
 KEPT_TABLES = ('jobs', 'job_history', 'projects', 'project_history')
-DELETE_KEPT = re.compile('DELETE[ ]+FROM[ ]+["]?(jobs|job_history|projects|project_history)(?![A-Za-z0-9_])', re.I)
+# Any whitespace between words; a schema-qualified name (main.jobs) and quoted forms ("jobs", [jobs], `jobs`).
+_QUOTED = '["`\\[]?'
+_CLOSED = '["`\\]]?'
+DELETE_KEPT = re.compile(f'DELETE\\s+FROM\\s+(?:{_QUOTED}\\w+{_CLOSED}\\s*\\.\\s*)?{_QUOTED}'
+                         '(jobs|job_history|projects|project_history)(?![A-Za-z0-9_])', re.I)
+_DELETE_HEAD = re.compile('DELETE\\s+FROM\\s*$', re.I)  # a built statement's text up to its table
+_DELETE_FIELD = re.compile('DELETE\\s+FROM\\s*\\{(\\w*)', re.I)  # str.format: the field naming the table
+_DELETE_PERCENT = re.compile('DELETE\\s+FROM\\s*%s', re.I)
+
+
+def _name_of(node):
+    return node.id if isinstance(node, ast.Name) else ''
+
+
+def _text(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
 def _formatted_delete(node):
-    """An f-string `DELETE FROM {name}`: that name ('' when the formatted part is no plain name); else None."""
-    if not (isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.Constant)):
-        return None
-    if not ' '.join(str(node.values[0].value).split()).upper().endswith('DELETE FROM'):
-        return None
-    part = node.values[1]
-    return part.value.id if isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Name) else ''
+    """A DELETE FROM whose table is built: an f-string `DELETE FROM {name}`, `'DELETE FROM ' + name`,
+    `'DELETE FROM {}'.format(name)` or `'DELETE FROM %s' % name`; that name ('' when no plain name); else None.
+    Limit: a statement built in steps (its head in a variable, then joined) is not seen."""
+    if isinstance(node, ast.JoinedStr) and len(node.values) > 1 and _text(node.values[0]) is not None:
+        if not _DELETE_HEAD.search(_text(node.values[0])):
+            return None
+        part = node.values[1]
+        return _name_of(part.value) if isinstance(part, ast.FormattedValue) else ''
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _text(node.left) is not None:
+        return _name_of(node.right) if _DELETE_HEAD.search(_text(node.left)) else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and _text(node.left) is not None:
+        if not _DELETE_PERCENT.search(_text(node.left)):
+            return None
+        first = node.right.elts[0] if isinstance(node.right, ast.Tuple) and node.right.elts else node.right
+        return _name_of(first)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'format'
+            and _text(node.func.value) is not None):
+        field = _DELETE_FIELD.search(_text(node.func.value))
+        if field is None:
+            return None
+        if field.group(1) and not field.group(1).isdigit():
+            return next((_name_of(item.value) for item in node.keywords if item.arg == field.group(1)), '')
+        index = int(field.group(1) or 0)
+        return _name_of(node.args[index]) if index < len(node.args) else ''
+    return None
 
 
 def _resolved(node, module):
@@ -582,8 +659,8 @@ def _resolved(node, module):
 
 
 def deleted_tables(source, module_name):
-    """Every table an f-string DELETE FROM in `source` can name, through the loop it formats; '?' for one not
-    resolved (outside a loop over its name, or an iterable not read)."""
+    """Every table a built DELETE FROM in `source` can name, through the loop it formats; '?' for one not resolved
+    (outside a loop over its name, or an iterable not read)."""
     tree = ast.parse(source)
     found, placed = [], set()
     for loop in ast.walk(tree):
@@ -601,8 +678,18 @@ def test_no_delete_from_kept_tables():
     planted = ("for table in ('waits', 'jobs'):" + NL + "    conn.execute(f'DELETE FROM {table} WHERE session = ?')"
                + NL + "conn.execute(f'DELETE FROM {name}')" + NL)
     assert deleted_tables(planted, 'sessions_store') == ['waits', 'jobs', '?']
-    assert DELETE_KEPT.search("conn.execute('delete from  Job_History WHERE job = ?')")
+    built = ("for table in ('jobs',):" + NL + "    conn.execute('DELETE FROM ' + table)" + NL
+             + "    conn.execute('DELETE FROM {} WHERE x'.format(table))" + NL
+             + "    conn.execute('DELETE FROM {name}'.format(name=table))" + NL
+             + "    conn.execute('DELETE FROM %s' % table)" + NL + "conn.execute('DELETE FROM ' + name)" + NL)
+    assert deleted_tables(built, 'sessions_store') == ['jobs', 'jobs', 'jobs', 'jobs', '?']
+    assert deleted_tables("conn.execute('DELETE FROM waits WHERE ' + where)" + NL, 'sessions_store') == []
+    for text in ("'delete from  Job_History WHERE job = ?'", '"""DELETE' + NL + '   FROM jobs"""',
+                 "'DELETE FROM main.jobs'", "'DELETE FROM [jobs]'", "'DELETE FROM `projects`'",
+                 "'DELETE FROM \"main\".\"project_history\"'", "'DELETE FROM [main] . [jobs]'"):
+        assert DELETE_KEPT.search(text), text
     assert not DELETE_KEPT.search("conn.execute('DELETE FROM jobs_old')")
+    assert not DELETE_KEPT.search("conn.execute('DELETE FROM main.jobs_old')")
     folder = Path(sessions.__file__).resolve().parent
     every = {}
     for path in sorted(folder.glob('*.py')):
@@ -636,9 +723,10 @@ def export_at(root, capsys, minutes, *flags):
     return json.loads(at(root, capsys, minutes, 'export', '--json', *flags))
 
 
-def wait_on_ships(root, capsys, job, then):
-    """guns's `wait --on ships` at NOW; ships's process taken as running (crew's are not real)."""
-    assert sessions.run_wait(root, me(root), NOW, 'ships', job, then, False, state_of=alive) == 0
+def wait_on_ships(root, capsys, job, then, on='ships'):
+    """guns's `wait --on ships` (`on`: how it names ships) at NOW; ships's process taken as running (crew's are not
+    real)."""
+    assert sessions.run_wait(root, me(root), NOW, on, job, then, False, state_of=alive) == 0
     capsys.readouterr()
 
 
@@ -717,6 +805,56 @@ def test_one_item_per_wait(tmp_path, capsys):
     wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun')
     assert stored_status(tmp_path) == ('The hull size', SID_B)  # wait wrote a stuck line too: one wait
     assert waiting(export(tmp_path, capsys)) == {1: [{'kind': 'session', 'name': 'ships', 'since': ASKED_AT}]}
+
+
+def session_item(name):
+    return {'kind': 'session', 'name': name, 'since': ASKED_AT}
+
+
+def test_wait_on_untitled_session_name_null(tmp_path, capsys):
+    crew(tmp_path)
+    untitled_ships(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun', on=SID_B[:8])
+    conn = store.connect(database(tmp_path))
+    try:
+        assert conn.execute('SELECT on_name FROM waits').fetchone()['on_name'] == SID_B[:8]  # the id's start
+    finally:
+        conn.close()
+    assert waiting(export(tmp_path, capsys)) == {1: [session_item(None)]}  # never an id as a name (D6)
+
+
+def test_wait_name_is_the_session_rows_name_now(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun')
+    edit(tmp_path, ("UPDATE sessions SET name = 'Hull crew' WHERE conversation_id = ?", (SID_B,)))
+    assert waiting(export(tmp_path, capsys)) == {1: [session_item('Hull crew')]}  # as a stuck line names it
+    edit(tmp_path, ("UPDATE sessions SET name = '' WHERE conversation_id = ?", (SID_B,)))
+    assert waiting(export(tmp_path, capsys)) == {1: [session_item(None)]}  # the wait's own on_name never read
+
+
+def test_stuck_on_unknown_session_name_null(tmp_path, capsys):
+    crew(tmp_path)
+    run(tmp_path, capsys, 'status', '--doing', 'The hull', env=ships(tmp_path))
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'status', '--stuck', 'The hull size', '--on', 'ships')
+    edit(tmp_path, ('UPDATE statuses SET stuck_on = ? WHERE stuck_on = ?', (SID_D, SID_B)))  # no row has SID_D
+    assert stored_status(tmp_path) == ('The hull size', SID_D)
+    assert waiting(export(tmp_path, capsys)) == {1: [session_item(None)]}
+
+
+@pytest.mark.parametrize('flags', [(), ('--with-text',)])
+def test_waiting_item_keys_pinned(tmp_path, capsys, flags):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?')
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun')
+    run(tmp_path, capsys, 'status', '--stuck', 'The tree is busy', '--on', 'blocked')
+    items = export(tmp_path, capsys, *flags)['jobs'][0]['waiting_on']
+    assert {item['kind']: list(item) for item in items} == WAITING_KIND_KEYS  # ask, name absent on other kinds
+    for item in items:
+        typed(item, WAITING_TYPES)
 
 
 @pytest.mark.parametrize('line', ['Which sight first?', 'The sights wait (ask a1)'])
@@ -917,6 +1055,26 @@ def test_export_md_names_every_key():
     values = [*STAGES, *PHASES, *STATES, *ORIGINS, *JOB_CLOSED, *JOB_HISTORY_BY, *PROJECT_HISTORY_BY,
               'user', 'session', 'blocked']
     assert [value for value in values if value not in page] == []
+    assert DATES_RULE in ' '.join(page.split())  # quoted exactly, whatever the wrapping
+
+
+def test_export_md_tables_list_each_objects_keys_in_order():
+    page = (SKILL_DIR / 'export.md').read_text(encoding='utf-8')
+    tables, rows = [], []
+    for line in [*page.split(NL), '']:
+        key = re.match('[|] `([a-z_]+)` [|]', line)
+        if key is not None:
+            rows.append(key.group(1))
+        elif rows:
+            tables, rows = [*tables, rows], []
+    assert tables == [TOP_KEYS, PROJECT_KEYS + PROJECT_TEXT_KEYS, PHASE_KEYS, PROJECT_HISTORY_KEYS + ['change'],
+                      JOB_KEYS + JOB_TEXT_KEYS, JOB_HISTORY_KEYS + ['note'], WAITING_KEYS]
+
+
+def test_export_md_lf_endings_and_width():
+    raw = (SKILL_DIR / 'export.md').read_bytes()
+    assert b'\r' not in raw
+    assert [line for line in raw.decode('utf-8').split(NL) if len(line) > 120 and not line.startswith('|')] == []
 
 
 def test_projects_md_points_to_export():
