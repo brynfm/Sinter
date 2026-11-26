@@ -38,6 +38,7 @@ const TIDY_EVERY_MS = 24 * 60 * MIN
 const TIDY_KEY = 'tidy' // in $.store, shared by every session on this machine: one tidy a day between them
 
 const BACKUP_KEY = 'backup:' // + the project root, in $.store: one backup a day per project, between its sessions
+const SNAPSHOT_KEY = 'snapshot:' // + the project root, likewise: one export snapshot a day per project (j201)
 const TOKENS_EVERY_MS = 60 * MIN
 const BUDGET_NOTE_MS = 60 * MIN // a failed budget run (a damaged registry exits 2) retries each tick; its note does not
 const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: one scan start an hour between sessions
@@ -73,30 +74,32 @@ export async function enginePid($: EngineInterface, _tick: Tick): Promise<number
   return undefined
 }
 
-// Once a day per project, by any of its sessions: `sessions.py backup` copies the database to
-// session-roles/backup/ (seven kept). Marked before it runs, so a failing backup waits a day. Never stops the tick.
-async function backupProject($: EngineInterface) {
+// Once a day per project, by any of its sessions: `sessions.py <command>`, its result line in the note. `backup`
+// copies the database to session-roles/backup/ (seven kept); `snapshot` writes the export file and checks it
+// (export.md, Snapshot file). Marked before it runs, so a failing run waits a day. Never stops the tick.
+async function dailyProjectStep($: EngineInterface, prefix: string, command: string) {
   const root = await projectRoot($)
-  const key = `${BACKUP_KEY}${root}`
+  const key = `${prefix}${root}`
   const now = await $.clock.now()
   const mark = (await $.store.get(key)) as { at: number } | undefined
   if (mark && now - mark.at < TIDY_EVERY_MS) return
   await $.store.set(key, { at: now })
   try {
-    const ran = await runSessions($, ['backup'])
+    const ran = await runSessions($, [command])
     const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
-    await note($, ran.exitCode === 0 ? `backup: ${said}` : `backup failed (exit ${ran.exitCode}): ${said}`)
+    await note($, ran.exitCode === 0 ? `${command}: ${said}` : `${command} failed (exit ${ran.exitCode}): ${said}`)
   } catch (error) {
-    await note($, `backup failed: ${String(error).slice(0, 160)}`)
+    await note($, `${command} failed: ${String(error).slice(0, 160)}`)
   }
 }
 
 // Once a day, between all sessions on this machine: subagent transcripts past `subagentDays` deleted, Claude Code's
 // conversation retention set to `conversationDays` (sessions.py tidy). Marked before it runs, so a failing tidy
 // waits a day; a changed setting runs it at once. Never stops the tick: the board matters more. The project's
-// daily backup runs first.
+// daily backup runs first, then its export snapshot.
 export async function tidy($: EngineInterface, _tick: Tick): Promise<number | undefined> {
-  await backupProject($)
+  await dailyProjectStep($, BACKUP_KEY, 'backup')
+  await dailyProjectStep($, SNAPSHOT_KEY, 'snapshot')
   const now = await $.clock.now()
   const { subagentDays, conversationDays } = live.keep
   const mark = (await $.store.get(TIDY_KEY)) as { at: number; subagentDays: number; conversationDays: number } | undefined
