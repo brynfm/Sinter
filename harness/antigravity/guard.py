@@ -24,7 +24,7 @@ PYTHON_FLAGS = set('bBdEOPqsSuvxI')
 SESSION_ENV = 'CLAUDE_CODE_SESSION_ID|CLAUDE_PID'
 ENV_ASSIGNMENT = re.compile(rf'^({SESSION_ENV})=')
 ENV_NAMING = re.compile(rf'^(?:-u|--unset=)?({SESSION_ENV})(?:=.*)?$')
-ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local'}
+ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local', 'set'}
 SESSIONS_SCRIPT = 'sessions.py'
 MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
@@ -253,7 +253,7 @@ def search_refusal(argv, cwd, home):
 
 
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
-SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'}
+SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'su'}
 SHELL_COMMAND_FLAG = re.compile(r'^(-[a-zA-Z]*c[a-zA-Z]*|--command|-Command)$')
 VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
 WHITESPACE = re.compile(r'\s')
@@ -261,15 +261,21 @@ WHITESPACE = re.compile(r'\s')
 
 def env_refusal(argv):
     """G8: this harness must not set, export or unset the Claude session identity (a forged one reads or sends as
-    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change; an assignment-shaped
-    word with a space in it is a message (`git commit -m "fix: CLAUDE_PID=1"`) unless it leads the command."""
+    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change. An assignment-shaped word
+    with a space in it is a message (`git commit -m "fix: CLAUDE_PID=1"`) unless it leads the command or follows a
+    word that sets env (export, env, declare...): `export CLAUDE_PID="1 "` is a working id (int("1 ") is 1)."""
     leading = 0
     while leading < len(argv) and ASSIGNMENT.match(argv[leading]):
         leading += 1
-    changes = any(ENV_ASSIGNMENT.match(arg) and (index < leading or not WHITESPACE.search(arg))
-                  for index, arg in enumerate(argv))
-    if not changes and posixpath.basename(argv[0]) in ENV_COMMANDS:
-        changes = any(ENV_NAMING.match(arg) and not WHITESPACE.search(arg) for arg in argv[1:])
+    setter_at = next((index for index, arg in enumerate(argv) if posixpath.basename(arg) in ENV_COMMANDS), len(argv))
+
+    def counts(index, arg):
+        return index < leading or index > setter_at or not WHITESPACE.search(arg)
+
+    changes = any(ENV_ASSIGNMENT.match(arg) and counts(index, arg) for index, arg in enumerate(argv))
+    if not changes and setter_at < len(argv):
+        changes = any(ENV_NAMING.match(arg) and counts(index, arg) for index, arg in enumerate(argv[setter_at + 1:],
+                                                                                              start=setter_at + 1))
     if not changes:
         return None
     return ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session; this harness never sets, '
@@ -303,8 +309,14 @@ def sessions_refusal(argv):
             'session or the user.')
 
 
+def _program_after(argv, flag):
+    """The first word after argv[flag] that is no option: `bash -c -x "..."` runs the program behind -x."""
+    return next((arg for arg in argv[flag + 1:] if not arg.startswith('-')), None)
+
+
 def _shell_programs(argv):
-    """The program texts a shell runner in argv is given: the word after its -c flag, or what eval gets."""
+    """The program texts a shell runner in argv is given: the word after its -c flag (options may sit between),
+    what eval gets, the string of `env -S`."""
     for index, arg in enumerate(argv):
         name = posixpath.basename(arg)
         if name == 'eval':
@@ -312,8 +324,33 @@ def _shell_programs(argv):
         elif name in SHELL_RUNNERS:
             for flag in range(index + 1, len(argv) - 1):
                 if SHELL_COMMAND_FLAG.match(argv[flag]):
-                    yield argv[flag + 1]
+                    program = _program_after(argv, flag)
+                    if program is not None:
+                        yield program
                     break
+        elif name == 'env':
+            for flag in range(index + 1, len(argv)):
+                word = argv[flag]
+                if word == '-S' and flag + 1 < len(argv):
+                    yield argv[flag + 1]
+                elif word.startswith('--split-string='):
+                    yield word.split('=', 1)[1]
+                elif word.startswith('-S') and not word.startswith('--'):
+                    yield word[2:]
+
+
+def piped_shell_refusal(previous, argv):
+    """A shell runner with no program of its own, fed by a pipe (`echo "..." | sh`, `| xargs -0 sh -c`), runs the
+    text the segment before it printed: that segment's words are judged as a command line."""
+    runs_stdin = any(posixpath.basename(arg) in SHELL_RUNNERS for arg in argv) and not list(_shell_programs(argv))
+    if not runs_stdin:
+        return None
+    for program in [' '.join(previous[1:])] + [arg for arg in previous[1:] if WHITESPACE.search(arg)]:
+        for inner, _ in segments(program) or []:
+            text = inner and session_refusal(inner, 1)
+            if text:
+                return text
+    return None
 
 
 def session_refusal(argv, depth=0):
@@ -339,10 +376,13 @@ def judge(payload, home):
     parsed = segments(command)
     if parsed is None:
         return None
+    previous = []
     for argv, stdin in parsed:
         if not argv:
             continue
-        text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv))
+        text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv)
+                or (stdin and piped_shell_refusal(previous, argv)))
+        previous = argv
         if text:
             return text
     return None
