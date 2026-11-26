@@ -325,6 +325,28 @@ def drop_coordinator(root, folder=None):
         store.delete_coordinator(conn, '2026-10-08T21:00:00Z')
 
 
+OUTSIDE_NAME = 'antigravity:builder'  # the outside harness `crewed` lets file work (j58)
+
+
+@pytest.fixture
+def crewed(tmp_path, monkeypatch):
+    """guns (100), ships (101) and terrain (102) running in Acme; terrain is the coordinator; OUTSIDE_NAME may file
+    work. The working folder is the project, as an outside harness runs there."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    monkeypatch.chdir(project(tmp_path))
+    with sessions._writing(project(tmp_path)) as conn:
+        store.add_external(conn, OUTSIDE_NAME, NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))
+    return tmp_path
+
+
+def answer(root, sid=SID_A, number=1):
+    """The user's words for an ask, as the coordinator (terrain) records them by relay."""
+    with sessions._writing(project(root)) as conn:
+        store.put_answer(conn, sid, number, 'B.', '2026-10-06T19:55:00Z', SID_C)
+
+
 def refuse_database(monkeypatch):
     """Every database write fails busy, as when another process holds the write lock past its wait."""
     def refuse(conn):

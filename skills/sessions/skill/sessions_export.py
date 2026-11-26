@@ -61,9 +61,9 @@ def export_data(conn: store.Connection | None, now: datetime, project: int | Non
     the command's start, before its read."""
     if project is not None:
         _project_row(conn, project)  # unknown, or no database: the `project` command's refusal (D3)
-    names = _names(conn) if conn is not None else {}
+    names, prefixes = _names(conn) if conn is not None else ({}, {})
     projects = _projects(conn, now, names, with_text) if conn is not None else []
-    jobs = _jobs(conn, names, with_text) if conn is not None else []
+    jobs = _jobs(conn, names, prefixes, with_text) if conn is not None else []
     return {'schema_version': EXPORT_VERSION, 'as_of': _stamp(now), 'since': since, 'project': project,
             'dates_rule': DATES_RULE,
             'projects': [shown for shown in projects if project is None or shown['id'] == project],
@@ -86,11 +86,13 @@ def _stamp_or_none(text: object) -> str | None:
     return text if isinstance(text, str) and STAMP_TEXT.fullmatch(text) else None
 
 
-def _names(conn: store.Connection) -> dict[int, str]:
-    """Each session row's stored name; '' and none left out (D6)."""
+def _names(conn: store.Connection) -> tuple[dict[int, str], dict[int, str]]:
+    """Each session row's stored name, and its conversation id's start. Left out: '', none, and a name that is that
+    start (an untitled session's directory name): no id is exported (D6)."""
     with store.classified(conn.path):
-        rows = conn.execute('SELECT id, name FROM sessions').fetchall()
-    return {row['id']: row['name'] for row in rows if row['name']}
+        rows = conn.execute('SELECT id, name, conversation_id FROM sessions').fetchall()
+    prefixes = {row['id']: row['conversation_id'][:8] for row in rows}
+    return {row['id']: row['name'] for row in rows if row['name'] and row['name'] != prefixes[row['id']]}, prefixes
 
 
 def _projects(conn: store.Connection, now: datetime, names: Mapping[int, str], with_text: bool) -> list[dict]:
@@ -101,7 +103,7 @@ def _projects(conn: store.Connection, now: datetime, names: Mapping[int, str], w
     for row in store.projects(conn, True, ''):
         whole, phases, check = _project_view(row, counts, day)
         history = [{'at': _stamp_or_none(item['at']), 'by': item['by'],
-                    **({'change': item['change']} if with_text else {})}
+                    **({'change': store.sanitize(item['change'])} if with_text else {})}
                    for item in store.project_history(conn, row['id'])]
         shown = {
             'id': row['id'], 'handle': f"p{row['id']}", 'name': row['name'], 'lead': names.get(row['lead']),
@@ -112,13 +114,16 @@ def _projects(conn: store.Connection, now: datetime, names: Mapping[int, str], w
             'created_at': _stamp_or_none(row['created_at']), 'closed_at': _stamp_or_none(row['closed_at']),
             'closed_how': row['closed_how'], 'rank': row['rank'], 'history': history}
         if with_text:
-            shown.update(due_why=row['due_why'], docs=row['docs'])
+            shown.update(due_why=store.sanitize(row['due_why']),
+                         docs=store.sanitize(row['docs']) if row['docs'] is not None else None)
         found.append(shown)
     return found
 
 
-def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> list[dict]:
-    """Every job the listings show, open or closed, any owner, by id (D9)."""
+def _jobs(conn: store.Connection, names: Mapping[int, str], prefixes: Mapping[int, str], with_text: bool
+          ) -> list[dict]:
+    """Every job the listings show, open or closed, any owner, by id (D9). The name kept on a job is no owner when
+    it is the owner row's id start (D6)."""
     with store.classified(conn.path):
         rows = conn.execute(_JOBS).fetchall()
         edges = conn.execute(_AFTER).fetchall()
@@ -136,13 +141,14 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> 
             merged[step['job']] = int(match.group(1))
         history.setdefault(step['job'], []).append({
             'stage': step['stage'], 'at': _stamp_or_none(step['at']), 'by': step['by'],
-            **({'note': step['note']} if with_text else {})})
+            **({'note': store.sanitize(step['note'])} if with_text else {})})
     found = []
     for row in rows:
+        kept = row['owner_name'] if row['owner_name'] != prefixes.get(row['owner']) else None
         shown = {
             'id': row['id'], 'handle': f"j{row['id']}", 'title': row['title'], 'origin': row['origin'],
             'stage': row['stage'], 'project': row['project'], 'phase': row['phase'],
-            'owner': names.get(row['owner']) or row['owner_name'] or None,
+            'owner': names.get(row['owner']) or kept or None,
             'counted': sessions_projects.is_counted(row['closed_how']),
             'created_at': _stamp_or_none(row['created_at']), 'stage_at': _stamp_or_none(row['stage_at']),
             'closed_at': _stamp_or_none(row['closed_at']), 'closed_how': row['closed_how'],
@@ -164,7 +170,7 @@ def _waiting(conn: store.Connection, names: Mapping[int, str], open_jobs: set[in
         file = _session_file(data, conn.path.parent / f"{data['sessionId']}.json")
         if file is None:
             continue
-        for job, item in _waits_of(conn, file, data, names):
+        for job, item in _waits_of(conn, file, names):
             placed = job if job in open_jobs else file.current_job if file.current_job in open_jobs else None
             if placed is not None:
                 found.setdefault(placed, []).append(item)
@@ -172,15 +178,15 @@ def _waiting(conn: store.Connection, names: Mapping[int, str], open_jobs: set[in
             for job, items in found.items()}
 
 
-def _waits_of(conn: store.Connection, file: SessionFile, data: Mapping, names: Mapping[int, str]
-              ) -> list[tuple[int | None, dict]]:
+def _waits_of(conn: store.Connection, file: SessionFile, names: Mapping[int, str]) -> list[tuple[int | None, dict]]:
     """One session's waits, each once, as (the job it names, its item); no ask, wait or stuck text (D11)."""
     asking = [ask for ask in file.asks if not ask.answer and not ask.later]  # answered: it waits on its session
     found: list[tuple[int | None, dict]] = [
         (ask.blocks if ask.blocks is not None else ask.job,
          {'kind': 'user', 'ask': ask.id, 'since': _stamp_or_none(ask.at)}) for ask in asking]
-    if file.waiting is not None:  # the stored name; file.waiting's falls back to an id
-        found.append((None, {'kind': 'session', 'name': data['waiting']['on'] or None,
+    if file.waiting is not None:  # named as a stuck line is, never by the wait's own on_name (D6 over D11)
+        waited = store.key_of(conn, file.waiting.on_id)
+        found.append((None, {'kind': 'session', 'name': names.get(waited) if waited is not None else None,
                              'since': _stamp_or_none(file.waiting.since)}))
     status = file.status
     if status is None or not status.stuck or _repeats_wait(status, file):

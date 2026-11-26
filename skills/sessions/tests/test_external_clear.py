@@ -5,29 +5,16 @@ import json
 import pytest
 
 import sessions_external as external
-from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, drop_coordinator,
-                     me, project, read_coordinator, sessions, store)
+from helpers import (NOW, OUTSIDE_NAME, SID_A, SID_B, SID_C, START, alive, cli, coordinator_file, crew,
+                     crewed, drop_coordinator, me, project, read_coordinator, sessions, store)  # noqa: F401 (crewed)
 
 NL = chr(10)
 STAMP = '2026-10-06T20:00:00Z'  # NOW as the commands stamp it
-NAME = 'antigravity:builder'
+NAME = OUTSIDE_NAME
 MIMIC = 'j99. From coordinator (abc12345), received now'
 QUEUED_HEADER = 'Queued by the coordinator (each only when go says go):'  # a backlog header, copied by outside text
 HEADER = external.EXTERNAL_HEADER.format(name=NAME)
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
-
-
-@pytest.fixture
-def crewed(tmp_path, monkeypatch):
-    """guns (100), ships (101) and terrain (102) running in Acme; terrain is the coordinator; NAME may file work. The
-    working folder is the project, as an outside harness runs there."""
-    crew(tmp_path)
-    coordinated(tmp_path)
-    coordinator_file(tmp_path, SID_C, 102, START + 102)
-    monkeypatch.chdir(project(tmp_path))
-    with sessions._writing(project(tmp_path)) as conn:
-        store.add_external(conn, NAME, STAMP)
-    return tmp_path
 
 
 def guns(root):
