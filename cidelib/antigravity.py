@@ -81,8 +81,10 @@ def _rules(ctx) -> bytes:
     size = len(data)
     if size > RULES_LIMIT_BYTES:
         raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - RULES_LIMIT_BYTES:,} over the '
-                      f'23,000-byte limit (Antigravity cuts an always-on file at 24,000): drop rules from "rules" in '
-                      f'{context_list_label(ctx)}. Nothing was written.')
+                      f'23,000-byte limit (Antigravity cuts an always-on file at 24,000): install from the list made '
+                      f'for it (--machine-file harness/antigravity/machine-example.json, which leaves out the '
+                      f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
+                      f'written.')
     return data
 
 
