@@ -12,10 +12,11 @@ from pathlib import Path
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp
+from sessions_base import MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp, _stuck_kind
+from sessions_board import _repeats_wait  # the board's rule: a stuck line `wait` wrote is that wait (D11)
 from sessions_coordination import _today_start
 from sessions_directory import find_caller
-from sessions_files import _reading
+from sessions_files import _reading, _session_file, ask_stands_for, SessionFile, stuck_on_user
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
 
 EXPORT_VERSION = 1  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION
@@ -61,10 +62,23 @@ def export_data(conn: store.Connection | None, now: datetime, project: int | Non
     if project is not None:
         _project_row(conn, project)  # unknown, or no database: the `project` command's refusal (D3)
     names = _names(conn) if conn is not None else {}
+    projects = _projects(conn, now, names, with_text) if conn is not None else []
+    jobs = _jobs(conn, names, with_text) if conn is not None else []
     return {'schema_version': EXPORT_VERSION, 'as_of': _stamp(now), 'since': since, 'project': project,
             'dates_rule': DATES_RULE,
-            'projects': _projects(conn, now, names, with_text) if conn is not None else [],
-            'jobs': _jobs(conn, names, with_text) if conn is not None else []}
+            'projects': [shown for shown in projects if project is None or shown['id'] == project],
+            'jobs': [job for job in jobs if _selected(job, project, since)]}
+
+
+def _selected(job: Mapping, project: int | None, since: str | None) -> bool:
+    """--project: its jobs (D13); --since: a job with a stamp at or after it (D12), compared as text once checked: a
+    stored '' or malformed stamp is None by now, so never matches. Applied last, so `after` and `merged_into` resolve
+    over every job, inside the filter or not."""
+    if project is not None and job['project'] != project:
+        return False
+    stamps = [job['created_at'], job['stage_at'], job['closed_at'], job['set_aside'],
+              *(step['at'] for step in job['history']), *(item['since'] for item in job['waiting_on'])]
+    return since is None or any(stamp is not None and stamp >= since for stamp in stamps)
 
 
 def _stamp_or_none(text: object) -> str | None:
@@ -110,6 +124,7 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> 
         edges = conn.execute(_AFTER).fetchall()
         steps = conn.execute(_JOB_HISTORY).fetchall()
     ids = {row['id'] for row in rows}
+    waiting = _waiting(conn, names, {row['id'] for row in rows if row['closed_at'] is None})
     after: dict[int, list[int]] = {}
     for edge in edges:
         after.setdefault(edge['job'], []).append(edge['after'])
@@ -133,9 +148,51 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> 
             'closed_at': _stamp_or_none(row['closed_at']), 'closed_how': row['closed_how'],
             'merged_into': merged.get(row['id']) if row['closed_how'] == 'merged' else None,  # reopened: none
             'after': after.get(row['id'], []), 'set_aside': _stamp_or_none(row['set_aside']),
-            'waiting_on': [],  # D11: not built yet
+            'waiting_on': waiting.get(row['id'], []),
             'history': history.get(row['id'], [])}
         if with_text:
             shown['text'] = store.sanitize(row['text'])
         found.append(shown)
     return found
+
+
+def _waiting(conn: store.Connection, names: Mapping[int, str], open_jobs: set[int]) -> dict[int, list[dict]]:
+    """What each open job waits on (D11), from the session rows the board reads: each item on the job it names when
+    that job is open, else on its owner's current job, else on none. By since, nulls first, then kind by name."""
+    found: dict[int, list[dict]] = {}
+    for data in store.read_sessions(conn):
+        file = _session_file(data, conn.path.parent / f"{data['sessionId']}.json")
+        if file is None:
+            continue
+        for job, item in _waits_of(conn, file, data, names):
+            placed = job if job in open_jobs else file.current_job if file.current_job in open_jobs else None
+            if placed is not None:
+                found.setdefault(placed, []).append(item)
+    return {job: sorted(items, key=lambda item: (item['since'] is not None, item['since'] or '', item['kind']))
+            for job, items in found.items()}
+
+
+def _waits_of(conn: store.Connection, file: SessionFile, data: Mapping, names: Mapping[int, str]
+              ) -> list[tuple[int | None, dict]]:
+    """One session's waits, each once, as (the job it names, its item); no ask, wait or stuck text (D11)."""
+    asking = [ask for ask in file.asks if not ask.answer and not ask.later]  # answered: it waits on its session
+    found: list[tuple[int | None, dict]] = [
+        (ask.blocks if ask.blocks is not None else ask.job,
+         {'kind': 'user', 'ask': ask.id, 'since': _stamp_or_none(ask.at)}) for ask in asking]
+    if file.waiting is not None:  # the stored name; file.waiting's falls back to an id
+        found.append((None, {'kind': 'session', 'name': data['waiting']['on'] or None,
+                             'since': _stamp_or_none(file.waiting.since)}))
+    status = file.status
+    if status is None or not status.stuck or _repeats_wait(status, file):
+        return found
+    kind, since = _stuck_kind(status), _stamp_or_none(status.at)
+    if kind == 'session':
+        key = store.key_of(conn, status.stuck_on)  # follows former ids (D6)
+        item: dict = {'kind': 'session', 'name': names.get(key) if key is not None else None, 'since': since}
+    elif kind == 'blocked':
+        item = {'kind': 'blocked', 'since': since}
+    elif stuck_on_user(status, file.asks) and not any(ask_stands_for(status, ask) for ask in asking):
+        item = {'kind': 'user', 'ask': None, 'since': since}
+    else:  # answered (answered_stuck), or an open ask's item says it
+        return found
+    return [*found, (status.stuck_job, item)]
