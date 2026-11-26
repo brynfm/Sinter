@@ -45,8 +45,10 @@ plan; Setup's rules line sets `on-demand` (pages only on request). Never `always
 Node present. From the project root, on the user's yes (an existing `.claude/skills/archify/`: see Update):
 - `curl -fL -o archify.zip https://github.com/tt-a1i/archify/releases/latest/download/archify.zip`
 - `python -m zipfile -e archify.zip .claude/skills/` (writes `.claude/skills/archify/`), then delete `archify.zip`
-- write `.claude/rules/archify.md` (no frontmatter: every session loads it) holding this one line:
+- write `.claude/rules/archify.md` (no frontmatter: every session loads it) holding these two lines:
   `[archify explainer: on-demand] Make Archify explainer pages only when I ask for one.`
+  `Every Archify diagram sets meta.feedback_links: false (Mermaid input: @meta feedback_links=false).`
+  The second hides the page footer's feedback and "Star on GitHub" links (3.3; per diagram, no global switch).
   Its SKILL.md puts a mode change in the global `~/.claude/CLAUDE.md`, which reaches every project: the user
   changes the mode in this file instead
 - keep them out of commits unless the project wants them: add `.claude/skills/archify/`, `.claude/rules/archify.md`
@@ -61,7 +63,7 @@ user downloads `archify.zip` from the release page and puts it in the project ro
 
 `node .claude/skills/archify/bin/archify.mjs doctor` exits 0 and names the browser it found. New session: the skill
 `archify` is listed. `node .claude/skills/archify/bin/archify.mjs demo .archify/demo` writes a diagram that opens.
-`.claude/rules/archify.md` holds the `[archify explainer: on-demand]` line.
+`.claude/rules/archify.md` holds the `[archify explainer: on-demand]` and `feedback_links: false` lines.
 
 ## Update
 
