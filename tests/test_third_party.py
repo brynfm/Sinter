@@ -45,6 +45,46 @@ def test_a_pack_holds_the_skills_rewritten_the_binaries_as_they_were_the_licence
     assert 'plugin `fake@market`, version 1.2.0' in source and 'Skills: build, plan.' in source
 
 
+def copy_world(tmp_path, version):
+    """A Claude folder with fake@market installed at `version`, and a third-party folder; PACKS just that one."""
+    plugin = tmp_path / 'cache' / version
+    (plugin / 'skills' / 'plan').mkdir(parents=True)
+    (plugin / 'skills' / 'plan' / 'SKILL.md').write_bytes(b'Plan.\n')
+    (plugin / 'LICENSE').write_bytes(b'MIT\n')
+    claude = tmp_path / 'claude'
+    (claude / 'plugins').mkdir(parents=True)
+    (claude / 'plugins' / 'installed_plugins.json').write_text(json.dumps(
+        {'plugins': {'fake@market': [{'installPath': str(plugin), 'version': version}]}}), encoding='utf-8')
+    third_party = tmp_path / 'third-party'
+    third_party.mkdir()
+    return claude, third_party
+
+
+def test_copy_plugins_writes_lf_and_keeps_the_old_source_note_when_only_the_date_moved(tmp_path, monkeypatch):
+    monkeypatch.setattr(copy, 'PACKS', {'fake': 'fake@market'})
+    claude, third_party = copy_world(tmp_path, '1.2.0')
+    copy.copy_all(claude, third_party, '2026-10-19')
+    first = (third_party / 'fake' / 'SOURCE.md').read_bytes()
+    assert b'\r\n' not in first and b'on 2026-10-19 by' in first
+    noted = first + b'\n## Local changes\n\n- `plan/SKILL.md`: a line, marked `CIDE local change`.\n'
+    (third_party / 'fake' / 'SOURCE.md').write_bytes(noted)
+    copy.copy_all(claude, third_party, '2026-11-26')
+    assert (third_party / 'fake' / 'SOURCE.md').read_bytes() == noted
+
+
+def test_copy_plugins_updates_the_source_header_on_a_new_version_and_keeps_its_later_sections(tmp_path, monkeypatch):
+    monkeypatch.setattr(copy, 'PACKS', {'fake': 'fake@market'})
+    claude, third_party = copy_world(tmp_path, '1.2.0')
+    copy.copy_all(claude, third_party, '2026-10-19')
+    source = third_party / 'fake' / 'SOURCE.md'
+    source.write_bytes(source.read_bytes() + b'\n## Local changes\n\n- `plan/SKILL.md`: a line.\n')
+    claude, _ = copy_world(tmp_path / 'next', '1.3.0')
+    copy.copy_all(claude, third_party, '2026-11-26')
+    text = source.read_bytes().decode('utf-8')
+    assert '\r\n' not in text and 'version 1.3.0' in text and 'on 2026-11-26 by' in text
+    assert text.endswith('Skills: plan.\n\n## Local changes\n\n- `plan/SKILL.md`: a line.\n')
+
+
 def test_each_committed_pack_has_its_licence_its_source_and_no_prefixed_reference_left():
     for pack in PLUGIN_PACKS:
         folder = ROOT / 'third-party' / pack

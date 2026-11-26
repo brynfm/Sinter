@@ -1,7 +1,8 @@
 """`cide.py packs`: is each copy in third-party/ still its source's current text? (the user, 2026-10-29)
 
 Plugin packs (plugin_copies.PACKS): rebuilt from the plugin installed here and compared, SOURCE.md aside; a plugin
-not installed here is not checked. Git packs: SOURCE.md names the origin, the pinned commit and the upstream paths
+not installed here is not checked. A file SOURCE.md's "Local changes" names is compared with its lines marked
+`CIDE local change` left out (blank runs as one): the documented change reads current, any other difference behind. Git packs: SOURCE.md names the origin, the pinned commit and the upstream paths
 copied; upstream's head is compared with the pin over those paths only (a blobless clone, read-only). Each run
 records its date and result beside the install record; `install` reminds when that is a week old or found a pack
 behind.
@@ -28,6 +29,8 @@ GIT_COMMAND = ('git',)  # a test puts a stand-in here
 COMMIT = re.compile(r'[Uu]pstream commit ([0-9a-f]{40})')
 ORIGIN = re.compile(r'^Origin: (\S+)', re.MULTILINE)
 FIELD = re.compile(r'^[A-Z][A-Za-z ]*: ')
+LOCAL_MARK = b'CIDE local change'
+NAMED_PATH = re.compile(r'`([^`\s]+/[^`\s]+)`')
 
 
 @dataclass
@@ -131,6 +134,29 @@ def _files(folder: Path) -> dict[str, bytes]:
             if path.is_file() and path.name != 'SOURCE.md' and not plugin_copies.SKIPPED & set(path.parts)}
 
 
+def local_change_paths(source: str) -> set[str]:
+    """Pack-relative paths (`dir/file`, backticked) named under SOURCE.md's `## Local changes`."""
+    _, found, rest = source.partition('\n## Local changes')
+    return set(NAMED_PATH.findall(rest.split('\n## ', 1)[0])) if found else set()
+
+
+def _unmarked(data: bytes) -> bytes:
+    """The text less its `CIDE local change` lines, each run of blank lines as one."""
+    kept: list[bytes] = []
+    for line in data.split(b'\n'):
+        if LOCAL_MARK in line or (not line.strip() and kept and not kept[-1].strip()):
+            continue
+        kept.append(line)
+    return b'\n'.join(kept)
+
+
+def _same(built: dict[str, bytes], copy: dict[str, bytes], documented: set[str]) -> bool:
+    if built.keys() != copy.keys():
+        return False
+    return all(data == copy[path] or (path in documented and _unmarked(data) == _unmarked(copy[path]))
+               for path, data in built.items())
+
+
 def _version(text: str) -> tuple[int, ...] | None:
     """A dotted numeric version as a tuple; None for anything else (a commit id, a label)."""
     return tuple(int(part) for part in text.split('.')) if re.fullmatch(r'\d+(\.\d+)*', text) else None
@@ -145,7 +171,7 @@ def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[
     try:
         built = work / name
         plugin_copies.build_pack(source, key, version, built, 'today')
-        same = _files(built) == _files(folder)
+        same = _same(_files(built), _files(folder), local_change_paths(_read(folder / 'SOURCE.md')))
     except (OSError, ValueError) as error:  # a recorded install folder since removed, a plugin with no skills/
         return False, f'{name}: the installed plugin {key} {version} could not be read ({error}): not checked.'
     finally:

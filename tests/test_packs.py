@@ -123,12 +123,41 @@ def plugin(world: World, text: str, version='1.0.0'):
         'superpowers@claude-plugins-official': [{'installPath': str(folder), 'version': version}]}}))
 
 
-def plugin_pack(world: World, text: str, version='0.9'):
+def plugin_pack(world: World, text: str, version='0.9', local=''):
     world.cide_file('third-party/superpowers/LICENSE', 'MIT\n')
     world.cide_file('third-party/superpowers/brainstorming/SKILL.md', text)
     world.cide_file('third-party/superpowers/SOURCE.md', (
         f'# superpowers\n\nOrigin: plugin `superpowers@claude-plugins-official`, version {version}, copied from an '
-        'installed plugin.\n'))
+        'installed plugin.\n' + local))
+
+
+LOCAL_CHANGE = ('\n## Local changes\n\n- `brainstorming/SKILL.md`, step two: a rule added, marked `CIDE local change`.'
+                '\n')
+MARKED = 'Step one.\n\n<!-- CIDE local change --> Confine the test.\n\nStep two.\n'
+
+
+def test_a_plugin_pack_whose_only_difference_is_a_documented_local_change_is_current(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Step one.\n\nStep two.\n', version='7.0.2')
+    plugin_pack(world, MARKED, local=LOCAL_CHANGE)
+    lines, ok = check(world)
+    assert ok and lines == ['superpowers: current (plugin superpowers@claude-plugins-official 7.0.2).']
+
+
+def test_a_plugin_pack_with_the_same_change_undocumented_is_behind(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Step one.\n\nStep two.\n', version='7.0.2')
+    plugin_pack(world, MARKED)
+    lines, ok = check(world)
+    assert not ok and 'BEHIND' in lines[0]
+
+
+def test_a_documented_file_whose_unmarked_text_changed_upstream_is_behind(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Step one, reworded.\n\nStep two.\n', version='7.0.3')
+    plugin_pack(world, MARKED, local=LOCAL_CHANGE)
+    lines, ok = check(world)
+    assert not ok and 'BEHIND' in lines[0]
 
 
 def test_a_plugin_pack_with_the_installed_plugins_text_is_current_whatever_its_label(tmp_path):
