@@ -18,8 +18,9 @@ above the cwd holding `.git`; paths print POSIX, relative to it, and are accepte
 
 Code: one module per job beside this file. knowledge_notes.py reads notes, the glossary and rule files (and owns the
 frontmatter subset); knowledge_search.py ranks, dates and indexes them; knowledge_check.py audits them;
-knowledge_budget.py prices what the rule files load into context; knowledge_setup.py creates the core files and refreshes the standard part (templates/knowledge-rule.md); this file
-keeps the parser and dispatch.
+knowledge_budget.py prices what the rule files load into context; knowledge_setup.py creates the core files and
+refreshes the standard part (templates/knowledge-rule.md); knowledge_decide.py writes decision notes; this file keeps
+the parser and dispatch.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import knowledge_budget
 from knowledge_check import MAX_LINES, check
+from knowledge_decide import DecideFailed, DecideRefusal, DecideRequest, decide
 from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
                              read_text)
 from knowledge_search import (DECISION_LIMIT, FIND_LIMIT, STALE_DAYS, find_decisions, render_index, search,
@@ -176,6 +178,33 @@ def run_check(root: Path, days: int) -> int:
     return 1 if errors else 0
 
 
+def run_decide(root: Path, args: argparse.Namespace) -> int:
+    """`decide`: the new note's path, exit 0; a refusal, or a step failing after the write: one line, exit 1."""
+    if args.reopen_when is not None and not args.deferred:
+        emit('--reopen-when needs --deferred')
+        return 1
+    body = None
+    if args.body_file is not None:
+        try:
+            body = Path(args.body_file).read_bytes().decode('utf-8')
+        except OSError as error:
+            emit(f'body file: {args.body_file} is unreadable ({error.strerror or error})')
+            return 1
+        except UnicodeDecodeError:
+            emit(f'body file: {args.body_file} is not valid UTF-8')
+            return 1
+    reopen_when = (args.reopen_when or '') if args.deferred else None  # '' = deferred without a trigger: refused
+    request = DecideRequest(args.title, args.tags.split(','), body, args.decision, args.why, args.description,
+                            args.where or [], args.supersedes, args.amends, reopen_when, args.by, args.date)
+    try:
+        path = decide(root, request, date.today())
+    except (DecideRefusal, DecideFailed) as error:
+        emit(str(error))
+        return 1
+    emit(path.relative_to(root.resolve()).as_posix())
+    return 0
+
+
 def _whole_number(minimum: int):
     def parse(text: str) -> int:
         try:
@@ -206,6 +235,27 @@ def build_parser() -> argparse.ArgumentParser:
                                        'with no frontmatter prints its headings')
     show_command.add_argument('path', metavar='PATH')
     show_command.add_argument('--section', metavar='HEADING', help='a heading, any level; case-insensitive prefix')
+    decide_command = commands.add_parser('decide', help='record an owner decision as a note in '
+                                         'docs/knowledge/decisions/; prints its path, writes nothing on a refusal')
+    decide_command.add_argument('--title', default='', help='the decision in words, at most 80 characters; '
+                                'names the file')
+    decide_command.add_argument('--tags', default='', help='topic words a later request would use, comma-separated')
+    decide_command.add_argument('--body-file', metavar='FILE', help='the body below the H1: ## Decision and ## Why '
+                                'required; at most 40 lines with the H1')
+    decide_command.add_argument('--decision', metavar='TEXT', help='short form, with --why: writes those two sections')
+    decide_command.add_argument('--why', metavar='TEXT')
+    decide_command.add_argument('--description', metavar='TEXT', help='the search and index line, at most 160 '
+                                'characters (default: the title)')
+    decide_command.add_argument('--where', action='append', metavar='PATH', help='an artefact path, project-relative; '
+                                'repeatable')
+    decide_command.add_argument('--supersedes', metavar='PATH', help='the decision note this one replaces')
+    decide_command.add_argument('--amends', metavar='PATH', help='the decision note this one adds to')
+    decide_command.add_argument('--deferred', action='store_true', help='decided to wait; needs --reopen-when')
+    decide_command.add_argument('--reopen-when', metavar='TEXT', help='what reopens a deferred decision, at most 160 '
+                                'characters')
+    decide_command.add_argument('--by', choices=('owner', 'coordinator'), default='owner',
+                                help='who decided: the owner, or the coordinator standing in (default owner)')
+    decide_command.add_argument('--date', metavar='YYYY-MM-DD', help='the decision date (default: today)')
     commands.add_parser('index', help='regenerate docs/knowledge/INDEX.md')
     check_command = commands.add_parser('check', help='read-only: one line per problem; exit 1 on any error')
     check_command.add_argument('--days', type=_whole_number(0), default=STALE_DAYS, metavar='N',
@@ -224,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_show(root, args.path, args.section)
     if args.command == 'index':
         return run_index(root)
+    if args.command == 'decide':
+        return run_decide(root, args)
     return run_check(root, args.days)
 
 
