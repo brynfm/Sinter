@@ -4,6 +4,7 @@ import dataclasses
 import io
 import json
 import contextlib
+import re
 from pathlib import Path
 
 import pytest
@@ -42,12 +43,14 @@ def probes(tmp_path, monkeypatch, *, answers=None, which=None, drives=(), platfo
            linux_roots=()):
     home = tmp_path / 'home'
     home.mkdir(exist_ok=True)
+    project = tmp_path / 'project'  # cwd: never this repo, whose .claude/settings*.json the memory key reads
+    project.mkdir(exist_ok=True)
     monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
     runner = FakeRunner(answers)
     made = Probes(env={'USERPROFILE': str(home), 'HOME': str(home), **(env or {})}, home=home, platform=platform,
                   run=runner, which=lambda name: (which or {}).get(name), drives=lambda: list(drives),
                   clock=FakeClock(step), python=('3.12.4', 'C:/Tools/Python312/python.exe'),
-                  os_detail='Windows-11-10.0.26100-SP0', linux_roots=tuple(linux_roots))
+                  os_detail='Windows-11-10.0.26100-SP0', linux_roots=tuple(linux_roots), cwd=lambda: project)
     return made, runner
 
 
@@ -507,8 +510,11 @@ def test_ls_remote_returns_within_its_timeout_when_a_grandchild_holds_the_pipe(t
 def run_doctor(world: World, monkeypatch):
     import cide
     real = doctor.default_probes
+    project = world.home.parent / 'project'  # cwd: never this repo's settings
+    project.mkdir(exist_ok=True)
     monkeypatch.setattr(doctor, 'default_probes', lambda env: dataclasses.replace(
-        real(env), run=FakeRunner(), which=lambda name: None, drives=lambda: [], linux_roots=()))
+        real(env), run=FakeRunner(), which=lambda name: None, drives=lambda: [], linux_roots=(),
+        cwd=lambda: project))
     monkeypatch.setattr(cide, '_context', lambda *args: (_ for _ in ()).throw(AssertionError('doctor used _context')))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -534,7 +540,7 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
     assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
-                          'claude_dir', 'folders', 'antigravity'}
+                          'claude_dir', 'folders', 'memory', 'antigravity'}
 
 
 # antigravity block (j56 D5)
@@ -564,7 +570,7 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     before = doctor.survey(a_zip(tmp_path), made)
     assert list(before)[-1] == 'antigravity'
     assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'sandbox', 'marketplace_policy', 'cide',
-                           'claude_dir', 'folders', 'antigravity'}
+                           'claude_dir', 'folders', 'memory', 'antigravity'}
     (made.home / '.gemini' / 'config' / 'plugins' / 'cide').mkdir(parents=True)
     (made.home / '.gemini' / 'cide').mkdir(parents=True)
     (made.home / '.gemini' / 'cide' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')
@@ -623,3 +629,225 @@ def test_doctor_json_exits_0_with_a_bad_antigravity_record(tmp_path, monkeypatch
     (world.home / '.gemini' / 'cide' / 'installed.json').write_text(record, encoding='utf-8')
     code, out = run_doctor(world, monkeypatch)
     assert code == 0 and 'plugin_differing' in json.loads(out)['antigravity'], out
+
+
+# memory key (j194 D6): auto memory on or off for the working project, why, and its folder; read only
+
+KNOWN_LIMIT = 'note: memory is off in background sessions and in sessions another session started'
+
+
+def memory_world(tmp_path, monkeypatch, env=None):
+    """Probes with a made config dir and a git project as cwd; returns (probes, config dir, project)."""
+    made, _ = probes(tmp_path, monkeypatch, env=env)
+    claude = config.config_dir(made.env)
+    claude.mkdir(parents=True, exist_ok=True)
+    project = made.cwd()
+    (project / '.git').mkdir(exist_ok=True)
+    return made, claude, project
+
+
+def memory_of(made):
+    from cidelib import doctor_memory
+    return doctor_memory.memory_state(made, config.config_dir(made.env))
+
+
+def test_memory_default_is_on(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    found = memory_of(made)
+    assert found['enabled'] is True
+    assert found['why'] == f'default on; {KNOWN_LIMIT}'
+    assert set(found) == {'enabled', 'why', 'folder', 'writable'}
+
+
+def test_memory_user_settings_false_turns_it_off(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': False})
+    found = memory_of(made)
+    assert found['enabled'] is False
+    assert found['why'] == f'user settings autoMemoryEnabled false; {KNOWN_LIMIT}'
+
+
+def test_memory_project_settings_beat_user_settings(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': True})
+    write_json(project / '.claude' / 'settings.json', {'autoMemoryEnabled': False})
+    found = memory_of(made)
+    assert found['enabled'] is False and found['why'].startswith('project settings autoMemoryEnabled false; ')
+
+
+def test_memory_project_local_settings_beat_project_settings(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(project / '.claude' / 'settings.json', {'autoMemoryEnabled': True})
+    write_json(project / '.claude' / 'settings.local.json', {'autoMemoryEnabled': False})
+    found = memory_of(made)
+    assert found['enabled'] is False and found['why'].startswith('project local settings autoMemoryEnabled false; ')
+
+
+def test_memory_managed_settings_beat_project_local_and_the_last_drop_in_wins(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(project / '.claude' / 'settings.local.json', {'autoMemoryEnabled': True})
+    write_json(tmp_path / 'managed' / 'managed-settings.json', {'autoMemoryEnabled': True})
+    write_json(tmp_path / 'managed' / 'managed-settings.d' / '10-a.json', {'autoMemoryEnabled': False})
+    found = memory_of(made)
+    assert found['enabled'] is False and found['why'].startswith('managed settings autoMemoryEnabled false (')
+    assert '10-a.json' in found['why']
+    write_json(tmp_path / 'managed' / 'managed-settings.d' / '20-b.json', {'autoMemoryEnabled': True})
+    assert memory_of(made)['enabled'] is True
+
+
+def test_memory_disable_claude_mds_turns_it_off_over_settings(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CODE_DISABLE_CLAUDE_MDS': '1'})
+    write_json(tmp_path / 'managed' / 'managed-settings.json', {'autoMemoryEnabled': True})
+    found = memory_of(made)
+    assert found['enabled'] is False
+    assert found['why'] == f'env CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (no CLAUDE.md or memory loaded); {KNOWN_LIMIT}'
+
+
+def test_memory_env_disable_1_turns_it_off(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1'})
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': True})
+    found = memory_of(made)
+    assert found['enabled'] is False
+    assert found['why'] == f'env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; {KNOWN_LIMIT}'
+
+
+def test_memory_env_disable_0_forces_it_on_over_everything(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0',
+                                                                     'CLAUDE_CODE_DISABLE_CLAUDE_MDS': '1'})
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': False})
+    write_json(tmp_path / 'managed' / 'managed-settings.json', {'autoMemoryEnabled': False})
+    found = memory_of(made)
+    assert found['enabled'] is True and found['why'].startswith('env CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 (forced on); ')
+
+
+def test_memory_settings_file_that_does_not_parse_is_skipped_and_named(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': False})
+    (project / '.claude').mkdir()
+    (project / '.claude' / 'settings.json').write_text('{not json', encoding='utf-8')
+    found = memory_of(made)
+    assert found['enabled'] is False
+    assert found['why'].startswith('user settings autoMemoryEnabled false; skipped unreadable ')
+    assert 'project/.claude/settings.json' in found['why'] and found['why'].endswith(KNOWN_LIMIT)
+
+
+def test_memory_folder_is_the_config_projects_key_memory_and_honours_the_git_root(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': str(tmp_path / 'cfg')})
+    claude = config.config_dir(made.env)
+    deeper = project / 'src' / 'part'
+    deeper.mkdir(parents=True)
+    made = dataclasses.replace(made, cwd=lambda: deeper)
+    key = re.sub(r'[^A-Za-z0-9]', '-', str(project))
+    found = memory_of(made)
+    assert found['folder'] == config.posix(claude / 'projects' / key / 'memory')
+    assert found['writable'] is True  # nearest existing parent: the config dir
+
+
+def test_memory_folder_of_a_linked_worktree_is_its_main_trees(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    admin = project / '.git' / 'worktrees' / 'side'
+    admin.mkdir(parents=True)
+    (admin / 'commondir').write_text('../..', encoding='utf-8')
+    side = tmp_path / 'side'
+    side.mkdir()
+    (side / '.git').write_text(f'gitdir: {admin}', encoding='utf-8')
+    made = dataclasses.replace(made, cwd=lambda: side)
+    key = re.sub(r'[^A-Za-z0-9]', '-', str(project))
+    assert memory_of(made)['folder'] == config.posix(claude / 'projects' / key / 'memory')
+
+
+def test_memory_folder_honours_auto_memory_directory_and_project_dir_name(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CODE_PROJECT_DIR_NAME': 'named'})
+    assert memory_of(made)['folder'] == config.posix(claude / 'projects' / 'named' / 'memory')
+    write_json(project / '.claude' / 'settings.json', {'autoMemoryDirectory': str(tmp_path / 'shared')})
+    assert memory_of(made)['folder'] == config.posix(claude / 'projects' / 'named' / 'memory')  # shared: ignored
+    write_json(claude / 'settings.json', {'autoMemoryDirectory': str(tmp_path / 'user')})
+    assert memory_of(made)['folder'] == config.posix(tmp_path / 'user')
+    write_json(project / '.claude' / 'settings.local.json', {'autoMemoryDirectory': '~/mem'})
+    assert memory_of(made)['folder'] == config.posix(made.home / 'mem')
+    write_json(tmp_path / 'managed' / 'managed-settings.json', {'autoMemoryDirectory': str(tmp_path / 'policy')})
+    assert memory_of(made)['folder'] == config.posix(tmp_path / 'policy')
+
+
+def test_unwritable_folder_is_writable_false(tmp_path, monkeypatch):
+    import os
+    made, claude, project = memory_world(tmp_path, monkeypatch, env={'CLAUDE_CODE_PROJECT_DIR_NAME': 'p'})
+    folder = claude / 'projects' / 'p' / 'memory'
+    folder.mkdir(parents=True)
+    real = os.access
+    monkeypatch.setattr(os, 'access', lambda path, mode: False if Path(path) == folder else real(path, mode))
+    found = memory_of(made)
+    assert found['enabled'] is True and found['writable'] is False
+
+
+def test_writable_is_null_when_no_folder_or_parent_exists(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryDirectory': 'Q:/no/such/drive/memory'})
+    from cidelib import doctor_memory
+    monkeypatch.setattr(doctor_memory, '_nearest_existing', lambda path: None)
+    assert memory_of(made)['writable'] is None
+
+
+def test_absent_config_dir_is_not_checked_here(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': str(tmp_path / 'absent')})
+    found = memory_of(made)
+    assert found == {'enabled': None, 'why': f'not checked here; {KNOWN_LIMIT}', 'folder': None, 'writable': None}
+    assert not (tmp_path / 'absent').exists()
+
+
+def test_read_only_config_dir_is_not_checked_here(tmp_path, monkeypatch):
+    import os
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    real = os.access
+    monkeypatch.setattr(os, 'access', lambda path, mode: False if Path(path) == claude else real(path, mode))
+    found = memory_of(made)
+    assert found['enabled'] is None and found['why'].startswith('not checked here')
+
+
+def tree(root: Path) -> dict:
+    return {config.posix(path.relative_to(root)): (path.is_dir(), path.read_bytes() if path.is_file() else None)
+            for path in sorted(root.rglob('*'))}
+
+
+def test_memory_check_writes_nothing(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': True, 'autoMemoryDirectory': str(tmp_path / 'm')})
+    write_json(project / '.claude' / 'settings.local.json', {'autoMemoryEnabled': False})
+    (project / '.claude' / 'settings.json').write_text('{bad', encoding='utf-8')
+    write_json(tmp_path / 'managed' / 'managed-settings.d' / 'a.json', {'other': 1})
+    cide = a_zip(tmp_path)
+    before = tree(tmp_path)
+    memory_of(made)
+    doctor.survey(cide, made)
+    assert tree(tmp_path) == before
+
+
+def test_survey_carries_the_memory_key_after_folders(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    found = doctor.survey(a_zip(tmp_path), made)
+    keys = list(found)
+    assert keys.index('memory') == keys.index('folders') + 1 and keys[-1] == 'antigravity'
+    assert found['memory']['enabled'] is True
+
+
+def _sessions_project_key_of():
+    """sessions' own project_key_of, compiled from its source: cidelib never imports sessions code, nor does this."""
+    import ast
+    import re as re_module
+    from pathlib import PurePath
+    from helpers import ROOT
+    source = (ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_tokens_jobs.py').read_text(encoding='utf-8')
+    node = next(item for item in ast.parse(source).body
+                if isinstance(item, ast.FunctionDef) and item.name == 'project_key_of')
+    space = {'re': re_module, 'PurePath': PurePath}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), 'project_key_of', 'exec'), space)
+    return space['project_key_of']
+
+
+def test_memory_folder_key_matches_sessions_project_key_of():
+    from pathlib import PurePosixPath, PureWindowsPath
+    from cidelib import doctor_memory
+    theirs = _sessions_project_key_of()
+    for sample in (PureWindowsPath('C:/Dev/CIDE'), PureWindowsPath('D:/a b/c_d.e'), PurePosixPath('/home/u/my.repo'),
+                   PurePosixPath('/srv/x-y/Z9')):
+        assert doctor_memory.project_key(sample) == theirs(sample)
