@@ -258,7 +258,8 @@ def test_each_skip_keeps_the_items_order(tmp_path, capsys):
     plan(tmp_path, 'add', 'ships', 1, 'j3')
     plan(tmp_path, 'add', 'UI', 1, 'j4')
     plan(tmp_path, 'add', 'guns', 1, 'j1')
-    assert advance(tmp_path, capsys) == [send('guns', 'j1')]
+    assert advance(tmp_path, capsys) == [send('guns', 'j1'),  # j191: ships's stuck line waits on the user
+                                         'Needs you: 2 places free, no session ready; p1 ships: stuck']
     assert states(tmp_path) == [('p1', 'pending'), ('p2', 'pending'), ('p3', 'granted')]
 
 
@@ -358,6 +359,53 @@ def test_a_hand_release_keeps_a_session_out_of_the_free_need_for_active_minutes_
     later = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(minutes=11))
     assert later['needs'] == [{'sig': f'free:{",".join(sorted([SID_A, SID_B]))}:',
                                'text': '3 places free; ready: guns, ships'}]
+
+
+def _no_one_ready_but_guns_item(root, how):
+    """A free place, ships with no next job, guns's item p1 (j1) held as `how` says."""
+    setting(root)
+    close(root, 3)  # ships's only next job: not ready
+    terrain = me(root, sid=SID_C, pid=102)
+    if how == 'ask':
+        sessions.run_ask(root, me(root), NOW, None, 'Which colour?', None)
+    elif how == 'stuck':
+        put_file(root, SID_A, 'Weapons.', status=status('recoil', 'spread', stuck='the user decides', on='user'))
+    elif how == 'not running':
+        (root / 'sessions' / '100.json').unlink()
+    elif how == 'parked':
+        park(root, 'guns')
+    elif how == 'hand release':
+        sessions.run_grant(root, terrain, NOW, 'guns', 1, 'j1', state_of=alive)
+        sessions.run_grant(root, terrain, NOW, 'guns', 0, None, state_of=alive)
+    elif how == 'spoken':
+        sessions.run_spoke(root, me(root), NOW - timedelta(minutes=5))
+    plan(root, 'add', 'guns', 1, 'j1')
+
+
+@pytest.mark.parametrize('how, why', [('ask', 'asks the user'), ('stuck', 'stuck')])
+def test_a_free_place_with_no_one_ready_and_an_item_waiting_on_the_user_needs_you(tmp_path, capsys, how, why):
+    # j191: p63 waited on an unanswered ask, no session was ready, and nothing woke the coordinator for hours
+    _no_one_ready_but_guns_item(tmp_path, how)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['sends'] == []
+    assert out['needs'] == [{'sig': f'blocked:{SID_A}:j1', 'text': f'3 places free, no session ready; p1 guns: {why}'}]
+    assert advance(tmp_path, capsys) == [f'Needs you: 3 places free, no session ready; p1 guns: {why}']
+
+
+@pytest.mark.parametrize('how', ['not running', 'parked', 'hand release', 'spoken'])
+def test_no_blocked_need_for_an_item_not_running_parked_or_released_by_hand(tmp_path, capsys, how):
+    # not running: the open-me need; parked: the user's; a hand release or the user's prompt lapses alone
+    _no_one_ready_but_guns_item(tmp_path, how)
+    needs = advance(tmp_path, capsys, as_json=True)['needs']
+    assert not [need for need in needs if need['sig'].startswith('blocked')], needs
+
+
+def test_a_ready_session_keeps_the_blockers_in_the_free_need_only(tmp_path, capsys):
+    setting(tmp_path)
+    sessions.run_ask(tmp_path, me(tmp_path), NOW, None, 'Which colour?', None)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == [
+        {'sig': f'free:{SID_B}:j1', 'text': '3 places free; ready: ships; p1 guns: asks the user'}]
 
 
 def test_an_item_follows_its_session_across_a_clear(tmp_path, capsys):

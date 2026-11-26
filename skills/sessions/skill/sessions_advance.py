@@ -24,6 +24,9 @@ from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
 from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work
 
 
+ON_THE_USER = ('asks the user', 'stuck')  # _blocker's words for a wait only a person lifts (j191: the blocked need)
+
+
 def _handles(numbers) -> str:
     return ', '.join(f'j{number}' for number in numbers)
 
@@ -243,19 +246,27 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                           'text': f'Cleared from {coordinator_name} ({caller.session_id}): {line}; sessions.py jobs '
                                   "lists them; backlog has queued ones' text."})
 
-        # 4. Needs you: a place free that no pending item can take, while a running session is ready.
+        # 4. Needs you: a place free that no pending item can take, while a running session is ready. None ready
+        # (j191): an item waiting on the user (an ask, a stuck line) raises `blocked:`, as only a person lifts it; the
+        # mod wakes it once per sig. Other blockers lapse alone (a hand release, the user's prompt), have their own need
+        # (not running: open me) or are the user's (parked).
         if filling and day is not None:
             holding = working(current)
             room = _room(day, current, directory, files, spent_share)
             ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
                                                                      per_job)]
-            if len(holding) < places and room and ready:
-                free = places - len(holding)
-                text = (f'{free} place{"s" if free > 1 else ""} free; ready: '
-                        + ', '.join(row.name or row.short_id for row in ready)
-                        + ''.join(f"; {entry['id']} {entry.get('name')}: {why}" for entry, why in blockers))
-                needs.append({'sig': _sig('free', [row.session_id for row in ready],
-                                          [n for entry, _ in blockers for n in _named(entry['tasks'])]),
+            free = places - len(holding)
+            on_user = [(entry, why) for entry, why in blockers if why in ON_THE_USER]
+            shown = blockers if ready else on_user
+            if free > 0 and room and (ready or on_user):
+                text = (f'{free} place{"s" if free > 1 else ""} free'
+                        + ('; ready: ' + ', '.join(row.name or row.short_id for row in ready) if ready
+                           else ', no session ready')
+                        + ''.join(f"; {entry['id']} {entry.get('name')}: {why}" for entry, why in shown))
+                needs.append({'sig': _sig('free' if ready else 'blocked',
+                                          [row.session_id for row in ready] if ready
+                                          else [entry['sessionId'] for entry, _ in on_user],
+                                          [n for entry, _ in shown for n in _named(entry['tasks'])]),
                               'text': text})
 
         # 5. Needs you (j161 R9): a closed session with ready work, not the coordinator: open it. Raised whether or not
