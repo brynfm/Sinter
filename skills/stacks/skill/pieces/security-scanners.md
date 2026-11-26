@@ -51,16 +51,18 @@ description: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portabl
 
 ### Outside contacts
 
-The list told to the owner before a run: each default contact, what it sees, its off switch. Flags from the
-tools' docs, not yet run here.
+The list told to the owner before a run: each default contact, what it sees, its off switch. Flags from memory and the
+first run's notes, not yet checked against each tool's own help.
 - Downloads at setup (GitHub releases, Adoptium, PyPI): the PC's address, once.
 - Nuclei interaction callback (ProjectDiscovery's public Interactsh server): a random session id and the PC's
   address, never code or target data; off with `-ni` (unverified: check the tool's --help before the run).
-- Nuclei update check at each start: the PC's address and its version; off with `-duc` (unverified: check the tool's --help before the run).
+- Nuclei update check at each start: the PC's address and its version; off with `-duc` (unverified: check
+  the tool's --help before the run).
 - Nuclei template download (GitHub): the PC's address; `-update-templates` as its own announced step before the
   scan, then `-duc` keeps the scan from fetching again (unverified: check the tool's --help before the run).
 - ZAP update and add-on check at start: the PC's address and its version; off with
-  `-config start.checkForUpdates=false` and add-on updates off, or `-silent` for no unsolicited requests (unverified: check the tool's --help before the run).
+  `-config start.checkForUpdates=false` and add-on updates off, or `-silent` for no unsolicited requests
+  (unverified: check the tool's --help before the run).
 - Mozilla Observatory API: the live hostname, and the live site sees the grader; off = not run.
 - sslyze: only the live host it checks; off = not run.
 
@@ -79,7 +81,7 @@ tools' docs, not yet run here.
 - ZAP "GET for POST" fired on GET confirm pages -> read the GET handler; writes POST-only with CSRF = noise (small
   web app, 2026-11).
 - Missing HSTS, a version in the Server header, cookies without Secure: local server only; the reverse proxy and CDN
-  add them -> one ordinary GET/HEAD to live before reporting (small web app, 2026-11).
+  add them -> one ordinary GET/HEAD to live, with the owner's OK, before reporting (small web app, 2026-11).
 - A NUL byte in a static path crashed the handler locally; one plain request the owner OK'd showed the live front
   answering 400 -> rated defence in depth, still fixed (small web app, 2026-11).
 - Scanner reports found nothing real; the target's log did (tracebacks grouped by exception type) -> log watching is
