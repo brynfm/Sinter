@@ -61,6 +61,9 @@ export type BoardSession = {
   releasedAt: string | null // the last hand release's stamp, raw: the page shows it
   // j191: that release still keeps it from ready (within ACTIVE_MINUTES, as advance's _ready); absent in older data
   releaseHolds?: boolean
+  // j191: why advance would not offer it work now (sessions_advance.not_ready: `no next line`, `asks the user`, ...);
+  // null: it would, or no coordinator. Absent in older data.
+  notReady?: string | null
   status: BoardStatus | null
   cleared: { left: number; count: number; tasks: string; grantedAt: string; jobs?: number[] } | null  // jobs: ids the grant names (j126); absent in older data
   open: BoardRequest[]

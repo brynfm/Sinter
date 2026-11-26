@@ -351,31 +351,60 @@ def _room(day: Day, coordinator: Coordinator, directory: Directory, files: Mappi
 
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
            now: datetime, per_job: bool = False) -> bool:
-    """decide.ts's `ready`, simply: next jobs of its own or queued work not held, no clearance left, not busy (its
-    ending Done turn apart), not waiting on anyone, not released by hand within ACTIVE_MINUTES, no wait, not parked.
-    `per_job` (autonomous, j68 T5): an ask or stuck line tied to a job holds only that job, so the session is ready
-    for its others."""
+    """decide.ts's `ready`, simply: `not_ready` finds no reason. `caller`: the coordinator, which takes no work."""
+    return not_ready(row, coordinator, directory, held, ending, caller.own.pid if caller.own is not None else None,
+                     now, per_job) is None
+
+
+def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str],
+              own_pid: int | None, now: datetime, per_job: bool = False) -> str | None:
+    """Why advance would not offer a running session work now, or None: it would (one definition, j191: the board
+    shows it beside `N ready`). In order: not one to offer (not running, an empty tab, no file, the coordinator or
+    `own_pid`), `parked`, `no next line` (no next job of its own nor queued work, held ones apart), `cleared`
+    (clearance left), `busy` (its ending Done turn apart), `stuck`, `asks the user`, `waiting (<prompt>)`, `released
+    by hand at HH:MM` (within ACTIVE_MINUTES), `waits on <session>`. `per_job` (autonomous, j68 T5): an ask or stuck
+    line tied to a job holds only that job, so the session is ready for its others."""
     record, file = row.record, directory.files.get(row.session_id)
-    if record is None or row.empty or file is None or row.coordinator or (
-            caller.own is not None and record.pid == caller.own.pid) or (
-            park_of(coordinator, row.session_id, file, now) is not None):
-        return False
+    if record is None:
+        return 'not running'
+    if row.empty:
+        return 'an empty tab'
+    if file is None:
+        return 'no session file'
+    if row.coordinator or record.pid == own_pid:
+        return 'the coordinator'
+    if park_of(coordinator, row.session_id, file, now) is not None:
+        return 'parked'
     status = file.status
     stuck = stuck_holds(status, file.asks)  # j142: an answered ask's question holds nothing
     stuck_job = status.stuck_job if stuck and status is not None else None
     on_user = asks_on_user(file.asks)  # j142: an answered ask waits on this session, holds nothing
     tied = ({item.blocks for item in on_user if not item.turn and item.blocks is not None}
             | ({stuck_job} if stuck_job is not None else set())) if per_job else set()
-    untied_asks = [item for item in on_user if item.turn or item.blocks is None or not per_job]
     own_next = (any(n not in held and n not in tied for n in file.next_jobs) if file.next_jobs
                 else bool(status is not None and status.next))
     queued = any(item.id not in held and item.id not in tied
                  for item in _queued_of(coordinator, row.session_id, file))
-    busy = record.status == 'busy' and row.session_id not in ending
-    on_someone = ((stuck and (stuck_job is None or not per_job)) or bool(untied_asks)
-                  or record.status == 'waiting')
-    return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
-            and row.session_id not in _hand_releases(coordinator, now) and file.waiting is None)
+    released = _hand_releases(coordinator, now).get(row.session_id)
+    return ('no next line' if not (own_next or queued) else
+            'cleared' if _clearance_of(coordinator, row, file)[1] else
+            'busy' if record.status == 'busy' and row.session_id not in ending else
+            'stuck' if stuck and (stuck_job is None or not per_job) else
+            'asks the user' if any(item.turn or item.blocks is None or not per_job for item in on_user) else
+            (f'waiting ({record.waiting_for})' if record.waiting_for else 'waiting') if record.status == 'waiting' else
+            f'released by hand at {released.astimezone().strftime("%H:%M")}' if released is not None else
+            f'waits on {file.waiting.on_name}' if file.waiting is not None else None)
+
+
+def not_offered(coordinator: Coordinator, directory: Directory, holder_pid: int | None, project: Path,
+                now: datetime) -> dict[str, str]:
+    """The board's `not offered:` (j191): each running session's `not_ready` reason, held jobs and the mode read as
+    advance reads them; the coordinator's process (`holder_pid`) takes no work. Sessions it would offer: absent."""
+    _, held = _jobs(project, ())
+    per_job = read_mode(project) == AUTONOMOUS
+    reasons = {row.session_id: not_ready(row, coordinator, directory, held, set(), holder_pid, now, per_job)
+               for row in directory.running}
+    return {sid: why for sid, why in reasons.items() if why is not None}
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,

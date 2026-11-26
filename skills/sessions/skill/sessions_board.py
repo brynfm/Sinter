@@ -53,7 +53,7 @@ from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
-from sessions_advance import _hand_releases, place_holders, _room
+from sessions_advance import _hand_releases, not_offered, place_holders, _room
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
                                top_data, triage_due, triage_text, Work)
 
@@ -425,10 +425,13 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         row, directory.files.get(row.session_id), can_close(row, coordinator, directory, files,
                                                             works.get(row.session_id, NO_WORK).work, now, agents),
         lookout)}  # j169 D9
+    unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root,
+                            now) if coordinator is not None else {}  # j191
     if not spaces.spaces:
         for row in rows:
             lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
-                                      works.get(row.session_id, NO_WORK), row.session_id in closing)
+                                      works.get(row.session_id, NO_WORK), row.session_id in closing,
+                                      unoffered.get(row.session_id))
         lines += [line for _, line in gone]
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
@@ -448,7 +451,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                          + (': ' + ', '.join(counts) if counts else ''))
             for row in members:
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
-                                          directory, works.get(row.session_id, NO_WORK), row.session_id in closing)
+                                          directory, works.get(row.session_id, NO_WORK), row.session_id in closing,
+                                          unoffered.get(row.session_id))
             lines += closed
     if folded:
         lines.append(folded)
@@ -529,15 +533,18 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
-                     owner: str, directory: Directory, work: Work, closing: bool = False) -> list[str]:
+                     owner: str, directory: Directory, work: Work, closing: bool = False,
+                     unoffered: str | None = None) -> list[str]:
     """A running session on the board: its state, ready count (`N ready[, passed over Nh]`: the coordinator's order,
-    final review I1 I2), `auto close` (`closing`: j169 D9) and status line, next tasks, park, clearance, stuck line
-    and details."""
+    final review I1 I2; `, not offered: <why>`: advance's reason it would not offer that work, j191), `auto close`
+    (`closing`: j169 D9) and status line, next tasks, park, clearance, stuck line and details."""
     lines = []
     status = file.status if file is not None else None
     name = row.name or row.short_id
     state = _board_state(row, now)
     ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
+    if work.ready and unoffered is not None and unoffered not in ('busy', 'cleared', 'parked'):  # shown already
+        ready += f', not offered: {unoffered}'
     ready += '; auto close' if closing else ''
     if status is None:
         lines.append(f'{name} ({state}; no status{ready})')
@@ -1109,6 +1116,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
     release_holds: dict[str, datetime] = {}  # j191: the releases that still keep a session from ready
+    unoffered: dict[str, str] = {}  # j191: why advance would not offer a session work (absent: it would)
     if coordinator is not None:
         own = directory.files.get(holder.session_id) if holder is not None else None
         data['coordinator'] = {
@@ -1129,6 +1137,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
         release_holds = _hand_releases(coordinator, now)
+        unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root, now)
         day = coordinator.day
         if day is not None:
             places, why = places_now(day, coordinator, caller.root, now, env) if day.open else (day.at_once, None)
@@ -1175,7 +1184,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'unverified': row.status.endswith(', unverified'), **_graph_facts(row, now, agents),
             'limitedUntil': limits.get(row.session_id),
             'releasedAt': _stamp(released) if released is not None else None,
-            'releaseHolds': row.session_id in release_holds,
+            'releaseHolds': row.session_id in release_holds, 'notReady': unoffered.get(row.session_id),
             'status': None if status is None else {
                 'doing': status.doing, 'next': list(status.next),
                 'nextJobs': list(file.next_jobs), 'currentJob': file.current_job, 'stuck': status.stuck,
