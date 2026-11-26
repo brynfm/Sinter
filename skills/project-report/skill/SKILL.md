@@ -26,26 +26,30 @@ Built-in shape: `report-template.md`.
    `<workspace>/.claude/templates/report.md`, the template itself or a pointer file `template: <path>`; its sections,
    labels, colours and file name bind. Absent: `report-template.md`.
 2. **Facts.** One project: `export --json --project p<id>`; the portfolio: `export --json` (one call: every project
-   and job). Exit code first: not 0 = `{"error"}`, never parsed (2 can be busy: retry). Add `--with-text` only for
-   `due_why`, `docs` and project history `change`; job `text` and history `note` never reach the report. Tasks =
-   `jobs` with `counted` true. An `after` id missing from `jobs` (a filtered export): look it up in a plain
-   `export --json`. Not exported, derived as export.md's "Left out" says: elapsed % = whole percent of `start` to
-   `due` gone at the local date of `as_of`, kept 0 to 100 (start = due: 0 before that day, 100 from it); days left =
-   `due` minus that date; held = an open job with an open job in `after`.
+   and job; the portfolio covers only projects with `closed_how` null). Exit code first: not 0 = `{"error"}`, never
+   parsed (2 can be busy: retry). Add `--with-text` only for `due_why`, `docs` and project history `change`; job
+   `text` and history `note` never reach the report. A project's tasks = `jobs` with `project` = its `id` and
+   `counted` true. An `after` id missing from `jobs` (a filtered export): look it up in a plain `export --json`.
+   Not exported, derived as export.md's "Left out" says: elapsed % = whole percent of `start` to `due` gone at the
+   local date of `as_of`, kept 0 to 100 (start = due: 0 before that day, 100 from it); days left = `due` minus that
+   date; with no `due`, elapsed % and days left are left out (state: no date); held = an open job with an open job in
+   `after`.
    The docs folder (`docs`, resolved against the workspace root, the folder holding `.claude/rules/sessions.md`,
    never the current directory): the analysis (its decision, decisions asked), the design (open decisions, parked
    items), `rollout.md` (changes and outcomes), the earlier reports.
-3. **Period.** `Reported:` = the export's `as_of` (UTC). Period = the previous report's `Reported:` stamp to now. The
+3. **Period.** `Reported:` = the plain call's `as_of` (UTC). Period = the previous report's `Reported:` stamp to
+   now. The
    next report also runs the same scope with `--since <previous Reported: stamp minus 60 s>` (export.md's margin):
    read only for "done since last report" = jobs with `closed_how` done and `closed_at` at or after (previous
    `Reported:` stamp minus 60 s), leaving out any job already listed as done in the previous report; dedupe by job
-   id. Everything else (in progress, waiting on, numbers) comes from the plain call: `--since`
+   id: each done task is written as `<title> (j<id>)` (step 4), and the next report matches the previous report's
+   Done section by those ids. Everything else (in progress, waiting on, numbers) comes from the plain call: `--since`
    lists only jobs with an event. The first report covers "to date", no `--since`: a task linked after it closed
    counts, so a period from the project's start would disagree with the percent.
 4. **Write** to the shape. Scope: the previous report's `Progress:` line against this one, both numbers
    ("done 5 -> 7, counted 24 -> 31: scope grew"); a done rise larger than the tasks listed as done is work done
-   earlier and linked in the period: say so. Changes to the plan: project `history` entries with `at` in the period
-   that change the due date, start, name or lead, or reopened it, with the reason
+   earlier and linked in the period: say so. Done in the period: each done task as `<title> (j<id>)`. Changes to the
+   plan: project `history` entries with `at` in the period that change the due date, start, name or lead, or reopened it, with the reason
    (`due 2027-03-01 -> 2027-04-15 (hardware late)`). A project with `lead` null: the header says no lead. Waiting on:
    a task's `after` jobs still open (`closed_at` null), with their `owner` and `stage`. Risks: held tasks, blockers,
    parked design items, backed-out changes, the date check's reason, each with what is being done. Decisions needed:

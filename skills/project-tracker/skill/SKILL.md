@@ -11,8 +11,8 @@ Run by the project's lead only; the coordinator does no project work.
 Profile shape and the Asana example: `tracker-asana.md`.
 Facts: `export --json --project p<id> --with-text`, read once (exit code first: not 0 = `{"error"}`; 2 can be
 busy: retry): `start`, `due`, `due_why`, `docs`, project history `change` (the `tracker:` row), `jobs` with
-`title`, `phase`, `stage`, `owner`, `closed_how`, `after`. `--with-text` only for those text keys; job `text` is
-never pushed.
+`handle`, `title`, `phase`, `stage`, `owner`, `counted`, `closed_how`, `after`. `--with-text` also returns job `text`
+and history `note`: read, never pushed.
 CIDE is the source of truth whatever the tracker shows: a change made there is never applied to CIDE by itself.
 Never write an estimate, an effort field or a task date, whatever the tool offers; the project's start and due are
 the only dates pushed.
