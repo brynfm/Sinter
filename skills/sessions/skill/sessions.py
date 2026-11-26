@@ -97,6 +97,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_publish            board --publish
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
+    sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
     sessions_advance            plan, advance
     sessions_spaces             space, survey
     sessions_raised             raise, raised: CIDE work noticed in any project (j1)
@@ -133,6 +134,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_base
+import sessions_decisions
 import sessions_files
 import sessions_agreement
 import sessions_coordination
@@ -1107,7 +1109,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
+_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,

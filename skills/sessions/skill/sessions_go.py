@@ -17,6 +17,7 @@ from sessions_coordination import (
     clearance, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text, project_coordinator)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller, _waits_on
 from sessions_day import past_share
+from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
 from sessions_board import _caller_grant
@@ -84,6 +85,7 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
     code = _go_answer(root, env, now, caller, mine, previous, line, sender, state_of, number)
     if code == 0:
         _go_job(caller, mine, now, line, number)
+        print_decisions(caller.root, env, line)  # after the start is written; never changes `code`
     return code
 
 

@@ -40,6 +40,7 @@ from sessions_external import _one_line as external_one_line, frame_external, ti
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
 from sessions_park import park_key
 from sessions_setup import _git
+from sessions_decisions import print_decisions
 from sessions_workload import _ids_of as conversation_ids, session_work
 
 
@@ -325,6 +326,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     _print_kept(caller, kept_open)
+    print_decisions(caller.root, env, line)  # never changes the queue
     return 0
 
 
@@ -367,6 +369,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     print(f'Queued for {who.name} as j{number}: {line}. It is in its backlog, from you; nothing was sent to wake it.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
+    print_decisions(caller.root, env, line)  # never changes the queue
     return 0
 
 

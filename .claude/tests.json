@@ -124,7 +124,7 @@
                  "mods/cide-look/fonts/**", "rules/sandbox.md",
                  "skills/project-analysis/skill/**", "skills/project-design/skill/**",
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
-                 "skills/project-tracker/skill/**"],
+                 "skills/project-tracker/skill/**", "skills/knowledge/skill/**"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
       "junit": true,
