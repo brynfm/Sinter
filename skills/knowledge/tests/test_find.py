@@ -190,7 +190,8 @@ def test_a_title_of_common_and_template_words_finds_no_decision(note, project):
     for name, (title, tags) in CORPUS.items():
         decision(note, name, title, tags=tags)
     assert 'thi' in search.STOPWORDS and 'option' in search.STOPWORDS  # tokenised as the query is
-    assert search.find_decisions(project, 'fix the board and update the plan for the next task') == []
+    assert search.find_decisions(project, 'fix the plan and update the job for the next task') == []
+    assert paths(search.find_decisions(project, 'board shows'))[0] == '2026-11-05-pace-only.md'
     assert search.find_decisions(project, 'why the decision options where') == []
     assert paths(search.find_decisions(project, 'redo the logo marks'))[0] == '2026-11-01-logo-fox.md'
     assert paths(search.find_decisions(project, 'mascot artwork')) == ['2026-11-06-artist-brief.md']

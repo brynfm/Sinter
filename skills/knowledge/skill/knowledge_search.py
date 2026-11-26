@@ -51,12 +51,12 @@ def _singular(word: str) -> str:
 
 
 # Words a decision lookup drops from the query: a job title of everyday words must find no decision (j194). Three
-# groups: common English function words; the decision template's headings; CIDE work words, `board` among them (the
-# session board: in job titles as often as `plan` or `task`).
+# groups: common English function words; the decision template's headings; CIDE work words. `board` stays out: a
+# real CIDE topic, its decisions must stay findable (coordinator ruling).
 RAW_STOPWORDS = ('a an the and or of for to in on at by with from is are be this that it as not no all any each next '
                  'then than so '
                  'decision why options weighed consequences reopen when where '
-                 'fix add update make change new task job plan work run use do redo check board')
+                 'fix add update make change new task job plan work run use do redo check')
 STOPWORDS = frozenset(tokens(RAW_STOPWORDS))  # tokenised as the query is: 'this' -> 'thi', 'options' -> 'option'
 SUPERSEDED_FACTOR = 0.5  # orders a superseded decision below a current one of equal score; never drops it
 # Minimum match in place of a numeric minimum score, which depends on library size (one note: idf ln 2): a decision is
