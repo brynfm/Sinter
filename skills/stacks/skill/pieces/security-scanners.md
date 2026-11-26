@@ -41,12 +41,27 @@ description: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portabl
 
 ### Settings
 
-- Nuclei: `-c 10 -rl 30 -timeout 15 -mhe 200 -etags dos,intrusive -type http`; `-update-templates` as its own
-  step first.
-- ZAP automation plan: spider + passive + active, as a logged-in role; sign-out, sign-in and account paths
-  excluded.
+- Nuclei on a small dev server: `-c 10 -rl 30 -timeout 15 -mhe 200 -etags dos,intrusive -type http`; the reasons
+  are in Traps (small web app, 2026-11).
+- ZAP automation plan: spider + passive + active as a logged-in role; context = the local origin only, every other
+  host out of scope (small web app, 2026-11).
 - Measured 2026-11, small web app on a one-loop Python dev server: Nuclei about 1.5 h at `-c 10 -rl 30`, 17 seed
   URLs; ZAP spider + passive + active 27 min (active 26), 727 URLs, 2 threads. Server lifetime set to 4 h.
+
+### Outside contacts
+
+The security-test skill's G3 list: each default contact, what it sees, its off switch. Flags from the tools'
+docs, not yet run here.
+- Downloads at setup (GitHub releases, Adoptium, PyPI): the PC's address, once.
+- Nuclei interaction callback (ProjectDiscovery's public Interactsh server): a random session id and the PC's
+  address, never code or target data; off with `-ni` (unverified: check the tool's --help before the run).
+- Nuclei update check at each start: the PC's address and its version; off with `-duc` (unverified: check the tool's --help before the run).
+- Nuclei template download (GitHub): the PC's address; `-update-templates` as its own announced step before the
+  scan, then `-duc` keeps the scan from fetching again (unverified: check the tool's --help before the run).
+- ZAP update and add-on check at start: the PC's address and its version; off with
+  `-config start.checkForUpdates=false` and add-on updates off, or `-silent` for no unsolicited requests (unverified: check the tool's --help before the run).
+- Mozilla Observatory API: the live hostname, and the live site sees the grader; off = not run.
+- sslyze: only the live host it checks; off = not run.
 
 ### Traps
 
@@ -64,8 +79,8 @@ description: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portabl
   web app, 2026-11).
 - Missing HSTS, a version in the Server header, cookies without Secure: local server only; the reverse proxy and CDN
   add them -> one ordinary GET/HEAD to live before reporting (small web app, 2026-11).
-- A NUL byte in a static path crashed the handler locally; the live front answered 400 -> rated defence in depth,
-  still fixed (small web app, 2026-11).
+- A NUL byte in a static path crashed the handler locally; one plain request the owner OK'd showed the live front
+  answering 400 -> rated defence in depth, still fixed (small web app, 2026-11).
 - Scanner reports found nothing real; the target's log did (tracebacks grouped by exception type) -> log watching is
   a step (small web app, 2026-11).
 - Preview server relaxes rate limits: scans never exercised them -> rate limits stay with unit tests (small web app,
@@ -87,7 +102,8 @@ local copy, Observatory and sslyze on live. No Critical or Important; one Minor,
 ## Instead
 
 - Docker images of the same tools where Docker runs: no JRE to manage; not tried.
-- A hosted scanner (paid DAST): scans live, needs the owner's OK and a budget; not tried.
+- A hosted scanner (paid DAST): scans live, outside security-test's gates: the owner's own decision and budget,
+  never run by a session; not tried.
 - SSL Labs: same TLS grade as sslyze, needs an email registration.
 - Burp Suite Community: manual testing by hand, not a scripted run.
 - security-audit skill: reads code and finds what scanners cannot (authorisation logic, secrets); run both.
