@@ -13,7 +13,7 @@ This harness is outside Claude Code. The project's Claude Code sessions reach it
 - Interpreter: `python3`, else `python`.
 - Run it from the project's folder: the project is found by the working folder.
 - Script missing -> say exactly `Claude Code's CIDE install not found: the inbox needs it.` and stop. Never look for another copy or install anything.
-- Only three verbs run here: `inbox --external NAME`, `send --external NAME ...`, `external`. The guard refuses every other verb and any change to `CLAUDE_PID` or `CLAUDE_CODE_SESSION_ID`: never try.
+- Only three verbs run here: `inbox --external NAME`, `send --external NAME ...`, `external`. On macOS and Linux the guard refuses every other verb and any change to `CLAUDE_PID` or `CLAUDE_CODE_SESSION_ID` (it does not run on Windows): never try them on any system.
 
 ## Your name
 

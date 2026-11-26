@@ -252,57 +252,81 @@ def search_refusal(argv, cwd, home):
         "in. CIDE's skills are in ~/.gemini/config/plugins/cide/skills/<name>.")
 
 
+ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+SHELL_RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'}
+SHELL_COMMAND_FLAG = re.compile(r'^(-[a-zA-Z]*c[a-zA-Z]*|--command|-Command)$')
+VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
+WHITESPACE = re.compile(r'\s')
+
+
 def env_refusal(argv):
     """G8: this harness must not set, export or unset the Claude session identity (a forged one reads or sends as
-    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change."""
-    changes = any(ENV_ASSIGNMENT.match(arg) for arg in argv)
+    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change; an assignment-shaped
+    word with a space in it is a message (`git commit -m "fix: CLAUDE_PID=1"`) unless it leads the command."""
+    leading = 0
+    while leading < len(argv) and ASSIGNMENT.match(argv[leading]):
+        leading += 1
+    changes = any(ENV_ASSIGNMENT.match(arg) and (index < leading or not WHITESPACE.search(arg))
+                  for index, arg in enumerate(argv))
     if not changes and posixpath.basename(argv[0]) in ENV_COMMANDS:
-        changes = any(ENV_NAMING.match(arg) for arg in argv[1:])
+        changes = any(ENV_NAMING.match(arg) and not WHITESPACE.search(arg) for arg in argv[1:])
     if not changes:
         return None
     return ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session; this harness never sets, '
             'exports or unsets them. Name yourself with the --external flag of the inbox verbs.')
 
 
-def _sessions_call(argv):
-    """The args after `sessions.py` when argv runs that script (it, or an interpreter and flags, then it); else None."""
-    for index, arg in enumerate(argv):
-        if posixpath.basename(arg) != SESSIONS_SCRIPT:
-            continue
-        if index == 0 or (PYTHON_NAME.match(posixpath.basename(argv[0])) and
-                          all(flag.startswith('-') for flag in argv[1:index])):
-            return argv[index + 1:]
-    return None
-
-
 def sessions_refusal(argv):
-    """G7: this harness runs only the inbox verbs of sessions.py: inbox; send with --external; external listing."""
-    args = _sessions_call(argv)
-    if args is not None:
-        verb, rest = (args[0], args[1:]) if args else (None, [])
-        if verb in ('-h', '--help', 'inbox'):
+    """G7: this harness runs only the inbox verbs of sessions.py: inbox; send with --external; external listing.
+    The script is the first word ending in sessions.py, whatever precedes it (env assignments, env, python flags,
+    sudo, xargs...); the verb is the next word that is not a flag. A word that is no verb (`tests/x.py`, `$VERB`)
+    is doubt: allowed. No word after it: refused only when the script is run (first word, or after python)."""
+    script = next((index for index, arg in enumerate(argv) if posixpath.basename(arg) == SESSIONS_SCRIPT), None)
+    if script is None:
+        return None
+    args = argv[script + 1:]
+    verb_at = next((index for index, arg in enumerate(args) if not arg.startswith('-')), None)
+    if verb_at is None:
+        runs = script == 0 or bool(PYTHON_NAME.match(posixpath.basename(argv[script - 1])))
+        if args or not runs:
+            return None
+    else:
+        verb, rest = args[verb_at], args[verb_at + 1:]
+        if not VERB_WORD.match(verb) or verb == 'inbox':
             return None
         if verb == 'send' and any(arg == '--external' or arg.startswith('--external=') for arg in rest):
             return None
         if verb == 'external' and all(arg.startswith('-') for arg in rest):
             return None
-        return ('guard G7: from this harness sessions.py runs only `inbox --external NAME`, `send --external NAME '
-                '--to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a Claude Code '
-                'session or the user.')
-    return None
+    return ('guard G7: from this harness sessions.py runs only `inbox --external NAME`, `send --external NAME '
+            '--to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a Claude Code '
+            'session or the user.')
+
+
+def _shell_programs(argv):
+    """The program texts a shell runner in argv is given: the word after its -c flag, or what eval gets."""
+    for index, arg in enumerate(argv):
+        name = posixpath.basename(arg)
+        if name == 'eval':
+            yield ' '.join(argv[index + 1:])
+        elif name in SHELL_RUNNERS:
+            for flag in range(index + 1, len(argv) - 1):
+                if SHELL_COMMAND_FLAG.match(argv[flag]):
+                    yield argv[flag + 1]
+                    break
 
 
 def session_refusal(argv, depth=0):
-    """G7 and G8 on one command; `bash -c "..."` and the like: a quoted program is one token, parsed once more."""
+    """G7 and G8 on one command; a shell runner's program (`bash -c "..."`, `eval ...`) is one more command line,
+    parsed again (twice deep at most). Any other quoted text is a message, never a command."""
     text = env_refusal(argv) or sessions_refusal(argv)
-    if text or depth:
+    if text or depth >= 2:
         return text
-    for arg in argv[1:]:
-        if re.search(r'\s', arg) and (SESSIONS_SCRIPT in arg or re.search(SESSION_ENV, arg)):
-            for inner, _ in segments(arg) or []:
-                text = inner and session_refusal(inner, depth + 1)
-                if text:
-                    return text
+    for program in _shell_programs(argv):
+        for inner, _ in segments(program) or []:
+            text = inner and session_refusal(inner, depth + 1)
+            if text:
+                return text
     return None
 
 
