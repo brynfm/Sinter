@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from cidelib import antigravity, config
+from cidelib import antigravity, config, doctor_memory
 from cidelib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from cidelib.plan import record_path, sha
 from cidelib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
@@ -61,6 +61,7 @@ class Probes:
     python: tuple[str, str] = (platform_module.python_version(), posix(sys.executable))
     os_detail: str = platform_module.platform()
     linux_roots: tuple = tuple(Path(root) for root in LINUX_ROOTS)
+    cwd: Callable[[], Path] = Path.cwd  # the working project, for the memory key
 
 
 def default_probes(env: Mapping[str, str]) -> Probes:
@@ -391,5 +392,6 @@ def survey(cide: Path, probes: Probes) -> dict:
         'cide': _cide(probes, cide),
         'claude_dir': _claude_dir(claude, record),
         'folders': _folders(probes, cide, claude, record),
+        'memory': doctor_memory.memory_state(probes, claude),
         'antigravity': _antigravity(probes),
     }
