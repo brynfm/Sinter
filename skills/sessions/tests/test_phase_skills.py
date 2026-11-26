@@ -249,6 +249,9 @@ def test_report_takes_its_numbers_from_the_export_not_project_json():
                   '`--since <previous Reported: stamp minus 60 s>`', '`closed_how` done', '`closed_at`', 'dedupe by job id',
                   'as_of'):
         assert words in skill, words
+    # j200 fix: the filter takes the margin too, a job the previous report already listed is dropped
+    assert 'at or after (previous `Reported:` stamp minus 60 s)' in skill
+    assert 'already listed as done in the previous report' in skill
 
 
 def test_report_names_only_fields_the_export_page_spells():

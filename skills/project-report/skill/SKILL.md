@@ -37,8 +37,9 @@ Built-in shape: `report-template.md`.
    items), `rollout.md` (changes and outcomes), the earlier reports.
 3. **Period.** `Reported:` = the export's `as_of` (UTC). Period = the previous report's `Reported:` stamp to now. The
    next report also runs the same scope with `--since <previous Reported: stamp minus 60 s>` (export.md's margin):
-   read only for "done since last report" = jobs with `closed_how` done and `closed_at` at or after the previous
-   stamp; dedupe by job id. Everything else (in progress, waiting on, numbers) comes from the plain call: `--since`
+   read only for "done since last report" = jobs with `closed_how` done and `closed_at` at or after (previous
+   `Reported:` stamp minus 60 s), leaving out any job already listed as done in the previous report; dedupe by job
+   id. Everything else (in progress, waiting on, numbers) comes from the plain call: `--since`
    lists only jobs with an event. The first report covers "to date", no `--since`: a task linked after it closed
    counts, so a period from the project's start would disagree with the percent.
 4. **Write** to the shape. Scope: the previous report's `Progress:` line against this one, both numbers
