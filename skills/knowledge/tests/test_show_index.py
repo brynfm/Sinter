@@ -458,4 +458,4 @@ def test_cli_runs_as_a_script_and_writes_utf8(note, project):
 def test_parser_names_every_subcommand():
     parser = knowledge.build_parser()
     action = next(item for item in parser._actions if item.__class__.__name__ == '_SubParsersAction')
-    assert sorted(action.choices) == ['check', 'find', 'index', 'setup', 'show']
+    assert sorted(action.choices) == ['check', 'decide', 'find', 'index', 'setup', 'show']
