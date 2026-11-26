@@ -48,18 +48,26 @@ def main_tree(root: Path) -> Path:
     return common.parent if common.name == '.git' else root
 
 
+def _exists(path: Path) -> bool:
+    """exists() that never raises: a folder without search permission (EACCES) reads as absent."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def project_of(cwd: Path) -> Path:
     """The git root at or above cwd (nearest `.git`, folder or file), a worktree's main tree; no git: cwd itself."""
     folder = Path(os.path.abspath(cwd))
     for candidate in (folder, *folder.parents):
-        if (candidate / '.git').exists():
+        if _exists(candidate / '.git'):
             return main_tree(candidate)
     return folder
 
 
 def _read_settings(path: Path, skipped: list[str]) -> dict | None:
     """A settings file as a dict; None when absent. One that does not read or parse as an object goes in skipped."""
-    if not path.is_file():
+    if not _exists(path):
         return None
     try:
         data = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -125,20 +133,32 @@ def _folder(probes: 'Probes', claude: Path, project: Path, managed, local, user)
 
 def _nearest_existing(path: Path) -> Path | None:
     for candidate in (path, *path.parents):
-        if candidate.exists():
+        if _exists(candidate):
             return candidate
     return None
 
 
+def _not_checked(reason: str) -> dict:
+    return {'enabled': None, 'why': f'{reason}; {KNOWN_LIMIT}', 'folder': None, 'writable': None}
+
+
 def memory_state(probes: 'Probes', claude: Path) -> dict:
     """{'enabled': bool | None, 'why': str, 'folder': str | None, 'writable': bool | None}."""
-    if not claude.is_dir() or not os.access(claude, os.W_OK):
-        return {'enabled': None, 'why': f'{NOT_CHECKED}; {KNOWN_LIMIT}', 'folder': None, 'writable': None}
-    project = project_of(probes.cwd())
+    if not _exists(claude) or not claude.is_dir() or not os.access(claude, os.W_OK):
+        return _not_checked(NOT_CHECKED)
+    try:
+        project = project_of(probes.cwd())
+    except OSError:  # working folder deleted or unreadable
+        return _not_checked(f'{NOT_CHECKED}: working folder unreadable')
     skipped: list[str] = []
     managed = []
     for managed_folder in config.managed_folders():
-        for path in config.managed_files(managed_folder):
+        try:
+            files = config.managed_files(managed_folder)
+        except OSError:  # drop-in folder unlistable
+            skipped.append(posix(managed_folder))
+            continue
+        for path in files:
             data = _read_settings(path, skipped)
             if data is not None:
                 managed.append((path, data))
