@@ -502,22 +502,29 @@ export const decide = (inputs: Inputs): Decision => {
   }
   // j58 T7: outside work the coordinator cleared waits on a stalled session (same predicate: granted, clearance left,
   // idle, not parked, limited or waiting): the mod's Carry on once per job. One Carry on a session this tick covers its
-  // jobs: a reset one sent, or the stall one below (no Carry on for this grant yet). No Carry on possible (option off,
-  // day closed, usage hold) or a reset turn deferred (j173): the job stays unmarked for a later tick. Before wakeFor:
-  // a fresh `nudged` stamp waits NUDGE_WAIT_MS before the coordinator is woken. No mod: the target reads
-  // `sessions.py backlog` at turn start; the coordinator's heartbeat covers an idle one.
+  // jobs: a reset one sent, or the stall one below (no Carry on for this grant yet); that message gains the backlog line
+  // (R37). No Carry on possible (option off, day closed, usage hold), a reset turn deferred (j173) or this grant's Carry
+  // on refused (F4: the coordinator is woken at once, review I1): no nudge, the job stays unmarked for a later tick.
+  // Before wakeFor: a fresh `nudged` stamp waits NUDGE_WAIT_MS before the coordinator is woken. No mod: the target
+  // reads `sessions.py backlog` at turn start; the coordinator's heartbeat covers an idle one.
   const externalNudged = (memory.externalNudged ??= {})
   const boardJobIds = new Set((board.jobs ?? []).map(job => String(job.id)))
   for (const id of Object.keys(externalNudged)) if (!boardJobIds.has(id)) delete externalNudged[id]
   const outsideWork = (board.jobs ?? []).filter(job => job.origin === 'external' && job.clearedAt && !job.closedAt && !job.held)
+  const backlogLineFor = new Set<string>() // sessions whose stall Carry on below carries the backlog line
   for (const s of stalled) {
-    const sentNow = nudges.some(n => n.id === s.id)
-    if (!canNudge || (reset.has(s.id) && !sentNow)) continue
+    const sentNow = nudges.find(n => n.id === s.id)
+    const told = memory.nudged[s.id]
+    const toldThisGrant = told?.sig === s.cleared!.grantedAt
+    if (!canNudge || (reset.has(s.id) && !sentNow) || (!sentNow && toldThisGrant && told?.refused)) continue
     const waiting = outsideWork.filter(job => job.owner.id === s.id && !externalNudged[String(job.id)])
     if (waiting.length === 0) continue
     for (const job of waiting) externalNudged[String(job.id)] = true
-    if (sentNow || memory.nudged[s.id]?.sig !== s.cleared!.grantedAt) continue
+    if (sentNow) sentNow.text = `${sentNow.text}\n${EXTERNAL_CARRY_ON}`
+    else if (!toldThisGrant) backlogLineFor.add(s.id)
+    if (sentNow || !toldThisGrant) continue
     nudges.push({ id: s.id, name: nameOf(s), text: EXTERNAL_CARRY_ON })
+    // Restamp (review M2): a due coordinator wake waits NUDGE_WAIT_MS more, once per new job; a fresh Carry on earns it.
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now }
     const handles = waiting.map(job => `j${job.id}`).join(', ')
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (cleared outside work waits: ${handles})` }
@@ -528,7 +535,8 @@ export const decide = (inputs: Inputs): Decision => {
     const told = memory.nudged[s.id]
     if (told?.sig === s.cleared!.grantedAt) return told.refused === true || now - told.at >= NUDGE_WAIT_MS
     if (!canNudge) return true
-    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead!, s.cleared!) })
+    const backlogLine = backlogLineFor.has(s.id) ? `\n${EXTERNAL_CARRY_ON}` : ''
+    nudges.push({ id: s.id, name: nameOf(s), text: carryOn(lead!, s.cleared!) + backlogLine })
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now }
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (idle ${s.idleMinutes} min with ${s.cleared!.left} cleared)` }
     memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)

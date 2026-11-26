@@ -1406,6 +1406,46 @@ describe('cleared outside work waiting on an idle granted session (j58)', () => 
     expect(gone.memory.externalNudged).toEqual({ '13': true })
   })
 
+  test('review I1: a refused stall Carry on: no outside Carry on, the coordinator is still woken at once', () => {
+    const b = withJobs(board([guns()]), [outside(12)])
+    const refused = decide(inputs(b, on({ memory: stallTold(), now: NOW + 2 * MIN, nudgeRefused: ['guns-0000'] })))
+    expect(refused.nudges).toEqual([])
+    expect(keys(refused.wake)).toEqual(['stalled:guns-0000']) // at once, as without outside work
+    expect(refused.memory.nudged['guns-0000']).toEqual({ sig: '2026-10-13T19:00:00Z', at: NOW, refused: true })
+    expect(refused.memory.externalNudged).toEqual({}) // unmarked: a later Carry on that reaches it names the backlog
+    const next = later(b, refused.memory, 4)
+    expect(next.nudges).toEqual([])
+    expect(next.memory.nudged['guns-0000'].refused).toBe(true)
+  })
+
+  test('R37: a fresh stall Carry on with outside work waiting carries the backlog line too, one message', () => {
+    const d = decide(inputs(withJobs(board([guns()]), [outside(12)]), on()))
+    expect(d.nudges.length).toBe(1)
+    expect(d.nudges[0].text.startsWith('Carry on from coordinator (co): ')).toBe(true)
+    expect(d.nudges[0].text.endsWith(`\n${EXTERNAL}`)).toBe(true)
+    expect(decide(inputs(board([guns()]), on())).nudges[0].text).not.toContain(EXTERNAL) // no outside work: as before
+  })
+
+  test('a usage-reset Carry on this tick carries the backlog line and covers the job; a deferred reset turn sends nothing, job unmarked', () => {
+    const limited = (name: string, idleMinutes: number) =>
+      session(name, { idleMinutes, cleared: cleared(2), limitedUntil: '2026-10-13T19:40:00Z' })
+    const sent = decide(inputs(withJobs(board([limited('guns', 90)]), [outside(12)]), on()))
+    expect(sent.nudges.length).toBe(1)
+    expect(sent.nudges[0].text.endsWith(`\n${EXTERNAL}`)).toBe(true)
+    expect(sent.memory.externalNudged).toEqual({ '12': true })
+    // RESET_NUDGES_PER_TICK (2) a tick, longest idle first: guns, idle least, waits its turn
+    const three = board([limited('guns', 30), limited('ships', 90), limited('sound', 60)])
+    const deferred = decide(inputs(withJobs(three, [outside(12)]), on()))
+    expect(deferred.nudges.map(n => n.name)).toEqual(['ships', 'sound'])
+    expect(deferred.memory.externalNudged).toEqual({})
+  })
+
+  test('a held or closed outside job: no Carry on', () => {
+    const none = (job: BoardJob) => later(withJobs(board([guns()]), [job]), stallTold())
+    expect(none({ ...outside(12), held: true }).nudges).toEqual([])
+    expect(none({ ...outside(12), closedAt: '2026-10-13T20:01:00Z', closedHow: 'done', closedToday: true }).nudges).toEqual([])
+  })
+
   test('memory from before externalNudged still decides', () => {
     const old = { ...stallTold() } as Partial<Memory>
     delete old.externalNudged
