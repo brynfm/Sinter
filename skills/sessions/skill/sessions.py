@@ -586,6 +586,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return code
     if args.command == 'export':
         return sessions_export.run_export(root, env, now, args.json, args.project, args.since, args.with_text)
+    if args.command == 'snapshot':
+        return sessions_export.run_snapshot(root, env, now, args.folder, args.where)
     return run_check(root, env)
 
 
@@ -1043,6 +1045,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                            'YYYY-MM-DDTHH:MM:SSZ (a previous as_of)')
     exporting.add_argument('--with-text', action='store_true', help='free text too: job text, history notes, '
                                                                    'project changes, due reasons, docs')
+    snapshot = commands.add_parser('snapshot', help='write the export to <folder>/cide-export.json, checked '
+                                                   '(export.md, Snapshot file; the mod, daily)')
+    placing = snapshot.add_mutually_exclusive_group()
+    placing.add_argument('--folder', metavar='PATH', help='set the folder (absolute, or relative to the project; '
+                                                         'must exist), then write; none: the default')
+    placing.add_argument('--where', action='store_true', help="print the file's path and write nothing")
     return parser
 
 

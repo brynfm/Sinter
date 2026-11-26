@@ -4,19 +4,23 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp, _stuck_kind
+from sessions_base import FILES_DIR, MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp, _stuck_kind
 from sessions_board import _repeats_wait  # the board's rule: a stuck line `wait` wrote is that wait (D11)
 from sessions_coordination import _today_start
 from sessions_directory import find_caller
-from sessions_files import _reading, _session_file, ask_stands_for, SessionFile, stuck_on_user
+from sessions_files import _reading, _session_file, _writing, ask_stands_for, SessionFile, stuck_on_user
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
 
 EXPORT_VERSION = 1  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION
@@ -25,6 +29,10 @@ STAMP_TEXT = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 EXPORT_USAGE = 'export prints data: sessions.py export --json [--project p<id>] [--since STAMP] [--with-text].'
+SNAPSHOT_NAME = 'cide-export.json'  # one file, the latest (design S1)
+SNAPSHOT_DEFAULT = FILES_DIR / 'export'  # under session-roles: never tracked (S2)
+SNAPSHOT_FOLDER_KEY = 'snapshot_folder'  # settings table: the folder as given, relative to the project root or absolute
+SNAPSHOT_RESET = 'none'  # `--folder none`: back to SNAPSHOT_DEFAULT
 
 _JOBS = ('SELECT jobs.id, jobs.title, jobs.origin, jobs.stage, jobs.project, jobs.phase, jobs.owner, jobs.owner_name, '
          'jobs.closed_how, jobs.created_at, jobs.stage_at, jobs.closed_at, jobs.set_aside, jobs.text FROM jobs '
@@ -202,3 +210,108 @@ def _waits_of(conn: store.Connection, file: SessionFile, names: Mapping[int, str
     else:  # answered (answered_stuck), or an open ask's item says it
         return found
     return [*found, (status.stuck_job, item)]
+
+
+# -- snapshot (j201, design docs/2026-11-27-export-snapshot-design.md) ---------------------------------------------
+
+def run_snapshot(root: Path, env: Mapping[str, str], now: datetime, folder: str | None, where: bool) -> int:
+    """`snapshot`: the default export written to <folder>/cide-export.json, read back and checked before it replaces
+    the previous file (S1, S3); `--folder` sets the folder first (S2), `--where` prints the path only. Exit 1 on a
+    failed check, the previous file kept. Inside or outside a session, as export."""
+    caller = find_caller(root, env, need_records=False)
+    if not caller.set_up:
+        raise Refusal(NOT_SET_UP)
+    project = caller.root
+    if folder is not None:
+        chosen = None if folder == SNAPSHOT_RESET else _folder_given(project, folder)
+        with _writing(project) as conn:
+            store.set_setting(conn, SNAPSHOT_FOLDER_KEY, chosen)
+    with _reading(project) as conn:
+        stored = store.get_setting(conn, SNAPSHOT_FOLDER_KEY) if conn is not None else None
+        target = _snapshot_folder(project, stored) / SNAPSHOT_NAME
+        if where:
+            print(target.as_posix())
+            return 0
+        data = export_data(conn, now, None, None, False)
+    chosen_folder = isinstance(stored, str)
+    if chosen_folder and not target.parent.is_dir():
+        raise Refusal(f'The snapshot folder {target.parent.as_posix()} is missing: make it, or set another with '
+                      f'sessions.py snapshot --folder PATH (--folder {SNAPSHOT_RESET}: the default).')
+    return _write_checked(target, data, make_folder=not chosen_folder)
+
+
+def _folder_given(project: Path, folder: str) -> str:
+    """--folder's value to store: an existing folder, absolute or relative to the project root; else a Refusal."""
+    if not folder.strip():
+        raise Refusal(f'--folder is a folder path, or {SNAPSHOT_RESET} for the default.')
+    given = Path(folder)
+    if not _snapshot_folder(project, given.as_posix()).is_dir():
+        raise Refusal(f'The folder {folder} is missing (a relative path is read from {project.as_posix()}): make it '
+                      'first; nothing was changed.')
+    return given.as_posix()
+
+
+def _snapshot_folder(project: Path, stored: object) -> Path:
+    if not isinstance(stored, str):
+        return project / SNAPSHOT_DEFAULT
+    given = Path(stored)
+    return given if given.is_absolute() else project / given
+
+
+def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
+    """Write to a temp file beside the target, read it back and check it (S3), then os.replace: a reader never sees
+    half a file. Any failure: the temp file removed, the previous file left in place, exit 1. `make_folder`: the
+    default folder, made when missing; a chosen one must exist."""
+    head = f'Snapshot: {target.as_posix()}'
+    temp: Path | None = None
+    try:
+        if make_folder:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(dir=target.parent, prefix='.cide-export-', suffix='.tmp')
+        temp = Path(name)
+        with os.fdopen(handle, 'wb') as file:
+            _write_all(file, (json.dumps(data) + '\n').encode('ascii'))
+            file.flush()
+            os.fsync(file.fileno())
+        try:
+            reason = _check(_read_back(temp), data)
+        except ValueError as error:  # not ASCII, not JSON
+            reason = f'the file read back does not parse ({error})'
+        if reason is None:
+            os.replace(temp, target)
+            temp = None
+    except OSError as error:
+        reason = f'could not write it ({error})'
+    finally:
+        if temp is not None:
+            with contextlib.suppress(OSError):
+                temp.unlink()
+    if reason is not None:
+        print(f'{head} not replaced; the previous file, if any, is kept. Check: FAIL {reason}')
+        return 1
+    print(f"{head} (as_of {data['as_of']}, {len(data['projects'])} projects, {len(data['jobs'])} jobs). Check: pass")
+    return 0
+
+
+def _write_all(file: IO[bytes], data: bytes) -> None:
+    file.write(data)  # one seam, so a test can fail a write midway
+
+
+def _read_back(path: Path) -> object:
+    return json.loads(path.read_text(encoding='ascii'))
+
+
+def _check(found: object, data: Mapping) -> str | None:
+    """What the file read back gets wrong against what was built; None when it matches (S3)."""
+    if not isinstance(found, dict):
+        return 'the file read back is not a JSON object'
+    version = found.get('schema_version')
+    if type(version) is not int or version != EXPORT_VERSION:
+        return f'schema_version is {version!r}, not {EXPORT_VERSION}'
+    if found.get('as_of') != data['as_of']:
+        return f"as_of is {found.get('as_of')!r}, not {data['as_of']}"
+    for key in ('projects', 'jobs'):
+        listed = found.get(key)
+        if not isinstance(listed, list) or len(listed) != len(data[key]):
+            return f'{key}: {len(listed) if isinstance(listed, list) else listed!r} read back, {len(data[key])} built'
+    return None
