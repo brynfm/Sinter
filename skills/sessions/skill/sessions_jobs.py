@@ -20,6 +20,7 @@ SKILL_STAGES = {'brainstorming': 'spec', 'writing-plans': 'plan', 'executing-pla
 BUILD_SKILLS = ('executing-plans', 'subagent-driven-development')
 REVIEW_SKILLS = tuple(name for name, stage in SKILL_STAGES.items() if stage == 'review')
 SCRIPTS = ('task-start', 'task-brief', 'task-done', 'review-package')  # the mod's PLAN_SCRIPTS
+FOLDER_FLAG_SCRIPTS = frozenset({'task-brief', 'review-package'})  # superpowers 7.0.2: optional `-C DIR` first
 RUNNERS = frozenset({'bash', 'sh', 'pwsh', 'powershell', 'cmd'})  # run a script named after their flags
 LINE_FLAGS = frozenset({'-c', '-command', '/c'})  # the runner runs the next word as a command line (R36)
 VALUE_FLAGS = frozenset({'-executionpolicy'})  # a runner flag whose value is the next word
@@ -263,7 +264,10 @@ def parse_shell(command: str, folder: Path) -> Shell:
                 if name == 'task-done' and '--' in args:
                     args = args[:args.index('--')]  # the test command after `--` is never matched (J5)
                     words = words[:1 + len(args)]
-                invocations.append(Invocation(name, tuple(args), here))
+                runs_in = here
+                if name in FOLDER_FLAG_SCRIPTS and len(args) > 1 and args[0] == '-C':
+                    runs_in, args = _resolved(here, args[1]), args[2:]  # `-C DIR` first: runs as if started in DIR
+                invocations.append(Invocation(name, tuple(args), runs_in))
             if name not in TEXT_TOOLS:
                 commands.append(tuple(words))
             ran.append(tuple(words))
