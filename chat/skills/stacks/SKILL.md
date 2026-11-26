@@ -47,7 +47,9 @@ missing here = not packed; say so, never guess its content.
      skill.
    - A web site or app for many users: [public-web-site](stacks/public-web-site.md); typed code
      [typescript-web](pieces/typescript-web.md); page checks [playwright-python](pieces/playwright-python.md) (needs a
-     machine with a browser; not in chat); hosting a public site the user owns: [vercel](pieces/vercel.md).
+     machine with a browser; not in chat); hosting a public site the user owns: [vercel](pieces/vercel.md);
+     a security test of the running app: [security-scanners](pieces/security-scanners.md) (scanners need a machine;
+     not in chat).
      An app that takes payments or sign-ins, one researched set (suggested): [nextjs](pieces/nextjs.md),
      [postgres-drizzle](pieces/postgres-drizzle.md), [better-auth](pieces/better-auth.md),
      [stripe-connect](pieces/stripe-connect.md).
