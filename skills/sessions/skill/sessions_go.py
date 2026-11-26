@@ -11,7 +11,7 @@ from pathlib import Path
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP, _unstuck
-from sessions_files import load_session_files, _own_key, _payload, _reading, SessionFile, _writing
+from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, _writing
 from sessions_agreement import _agreement_owner
 from sessions_coordination import (
     clearance, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text, project_coordinator)
@@ -85,7 +85,7 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
     code = _go_answer(root, env, now, caller, mine, previous, line, sender, state_of, number)
     if code == 0:
         _go_job(caller, mine, now, line, number)
-        print_decisions(caller.root, env, line)  # after the start is written; never changes `code`
+        once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
     return code
 
 

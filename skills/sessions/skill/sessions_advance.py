@@ -11,12 +11,13 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
                            State, UNKNOWN_ADDRESS, Who)
-from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, stuck_holds
+from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
-from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _ids_of, _item_row, _jobs,
-                          _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,
+from sessions_decisions import print_decisions
+from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
+                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,
                           _started_today, _take_back, _working)
 from sessions_pace import places_now
 from sessions_park import park_of
@@ -105,6 +106,7 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
         _save_coordinator(caller, {**data, 'plan': items, 'planLast': number}, f'add p{number}', now)
         place = '' if at is None else f' before {before}'
         print(f'Added p{number}{place}: {who.name}, {count} task{"s" if count > 1 else ""}: {line}.')
+        once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # final review I1
         return 0
 
 

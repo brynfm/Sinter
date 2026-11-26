@@ -7,8 +7,8 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl,
-                     me, project, put_file, title, wait_on, write_record, write_transcript)
+from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file,
+                     crew, decision_note, jsonl, me, project, put_file, title, wait_on, write_record, write_transcript)
 
 AT = '2026-10-06T19:00:00Z'
 
@@ -73,6 +73,19 @@ def test_plan_adds_lists_and_drops_items_and_never_reuses_an_id(tmp_path, capsys
     capsys.readouterr()
     assert plan(tmp_path) == 0
     assert capsys.readouterr().out == 'p1 pending guns 2: j1, j2\np3 pending ships 1: j3\n'
+
+
+def test_plan_add_prints_the_decisions_for_its_tasks_and_list_and_drop_none(tmp_path, capsys):
+    # j194 final review I1: plan add + advance is the coordinator's main grant path
+    setting(tmp_path)
+    path = decision_note(project(tmp_path))
+    capsys.readouterr()
+    assert plan(tmp_path, 'add', 'guns', 1, 'j1 redraw the logo') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ['Added p1: guns, 1 task: j1 redraw the logo.', DECISION_HEADER]
+    assert len(out) == 3 and out[2].startswith(f'{path} -- ')
+    assert plan(tmp_path) == 0 and plan(tmp_path, 'drop', item='p1') == 0
+    assert DECISION_HEADER not in capsys.readouterr().out
 
 
 def test_plan_add_before_an_item_goes_ahead_of_it_and_an_unknown_one_is_refused(tmp_path, capsys):
