@@ -476,15 +476,33 @@ def last_ask_id(project: Path) -> int:
 class _Writes:
     """A command's one write transaction on its own project's database (spec J8): claimed by _session_caller,
     begun at the command's first read or write of that project, committed when the command ends. `after_commit`:
-    input files the command consumed, deleted once what they said is saved."""
+    input files the command consumed, deleted once what they said is saved. `later`: advice printed once the
+    command's output is (once_saved), never holding the database's lock."""
     project: str | None = None
     folder: Path | None = None
     conn: store.Connection | None = None
     imported: list[Path] = dataclasses.field(default_factory=list)
     after_commit: list[Path] = dataclasses.field(default_factory=list)
+    later: list[Callable[[], None]] = dataclasses.field(default_factory=list)
 
 
 _WRITES: _Writes | None = None  # set by _in_scope for one command
+
+
+def once_saved(call: Callable[[], None]) -> None:
+    """Run `call` after the running command's commit and its output, outside its write transaction (j194 M4: a
+    library scan never holds the lock); now when no command runs. Its error never changes the command's result."""
+    if _WRITES is None:
+        _call_quietly(call)
+    else:
+        _WRITES.later.append(call)
+
+
+def _call_quietly(call: Callable[[], None]) -> None:
+    try:
+        call()
+    except Exception:  # noqa: BLE001 - advice after a saved command: the command's result stands
+        pass
 
 
 def _claim(project: Path) -> None:
@@ -713,7 +731,7 @@ def _in_scope(run: Callable[[], int]) -> int:
     commit so nothing says done that was not saved. A Refusal keeps what was written before it (as files did) and
     its output; any other exception rolls back and drops the output (final review I2), as a failed commit does."""
     global _WRITES
-    writes, buffer, show = _Writes(), io.StringIO(), False
+    writes, buffer, show, saved = _Writes(), io.StringIO(), False, False
     _WRITES = writes
     try:
         try:
@@ -727,12 +745,14 @@ def _in_scope(run: Callable[[], int]) -> int:
             _finish(writes, commit=False)
             raise
         _finish(writes, commit=True)
-        show = True
+        show = saved = True
         return code
     finally:
         _WRITES = None
         if show:
             sys.stdout.write(buffer.getvalue())
+        for call in writes.later if saved else ():
+            _call_quietly(call)
 
 
 def _former_ids(file: SessionFile, session_id: str) -> list[str]:

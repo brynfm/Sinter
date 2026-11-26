@@ -5,6 +5,7 @@ import pytest
 
 import sessions
 import sessions_decisions
+import sessions_files
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file,
                      crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
@@ -507,6 +508,23 @@ def test_go_result_unchanged_on_a_knowledge_error(tmp_path, capsys, monkeypatch)
                                                encoding='utf-8')
     monkeypatch.setattr(sessions_decisions, 'KNOWLEDGE_CANDIDATES', [lambda env: broken / 'knowledge.py'])
     assert go(tmp_path, 'Redraw the logo') == 0
+    assert capsys.readouterr().out == GO_LINE + '\n'
+    assert [start['task'] for start in read_file(tmp_path)['starts']] == ['Redraw the logo']
+
+
+def test_go_start_is_committed_when_the_lookup_raises(tmp_path, capsys, monkeypatch):
+    # j194 final review M4: the lookup runs after the command's commit, outside its write transaction
+    paced(tmp_path, grants={SID_A: GRANT})
+    decision_note(project(tmp_path))
+    held = []
+
+    def lookup(project_folder, env, words):
+        held.append(sessions_files._WRITES)
+        raise RuntimeError('lookup broke')
+
+    monkeypatch.setattr(sessions_decisions, 'decision_lines', lookup)
+    assert sessions_files._in_scope(lambda: go(tmp_path, 'Redraw the logo')) == 0
+    assert held == [None]  # no write transaction open while it ran
     assert capsys.readouterr().out == GO_LINE + '\n'
     assert [start['task'] for start in read_file(tmp_path)['starts']] == ['Redraw the logo']
 

@@ -25,7 +25,7 @@ from sessions_base import (
     Who)
 from sessions_agreement import _script_path
 from sessions_files import (
-    asks_on_user, stuck_on_user,
+    asks_on_user, once_saved, stuck_on_user,
     forget_session_file, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
@@ -326,7 +326,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     _print_kept(caller, kept_open)
-    print_decisions(caller.root, env, line)  # never changes the queue
+    once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
     return 0
 
 
@@ -369,7 +369,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     print(f'Queued for {who.name} as j{number}: {line}. It is in its backlog, from you; nothing was sent to wake it.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
-    print_decisions(caller.root, env, line)  # never changes the queue
+    once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
     return 0
 
 

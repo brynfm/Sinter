@@ -84,6 +84,17 @@ def test_a_failed_load_leaves_sys_modules_as_it_was(tmp_path, monkeypatch):  # r
     assert sys.modules['knowledge_notes'] is sibling and sessions_decisions.SEARCH_MODULE not in sys.modules
 
 
+def test_a_system_exit_from_the_knowledge_module_returns_nothing(tmp_path, monkeypatch):
+    # j194 final review M3: a SystemExit must not escape into the command's transaction
+    folder = project(tmp_path)
+    decision_note(folder)
+    knowledge = broken_install(tmp_path, 'raise SystemExit(2)\n')
+    monkeypatch.setattr(sessions_decisions, 'KNOWLEDGE_CANDIDATES', [lambda env: knowledge])
+    assert sessions_decisions.decision_lines(folder, env_of(tmp_path), 'Redraw the logo') == []
+    broken_install(tmp_path, 'import sys\ndef find_decisions(root, words):\n    sys.exit(3)\n')
+    assert sessions_decisions.decision_lines(folder, env_of(tmp_path), 'Redraw the logo') == []
+
+
 class ClosedPipe:
     """stdout of a console that encodes ASCII only and whose reader has gone: the first write of a non-ASCII text
     fails to encode, every write after fails with a broken pipe."""

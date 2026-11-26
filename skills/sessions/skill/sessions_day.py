@@ -27,7 +27,8 @@ from sessions_base import (
     REOPEN_WAIT_MINUTES, REQUEST_MAX_AGE, REQUEST_SKEW, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
     WEEK_DAYS, Who)
 from sessions_pace import places_now
-from sessions_files import load_session_files, _reading, SessionFile, _unlink_once_saved, write_atomic, _writing
+from sessions_files import (load_session_files, once_saved, _reading, SessionFile, _unlink_once_saved, write_atomic,
+                            _writing)
 from sessions_coordination import (
     AccountDay, Budget, _budget, _budget_data, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record,
     _pause_text, plan_items, _plan_named, project_coordinator, _same_window, _save_coordinator, _spent_text, _tomorrow,
@@ -896,7 +897,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     _save_coordinator(caller, {**coordinator.data, 'grants': grants, 'released': released},
                       f'clear {who.name} for {what}', now)
     print(f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
-    print_decisions(caller.root, env, _grant_words(caller.root, line))  # never changes the grant
+    once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 
 

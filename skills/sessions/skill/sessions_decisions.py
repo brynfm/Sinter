@@ -1,6 +1,7 @@
-"""The owner's recorded decisions that match a piece of work (j194 D4): go, grant and queue print them under one
-header. The lookup is the knowledge skill's (knowledge_search.find_decisions), loaded from knowledge.py's folder; no
-copy of its rules here. A knowledge error never changes the calling command's result: no lines, nothing printed."""
+"""The owner's recorded decisions that match a piece of work (j194 D4): go, grant, plan add and queue print them
+under one header once the command is saved (sessions_files.once_saved). The lookup is the knowledge skill's
+(knowledge_search.find_decisions), loaded from knowledge.py's folder; no copy of its rules here. A knowledge error
+never changes the calling command's result: no lines, nothing printed."""
 from __future__ import annotations
 
 import importlib.util
@@ -65,7 +66,9 @@ def decision_lines(project: Path, env: Mapping[str, str], words: str) -> list[st
         if module is None:
             return []
         return [str(hit.line) for hit in module.find_decisions(project, words)]
-    except Exception:  # noqa: BLE001 - go runs before every task: a broken lookup must never stop one
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # noqa: BLE001 - go runs before every task: a broken lookup, SystemExit too, never stops one
         return []
 
 
