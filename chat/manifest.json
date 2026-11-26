@@ -2175,11 +2175,6 @@
       "why": "an example link in the format's sample map, not a packed file"
     },
     {
-      "file": "skills/subagent-driven-development/SKILL.md",
-      "term": "scripts/sdd-workspace",
-      "why": "a bracketed transcript line that already runs it through bash"
-    },
-    {
       "file": "skills/receiving-code-review/SKILL.md",
       "term": "replies",
       "why": "the last segment of a GitHub API path in a gh command, not a slash command"
