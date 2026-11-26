@@ -17,8 +17,9 @@ diagram must match the code (it reads the repo and its checks fail on what it ca
 ## Not for
 
 A dashboard (archify's own rule). A page to publish on claude.ai: the Artifact tool. A diagram inside a markdown
-document that must diff in git: Mermaid text in the document. A quick answer in chat. Never add archify's
-`[archify explainer: ...]` opt-in line to a project's rules: it makes every answer a candidate page.
+document that must diff in git: Mermaid text in the document. A quick answer in chat. A page nobody asked for: from
+3.3 its default explainer mode, `proactive`, makes one unasked for a complex flow, diagnosis, comparison, report or
+plan; Setup's rules line sets `on-demand` (pages only on request). Never `always-on`.
 
 ## Needs
 
@@ -43,8 +44,12 @@ document that must diff in git: Mermaid text in the document. A quick answer in 
 Node present. From the project root, on the user's yes (an existing `.claude/skills/archify/`: see Update):
 - `curl -fL -o archify.zip https://github.com/tt-a1i/archify/releases/latest/download/archify.zip`
 - `python -m zipfile -e archify.zip .claude/skills/` (writes `.claude/skills/archify/`), then delete `archify.zip`
-- keep both out of commits unless the project wants them: add `.claude/skills/archify/` and `.archify/` to
-  `.git/info/exclude`
+- write `.claude/rules/archify.md` (no frontmatter: every session loads it) holding this one line:
+  `[archify explainer: on-demand] Make Archify explainer pages only when I ask for one.`
+  Its SKILL.md puts a mode change in the global `~/.claude/CLAUDE.md`, which reaches every project: the user
+  changes the mode in this file instead
+- keep them out of commits unless the project wants them: add `.claude/skills/archify/`, `.claude/rules/archify.md`
+  and `.archify/` to `.git/info/exclude`
 - the user does not want the daily update check: `"env": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}` in
   `.claude/settings.local.json`
 
@@ -55,6 +60,7 @@ user downloads `archify.zip` from the release page and puts it in the project ro
 
 `node .claude/skills/archify/bin/archify.mjs doctor` exits 0 and names the browser it found. New session: the skill
 `archify` is listed. `node .claude/skills/archify/bin/archify.mjs demo .archify/demo` writes a diagram that opens.
+`.claude/rules/archify.md` holds the `[archify explainer: on-demand]` line.
 
 ## Update
 
@@ -64,5 +70,6 @@ then restart the session.
 
 ## Remove
 
-From the project root: delete `.claude/skills/archify/`, its line in `.git/info/exclude`, and the `env` line if set.
+From the project root: delete `.claude/skills/archify/`, `.claude/rules/archify.md`, their lines in
+`.git/info/exclude`, and the `env` line if set.
 `.archify/` holds the user's diagrams: ask before deleting it.
