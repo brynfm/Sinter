@@ -1,15 +1,22 @@
 """`export --json` (j199, spec docs/2026-11-26-export-json-spec.md): one versioned JSON object of the project's
 projects and jobs for outside readers; its contract pinned here (D14): keys, their order and types, value sets."""
+import ast
+import importlib
 import inspect
 import json
+import re
+from pathlib import Path
 
 import pytest
 
 import sessions
+import sessions_base
 import sessions_projects
 import sessions_store as store
+import sessions_work
 from helpers import NOW, SID_A, SID_B, SID_C, cli, crew, me, project
 from test_delivery_projects import linked_setting, new_project, new_task, run, ships
+from test_external_clear import NL, cleared, crewed, send  # noqa: F401 (crewed: a fixture)
 from test_project_json import setting as dropped_setting
 
 TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs']
@@ -344,3 +351,262 @@ def test_current_db_bytes_unchanged(tmp_path, capsys):
     export(tmp_path, capsys, '--with-text')
     assert database(tmp_path).read_bytes() == before
     assert sorted(path.name for path in database(tmp_path).parent.iterdir()) == folder
+
+
+# -- which jobs; merged_into (D9, D10) -----------------------------------------------------------------------------
+
+def by_id(found):
+    return {job['id']: job for job in found['jobs']}
+
+
+def merged_pair(root, capsys):
+    """guns's j1 and j2; j2 merged into j1 through the CLI."""
+    crew(root)
+    new_task(root, capsys, 'Fit the gun')
+    new_task(root, capsys, 'Load the gun')
+    run(root, capsys, 'job', 'j2', '--merge', 'j1')
+
+
+def merge_note(root, note):
+    """j2's newest history note (its merge) rewritten by hand."""
+    edit(root, ('UPDATE job_history SET note = ? WHERE rowid = (SELECT MAX(rowid) FROM job_history WHERE job = 2)',
+                (note,)))
+
+
+def later_note(root, note):
+    """A newer history row for j2 holding `note`."""
+    edit(root, ("INSERT INTO job_history (job, stage, at, by, note) VALUES (2, 'intake', '2026-10-06T21:00:00Z', "
+                "'command', ?)", (note,)))
+
+
+def test_job_without_project_listed(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)  # guns's j4 in no project; ships owns j3
+    conn = store.connect(database(tmp_path))
+    try:
+        store.begin_write(conn)
+        store.forget_session(conn, SID_B, '2026-10-06T21:00:00Z')  # ships forgotten: its open j3 closed dropped
+        store.commit(conn)
+    finally:
+        conn.close()
+    edit(tmp_path, ("UPDATE sessions SET name = 'guns' WHERE conversation_id = ?", (SID_A,)),
+         ("UPDATE sessions SET name = 'ships' WHERE conversation_id = ?", (SID_B,)))  # names as the database holds
+    jobs = by_id(export(tmp_path, capsys))
+    assert sorted(jobs) == [1, 2, 3, 4]
+    assert (jobs[4]['project'], jobs[4]['phase'], jobs[4]['closed_how'], jobs[4]['owner']) == (None, None, None, 'guns')
+    assert (jobs[3]['project'], jobs[3]['closed_how'], jobs[3]['owner']) == (1, 'dropped', 'ships')
+
+
+def test_dropped_and_merged_listed(tmp_path, capsys):
+    merged_pair(tmp_path, capsys)
+    new_task(tmp_path, capsys, 'Spare idea')
+    run(tmp_path, capsys, 'job', 'j3', 'drop')
+    jobs = by_id(export(tmp_path, capsys))
+    assert sorted(jobs) == [1, 2, 3]
+    assert (jobs[2]['closed_how'], jobs[2]['counted'], jobs[2]['merged_into']) == ('merged', False, 1)
+    assert (jobs[3]['closed_how'], jobs[3]['counted'], jobs[3]['merged_into']) == ('dropped', False, None)
+    assert jobs[2]['closed_at'] and jobs[3]['closed_at']
+    assert (jobs[1]['closed_how'], jobs[1]['counted'], jobs[1]['merged_into']) == (None, True, None)
+
+
+def test_merge_note_round_trips(tmp_path, capsys):
+    merged_pair(tmp_path, capsys)
+    found = export(tmp_path, capsys, '--with-text')
+    written = by_id(found)[2]['history'][-1]['note']
+    assert written == sessions_base.MERGE_NOTE.format(target=1) == 'merged into j1'
+    assert sessions_base.MERGE_NOTE_PATTERN.pattern == 'merged into j([1-9][0-9]*)'
+    match = sessions_base.MERGE_NOTE_PATTERN.fullmatch(written)
+    assert match is not None and int(match.group(1)) == 1
+    assert by_id(found)[2]['merged_into'] == 1
+    assert 'merged into j' not in inspect.getsource(sessions_work)  # the writer goes through MERGE_NOTE
+
+
+def test_merge_with_why_refused(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    new_task(tmp_path, capsys, 'Load the gun')
+    assert cli(tmp_path, 'job', 'j2', '--merge', 'j1', '--why', 'same work', **me(tmp_path)) == 2
+    assert '--why is the reason for a drop' in capsys.readouterr().out
+    assert [job['closed_how'] for job in export(tmp_path, capsys)['jobs']] == [None, None]
+
+
+@pytest.mark.parametrize('note', ['Merged into j1', 'merged into j01', 'merged into j0', 'merged into j1 and j3',
+                                  ' merged into j1', 'merged into j1' + NL, 'merged into ' + chr(0x0661), 'merged'])
+def test_unparsable_merge_note_null(tmp_path, capsys, note):
+    merged_pair(tmp_path, capsys)
+    merge_note(tmp_path, note)
+    assert by_id(export(tmp_path, capsys))[2]['merged_into'] is None
+
+
+def test_newest_parsable_merge_note_wins(tmp_path, capsys):
+    merged_pair(tmp_path, capsys)
+    new_task(tmp_path, capsys, 'Spare idea')  # j3
+    later_note(tmp_path, 'not a merge note')
+    assert by_id(export(tmp_path, capsys))[2]['merged_into'] == 1  # the older note that parses
+    later_note(tmp_path, 'merged into j3')
+    assert by_id(export(tmp_path, capsys))[2]['merged_into'] == 3  # by rowid, newest
+
+
+def test_missing_target_null(tmp_path, capsys):
+    merged_pair(tmp_path, capsys)
+    merge_note(tmp_path, 'merged into j99')
+    assert by_id(export(tmp_path, capsys))[2]['merged_into'] is None
+    merge_note(tmp_path, 'merged into j1')
+    later_note(tmp_path, 'merged into j99')  # newer, but names no job: the older one stands
+    assert by_id(export(tmp_path, capsys))[2]['merged_into'] == 1
+
+
+def test_reopened_then_done_merged_into_null(tmp_path, capsys):
+    merged_pair(tmp_path, capsys)
+    run(tmp_path, capsys, 'job', 'j2', 'reopen')
+    jobs = by_id(export(tmp_path, capsys))
+    assert (jobs[2]['closed_how'], jobs[2]['merged_into']) == (None, None)
+    run(tmp_path, capsys, 'job', 'j2', 'done')
+    found = export(tmp_path, capsys, '--with-text')
+    assert (by_id(found)[2]['closed_how'], by_id(found)[2]['merged_into']) == ('done', None)
+    assert 'merged into j1' in [item['note'] for item in by_id(found)[2]['history']]  # the note kept, not read
+
+
+def test_external_uncleared_excluded_cleared_included_clean_title(crewed, capsys):
+    kept = cleared(crewed)
+    hidden = send(crewed, 'Second outside' + NL + 'Its body.')
+    edit(crewed, ('UPDATE jobs SET title = ? WHERE id = ?', (' ' + NL + 'Fix' + chr(0x202e) + ' the gun', kept)))
+    capsys.readouterr()  # the filing and clearing lines
+    jobs = export(crewed, capsys)['jobs']
+    assert hidden not in [job['id'] for job in jobs]
+    assert [(job['id'], job['origin'], job['title']) for job in jobs] == [(kept, 'external', 'Fix the gun')]
+
+
+# -- the numbers project --json shows (D8) -------------------------------------------------------------------------
+
+def same_as_project_json(root, capsys, found):
+    for shown in found['projects']:
+        alone = json.loads(run(root, capsys, 'project', shown['handle'], '--json'))
+        for key in ('state', 'percent', 'done', 'counted', 'phases'):
+            assert shown[key] == alone[key], (shown['handle'], key)
+
+
+def test_percent_null_all_dropped_state_matches_project_json(tmp_path, capsys):
+    crew(tmp_path)
+    new_project(tmp_path, capsys)
+    for title, phase in (('Pick the product', 'design'), ('Fit the rule', 'build')):
+        new_task(tmp_path, capsys, title)
+        run(tmp_path, capsys, 'job', '--project', 'p1', '--phase', phase)
+    run(tmp_path, capsys, 'job', 'j1', 'drop')
+    run(tmp_path, capsys, 'job', 'j2', 'drop')
+    found = export(tmp_path, capsys)
+    [shown] = found['projects']
+    assert (shown['percent'], shown['done'], shown['counted']) == (None, 0, 0)
+    same_as_project_json(tmp_path, capsys, found)
+
+
+def test_percent_phases_state_match_project_json(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)  # p1: on its dates, a task done
+    new_project(tmp_path, capsys, name='Fleet')  # p2: no tasks yet
+    new_project(tmp_path, capsys, name='Map', due='')  # p3: no date
+    new_task(tmp_path, capsys, 'Raise the hills')  # j5
+    run(tmp_path, capsys, 'job', '--project', 'p3', '--phase', 'analysis')
+    new_project(tmp_path, capsys, name='Old', due='2026-02-01')  # p4: past its due, a task open
+    new_task(tmp_path, capsys, 'Late task')  # j6
+    run(tmp_path, capsys, 'job', '--project', 'p4', '--phase', 'rollout')
+    found = export(tmp_path, capsys)
+    assert len({shown['state'] for shown in found['projects']}) == 4  # four different states compared
+    same_as_project_json(tmp_path, capsys, found)
+
+
+# -- orders (D8, D9) -----------------------------------------------------------------------------------------------
+
+def test_orders(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)  # p1: j1, j2 design, j3 build after j2; j4 in no project
+    new_project(tmp_path, capsys, name='Fleet')  # p2
+    new_task(tmp_path, capsys, 'Ship it')  # j5, p1 rollout
+    run(tmp_path, capsys, 'job', '--project', 'p1', '--phase', 'rollout')
+    new_task(tmp_path, capsys, 'Loose end')  # j6, in p1, no phase
+    edit(tmp_path, ('UPDATE jobs SET project = 1, phase = NULL WHERE id = 6', ()))
+    run(tmp_path, capsys, 'job', 'j3', '--after', 'j4,j2')
+    run(tmp_path, capsys, 'project', 'p1', '--name', 'Secrets vault')  # p1's second history row
+    late = '2026-12-31T00:00:00Z'  # the first history rows stamped last: rowid order differs from stamp order
+    edit(tmp_path, ('UPDATE job_history SET at = ? WHERE rowid = (SELECT MIN(rowid) FROM job_history WHERE job = 1)',
+                    (late,)),
+         ('UPDATE project_history SET at = ? WHERE rowid = (SELECT MIN(rowid) FROM project_history WHERE project = 1)',
+          (late,)))
+    found = export(tmp_path, capsys)
+    assert [shown['id'] for shown in found['projects']] == [1, 2]
+    assert [job['id'] for job in found['jobs']] == [1, 2, 3, 4, 5, 6]
+    shown = found['projects'][0]
+    assert [phase['phase'] for phase in shown['phases']] == ['design', 'build', 'rollout', None]
+    assert by_id(found)[3]['after'] == [2, 4]
+    conn = store.connect(database(tmp_path))
+    try:
+        job_steps = [row['at'] for row in conn.execute('SELECT at FROM job_history WHERE job = 1 ORDER BY rowid')]
+        project_steps = [row['at'] for row in conn.execute('SELECT at FROM project_history WHERE project = 1 '
+                                                           'ORDER BY rowid')]
+    finally:
+        conn.close()
+    assert len(job_steps) > 1 and job_steps[0] == late and len(project_steps) > 1 and project_steps[0] == late
+    assert [item['at'] for item in by_id(found)[1]['history']] == job_steps
+    assert [item['at'] for item in shown['history']] == project_steps
+
+
+# -- the history promise (D14) -------------------------------------------------------------------------------------
+
+KEPT_TABLES = ('jobs', 'job_history', 'projects', 'project_history')
+DELETE_KEPT = re.compile('DELETE[ ]+FROM[ ]+["]?(jobs|job_history|projects|project_history)(?![A-Za-z0-9_])', re.I)
+
+
+def _formatted_delete(node):
+    """An f-string `DELETE FROM {name}`: that name ('' when the formatted part is no plain name); else None."""
+    if not (isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.Constant)):
+        return None
+    if not ' '.join(str(node.values[0].value).split()).upper().endswith('DELETE FROM'):
+        return None
+    part = node.values[1]
+    return part.value.id if isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Name) else ''
+
+
+def _resolved(node, module):
+    """The table names a loop's iterable holds: string literals, names and starred names read from `module`."""
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return [name for item in node.elts for name in _resolved(item, module)]
+    if isinstance(node, ast.Starred):
+        return _resolved(node.value, module)
+    if isinstance(node, ast.Constant):
+        return [node.value]
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        value = module
+        for part in ast.unparse(node).split('.'):
+            value = getattr(value, part)
+        return list(value) if isinstance(value, (tuple, list, frozenset, set)) else ['?']
+    return ['?']
+
+
+def deleted_tables(source, module_name):
+    """Every table an f-string DELETE FROM in `source` can name, through the loop it formats; '?' for one not
+    resolved (outside a loop over its name, or an iterable not read)."""
+    tree = ast.parse(source)
+    found, placed = [], set()
+    for loop in ast.walk(tree):
+        if isinstance(loop, ast.For) and isinstance(loop.target, ast.Name):
+            for node in ast.walk(loop):
+                if _formatted_delete(node) == loop.target.id and id(node) not in placed:
+                    placed.add(id(node))
+                    found.extend(_resolved(loop.iter, importlib.import_module(module_name)))
+    found.extend('?' for node in ast.walk(tree) if _formatted_delete(node) is not None and id(node) not in placed)
+    return found
+
+
+def test_no_delete_from_kept_tables():
+    # the scanner itself: a planted loop and a planted statement are both caught
+    planted = ("for table in ('waits', 'jobs'):" + NL + "    conn.execute(f'DELETE FROM {table} WHERE session = ?')"
+               + NL + "conn.execute(f'DELETE FROM {name}')" + NL)
+    assert deleted_tables(planted, 'sessions_store') == ['waits', 'jobs', '?']
+    assert DELETE_KEPT.search("conn.execute('delete from  Job_History WHERE job = ?')")
+    assert not DELETE_KEPT.search("conn.execute('DELETE FROM jobs_old')")
+    folder = Path(sessions.__file__).resolve().parent
+    every = {}
+    for path in sorted(folder.glob('*.py')):
+        source = path.read_text(encoding='utf-8')
+        assert DELETE_KEPT.search(source) is None, path.name
+        every[path.name] = deleted_tables(source, path.stem)
+    assert {'statuses', 'ask_answers', 'former_ids'} <= set(every['sessions_store.py'])  # its two loops were read
+    for name, tables in every.items():
+        assert '?' not in tables and not set(tables) & set(KEPT_TABLES), (name, tables)

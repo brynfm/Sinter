@@ -1080,6 +1080,9 @@ def _stuck_kind(status: Status | None) -> str:
 
 
 JOB_HANDLE = re.compile(r'j([1-9][0-9]{0,8})')
+_MERGE_TEXT = 'merged into j'  # no regex special in it: the pattern below takes it as is
+MERGE_NOTE = _MERGE_TEXT + '{target}'  # a merge's history note; export reads merged_into back from it (j199 D10)
+MERGE_NOTE_PATTERN = re.compile(_MERGE_TEXT + '([1-9][0-9]*)')
 
 
 def grant_job_ids(tasks: str) -> frozenset[int]:
