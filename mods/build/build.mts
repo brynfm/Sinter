@@ -12,8 +12,8 @@ import * as nodeModule from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type * as TS from 'typescript'
 import {
-  cacheDir, download, ensureCache, extractTgz, hashText, manifestText, orphans, ownFolderDiagnostic, stripEmit, typeOnly,
-  writeIfChanged, type LockPackage,
+  cacheDir, download, ensureCache, extractTgz, hashText, joinParts, manifestText, orphans, ownFolderDiagnostic, stripEmit,
+  typeOnly, writeIfChanged, type LockPackage,
 } from './lib.mts'
 
 type Ts = typeof TS
@@ -25,6 +25,8 @@ const MODS = path.dirname(BUILD)
 const BUILD_CONFIG = 'build/tsconfig.json'
 const EMITTING = ['vscode-board/tsconfig.json', 'coordinator/dashboard/tsconfig.json', 'coordinator/roadmap/tsconfig.json', 'cide-look/tsconfig.json']
 const PROGRAMS = [BUILD_CONFIG, ...EMITTING]
+// A program of classic-script parts -> the one file its page loads (joinParts); parts in its tsconfig `files` order.
+const JOINED: Record<string, string> = { 'coordinator/dashboard/tsconfig.json': 'app.js' }
 const BUILD_INPUTS = ['build/lock.json', 'build/build.mts', 'build/lib.mts']
 const MANIFEST = 'build/built.json'
 
@@ -81,16 +83,20 @@ const check = (ts: Ts, config: string, cache: string, strip: (code: string) => s
   if (problems.length > 0 || !EMITTING.includes(config)) return { problems, outputs: [] }
   const inputs = [...ours.map(file => fromMods(file.fileName)), config, ...BUILD_INPUTS]
   const outputs: Output[] = []
+  const joined = JOINED[config]
+  const parts: { name: string; text: string }[] = []
   for (const root of parsed.fileNames) {
     const file = program.getSourceFile(root)
     if (!file || typeOnly(ts, file)) continue
     try {
       const text = stripEmit(fs.readFileSync(root, 'utf8'), path.basename(root), strip)
-      outputs.push({ path: root.replace(/\.ts$/, '.js'), text, inputs })
+      if (joined) parts.push({ name: path.basename(root), text })
+      else outputs.push({ path: root.replace(/\.ts$/, '.js'), text, inputs })
     } catch (error) {
       problems.push(`${fromMods(root)}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+  if (joined && parts.length > 0) outputs.push({ path: path.join(folder, joined), text: joinParts(parts), inputs })
   return { problems, outputs }
 }
 

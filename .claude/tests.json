@@ -241,7 +241,7 @@
       "budget_seconds": 10,
       "paths": ["mods/cide-look/**"],
       "inputs": ["mods/build/make_themes.py", "mods/build/palette.json", "mods/build/theme-template.json",
-                 "mods/coordinator/dashboard/style.css", "mods/coordinator/dashboard/app.ts",
+                 "mods/coordinator/dashboard/style.css", "mods/coordinator/dashboard/*.ts", "mods/coordinator/dashboard/tsconfig.json",
                  "mods/coordinator/roadmap/style.css", "mods/coordinator/roadmap/app.ts",
                  "mods/vscode-board/extension.ts"],
       "command": ["{node}", "--test", "mods/cide-look/test/contrast.test.js", "mods/cide-look/test/look.test.js",
