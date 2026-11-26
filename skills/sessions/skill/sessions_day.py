@@ -1016,7 +1016,7 @@ def run_park(root: Path, env: Mapping[str, str], now: datetime, session: str | N
         if found is None:
             print(f'{who.name} is not parked.')
             return 0
-        ids = _ids_of(directory, who.session_id)  # park's take-back stamped it: kept, never ready again (_ready)
+        ids = _ids_of(directory, who.session_id)  # park's take-back stamped it: dropped, else not ready ACTIVE_MINUTES
         released = {sid: _stamp(moment) for sid, moment in _releases(coordinator).items() if sid not in ids}
         _save_coordinator(caller, {**data, **({'released': released} if 'released' in data else {}),
                                    **({'parks': kept} if kept else {})}, f'unpark {who.name}', now)

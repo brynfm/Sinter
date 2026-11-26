@@ -28,6 +28,12 @@ def _handles(numbers) -> str:
     return ', '.join(f'j{number}' for number in numbers)
 
 
+def _hand_releases(coordinator: Coordinator, now: datetime) -> dict[str, datetime]:
+    """The hand releases (`grant SESSION --count 0`) that still hold: the last ACTIVE_MINUTES. An older stamp holds
+    nothing; it stays until the next grant prunes it (j191: one take-back of every session kept all from ready 22 h)."""
+    return {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+
+
 def _holds(project: Path, job: int) -> list[int]:
     """The open jobs `job` waits on."""
     with _reading(project) as conn:
@@ -181,7 +187,7 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         filling = day is not None and day.open and not day.paused_at(now)
         files = load_session_files(caller.root)
         blockers: list[tuple[dict, str]] = []
-        hand = {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+        hand = _hand_releases(coordinator, now)
 
         def working(over: Coordinator) -> list[Row]:
             holding = []
@@ -335,8 +341,9 @@ def _room(day: Day, coordinator: Coordinator, directory: Directory, files: Mappi
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
            now: datetime, per_job: bool = False) -> bool:
     """decide.ts's `ready`, simply: next jobs of its own or queued work not held, no clearance left, not busy (its
-    ending Done turn apart), not waiting on anyone, not released by hand, no wait, not parked. `per_job` (autonomous,
-    j68 T5): an ask or stuck line tied to a job holds only that job, so the session is ready for its others."""
+    ending Done turn apart), not waiting on anyone, not released by hand within ACTIVE_MINUTES, no wait, not parked.
+    `per_job` (autonomous, j68 T5): an ask or stuck line tied to a job holds only that job, so the session is ready
+    for its others."""
     record, file = row.record, directory.files.get(row.session_id)
     if record is None or row.empty or file is None or row.coordinator or (
             caller.own is not None and record.pid == caller.own.pid) or (
@@ -357,7 +364,7 @@ def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[i
     on_someone = ((stuck and (stuck_job is None or not per_job)) or bool(untied_asks)
                   or record.status == 'waiting')
     return ((own_next or queued) and not _clearance_of(coordinator, row, file)[1] and not busy and not on_someone
-            and row.session_id not in _releases(coordinator) and file.waiting is None)
+            and row.session_id not in _hand_releases(coordinator, now) and file.waiting is None)
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,
@@ -375,7 +382,7 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     items = [entry for entry in plan_items(coordinator.data) if entry['state'] == 'pending']
     jobs, held = _jobs(caller.root, [n for entry in items for n in _named(entry['tasks'])])
     per_job = read_mode(caller.root) == AUTONOMOUS
-    hand = {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+    hand = _hand_releases(coordinator, now)
 
     def closed(number: int) -> bool:
         return number not in jobs or jobs[number]['closed_at'] is not None

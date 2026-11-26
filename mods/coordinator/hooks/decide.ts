@@ -599,7 +599,7 @@ export const decide = (inputs: Inputs): Decision => {
       !s.cleared?.left &&
       !s.isBusy &&
       !waits(s) &&
-      s.releasedAt === null &&
+      !(s.releaseHolds ?? s.releasedAt !== null) && // j191: holds ACTIVE_MINUTES; older sessions.py: any stamp
       s.waitsOn === null,
   )
   // Room for a grant (q3): `grant` refuses past the day's total, counting what started and what is cleared but not

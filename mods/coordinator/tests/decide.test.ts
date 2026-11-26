@@ -268,6 +268,13 @@ describe('free place', () => {
     expect(keys(decide(inputs(b)).wake).includes('free')).toBe(false)
   })
 
+  // j191: releasedAt stays raw; the board's releaseHolds says whether the stamp still holds (ACTIVE_MINUTES)
+  test('a release the board says no longer holds leaves the session ready', () => {
+    const old = { releasedAt: '2026-10-12T18:05:59Z' }
+    expect(keys(decide(inputs(board([ready('a', { ...old, releaseHolds: false })], { working: 1 }))).wake)).toEqual(['free'])
+    expect(decide(inputs(board([ready('a', { ...old, releaseHolds: true })], { working: 1 }))).wake).toBeNull()
+  })
+
   test('no room under the day total wakes nobody: grant would refuse (q3)', () => {
     const busy = (left: number) => session('sound', { cleared: cleared(left), isBusy: true, state: 'busy', idleMinutes: null })
     expect(decide(inputs(board([ready('ships')], { working: 1, total: 5, started: 5 }))).wake).toBeNull()
