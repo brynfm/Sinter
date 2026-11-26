@@ -38,11 +38,15 @@ import {
 import { drawPane } from './panedraw.tsx'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
+import {
+  configFolder, EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript, STATUS_LINE_TIMEOUT_MS,
+} from './run.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
 import { refreshesStatusLine } from './statusline.ts'
-import { isRunning, parsePrograms, type Platform, psNames, tasklistNames, toastCommand } from './toast.ts'
+import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand } from './toast.ts'
+export { STATUS_LINE_TIMEOUT_MS } from './run.ts' // tests/register.test.ts reads it
 
 const ROLE_RECHECK_MS = 10 * MIN
 const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
@@ -80,8 +84,6 @@ const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: o
 const REQUESTS_KEPT = 5
 const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
 const EVENT_RETRY_MS = 2_000
-const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wait is no failure (R29)
-export const STATUS_LINE_TIMEOUT_MS = 20_000 // tests/register.test.ts reads it
 // One heartbeat (the user, 2026-10-23): while this mod beats for the coordinator (its board read this recent, coordinator.md
 // §7), a /loop tick ends its /loop: the mod deletes the job itself (CronList, CronDelete; only when the permission check
 // allows both, so no dialog) and the tick tells the model so. A tick finding no such job (queued or overlapping, its
@@ -323,10 +325,6 @@ const readingFrom = (value: unknown): Reading | null => {
   return { at: raw.at, sevenDay: usage(raw.sevenDay), fiveHour: usage(raw.fiveHour) }
 }
 
-// The project root, never the working directory: a shell `cd` moves the latter (2026-10-14: the coordinator's
-// `cd .claude/session-roles` stopped the board for good).
-const projectRoot = async ($: EngineInterface) => slashes(await $.session.root())
-
 const agreement: Step = async $ => {
   const found = await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)
   if (found && live.agreed === false && !live.toolRegistered) registerSessionsTool($) // j159: set up since this session started; j164: once
@@ -334,40 +332,10 @@ const agreement: Step = async $ => {
   return found ? undefined : AGREEMENT_RECHECK_MS
 }
 
-// Windows names itself in OS; elsewhere `uname -s` says Linux or Darwin.
-const platformOf = async ($: EngineInterface): Promise<Platform> => {
-  if ((await $.env.get('OS')) === 'Windows_NT') return 'windows'
-  const ran = await $.process.run(['uname', '-s'], { timeoutMs: 15_000 })
-  const name = ran.stdout.trim()
-  return name === 'Linux' ? 'linux' : name === 'Darwin' ? 'mac' : 'other'
-}
-
-// The /sessions skill's own rule: `python` on Windows, `python3` elsewhere.
-const python = () => (live.platform === 'windows' ? 'python' : 'python3')
-
-// sessions.py tells sessions apart by Claude Code's process id, which a mod's child does not inherit: the
-// child's parent is the engine, so a python child's getppid() is it (probe, 2026-10-13). Read once, by the first
-// tick, measure or event: a reading or call before the first tick needs it too (R32).
-const readPid = async ($: EngineInterface) => {
-  if (live.platform === null) live.platform = await platformOf($)
-  if (live.pid === null) {
-    const ran = await $.process.run([python(), '-c', 'import os;print(os.getppid())'], { timeoutMs: 15_000 })
-    live.pid = ran.stdout.trim() || null
-  }
-}
-
 const enginePid: Step = async $ => {
   await readPid($)
   return undefined
 }
-
-const configFolder = async ($: EngineInterface) => {
-  const home = slashes((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '')
-  return slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)
-}
-
-// Where the /sessions installer puts the skill: CLAUDE_CONFIG_DIR, else ~/.claude.
-const sessionsScript = async ($: EngineInterface) => `${await configFolder($)}/skills/sessions/sessions.py`
 
 // Once a day per project, by any of its sessions: `sessions.py backup` copies the database to
 // session-roles/backup/ (seven kept). Marked before it runs, so a failing backup waits a day. Never stops the tick.
@@ -427,19 +395,6 @@ const tokens: Step = async $ => {
     await note($, `tokens failed: ${String(error).slice(0, 160)}`)
   }
   return undefined
-}
-
-// sessions.py run as this session: its id and Claude Code's process id say who asks (the coordinator's commands
-// refuse anyone else).
-const runSessions = async ($: EngineInterface, args: string[], timeoutMs = 60_000, stdin?: string) => {
-  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id() }
-  if (live.pid) env.CLAUDE_PID = live.pid
-  return $.process.run([python(), await sessionsScript($), ...args], {
-    cwd: await projectRoot($),
-    env,
-    timeoutMs,
-    ...(stdin === undefined ? {} : { stdin }),
-  })
 }
 
 // The usage budget (spec B3): a reading on the board newer than the ledger's goes to `sessions.py budget`, which
