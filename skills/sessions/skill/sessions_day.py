@@ -782,12 +782,15 @@ def reopen_failed(project: Path, now: datetime) -> set[str]:
 
 
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
-    """A place holder's name and why it holds one: `guns: busy`, `ships: you spoke at 15:20`."""
+    """A place holder's name and why it holds one: `guns: busy`, `ships: the user spoke at 15:20, holds to 15:30`
+    (j191: `you spoke` read as the coordinator's own message; the hold lapses ACTIVE_MINUTES on)."""
     name = row.name or row.short_id
     place = _place(coordinator, row, directory, now)
-    if place == 'spoken':
-        spoken = _spoken(directory.files.get(row.session_id), now)
-        return f'{name}: you spoke at {spoken.astimezone().strftime("%H:%M")}'
+    spoken = _spoken(directory.files.get(row.session_id), now) if place == 'spoken' else None
+    if spoken is not None:
+        lapse = spoken + timedelta(minutes=ACTIVE_MINUTES)
+        return (f'{name}: the user spoke at {spoken.astimezone().strftime("%H:%M")}, '
+                f'holds to {lapse.astimezone().strftime("%H:%M")}')
     return f'{name}: {place}'
 
 
@@ -878,8 +881,9 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if who.session_id not in {other.session_id for other in working} and len(working) >= places:
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'
-                      + (f' ({why})' if why else '') + ': wait for one to finish, take back one that is cleared and '
-                      'idle (grant SESSION --count 0), or ask the user to raise it (day set --at-once N).')
+                      + (f' ({why})' if why else '') + ': wait for one to finish with plan add (advance grants it '
+                      'once a place frees), take back one that is cleared and idle (grant SESSION --count 0), or ask '
+                      'the user to raise it (day set --at-once N).')
     grants[who.session_id] = {'name': who.name, 'count': count, 'tasks': line, 'granted': _stamp(now),
                               'pid': record.pid if record is not None else None,
                               'procStart': str(record.proc_start) if record and record.proc_start is not None

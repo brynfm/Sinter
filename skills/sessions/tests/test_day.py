@@ -237,11 +237,28 @@ def test_grant_refuses_a_session_not_working_once_the_days_working_sessions_are_
     spoke(tmp_path, SID_B, 101)  # ships: the user spoke to it five minutes ago
     ui(tmp_path)
     day(tmp_path, 'open', unlimited=True, at_once=2)
-    with pytest.raises(sessions.Refusal, match=rf'2 sessions hold places \(guns: busy, ships: you spoke at {at(RECENT)}\), '
-                                               r'and the day allows 2 at once: wait for one to finish, take back one '
-                                               r'that is cleared and idle \(grant SESSION --count 0\), or ask the user'):
+    with pytest.raises(sessions.Refusal, match=rf'2 sessions hold places \(guns: busy, ships: the user spoke at '
+                                               rf'{at(RECENT)}, holds to {at(RECENT + 10 * 60_000)}\), '
+                                               r'and the day allows 2 at once: wait for one to finish with plan add '
+                                               r'\(advance grants it once a place frees\), take back one that is '
+                                               r'cleared and idle \(grant SESSION --count 0\), or ask the user'):
         grant(tmp_path, 'UI', 1)
     assert grant(tmp_path, 'guns', 2) == 0  # already working: clearing it adds no one
+
+
+def test_a_refusal_names_when_the_users_prompt_stops_holding_the_place(tmp_path):
+    """j191: `ships: you spoke at 23:48` was read by the coordinator as its own message, and it waited for a heartbeat.
+    The refusal names the user, when the hold lapses (ACTIVE_MINUTES on), and `plan add` as the way to wait."""
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    spoke(tmp_path, SID_B, 101)
+    ui(tmp_path)
+    day(tmp_path, 'open', unlimited=True, at_once=2)
+    with pytest.raises(sessions.Refusal) as refused:
+        grant(tmp_path, 'UI', 1)
+    text = str(refused.value)
+    assert f'ships: the user spoke at {at(RECENT)}, holds to {at(RECENT + 10 * 60_000)})' in text
+    assert 'you spoke' not in text and 'wait for one to finish with plan add (advance grants it' in text
 
 
 def test_a_sessions_own_turn_ending_holds_no_place(tmp_path):
@@ -261,7 +278,7 @@ def test_the_users_prompt_holds_a_place_for_ten_minutes(tmp_path):
     ui(tmp_path)
     day(tmp_path, 'open', unlimited=True, at_once=2)
     spoke(tmp_path, SID_B, 101, now=NOW - timedelta(minutes=9))
-    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: the user spoke at'):
         grant(tmp_path, 'UI', 1)
     assert grant(tmp_path, 'UI', 1, now=NOW + timedelta(minutes=2)) == 0  # eleven minutes on: ships holds none
 
@@ -291,7 +308,7 @@ def test_taking_back_a_grant_frees_an_idle_sessions_place_and_the_users_prompt_s
                                        'talks to it.\n')
     assert role(tmp_path).data['released'] == {SID_B: '2026-10-06T20:00:00Z'}
     spoke(tmp_path, SID_B, 101, now=NOW + timedelta(minutes=1))  # the user talks to ships after the release
-    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: the user spoke at'):
         grant(tmp_path, 'UI', 1, now=NOW + timedelta(minutes=2))
 
 
@@ -320,7 +337,7 @@ def test_a_parked_session_the_user_talks_to_holds_a_place(tmp_path):
     day(tmp_path, 'open', unlimited=True, at_once=2)
     spoke(tmp_path, SID_B, 101)
     parked(tmp_path, SID_B)
-    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: the user spoke at'):
         grant(tmp_path, 'UI', 1)
 
 
@@ -364,10 +381,10 @@ def test_a_release_the_file_holds_damaged_is_read_as_none(tmp_path):
     spoke(tmp_path, SID_B, 101)
     ui(tmp_path)
     day(tmp_path, 'open', unlimited=True, at_once=2)
-    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: the user spoke at'):
         grant(tmp_path, 'UI', 1)
     coordinator_file(tmp_path, SID_C, 102, START + 102, released=['not', 'a', 'map'], day=role(tmp_path).data['day'])
-    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: you spoke at'):
+    with pytest.raises(sessions.Refusal, match=r'2 sessions hold places \(guns: busy, ships: the user spoke at'):
         grant(tmp_path, 'UI', 1)
 
 
