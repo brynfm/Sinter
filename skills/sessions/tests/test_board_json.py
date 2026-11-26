@@ -205,6 +205,28 @@ def test_release_holds_reads_true_within_active_minutes_false_after(tmp_path):
     assert (ships['releasedAt'], ships['releaseHolds']) == ('2026-10-06T19:45:00Z', False)  # 15 min old
 
 
+def test_a_release_stamped_ahead_of_now_holds_nothing(tmp_path):
+    # j191 review M2: another clock's stamp 30 min ahead held ready 40 min; a minute ahead is still this one's
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     released={SID_A: '2026-10-06T20:30:00Z', SID_B: '2026-10-06T20:00:30Z'})
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert (session(data, 'guns')['releaseHolds'], session(data, 'ships')['releaseHolds']) == (False, True)
+
+
+def test_a_board_read_by_a_session_keeps_its_own_rows_not_ready_as_advance_reads_it(tmp_path):
+    # j191 review M5: not_offered excludes the coordinator's process, never the board's reader
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    put_file(tmp_path, SID_A, 'Guns.', status=next_status('recoil'))
+    put_file(tmp_path, SID_B, 'Craft.')
+    own_job(tmp_path, SID_B, 'the hull')
+    data = board_json(tmp_path, sid=SID_A, pid=100)
+    assert (session(data, 'guns')['notReady'], session(data, 'ships')['notReady']) == (None, 'no next line')
+
+
 def test_not_ready_carries_advances_reason(tmp_path):
     # j191: advance's own reason (sessions_advance.not_ready) per session; None when it would offer it, or no coordinator
     crew(tmp_path)

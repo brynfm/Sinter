@@ -34,7 +34,8 @@ def _handles(numbers) -> str:
 def _hand_releases(coordinator: Coordinator, now: datetime) -> dict[str, datetime]:
     """The hand releases (`grant SESSION --count 0`) that still hold: the last ACTIVE_MINUTES. An older stamp holds
     nothing; it stays until the next grant prunes it (j191: one take-back of every session kept all from ready 22 h)."""
-    return {sid: at for sid, at in _releases(coordinator).items() if now - at <= timedelta(minutes=ACTIVE_MINUTES)}
+    return {sid: at for sid, at in _releases(coordinator).items()  # review M2: a stamp ahead (another clock) holds none
+            if timedelta(minutes=-1) <= now - at <= timedelta(minutes=ACTIVE_MINUTES)}
 
 
 def _holds(project: Path, job: int) -> list[int]:
@@ -360,8 +361,8 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
               own_pid: int | None, now: datetime, per_job: bool = False) -> str | None:
     """Why advance would not offer a running session work now, or None: it would (one definition, j191: the board
     shows it beside `N ready`). In order: not one to offer (not running, an empty tab, no file, the coordinator or
-    `own_pid`), `parked`, `no next line` (no next job of its own nor queued work, held ones apart), `cleared`
-    (clearance left), `busy` (its ending Done turn apart), `stuck`, `asks the user`, `waiting (<prompt>)`, `released
+    `own_pid`), `parked`, `cleared` (clearance left), `busy` (its ending Done turn apart), `no next line` (no next job
+    of its own nor queued work, held ones apart), `stuck`, `asks the user`, `waiting (<prompt>)`, `released
     by hand at HH:MM` (within ACTIVE_MINUTES), `waits on <session>`. `per_job` (autonomous, j68 T5): an ask or stuck
     line tied to a job holds only that job, so the session is ready for its others."""
     record, file = row.record, directory.files.get(row.session_id)
@@ -386,9 +387,9 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
     queued = any(item.id not in held and item.id not in tied
                  for item in _queued_of(coordinator, row.session_id, file))
     released = _hand_releases(coordinator, now).get(row.session_id)
-    return ('no next line' if not (own_next or queued) else
-            'cleared' if _clearance_of(coordinator, row, file)[1] else
+    return ('cleared' if _clearance_of(coordinator, row, file)[1] else  # review M1: what the row shows, first
             'busy' if record.status == 'busy' and row.session_id not in ending else
+            'no next line' if not (own_next or queued) else
             'stuck' if stuck and (stuck_job is None or not per_job) else
             'asks the user' if any(item.turn or item.blocks is None or not per_job for item in on_user) else
             (f'waiting ({record.waiting_for})' if record.waiting_for else 'waiting') if record.status == 'waiting' else
@@ -430,7 +431,9 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
     # step 2's sync marks an item with every named job closed (or none named) done: never granted, so no wait for it
     pending = [entry for entry in items if not all(closed(n) for n in _named(entry['tasks']))]
 
-    ready = any(_ready(row, coordinator, directory, held, set(), caller, now, per_job) for row in directory.running)
+    own_pid = holder.pid if holder is not None else None  # review M4: the coordinator takes no work, the reader may
+    ready = any(not_ready(row, coordinator, directory, held, set(), own_pid, now, per_job) is None
+                for row in directory.running)
     if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,
                                       caller.root, per_job, now, lambda: holding, places) == 'no place free'
                              for entry in pending):

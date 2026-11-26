@@ -361,9 +361,9 @@ def test_a_hand_release_keeps_a_session_out_of_the_free_need_for_active_minutes_
                                'text': '3 places free; ready: guns, ships'}]
 
 
-def _no_one_ready_but_guns_item(root, how):
+def _no_one_ready_but_guns_item(root, how, at_once=3):
     """A free place, ships with no next job, guns's item p1 (j1) held as `how` says."""
-    setting(root)
+    setting(root, at_once=at_once)
     close(root, 3)  # ships's only next job: not ready
     terrain = me(root, sid=SID_C, pid=102)
     if how == 'ask':
@@ -398,6 +398,17 @@ def test_no_blocked_need_for_an_item_not_running_parked_or_released_by_hand(tmp_
     _no_one_ready_but_guns_item(tmp_path, how)
     needs = advance(tmp_path, capsys, as_json=True)['needs']
     assert not [need for need in needs if need['sig'].startswith('blocked')], needs
+
+
+def test_no_blocked_need_with_every_place_held_or_the_day_paused(tmp_path, capsys):
+    # j191 review M5: the blocked need asks for a free place, and a paused day raises nothing
+    _no_one_ready_but_guns_item(tmp_path, 'ask', at_once=1)
+    write_record(tmp_path, 101, SID_B, status='busy')  # ships's turn holds the one place
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == []
+    write_record(tmp_path, 101, SID_B)
+    sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'pause', until='tomorrow', reason='usage',
+                     state_of=alive)
+    assert advance(tmp_path, capsys, as_json=True)['needs'] == []
 
 
 def test_a_ready_session_keeps_the_blockers_in_the_free_need_only(tmp_path, capsys):

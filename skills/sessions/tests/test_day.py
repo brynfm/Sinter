@@ -375,6 +375,15 @@ def test_a_new_grant_or_ten_minutes_passing_drops_a_release(tmp_path):
     assert role(tmp_path).data['released'] == {}
 
 
+def test_a_release_stamped_ahead_of_now_is_dropped_at_the_next_grant(tmp_path):
+    # j191 review M2: another clock's stamp 30 min ahead was kept, and held its session from ready 40 min
+    coordinated_crew(tmp_path, released={SID_B: '2026-10-06T20:30:00Z'})
+    ui(tmp_path)
+    day(tmp_path, 'open', unlimited=True)
+    grant(tmp_path, 'UI', 1)
+    assert role(tmp_path).data['released'] == {}
+
+
 def test_a_release_the_file_holds_damaged_is_read_as_none(tmp_path):
     coordinated_crew(tmp_path, released={SID_B: 'not a time', 'not an id!': '2026-10-06T20:00:00Z'})
     write_record(tmp_path, 100, SID_A, status='busy')

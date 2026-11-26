@@ -147,6 +147,13 @@ def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(
     assert holds_place(tmp_path) is True
 
 
+def test_a_board_read_by_the_waiting_session_flags_the_holder_too(tmp_path):
+    # j191 review M4: place_holders excluded the board's reader from ready, not the coordinator, so ships's own board
+    # missed that guns held the place ships waits for
+    holding_setting(tmp_path)
+    assert HOLDING in board(tmp_path, sid=SID_B, pid=101, brief=True).splitlines()
+
+
 # j89 M1: the holders' places come from the same env as the day line's (a registry named only in env).
 def test_the_place_holders_read_the_places_with_the_callers_env(tmp_path, monkeypatch):
     import sessions_advance
@@ -731,6 +738,23 @@ def test_a_row_with_ready_work_advance_will_not_offer_says_why(tmp_path):
     assert _head(text, 'UI').endswith('; no status; 1 ready, not offered: no next line)'), _head(text, 'UI')
     coordinator_file(tmp_path, SID_C, 102, START + 102, released={SID_B: '2026-10-06T19:45:00Z'})  # lapsed
     assert _head(board(tmp_path, sid=SID_C, pid=102), 'ships').endswith('; 1 ready): nothing')
+
+
+def test_a_busy_or_waiting_row_with_ready_work_adds_no_not_offered(tmp_path):
+    # j191 review M1: busy on its last open job (no next line) read `not offered: no next line`; the row shows busy and
+    # waiting already
+    from test_board_json import next_status, own_job
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    put_file(tmp_path, SID_A, 'Guns.')
+    own_job(tmp_path, SID_A, 'the recoil')
+    write_record(tmp_path, 101, SID_B, status='waiting', waitingFor='permission')
+    put_file(tmp_path, SID_B, 'Craft.', status=next_status('hull'))
+    text = board(tmp_path, sid=SID_C, pid=102)
+    assert _head(text, 'guns').endswith('; no status; 1 ready)'), _head(text, 'guns')
+    assert 'not offered' not in _head(text, 'ships'), _head(text, 'ships')
 
 
 def _hours_ago(hours):
