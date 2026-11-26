@@ -25,7 +25,8 @@ Progress: <done>/<counted>; analysis <d>/<c> · design <d>/<c> · build <d>/<c> 
 
 ## Done in the period
 
-> Jobs with `closed_how` done and `closed_at` in the period, by phase; change outcomes from `rollout.md`. Dropped
+> Jobs with `closed_how` done and `closed_at` in the period, each as `<title> (j<id>)`, by phase; change outcomes from
+> `rollout.md`. Dropped
 > and merged tasks: none.
 
 ## In progress

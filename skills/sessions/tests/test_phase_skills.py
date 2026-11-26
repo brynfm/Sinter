@@ -285,3 +285,39 @@ def test_tracker_keeps_project_json_for_the_lead_check_only():
     assert '`export --json --project p<id> --with-text`' in flat_text
     assert 'history `change`' in flat_text and 'tracker: <tool> <url>' in flat_text
     assert 'project p<id> --json' not in skill_text('project-tracker', 'tracker-asana.md')
+
+
+NOT_EXPORT_KEYS = {'go', 'language', 'none'}  # backticked words in these files that name no export key
+
+
+def test_every_lowercase_backticked_word_in_the_report_and_tracker_is_an_export_key():
+    page = EXPORT_PAGE.read_text(encoding='utf-8')
+    for skill, file in (('project-report', 'SKILL.md'), ('project-report', 'report-template.md'),
+                        ('project-tracker', 'SKILL.md')):
+        words = set(re.findall(r'`([a-z_]+)`', skill_text(skill, file)))
+        for word in sorted(words - NOT_EXPORT_KEYS):
+            assert f'`{word}`' in page, (skill, file, word)
+
+
+def test_report_matches_done_tasks_by_the_ids_it_wrote_in_the_previous_report():
+    skill, template = flat(skill_text('project-report')), flat(skill_text('project-report', 'report-template.md'))
+    assert 'each done task as `<title> (j<id>)`' in skill and "matches the previous report's Done section by those ids" in skill
+    assert '`<title> (j<id>)`' in template
+
+
+def test_report_scopes_a_projects_tasks_and_the_portfolio_from_the_one_export():
+    skill = flat(skill_text('project-report'))
+    assert "A project's tasks = `jobs` with `project` = its `id` and `counted` true" in skill
+    assert 'the portfolio covers only projects with `closed_how` null' in skill
+
+
+def test_report_stamp_is_the_plain_calls_as_of_and_a_missing_due_leaves_elapsed_and_days_left_out():
+    skill = flat(skill_text('project-report'))
+    assert "`Reported:` = the plain call's `as_of`" in skill
+    assert 'with no `due`, elapsed % and days left are left out' in skill
+
+
+def test_tracker_facts_name_handle_and_counted_and_say_with_text_also_returns_job_text():
+    text = flat(skill_text('project-tracker'))
+    assert '`handle`' in text and '`counted`' in text
+    assert '`--with-text` also returns job `text` and history `note`: read, never pushed' in text
