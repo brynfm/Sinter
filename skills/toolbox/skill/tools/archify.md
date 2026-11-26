@@ -29,10 +29,11 @@ plan; Setup's rules line sets `on-demand` (pages only on request). Never `always
 
 ## Cost and trust
 
-- Per session of the project: the skill's description (~900 characters on 3.2.0). Nothing runs until asked. A
-  diagram: the session reads its SKILL.md (~19k characters) and the references the type needs, writes the JSON, runs
-  `finalize`; repair rounds when a check fails. Each diagram is a standalone HTML file of about 0.8 MB (the viewer
-  inlined), in `.archify/<type>-<slug>-<time>/` under the working directory.
+- Per session of the project: the skill's description (~1,000 characters on 3.3.2, 2026-11-26; ~900 on 3.2.0).
+  Nothing runs until asked. A diagram: the session reads its SKILL.md (~25k characters on 3.3.2) and the references
+  the type needs, writes the JSON, runs `finalize`; repair rounds when a check fails. Each diagram is a
+  standalone HTML file of about 0.8 MB (the viewer inlined), in `.archify/<type>-<slug>-<time>/`
+  under the working directory.
 - About 18 MB of JavaScript run by Node with the user's permissions; it reads the repository for code-backed diagrams.
   Widely installed, active, but one maintainer: read the release notes before an update.
 - Network: at most once a day, a GET of its release manifest (`updateManifestUrl` in `skill-release.json`), no project
