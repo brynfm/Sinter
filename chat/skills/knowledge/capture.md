@@ -7,6 +7,7 @@ Route by who needs it, and when:
 | A mistake any session could make, whatever it works on | `CLAUDE.md` (sparingly: it loads every session) |
 | A mistake made while working in one area | `.claude/rules/areas/<area>.md` + one index line in CLAUDE.md |
 | Researched fact, best practice, chosen practice, analysis finding | library note `docs/knowledge/<topic>.md` |
+| An owner decision (picks, approves, rejects, sets direction; "not building X") | decision note: `python <skill folder>/knowledge.py decide` -> `docs/knowledge/decisions/<date>-<slug>.md` |
 | A project word a session could misread | `docs/knowledge/glossary.md` |
 | Proof bulk (measurements, A/B runs, captures) | `docs/evidence/<slug>.md`, linked from its rule |
 | How the agent works with the user | Claude memory; never project facts |
@@ -15,14 +16,16 @@ Route by who needs it, and when:
 Steps:
 1. Say the store and why, in one line.
 2. `python <skill folder>/knowledge.py find <key words>`. Same topic -> update that note or section and refresh `checked`; a second note
-   on one subject becomes a contradiction later.
+   on one subject becomes a contradiction later. Decisions: `find --decisions <words>`; a decision is never rewritten:
+   a changed one = a new note with `--supersedes <old>` (old replaced) or `--amends <old>` (old stays current).
 3. Grade the evidence: one measurement = a measurement (number, conditions, date); a rule needs its mechanism;
    cause unknown -> say so.
 4. Write it in the store's shape (below). A mistake (CLAUDE.md or area rule) ends with its guard: look for the
    test or hook that would have caught it, add one when cheap, then end the entry with
    `Guard: <test or hook: path, name>`, or `Guard: none: <why no test or hook can>`. A lesson only a reader's memory
    keeps happens again.
-5. `python <skill folder>/knowledge.py index`, then `python <skill folder>/knowledge.py check`; fix every error you caused.
+5. `python <skill folder>/knowledge.py index`, then `python <skill folder>/knowledge.py check`; fix every error you caused. INDEX.md conflict between branches ->
+   rerun `python <skill folder>/knowledge.py index`.
 6. Report what went where. Commit as the project's rules say.
 
 Library note (kebab-case filename = title words; <= 150 lines, split past it):
@@ -44,6 +47,22 @@ What this project decided and why.
 ## Related
 - [Other note](other-note.md)
 ```
+
+Decision note: `python <skill folder>/knowledge.py decide --title T --tags a,b --decision W --why W [--where P]... [--supersedes|--amends PATH]
+[--deferred --reopen-when R]` (or `--body-file F` holding the sections) prints the new path. Title states the decision;
+body <= 40 lines:
+
+```
+# Title
+## Decision          what, exact names and values (required)
+## Why               context; the owner's words quoted, dated (required)
+## Options weighed   rejected options stop re-proposals; "not building X" is a decision too
+## Consequences      optional
+## Reopen when       deferred only
+## Where             artefacts, what each is
+```
+
+A decision that changes a rule, spec or doc lands with that edit and names the file in `--where`.
 
 Frontmatter: one line per key; quote a value holding `:` `,` `#` `[` `{`; no block lists (`check` fails them).
 `status: superseded` needs `superseded_by: <path>`.

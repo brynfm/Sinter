@@ -45,7 +45,7 @@ def test_new_rule_file_layout(project):
     knowledge_setup.setup(project)
     text = (project / RULE).read_bytes().decode('utf-8')
     template = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
-    marker = '<!-- knowledge standard part v1' + MARKER_TAIL
+    marker = '<!-- knowledge standard part v2' + MARKER_TAIL
     assert text == (marker + '\n' + template.strip('\n') + '\n<!-- knowledge project part -->\n'
                     '## This project\n\n(no other stores yet)\n')
     assert '\r' not in text
@@ -98,7 +98,7 @@ def test_refresh_keeps_project_part_bytes(project, write):
     data = path.read_bytes()
     assert data.endswith(project_part.encode('utf-8'))
     assert data.startswith(b'before the marker\n' + knowledge_setup.standard_part().encode('utf-8'))
-    assert b'old rules' not in data and b'knowledge standard part v1' in data
+    assert b'old rules' not in data and b'knowledge standard part v2' in data
     assert knowledge_setup.setup(project, refresh=True) == ['nothing to do']
 
 
@@ -195,6 +195,16 @@ def test_template_states_the_five_rules(project):
                    'brainstorming, project-analysis, project-design, writing-plans'):
         assert needed in text, needed
     assert not text.startswith('---')  # the file loads in every session: no `paths:` frontmatter
+
+
+def test_template_names_the_decision_lookup_and_the_record_moment():
+    text = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
+    assert 'knowledge.py find --decisions <words>' in text and 'cite hits used' in text
+    assert 'redoes or contradicts' in text and 'ask the user first' in text
+    assert ('Owner decides (picks, approves, rejects, sets direction) -> `knowledge.py decide` before the turn ends; '
+            'the answer ends `Recorded: <path>`') in text
+    assert '--by coordinator' in text and 'sessions.py decided' in text and '--where <note path>' in text
+    assert knowledge_setup.STANDARD_VERSION == 2
 
 
 def test_templates_hold_no_machine_path():

@@ -16,6 +16,7 @@ from knowledge_notes import (GLOSSARY, INDEX, NO_FRONTMATTER, UNCLOSED, Note, is
                              load_rules, prose, read_note, read_text)
 from knowledge_search import (DRIVE, STALE_DAYS, checked_date, decided_date, local_sources, render_index,
                               source_changes, stale, text_of)
+from knowledge_setup import KNOWLEDGE_RULE, STANDARD_VERSION
 
 MAX_LINES = 150
 STATUSES = ('current', 'superseded')
@@ -182,6 +183,22 @@ def _note_warnings(root: Path, note: Note) -> list[str]:
             if not _machine_path(where) and not _resolve(root, where.replace('\\', '/'))[0]]
 
 
+STANDARD_MARK = re.compile(rb'^<!-- knowledge standard part v(\d+):', re.MULTILINE)
+
+
+def _standard_part_warning(root: Path) -> list[str]:
+    """The rule file's standard part older than this skill's: listed (`knowledge.py setup --refresh` fixes it), never
+    failed. No rule file or no marker (a project that never ran setup) -> nothing."""
+    try:
+        found = STANDARD_MARK.search((root / KNOWLEDGE_RULE).read_bytes())
+    except OSError:
+        return []
+    version = int(found.group(1)) if found else STANDARD_VERSION
+    if version >= STANDARD_VERSION:
+        return []
+    return [f'standard part v{version} < v{STANDARD_VERSION}: run knowledge.py setup --refresh']
+
+
 def _index_errors(root: Path, notes: list[Note]) -> list[str]:
     path = root / INDEX
     if not path.is_file():
@@ -219,4 +236,5 @@ def check(root: Path, days: int = STALE_DAYS, today: date | None = None
     errors += _index_errors(root, notes)
     errors += [f'{GLOSSARY}: {problem}' for problem in load_glossary(root)[1]]
     errors += _rule_errors(root)
+    warnings += _standard_part_warning(root)
     return errors, old, warnings

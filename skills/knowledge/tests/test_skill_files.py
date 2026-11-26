@@ -41,3 +41,16 @@ def test_capture_ends_a_mistake_with_its_guard():
     # j170 (SRE item 1): a recorded mistake names the test or hook that now prevents it, or why none can
     text = (SKILL / 'capture.md').read_text(encoding='utf-8')
     assert '`Guard: <test or hook: path, name>`' in text and '`Guard: none: <why no test or hook can>`' in text
+
+
+def test_skill_names_decide_and_the_decision_lookup():
+    skill = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'knowledge.py decide' in skill and 'knowledge.py find --decisions' in skill
+
+
+def test_capture_routes_an_owner_decision_to_decide_and_never_rewrites_one():
+    text = (SKILL / 'capture.md').read_text(encoding='utf-8')
+    assert re.search(r'^\| An owner decision [^|]*\| [^|]*`knowledge\.py decide`', text, re.MULTILINE)
+    assert 'never rewritten' in text and '--supersedes' in text and '--amends' in text
+    assert '## Decision' in text and '## Why' in text and '## Options weighed' in text
+    assert 'rerun `knowledge.py index`' in text

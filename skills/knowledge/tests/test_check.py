@@ -370,3 +370,17 @@ def test_a_missing_where_path_is_a_warn_line_not_an_error(write, note, project, 
     line = 'docs/knowledge/decisions/a.md: where: art/gone.png does not exist'
     assert check_module.check(project, 180, TODAY)[2] == [line]
     assert cli(capsys) == (0, [f'warn: {line}'])
+
+
+def test_check_warns_on_a_v1_standard_part(write, project, capsys):
+    marker = '<!-- knowledge standard part v{}: refreshed by knowledge.py setup --refresh; edit the project part below -->'
+    rule = '.claude/rules/knowledge.md'
+    line = 'standard part v1 < v2: run knowledge.py setup --refresh'
+    write(rule, marker.format(1) + '\nrules\n<!-- knowledge project part -->\n## This project\n')
+    reindex(project)
+    assert check_module.check(project, 180, TODAY)[2] == [line]
+    assert cli(capsys) == (0, [f'warn: {line}'])  # a warning never fails the check
+    write(rule, marker.format(2) + '\nrules\n<!-- knowledge project part -->\n## This project\n')
+    assert check_module.check(project, 180, TODAY)[2] == []
+    write(rule, '# no marker: a project that never ran setup\n')
+    assert check_module.check(project, 180, TODAY)[2] == []
