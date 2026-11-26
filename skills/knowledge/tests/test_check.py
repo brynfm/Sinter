@@ -246,3 +246,127 @@ def test_check_days_flag_on_the_command_line(note, project, capsys):
 
 def test_check_with_no_library_asks_for_the_index(project, capsys):
     assert cli(capsys) == (1, ['docs/knowledge/INDEX.md: missing; run knowledge.py index'])
+
+
+# --- decision notes (j194) ------------------------------------------------------------------------------------------
+
+def decision(note, name, title='Logo uses the blue fox', **fields):
+    """docs/knowledge/decisions/<name>.md, a valid decision note unless `fields` change it (None drops a key)."""
+    values = {'kind': 'decision', 'decided': '2026-11-20', 'decided_by': 'owner', 'status': 'current',
+              'source': 'hand', 'checked': '2026-11-20', 'tags': ['logo']}
+    values.update(fields)
+    return note(f'decisions/{name}', 'A decision.', f'# {title}\n## Decision\nx\n## Why\ny\n',
+                **{key: value for key, value in values.items() if value is not None})
+
+
+def test_a_valid_decision_note_passes(note, project, capsys):
+    decision(note, 'a')
+    decision(note, 'b', status='deferred', reopen_when='the app has 100 users', decided_by='coordinator')
+    reindex(project)
+    assert cli(capsys) == (0, [])
+
+
+def test_a_deferred_decision_without_reopen_when_is_an_error(note, project):
+    decision(note, 'a', status='deferred')
+    decision(note, 'b', status='deferred', reopen_when='  ')
+    decision(note, 'c', status='deferred', reopen_when='the app has users')
+    assert errors(project) == ['docs/knowledge/decisions/a.md: reopen_when: missing (status is deferred)',
+                               'docs/knowledge/decisions/b.md: reopen_when: missing (status is deferred)']
+
+
+def test_decided_must_be_a_date_and_decided_by_owner_or_coordinator(note, project):
+    decision(note, 'a', decided='last week')
+    decision(note, 'b', decided='2026-13-45')
+    decision(note, 'c', decided=None, decided_by=None)
+    decision(note, 'd', decided_by='boss')
+    decision(note, 'e', decided_by='coordinator')
+    assert errors(project) == [
+        'docs/knowledge/decisions/a.md: decided: not YYYY-MM-DD (last week)',
+        'docs/knowledge/decisions/b.md: decided: not YYYY-MM-DD (2026-13-45)',
+        'docs/knowledge/decisions/c.md: decided: missing (kind is decision)',
+        'docs/knowledge/decisions/c.md: decided_by: missing (kind is decision)',
+        'docs/knowledge/decisions/d.md: decided_by: "boss" is not owner or coordinator']
+
+
+def test_deferred_is_a_status_only_for_decision_notes(write, note, project):
+    write('docs/knowledge/plain.md', '---\ndescription: d\nstatus: deferred\n---\n# Plain\n')
+    decision(note, 'a', status='deferred', reopen_when='later')
+    decision(note, 'b', status='draft')
+    assert errors(project) == [
+        'docs/knowledge/decisions/b.md: status: "draft" is not current or deferred or superseded',
+        'docs/knowledge/plain.md: status: "deferred" is not current or superseded (deferred: kind: decision only)']
+
+
+def test_kind_other_than_decision_is_an_error(write, project):
+    write('docs/knowledge/lesson.md', '---\ndescription: d\nkind: lesson\n---\n# Lesson\n')
+    write('docs/knowledge/listed.md', '---\ndescription: d\nkind: [decision]\n---\n# Listed\n')
+    assert errors(project) == ['docs/knowledge/lesson.md: kind: "lesson" is not decision',
+                               'docs/knowledge/listed.md: kind: "decision" is not decision']
+
+
+def test_a_supersedes_target_without_the_back_pointer_is_an_error(note, project):
+    decision(note, 'old')
+    decision(note, 'new', supersedes='docs/knowledge/decisions/old.md')
+    decision(note, 'gone', supersedes='docs/knowledge/decisions/zzz.md')
+    assert errors(project) == [
+        'docs/knowledge/decisions/gone.md: supersedes: docs/knowledge/decisions/zzz.md does not exist',
+        'docs/knowledge/decisions/new.md: supersedes: docs/knowledge/decisions/old.md does not point back '
+        '(superseded_by is not docs/knowledge/decisions/new.md)']
+    decision(note, 'gone', supersedes=None)
+    decision(note, 'old', status='superseded', superseded_by='docs/knowledge/decisions/new.md')
+    assert errors(project) == []
+    decision(note, 'new', supersedes='old.md')  # from the note's folder; `\` accepted below
+    decision(note, 'old', status='superseded', superseded_by='docs\\knowledge\\decisions\\new.md')
+    assert errors(project) == []
+
+
+def test_an_amends_target_without_the_back_pointer_is_an_error(note, project):
+    """Two sessions amend one note; the second write drops the first's `amended_by` entry: check names it."""
+    decision(note, 'old', amended_by=['docs/knowledge/decisions/first.md'])
+    decision(note, 'first', amends='docs/knowledge/decisions/old.md')
+    decision(note, 'second', amends='docs/knowledge/decisions/old.md')
+    assert errors(project) == [
+        'docs/knowledge/decisions/second.md: amends: docs/knowledge/decisions/old.md does not point back '
+        '(amended_by lacks docs/knowledge/decisions/second.md)']
+    decision(note, 'old', amended_by=['docs/knowledge/decisions/first.md', 'second.md'])
+    assert errors(project) == []
+
+
+def test_note_errors_counts_a_pending_note_as_written(note, project):
+    """Two notes not yet on disk (decide's case) validate against each other through `pending`."""
+    head = ('---\ndescription: "D."\nkind: decision\ndecided: 2026-11-20\ndecided_by: owner\nstatus: {status}\n'
+            '{extra}---\n# T\n## Decision\nx\n## Why\ny\n')
+    old_path, new_path = 'docs/knowledge/decisions/old.md', 'docs/knowledge/decisions/new.md'
+    old = notes.note_from_text(old_path, head.format(status='superseded', extra=f'superseded_by: {new_path}\n'))
+    new = notes.note_from_text(new_path, head.format(status='current', extra=f'supersedes: {old_path}\n'))
+    assert notes.is_decision(old) and notes.is_decision(new)
+    pending = {old_path: old, new_path: new}
+    assert check_module.note_errors(project, new, pending) == []
+    assert check_module.note_errors(project, old, pending) == []
+    assert check_module.note_errors(project, new)[0].endswith(f'supersedes: {old_path} does not exist')
+    assert check_module._note_errors is check_module.note_errors
+
+
+def test_note_from_text_builds_the_note_read_note_does(write, project):
+    text = '\ufeff---\r\ndescription: "D."\r\nkind: decision\r\n---\r\n# Title here\r\nbody\r\n'
+    write('docs/knowledge/x.md', text)
+    assert notes.note_from_text('docs/knowledge/x.md', text) == notes.read_note(project, 'docs/knowledge/x.md')
+    assert not notes.is_decision(notes.note_from_text('docs/knowledge/y.md', '---\ndescription: d\n---\n'))
+
+
+def test_where_absolute_drive_or_dotdot_is_an_error(write, note, project):
+    write('art/ok.png', 'x')
+    decision(note, 'a', where=['/etc/x.png', 'C:\\work\\x.png', '../outside.md', 'art/../../up.md', '~/x.png',
+                               'art/ok.png', 'art\\ok.png'])
+    problem = 'is not project-relative (absolute, drive, ~ or ..)'
+    assert errors(project) == [f'docs/knowledge/decisions/a.md: where: {where} {problem}' for where in
+                               ('/etc/x.png', 'C:\\work\\x.png', '../outside.md', 'art/../../up.md', '~/x.png')]
+
+
+def test_a_missing_where_path_is_a_warn_line_not_an_error(write, note, project, capsys):
+    write('art/ok.png', 'x')
+    decision(note, 'a', where=['art/ok.png', 'art/gone.png'])
+    reindex(project)
+    line = 'docs/knowledge/decisions/a.md: where: art/gone.png does not exist'
+    assert check_module.check(project, 180, TODAY)[2] == [line]
+    assert cli(capsys) == (0, [f'warn: {line}'])

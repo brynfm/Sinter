@@ -140,3 +140,82 @@ def test_search_returns_hits_with_scores_best_first(note, project):
     assert [hit.line.split(' -- ')[0] for hit in hits] == ['docs/knowledge/a.md', 'docs/knowledge/b.md']
     assert hits[0].score > hits[1].score > 0
     assert search.search(project, 'vault', limit=1) == hits[:1]
+
+
+# --- find --decisions (j194) ----------------------------------------------------------------------------------------
+
+def decision(note, name, title, description=None, tags=(), body='', **fields):
+    """docs/knowledge/decisions/<name>.md: a decision note titled `title`, its description the title unless given."""
+    values = {'kind': 'decision', 'decided': '2026-11-20', 'decided_by': 'owner', 'status': 'current',
+              'tags': list(tags), **fields}
+    return note(f'decisions/{name}', description or title, f'# {title}\n## Decision\nx\n## Why\ny\n{body}',
+                **values)
+
+
+def paths(hits):
+    return [hit.line.split(' -- ')[0].rsplit('/', 1)[-1] for hit in hits]
+
+
+CORPUS = {
+    '2026-11-01-logo-fox': ('logo uses the blue fox mark', ['branding', 'logo']),
+    '2026-11-02-defer-mobile-app': ('defer the mobile app', ['mobile', 'app']),
+    '2026-11-03-one-vps': ('hosting on a single vps not kubernetes', ['hosting', 'infrastructure']),
+    '2026-11-04-opus-reviews': ('plan reviews run on opus', ['model', 'review']),
+    '2026-11-05-pace-only': ('board shows usage pace only', ['usage', 'pace']),
+    '2026-11-06-artist-brief': ('artist brief for the mascot', ['mascot', 'art']),
+}
+
+
+def test_find_decisions_lists_only_decision_notes(note, project):
+    note('plain-logo', 'Logo file formats.', '# Logo formats\n')
+    decision(note, 'logo', 'Logo uses the blue fox')
+    assert paths(search.find_decisions(project, 'logo')) == ['logo.md']
+    assert search.find_decisions(project, 'formats') == []
+
+
+def test_a_topic_decided_three_times_lists_the_current_note_first(note, project):
+    base = 'docs/knowledge/decisions/'
+    decision(note, '2026-01-01-a', 'hosting on a single vps', status='superseded',
+             superseded_by=f'{base}2026-02-01-b.md')
+    decision(note, '2026-02-01-b', 'hosting on a single vps', status='superseded',
+             superseded_by=f'{base}2026-03-01-c.md', supersedes=f'{base}2026-01-01-a.md')
+    decision(note, '2026-03-01-c', 'hosting on a single vps', supersedes=f'{base}2026-02-01-b.md')
+    hits = search.find_decisions(project, 'single vps hosting')
+    assert paths(hits) == ['2026-03-01-c.md', '2026-01-01-a.md', '2026-02-01-b.md']
+    assert hits[0].score == hits[1].score / search.SUPERSEDED_FACTOR
+    assert search.DECISION_LIMIT == 3 and 0 < search.SUPERSEDED_FACTOR < 1
+
+
+def test_a_title_of_common_and_template_words_finds_no_decision(note, project):
+    for name, (title, tags) in CORPUS.items():
+        decision(note, name, title, tags=tags)
+    assert 'thi' in search.STOPWORDS and 'option' in search.STOPWORDS  # tokenised as the query is
+    assert search.find_decisions(project, 'fix the board and update the plan for the next task') == []
+    assert search.find_decisions(project, 'why the decision options where') == []
+    assert paths(search.find_decisions(project, 'redo the logo marks'))[0] == '2026-11-01-logo-fox.md'
+    assert paths(search.find_decisions(project, 'mascot artwork')) == ['2026-11-06-artist-brief.md']
+
+
+def test_one_description_word_is_not_enough_but_two_are(note, project):
+    decision(note, 'a', 'Hosting choice', description='One small server in the cloud, no cluster.')
+    assert search.find_decisions(project, 'cloud') == []
+    assert paths(search.find_decisions(project, 'cloud server')) == ['a.md']
+    assert paths(search.find_decisions(project, 'hosting')) == ['a.md']
+
+
+def test_decision_scoring_ignores_headings_and_body(note, project):
+    decision(note, 'a', 'Logo uses the blue fox', body='## Zebra heading\nquokka in the body\n')
+    assert search.find_decisions(project, 'quokka') == []
+    assert search.find_decisions(project, 'zebra') == []
+    assert search.search(project, 'quokka') != []  # plain find still reads the body
+
+
+def test_find_decisions_cli_prints_the_miss_line(note, capsys):
+    for number in range(5):
+        decision(note, f'n{number}', f'Logo rule {number}')
+    note('plain', 'Logo formats.', '# Logo\n')
+    code, lines = find(capsys, '--decisions', 'logo')
+    assert code == 0 and len(lines) == 3 and all('/decisions/' in line for line in lines)
+    assert len(find(capsys, '--decisions', 'logo', limit=4)[1]) == 4
+    assert len(find(capsys, 'logo')[1]) == 6
+    assert find(capsys, '--decisions', 'zzz', 'words') == (1, ['no decision found: zzz words'])

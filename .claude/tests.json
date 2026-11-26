@@ -92,7 +92,17 @@
       "budget_seconds": 10,
       "paths": ["skills/knowledge/**"],
       "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider",
-                  "--junitxml={junit}"],
+                  "--ignore=skills/knowledge/tests/test_decision_scale.py", "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
+      "name": "knowledge-scale",
+      "budget_seconds": 30,
+      "tier": "full",
+      "paths": ["skills/knowledge/**"],
+      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests/test_decision_scale.py", "-q", "-p",
+                  "no:cacheprovider", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },

@@ -16,10 +16,11 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from knowledge_notes import GLOSSARY, Note, load_glossary, load_notes, load_rules
+from knowledge_notes import GLOSSARY, Note, is_decision, load_glossary, load_notes, load_rules
 
 STALE_DAYS = 180
 FIND_LIMIT = 8
+DECISION_LIMIT = 3  # a start-of-task lookup: few lines, each pointing at one note to `show`
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 GIT_SECONDS = 15
 CAMEL_BOUNDARY = re.compile(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
@@ -49,6 +50,21 @@ def _singular(word: str) -> str:
     return word
 
 
+# Words a decision lookup drops from the query: a job title of everyday words must find no decision (j194). Three
+# groups: common English function words; the decision template's headings; CIDE work words, `board` among them (the
+# session board: in job titles as often as `plan` or `task`).
+RAW_STOPWORDS = ('a an the and or of for to in on at by with from is are be this that it as not no all any each next '
+                 'then than so '
+                 'decision why options weighed consequences reopen when where '
+                 'fix add update make change new task job plan work run use do redo check board')
+STOPWORDS = frozenset(tokens(RAW_STOPWORDS))  # tokenised as the query is: 'this' -> 'thi', 'options' -> 'option'
+SUPERSEDED_FACTOR = 0.5  # orders a superseded decision below a current one of equal score; never drops it
+# Minimum match in place of a numeric minimum score, which depends on library size (one note: idf ln 2): a decision is
+# a hit only with this many query words in its title or tags, or this many distinct ones in its description.
+MIN_TITLE_OR_TAG_WORDS = 1
+MIN_DESCRIPTION_WORDS = 2
+
+
 def text_of(value: object) -> str:
     """A frontmatter value as plain text: a string as is, a list or map flattened, anything else empty."""
     if isinstance(value, str):
@@ -60,10 +76,29 @@ def text_of(value: object) -> str:
     return ''
 
 
+def _file_names(value: object) -> list[str]:
+    """The file names of a pointer field (one path or a list, `/` or `\\`), blanks dropped: lines stay short."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [posixpath.basename(item.strip().replace('\\', '/')) for item in items
+            if isinstance(item, str) and item.strip()]
+
+
 def note_line(note: Note) -> str:
-    """`path -- description -- checked` ('-' for an absent one): a note's line in `find` and in INDEX.md."""
-    description = text_of(note.fields.get('description')).strip() or '-'
-    return f"{note.path} -- {description} -- {text_of(note.fields.get('checked')).strip() or '-'}"
+    """A note's line in `find`, `find --decisions` and INDEX.md: `path -- description -- checked` ('-' for an absent
+    one); a decision note: `path -- description -- decided <date>`, then its deferral and pointers, so every view
+    shows a superseded one."""
+    fields = note.fields
+    description = text_of(fields.get('description')).strip() or '-'
+    if not is_decision(note):
+        return f"{note.path} -- {description} -- {text_of(fields.get('checked')).strip() or '-'}"
+    line = f"{note.path} -- {description} -- decided {text_of(fields.get('decided')).strip() or '-'}"
+    if fields.get('status') == 'deferred':
+        line += f" -- deferred: reopen when {text_of(fields.get('reopen_when')).strip() or '-'}"
+    if amended := _file_names(fields.get('amended_by')):
+        line += ' -- amended by ' + ', '.join(amended)
+    if successor := _file_names(fields.get('superseded_by')):
+        line += f' -- superseded by {successor[0]}'
+    return line
 
 
 def render_index(notes: list[Note]) -> str:
@@ -109,6 +144,42 @@ def search(root: Path, words: str, limit: int = FIND_LIMIT) -> list[Hit]:
             if (score := sum(weights[token] * weight for token, weight in idf.items())) > 0]
     hits.sort(key=lambda hit: (-hit.score, hit.line))
     return hits[:limit]
+
+
+def _superseded(note: Note) -> bool:
+    return note.fields.get('status') == 'superseded' or bool(_file_names(note.fields.get('superseded_by')))
+
+
+def find_decisions(root: Path, words: str, limit: int = DECISION_LIMIT) -> list[Hit]:
+    """The best `limit` decision notes for `words`, best first (equal scores by line). Query = `words` minus
+    STOPWORDS; scored as `search` on title 3, description 2, tags 2 only (headings and body hold template words);
+    a note is a hit only past the minimum match; a superseded one's score x SUPERSEDED_FACTOR, after that test."""
+    query = {token for token in tokens(words) if token not in STOPWORDS}
+    if not query:
+        return []
+    documents = []
+    for note in load_notes(root):
+        if not is_decision(note):
+            continue
+        description, tags = text_of(note.fields.get('description')), text_of(note.fields.get('tags'))
+        named, described = set(tokens(note.title)) | set(tokens(tags)), set(tokens(description))
+        weights = _weighted((3, note.title), (2, description), (2, tags))
+        documents.append((note, weights, len(query & named) >= MIN_TITLE_OR_TAG_WORDS
+                          or len(query & described) >= MIN_DESCRIPTION_WORDS))
+    holding = Counter(token for _, weights, _ in documents for token in weights)
+    idf = {token: math.log(1 + len(documents) / holding[token]) for token in query if holding[token]}
+    hits = []
+    for note, weights, matched in documents:
+        if matched:
+            score = sum(weights[token] * weight for token, weight in idf.items())
+            hits.append(Hit(note_line(note), score * (SUPERSEDED_FACTOR if _superseded(note) else 1)))
+    hits.sort(key=lambda hit: (-hit.score, hit.line))
+    return hits[:limit]
+
+
+def decided_date(note: Note) -> date | None:
+    """The note's `decided` as a date; None when absent, not one text value, or not YYYY-MM-DD."""
+    return _day(note.fields.get('decided'))
 
 
 def _day(text: object) -> date | None:

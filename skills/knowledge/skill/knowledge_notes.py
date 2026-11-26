@@ -343,15 +343,28 @@ class Note:
     lines: int  # of the whole file
 
 
+def note_from_text(path: str, text: str) -> Note:
+    """`text` as the note at `path` (POSIX, from the project root), as `read_note` builds it: for a note not yet
+    written (decide validates both notes before writing either)."""
+    text = text.replace('\r\n', '\n').removeprefix('﻿')
+    fields, problems, body = parse_frontmatter(text)
+    found = blocks(body)
+    stem = path.rsplit('/', 1)[-1].removesuffix('.md')
+    title = next((block.heading for block in found if block.level == 1), '') or re.sub(r'[-_]+', ' ', stem)
+    return Note(path, title, fields, problems, body, [block.heading for block in found], _line_count(text))
+
+
 def read_note(root: Path, relative: str) -> Note:
     """The Markdown file `relative` (POSIX, from `root`) read as a note."""
     text, read_problems = read_text(root / relative)
-    fields, problems, body = parse_frontmatter(text)
-    found = blocks(body)
-    stem = relative.rsplit('/', 1)[-1].removesuffix('.md')
-    title = next((block.heading for block in found if block.level == 1), '') or re.sub(r'[-_]+', ' ', stem)
-    return Note(relative, title, fields, read_problems + problems, body, [block.heading for block in found],
-                _line_count(text))
+    note = note_from_text(relative, text)
+    note.problems = read_problems + note.problems
+    return note
+
+
+def is_decision(note: Note) -> bool:
+    """A decision note (j194): frontmatter `kind: decision`."""
+    return note.fields.get('kind') == 'decision'
 
 
 def load_notes(root: Path) -> list[Note]:
