@@ -11,6 +11,7 @@ import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
 from sessions import Space, State
+from sessions_base import _clock
 
 NOW_MS = 1791316800000  # NOW, in milliseconds
 GUNS = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
@@ -202,6 +203,26 @@ def test_release_holds_reads_true_within_active_minutes_false_after(tmp_path):
     guns, ships = session(data, 'guns'), session(data, 'ships')
     assert (guns['releasedAt'], guns['releaseHolds']) == ('2026-10-06T19:55:00Z', True)  # 5 min old
     assert (ships['releasedAt'], ships['releaseHolds']) == ('2026-10-06T19:45:00Z', False)  # 15 min old
+
+
+def test_not_ready_carries_advances_reason(tmp_path):
+    # j191: advance's own reason (sessions_advance.not_ready) per session; None when it would offer it, or no coordinator
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    own_job(tmp_path, SID_A, 'the recoil')
+    put_file(tmp_path, SID_B, 'Craft.', status=next_status('hull'))
+    assert [row['notReady'] for row in board_json(tmp_path, sid=SID_C, pid=102)['sessions']] == [None, None, None]
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, released={SID_B: '2026-10-06T19:58:00Z'})
+    write_record(tmp_path, 103, SID_D, status='busy')
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(tmp_path, SID_D, 'UI.', status=next_status('panel'))
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert session(data, 'guns')['notReady'] == 'no next line'
+    assert session(data, 'ships')['notReady'] == f'released by hand at {_clock("2026-10-06T19:58:00Z")}'
+    assert session(data, 'UI')['notReady'] == 'busy'
+    coordinator_file(tmp_path, SID_C, 102, START + 102, released={SID_B: '2026-10-06T19:45:00Z'})  # lapsed
+    assert session(board_json(tmp_path, sid=SID_C, pid=102), 'ships')['notReady'] is None
 
 
 def test_a_stuck_line_is_carried(tmp_path):

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import sessions
 import sessions_store as store
-from sessions_base import _stamp, PASSED_OVER_HOURS
+from sessions_base import _clock, _stamp, PASSED_OVER_HOURS
 from sessions_files import project_agents
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
@@ -708,6 +708,29 @@ def test_a_running_row_shows_its_ready_count(tmp_path):
         text = board(tmp_path, sid=SID_B, pid=101, brief=brief)
         assert _head(text, 'guns').endswith('; 2 ready): nothing'), _head(text, 'guns')
         assert 'ready' not in _head(text, 'ships')  # none ready: no count
+
+
+def test_a_row_with_ready_work_advance_will_not_offer_says_why(tmp_path):
+    # j191: the board said `N ready` for sessions advance's _ready passed over (no next line, a release, an ask)
+    from test_board_json import next_status, own_job
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, released={SID_B: '2026-10-06T19:58:00Z'})
+    put_file(tmp_path, SID_A, 'Guns.', status=next_status('recoil', 'spread'))
+    first = sessions.load_session_files(project(tmp_path))[SID_A].next_jobs[0]
+    sessions.run_ask(tmp_path, me(tmp_path), NOW, None, 'Which colour?', None, job=f'j{first}')  # attended: whole
+    put_file(tmp_path, SID_B, 'Craft.', status=next_status('hull'))
+    write_record(tmp_path, 103, SID_D)
+    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(tmp_path, SID_D, 'UI.')
+    own_job(tmp_path, SID_D, 'the panel')
+    text = board(tmp_path, sid=SID_C, pid=102)
+    assert _head(text, 'guns').endswith('; 1 ready, not offered: asks the user): nothing'), _head(text, 'guns')
+    assert _head(text, 'ships').endswith(f'; 1 ready, not offered: released by hand at {_clock("2026-10-06T19:58:00Z")})'
+                                         ': nothing'), _head(text, 'ships')
+    assert _head(text, 'UI').endswith('; no status; 1 ready, not offered: no next line)'), _head(text, 'UI')
+    coordinator_file(tmp_path, SID_C, 102, START + 102, released={SID_B: '2026-10-06T19:45:00Z'})  # lapsed
+    assert _head(board(tmp_path, sid=SID_C, pid=102), 'ships').endswith('; 1 ready): nothing')
 
 
 def _hours_ago(hours):
