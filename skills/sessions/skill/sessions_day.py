@@ -684,7 +684,7 @@ def _releases_kept(coordinator: Coordinator, now: datetime, drop: str) -> dict[s
     """The releases worth keeping, `drop`'s apart: one older than ACTIVE_MINUTES masks only state changes older
     still, which no longer count anyway."""
     return {sid: _stamp(moment) for sid, moment in _releases(coordinator).items()
-            if sid != drop and now - moment <= timedelta(minutes=ACTIVE_MINUTES)}
+            if sid != drop and timedelta(minutes=-1) <= now - moment <= timedelta(minutes=ACTIVE_MINUTES)}
 
 
 def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:

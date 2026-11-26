@@ -1638,6 +1638,25 @@ describe('advance and held Dones (j549 D3)', () => {
   const send = { sessionId: 'guns-0000', name: 'guns', address: 'acme-dd', text: 'Cleared from coordinator (co): j7.' }
   const PAUSE = { pausedUntil: '2026-10-13T23:00:00Z', pauseReason: 'rendering', working: 0 }
 
+  // j191 review I1: any busy turn (an ungranted session) fills the one place for a tick, so advance drops its blocked
+  // need then: forgetting it at once re-woke the coordinator with the same text after every such blip.
+  test('a blocked need gone a tick and back wakes nobody; gone past BLOCKED_GRACE_MS it wakes again', () => {
+    const BLOCKED = { sig: 'blocked:mannequin-0000:j1858', text: '1 place free, no session ready; p63 mannequin: asks the user' }
+    const b = board([], { working: 0, atOnce: 1, mode: 'normal' }) // normal: no auto day-end wake in the way
+    const at = (minutes: number, needs: typeof BLOCKED[], memory: Memory) =>
+      decide(inputs(b, { advance: advance({ needs }), memory, now: NOW + minutes * MIN }))
+    const told = at(0, [BLOCKED], freshMemory())
+    expect(keys(told.wake)).toEqual([`needs:${BLOCKED.sig}`])
+    const blip = at(2, [], told.memory) // an ungranted session's turn holds the place: no blocked need this tick
+    expect(blip.wake).toBeNull()
+    const back = at(4, [BLOCKED], blip.memory)
+    expect(back.wake).toBeNull()
+    const gone = at(6, [], back.memory)
+    const longGone = at(4 + 31, [], gone.memory)
+    expect(longGone.wake).toBeNull()
+    expect(keys(at(4 + 33, [BLOCKED], longGone.memory).wake)).toEqual([`needs:${BLOCKED.sig}`])
+  })
+
   test('advance absent or failed (null): the free place wakes as before', () => {
     const b = board([ready('ships')], { working: 1 })
     const out = decide(inputs(b, { advance: null }))

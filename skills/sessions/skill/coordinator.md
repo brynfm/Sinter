@@ -71,8 +71,9 @@ no `notify_when_idle`.
 - Usage share spent: the day runs on. `day pause` only on the user's word or yours;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`sessions.py account`).
-- A session holds a place while busy, cleared, or prompted by the user within `ACTIVE_MINUTES`.
-  Off the plan: `sessions.py grant SESSION --count 0` takes back what is left and its granted plan items.
+- A session holds a place while busy, cleared, or user-prompted within `ACTIVE_MINUTES`. Off the plan:
+  `sessions.py grant SESSION --count 0` takes back the rest and its plan items; not ready for `ACTIVE_MINUTES`; to run
+  nothing: `day pause`.
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `sessions.py grant
   SESSION --count 0`; leave it, they answer
   in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
@@ -83,7 +84,7 @@ no `notify_when_idle`.
   or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
 - `grant` refuses (places held): `cleared` but idle: take it back (`--count 0`), grant again; else `plan add` it,
-  never a later heartbeat: advance grants it once a place frees, or says why.
+  not a heartbeat: advance grants it once a place frees.
 - **Park:** the user says park, hold or pause a session: `sessions.py park SESSION --reason "<why>" [--until WHEN]`;
   lift only on their word (`park SESSION --off`); never ready, nudged or
   placed. `park` lists; `grants` lists clearances, parks, take-backs.

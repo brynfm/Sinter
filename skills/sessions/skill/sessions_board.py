@@ -543,7 +543,8 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
     name = row.name or row.short_id
     state = _board_state(row, now)
     ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
-    if work.ready and unoffered is not None and unoffered not in ('busy', 'cleared', 'parked'):  # shown already
+    if work.ready and unoffered is not None and unoffered not in ('busy', 'cleared', 'parked') \
+            and not unoffered.startswith('waiting'):  # the row shows these already
         ready += f', not offered: {unoffered}'
     ready += '; auto close' if closing else ''
     if status is None:

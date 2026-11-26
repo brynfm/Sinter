@@ -29,6 +29,7 @@ export type Memory = {
   resetNudged: Record<string, string> // Carry ons sent at a usage limit's reset, by session: that reset (j279)
   news: Reason[] // what the mod did itself, told at the coordinator's next wake
   needsSeen: string[] // advance's needs a wake told, by sig (j549 D3); the free one is `freeSeen`'s
+  blockedSeen?: Record<string, number> // j191 review I1: `blocked:` sigs, when advance last raised each; absent in older memory
   remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
   rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
@@ -89,6 +90,9 @@ export const TICK_MS = 2 * MIN // the engine's tick (register.ts imports it)
 // place: a one-board miss (ready list empty once, every place taken a moment) re-told it each return.
 // j164: back after more than twice this (a sleep, the mod paused) is forgotten too, a new free place.
 const FREE_GONE_MS = TICK_MS
+// j191 review I1: a told `blocked:` need missing from advance this long is forgotten; back sooner, it stays told. Any
+// busy turn fills a place for a tick, which drops the need, and each return re-woke the coordinator all night.
+const BLOCKED_GRACE_MS = 30 * 60_000
 // F3: an API error after a wake: a back-off from ERROR_BACKOFF_MS, doubling per error running, at most ERROR_BACKOFF_MAX_MS
 // (a failed wake costs nothing; the five-hour reset is far). To a reset only with a window at SUSPECT_PERCENT or more.
 const ERROR_BACKOFF_MS = 5 * MIN
@@ -122,6 +126,7 @@ export const freshMemory = (): Memory => ({
   resetNudged: {},
   news: [],
   needsSeen: [],
+  blockedSeen: {},
   remoteWas: false,
   rolled: null,
   placeHeld: {},
@@ -632,7 +637,13 @@ export const decide = (inputs: Inputs): Decision => {
   // Advance's other needs (a grant refused, dropped work): once per sig, never while paused (j549 D3). A sig gone from
   // its answer is forgotten, so it is told again if it comes back; one that did not run forgets nothing.
   const needs = advance?.needs.filter(need => !isFreeNeed(need)) ?? []
-  if (advance !== null) memory.needsSeen = memory.needsSeen.filter(sig => needs.some(need => need.sig === sig))
+  // j191 review I1: a `blocked:` sig stays told while missing under BLOCKED_GRACE_MS (a busy blip), as `freeSeen`.
+  if (advance !== null) {
+    const blockedSeen = (memory.blockedSeen ??= {})
+    for (const need of needs) if (need.sig.startsWith('blocked:')) blockedSeen[need.sig] = now
+    for (const sig of Object.keys(blockedSeen)) if (now - blockedSeen[sig] >= BLOCKED_GRACE_MS) delete blockedSeen[sig]
+    memory.needsSeen = memory.needsSeen.filter(sig => needs.some(need => need.sig === sig) || sig in blockedSeen)
+  }
   if (!paused) for (const need of needs) if (!memory.needsSeen.includes(need.sig)) reasons.push({ key: `needs:${need.sig}`, text: need.text })
 
   // Held Dones (j549 D3): one wake, which carries the digest. No test of turns since: the list is cleared exactly when a
