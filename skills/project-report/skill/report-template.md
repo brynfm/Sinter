@@ -5,7 +5,8 @@ Reported: <UTC stamp>
 Progress: <done>/<counted>; analysis <d>/<c> · design <d>/<c> · build <d>/<c> · rollout <d>/<c> · other <d>/<c>
 
 > Built-in shape (CIDE project-report). The `Reported:` and `Progress:` lines keep this fixed form: the next report
-> reads them. Phases with no task are left out of the Progress line. No effort, no estimate, no ETA, no task dates.
+> reads them. `Reported:` is the export's `as_of`. Phases with no task are left out of the Progress line. No effort,
+> no estimate, no ETA, no task dates.
 
 ## Headline
 
@@ -24,7 +25,8 @@ Progress: <done>/<counted>; analysis <d>/<c> · design <d>/<c> · build <d>/<c> 
 
 ## Done in the period
 
-> Tasks closed done in the period, by phase; change outcomes from `rollout.md`. Dropped and merged tasks: none.
+> Jobs with `closed_how` done and `closed_at` in the period, by phase; change outcomes from `rollout.md`. Dropped
+> and merged tasks: none.
 
 ## In progress
 
