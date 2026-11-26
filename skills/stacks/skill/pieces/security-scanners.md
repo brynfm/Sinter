@@ -9,8 +9,9 @@ description: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portabl
 
 ## Pick it when
 
-- The owner asks for a security test of a running web app; the security-test skill runs the procedure and its
-  gates. A code or design review alone -> security-audit skill.
+- The owner asks for a security test of a running web app, under safety gates: attack scans on a local copy only,
+  cut off from live systems; every outside contact told to the owner first; live = read-only graders with the
+  owner's OK. A code or design review alone -> security-audit skill.
 - A local copy can stand up: preview or dev server, seeded data, a test login per role.
 - No admin rights, no Docker or WSL: all of it runs from a user folder outside the repo.
 - The set, each from the official release, checked against the publisher's checksum, then the OS malware scanner
@@ -50,8 +51,8 @@ description: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portabl
 
 ### Outside contacts
 
-The security-test skill's G3 list: each default contact, what it sees, its off switch. Flags from the tools'
-docs, not yet run here.
+The list told to the owner before a run: each default contact, what it sees, its off switch. Flags from the
+tools' docs, not yet run here.
 - Downloads at setup (GitHub releases, Adoptium, PyPI): the PC's address, once.
 - Nuclei interaction callback (ProjectDiscovery's public Interactsh server): a random session id and the PC's
   address, never code or target data; off with `-ni` (unverified: check the tool's --help before the run).
@@ -102,7 +103,7 @@ local copy, Observatory and sslyze on live. No Critical or Important; one Minor,
 ## Instead
 
 - Docker images of the same tools where Docker runs: no JRE to manage; not tried.
-- A hosted scanner (paid DAST): scans live, outside security-test's gates: the owner's own decision and budget,
+- A hosted scanner (paid DAST): scans live, outside the local-copy gates: the owner's own decision and budget,
   never run by a session; not tried.
 - SSL Labs: same TLS grade as sslyze, needs an email registration.
 - Burp Suite Community: manual testing by hand, not a scripted run.
