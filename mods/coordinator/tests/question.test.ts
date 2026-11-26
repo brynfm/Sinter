@@ -26,11 +26,22 @@ test("a person's own prompt answers; another session's, a plugin's or a meta pro
 
 // j631 D1: only a prompt typed at the PC ends remote; the phone's (bridge) and the engine's own never do.
 test("a prompt typed at the PC is typed; the phone's, an auto-continuation or a meta prompt is not", () => {
-  for (const kind of ['composer', 'sdk']) expect(typedByPerson({ origin: { kind } })).toBe(true)
+  for (const kind of ['composer', 'sdk']) {
+    expect(typedByPerson({ origin: { kind } }, [])).toBe(true)
+    expect(typedByPerson({ origin: { kind } }, ['vscode', 'terminal'])).toBe(true)
+  }
   for (const kind of ['bridge', 'auto-continuation', 'unclassified', 'peer', 'plugin'])
-    expect(typedByPerson({ origin: { kind } })).toBe(false)
-  expect(typedByPerson({ origin: { kind: 'composer' }, isMeta: true })).toBe(false)
-  expect(typedByPerson({})).toBe(false)
+    expect(typedByPerson({ origin: { kind } }, ['vscode'])).toBe(false)
+  expect(typedByPerson({ origin: { kind: 'composer' }, isMeta: true }, [])).toBe(false)
+  expect(typedByPerson({}, [])).toBe(false)
+})
+
+// j197: a phone attached through Remote Control may have sent a `sdk` prompt (VS Code's host submits both so).
+test('with a phone attached no prompt is typed, whatever its origin', () => {
+  for (const kind of ['composer', 'sdk', 'bridge']) {
+    expect(typedByPerson({ origin: { kind } }, ['vscode', 'mobile'])).toBe(false)
+    expect(typedByPerson({ origin: { kind } }, ['mobile'])).toBe(false)
+  }
 })
 
 test("the question dialog's first question, with how many more; a subagent's or another tool's call has none", () => {

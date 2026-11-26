@@ -27,9 +27,9 @@ import { iso, live, MIN, note, slashes } from './live.ts'
 import { PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneSessionId } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import {
-  isRemoteSurface, phoneAtTakeOver, questionAnswered, questionAsked, remoteRefusal, runSpoke, switchRemoteOn,
+  phoneAtTakeOver, questionAnswered, questionAsked, remoteRefusal, runSpoke, switchRemoteOn,
 } from './person.ts'
-import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
+import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
 import { EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
@@ -559,7 +559,7 @@ export const register: Register = (on, options) => {
     }
     if (fromThePerson(e)) {
       live.asked = null // `spoke` answers every turn's question
-      runSpoke($, typedByPerson(e))
+      runSpoke($, e) // typed or not: judged off the hook's path, with the surfaces attached then (j197)
     }
     // Held Dones (j549 D3) ride on the next prompt, whatever starts it, as one context entry (never the system prompt:
     // that re-writes the cache). Cleared only once that entry entered; one held meanwhile stays (by heldKey). The
