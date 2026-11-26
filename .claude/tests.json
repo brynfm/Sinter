@@ -130,6 +130,16 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "security-test",
+      "budget_seconds": 10,
+      "paths": ["skills/security-test/**"],
+      "inputs": ["skills/stacks/skill/pieces/security-scanners.md"],
+      "command": ["{python}", "-m", "pytest", "skills/security-test/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "private-data",
       "budget_seconds": 20,
       "paths": ["skills/private-data/**"],
