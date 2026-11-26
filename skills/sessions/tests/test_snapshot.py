@@ -1,6 +1,11 @@
 """`snapshot` (j201, design docs/2026-11-27-export-snapshot-design.md): the default export written to
 <folder>/cide-export.json, replaced atomically, read back and checked (S3); folder setting (S2)."""
 import json
+import os
+import re
+import sys
+
+import pytest
 
 import sessions
 import sessions_export
@@ -174,3 +179,103 @@ def test_stored_folder_not_text_gives_default(tmp_path, capsys):
     with sessions._writing(project(tmp_path)) as conn:
         sessions_export.store.set_setting(conn, sessions_export.SNAPSHOT_FOLDER_KEY, 5)
     assert run(tmp_path, capsys, 'snapshot') == PASS.format(path=default_file(tmp_path).as_posix(), projects=0, jobs=1)
+
+
+FAIL_LINE = re.compile(r'Snapshot: (?P<path>\S+) Check: FAIL (?P<reason>.+); not replaced, the previous file \(if any\) is '
+                       r'kept\.')
+
+
+def test_failure_line_reason_first(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    real = sessions_export._read_back
+    monkeypatch.setattr(sessions_export, '_read_back', lambda path: {**real(path), 'jobs': [{}]})
+    out = run(tmp_path, capsys, 'snapshot', code=1)
+    found = FAIL_LINE.fullmatch(out)
+    assert found is not None, out
+    assert found['path'] == default_file(tmp_path).as_posix() and found['reason'].startswith('jobs')
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
+def test_file_mode_follows_umask(tmp_path, capsys):
+    crew(tmp_path)
+    run(tmp_path, capsys, 'snapshot')
+    mask = os.umask(0)
+    os.umask(mask)
+    mode = default_file(tmp_path).stat().st_mode & 0o777
+    assert mode != 0o600 and mode == 0o666 & ~mask
+
+
+def test_replace_retried_while_a_reader_holds_the_file(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    run(tmp_path, capsys, 'snapshot')
+    new_task(tmp_path, capsys, 'Fit the gun')
+    real, tries, pauses = os.replace, [], []
+
+    def held_twice(source, target):
+        tries.append(target)
+        if len(tries) < 3:
+            raise PermissionError(13, 'The process cannot access the file')
+        real(source, target)
+
+    monkeypatch.setattr(sessions_export, '_REPLACE_TRIES', 3)
+    monkeypatch.setattr(sessions_export, '_rename', held_twice)
+    monkeypatch.setattr(sessions_export, '_sleep', pauses.append)
+    assert run(tmp_path, capsys, 'snapshot') == PASS.format(path=default_file(tmp_path).as_posix(), projects=0, jobs=1)
+    assert (len(tries), pauses) == (3, [0.2, 0.2])
+
+
+def test_replace_held_throughout_fails_old_file_kept(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    run(tmp_path, capsys, 'snapshot')
+    target = default_file(tmp_path)
+    before = target.read_bytes()
+    new_task(tmp_path, capsys, 'Fit the gun')
+    tries, pauses = [], []
+
+    def held(source, destination):
+        tries.append(destination)
+        raise PermissionError(13, 'The process cannot access the file')
+
+    monkeypatch.setattr(sessions_export, '_REPLACE_TRIES', 3)
+    monkeypatch.setattr(sessions_export, '_rename', held)
+    monkeypatch.setattr(sessions_export, '_sleep', pauses.append)
+    out = run(tmp_path, capsys, 'snapshot', code=1)
+    assert FAIL_LINE.fullmatch(out) is not None, out
+    assert (len(tries), pauses) == (3, [0.2, 0.2])
+    assert target.read_bytes() == before and leftovers(target.parent) == []
+
+
+def test_windows_retries_replace_other_systems_once():
+    assert sessions_export._REPLACE_TRIES == (3 if sys.platform == 'win32' else 1)
+
+
+def test_blank_folder_refused(tmp_path, capsys):
+    crew(tmp_path)
+    for blank in ('', '  '):
+        out = run(tmp_path, capsys, 'snapshot', '--folder', blank, code=2)
+        assert '--folder' in out
+    assert not (project(tmp_path) / sessions.DATABASE).exists()
+    assert not default_file(tmp_path).parent.exists()
+
+
+def test_where_without_db_makes_none(tmp_path, capsys):
+    crew(tmp_path)
+    assert run(tmp_path, capsys, 'snapshot', '--where') == default_file(tmp_path).as_posix()
+    assert not (project(tmp_path) / sessions.DATABASE).exists()
+    assert not default_file(tmp_path).parent.exists()
+
+
+def test_temp_file_given_umask_mode_before_replace(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    real, given = os.chmod, []
+
+    def recording(path, mode, *args, **kwargs):
+        given.append((os.fspath(path), mode))
+        real(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'chmod', recording)
+    run(tmp_path, capsys, 'snapshot')
+    mask = os.umask(0)
+    os.umask(mask)
+    temps = [(path, mode) for path, mode in given if '.cide-export-' in path]
+    assert [mode for _, mode in temps] == [0o666 & ~mask]

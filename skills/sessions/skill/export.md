@@ -210,5 +210,8 @@ A reader with no CIDE installed reads the export from a file: `cide-export.json`
 - Atomic: written to a temp file beside it, then put in place in one step. A reader never sees half a file.
 - Checked each run: the file is read back and its `schema_version`, `as_of` and project and job counts compared.
   It prints `Snapshot: <path> (as_of <stamp>, <n> projects, <m> jobs). Check: pass`, exit 0. A failed check or
-  write prints `Check: FAIL <reason>`, exit 1, and leaves the previous file in place. A missing set folder, or a
-  project not set up, is refused, exit 2.
+  write prints `Snapshot: <path> Check: FAIL <reason>; not replaced, the previous file (if any) is kept.`, exit 1.
+  A missing set folder, or a project not set up, is refused, exit 2.
+- Readers on Windows: open, read and close the file promptly. A file held open delays the replace; after a few short
+  tries the run fails and the previous file stays.
+- The file's mode follows the umask, as any new file's does (POSIX).

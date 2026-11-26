@@ -8,7 +8,9 @@ import contextlib
 import json
 import os
 import re
+import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +35,9 @@ SNAPSHOT_NAME = 'cide-export.json'  # one file, the latest (design S1)
 SNAPSHOT_DEFAULT = FILES_DIR / 'export'  # under session-roles: never tracked (S2)
 SNAPSHOT_FOLDER_KEY = 'snapshot_folder'  # settings table: the folder as given, relative to the project root or absolute
 SNAPSHOT_RESET = 'none'  # `--folder none`: back to SNAPSHOT_DEFAULT
+_REPLACE_TRIES = 3 if sys.platform == 'win32' else 1  # Windows: a reader holding the file open blocks os.replace
+_REPLACE_PAUSE = 0.2  # seconds between tries
+_rename, _sleep = os.replace, time.sleep  # seams: a test holds the file or skips the wait
 
 _JOBS = ('SELECT jobs.id, jobs.title, jobs.origin, jobs.stage, jobs.project, jobs.phase, jobs.owner, jobs.owner_name, '
          'jobs.closed_how, jobs.created_at, jobs.stage_at, jobs.closed_at, jobs.set_aside, jobs.text FROM jobs '
@@ -278,7 +283,8 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
         except ValueError as error:  # not ASCII, not JSON
             reason = f'the file read back does not parse ({error})'
         if reason is None:
-            os.replace(temp, target)
+            os.chmod(temp, 0o666 & ~_umask())  # mkstemp's 0600 would make the file owner-only (POSIX)
+            _replace(temp, target)
             temp = None
     except OSError as error:
         reason = f'could not write it ({error})'
@@ -287,10 +293,30 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
             with contextlib.suppress(OSError):
                 temp.unlink()
     if reason is not None:
-        print(f'{head} not replaced; the previous file, if any, is kept. Check: FAIL {reason}')
+        print(f'{head} Check: FAIL {reason}; not replaced, the previous file (if any) is kept.')  # reason first:
+        # the mod's note keeps the line's first 200 characters
         return 1
     print(f"{head} (as_of {data['as_of']}, {len(data['projects'])} projects, {len(data['jobs'])} jobs). Check: pass")
     return 0
+
+
+def _umask() -> int:
+    """The process's umask, unchanged: os.umask only reads it by setting it, so it is set straight back."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+def _replace(temp: Path, target: Path) -> None:
+    """os.replace, tried _REPLACE_TRIES times while a PermissionError says a reader holds the target open."""
+    for attempt in range(1, _REPLACE_TRIES + 1):
+        try:
+            _rename(temp, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_TRIES:
+                raise
+            _sleep(_REPLACE_PAUSE)
 
 
 def _write_all(file: IO[bytes], data: bytes) -> None:
