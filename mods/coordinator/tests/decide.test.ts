@@ -1330,6 +1330,90 @@ describe("the mod's own Carry on to a stalled session (j100)", () => {
   })
 })
 
+// j58 T7: outside work the coordinator cleared waits on an idle granted session: the mod's Carry on, once per job.
+describe('cleared outside work waiting on an idle granted session (j58)', () => {
+  const EXTERNAL = 'Carry on: sessions.py backlog has new work for you.'
+  const PARK = { by: 'coordinator' as const, since: '2026-10-13T19:30:00Z', until: null, reason: 'out of scope today' }
+  const guns = (over: Partial<BoardSession> = {}) => session('guns', { idleMinutes: 12, cleared: cleared(2), ...over })
+  const outside = (id: number, clearedAt: string | null = '2026-10-13T20:01:00Z', owner = 'guns'): BoardJob => ({
+    id, handle: `j${id}`, title: `Job ${id}`, text: '', owner: { id: `${owner}-0000`, name: owner }, stage: 'intake',
+    stageAt: '2026-10-13T19:00:00Z', createdAt: '2026-10-13T19:00:00Z', plan: null, origin: 'external', clearedAt, from: null,
+    current: false, setAside: null, closedAt: null, closedHow: null, closedToday: false, waiting: null, held: false, history: [],
+  })
+  const withJobs = (b: Board, jobs: BoardJob[]): Board => ({ ...b, jobs })
+  const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
+  // The stall Carry on for this grant already sent at NOW: the outside work comes two minutes on.
+  const stallTold = () => decide(inputs(board([guns()]), on())).memory
+  const later = (b: Board, memory: Memory, minutes = 2) => decide(inputs(b, on({ memory, now: NOW + minutes * MIN })))
+
+  test('one Carry on naming the backlog, then none on the next tick', () => {
+    const b = withJobs(board([guns()]), [outside(12)])
+    const first = later(b, stallTold())
+    expect(first.nudges).toEqual([{ id: 'guns-0000', name: 'guns', text: EXTERNAL }])
+    expect(first.wake).toBeNull()
+    expect(first.memory.externalNudged).toEqual({ '12': true })
+    expect(later(b, first.memory, 4).nudges).toEqual([])
+  })
+
+  test('the coordinator hears of it at its next wake', () => {
+    const first = later(withJobs(board([guns()]), [outside(12)]), stallTold())
+    expect(first.memory.news.map(n => n.key)).toEqual(['nudged:guns-0000'])
+    expect(first.memory.news[0].text).toBe(`the mod sent guns Carry on at ${clock(NOW + 2 * MIN)} (cleared outside work waits: j12)`)
+  })
+
+  test('none for a session not idle, busy, waiting, parked, spent, ungranted, or for uncleared work', () => {
+    const none = (s: BoardSession, jobs = [outside(12)]) => later(withJobs(board([s]), jobs), stallTold()).nudges
+    expect(none(guns({ idleMinutes: 3 }))).toEqual([])
+    expect(none(guns({ isBusy: true, idleMinutes: null }))).toEqual([])
+    expect(none(guns({ waitsOn: { name: 'ships', job: 'the sights', since: '2026-10-13T19:45:00Z', id: 'ships-0000', cold: false } }))).toEqual([])
+    expect(none(guns({ state: 'waiting', waitingFor: 'permission' }))).toEqual([])
+    expect(none(guns({ park: PARK }))).toEqual([])
+    expect(none(guns({ cleared: cleared(0) }))).toEqual([])
+    expect(none(guns({ cleared: null }))).toEqual([]) // j58 R13: an ungranted target never
+    expect(none(guns(), [outside(12, null)])).toEqual([])
+    expect(none(guns(), [outside(12, '2026-10-13T20:01:00Z', 'ships')])).toEqual([]) // another session's work
+  })
+
+  test('none outside an open day, with the option off, or while the usage window holds; the job waits for a later tick', () => {
+    const b = withJobs(board([guns()]), [outside(12)])
+    const closed = withJobs(board([guns()], { open: false, closed: '2026-10-13T19:00:00Z' }), [outside(12)])
+    expect(later(closed, stallTold()).nudges).toEqual([])
+    const off = decide(inputs(b, { memory: stallTold(), now: NOW + 2 * MIN }))
+    expect(off.nudges).toEqual([])
+    expect(off.memory.externalNudged).toEqual({})
+    const full: Usage = { percentUsed: 99, resetsAt: '2026-10-13T21:00:00Z' }
+    const held = decide(inputs(b, on({ memory: stallTold(), now: NOW + 2 * MIN, usage: full })))
+    expect(held.nudges).toEqual([])
+    expect(held.memory.externalNudged).toEqual({}) // not marked: a later tick sends it
+    expect(later(b, stallTold()).nudges.map(n => n.text)).toEqual([EXTERNAL]) // control
+  })
+
+  test('stalled and outside work in one tick: one Carry on, the stall one; no second for the job later', () => {
+    const b = withJobs(board([guns()]), [outside(12)])
+    const first = decide(inputs(b, on()))
+    expect(first.nudges.length).toBe(1)
+    expect(first.nudges[0].text).not.toBe(EXTERNAL)
+    expect(first.memory.externalNudged).toEqual({ '12': true })
+    expect(later(b, first.memory).nudges).toEqual([])
+  })
+
+  test('a new cleared job gets its own Carry on; a job gone from the board is forgotten', () => {
+    const one = later(withJobs(board([guns()]), [outside(12)]), stallTold())
+    const two = later(withJobs(board([guns()]), [outside(12), outside(13)]), one.memory, 4)
+    expect(two.nudges.map(n => n.text)).toEqual([EXTERNAL])
+    expect(two.memory.externalNudged).toEqual({ '12': true, '13': true })
+    const gone = later(withJobs(board([guns()]), [outside(13)]), two.memory, 6)
+    expect(gone.memory.externalNudged).toEqual({ '13': true })
+  })
+
+  test('memory from before externalNudged still decides', () => {
+    const old = { ...stallTold() } as Partial<Memory>
+    delete old.externalNudged
+    const d = later(withJobs(board([guns()]), [outside(12)]), old as Memory)
+    expect(d.nudges.map(n => n.text)).toEqual([EXTERNAL])
+  })
+})
+
 // -- a parked session (j55): never ready, nudged, placed or granted; a board from before park reads as not parked ------
 
 describe('a parked session (j55)', () => {
