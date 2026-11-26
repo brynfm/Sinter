@@ -301,6 +301,17 @@ def test_every_machine_takes_the_humanizer_pack_at_its_pinned_commit():
         encoding='utf-8')
 
 
+def test_humanizer_keeps_the_no_invention_local_change():
+    # 4.0.0 told the rewrite to add true specifics; CIDE runs it on reports and change records: invented detail = false record.
+    skill = ' '.join((HUMANIZER / 'humanizer' / 'SKILL.md').read_text(encoding='utf-8').split())
+    assert 'add a specific detail you know to be true' not in skill
+    assert ('Do not add a fact, name, number, date, quote, or citation unless it comes from the source or the user. '
+            'If a sentence needs a detail you do not have, ask for it or write a simpler sentence.') in skill
+    assert 'CIDE local change' in skill
+    source = (HUMANIZER / 'SOURCE.md').read_text(encoding='utf-8')
+    assert 'humanizer/SKILL.md' in source.split('## Local changes')[1].split('## ')[0]
+
+
 def test_text_for_people_goes_through_humanizer_and_text_for_claude_never_does():
     # Product text too: a site's pages written at length no one reads, and read as AI by anyone who does.
     rule = (ROOT / 'rules' / 'writing.md').read_text(encoding='utf-8')
