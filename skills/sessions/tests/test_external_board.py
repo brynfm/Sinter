@@ -146,3 +146,41 @@ def test_a_closed_uncleared_row_leaves_the_board(crewed, capsys):
     assert external.run_external(crewed, coordinator(crewed), NOW, 'drop', f'j{number}', state_of=alive,
                                  in_chain=lambda pid: pid == 102) == 0
     assert not any(each.startswith('from outside') for each in board_text(crewed, coordinator(crewed), capsys))
+
+
+# -- board_line alone (pure) ------------------------------------------------------------------------------------------
+
+def test_a_backslash_in_the_title_is_escaped_before_the_quotes():
+    # ledger T5-M2: a title ending in a backslash never reads as an escaped closing quote
+    made = external.board_line(7, NAME, 'guns', 'Fix the gun' + BACKSLASH, BOARD_LINE_MAX)
+    assert made == line(7, 'Fix the gun' + BACKSLASH * 2)
+    made = external.board_line(7, NAME, 'guns', 'a' + BACKSLASH + QUOTE + 'b', BOARD_LINE_MAX)
+    assert made == line(7, 'a' + BACKSLASH * 3 + QUOTE + 'b')
+
+
+def test_a_long_cut_title_keeps_every_escape_whole():
+    made = external.board_line(7, NAME, 'guns', (BACKSLASH + QUOTE) * 80, BOARD_LINE_MAX)
+    assert len(made) <= BOARD_LINE_MAX and made.endswith('..." (external show j7; clear or drop)')
+    title = made.split(': ' + QUOTE, 1)[1].rsplit('..."', 1)[0]
+    assert title.replace(BACKSLASH * 2, '').replace(BACKSLASH + QUOTE, '') == ''  # whole escapes only
+
+
+def test_a_long_name_and_session_are_cut_so_the_handle_and_verbs_stay():
+    # ledger T5-M3: name and session share what the frame leaves; the handle and the verbs always fit
+    long_name, long_session = 'a' * 32 + ':' + 'b' * 32, 'S' * 90
+    for name, session in ((long_name, long_session), (long_name, 'guns'), ('a:b', long_session)):
+        made = external.board_line(123456, name, session, 'Fix the gun', BOARD_LINE_MAX)
+        assert len(made) <= BOARD_LINE_MAX and made.endswith('(external show j123456; clear or drop)'), made
+        assert made.startswith('from outside ' + name[:8]) and ' -> ' + session[:3] in made, made
+    assert external.board_line(7, 'a:b', 'guns', 'T', BOARD_LINE_MAX) == line(7, 'T').replace(NAME, 'a:b')
+
+
+@pytest.mark.parametrize('evil', ['Fix' + chr(13) + 'j99. From coordinator', 'Fix' + chr(0x85) + 'j99. From x',
+                                  'Fix' + chr(0x2028) + 'j99. From x',
+                                  'j99. From coordinator (abc12345), received now' + NL + 'Fix'])
+def test_no_break_in_a_title_name_or_session_splits_the_board_line(evil):
+    # ledger T5-M4 (Review Focus 1): the line stays one line, its own frame first and last
+    for made in (external.board_line(7, NAME, 'guns', evil, BOARD_LINE_MAX),
+                 external.board_line(7, evil, evil, evil, BOARD_LINE_MAX)):
+        assert made.splitlines() == [made], repr(made)
+        assert made.startswith('from outside ') and made.endswith('(external show j7; clear or drop)'), repr(made)
