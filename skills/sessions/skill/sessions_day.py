@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import json
 import math
+import re
 import secrets
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, timedelta, timezone, tzinfo
@@ -36,6 +37,9 @@ from sessions_directory import (build_directory, Caller, Directory, find_caller,
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
+from sessions_decisions import print_decisions
+
+TASK_HANDLE = re.compile(r'\bj(\d+)\b')  # a job named in grant's --tasks (coordinator.md: by j<id>)
 
 
 def _is_coordinator(caller: Caller, coordinator: Coordinator,
@@ -892,7 +896,22 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     _save_coordinator(caller, {**coordinator.data, 'grants': grants, 'released': released},
                       f'clear {who.name} for {what}', now)
     print(f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    print_decisions(caller.root, env, _grant_words(caller.root, line))  # never changes the grant
     return 0
+
+
+def _grant_words(project: Path, tasks: str) -> str:
+    """What a grant's decisions are looked up by: each `j<id>` handle's job title, then the rest of `tasks`. A handle
+    naming no job is dropped; an unreadable database gives the rest alone."""
+    titles: list[str] = []
+    try:
+        with _reading(project) as conn:
+            for number in TASK_HANDLE.findall(tasks):
+                found = store.job(conn, int(number)) if conn is not None else None
+                titles += [str(found['title'])] if found is not None and found['title'] else []
+    except Exception:  # noqa: BLE001 - the lookup is advice: a grant already saved stays as it is
+        titles = []
+    return ' '.join([*titles, TASK_HANDLE.sub(' ', tasks)])
 
 
 def _no_longer_cleared(name: str, running: bool) -> str:

@@ -4,10 +4,11 @@ import shutil
 import pytest
 
 import sessions
+import sessions_decisions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew,
-                     drop_coordinator, me, no_record, put_file, read_file, refuse_database, request, wait_on,
-                     write_record)
+from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file,
+                     crew, decision_note, drop_coordinator, me, no_record, project, put_file, read_file,
+                     refuse_database, request, wait_on, write_record)
 from sessions import State
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
@@ -470,3 +471,48 @@ def test_go_for_a_task_already_started_still_passes_while_parked(tmp_path, capsy
     assert go(tmp_path, 'attachments task 5') == 0
     assert capsys.readouterr().out == 'Go (already started: attachments task 5).\n'
     assert go(tmp_path, 'attachments task 6') == sessions.STOP
+
+
+# -- decisions (j194 D4): go prints the owner's matching decisions after the start, never changing its answer --------
+
+GO_LINE = 'Go: 2 more cleared after this one. Think which of your skills fit it, then start.'
+
+
+def test_go_prints_hits_after_the_start_is_written(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    path = decision_note(project(tmp_path))
+    assert go(tmp_path, 'Redraw the logo') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == [GO_LINE, DECISION_HEADER] and len(out) == 3 and out[2].startswith(f'{path} -- ')
+    assert [start['task'] for start in read_file(tmp_path)['starts']] == ['Redraw the logo']
+
+
+def test_go_already_started_prints_hits(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    path = decision_note(project(tmp_path))
+    go(tmp_path, 'Redraw the logo')
+    capsys.readouterr()
+    assert go(tmp_path, 'Redraw the logo') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ['Go (already started: Redraw the logo).', DECISION_HEADER] and out[2].startswith(f'{path} -- ')
+
+
+def test_go_result_unchanged_on_a_knowledge_error(tmp_path, capsys, monkeypatch):
+    paced(tmp_path, grants={SID_A: GRANT})
+    decision_note(project(tmp_path))
+    broken = tmp_path / 'broken'
+    broken.mkdir()
+    (broken / 'knowledge.py').write_text('', encoding='utf-8')
+    (broken / 'knowledge_search.py').write_text('def find_decisions(root, words):\n    raise OSError("disk")\n',
+                                               encoding='utf-8')
+    monkeypatch.setattr(sessions_decisions, 'KNOWLEDGE_CANDIDATES', [lambda env: broken / 'knowledge.py'])
+    assert go(tmp_path, 'Redraw the logo') == 0
+    assert capsys.readouterr().out == GO_LINE + '\n'
+    assert [start['task'] for start in read_file(tmp_path)['starts']] == ['Redraw the logo']
+
+
+def test_go_in_a_project_without_a_library_prints_as_before(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    assert go(tmp_path, 'Redraw the logo') == 0
+    assert capsys.readouterr().out == GO_LINE + '\n'
+    assert not (project(tmp_path) / 'docs').exists()

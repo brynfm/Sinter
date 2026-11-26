@@ -440,3 +440,13 @@ def test_the_coordinator_keeps_the_defect_check_and_at_risk_rules_and_a_capitali
 
 def test_triage_md_ties_the_goal_to_the_boards_ready_count():
     assert '`N ready`' in ' '.join(text('triage.md').split())
+
+
+def test_owner_decisions_go_to_notes_and_a_handover_quotes_the_printed_hits():  # j194 D4, D6
+    coordinator = ' '.join(text('coordinator.md').split())
+    assert 'the user\'s choices: `knowledge.py decide --by owner`, then its note path, never the choice' in coordinator
+    assert 'The handover quotes the decision lines `grant` and `queue` print.' in coordinator
+    assert len(coordinator.split()) <= 2000
+    remote = ' '.join(text('remote.md').split())
+    assert 'Mod-reopened sessions record no memories; decisions live in notes.' in remote
+    assert len(remote.split()) <= 350

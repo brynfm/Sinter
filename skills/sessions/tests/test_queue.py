@@ -6,8 +6,8 @@ from datetime import timedelta
 import pytest
 
 import sessions
-from helpers import NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jobs_of, me, \
-    project, put_file, read_file, request, wait_on, write_record
+from helpers import DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, \
+    decision_note, jobs_of, me, project, put_file, read_file, request, wait_on, write_record
 
 
 def stamp(moment):
@@ -631,3 +631,16 @@ def test_the_jobs_listing_and_the_boards_jobs_name_a_peers_item_as_from_its_send
     with sessions._reading(project(tmp_path)) as conn:
         rows = {row['id']: row for row in sessions.store.job_list(conn, None, closed=False)}
     assert sessions._job_origin(rows[1]) == 'queued from guns' and sessions._job_origin(rows[2]) == 'queued'
+
+
+def test_queue_prints_the_decisions_for_its_job(tmp_path, capsys):  # j194 D4: coordinator and peer alike
+    coordinated_crew(tmp_path)
+    path = decision_note(project(tmp_path))
+    assert queue(tmp_path, 'guns', 'Redraw the logo') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('Queued for guns as j1: ') and out[1] == DECISION_HEADER and out[2].startswith(f'{path} -- ')
+    assert peer(tmp_path, 'ships', 'Redraw the logo') == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('Queued for ships as j') and out[1] == DECISION_HEADER and len(out) == 3
+    assert queue(tmp_path, 'guns') == 0  # listing: none
+    assert DECISION_HEADER not in capsys.readouterr().out

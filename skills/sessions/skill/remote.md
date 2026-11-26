@@ -5,8 +5,8 @@ messages, one question at a time.
 
 - **Switch:** `sessions.py remote on` on "heading out" or "away"; `remote off` on "back"; the coordinator mod switches
   it on when the phone attaches to the coordinator. While it is on, sessions' question dialogs are refused: their
-  questions go to the board. It goes off when the user is back: a prompt the user types in another session (mod only),
-  or `remote off` on "back"; never on the phone leaving.
+  questions go to the board. It goes off when the user is back: a prompt the user types in another session (mod only);
+  never on the phone leaving.
 - **Every wake while remote:** `sessions.py remote --buzz`; output not empty: one PushNotification with it. Never for
   routine progress. Blocking asks only: `--later` ones wait in the phone list under When you can.
 - **Progress asked from the phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids
@@ -22,3 +22,4 @@ messages, one question at a time.
   closes the ones it reopened once idle with nothing queued. Without the mod: relay the board's `open me` and
   `auto close` lines; `sessions.py close-ask NAME` writes the ask the board extension acts on (`auto close` marks
   only a tab the mod opened).
+- Mod-reopened sessions record no memories; decisions live in notes.

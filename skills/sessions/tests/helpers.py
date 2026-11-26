@@ -374,3 +374,21 @@ def jobs_of(root):
     """Every job row of the project, by id."""
     with sessions._reading(project(root)) as conn:
         return [dict(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')] if conn is not None else []
+
+
+# -- decisions (j194 D4) --------------------------------------------------------------------------------------
+
+DECISION_HEADER = ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
+                   'knowledge.py show <path>):')
+
+
+def decision_note(folder, name='2026-11-20-logo-fox', title='Logo uses the blue fox', tags=('logo', 'branding')):
+    """docs/knowledge/decisions/<name>.md under `folder`: a current owner decision, as knowledge.py decide writes one;
+    its hit line's path."""
+    path = folder / 'docs' / 'knowledge' / 'decisions' / f'{name}.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = ['---', f'description: {json.dumps(title)}', 'kind: "decision"', 'decided: "2026-11-20"',
+            'decided_by: "owner"', 'status: "current"', 'tags: [' + ', '.join(json.dumps(tag) for tag in tags) + ']',
+            '---']
+    path.write_text('\n'.join(head) + f'\n# {title}\n## Decision\nx\n## Why\ny\n', encoding='utf-8')
+    return f'docs/knowledge/decisions/{name}.md'

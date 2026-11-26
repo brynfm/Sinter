@@ -138,8 +138,10 @@ def test_the_installed_skill_never_imports_cidelib():
     assert {name: imports for name, imports in found.items() if imports} == {}
 
 
-# testing.py loaded by its file path (spec_from_file_location): no module name a variable could make cidelib
-DYNAMIC_IMPORT_KEPT = {'sessions_rename.py': ('importlib.util', 'spec_from_file_location')}
+# testing.py and knowledge_search.py loaded by file path (spec_from_file_location): no module name a variable could
+# make cidelib
+DYNAMIC_IMPORT_KEPT = {'sessions_rename.py': ('importlib.util', 'spec_from_file_location'),
+                       'sessions_decisions.py': ('importlib.util', 'spec_from_file_location')}
 
 
 def test_no_skill_module_imports_by_a_name_built_at_run_time():
