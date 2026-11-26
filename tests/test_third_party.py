@@ -341,7 +341,7 @@ BUILT_IN_SKILLS = {'code-review'}  # Claude Code's own; upstream's skill of that
 
 def test_the_mattpocock_pack_is_upstreams_current_skills_without_other_agents_files():
     assert {path.name for path in MATTPOCOCK.iterdir() if path.is_dir()} == MATTPOCOCK_SKILLS
-    assert 'Upstream commit 59db609eb1e18aaf59b63284d0e52255aff0c63c' in (MATTPOCOCK / 'SOURCE.md').read_text(
+    assert 'Upstream commit 6f7f7831a625f040a8e06a0e7954826b87ce775a' in (MATTPOCOCK / 'SOURCE.md').read_text(
         encoding='utf-8')
     assert not [path for path in MATTPOCOCK.rglob('agents') if path.is_dir()]  # openai.yaml: not Claude's
 
