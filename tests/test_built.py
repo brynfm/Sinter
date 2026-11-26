@@ -107,8 +107,10 @@ def problems(mods: Path) -> list:
                 texts = [_read(mods / Path(key).parent / part) for part in parts]
                 # Each part's lines in place; the header, `(() => {`, 'use strict' and `})()` add four.
                 expected = 4 + sum(len(part.replace('\r\n', '\n').split('\n')) for part in texts if part is not None)
-                if None not in texts and len(text.splitlines()) != expected:
-                    found.append(f'{key}: {len(text.splitlines())} lines for {expected} from its parts')
+                # Split on '\n' as the parts are: splitlines() also breaks at U+2028, U+0085, form feed in a literal.
+                count = len(text.replace('\r\n', '\n').split('\n')) - 1  # the output ends with a newline
+                if None not in texts and count != expected:
+                    found.append(f'{key}: {count} lines for {expected} from its parts')
         elif first_line != header(f'{name}.ts'):
             found.append(f'{key}: first line is not the generated header')
         for number, line in enumerate(text.splitlines(), 1):

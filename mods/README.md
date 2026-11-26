@@ -213,7 +213,8 @@ A marketplace added from a folder is read from the folder itself: replace or edi
 
 The side bar (`vscode-board/*.ts`), the look (`cide-look/extension.ts`) and the board page
 (`coordinator/dashboard/*.ts`) are TypeScript; the `.js` beside each is generated and committed, so installing needs
-no build tools. The board page's parts become one `app.js`, joined in the order its `tsconfig.json` lists them. After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
+no build tools. The board page's parts become one `app.js`, joined in the order its `tsconfig.json` lists them.
+After editing any of those `.ts` files, or `coordinator/hooks/board.ts` (their shared types), run the
 build from the CIDE folder before committing:
 `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" mods/build/build.mts` (Linux: `/usr/share/code/code`; or
 `node mods/build/build.mts` with Node 22.18 or newer). It type-checks with a pinned TypeScript, fetched once into
