@@ -30,6 +30,7 @@ export type Memory = {
   news: Reason[] // what the mod did itself, told at the coordinator's next wake
   needsSeen: string[] // advance's needs a wake told, by sig (j549 D3); the free one is `freeSeen`'s
   blockedSeen?: Record<string, number> // j191 review I1: `blocked:` sigs, when advance last raised each; absent in older memory
+  externalNudged?: Record<string, true> // j58 T7: cleared outside jobs a Carry on covered, by job id; absent in older memory
   remoteWas: boolean // the last board's `remote` (j631 D6): its end wakes the coordinator once
   rolled: DayRoll | null // the last `day roll` that opened a day (j68): its reason stays raised, a wake tells it once
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
@@ -75,6 +76,7 @@ const MIN = 60_000
 export const STALL_MINUTES = 10
 const NUDGE_WAIT_MS = 5 * MIN // a Carry on that changed nothing by then: the coordinator is woken
 export const RESET_NUDGES_PER_TICK = 2 // Carry ons at a usage reset, a tick (j173: no stampede)
+const EXTERNAL_CARRY_ON = 'Carry on: sessions.py backlog has new work for you.' // j58 T7: cleared outside work waits
 export const NEWS_KEPT = 10
 const DAY_MS = 24 * 60 * MIN
 // A cold session whose only ready work is items other sessions filed for it is no free place until it holds this many,
@@ -127,6 +129,7 @@ export const freshMemory = (): Memory => ({
   news: [],
   needsSeen: [],
   blockedSeen: {},
+  externalNudged: {},
   remoteWas: false,
   rolled: null,
   placeHeld: {},
@@ -495,6 +498,29 @@ export const decide = (inputs: Inputs): Decision => {
     memory.resetNudged[s.id] = s.limitedUntil!
     memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now } // still stalled five minutes on: the coordinator
     const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (its usage limit reset at ${clock(until)})` }
+    memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
+  }
+  // j58 T7: outside work the coordinator cleared waits on a stalled session (same predicate: granted, clearance left,
+  // idle, not parked, limited or waiting): the mod's Carry on once per job. One Carry on a session this tick covers its
+  // jobs: a reset one sent, or the stall one below (no Carry on for this grant yet). No Carry on possible (option off,
+  // day closed, usage hold) or a reset turn deferred (j173): the job stays unmarked for a later tick. Before wakeFor:
+  // a fresh `nudged` stamp waits NUDGE_WAIT_MS before the coordinator is woken. No mod: the target reads
+  // `sessions.py backlog` at turn start; the coordinator's heartbeat covers an idle one.
+  const externalNudged = (memory.externalNudged ??= {})
+  const boardJobIds = new Set((board.jobs ?? []).map(job => String(job.id)))
+  for (const id of Object.keys(externalNudged)) if (!boardJobIds.has(id)) delete externalNudged[id]
+  const outsideWork = (board.jobs ?? []).filter(job => job.origin === 'external' && job.clearedAt && !job.closedAt && !job.held)
+  for (const s of stalled) {
+    const sentNow = nudges.some(n => n.id === s.id)
+    if (!canNudge || (reset.has(s.id) && !sentNow)) continue
+    const waiting = outsideWork.filter(job => job.owner.id === s.id && !externalNudged[String(job.id)])
+    if (waiting.length === 0) continue
+    for (const job of waiting) externalNudged[String(job.id)] = true
+    if (sentNow || memory.nudged[s.id]?.sig !== s.cleared!.grantedAt) continue
+    nudges.push({ id: s.id, name: nameOf(s), text: EXTERNAL_CARRY_ON })
+    memory.nudged[s.id] = { sig: s.cleared!.grantedAt, at: now }
+    const handles = waiting.map(job => `j${job.id}`).join(', ')
+    const news = { key: `nudged:${s.id}`, text: `the mod sent ${nameOf(s)} Carry on at ${clock(now)} (cleared outside work waits: ${handles})` }
     memory.news = [...memory.news.filter(n => n.key !== news.key), news].slice(-NEWS_KEPT)
   }
   const wakeFor = stalled.filter(s => {
