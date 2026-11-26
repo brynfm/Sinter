@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import NOT_SET_UP, Refusal, _stamp
+from sessions_base import MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp
 from sessions_coordination import _today_start
 from sessions_directory import find_caller
 from sessions_files import _reading
@@ -109,11 +109,16 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> 
         rows = conn.execute(_JOBS).fetchall()
         edges = conn.execute(_AFTER).fetchall()
         steps = conn.execute(_JOB_HISTORY).fetchall()
+    ids = {row['id'] for row in rows}
     after: dict[int, list[int]] = {}
     for edge in edges:
         after.setdefault(edge['job'], []).append(edge['after'])
     history: dict[int, list[dict]] = {}
-    for step in steps:
+    merged: dict[int, int] = {}
+    for step in steps:  # by rowid: a later merge note replaces an earlier one (D10)
+        match = MERGE_NOTE_PATTERN.fullmatch(step['note']) if isinstance(step['note'], str) else None
+        if match is not None and int(match.group(1)) in ids:  # its target in this export
+            merged[step['job']] = int(match.group(1))
         history.setdefault(step['job'], []).append({
             'stage': step['stage'], 'at': _stamp_or_none(step['at']), 'by': step['by'],
             **({'note': step['note']} if with_text else {})})
@@ -126,7 +131,7 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> 
             'counted': sessions_projects.is_counted(row['closed_how']),
             'created_at': _stamp_or_none(row['created_at']), 'stage_at': _stamp_or_none(row['stage_at']),
             'closed_at': _stamp_or_none(row['closed_at']), 'closed_how': row['closed_how'],
-            'merged_into': None,  # D10: not derived yet
+            'merged_into': merged.get(row['id']) if row['closed_how'] == 'merged' else None,  # reopened: none
             'after': after.get(row['id'], []), 'set_aside': _stamp_or_none(row['set_aside']),
             'waiting_on': [],  # D11: not built yet
             'history': history.get(row['id'], [])}

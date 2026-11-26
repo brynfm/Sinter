@@ -19,7 +19,7 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    _age, ASKS_MAX, CLOSE_IDLE_MINUTES, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line,
+    _age, ASKS_MAX, CLOSE_IDLE_MINUTES, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line, MERGE_NOTE,
     _cut_text, _one_line, NOT_SET_UP, TRIAGE_OVER, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
     _parse_stamp, read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job,
     Who)
@@ -595,7 +595,7 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             target = _own_open(conn, key, int(match.group(1))) if match is not None else None
             if target is None or target['id'] == number:
                 raise Refusal(f'--merge names another open job of yours, j<id>: {merge} is not one.')
-            store.close_job(conn, number, 'merged', stamp, 'session', f"merged into j{target['id']}")
+            store.close_job(conn, number, 'merged', stamp, 'session', MERGE_NOTE.format(target=target['id']))
             store.make_current(conn, target['id'], stamp)
             print(f"Merged j{number} into j{target['id']}, now current: {target['title']}.")
         elif action == 'current':
