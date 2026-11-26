@@ -191,6 +191,9 @@ def test_a_title_of_common_and_template_words_finds_no_decision(note, project):
         decision(note, name, title, tags=tags)
     assert 'thi' in search.STOPWORDS and 'option' in search.STOPWORDS  # tokenised as the query is
     assert search.find_decisions(project, 'fix the plan and update the job for the next task') == []
+    zeppelin = 'fix the zeppelin for the next task'  # review T1-m1: one real word, in no title or tag
+    assert set(search.tokens(zeppelin)) - search.STOPWORDS == {'zeppelin'}
+    assert search.find_decisions(project, zeppelin) == []
     assert paths(search.find_decisions(project, 'board shows'))[0] == '2026-11-05-pace-only.md'
     assert search.find_decisions(project, 'why the decision options where') == []
     assert paths(search.find_decisions(project, 'redo the logo marks'))[0] == '2026-11-01-logo-fox.md'

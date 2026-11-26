@@ -124,6 +124,54 @@ def test_body_file_form_needs_decision_and_why_and_at_most_40_lines(library, wri
     assert code == 0 and read_note(library, out[0]).lines == 50  # 10 frontmatter lines + 40
 
 
+def test_where_paths_are_stored_from_the_project_root(library, capsys):  # review T2-m4
+    code, [path] = run(capsys, *short('Keep A', '--where', './art/logo.png', '--where', str(library / 'docs' / 'x.md')))
+    assert code == 0 and 'where: ["art/logo.png", "docs/x.md"]\n' in (library / path).read_text(encoding='utf-8')
+
+
+def test_an_absolute_in_project_supersedes_is_accepted(library, write, capsys):  # review T2-m8
+    write(OLD, HAND)
+    code, [new] = run(capsys, *short('Use B', '--supersedes', str(library / OLD)))
+    assert code == 0 and f'supersedes: "{OLD}"' in (library / new).read_text(encoding='utf-8')
+    assert f'superseded_by: "{new}"' in (library / OLD).read_text(encoding='utf-8')
+
+
+def test_a_name_taken_after_validation_is_refused_and_the_other_note_kept(library, capsys, monkeypatch):
+    # review T2-m1: same title, same day, another session writes between the exists check and the write
+    path = library / DECISIONS / f'{DAY}-keep-a.md'
+    real = knowledge_decide.note_errors
+
+    def racing(root, note, pending=None):
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'the other session\'s note\n')
+        return real(root, note, pending)
+    monkeypatch.setattr(knowledge_decide, 'note_errors', racing)
+    assert run(capsys, *short('Keep A')) == (
+        1, [f'{DECISIONS}/{DAY}-keep-a.md already exists: supersede or amend it, or pick another title'])
+    assert path.read_bytes() == b'the other session\'s note\n'
+
+
+def test_an_old_note_edited_after_validation_is_refused_and_kept(library, write, capsys, monkeypatch):
+    # review T2-m1: a hand edit of the old note between its read and its replace is never lost
+    write(OLD, HAND)
+    assert knowledge.main(['index']) == 0
+    capsys.readouterr()
+    edited = HAND.replace('Cheap.', 'Cheap, and a hand edit.').encode('utf-8')
+    real, done = knowledge_decide.note_errors, []
+
+    def editing(root, note, pending=None):
+        if not done:
+            done.append((library / OLD).write_bytes(edited))
+        return real(root, note, pending)
+    monkeypatch.setattr(knowledge_decide, 'note_errors', editing)
+    before = {**snapshot(library), OLD: edited}
+    new = f'{DECISIONS}/{DAY}-use-b.md'
+    assert run(capsys, *short('Use B', '--supersedes', OLD)) == (
+        1, [f'{OLD} changed since decide read it: removed {new}; nothing changed'])
+    assert snapshot(library) == before
+
+
 def test_where_paths_are_stored_posix_and_by_names_the_decider(library, capsys):
     code, [path] = run(capsys, *short('Keep A', '--where', 'temp\\plan.md', '--where', 'docs/spec.md',
                                       '--by', 'coordinator'))
@@ -178,7 +226,18 @@ def _no_library(root, put):
 
 
 def _punctuation_title(root, put):
-    return short('?! -- ...'), 'title: "?! -- ..." has no letters or digits to name the file'
+    return short('?! -- ...'), 'title: "?! -- ..." needs ASCII letters or digits for its file name'
+
+
+def _non_ascii_title(root, put):  # review T2-m5: its letters fold to nothing
+    return short('\u041b\u043e\u0433\u043e'), ('title: "\u041b\u043e\u0433\u043e" needs ASCII letters or digits '
+                                       'for its file name')
+
+
+def _body_file_without_decision(root, put):  # review T2-m8
+    put('temp/body.md', '## Why\n\nB.\n')
+    return (['--title', 'Keep B', '--tags', 'alpha', '--body-file', 'temp/body.md', '--date', DAY],
+            'body: no ## Decision section (or nothing under it)')
 
 
 def _body_file_and_decision(root, put):
@@ -306,7 +365,7 @@ def _old_note_fails_check(root, put):
     _missing_old, _old_outside_library, _both_pointers, _old_not_a_decision, _already_superseded, _old_not_utf8,
     _old_frontmatter_unparsable, _old_amended_by_a_map, _existing_name, _deferred_without_trigger,
     _new_note_fails_check,
-    _where_machine_path, _old_note_fails_check,
+    _where_machine_path, _old_note_fails_check, _non_ascii_title, _body_file_without_decision,
 ], ids=lambda case: case.__name__.lstrip('_'))
 def test_every_refusal_writes_nothing(project, write, capsys, case):
     if case is not _no_library:
@@ -385,6 +444,21 @@ def test_an_index_write_failing_after_the_note_names_it_and_keeps_the_note(libra
     assert run(capsys, *short('Keep A')) == (1, [
         f'wrote {path}; docs/knowledge/INDEX.md not written ([Errno 13] Permission denied): run knowledge.py index'])
     assert (library / path).is_file()
+
+
+def test_an_index_write_failing_after_both_notes_names_both(library, write, capsys, monkeypatch):  # review T2-m2
+    write(OLD, HAND)
+    real = knowledge_decide.write_inside
+
+    def failing(root, path, data):
+        if path.name == 'INDEX.md':
+            raise OSError(13, 'Permission denied')
+        real(root, path, data)
+    monkeypatch.setattr(knowledge_decide, 'write_inside', failing)
+    new = f'{DECISIONS}/{DAY}-use-b.md'
+    assert run(capsys, *short('Use B', '--supersedes', OLD)) == (1, [
+        f'wrote {new} and {OLD}; docs/knowledge/INDEX.md not written ([Errno 13] Permission denied): '
+        'run knowledge.py index'])
 
 
 def test_a_new_note_that_cannot_be_removed_after_the_old_write_fails_is_named(library, write, capsys, monkeypatch):
@@ -487,3 +561,33 @@ def test_a_linked_worktree_with_a_tracked_library_writes_there(git_repo, monkeyp
     capsys.readouterr()
     assert run(capsys, *short('Keep A')) == (0, [f'{DECISIONS}/{DAY}-keep-a.md'])
     assert (tree / DECISIONS / f'{DAY}-keep-a.md').is_file()
+
+
+def test_git_absent_or_timing_out_is_not_an_ignored_worktree(project, monkeypatch):  # review T2-m8
+    monkeypatch.setattr(knowledge_decide.shutil, 'which', lambda name: None)
+    assert knowledge_decide.ignored_worktree_main(project) is None
+    monkeypatch.setattr(knowledge_decide.shutil, 'which', lambda name: 'git')
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired('git', knowledge_decide.GIT_SECONDS)
+    monkeypatch.setattr(knowledge_decide.subprocess, 'run', slow)
+    assert knowledge_decide.ignored_worktree_main(project) is None
+
+
+def test_a_main_tree_whose_git_folder_is_not_dot_git_is_named_without_a_path(tmp_path, monkeypatch):
+    # review T2-m3: a separate git dir or a bare repo: the common dir's parent is not the main tree
+    common = tmp_path / 'store' / 'repo.git'
+
+    def fake(root, *args):
+        out = f'{common}/worktrees/tree\n{common}\n' if args[0] == 'rev-parse' else ''
+        return subprocess.CompletedProcess(['git', *args], 0, out.encode('utf-8'), b'')
+    monkeypatch.setattr(knowledge_decide, '_git', fake)
+    assert knowledge_decide.ignored_worktree_main(tmp_path) == 'the main worktree'
+    common = tmp_path / 'main' / '.git'
+    assert knowledge_decide.ignored_worktree_main(tmp_path) == str((tmp_path / 'main').resolve())
+
+
+def test_the_line_classifier_is_public():  # review T2-m7: decide imports no private name
+    import knowledge_notes
+    assert knowledge_decide.classified is knowledge_notes.classified
+    assert not hasattr(knowledge_notes, '_classified')

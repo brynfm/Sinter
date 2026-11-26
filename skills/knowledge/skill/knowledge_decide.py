@@ -5,6 +5,7 @@ every byte outside the edited lines stay. Part of knowledge.py, one module per j
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -15,8 +16,8 @@ from datetime import date
 from pathlib import Path
 
 from knowledge_check import note_errors
-from knowledge_notes import (GLOSSARY, HEADING_LINE, INDEX, KEY_LINE, LIBRARY, Note, UnsafePath, _classified, blocks,
-                             is_decision, load_notes, note_from_text, read_note, write_inside)
+from knowledge_notes import (GLOSSARY, HEADING_LINE, INDEX, KEY_LINE, LIBRARY, Note, UnsafePath, blocks, classified,
+                             is_decision, load_notes, note_from_text, read_note, reserve_inside, write_inside)
 from knowledge_search import GIT_SECONDS, NO_WINDOW, render_index, text_of
 
 NO_LIBRARY = 'no knowledge library here: run knowledge.py setup first'
@@ -29,6 +30,7 @@ MAX_SLUG = 60
 REQUIRED = ('Decision', 'Why')
 DAY_FORMAT = re.compile(r'\d{4}-\d{2}-\d{2}')
 BOM = chr(0xFEFF)  # a byte-order mark, decoded
+MAIN_WORKTREE = 'the main worktree'  # its path unknown: a separate git dir or a bare repository
 
 
 class DecideRefusal(Exception):
@@ -107,9 +109,10 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess | None:
         return None
 
 
-def ignored_worktree_main(root: Path) -> Path | None:
-    """The main tree when `root` is a linked git worktree whose library path git ignores: notes written there are never
-    seen from the main tree (D2). None otherwise, and when git is absent or fails (exit 128: not a repository)."""
+def ignored_worktree_main(root: Path) -> str | None:
+    """Where to run decide instead when `root` is a linked git worktree whose library path git ignores: notes written
+    there are never seen from the main tree (D2). The main tree's path when the common git folder is its `.git`, else
+    MAIN_WORKTREE. None otherwise, and when git is absent or fails (exit 128: not a repository)."""
     dirs = _git(root, 'rev-parse', '--git-dir', '--git-common-dir')
     if dirs is None or dirs.returncode != 0:
         return None
@@ -120,7 +123,16 @@ def ignored_worktree_main(root: Path) -> Path | None:
     if git_dir == common:  # the main tree; a submodule too (its .git file names its own git folder)
         return None
     ignored = _git(root, 'check-ignore', '-q', LIBRARY)
-    return common.parent if ignored is not None and ignored.returncode == 0 else None
+    if ignored is None or ignored.returncode != 0:
+        return None
+    return str(common.parent) if common.name == '.git' else MAIN_WORKTREE
+
+
+def _where(root: Path, given: str) -> str:
+    """A --where path from the project root (`./x` -> `x`, an absolute one inside the project made relative); one
+    outside kept as given, `/` for `\\`, for check to refuse."""
+    text = _one_line('where', given)
+    return project_path(root, text) or text.replace('\\', '/')
 
 
 def _day(given: str | None, today: date) -> str:
@@ -243,7 +255,7 @@ def _old_note(root: Path, key: str, given: str) -> _OldNote:
     texts = text.replace('\r\n', '\n').removeprefix(BOM).split('\n')  # as note_from_text: same line count
     close = next(index for index in range(1, len(texts)) if texts[index].rstrip() == '---')
     body_start = close + 1
-    body = _classified('\n'.join(texts[body_start:]))  # code fences hold no heading, as in blocks()
+    body = classified('\n'.join(texts[body_start:]))  # code fences hold no heading, as in blocks()
     h1 = next((body_start + offset for offset, (line, in_code) in enumerate(body)
                if not in_code and (heading := HEADING_LINE.fullmatch(line)) and len(heading.group(1)) == 1), None)
     if h1 is None:
@@ -251,17 +263,29 @@ def _old_note(root: Path, key: str, given: str) -> _OldNote:
     return _OldNote(relative, note, raw.split(b'\n'), texts, close, h1)
 
 
+def _remove_new(path: Path, relative: str, why: str) -> DecideRefusal:
+    """The refusal once the new note is removed (D2 step 3: neither changes); DecideFailed when it cannot be."""
+    try:
+        path.unlink()
+    except OSError as left:
+        raise DecideFailed(f'{why}; {relative} is written and could not be removed ({left}): delete it by '
+                           'hand') from None
+    return DecideRefusal(f'{why}: removed {relative}; nothing changed')
+
+
 def _write_old(root: Path, old: _OldNote, data: bytes, path: Path, relative: str) -> None:
-    """Write the old note; on failure remove the new one, so neither changes (D2 step 3)."""
+    """Write the old note, its bytes read again first: changed since validation (a hand edit) -> refused. On any
+    refusal or failure the new note is removed, so neither changes (D2 step 3)."""
+    try:
+        unchanged = (root / old.path).read_bytes() == b'\n'.join(old.lines)
+    except OSError as error:
+        raise _remove_new(path, relative, f'{old.path} not written ({error})') from None
+    if not unchanged:
+        raise _remove_new(path, relative, f'{old.path} changed since decide read it') from None
     try:
         write_inside(root, root / old.path, data)
     except (OSError, UnsafePath) as error:
-        try:
-            path.unlink()
-        except OSError as left:
-            raise DecideFailed(f'{old.path} not written ({error}); {relative} is written and could not be removed '
-                               f'({left}): delete it by hand') from None
-        raise DecideRefusal(f'{old.path} not written ({error}): removed {relative}; nothing changed') from None
+        raise _remove_new(path, relative, f'{old.path} not written ({error})') from None
 
 
 def decide(root: Path, request: DecideRequest, today: date) -> Path:
@@ -279,7 +303,7 @@ def decide(root: Path, request: DecideRequest, today: date) -> Path:
         raise DecideRefusal('title: empty')
     slug = slug_of(title)
     if not slug:
-        raise DecideRefusal(f'title: "{title}" has no letters or digits to name the file')
+        raise DecideRefusal(f'title: "{title}" needs ASCII letters or digits for its file name')
     tags = [_one_line('tags', tag) for tag in request.tags if tag.strip()]
     if not tags:
         raise DecideRefusal('tags: none given (--tags a,b)')
@@ -293,7 +317,7 @@ def decide(root: Path, request: DecideRequest, today: date) -> Path:
                 if given is not None]
     if len(pointers) > 1:
         raise DecideRefusal('give --supersedes or --amends, not both')
-    where = [_one_line('where', item).replace('\\', '/') for item in request.where if item.strip()]
+    where = [_where(root, item) for item in request.where if item.strip()]
     relative = f'{DECISIONS}/{day}-{slug}.md'
     path = root / relative
     if path.exists() or path.is_symlink():  # a dangling link takes the name too
@@ -316,16 +340,25 @@ def decide(root: Path, request: DecideRequest, today: date) -> Path:
         if errors:
             raise DecideRefusal(f'not written: {errors[0]}')
     try:
+        reserve_inside(root, path)  # the name is ours alone: another decide of this title today is refused
+    except FileExistsError:
+        raise DecideRefusal(f'{relative} already exists: supersede or amend it, or pick another title') from None
+    except (OSError, UnsafePath) as error:
+        raise DecideRefusal(f'{relative} not written ({error})') from None
+    try:
         write_inside(root, path, text.encode('utf-8'))
     except (OSError, UnsafePath) as error:
+        with contextlib.suppress(OSError):
+            path.unlink()  # the empty reservation: nothing changed
         raise DecideRefusal(f'{relative} not written ({error})') from None
     if old:
         _write_old(root, old, edited, path, relative)
+    written = [relative] + ([old.path] if old else [])
     try:
         write_inside(root, root / INDEX, render_index(load_notes(root)).encode('utf-8'))
     except (OSError, UnsafePath) as error:
-        raise DecideFailed(f'wrote {relative}; {INDEX} not written ({error}): run knowledge.py index') from None
-    written = [relative] + ([old.path] if old else [])
+        raise DecideFailed(f'wrote {" and ".join(written)}; {INDEX} not written ({error}): run knowledge.py '
+                           'index') from None
     errors = [error for done in written for error in note_errors(root, read_note(root, done))]
     if errors:
         raise DecideFailed(f'wrote {relative}, but check fails on it (a decide bug): {errors[0]}')

@@ -301,7 +301,20 @@ def test_kind_other_than_decision_is_an_error(write, project):
     write('docs/knowledge/lesson.md', '---\ndescription: d\nkind: lesson\n---\n# Lesson\n')
     write('docs/knowledge/listed.md', '---\ndescription: d\nkind: [decision]\n---\n# Listed\n')
     assert errors(project) == ['docs/knowledge/lesson.md: kind: "lesson" is not decision',
-                               'docs/knowledge/listed.md: kind: "decision" is not decision']
+                               'docs/knowledge/listed.md: kind: must be text, not a list or map']  # review T1-m2
+
+
+def test_a_list_valued_back_pointer_or_a_map_valued_where_is_an_error(write, note, project):
+    # j194 review T1-m3: once flattened or ignored silently
+    decision(note, 'old', amended_by=['docs/knowledge/decisions/b.md'])
+    decision(note, 'a', supersedes=['docs/knowledge/decisions/old.md'])
+    decision(note, 'b', amends=['docs/knowledge/decisions/old.md'])
+    write('docs/knowledge/decisions/c.md', '---\ndescription: "D."\nkind: decision\ndecided: 2026-11-20\n'
+          'decided_by: owner\nstatus: current\nwhere: {art: x.png}\n---\n# T\n## Decision\nx\n## Why\ny\n')
+    assert errors(project) == [
+        'docs/knowledge/decisions/a.md: supersedes: must be one path, not a list or map',
+        'docs/knowledge/decisions/b.md: amends: must be one path, not a list or map',
+        'docs/knowledge/decisions/c.md: where: must be a path or a list of paths, not a map']
 
 
 def test_a_supersedes_target_without_the_back_pointer_is_an_error(note, project):
@@ -384,3 +397,11 @@ def test_check_warns_on_a_v1_standard_part(write, project, capsys):
     assert check_module.check(project, 180, TODAY)[2] == []
     write(rule, '# no marker: a project that never ran setup\n')
     assert check_module.check(project, 180, TODAY)[2] == []
+
+
+def test_check_reads_the_marker_setup_refreshes(write, project):  # review T3-m2: one regex, never two to drift
+    import knowledge_setup
+    assert check_module.STANDARD_LINE is knowledge_setup.STANDARD_LINE
+    assert not hasattr(check_module, 'STANDARD_MARK')
+    found = knowledge_setup.STANDARD_LINE.search(knowledge_setup.standard_part().encode('utf-8'))
+    assert found is not None and int(found.group(1)) == knowledge_setup.STANDARD_VERSION
