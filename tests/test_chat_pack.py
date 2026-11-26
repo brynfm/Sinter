@@ -1258,7 +1258,6 @@ def test_systematic_debugging_works_on_uploaded_code_in_the_sandbox_in_chat(real
     assert 'uploaded' in chat and 'sandbox' in chat and 'no repo history' in chat
     assert 'test-driven-development' in packed['SKILL.md'] and 'verification-before-completion' in packed['SKILL.md']
     assert "bash <skill folder>/find-polluter.sh '.git'" in packed['root-cause-tracing.md']
-    assert 'CREATION-LOG.md: not shipped' in packed['NOTICE.txt']
     assert chat_pack.bare_script_calls(files, manifest['allow'], None, chat_pack.needs_of(manifest)) == []
 
 

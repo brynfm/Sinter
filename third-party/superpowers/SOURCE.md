@@ -1,6 +1,6 @@
 # superpowers
 
-Origin: plugin `superpowers@claude-plugins-official`, version 7.0.0, copied from an installed plugin on 2026-10-29 by
+Origin: plugin `superpowers@claude-plugins-official`, version 7.0.2, copied from an installed plugin on 2026-11-26 by
 `cide.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
 Licence: LICENSE beside this file.
 For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
