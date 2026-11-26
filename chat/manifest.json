@@ -598,12 +598,12 @@
       "variant": "chat/skills/knowledge/SKILL.md",
       "variant_of": "skills/knowledge/skill/SKILL.md",
       "pins": {
-        "skills/knowledge/skill/SKILL.md": "f1be5f90fc74bc9d04a90dcfb8d8eddd31b4f5c37e990423f2d6df6d5cc40097",
-        "skills/knowledge/skill/capture.md": "f6367a4a248c50d1d8154532b6edfa97ff11175b7612b0c9256ef70e449d1480",
+        "skills/knowledge/skill/SKILL.md": "c573ba965e270b6e79c6f6e0f1c66652ce22a0db5b3874f8cf548a26e72f255b",
+        "skills/knowledge/skill/capture.md": "c3dbd021ff77126a562db93943141062a03f189c8e7b3b67ee3e0479ba20ee2b",
         "skills/knowledge/skill/check.md": "9ca7c6146eb5336b28fb9566ecc2e90c4a3c62d90a56ebe999d65605ab7b80e2",
         "skills/knowledge/skill/research.md": "707af02e73fcbe05a715e11d4bd34e1c6e27bd09c27258d0c03684e161b56651",
         "skills/knowledge/skill/setup.md": "f47bb94f88f608a7ed7e0ee6283a8e2932359232d0c58f7c6245adf6035338a3",
-        "skills/knowledge/skill/templates/knowledge-rule.md": "bcb40b7098c0fc3c9ead6a85d6151f80aba16fe5500c4f622187799db867f508"
+        "skills/knowledge/skill/templates/knowledge-rule.md": "954ef805f9d7f5a47df964f22ceb77a157b5bbcc62b30eaa9c4404d275cc91a6"
       },
       "files": [
         {
@@ -2138,6 +2138,46 @@
       "file": "skills/knowledge/knowledge_notes.py",
       "term": "j227",
       "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_check.py",
+      "term": "j194",
+      "why": "the module comments name the job that made them; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_check.py",
+      "term": "coordinator",
+      "why": "the `coordinator` value of decided_by names the stand-in; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_decide.py",
+      "term": "j194",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_notes.py",
+      "term": "j194",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_search.py",
+      "term": "j194",
+      "why": "the module docstring names the job that made it; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_search.py",
+      "term": "coordinator",
+      "why": "a stopword group naming CIDE work words; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge.py",
+      "term": "cide.py",
+      "why": "the module docstring names the sibling script knowledge_decide.py, which holds the term as a substring; scripts are copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge.py",
+      "term": "coordinator",
+      "why": "the `--by coordinator` value names the stand-in who decided; the script is copied unchanged"
     },
     {
       "file": "skills/knowledge/knowledge_search.py",
