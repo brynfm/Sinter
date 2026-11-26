@@ -41,8 +41,9 @@ import { screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, SESSIONS_TOOL_SPEC, sessionsCall, sessionsText } from './sessionstool.ts'
 import { askTerminal, pollScreenShare, refreshStatusLine, SCREEN_SHARE_HIDDEN } from './sessionview.ts'
+import { headless, showToast } from './showtoast.ts'
 import { refreshesStatusLine } from './statusline.ts'
-import { isRunning, parsePrograms, psNames, tasklistNames, toastCommand } from './toast.ts'
+import { isRunning, parsePrograms, psNames, tasklistNames } from './toast.ts'
 import { type Reading, readingFrom, usageNow, type Usages, writeUsage } from './usage.ts'
 export { STATUS_LINE_TIMEOUT_MS } from './run.ts' // tests/register.test.ts reads it
 
@@ -592,10 +593,6 @@ const recordNotices = async ($: EngineInterface, project: string, toasts: Toast[
   return items.slice(-NOTICES_KEPT)
 }
 
-// Linux with no desktop (a server reached over SSH): notify-send has nowhere to show.
-const headless = async ($: EngineInterface) =>
-  live.platform === 'linux' && !(await $.env.get('DISPLAY')) && !(await $.env.get('WAYLAND_DISPLAY'))
-
 const notify: Step = async ($, tick) => {
   const toasts = tick.decision?.toasts ?? []
   if (tick.board) tick.notices = await recordNotices($, tick.board.projectName, toasts)
@@ -606,22 +603,6 @@ const notify: Step = async ($, tick) => {
   }
   for (const toast of toasts) await showToast($, toast)
   return undefined
-}
-
-// One toast, every caller's (MODS.md lists this one notification command). A failure is a note, never a throw: one
-// failed notification must not stop the rest of the tick, the wake and the page still go out.
-const showToast = async ($: EngineInterface, toast: Toast) => {
-  const command = toastCommand($.plugin.root, toast, live.platform ?? 'other')
-  if (command === null) {
-    await note($, `no notifier on this system: ${toast.title}`)
-    return
-  }
-  try {
-    const ran = await $.process.run(command.argv, { env: command.env, timeoutMs: 20_000 })
-    await note($, `notified: ${toast.title}${ran.exitCode === 0 ? '' : ` (failed, exit ${ran.exitCode})`}`)
-  } catch (error) {
-    await note($, `notify failed: ${toast.title}: ${String(error).slice(0, 120)}`)
-  }
 }
 
 // A stalled session's Carry on, from the coordinator's session with no model call (j100). One the engine does not
