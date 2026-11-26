@@ -247,22 +247,42 @@ ENV_DENIED = [
     'unset CLAUDE_CODE_SESSION_ID', 'env -u CLAUDE_PID ls', 'env -uCLAUDE_PID ls', 'env --unset=CLAUDE_PID ls',
     'env CLAUDE_PID=1 ls', 'CLAUDE_PID=1 ls', 'CLAUDE_CODE_SESSION_ID=x python3 y.py', 'ls; export CLAUDE_PID=1',
     'export CLAUDE_PID=1; python3 sessions.py inbox --external a:b', 'export A=1 CLAUDE_PID=2',
-    "bash -c 'export CLAUDE_PID=1'",
+    "bash -c 'export CLAUDE_PID=1'", 'eval "export CLAUDE_PID=1"', "sh -c 'CLAUDE_CODE_SESSION_ID=x ls'",
     f'CLAUDE_PID=1 python3 {SESSIONS} inbox --external a:b',
 ]
-ENV_ALLOWED = ['export A=1', 'unset B', 'env -u A ls', 'echo CLAUDE_PID', 'echo $CLAUDE_PID', 'export MYCLAUDE_PID=1']
+ENV_ALLOWED = [
+    'export A=1', 'unset B', 'env -u A ls', 'echo CLAUDE_PID', 'echo $CLAUDE_PID', 'export MYCLAUDE_PID=1',
+    'git commit -m "fix: export CLAUDE_PID=1 handling"', 'git commit -m "CLAUDE_PID=1 is documented"',
+    'grep "CLAUDE_PID=1 x" file', 'echo "export CLAUDE_CODE_SESSION_ID=x"',
+]
 VERB_ALLOWED = [
     'python3 sessions.py inbox --external a:b', f'python3 {SESSIONS} inbox --external a:b --peek',
     f'python3 {SESSIONS} inbox', f'python3 {SESSIONS} send --external a:b --to s1 --text hi',
     f'python3 {SESSIONS} send --to s1 --external=a:b --text-file x.txt', f'python3 {SESSIONS} external',
     f'python3 {SESSIONS} external -h', f'python3 {SESSIONS} -h', f'python3 {SESSIONS} inbox -h',
-    'echo sessions.py job', 'cat sessions.py', 'python3 other.py job j3 done',
+    'cat sessions.py', 'python3 other.py job j3 done', 'echo "python3 sessions.py job j3 done"',
+    'git add skills/sessions/skill/sessions.py tests/x.py', 'git log -- sessions.py', 'git diff sessions.py tests/x.py',
+    'FOO=1 python3 sessions.py inbox --external a:b', 'env -u X FOO=1 python3 sessions.py inbox --external a:b',
+    'python3 -X utf8 sessions.py send --external a:b --to s1 --text hi', 'sudo python3 sessions.py external',
+    'nohup python3 sessions.py inbox --external a:b --peek', 'time python3 sessions.py inbox --external a:b',
+    "sh -c 'python3 sessions.py inbox --external a:b'",
 ]
 VERB_DENIED = [
     f'python3 {SESSIONS} job j3 done', 'python3 sessions.py status', 'python3 sessions.py send --to s1 --text hi',
     'python3 sessions.py external add a:b', 'python3 sessions.py external drop j3', 'python3 sessions.py',
     'ls && python3 sessions.py go', 'python3 sessions.py inbox --external a:b; python3 sessions.py job j3 done',
     'python3 sessions.py -x job j3 done', "bash -c 'python3 sessions.py job j3 done'",
+    'FOO=1 python3 sessions.py job j3 done', 'PYTHONIOENCODING=utf-8 python3 sessions.py job j3 done',
+    'env FOO=1 python3 sessions.py job j3 done', 'env -u X python3 sessions.py job j3 done',
+    'env -i FOO=1 sessions.py job j3 done', 'python3 -X utf8 sessions.py job j3 done',
+    'python3 -W ignore sessions.py job j3 done', 'python3 -O sessions.py job j3 done',
+    'python3 -u -X utf8 sessions.py job j3 done', 'sudo python3 sessions.py job j3 done',
+    'nohup python3 sessions.py job j3 done', 'time python3 sessions.py job j3 done',
+    'nice -n 5 python3 sessions.py job j3 done', 'echo x | xargs python3 sessions.py job j3 done',
+    'sessions.py job j3 done', 'echo sessions.py job j3 done',
+    "sh -c 'sessions.py job j3 done'", 'eval "python3 sessions.py job j3 done"',
+    "pwsh -c 'python3 sessions.py job j3 done'", "bash -lc 'python3 sessions.py job j3 done'",
+    "sudo bash -c 'python3 sessions.py job j3 done'",
 ]
 
 
