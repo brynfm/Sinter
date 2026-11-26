@@ -1,4 +1,4 @@
-// The session's own line above its chat box (user 2026-10-15): which calls read it again. Pure; register.ts runs
+// The session's own line above its chat box (user 2026-10-15): which calls read it again. Pure; sessionview.ts runs
 // `sessions.py here` and hands its line to $.ui.status.
 
 import { isShellTool } from './sessionstool.ts'

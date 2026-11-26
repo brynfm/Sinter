@@ -17,7 +17,8 @@ from sessions_directory import find_caller, _terminal_caller
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_claude_md import PYTHON
 
-LIVE_LIST = FILES_DIR / 'live.json'  # the coordinator mod's list of the project's running sessions (register.ts)
+# the coordinator mod's list of the project's running sessions (steps.ts writeLiveList)
+LIVE_LIST = FILES_DIR / 'live.json'
 RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
 RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)

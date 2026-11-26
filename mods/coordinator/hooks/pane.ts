@@ -1,8 +1,8 @@
 // The session pane beside the chat (j116, user 2026-10-16): this session's part of the board in more detail than
 // its status line: what it does, what it waits on, its current job with history, its next list, requests, queued
 // work, other open jobs and those closed today. A job row opens to its text, plan and every stage it passed.
-// Pure: register.ts runs `sessions.py here --json`, keeps the answer and the open rows, and draws the lines
-// through `drawPane` (panedraw.tsx).
+// Pure: sessionview.ts runs `sessions.py here --json` and keeps the answer; register.ts keeps the open rows and
+// draws the lines through `drawPane` (panedraw.tsx).
 
 import type { DeskRow } from './agents.ts'
 import type { BoardJob, Here } from './board.ts'
