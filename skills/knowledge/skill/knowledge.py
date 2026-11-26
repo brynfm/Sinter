@@ -4,11 +4,14 @@ a ranked one-line search, never by reading files at random. Notes live in docs/k
 
     knowledge.py setup [--refresh] [--dry-run]       create the core files; --refresh rewrites the standard part
     knowledge.py find WORDS [--limit N]              ranked `path -- description -- checked` lines, never a body
+    knowledge.py find --decisions WORDS [--limit N]  decision notes only (default 3), scored on title, description,
+                                                     tags; `no decision found: WORDS` and exit 1 when none
+    knowledge.py decide --title T --tags a,b ...     record an owner decision as a note in docs/knowledge/decisions/
     knowledge.py show PATH [--section HEADING]       one note, or one section of it; `STALE (...)` first when it is;
                                                      a file over 150 lines or with no frontmatter: its headings only
     knowledge.py index                              regenerate docs/knowledge/INDEX.md
     knowledge.py check [--days N]                    read-only: one line per problem, exit 1 on any error;
-                                                     `stale:` and `budget:` lines warn only
+                                                     `stale:`, `warn:` and `budget:` lines warn only
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere. The project root is the nearest folder at or
 above the cwd holding `.git`; paths print POSIX, relative to it, and are accepted with `/` or `\\`.
@@ -33,7 +36,8 @@ import knowledge_budget
 from knowledge_check import MAX_LINES, check
 from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
                              read_text)
-from knowledge_search import FIND_LIMIT, STALE_DAYS, render_index, search, stale
+from knowledge_search import (DECISION_LIMIT, FIND_LIMIT, STALE_DAYS, find_decisions, render_index, search,
+                              stale)
 from knowledge_setup import REFUSED, setup
 
 # Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
@@ -51,13 +55,17 @@ def emit(text: str) -> None:
     out.flush()
 
 
-def run_find(root: Path, words: str, limit: int) -> int:
-    """`find`: the best lines for `words`, or `nothing found: WORDS` and exit 1."""
-    hits = search(root, words, limit)
+def run_find(root: Path, words: str, limit: int | None, decisions: bool = False) -> int:
+    """`find`: the best lines for `words`, or `nothing found: WORDS` and exit 1. `--decisions`: decision notes only,
+    or `no decision found: WORDS` and exit 1."""
+    if decisions:
+        hits = find_decisions(root, words, limit or DECISION_LIMIT)
+    else:
+        hits = search(root, words, limit or FIND_LIMIT)
     for hit in hits:
         emit(hit.line)
     if not hits:
-        emit(f'nothing found: {words}')
+        emit(f'no decision found: {words}' if decisions else f'nothing found: {words}')
     return 0 if hits else 1
 
 
@@ -154,13 +162,15 @@ def run_setup(root: Path, refresh: bool, dry_run: bool) -> int:
 
 
 def run_check(root: Path, days: int) -> int:
-    """`check`: the errors, then the stale notes behind `stale: `, then the rule budget behind `budget: `; exit 1 when
-    there is an error (stale notes and budget lines warn only)."""
-    errors, old = check(root, days)
+    """`check`: the errors, then the stale notes behind `stale: `, the warnings behind `warn: `, then the rule budget
+    behind `budget: `; exit 1 when there is an error (stale, warn and budget lines warn only)."""
+    errors, old, warnings = check(root, days)
     for line in errors:
         emit(line)
     for line in old:
         emit(f'stale: {line}')
+    for line in warnings:
+        emit(f'warn: {line}')
     for line in knowledge_budget.report(root):
         emit(f'budget: {line}')
     return 1 if errors else 0
@@ -188,8 +198,10 @@ def build_parser() -> argparse.ArgumentParser:
     setup_command.add_argument('--dry-run', action='store_true', help='say what would change; write nothing')
     find_command = commands.add_parser('find', help='ranked lines over notes, glossary entries and area-rule headings')
     find_command.add_argument('words', nargs='+', metavar='WORDS')
-    find_command.add_argument('--limit', type=_whole_number(1), default=FIND_LIMIT, metavar='N',
-                              help=f'at most N lines (default {FIND_LIMIT})')
+    find_command.add_argument('--decisions', action='store_true',
+                              help='decision notes only, scored on title, description and tags')
+    find_command.add_argument('--limit', type=_whole_number(1), default=None, metavar='N',
+                              help=f'at most N lines (default {FIND_LIMIT}; {DECISION_LIMIT} with --decisions)')
     show_command = commands.add_parser('show', help='print a note, or one section of it; a file over 150 lines or '
                                        'with no frontmatter prints its headings')
     show_command.add_argument('path', metavar='PATH')
@@ -207,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'setup':
         return run_setup(root, args.refresh, args.dry_run)
     if args.command == 'find':
-        return run_find(root, ' '.join(args.words), args.limit)
+        return run_find(root, ' '.join(args.words), args.limit, args.decisions)
     if args.command == 'show':
         return run_show(root, args.path, args.section)
     if args.command == 'index':
