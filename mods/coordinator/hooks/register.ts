@@ -11,9 +11,8 @@ import {
   addressKey, type Advance, deliveryOf, digestText, heldKey, isRoutineDone, leaksPlace, parseAdvance, senderOf,
 } from './advance.ts'
 import {
-  agentEnded, agentFailedText, agentHeard, agentMeta, agentsRunning, agentStarted, agentStepped, agentStopped,
-  deskEnded, deskListed, deskMetaDue, deskMetaRead, deskRows, deskSpawned, deskStarted, deskStepped, deskTotal,
-  hasJobLine, withJobLine,
+  agentEnded, agentFailedText, agentHeard, agentsRunning, agentStarted, agentStepped, agentStopped, deskEnded,
+  deskSpawned, deskStarted, deskStepped,
 } from './agents.ts'
 import {
   type Board, type BoardFableGuard as FableGuard, type DashboardData, dataScript, type Notice, readBoard,
@@ -23,6 +22,7 @@ import {
   clock, closeAsked, closeChoice, closedNews, decide, type Decision, freshMemory, type Memory, NEWS_KEPT, reopenChoice,
   reopenWritten, TICK_MS, type Toast, wakePrompt,
 } from './decide.ts'
+import { deskSeen, deskTick, jobLevelSeen, paneDesk, reportAgents, withCurrentJob } from './desk.ts'
 import {
   agentIdOf, FABLE_VERDICT_MS, FABLE_VERDICT_TIMEOUT_MS, fableOutcome, fableReadEvery, heldVerdict, isFable, opusFor,
   parseVerdict, type Presence, presenceOf, telling, upRewrite,
@@ -32,14 +32,14 @@ import {
 } from './jobs.ts'
 import { type BeforeWake, iso, live, MIN, note, slashes } from './live.ts'
 import {
-  currentJobs, PANE, PANE_COMMAND, PANE_TITLE, type PaneDesk, paneLines, paneReadError, paneSessionId, parseHere,
-  REOPEN_ASK, REOPEN_FAILED, TERMINAL_ASK,
+  PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneReadError, paneSessionId, parseHere, REOPEN_ASK, REOPEN_FAILED,
+  TERMINAL_ASK,
 } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import {
-  configFolder, EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript, STATUS_LINE_TIMEOUT_MS,
+  EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript, STATUS_LINE_TIMEOUT_MS,
 } from './run.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
@@ -113,167 +113,6 @@ const DONE_SHAPE_CHARS = 200 // the first delivery logged, to see whether `e.tex
 const HELD_DONES_KEY = 'heldDones:'
 // An older load's list, in $.state (lost at a restart): moved to the store by the first read or write of a load.
 const HELD_DONES_STATE = { plugin: 'coordinator', key: 'heldDones' } as const
-
-// Every session of a set-up project: its running agents, saved through `sessions.py agents` AGENTS_SETTLE_MS after a
-// change (a burst of starts is one run), only when the count moved; sessions.db changes, so the board follows.
-const AGENTS_SETTLE_MS = 1_000
-
-const reportAgents = ($: EngineInterface) => {
-  if (live.agentsQueued) return
-  live.agentsQueued = true
-  $.clock.after(AGENTS_SETTLE_MS, () => {
-    live.agentsQueued = false
-    live.agentsChain = live.agentsChain.then(() => saveAgents($)).catch(() => {})
-  })
-}
-
-const saveAgents = async ($: EngineInterface) => {
-  const running = agentsRunning(live.agents, await $.clock.now())
-  if (running === live.agentsSaved) return
-  const root = await projectRoot($)
-  if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
-  await readPid($)
-  const ran = await runSessions($, ['agents', '--running', String(running)])
-  if (ran.exitCode === 0) live.agentsSaved = running
-  else await note($, `agents failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
-}
-
-// j775 D1, the helper desk's conversation total, in $.state: the pane reads it while drawing, so a write redraws it.
-// Written at an agent's start and end; for its steps at most once per DESK_WRITE_MS (the throttle gates the write).
-const DESK_STATE = { plugin: 'coordinator', key: 'desk' } as const
-const DESK_WRITE_MS = 5_000
-const DESK_TICK_MS = 30_000 // while an agent runs: its elapsed time moves
-
-const deskSeen = ($: EngineInterface, id: string, cost: number, now: number, force: boolean) => {
-  const pending = live.deskPending
-  if (!pending.ids.includes(id)) pending.ids.push(id)
-  pending.cost += cost
-  const due = live.deskWrittenMs + DESK_WRITE_MS
-  if (force || now >= due) return writeDesk($, now)
-  if (live.deskQueued) return
-  live.deskQueued = true
-  $.clock.after(due - now, async () => {
-    live.deskQueued = false
-    try {
-      writeDesk($, await $.clock.now())
-    } catch (error) {
-      await note($, `desk total not saved: ${String(error).slice(0, 120)}`).catch(() => {})
-    }
-  })
-}
-
-const writeDesk = ($: EngineInterface, now: number) => {
-  const { ids, cost } = live.deskPending
-  if (ids.length === 0 && cost === 0) return
-  live.deskPending = { ids: [], cost: 0 }
-  live.deskWrittenMs = now
-  live.deskChain = live.deskChain.then(async () => {
-    const { value } = await $.state.get(DESK_STATE)
-    await $.state.set(DESK_STATE, deskTotal(value, ids, cost))
-  }).catch(error => note($, `desk total not saved: ${String(error).slice(0, 120)}`).catch(() => {}))
-}
-
-// While an agent runs and the pane is placed, a redraw every DESK_TICK_MS; never refreshStatusLine (a Python run).
-const deskTick = ($: EngineInterface) => {
-  if (live.deskTicking) return
-  live.deskTicking = true
-  $.clock.after(DESK_TICK_MS, async () => {
-    live.deskTicking = false
-    try {
-      if (agentsRunning(live.agents, await $.clock.now()) === 0) return
-      if ((await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)) $.ui.invalidate('ui.render')
-      deskTick($)
-    } catch (error) {
-      await note($, `desk redraw failed: ${String(error).slice(0, 120)}`).catch(() => {})
-    }
-  })
-}
-
-// The folder under `projects` holding this session's agents; found by looking, the naming is Claude Code's own (as
-// sessions.py find_transcript). Kept across /clear: the project stays.
-const deskProjectFolder = async ($: EngineInterface, session: string) => {
-  if (live.deskProjectFolder !== null) return live.deskProjectFolder
-  const projects = `${await configFolder($)}/projects`
-  for (const entry of await $.fs.list(projects)) {
-    if (entry.kind === 'file') continue
-    const folder = `${projects}/${entry.name}`
-    if (await $.fs.exists(`${folder}/${session}/subagents`)) return (live.deskProjectFolder = folder)
-  }
-  return null
-}
-
-// j22: model and effort from the agent's meta file (the agent.spawn event has `model`, no `effort`). Read only, by this
-// one path; a miss or failure leaves the row as it is.
-const agentMetaFile = async ($: EngineInterface, id: string) => {
-  try {
-    const session = await $.session.id()
-    const folder = await deskProjectFolder($, session)
-    return folder === null ? null : agentMeta(await $.fs.read(`${folder}/${session}/subagents/agent-${id}.meta.json`))
-  } catch {
-    return null // Not there, or not readable: the caller asks again.
-  }
-}
-
-const deskMetaFill = async ($: EngineInterface, id: string, now: number) => {
-  if (!deskMetaDue(live.desk, id, now)) return
-  deskMetaRead(live.desk, id, await agentMetaFile($, id), now)
-}
-
-// j71 spec 9: a new agent's brief names the session's current job, as `here --json` gives it to the pane. Unchanged:
-// a resume (its content is fixed), fork, teammate or workflow agent; a brief with its own Job line; no sessions set-up;
-// no current job; any failure. One run per spawn it changes, before the spawn: a failure never holds it. Cost: one
-// here --json, 375-389 ms (measured 2026-11-12, home machine), per new agent of a fan-out; the pane's last answer is
-// not used, as it can name the job before a `go` the session just ran.
-const withCurrentJob = async ($: EngineInterface, e: AgentSpawnInput): Promise<AgentSpawnInput> => {
-  try {
-    if (e.resume || e.fork || e.isTeammate || e.workflow || hasJobLine(e.prompt)) return e
-    if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return e
-    const ran = await runSessions($, ['here', '--json'], EVENT_TIMEOUT_MS)
-    const here = ran.exitCode === 0 ? parseHere(ran.stdout) : null
-    const job = here ? currentJobs(here)[0]?.id ?? null : null
-    return job === null ? e : { ...e, prompt: withJobLine(e.prompt, job) }
-  } catch (error) {
-    await note($, `job line not added: ${String(error).slice(0, 120)}`).catch(() => {})
-    return e
-  }
-}
-
-// j25: the roadmap's difficulty. An agent's first step with a readable meta file reports to the session's current
-// job, once per agent per mod load; no session step, nothing awaited by the step (a resume repeating it is harmless:
-// the job keeps the strongest).
-const jobLevelSeen = async ($: EngineInterface, id: string) => {
-  if (live.levelSent.has(id)) return
-  live.levelSent.add(id)
-  const meta = await agentMetaFile($, id)
-  if (!meta?.model) {
-    live.levelSent.delete(id)
-    return
-  }
-  await runSessions($, ['job', '--agent-seen', [meta.model, meta.effort].filter(Boolean).join(' ')], EVENT_TIMEOUT_MS)
-}
-
-// The pane's Agents section: rows from module memory, the total from $.state (read here: its writes redraw). A
-// description no spawn gave comes from the agent list, asked once per agent, else the pane reads `agent`. The total
-// counts at least the rows (a write not landed yet). Any failure: no section.
-const paneDesk = async ($: EngineInterface): Promise<PaneDesk | null> => {
-  try {
-    const { value } = await $.state.get(DESK_STATE)
-    const now = await $.clock.now()
-    for (const id of live.agents.keys()) await deskMetaFill($, id, now)
-    const rows = deskRows(live.agents, live.desk, now)
-    const unlisted = rows.filter(row => !row.description && !live.desk.get(row.id)?.listTried)
-    if (unlisted.length > 0) {
-      const listed = await $.agent.list().catch(() => [])
-      for (const row of unlisted) {
-        row.description = listed.find(agent => agent.id === row.id)?.description ?? ''
-        deskListed(live.desk, row.id, row.description)
-      }
-    }
-    return { rows, agents: Math.max(value?.ids.length ?? 0, rows.length), cost: value?.cost ?? 0 }
-  } catch {
-    return null
-  }
-}
 
 const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
 const SCREEN_SHARE_POLL_MS = 2_000 // screen-share's own poll: turned on, the line and pane hide as its rows do
