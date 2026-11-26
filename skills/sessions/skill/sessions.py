@@ -114,6 +114,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
+    sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
 """
 
 from __future__ import annotations
@@ -169,6 +170,7 @@ import sessions_gh_closed
 import sessions_tokens
 import sessions_tokens_jobs
 import sessions_rename
+import sessions_export
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -582,6 +584,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         if args.weekly_checks:  # the detached scan only: a failure there is the next day's retry
             run_updates(root, now, weekly=True)
         return code
+    if args.command == 'export':
+        return sessions_export.run_export(root, env, now, args.json, args.project, args.since, args.with_text)
     return run_check(root, env)
 
 
@@ -1031,6 +1035,14 @@ def build_parser() -> argparse.ArgumentParser:
     tokens.add_argument('--jobs', action='store_true', help='tokens per finished job of this project (j71)')
     tokens.add_argument('--project', metavar='NAME', help="one project's rows only")
     tokens.add_argument('--no-update', action='store_true', help='show the stored numbers without reading first')
+    exporting = commands.add_parser('export', help='projects and jobs as one versioned JSON object for outside '
+                                                   'readers (export.md); read-only, with or without a session')
+    exporting.add_argument('--json', action='store_true', help='required: the output is data, one line')
+    exporting.add_argument('--project', metavar='p<id>', help='that project and the jobs linked to it')
+    exporting.add_argument('--since', metavar='STAMP', help='only jobs with an event at or after it, '
+                                                           'YYYY-MM-DDTHH:MM:SSZ (a previous as_of)')
+    exporting.add_argument('--with-text', action='store_true', help='free text too: job text, history notes, '
+                                                                   'project changes, due reasons, docs')
     return parser
 
 
@@ -1114,7 +1126,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
-          sessions_rename)
+          sessions_rename, sessions_export)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

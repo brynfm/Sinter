@@ -1,0 +1,346 @@
+"""`export --json` (j199, spec docs/2026-11-26-export-json-spec.md): one versioned JSON object of the project's
+projects and jobs for outside readers; its contract pinned here (D14): keys, their order and types, value sets."""
+import inspect
+import json
+
+import pytest
+
+import sessions
+import sessions_projects
+import sessions_store as store
+from helpers import NOW, SID_A, SID_B, SID_C, cli, crew, me, project
+from test_delivery_projects import linked_setting, new_project, new_task, run, ships
+from test_project_json import setting as dropped_setting
+
+TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs']
+DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
+              'planned task dates.')
+PROJECT_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases',
+                'created_at', 'closed_at', 'closed_how', 'rank', 'history']
+PROJECT_TEXT_KEYS = ['due_why', 'docs']
+PHASE_KEYS = ['phase', 'done', 'counted']
+PROJECT_HISTORY_KEYS = ['at', 'by']
+JOB_KEYS = ['id', 'handle', 'title', 'origin', 'stage', 'project', 'phase', 'owner', 'counted', 'created_at',
+            'stage_at', 'closed_at', 'closed_how', 'merged_into', 'after', 'set_aside', 'waiting_on', 'history']
+JOB_TEXT_KEYS = ['text']
+JOB_HISTORY_KEYS = ['stage', 'at', 'by']
+
+NULL = type(None)
+PROJECT_TYPES = {
+    'id': (int,), 'handle': (str,), 'name': (str,), 'lead': (str, NULL), 'start': (str,), 'due': (str, NULL),
+    'state': (str,), 'percent': (int, NULL), 'done': (int,), 'counted': (int,), 'phases': (list,),
+    'created_at': (str, NULL), 'closed_at': (str, NULL), 'closed_how': (str, NULL), 'rank': (int, NULL),
+    'history': (list,), 'due_why': (str,), 'docs': (str, NULL)}
+PHASE_TYPES = {'phase': (str, NULL), 'done': (int,), 'counted': (int,)}
+PROJECT_HISTORY_TYPES = {'at': (str, NULL), 'by': (str,), 'change': (str,)}
+JOB_TYPES = {
+    'id': (int,), 'handle': (str,), 'title': (str,), 'origin': (str,), 'stage': (str,), 'project': (int, NULL),
+    'phase': (str, NULL), 'owner': (str, NULL), 'counted': (bool,), 'created_at': (str, NULL),
+    'stage_at': (str, NULL), 'closed_at': (str, NULL), 'closed_how': (str, NULL), 'merged_into': (int, NULL),
+    'after': (list,), 'set_aside': (str, NULL), 'waiting_on': (list,), 'history': (list,), 'text': (str,)}
+JOB_HISTORY_TYPES = {'stage': (str,), 'at': (str, NULL), 'by': (str,), 'note': (str,)}
+
+# Value sets (D8, D9): a value only ever added within v1.
+STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')
+PHASES = ('analysis', 'design', 'build', 'rollout')
+STATES = ('dropped', 'done', 'no tasks yet', 'no date', 'late', 'at risk', 'on track')
+ORIGINS = ('handover', 'queued', 'request', 'log', 'external', 'next')
+JOB_CLOSED = ('done', 'dropped', 'merged')
+PROJECT_CLOSED = ('done', 'dropped')
+JOB_HISTORY_BY = ('mod', 'session', 'command', 'import')
+PROJECT_HISTORY_BY = ('session', 'command')
+
+
+def export(root, capsys, *flags, env=None, code=0):
+    return json.loads(run(root, capsys, 'export', '--json', *flags, env=env, code=code))
+
+
+def database(root):
+    return project(root) / sessions.DATABASE
+
+
+def edit(root, *statements):
+    """The temp project's database changed by hand: (sql, args) pairs, one write."""
+    conn = store.connect(database(root))
+    try:
+        store.begin_write(conn)
+        for sql, args in statements:
+            conn.execute(sql, args)
+        store.commit(conn)
+    finally:
+        conn.close()
+
+
+def typed(item, types):
+    for key, value in item.items():
+        assert type(value) in types[key], (key, value)
+
+
+# -- the command, its caller, its refusals -------------------------------------------------------------------------
+
+def test_bare_export_refused(tmp_path, capsys):
+    crew(tmp_path)
+    out = run(tmp_path, capsys, 'export', code=2)
+    assert 'export --json' in out
+    assert not out.startswith('{')
+
+
+@pytest.mark.parametrize('since', [
+    '2026-10-06', 'garbage', '2026-10-06T20:00:00Z' + chr(10), '2026-10-06T20:00:00+00:00',
+    ''.join(chr(0x0660 + int(character)) if character.isdigit() else character for character in '2026-10-06T20:00:00Z')])
+def test_since_malformed_refused(tmp_path, capsys, since):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    found = export(tmp_path, capsys, '--since', since, code=2)
+    assert list(found) == ['error']
+    assert '--since' in found['error']
+
+
+@pytest.mark.parametrize('handle', ['1', 'p0', 'P1', 'p1x', 'j1', ''])
+def test_project_malformed_refused(tmp_path, capsys, handle):
+    crew(tmp_path)
+    new_project(tmp_path, capsys)
+    found = export(tmp_path, capsys, '--project', handle, code=2)
+    assert list(found) == ['error']
+    assert '--project' in found['error']
+
+
+def test_project_unknown_refused(tmp_path, capsys):
+    crew(tmp_path)
+    new_project(tmp_path, capsys)
+    found = export(tmp_path, capsys, '--project', 'p9', code=2)
+    assert found == json.loads(run(tmp_path, capsys, 'project', 'p9', '--json', code=2))
+
+
+def test_no_db_with_project_refused(tmp_path, capsys):
+    crew(tmp_path)
+    found = export(tmp_path, capsys, '--project', 'p1', code=2)
+    assert found == {'error': 'There is no p1 (sessions.py projects --all lists them).'}
+    assert not database(tmp_path).exists()
+
+
+def test_runs_without_session_id(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    capsys.readouterr()
+    plain = {'CLAUDE_CONFIG_DIR': str(tmp_path)}  # a plain terminal: no session id, no Claude Code process id
+    assert sessions.main(['export', '--json'], plain, NOW) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert [job['handle'] for job in found['jobs']] == ['j1']
+
+
+def test_not_set_up_refused(tmp_path, capsys, monkeypatch):
+    crew(tmp_path)
+    monkeypatch.chdir(project(tmp_path, 'Bare', set_up=False))
+    assert cli(tmp_path, 'export', '--json') == 2
+    assert json.loads(capsys.readouterr().out) == {'error': sessions.NOT_SET_UP}
+
+
+# -- the object: keys, order, types, value sets (D7-D9, D14) -------------------------------------------------------
+
+def test_top_level_keys_and_order(tmp_path, capsys):
+    crew(tmp_path)
+    new_project(tmp_path, capsys)
+    found = export(tmp_path, capsys)
+    assert list(found) == TOP_KEYS
+    assert (found['schema_version'], found['as_of'], found['since'], found['project']) == (
+        1, '2026-10-06T20:00:00Z', None, None)
+    assert type(found['schema_version']) is int and sessions.EXPORT_VERSION == 1
+    assert found['dates_rule'] == DATES_RULE
+    echoed = export(tmp_path, capsys, '--since', '2026-10-01T00:00:00Z', '--project', 'p1')
+    assert (echoed['since'], echoed['project']) == ('2026-10-01T00:00:00Z', 1)
+    assert type(echoed['project']) is int
+
+
+def test_project_keys_pinned(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    [found] = export(tmp_path, capsys)['projects']
+    assert list(found) == PROJECT_KEYS
+    typed(found, PROJECT_TYPES)
+    assert (found['id'], found['handle'], found['due']) == (1, 'p1', '2026-12-01')
+    assert found['phases'] and all(list(phase) == PHASE_KEYS for phase in found['phases'])
+    for phase in found['phases']:
+        typed(phase, PHASE_TYPES)
+    assert found['history'] and all(list(item) == PROJECT_HISTORY_KEYS for item in found['history'])
+    for item in found['history']:
+        typed(item, PROJECT_HISTORY_TYPES)
+
+
+def test_project_numbers_equal_project_json(tmp_path, capsys):
+    dropped_setting(tmp_path, capsys)  # p1 holds a dropped task: not counted
+    [found] = export(tmp_path, capsys)['projects']
+    shown = json.loads(run(tmp_path, capsys, 'project', 'p1', '--json'))
+    for key in ('name', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases', 'closed_at', 'rank'):
+        assert found[key] == shown[{'closed_at': 'closedAt'}.get(key, key)], key
+    assert found['created_at'] == shown['createdAt']
+    assert [item['at'] for item in found['history']] == [item['at'] for item in shown['history']]
+
+
+def test_job_keys_pinned(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    jobs = export(tmp_path, capsys)['jobs']
+    assert [job['id'] for job in jobs] == [1, 2, 3, 4]
+    for job in jobs:
+        assert list(job) == JOB_KEYS
+        typed(job, JOB_TYPES)
+        assert job['handle'] == f"j{job['id']}"
+        assert (job['merged_into'], job['waiting_on']) == (None, [])
+        assert job['history'] and all(list(item) == JOB_HISTORY_KEYS for item in job['history'])
+        for item in job['history']:
+            typed(item, JOB_HISTORY_TYPES)
+    by_id = {job['id']: job for job in jobs}
+    assert (by_id[3]['project'], by_id[3]['phase'], by_id[3]['after']) == (1, 'build', [2])
+    assert (by_id[4]['project'], by_id[4]['phase'], by_id[4]['after']) == (None, None, [])
+    assert (by_id[1]['closed_how'], by_id[1]['stage'], by_id[1]['counted']) == ('done', 'done', True)
+    assert by_id[1]['closed_at'] and by_id[2]['closed_at'] is None
+
+
+def test_with_text_keys_pinned(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    stored = 'Pick one' + chr(13) + chr(10) + 'then buy it' + chr(0x202e)  # a CRLF and a bidi override
+    edit(tmp_path, ('UPDATE jobs SET text = ? WHERE id = 1', (stored,)))
+    found = export(tmp_path, capsys, '--with-text')
+    [shown] = found['projects']
+    assert list(shown) == PROJECT_KEYS + PROJECT_TEXT_KEYS
+    typed(shown, PROJECT_TYPES)
+    assert shown['due_why'] == 'ISO audit'
+    assert all(list(item) == [*PROJECT_HISTORY_KEYS, 'change'] for item in shown['history'])
+    assert shown['history'][0]['change'] == 'new'
+    for job in found['jobs']:
+        assert list(job) == JOB_KEYS + JOB_TEXT_KEYS
+        typed(job, JOB_TYPES)
+        assert all(list(item) == [*JOB_HISTORY_KEYS, 'note'] for item in job['history'])
+        for item in job['history']:
+            typed(item, JOB_HISTORY_TYPES)
+    assert found['jobs'][0]['text'] == 'Pick one' + chr(10) + 'then buy it'  # through the store's sanitize
+    plain = export(tmp_path, capsys)
+    assert 'due_why' not in plain['projects'][0] and 'docs' not in plain['projects'][0]
+    assert all('text' not in job and all('note' not in item for item in job['history']) for job in plain['jobs'])
+    assert all('change' not in item for item in plain['projects'][0]['history'])
+
+
+def test_blank_and_malformed_stamps_print_null(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    edit(tmp_path, ("UPDATE jobs SET created_at = '', stage_at = NULL WHERE id = 2", ()),
+         ("UPDATE jobs SET created_at = '2026-10-06 20:00:00' WHERE id = 3", ()),
+         ("UPDATE projects SET created_at = '' WHERE id = 1", ()),
+         ("UPDATE job_history SET at = 'soon' WHERE job = 4", ()))
+    found = export(tmp_path, capsys)
+    jobs = {job['id']: job for job in found['jobs']}
+    assert (jobs[2]['created_at'], jobs[2]['stage_at'], jobs[3]['created_at']) == (None, None, None)
+    assert jobs[1]['created_at'] == '2026-10-06T20:00:00Z'
+    assert found['projects'][0]['created_at'] is None
+    assert [item['at'] for item in jobs[4]['history']] == [None] * len(jobs[4]['history'])
+
+
+def _check_list(sql, column):
+    """The values a CREATE TABLE's `<column> IN (...)` CHECK allows."""
+    inside = ' '.join(sql.split()).split(f'{column} IN (', 1)[1].split(')', 1)[0]  # one space between words
+    return tuple(part.strip().strip("'") for part in inside.split(','))
+
+
+def test_value_sets(tmp_path, capsys):
+    conn = store.connect(tmp_path / 'fresh' / store.DB_NAME)
+    try:
+        store.begin_write(conn)
+        store.create(conn)
+        store.commit(conn)
+        tables = {row['name']: row['sql'] for row in conn.execute("SELECT name, sql FROM sqlite_master "
+                                                                  "WHERE type = 'table'")}
+    finally:
+        conn.close()
+    assert STAGES == store.STAGES
+    assert set(_check_list(tables['jobs'], 'stage')) == set(STAGES)
+    assert PHASES == sessions_projects.PHASES
+    assert set(_check_list(tables['jobs'], 'phase')) == set(PHASES)
+    assert set(_check_list(tables['jobs'], 'origin')) == set(ORIGINS)
+    assert set(_check_list(tables['jobs'], 'closed_how')) == set(JOB_CLOSED)
+    assert set(_check_list(tables['projects'], 'closed_how')) == set(PROJECT_CLOSED)
+    assert set(_check_list(tables['job_history'], 'by')) == set(JOB_HISTORY_BY)
+    assert set(_check_list(tables['project_history'], 'by')) == set(PROJECT_HISTORY_BY)
+    rules = inspect.getsource(sessions_projects.date_check)
+    assert all(f"'{state}'" in rules for state in STATES if state not in PROJECT_CLOSED)
+    assert 'state = closed_how' in rules  # dropped and done: the project's own close
+    # and an export's values fall inside them
+    linked_setting(tmp_path, capsys)
+    found = export(tmp_path, capsys)
+    for shown in found['projects']:
+        assert shown['state'] in STATES and shown['closed_how'] in (*PROJECT_CLOSED, None)
+        assert all(phase['phase'] in (*PHASES, None) for phase in shown['phases'])
+        assert all(item['by'] in PROJECT_HISTORY_BY for item in shown['history'])
+    for job in found['jobs']:
+        assert job['origin'] in ORIGINS and job['stage'] in STAGES and job['phase'] in (*PHASES, None)
+        assert job['closed_how'] in (*JOB_CLOSED, None)
+        assert all(item['by'] in JOB_HISTORY_BY and item['stage'] in STAGES for item in job['history'])
+
+
+def test_output_one_ascii_line(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'caf' + chr(0xe9))
+    assert cli(tmp_path, 'export', '--json', **me(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert out.endswith(chr(10)) and out.count(chr(10)) == 1
+    line = out[:-1]
+    assert line.isascii()
+    assert json.loads(line)['jobs'][0]['title'] == 'caf' + chr(0xe9)
+
+
+def test_names_from_db(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1, guns
+    new_task(tmp_path, capsys, 'Paint the hull', env=ships(tmp_path))  # j2, ships
+    new_task(tmp_path, capsys, 'Raise the hills', env=me(tmp_path, sid=SID_C, pid=102))  # j3, terrain
+    new_project(tmp_path, capsys)  # p1, guns leads
+    new_project(tmp_path, capsys, name='Fleet', env=ships(tmp_path))  # p2, ships leads
+    new_project(tmp_path, capsys, name='Map')  # p3, then no lead
+    edit(tmp_path,
+         ("UPDATE sessions SET name = 'Gun crew' WHERE conversation_id = ?", (SID_A,)),
+         ("UPDATE sessions SET name = '' WHERE conversation_id = ?", (SID_B,)),
+         ("UPDATE jobs SET owner_name = 'Old ships' WHERE id = 2", ()),
+         ("UPDATE sessions SET name = NULL WHERE conversation_id = ?", (SID_C,)),
+         ("UPDATE jobs SET owner_name = '' WHERE id = 3", ()),
+         ('UPDATE projects SET lead = NULL WHERE id = 3', ()))
+    found = export(tmp_path, capsys)
+    # the stored names, never the transcripts' titles (guns, ships, terrain)
+    assert [job['owner'] for job in found['jobs']] == ['Gun crew', 'Old ships', None]
+    assert [shown['lead'] for shown in found['projects']] == ['Gun crew', None, None]
+
+
+# -- the read path (D3) --------------------------------------------------------------------------------------------
+
+def test_no_db_gives_empty_lists(tmp_path, capsys):
+    crew(tmp_path)
+    found = export(tmp_path, capsys)
+    assert (found['projects'], found['jobs']) == ([], [])
+    assert not database(tmp_path).exists()
+
+
+def test_newer_db_error_object(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    conn = store.connect(database(tmp_path))
+    conn.execute(f'PRAGMA user_version = {store.SCHEMA_VERSION + 1}')
+    conn.close()
+    assert export(tmp_path, capsys, code=1) == {'error': sessions.NEWER}
+
+
+def test_older_db_brought_forward_then_printed(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    edit(tmp_path, ('DROP TABLE outbox', ()), ('DROP TABLE externals', ()), ('PRAGMA user_version = 16', ()))
+    found = export(tmp_path, capsys)
+    assert [job['title'] for job in found['jobs']] == ['Fit the gun']
+    conn = store.connect(database(tmp_path))
+    try:
+        assert store.version(conn) == store.SCHEMA_VERSION
+    finally:
+        conn.close()
+
+
+def test_current_db_bytes_unchanged(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    before = database(tmp_path).read_bytes()
+    folder = sorted(path.name for path in database(tmp_path).parent.iterdir())
+    export(tmp_path, capsys, '--with-text')
+    assert database(tmp_path).read_bytes() == before
+    assert sorted(path.name for path in database(tmp_path).parent.iterdir()) == folder
