@@ -31,11 +31,14 @@ import {
 import { type BeforeWake, iso, live, MIN, note, slashes } from './live.ts'
 import { PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneSessionId, REOPEN_ASK, REOPEN_FAILED } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
+import {
+  isRemoteSurface, phoneAtTakeOver, questionAnswered, questionAsked, remoteRefusal, runSpoke, switchRemoteOn,
+} from './person.ts'
 import { fromThePerson, questionOf, toolQuestion, typedByPerson } from './question.ts'
 import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
 import {
-  EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript, STATUS_LINE_TIMEOUT_MS,
+  EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript,
 } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
@@ -924,154 +927,6 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
   }
   await note($, `filed a message for ${reach.name ?? reach.id.slice(0, 8)} as j${number}: it is cold`)
   return coldRefusal(reach, number, e.text.length)
-}
-
-// j54, j444: a question put to the person is a turn's ask (`sessions.py asked`), in Needs you whatever turns follow:
-// a later question never answers it, nor does another session's message; the person's next prompt does (`spoke`), and
-// a question dialog's own answer closes its question. Off the hook's path, one run at a time.
-const runAsked = ($: EngineInterface, args: string[]) => {
-  live.askQueue.push(args)
-  if (live.asking) return
-  live.asking = true
-  $.clock.after(0, async () => {
-    try {
-      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) {
-        live.askQueue = []
-        return
-      }
-      await readPid($)
-      for (let args = live.askQueue.shift(); args !== undefined; args = live.askQueue.shift()) {
-        const ran = await runSessions($, ['asked', ...args], STATUS_LINE_TIMEOUT_MS)
-        if (ran.exitCode !== 0) await note($, `asked failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
-      }
-    } catch (error) {
-      await note($, `asked failed: ${String(error).slice(0, 160)}`).catch(() => {})
-    } finally {
-      live.asking = false
-      live.askQueue = []
-      refreshStatusLine($)
-    }
-  })
-}
-
-// j152: a question dialog's (AskUserQuestion) is marked `--dialog`: it holds the session until answered at the PC.
-const questionAsked = ($: EngineInterface, question: string, dialog = false) => {
-  if (live.asked === question) return
-  live.asked = question
-  runAsked($, dialog ? ['--dialog', question] : [question])
-}
-
-const questionAnswered = ($: EngineInterface, question: string | null = live.asked) => {
-  if (question === null || live.asked !== question) return
-  live.asked = null
-  runAsked($, ['--answered', question])
-}
-
-// j631 D2: while remote is in force (`sessions.py remote --check` exits 0, its words the refusal) a question dialog
-// would hold the session until the user is back: refused, the question goes to the board. Any other answer (not in
-// force, a failure, a timeout): null, the dialog opens as before.
-const remoteRefusal = async ($: EngineInterface, isAgent: boolean): Promise<string | null> => {
-  try {
-    if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return null
-    await readPid($)
-    const ran = await runSessions($, ['remote', '--check', ...(isAgent ? ['--agent'] : [])], STATUS_LINE_TIMEOUT_MS)
-    if (ran.exitCode === 0) return ran.stdout.trim() || null
-    const said = (ran.stderr || ran.stdout).trim().slice(0, 160)
-    if (ran.exitCode !== 1) await note($, `remote --check failed (${ran.exitCode}): ${said}`)
-    return null
-  } catch (error) {
-    await note($, `remote --check failed: ${String(error).slice(0, 160)}`).catch(() => {})
-    return null
-  }
-}
-
-// j289: the person's prompt, off the hook's path, so this session holds a place at once while they talk to it
-// (`sessions.py spoke`); its own turns never do. j631 D1: one typed at the PC (`--typed`) also ends remote.
-const runSpoke = ($: EngineInterface, typed: boolean) => {
-  if (live.speaking) return
-  live.speaking = true
-  $.clock.after(0, async () => {
-    try {
-      if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
-      await readPid($)
-      const ran = await runSessions($, typed ? ['spoke', '--typed'] : ['spoke'], STATUS_LINE_TIMEOUT_MS)
-      if (ran.exitCode !== 0) await note($, `spoke failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
-    } catch (error) {
-      await note($, `spoke failed: ${String(error).slice(0, 160)}`).catch(() => {})
-    } finally {
-      live.speaking = false
-    }
-  })
-}
-
-// j152: a phone attaching to the coordinator's session switches remote on (`remote on`). d118: never off on
-// the phone leaving: off while the user is away holds a session in a dialog for hours; it goes off when the user is
-// back (a prompt typed in another session, `remote off`). Only a changed state toasts: its line starts with
-// sessions_remote.py's ON_PREFIX (tests/test_remote_prefix.py holds the two equal).
-// desktop, vscode, terminal = the user at a PC. Remote Control in a browser: the surface it declares is unconfirmed
-// (the kit's types name none), so it is not counted.
-const REMOTE_SURFACES: readonly string[] = ['mobile']
-const REMOTE_ON_PREFIX = 'Remote on:'
-const REMOTE_ON_TOAST: Toast = { title: 'Remote on', text: 'Phone attached' }
-const isRemoteSurface = (surface: unknown) => typeof surface === 'string' && REMOTE_SURFACES.includes(surface)
-
-// Off the hook's path, one run at a time. M2: a run that throws ends only itself, noted; the queue goes on. M3: a
-// timer the engine refuses leaves no run marked in flight.
-const switchRemoteOn = async ($: EngineInterface) => {
-  live.remoteQueue += 1
-  const now = await $.clock.now()
-  // A refused timer returns no signal: the flag older than twice the run's timeout is taken as lost.
-  if (live.remoteSwitching && now - live.remoteSwitchingAt < 2 * STATUS_LINE_TIMEOUT_MS) return
-  const run = ++live.remoteSwitchRun
-  live.remoteQueue = 1 // the lost run's waiting ons died with it: one switch serves them all
-  live.remoteSwitching = true
-  live.remoteSwitchingAt = now
-  try {
-    $.clock.after(0, async () => {
-      try {
-        if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
-        await readPid($)
-        for (; live.remoteQueue > 0; live.remoteQueue -= 1) {
-          try {
-            const ran = await runSessions($, ['remote', 'on'], STATUS_LINE_TIMEOUT_MS)
-            if (ran.exitCode !== 0) {
-              await note($, `remote on failed (${ran.exitCode}): ${(ran.stderr || ran.stdout).trim().slice(0, 160)}`)
-              continue
-            }
-            if (ran.stdout.trimStart().startsWith(REMOTE_ON_PREFIX)) await remoteToast($, REMOTE_ON_TOAST)
-          } catch (error) {
-            await note($, `remote on failed: ${String(error).slice(0, 160)}`).catch(() => {})
-          }
-        }
-      } catch (error) {
-        await note($, `remote switch failed: ${String(error).slice(0, 160)}`).catch(() => {})
-      } finally {
-        if (live.remoteSwitchRun === run) {
-          live.remoteSwitching = false
-          live.remoteQueue = 0
-        }
-      }
-    })
-  } catch (error) {
-    if (live.remoteSwitchRun === run) {
-      live.remoteSwitching = false
-      live.remoteQueue = 0
-    }
-    throw error
-  }
-}
-
-const remoteToast = async ($: EngineInterface, toast: Toast) => {
-  if (!(await headless($))) await showToast($, toast)
-}
-
-// A phone attached before this session knew it was the coordinator (its first board read) counts from that read.
-const phoneAtTakeOver = async ($: EngineInterface) => {
-  try {
-    if ((await $.session.surfaces()).some(isRemoteSurface)) await switchRemoteOn($)
-  } catch (error) {
-    await note($, `surfaces read failed: ${String(error).slice(0, 160)}`).catch(() => {})
-  }
 }
 
 // j105: the sessions tool, and j116 the pane's command, in each session of a set-up project; registered off the
