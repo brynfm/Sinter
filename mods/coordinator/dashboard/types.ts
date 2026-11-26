@@ -1,0 +1,77 @@
+// Board page part: the page's types and the globals it reads. Types only: emits nothing.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
+// Classic scripts (index.html loads the joined app.js by <script>): their types come by `import()` queries, never an
+// import statement.
+type BoardData = import('../hooks/board').DashboardData
+type Board = import('../hooks/board').Board
+type BoardSession = import('../hooks/board').BoardSession
+type BoardCoordinator = import('../hooks/board').BoardCoordinator
+type BoardGone = import('../hooks/board').BoardGone
+type BoardClosedBar = import('../hooks/board').BoardClosedBar
+type BoardStatus = import('../hooks/board').BoardStatus
+type BoardWait = import('../hooks/board').BoardWait
+type BoardAsk = import('../hooks/board').BoardAsk
+type BoardJob = import('../hooks/board').BoardJob
+type BoardStuck = import('../hooks/board').BoardStuck
+type BoardProject = import('../hooks/board').BoardProject
+type BoardDay = import('../hooks/board').BoardDay
+type BoardBudget = import('../hooks/board').BoardBudget
+type BoardAccount = import('../hooks/board').BoardAccount
+type FableGuard = import('../hooks/board').BoardFableGuard
+type TokensSummary = import('../hooks/board').TokensSummary
+type TestsStatus = import('../hooks/board').TestsStatus
+type AccountRequest = import('../../vscode-board/messages').AccountRequest
+type Usage = import('../hooks/board').Usage
+type ModState = import('../hooks/board').ModState
+type RequestResult = import('../hooks/board').RequestResult
+type PageMessage = import('../../vscode-board/messages').PageMessage
+type ExtensionMessage = import('../../vscode-board/messages').ExtensionMessage
+type RequestPayload = import('../../vscode-board/messages').RequestPayload
+type AskRef = Extract<PageMessage, { type: 'run' }>['ask']
+// The webview's saved state: the motion switch, folded spaces, and each keptChoice field.
+type PageState = { still?: boolean; folded?: string[]; [field: string]: unknown }
+type VsCodeApi = { postMessage(message: PageMessage): void; getState(): PageState | undefined; setState(state: PageState): void }
+// The page's handlers sit on elements: their events' targets are elements.
+type UiEvent = MouseEvent & KeyboardEvent & { target: Element }
+type Child = Node | string | number | null | undefined | false | Child[]
+type Attrs = Record<string, string | number | boolean | null | undefined | Record<string, string> | ((event: UiEvent) => void)>
+type Kind = 'busy' | 'cleared' | 'queued' | 'empty' | 'unknown'
+type Item = { text: string; handle: string }
+type JobRef = { handle: string; stage: string }
+// A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
+type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
+  ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
+  stuck?: string; closed?: string // closed: an open-me closed session's id (j161), its Reopen's target
+  later?: boolean; sameAs?: string } // j171: the ask's own marks, as sessions.py writes them
+// A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.
+type ClosedColumn = { id: string; name: string | null; height: number; openMe: boolean; className: string; text: string }
+type CommandNeed = Need & { session: string; run: string; ask: AskRef }
+// One holder's needs under one header (T2): `age` the newest, `now` any waits now; `job` the job every item names
+// ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
+type NeedGroup = { key: string; name: string; term: string | null; space: string | null; needs: Need[]; now: boolean
+  age: number | null; job: string; jobsDiffer: boolean }
+// A viewer's open or shut for a NeedGroup, with the keys of its items waiting now when chosen.
+type NeedChoice = { open: boolean; now: string[] }
+// Whoever may ask you something: a session or the coordinator, as Needs you reads them.
+type Asker = { id: string; state: string | null; stuck: string; stuckKind?: string; stuckAnswered?: boolean; age: number | null; asks?: BoardAsk[]; waitingFor?: string | null; unverified?: boolean }
+type Pace = { used: number; gone: number | null; by: number | null; over: boolean; days: number }
+type Tag = { text: string; warn?: boolean }
+type SpaceGroup = { name: string; purpose: string; running: BoardSession[]; gone: BoardGone[]; needs: number }
+type Progress = { done: number; total: number }
+type StuckHolder = { stuck: string; stuckKind?: string; stuckOn?: string | null } | null | undefined
+type NextHolder = { status?: BoardStatus | null; next?: string[]; nextJobs?: number[] }
+type Kept = { read: () => string | undefined; write: (value: string) => void }
+// The Tokens section (j743), drawn from tokensView: a week on the sparkline, oldest first.
+// `few`: under SPARK_MIN_CALLS calls, drawn as a fixed stub that sets no scale.
+type SparkPoint = { label: string; height: number; tick: boolean; soFar: boolean; few: boolean; title: string }
+// `tests`: hours waiting on test runs (j752 D8), null without runs this week or last, or in older data.
+type TokensView = { headline: string; detail: string; compactions: string | null; spark: SparkPoint[]
+  tests: { text: string; title: string } | null
+  cache: { key: string; tokens: number; share: number }[]; cacheText: string; contentTitle: string
+  categories: { text: string; title: string | null }[]; unexplained: string; older: string | null; skipped: string
+  lastUpdate: string | null; footnote: string }
+
+declare const module: { exports: unknown } | undefined // Node's, when a test loads this file
+declare const acquireVsCodeApi: undefined | (() => VsCodeApi) // the webview's, in the VS Code side bar only
+interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-data.js; theme.js, VS Code's choice (the side bar's extension)

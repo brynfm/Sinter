@@ -15,5 +15,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "files": ["app.ts"]
+  "files": ["types.ts", "helpers.ts", "header.ts", "tokens.ts", "graph.ts", "needs.ts", "jobs.ts", "sessions.ts", "render.ts", "app.ts"]
 }

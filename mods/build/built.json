@@ -11,13 +11,22 @@
       }
     },
     "coordinator/dashboard/app.js": {
-      "sha256": "f7e072d04329e38c7f9a6d43a97043f55cdafcbbbb33d4d086fa2e5db0d99ea3",
+      "sha256": "691f74cea88911bb41baeacf801a86dc69576af9e58074da44eeb602f3d86948",
       "inputs": {
         "build/build.mts": "114dafd3e36f572765a0ce725ae2792e792ff187ed964d595865515ab5c2d4b7",
         "build/lib.mts": "64792ff54eaf3af1bcd497f97619921b3ff55ed89a7bb577d4bf8fa724702ca0",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/dashboard/app.ts": "e2844f2d8b86b4ec0a9b8e6c102b6dc9759a474afa0d90918fcef2b9be2ea83b",
-        "coordinator/dashboard/tsconfig.json": "39e893d561129838bd25c4da413d6eec7e3bab53f3bd1c168bec144180d4b7cf",
+        "coordinator/dashboard/app.ts": "793e3e412bb31d31ff6cf5c6697c45a1b1c25a135fb45f0b0413d91277d3e675",
+        "coordinator/dashboard/graph.ts": "f6286369a292048dfd9c79ce1124668b343c1fd9c9cf291ec5c6eca11180f8a6",
+        "coordinator/dashboard/header.ts": "c99b71a367b9b945cb315acfa0ecee4d424fc900a4d7c4f8ad00c014d96496df",
+        "coordinator/dashboard/helpers.ts": "50f64b88b31d4ad52b4c139e5d4742173c63951fec8083ff5737bd9081aa5281",
+        "coordinator/dashboard/jobs.ts": "e9c3ddddede30ed0a206ec66b4f9fe1d9a5e88a7d4c1fab7146287526a10d9cd",
+        "coordinator/dashboard/needs.ts": "e8ea567e5dad0858d4ac07ef9ab7466a8fc4755b1613823cdc211a05ff2bb789",
+        "coordinator/dashboard/render.ts": "c662b8f5d286a4b6759ffdc8c393185b0bdf8ca201c47ad0ef595f734d1dadeb",
+        "coordinator/dashboard/sessions.ts": "782d3c84b48fa105c6ec39205cd0dae6fc6d79b218926a172bf04227e7be9035",
+        "coordinator/dashboard/tokens.ts": "8755bde539b90182f7eac0fcc39c837068446d477cb98a35b94cc0a9c4589d26",
+        "coordinator/dashboard/tsconfig.json": "85c1cebf04d39cdb5691634a89b03e3d531831b05fd5fd871bde141fe9948075",
+        "coordinator/dashboard/types.ts": "b6faafb4cce896b776eb67fdc37f198401deb4eee67c2527d9bcae591fe4f2c7",
         "coordinator/hooks/board.ts": "f9fc4696592e0c07c7a020e400297a87859554712d31d806502dd71bfb972562",
         "vscode-board/messages.ts": "7e0d838bcfcc803864940e23d0760ec003baffb72e4ea77b11bfd9221f5a8667"
       }
