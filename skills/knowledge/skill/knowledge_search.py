@@ -52,7 +52,7 @@ def _singular(word: str) -> str:
 
 # Words a decision lookup drops from the query: a job title of everyday words must find no decision (j194). Three
 # groups: common English function words; the decision template's headings; CIDE work words. `board` stays out: a
-# real CIDE topic, its decisions must stay findable (coordinator ruling).
+# real CIDE topic, its decisions must stay findable.
 RAW_STOPWORDS = ('a an the and or of for to in on at by with from is are be this that it as not no all any each next '
                  'then than so '
                  'decision why options weighed consequences reopen when where '
@@ -63,6 +63,7 @@ SUPERSEDED_FACTOR = 0.5  # orders a superseded decision below a current one of e
 # a hit only with this many query words in its title or tags, or this many distinct ones in its description.
 MIN_TITLE_OR_TAG_WORDS = 1
 MIN_DESCRIPTION_WORDS = 2
+AMENDED_SHOWN = 2  # amendment names on a decision's line, newest (decide appends them) last
 
 
 def text_of(value: object) -> str:
@@ -94,8 +95,9 @@ def note_line(note: Note) -> str:
     line = f"{note.path} -- {description} -- decided {text_of(fields.get('decided')).strip() or '-'}"
     if fields.get('status') == 'deferred':
         line += f" -- deferred: reopen when {text_of(fields.get('reopen_when')).strip() or '-'}"
-    if amended := _file_names(fields.get('amended_by')):
-        line += ' -- amended by ' + ', '.join(amended)
+    if amended := _file_names(fields.get('amended_by')):  # the newest AMENDED_SHOWN: a line stays bounded
+        more = len(amended) - AMENDED_SHOWN
+        line += ' -- amended by ' + ', '.join(amended[-AMENDED_SHOWN:]) + (f' +{more} more' if more > 0 else '')
     if successor := _file_names(fields.get('superseded_by')):
         line += f' -- superseded by {successor[0]}'
     return line

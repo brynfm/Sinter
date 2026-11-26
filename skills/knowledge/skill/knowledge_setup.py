@@ -18,7 +18,8 @@ STANDARD_MARKER = (f'<!-- knowledge standard part v{STANDARD_VERSION}: refreshed
 PROJECT_MARKER = '<!-- knowledge project part -->'
 NEW_PROJECT_PART = '## This project\n\n(no other stores yet)\n'
 REFUSED = 'refused: '  # a line starting so means setup did not do what was asked: the CLI exits 1
-STANDARD_LINE = re.compile(rb'^<!-- knowledge standard part v\d+:[^\n]*-->[ \t]*\r?$', re.MULTILINE)
+# group 1: the version; knowledge_check reads it too
+STANDARD_LINE = re.compile(rb'^<!-- knowledge standard part v(\d+):[^\n]*-->[ \t]*\r?$', re.MULTILINE)
 PROJECT_LINE = re.compile(rb'^<!-- knowledge project part -->[ \t]*\r?$', re.MULTILINE)
 
 

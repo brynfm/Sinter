@@ -556,6 +556,15 @@ def test_knowledge_says_commit_in_claude_code(real):
     assert 'commit' in section(text, chat_pack.IN_CLAUDE_CODE)
 
 
+def test_packed_knowledge_text_carries_the_decision_notes(real):  # j194 review T3-m5: pins catch source drift only
+    files = real[0]
+    for name in ('SKILL.md', 'capture.md', 'templates/knowledge-rule.md'):
+        text = ' '.join(files[f'skills/knowledge/{name}'].decode('utf-8').split())
+        assert 'find --decisions' in text and 'knowledge.py decide' in text, name
+    for name in ('SKILL.md', 'capture.md'):
+        assert 'never rewritten' in files[f'skills/knowledge/{name}'].decode('utf-8'), name
+
+
 TESTS_MAP = {'version': 1, 'full': {'budget_minutes': 5},
              'targets': [{'name': 'a', 'paths': ['a/**'], 'command': ['{python}', '-c', 'pass']},
                          {'name': 'b', 'paths': ['b/**'], 'command': ['{python}', '-c', 'pass']}],

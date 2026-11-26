@@ -2165,11 +2165,6 @@
       "why": "the module docstring names the job that made it; scripts are copied unchanged"
     },
     {
-      "file": "skills/knowledge/knowledge_search.py",
-      "term": "coordinator",
-      "why": "a stopword group naming CIDE work words; the script is copied unchanged"
-    },
-    {
       "file": "skills/knowledge/knowledge.py",
       "term": "cide.py",
       "why": "the module docstring names the sibling script knowledge_decide.py, which holds the term as a substring; scripts are copied unchanged"

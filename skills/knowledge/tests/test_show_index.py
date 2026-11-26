@@ -436,6 +436,18 @@ def test_a_decision_line_shows_deferred_and_amended_pointers(note, project):
         'docs/knowledge/plain.md -- Plain note. -- 2026-10-17']
 
 
+def test_a_decision_line_names_the_newest_two_amendments_and_counts_the_rest(note, project):
+    # j194 final review M1: every amendment's name made the line unbounded; the longest fields stay under 700 bytes
+    slug = '2026-11-01-' + 'x' * 60
+    amended = [f'docs/knowledge/decisions/2026-11-{day:02}-{"y" * 60}.md' for day in range(2, 14)]
+    decision_note(note, slug, 'd' * 160, status='deferred', reopen_when='r' * 160, amended_by=amended)
+    line = search.note_line(notes.load_notes(project)[0])
+    names = [path.rsplit('/', 1)[1] for path in amended]
+    assert line.endswith(f' -- amended by {names[-2]}, {names[-1]} +10 more')
+    assert len(line.encode('utf-8')) < 700
+    assert names[0] not in line
+
+
 def test_index_reads_a_crlf_index_as_unchanged(project, note, capsys):
     note('x', 'First.')
     run(capsys, 'index')

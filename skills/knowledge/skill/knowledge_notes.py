@@ -42,15 +42,29 @@ class UnsafePath(Exception):
     """A generated file's path holds a link or leads out of the project: a repository can commit either."""
 
 
-def write_inside(root: Path, path: Path, data: bytes) -> None:
-    """`path`'s bytes, written by a replace; UnsafePath when it or a folder under `root` is a link, or it resolves
-    outside `root`. A junction is not a symlink to Python: the resolve catches one that leaves."""
+def _check_inside(root: Path, path: Path) -> None:
+    """UnsafePath when `path` or a folder under `root` is a link, or it resolves outside `root`. A junction is not a
+    symlink to Python: the resolve catches one that leaves."""
     relative = path.relative_to(root)
     for part in (root / Path(*relative.parts[:depth]) for depth in range(1, len(relative.parts) + 1)):
         if part.is_symlink():
             raise UnsafePath(f'{part} is a link')
     if not path.resolve().is_relative_to(root.resolve()):
         raise UnsafePath(f'{path} leads outside {root}')
+
+
+def reserve_inside(root: Path, path: Path) -> None:
+    """Create `path` empty, only when no file or link holds the name (FileExistsError otherwise): two writers of one
+    name never both win. UnsafePath as write_inside."""
+    _check_inside(root, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_BINARY', 0)))
+
+
+def write_inside(root: Path, path: Path, data: bytes) -> None:
+    """`path`'s bytes, written by a replace; UnsafePath when it or a folder under `root` is a link, or it resolves
+    outside `root`."""
+    _check_inside(root, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     try:
@@ -95,7 +109,7 @@ def _closes(fence: str, line: str) -> bool:
     return len(stripped) >= len(fence) and set(stripped) == {fence[0]}
 
 
-def _classified(body: str) -> Iterator[tuple[str, bool]]:
+def classified(body: str) -> Iterator[tuple[str, bool]]:
     """Each line of a Markdown body with whether it sits in a code fence (the fence lines included)."""
     fence = ''  # the opening run of marks while inside a code fence
     for line in body.split('\n'):
@@ -113,14 +127,14 @@ def _classified(body: str) -> Iterator[tuple[str, bool]]:
 
 def prose(body: str) -> list[str]:
     """The lines of a Markdown body outside code fences."""
-    return [line for line, in_code in _classified(body) if not in_code]
+    return [line for line, in_code in classified(body) if not in_code]
 
 
 def blocks(body: str) -> list[Block]:
     """The headings of a Markdown body with the lines under each. A code fence holds no headings; lines above the
     first heading belong to no block."""
     found: list[Block] = []
-    for line, in_code in _classified(body):
+    for line, in_code in classified(body):
         heading = None if in_code else HEADING_LINE.fullmatch(line)
         if heading:
             found.append(Block(len(heading.group(1)), re.sub(r'[ \t]+#+$', '', heading.group(2)), line, []))

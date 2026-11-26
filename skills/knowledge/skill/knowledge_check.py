@@ -16,7 +16,7 @@ from knowledge_notes import (GLOSSARY, INDEX, NO_FRONTMATTER, UNCLOSED, Note, is
                              load_rules, prose, read_note, read_text)
 from knowledge_search import (DRIVE, STALE_DAYS, checked_date, decided_date, local_sources, render_index,
                               source_changes, stale, text_of)
-from knowledge_setup import KNOWLEDGE_RULE, STANDARD_VERSION
+from knowledge_setup import KNOWLEDGE_RULE, STANDARD_LINE, STANDARD_VERSION
 
 MAX_LINES = 150
 STATUSES = ('current', 'superseded')
@@ -121,6 +121,9 @@ def _decision_errors(root: Path, note: Note, pending: Mapping[str, Note]) -> lis
     for key, back in BACK_POINTERS:
         if key not in fields:
             continue
+        if isinstance(fields[key], (list, dict)):  # one note supersedes or amends one: never flattened
+            errors.append(f'{path}: {key}: must be one path, not a list or map')
+            continue
         target = text_of(fields[key]).strip()
         located = _locate(root, path, target, pending)
         if located is None:
@@ -130,6 +133,8 @@ def _decision_errors(root: Path, note: Note, pending: Mapping[str, Note]) -> lis
         if not any(path in _candidates(other.path, pointer) for pointer in _pointers(other.fields.get(back))):
             lacks = f'is not {path}' if back == 'superseded_by' else f'lacks {path}'
             errors.append(f'{path}: {key}: {target} does not point back ({back} {lacks})')
+    if isinstance(fields.get('where'), dict):
+        errors.append(f'{path}: where: must be a path or a list of paths, not a map')
     errors += [f'{path}: where: {where} {NOT_RELATIVE}' for where in _where_paths(note) if _machine_path(where)]
     return errors
 
@@ -149,7 +154,9 @@ def note_errors(root: Path, note: Note, pending: Mapping[str, Note] | None = Non
     if 'checked' in fields and checked_date(note) is None:
         shown = fields['checked'] if isinstance(fields['checked'], str) else 'a list or map'
         errors.append(f'{path}: checked: not YYYY-MM-DD ({shown})')
-    if 'kind' in fields and fields['kind'] not in KINDS:
+    if isinstance(fields.get('kind'), (list, dict)):
+        errors.append(f'{path}: kind: must be text, not a list or map')
+    elif 'kind' in fields and fields['kind'] not in KINDS:
         errors.append(f'{path}: kind: "{text_of(fields["kind"])}" is not {" or ".join(KINDS)}')
     statuses = DECISION_STATUSES if is_decision(note) else STATUSES
     for key, allowed in (('status', statuses), ('source', ORIGINS)):
@@ -183,14 +190,11 @@ def _note_warnings(root: Path, note: Note) -> list[str]:
             if not _machine_path(where) and not _resolve(root, where.replace('\\', '/'))[0]]
 
 
-STANDARD_MARK = re.compile(rb'^<!-- knowledge standard part v(\d+):', re.MULTILINE)
-
-
 def _standard_part_warning(root: Path) -> list[str]:
     """The rule file's standard part older than this skill's: listed (`knowledge.py setup --refresh` fixes it), never
     failed. No rule file or no marker (a project that never ran setup) -> nothing."""
     try:
-        found = STANDARD_MARK.search((root / KNOWLEDGE_RULE).read_bytes())
+        found = STANDARD_LINE.search((root / KNOWLEDGE_RULE).read_bytes())
     except OSError:
         return []
     version = int(found.group(1)) if found else STANDARD_VERSION
