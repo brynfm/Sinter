@@ -679,3 +679,14 @@ def test_a_linked_used_note_is_neither_counted_nor_deleted(tmp_path):
         used_note(note.parent, stamp, 1)
     assert fed(run())
     assert target.exists() and os.path.lexists(link) and len(used_names(note.parent)) == 6
+
+
+def test_the_handoff_points_to_decision_notes_never_copies_them():
+    """j194 D5 (owner, a145): a decision lives in its note; the handoff names the path, an unrecorded one is recorded
+    first."""
+    rule = (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
+    start = rule.index('**Keep `handoff.md` current.**')
+    handoff = ' '.join(rule[start:rule.index('\n\n', start)].split())
+    for needle in ('decisions -> their note paths', 'never their content',
+                   'owner decision with no note -> `knowledge.py decide`'):
+        assert needle in handoff, needle

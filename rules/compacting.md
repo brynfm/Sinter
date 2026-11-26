@@ -11,8 +11,9 @@ paste. Each turn re-reads the context; idle past the cache's hour re-writes it.
 the latest one wins); your post-compact prompt. Rewrite it when a task finishes (a user request, a plan task, a
 handover entry), so an automatic compaction finds it current.
 Self-contained: next tasks in order, the numbers and paths they depend on, the skill to start with, lists the work
-needs (deferred findings). Short: read back after every compaction. Rewrite, never append; at most the last five
-finished items; drop what the next work no longer needs.
+needs (deferred findings); decisions -> their note paths (or "none new"), never their content; an owner decision
+with no note -> `knowledge.py decide` first. Short: read back after every compaction. Rewrite, never append; at most
+the last five finished items; drop what the next work no longer needs.
 
 **When the user says they need to compact**, or asks for "the compact and post-compact prompt": rewrite `handoff.md`,
 reply in one line: the handoff is saved; type `/compact`, then send "go". An agent running: wait, fold its result in first.
