@@ -96,7 +96,13 @@ const check = (ts: Ts, config: string, cache: string, strip: (code: string) => s
       problems.push(`${fromMods(root)}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  if (joined && parts.length > 0) outputs.push({ path: path.join(folder, joined), text: joinParts(parts), inputs })
+  if (joined && parts.length > 0) {
+    try {
+      outputs.push({ path: path.join(folder, joined), text: joinParts(parts), inputs })
+    } catch (error) {
+      problems.push(`${config}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   return { problems, outputs }
 }
 

@@ -903,7 +903,7 @@ def _week_line(week: dict) -> str:
 
 
 def older_definition_line(count: int) -> str:
-    """Transcripts whose rows an older DEFINITION_VERSION made (final review M4); app.ts says the same."""
+    """Transcripts whose rows an older DEFINITION_VERSION made (final review M4); dashboard tokens.ts says the same."""
     if count == 1:
         return '1 transcript counted under an older definition (its file is gone).'
     return f'{count:,} transcripts counted under an older definition (their files are gone).'

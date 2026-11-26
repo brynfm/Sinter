@@ -37,11 +37,21 @@ export const stripEmit = (source: string, sourceName: string, strip: (code: stri
 // One classic script from a page's parts (stripEmit outputs, in run order): index.html and every copy list keep one
 // file. Each part's lines, its header dropped, inside one strict IIFE: the parts share one scope, as the type check's
 // global script files do, and the page's own globals stay untouched.
-export const joinParts = (parts: { name: string; text: string }[]): string =>
-  [HEADER(parts.map(part => part.name).join(', ')), '(() => {', "'use strict'",
+// No semicolons in house style: a part whose first code line starts with one of CONTINUES would run on from the line
+// before it ('use strict' or the previous part) into one statement. TS parses each part alone, so it never sees that.
+const CONTINUES = ['(', '[', '`', '+', '-', '/']
+export const joinParts = (parts: { name: string; text: string }[]): string => {
+  for (const part of parts) {
+    const first = part.text.split('\n').slice(1).map(line => line.trim())
+      .find(line => line !== '' && !line.startsWith('//') && !line.startsWith('/*') && !line.startsWith('*'))
+    if (first && CONTINUES.includes(first[0]))
+      throw new Error(`${part.name}: its first code line starts with ${first[0]}: it would continue the statement before it`)
+  }
+  return [HEADER(parts.map(part => part.name).join(', ')), '(() => {', "'use strict'",
     ...parts.flatMap(part => part.text.split('\n').slice(1)), '})()', ''].join('\n')
+}
 
-export const checkIntegrity =(bytes: Uint8Array, integrity: string): boolean => {
+export const checkIntegrity = (bytes: Uint8Array, integrity: string): boolean => {
   if (!integrity.startsWith('sha512-')) return false
   return createHash('sha512').update(bytes).digest('base64') === integrity.slice('sha512-'.length)
 }

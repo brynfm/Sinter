@@ -40,6 +40,18 @@ test('joinParts: the parts in order in one strict IIFE, under one header naming 
   assert.ok(lines.includes('const b = a + 1') && !lines.join('\n').includes(': number'))
 })
 
+test('joinParts refuses a part whose first code line would continue the statement before it (no semicolons: ASI)', () => {
+  const plain = stripEmit('// a\nconst a = 1\n', 'a.ts', strip)
+  for (const line of ['(x)', '[x]', '`x`', '+x', '-x', '/x/.test(y)']) {
+    const next = stripEmit(`// b\ntype T = number\n\n${line}\n`, 'b.ts', strip) // comments, types, blanks skipped
+    assert.throws(() => joinParts([{ name: 'a.ts', text: plain }, { name: 'b.ts', text: next }]), /^Error: b.ts: /)
+  }
+  const first = stripEmit('(x)\n', 'b.ts', strip) // the first part follows 'use strict'
+  assert.throws(() => joinParts([{ name: 'b.ts', text: first }]), /^Error: b.ts: /)
+  const commented = stripEmit('/* c */\nlet c = 2\n', 'c.ts', strip)
+  assert.doesNotThrow(() => joinParts([{ name: 'a.ts', text: plain }, { name: 'c.ts', text: commented }]))
+})
+
 test('hashText ignores CRLF', () => {
   assert.equal(hashText('a\r\nb'), hashText('a\nb'))
   assert.equal(hashText('a\nb'), createHash('sha256').update('a\nb', 'utf8').digest('hex'))

@@ -1,8 +1,8 @@
 """Pace scaling (j440, j497): with the day's pace on, the places at once follow the forward pace across the counted
 accounts: the allowance still left in each window spread over the work time to its reset, against the even pace (spec
-docs/2026-10-22-pace-across-accounts-design.md D2, D3). The week shown is the side bar's alone (`pace()`, `combinedPace()` in
-mods/coordinator/dashboard/app.ts, usage accounts design D5; its cases in tests/pace_cases.json). Part of sessions.py,
-one module per area (j207).
+docs/2026-10-22-pace-across-accounts-design.md D2, D3). The week shown is the side bar's alone (`pace()` in
+mods/coordinator/dashboard/header.ts, `combinedPace()` in tokens.ts, usage accounts design D5; its cases in
+tests/pace_cases.json). Part of sessions.py, one module per area (j207).
 """
 
 from __future__ import annotations

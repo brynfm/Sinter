@@ -253,9 +253,9 @@ button { font: inherit; color: inherit; }
   color: var(--text-muted);
 }
 .graph-box::before { content: "now"; top: 5px; }
-.graph-box::after { content: "3 d"; bottom: calc(25% - 4px); } /* the floor: GRAPH_FLOOR in app.ts */
+.graph-box::after { content: "3 d"; bottom: calc(25% - 4px); } /* the floor: GRAPH_FLOOR in helpers.ts */
 /* The cold line (j406): over it a column's cache is warm, its height over the line the warm time left. --cold is
-   GRAPH_COLD, set by app.ts; a column's height counts from the content box, under the box's 6px top padding.
+   GRAPH_COLD (helpers.ts), set by graph.ts; a column's height counts from the content box, under the box's 6px top padding.
    First in the box, so the columns paint over it; "cold" sits under it, in the region it names. */
 .graph-cold {
   position: absolute;
@@ -334,7 +334,7 @@ button { font: inherit; color: inherit; }
 
 /* Running agents (the user, 2026-10-22): a strip under the graph box, always there so the graph never jumps; under
    each column, one box per agent stacked down from the box's bottom line. Up to six at full size, then they shrink to
-   fit AGENT_BOXES_MOST (app.ts). Its columns mirror .bar's flex sizes and the box's side padding. */
+   fit AGENT_BOXES_MOST (helpers.ts). Its columns mirror .bar's flex sizes and the box's side padding. */
 .graph-agents {
   display: flex;
   align-items: stretch;
