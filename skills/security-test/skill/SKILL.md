@@ -26,7 +26,8 @@ it before G3; never copy its values here.
    - Cut off from live systems: local or test data and test or sandbox keys only, no production secrets (no live
      `.env` copied in); outgoing mail, payments, webhooks and outside APIs stubbed or pointed at test endpoints.
    - Scope: ZAP context = the local origin only, every other host out of scope; Nuclei targets = local URLs only;
-     live-domain links inside the copy are out of scope. Check the plan file and target list before the start.
+     live-domain links inside the copy are out of scope; a redirect from the copy to another host is not
+     followed (fix the copy's config, or stop). Check the plan file and target list before the start.
    - Live site: read-only graders (e.g. Mozilla Observatory, sslyze from this machine) and triage requests (one
      plain GET or HEAD), each named to the owner, with their OK.
 3. **G3 Third parties.** List every outside contact the run makes, what each sees and its off switch (piece:
@@ -44,7 +45,7 @@ it before G3; never copy its values here.
 2. Watch the target's log during the run: count tracebacks, group by exception type. A real bug can show there and
    in no scanner report.
 3. Triage every flag before reporting; any request to live under G2's OK:
-   - Header or cookie finding: one plain GET/HEAD to live; a local server lacks what the proxy or CDN adds.
+   - Header or cookie finding: one plain GET/HEAD to live, with the owner's OK (G2); a local server lacks what the proxy or CDN adds.
    - ZAP "GET for POST": read the GET handler (a confirm page that writes nothing = noise).
    - Local-only crash: never as an attack on live, no payload replayed there. Only a plain request the owner OKs
      shows what the live front answers; else rate it on the local copy alone and say live is unchecked.
