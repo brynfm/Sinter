@@ -901,3 +901,24 @@ def test_filtered_export_keeps_targets_outside_it(tmp_path, capsys):
     assert 4 not in jobs and (jobs[5]['after'], jobs[6]['merged_into']) == ([4], 4)
     only = by_id(export_at(tmp_path, capsys, 3, '--since', stamp_at(1), '--project', 'p1'))
     assert 4 not in only and only[6]['merged_into'] == 4  # (j5, set aside again by the merge, is listed too)
+
+
+# -- export.md (D15): the schema page names every key and points back ---------------------------------------------
+
+SKILL_DIR = Path(__file__).resolve().parent.parent / 'skill'
+WAITING_KEYS = ['kind', 'ask', 'name', 'since']  # waiting_on items (D11): each kind has some of them
+
+
+def test_export_md_names_every_key():
+    page = (SKILL_DIR / 'export.md').read_text(encoding='utf-8')
+    keys = [*TOP_KEYS, *PROJECT_KEYS, *PROJECT_TEXT_KEYS, *PHASE_KEYS, *PROJECT_HISTORY_KEYS, 'change', *JOB_KEYS,
+            *JOB_TEXT_KEYS, *JOB_HISTORY_KEYS, 'note', *WAITING_KEYS, 'error']
+    assert [key for key in keys if f'`{key}`' not in page] == []
+    values = [*STAGES, *PHASES, *STATES, *ORIGINS, *JOB_CLOSED, *JOB_HISTORY_BY, *PROJECT_HISTORY_BY,
+              'user', 'session', 'blocked']
+    assert [value for value in values if value not in page] == []
+
+
+def test_projects_md_points_to_export():
+    projects = (SKILL_DIR / 'projects.md').read_text(encoding='utf-8')
+    assert 'Outside readers: `sessions.py export --json`; contract in export.md.' in projects

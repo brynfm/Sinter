@@ -38,6 +38,7 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 - `/project-tracker`: the lead mirrors a project one way into Asana, Jira and the like; drift reported, never applied.
 - `project p1 --json`: the project, its whole history and every task with its order, as data.
   `projects --json [--all]`: every project's numbers. Read-only; `--json` takes nothing else.
+- Outside readers: `sessions.py export --json`; contract in export.md.
 - `project p1 --docs <folder>` (or `none`): where its documents live. `project p1 --note "<text>"`: one history line
   (a decision, a close); never one that reads as a change the script writes (`done`, `due ...`).
 
