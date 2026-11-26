@@ -547,6 +547,8 @@ def _plan(conn: store.Connection, owner: int, invocation: Invocation, stamp: str
     total, title = plan_facts(path)
     jobs = store.open_jobs(conn, owner)
     found = next((job for job in jobs if _same_plan(job['plan_file'], stored)), None)
+    if found is None and not path.is_file():  # j193: no plan to read (an unexpanded `$P`, a typo): no job from it
+        return []
     current = next((job for job in jobs if job['current']), None)
     said: list[str] = []
     if found is not None:

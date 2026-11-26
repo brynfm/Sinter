@@ -233,7 +233,7 @@ def test_task_done_after_a_gate_leaves_the_job_at_gates(db):
 @pytest.mark.parametrize('tasks, started, moved', [(None, 4, False), (12, 6, False), (12, 12, True)])
 def test_review_package_moves_a_job_to_review_only_after_its_last_task(db, tasks, started, moved):
     conn, owner, root = db
-    name = plan(root, tasks=tasks) if tasks else 'unknown.md'
+    name = plan(root, tasks=tasks or 0)  # None: a readable plan with no Task heading, total unknown (J19)
     apply(db, shell(f'task-start {name} {started}'))
     apply(db, shell(f'review-package {name} abc HEAD'))
     assert current(db)['stage'] == ('review' if moved else 'build')
@@ -244,10 +244,29 @@ def test_a_gate_with_no_current_job_moves_nothing(db):
     assert current(db) is None
 
 
-def test_an_unreadable_plan_has_an_unknown_total_and_a_task_that_is_no_number_moves_nothing(db):
-    assert apply(db, shell('task-start nowhere.md x')) == []
-    apply(db, shell('task-start nowhere.md 2'))
-    assert (current(db)['plan_total'], current(db)['title']) == (None, 'nowhere.md')
+def test_a_task_that_is_no_number_moves_nothing(db):
+    assert apply(db, shell(f'task-start {plan(db[2])} x')) == []
+    assert current(db) is None
+
+
+@pytest.mark.parametrize('word', ['nowhere.md', '$P', '"$PLAN"'])
+def test_an_unreadable_plan_no_job_holds_makes_no_job(db, word):
+    # j193: `task-brief $P 7` reached the rules unexpanded and made a job titled $P
+    assert apply(db, shell(f'task-brief {word} 7')) == []
+    assert current(db) is None
+    conn, _, _ = db
+    store.new_job(conn, db[1], 'No plan yet', 'plan', STAMP, 'command', current=True)
+    assert apply(db, shell(f'task-start {word} 2')) == []
+    assert current(db)['plan_file'] is None
+
+
+def test_a_held_plan_that_goes_unreadable_still_counts_its_tasks(db):
+    root = db[2]
+    name = plan(root)
+    apply(db, shell(f'task-start {name} 1'))
+    (root / name).unlink()
+    apply(db, shell(f'task-start {name} 2'))
+    assert (current(db)['plan_task'], current(db)['plan_total']) == (2, 12)
 
 
 def test_an_event_reads_only_its_known_fields():
