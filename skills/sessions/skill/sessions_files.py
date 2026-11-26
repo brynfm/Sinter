@@ -185,13 +185,17 @@ ASK_NAME = re.compile(r'\(ask a(\d+)\)')
 ASK_WORD = re.compile(r'(?<!\w)a(\d+)(?!\w)')
 
 
+def ask_stands_for(status: Status, item: Ask) -> bool:
+    """The ask a stuck line on the user stands for (j142): its question (`status --stuck --on user` made the ask with
+    that `why`) or the ask the line names (`... (ask a3)`)."""
+    return (not item.run and item.why == status.stuck) or item.id in set(map(int, ASK_NAME.findall(status.stuck)))
+
+
 def answered_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:
-    """A stuck line on the user that an answered ask stands for (j142): its question (`status --stuck --on user` made
-    the ask with that `why`) or a line naming it (`... (ask a3)`). It waits on its session, as asks_on_user."""
+    """A stuck line on the user that an answered ask stands for: it waits on its session, as asks_on_user."""
     if status is None or _stuck_kind(status) != 'user':
         return False
-    named = set(map(int, ASK_NAME.findall(status.stuck)))
-    return any(item.answer and ((not item.run and item.why == status.stuck) or item.id in named) for item in asks)
+    return any(item.answer and ask_stands_for(status, item) for item in asks)
 
 
 def ask_repeats_stuck(status: Status | None, asks: Iterable[Ask]) -> bool:

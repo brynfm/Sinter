@@ -5,6 +5,7 @@ import importlib
 import inspect
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,8 @@ import sessions_base
 import sessions_projects
 import sessions_store as store
 import sessions_work
-from helpers import NOW, SID_A, SID_B, SID_C, cli, crew, me, project
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, crew, me, project
+from test_answered_asks import answer
 from test_delivery_projects import linked_setting, new_project, new_task, run, ships
 from test_external_clear import NL, cleared, crewed, send  # noqa: F401 (crewed: a fixture)
 from test_project_json import setting as dropped_setting
@@ -610,3 +612,292 @@ def test_no_delete_from_kept_tables():
     assert {'statuses', 'ask_answers', 'former_ids'} <= set(every['sessions_store.py'])  # its two loops were read
     for name, tables in every.items():
         assert '?' not in tables and not set(tables) & set(KEPT_TABLES), (name, tables)
+
+
+# -- commands at later minutes (helpers' cli always runs at NOW) ---------------------------------------------------
+
+ASKED_AT = '2026-10-06T20:00:00Z'  # NOW: the stamp of every command run through cli
+
+
+def stamp_at(minutes):
+    return (NOW + timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def at(root, capsys, minutes, *argv, env=None, code=0):
+    """A command `minutes` after NOW, so its stamps differ from the setting's."""
+    found = sessions.main(list(argv), {'CLAUDE_CONFIG_DIR': str(root), **(env or me(root))},
+                          NOW + timedelta(minutes=minutes))
+    out = capsys.readouterr().out.strip()
+    assert found == code, out
+    return out
+
+
+def export_at(root, capsys, minutes, *flags):
+    return json.loads(at(root, capsys, minutes, 'export', '--json', *flags))
+
+
+def wait_on_ships(root, capsys, job, then):
+    """guns's `wait --on ships` at NOW; ships's process taken as running (crew's are not real)."""
+    assert sessions.run_wait(root, me(root), NOW, 'ships', job, then, False, state_of=alive) == 0
+    capsys.readouterr()
+
+
+def stored_status(root, sid=SID_A):
+    """The session's status row as stored: (stuck, stuck_on)."""
+    conn = store.connect(database(root))
+    try:
+        row = conn.execute('SELECT stuck, stuck_on FROM statuses JOIN sessions ON sessions.id = statuses.session '
+                           'WHERE sessions.conversation_id = ?', (sid,)).fetchone()
+    finally:
+        conn.close()
+    return (row['stuck'], row['stuck_on']) if row is not None else None
+
+
+# -- waiting_on (D11): the board's own wait rules ------------------------------------------------------------------
+
+def waiting(found):
+    return {job['id']: job['waiting_on'] for job in found['jobs']}
+
+
+def user_item(number, since=ASKED_AT):
+    return {'kind': 'user', 'ask': number, 'since': since}
+
+
+def test_ask_on_blocks(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2, guns's current job: the ask's own job
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?', '--job', 'j1')
+    assert waiting(export(tmp_path, capsys)) == {1: [user_item(1)], 2: []}
+
+
+def test_ask_on_job_when_no_blocks(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1, current: the ask's job
+    run(tmp_path, capsys, 'status', '--doing', 'Fitting')  # guns's record: an ask takes its current job from it
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?')
+    conn = store.connect(database(tmp_path))
+    try:
+        assert [tuple(row) for row in conn.execute('SELECT job, blocks FROM asks')] == [(1, None)]
+    finally:
+        conn.close()
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2, now current
+    assert waiting(export(tmp_path, capsys)) == {1: [user_item(1)], 2: []}
+
+
+def test_session_wide_ask_on_current_job(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Paint the hull', env=ships(tmp_path))  # j1, ships's
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?')  # guns has no job yet: the ask names none
+    assert waiting(export(tmp_path, capsys)) == {1: []}  # no current job of guns's: no item, never on ships's
+    new_task(tmp_path, capsys, 'Fit the gun')  # j2, guns's current job
+    assert waiting(export(tmp_path, capsys)) == {1: [], 2: [user_item(1)]}
+
+
+def test_later_ask_no_item(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?', '--later')
+    assert waiting(export(tmp_path, capsys)) == {1: []}
+
+
+def test_answered_ask_no_item_and_stuck_line_no_item(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'status', '--stuck', 'Which sight first?', '--on', 'user')  # files a1 with its words
+    assert waiting(export(tmp_path, capsys)) == {1: [user_item(1)]}
+    answer(tmp_path)  # relayed, not yet read: the ask and its stuck line wait on guns, never the user
+    assert stored_status(tmp_path) == ('Which sight first?', 'user')  # the line still stands
+    assert waiting(export(tmp_path, capsys)) == {1: []}
+
+
+def test_one_item_per_wait(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun')
+    assert stored_status(tmp_path) == ('The hull size', SID_B)  # wait wrote a stuck line too: one wait
+    assert waiting(export(tmp_path, capsys)) == {1: [{'kind': 'session', 'name': 'ships', 'since': ASKED_AT}]}
+
+
+@pytest.mark.parametrize('line', ['Which sight first?', 'The sights wait (ask a1)'])
+def test_one_item_per_stuck_on_user(tmp_path, capsys, line):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    if line != 'Which sight first?':
+        run(tmp_path, capsys, 'ask', '--why', 'Which sight first?')  # a1; a line naming it files none
+    run(tmp_path, capsys, 'status', '--stuck', line, '--on', 'user')
+    assert waiting(export(tmp_path, capsys)) == {1: [user_item(1)]}
+
+
+def test_stuck_on_user_with_no_ask_one_item(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'status', '--stuck', 'Which sight first?', '--on', 'user')
+    edit(tmp_path, ('DELETE FROM asks', ()))  # no ask stands for the line: the line's own item
+    assert waiting(export(tmp_path, capsys)) == {1: [user_item(None)]}
+
+
+def test_stuck_on_session_named_via_former_id(tmp_path, capsys):
+    crew(tmp_path)
+    run(tmp_path, capsys, 'status', '--doing', 'The hull', env=ships(tmp_path))  # ships's row
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'status', '--stuck', 'The hull size', '--on', 'ships')
+    edit(tmp_path, ("UPDATE sessions SET name = 'Hull crew', conversation_id = ? WHERE conversation_id = ?",
+                    (SID_D, SID_B)),  # ships after a /clear: the line names its former id
+         ('INSERT INTO former_ids (conversation_id, session, position) '
+          'SELECT ?, id, 0 FROM sessions WHERE conversation_id = ?', (SID_B, SID_D)))
+    assert waiting(export(tmp_path, capsys)) == {1: [{'kind': 'session', 'name': 'Hull crew', 'since': ASKED_AT}]}
+
+
+def test_stuck_blocked_kind(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2, current
+    run(tmp_path, capsys, 'status', '--stuck', 'The tree is busy', '--on', 'blocked', '--job', 'j1')
+    assert waiting(export(tmp_path, capsys)) == {1: [{'kind': 'blocked', 'since': ASKED_AT}], 2: []}
+
+
+def test_closed_job_waits_on_nothing(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2, current
+    run(tmp_path, capsys, 'ask', '--why', 'Which sight first?', '--job', 'j1')
+    run(tmp_path, capsys, 'job', 'j1', 'done')
+    assert waiting(export(tmp_path, capsys)) == {1: [], 2: [user_item(1)]}  # its job closed: the current job
+    run(tmp_path, capsys, 'job', 'j2', 'done')
+    assert waiting(export(tmp_path, capsys)) == {1: [], 2: []}
+
+
+def test_waiting_order_nulls_first(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1, current
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Fit the gun')
+    at(tmp_path, capsys, 1, 'ask', '--why', 'Which sight first?')  # a1
+    at(tmp_path, capsys, 2, 'ask', '--why', 'Paint it red?')  # a2
+    at(tmp_path, capsys, 1, 'status', '--stuck', 'The tree is busy', '--on', 'blocked')  # replaces the wait's line
+    edit(tmp_path, ("UPDATE waits SET since = ''", ()))
+    assert waiting(export(tmp_path, capsys))[1] == [
+        {'kind': 'session', 'name': 'ships', 'since': None}, {'kind': 'blocked', 'since': stamp_at(1)},
+        user_item(1, stamp_at(1)), user_item(2, stamp_at(2))]
+
+
+@pytest.mark.parametrize('flags', [(), ('--with-text',)])
+def test_ask_and_stuck_text_never_exported(tmp_path, capsys, flags):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    run(tmp_path, capsys, 'ask', '--why', 'Secret question', '--detail', 'Secret options')
+    wait_on_ships(tmp_path, capsys, 'Secret wait', 'Secret then')
+    run(tmp_path, capsys, 'status', '--stuck', 'Secret line', '--on', 'blocked')
+    out = run(tmp_path, capsys, 'export', '--json', *flags)
+    assert [item['kind'] for item in json.loads(out)['jobs'][0]['waiting_on']] == ['blocked', 'session', 'user']
+    assert 'Secret' not in out
+
+
+# -- --since (D12): an event filter ---------------------------------------------------------------------------------
+
+def other_stamps(job):
+    return [job['created_at'], job['stage_at'], job['closed_at'], job['set_aside'],
+            *(step['at'] for step in job['history']), *(item['since'] for item in job['waiting_on'])]
+
+
+def test_since_as_of_round_trip(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2
+    first = export_at(tmp_path, capsys, 1)
+    at(tmp_path, capsys, 2, 'job', 'j1', '--stage', 'spec')
+    found = export_at(tmp_path, capsys, 3, '--since', first['as_of'])
+    assert (found['since'], [job['id'] for job in found['jobs']]) == (first['as_of'], [1])
+    assert found['jobs'][0] == by_id(export_at(tmp_path, capsys, 3))[1]  # whole, as the full export shows it
+
+
+def test_since_history_only_change(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')  # j1
+    new_task(tmp_path, capsys, 'Paint the gun')  # j2
+    edit(tmp_path, ("INSERT INTO job_history (job, stage, at, by, note) VALUES (2, 'intake', ?, 'command', '')",
+                    (stamp_at(2),)))
+    found = export_at(tmp_path, capsys, 3, '--since', stamp_at(1))
+    assert [job['id'] for job in found['jobs']] == [2]
+    job = found['jobs'][0]
+    assert [stamp for stamp in [job['created_at'], job['stage_at'], job['closed_at'], job['set_aside']]
+            if stamp is not None and stamp >= stamp_at(1)] == []  # its history alone
+
+
+def test_since_set_aside(tmp_path, capsys):
+    crew(tmp_path)
+    for title in ('Fit the gun', 'Paint the gun', 'Load the gun'):
+        new_task(tmp_path, capsys, title)  # j1-j3; j3 current
+    at(tmp_path, capsys, 2, 'job', 'j1', 'current')  # j3 set aside
+    jobs = by_id(export_at(tmp_path, capsys, 3, '--since', stamp_at(1)))
+    assert 2 not in jobs and jobs[3]['set_aside'] == stamp_at(2)
+    assert [stamp for stamp in other_stamps(jobs[3]) if stamp is not None and stamp >= stamp_at(1)] == [stamp_at(2)]
+
+
+def test_since_title_edit_not_included(tmp_path, capsys):
+    crew(tmp_path)
+    new_task(tmp_path, capsys, 'Fit the gun')
+    at(tmp_path, capsys, 2, 'job', 'j1', '--title', 'Fit the big gun')
+    assert export_at(tmp_path, capsys, 3, '--since', stamp_at(1))['jobs'] == []  # no stamp: no event (D12)
+    assert export_at(tmp_path, capsys, 3)['jobs'][0]['title'] == 'Fit the big gun'
+
+
+def test_since_every_project_listed(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    new_project(tmp_path, capsys, name='Fleet')  # p2
+    found = export_at(tmp_path, capsys, 3, '--since', stamp_at(1))
+    assert found['jobs'] == []
+    assert found['projects'] == export_at(tmp_path, capsys, 3)['projects']  # every project, whole
+    assert [shown['id'] for shown in found['projects']] == [1, 2]
+    only = export_at(tmp_path, capsys, 3, '--since', stamp_at(1), '--project', 'p2')
+    assert [shown['id'] for shown in only['projects']] == [2]
+
+
+def test_since_future_empty_jobs(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)
+    found = export(tmp_path, capsys, '--since', '2099-01-01T00:00:00Z')
+    assert (found['jobs'], [shown['id'] for shown in found['projects']]) == ([], [1])
+
+
+def test_since_ignores_empty_and_malformed_stored_stamps(tmp_path, capsys):
+    crew(tmp_path)
+    for title in ('Fit the gun', 'Paint the gun', 'Load the gun'):
+        new_task(tmp_path, capsys, title)  # j1-j3; j3 current
+    wait_on_ships(tmp_path, capsys, 'The hull size', 'Load the gun')  # on j3
+    late = '2099-01-01 00:00:00'  # after any --since as text, but no stamp
+    edit(tmp_path, ("UPDATE jobs SET created_at = '', stage_at = NULL WHERE id = 1", ()),
+         ("UPDATE job_history SET at = 'zzzz' WHERE job = 1", ()),
+         ('UPDATE jobs SET set_aside = ? WHERE id = 2', (late,)),
+         ("UPDATE job_history SET at = '2099-01-01T00:00:00z' WHERE job = 2", ()),
+         ('UPDATE jobs SET created_at = ?, stage_at = ? WHERE id = 3', (late, late)),
+         ('UPDATE job_history SET at = ? WHERE job = 3', (late,)),
+         ("UPDATE waits SET since = 'zzzz'", ()))
+    assert export_at(tmp_path, capsys, 3, '--since', stamp_at(1))['jobs'] == []
+    assert [item['since'] for item in by_id(export_at(tmp_path, capsys, 3))[3]['waiting_on']] == [None]
+
+
+# -- --project (D13) -----------------------------------------------------------------------------------------------
+
+def test_project_filters_jobs(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)  # p1: j1-j3; j4 in no project
+    new_project(tmp_path, capsys, name='Fleet')  # p2
+    new_task(tmp_path, capsys, 'Ship it')  # j5
+    run(tmp_path, capsys, 'job', '--project', 'p2', '--phase', 'build')
+    found = export(tmp_path, capsys, '--project', 'p1')
+    assert (found['project'], [shown['id'] for shown in found['projects']]) == (1, [1])
+    assert [job['id'] for job in found['jobs']] == [1, 2, 3]
+    assert found['projects'][0] == export(tmp_path, capsys)['projects'][0]
+
+
+def test_filtered_export_keeps_targets_outside_it(tmp_path, capsys):
+    linked_setting(tmp_path, capsys)  # guns's j4 in no project
+    new_task(tmp_path, capsys, 'Fit the rule')  # j5
+    run(tmp_path, capsys, 'job', '--project', 'p1', '--phase', 'build')
+    run(tmp_path, capsys, 'job', 'j5', '--after', 'j4')
+    new_task(tmp_path, capsys, 'Fit the rule twice')  # j6
+    run(tmp_path, capsys, 'job', '--project', 'p1', '--phase', 'build')
+    at(tmp_path, capsys, 2, 'job', 'j6', '--merge', 'j4')
+    jobs = by_id(export(tmp_path, capsys, '--project', 'p1'))
+    assert 4 not in jobs and (jobs[5]['after'], jobs[6]['merged_into']) == ([4], 4)
+    only = by_id(export_at(tmp_path, capsys, 3, '--since', stamp_at(1), '--project', 'p1'))
+    assert 4 not in only and only[6]['merged_into'] == 4  # (j5, set aside again by the merge, is listed too)
