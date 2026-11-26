@@ -58,7 +58,9 @@ export type BoardSession = {
   agents?: number // its agents running now, as its mod last saved them (`sessions.py agents`); absent in older data
   limitedUntil?: string | null // its own newest reading has a window at 99%+: that window's reset (j279)
   idleMinutes: number | null
-  releasedAt: string | null
+  releasedAt: string | null // the last hand release's stamp, raw: the page shows it
+  // j191: that release still keeps it from ready (within ACTIVE_MINUTES, as advance's _ready); absent in older data
+  releaseHolds?: boolean
   status: BoardStatus | null
   cleared: { left: number; count: number; tasks: string; grantedAt: string; jobs?: number[] } | null  // jobs: ids the grant names (j126); absent in older data
   open: BoardRequest[]

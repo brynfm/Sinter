@@ -192,6 +192,18 @@ def test_idle_minutes_waiting_unverified_and_release_are_raw_values(tmp_path):
     assert (ui['isBusy'], ui['idleMinutes']) == (True, None)  # a running turn is never idle
 
 
+def test_release_holds_reads_true_within_active_minutes_false_after(tmp_path):
+    # j191: releasedAt stays raw (the page shows it); releaseHolds is what decide.ts's `ready` reads
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102,
+                     released={SID_A: '2026-10-06T19:55:00Z', SID_B: '2026-10-06T19:45:00Z'})
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    guns, ships = session(data, 'guns'), session(data, 'ships')
+    assert (guns['releasedAt'], guns['releaseHolds']) == ('2026-10-06T19:55:00Z', True)  # 5 min old
+    assert (ships['releasedAt'], ships['releaseHolds']) == ('2026-10-06T19:45:00Z', False)  # 15 min old
+
+
 def test_a_stuck_line_is_carried(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits', 'next': [], 'stuck': 'which map? Robin to say',

@@ -53,7 +53,7 @@ from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
-from sessions_advance import place_holders, _room
+from sessions_advance import _hand_releases, place_holders, _room
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
                                top_data, triage_due, triage_text, Work)
 
@@ -1108,6 +1108,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     working: set[str] = set()
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
+    release_holds: dict[str, datetime] = {}  # j191: the releases that still keep a session from ready
     if coordinator is not None:
         own = directory.files.get(holder.session_id) if holder is not None else None
         data['coordinator'] = {
@@ -1127,6 +1128,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         data['planNotRunning'] = _plan_not_running(coordinator, directory, files, works)
         holds_place = place_holders(coordinator, directory, holder, caller, now, env)
         releases = _releases(coordinator)
+        release_holds = _hand_releases(coordinator, now)
         day = coordinator.day
         if day is not None:
             places, why = places_now(day, coordinator, caller.root, now, env) if day.open else (day.at_once, None)
@@ -1173,6 +1175,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'unverified': row.status.endswith(', unverified'), **_graph_facts(row, now, agents),
             'limitedUntil': limits.get(row.session_id),
             'releasedAt': _stamp(released) if released is not None else None,
+            'releaseHolds': row.session_id in release_holds,
             'status': None if status is None else {
                 'doing': status.doing, 'next': list(status.next),
                 'nextJobs': list(file.next_jobs), 'currentJob': file.current_job, 'stuck': status.stuck,

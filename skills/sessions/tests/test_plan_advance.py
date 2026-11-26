@@ -347,6 +347,19 @@ def test_advance_ready_excludes_parked(tmp_path, capsys):
     assert out['needs'] == [{'sig': f'free:{SID_A}:', 'text': '3 places free; ready: guns'}]
 
 
+def test_a_hand_release_keeps_a_session_out_of_the_free_need_for_active_minutes_only(tmp_path, capsys):
+    # j191: a take-back's stamp, never pruned without a later grant, kept every session from ready for 22 h
+    setting(tmp_path)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j1', state_of=alive)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, None, state_of=alive)
+    soon = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(minutes=5))
+    assert soon['needs'] == [{'sig': f'free:{SID_B}:', 'text': '3 places free; ready: ships'}]
+    later = advance(tmp_path, capsys, as_json=True, now=NOW + timedelta(minutes=11))
+    assert later['needs'] == [{'sig': f'free:{",".join(sorted([SID_A, SID_B]))}:',
+                               'text': '3 places free; ready: guns, ships'}]
+
+
 def test_an_item_follows_its_session_across_a_clear(tmp_path, capsys):
     setting(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', status=status('recoil', 'spread'), pid=100, procStart=str(START + 100),
