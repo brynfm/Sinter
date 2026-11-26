@@ -191,7 +191,7 @@ def joined(skill: str) -> str:
 
 def test_report_keeps_the_specs_rules():
     text = joined('project-report')
-    for words in ('project p<id> --json', 'projects --json', 'Reported:', 'Progress:', 'to date', 'Changes to the plan',
+    for words in ('export --json', 'Reported:', 'Progress:', 'to date', 'Changes to the plan',
                   '.claude/templates/report.md', 'template: <path>', 'on track, at risk, late, no date', 'scope grew',
                   'suffix `-2`', "on the user's word", 'Needs attention', '.claude/rules/sessions.md',
                   'done 5 -> 7, counted 24 -> 31',  # final review M3: a done jump with no task listed is said
@@ -228,3 +228,57 @@ def test_tracker_keeps_the_specs_rules():
                    'ExampleName'):
         assert tenant not in text, tenant
     only_negated(text, lambda line: 'estimat' in line.lower() or ('task' in line.lower() and 'due' in line.lower()))
+
+
+EXPORT_PAGE = SKILLS / 'sessions' / 'skill' / 'export.md'
+
+
+def flat(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def test_report_and_tracker_read_the_export():  # j200: every reader takes the same numbers
+    assert 'export --json' in skill_text('project-report') and 'export --json' in skill_text('project-tracker')
+
+
+def test_report_takes_its_numbers_from_the_export_not_project_json():
+    text = joined('project-report')
+    assert 'project p<id> --json' not in text and 'projects --json' not in text
+    skill = flat(skill_text('project-report'))
+    for words in ('`export --json --project p<id>`', '`export --json`', 'never recomputed', '`--with-text`',
+                  '`--since <previous Reported: stamp minus 60 s>`', '`closed_how` done', '`closed_at`', 'dedupe by job id',
+                  'as_of'):
+        assert words in skill, words
+
+
+def test_report_names_only_fields_the_export_page_spells():
+    page = EXPORT_PAGE.read_text(encoding='utf-8')
+    skill = skill_text('project-report')
+    for field in ('percent', 'done', 'counted', 'phases', 'state', 'closed_at', 'closed_how', 'as_of', 'after', 'owner',
+                  'stage', 'due_why', 'change', 'lead', 'start', 'due', 'history', 'phase', 'at'):
+        assert f'`{field}`' in page, field
+    for field in ('percent', 'done', 'counted', 'phases', 'state', 'closed_at', 'closed_how', 'as_of', 'after', 'due_why',
+                  'change'):
+        assert f'`{field}`' in skill, field
+
+
+def test_report_template_reported_line_is_the_exports_as_of():
+    template = flat(skill_text('project-report', 'report-template.md'))
+    assert 'Reported: <UTC stamp>' in template and "the export's `as_of`" in template
+
+
+def test_report_derives_what_the_export_leaves_out():
+    skill = flat(skill_text('project-report'))
+    for words in ('elapsed', 'days left', 'held', 'export.md', 'Left out'):
+        assert words in skill, words
+
+
+def test_tracker_keeps_project_json_for_the_lead_check_only():
+    text = skill_text('project-tracker')
+    assert text.count('`project p<id> --json`') == 1
+    lead_step = text.split('1. **Lead check, first.**', 1)[1].split('2. **Profile.**', 1)[0]
+    assert '`project p<id> --json`' in lead_step and 'no session ids' in flat(lead_step)
+    flat_text = flat(text)
+    assert '`export --json --project p<id> --with-text`' in flat_text
+    assert 'history `change`' in flat_text and 'tracker: <tool> <url>' in flat_text
+    assert 'project p<id> --json' not in skill_text('project-tracker', 'tracker-asana.md')

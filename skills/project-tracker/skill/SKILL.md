@@ -9,15 +9,20 @@ Not for writing a status report (project-report) or for importing work from a tr
 
 Run by the project's lead only; the coordinator does no project work.
 Profile shape and the Asana example: `tracker-asana.md`.
+Facts: `export --json --project p<id> --with-text`, read once (exit code first: not 0 = `{"error"}`; 2 can be
+busy: retry): `start`, `due`, `due_why`, `docs`, project history `change` (the `tracker:` row), `jobs` with
+`title`, `phase`, `stage`, `owner`, `closed_how`, `after`. `--with-text` only for those text keys; job `text` is
+never pushed.
 CIDE is the source of truth whatever the tracker shows: a change made there is never applied to CIDE by itself.
 Never write an estimate, an effort field or a task date, whatever the tool offers; the project's start and due are
 the only dates pushed.
 
 ## Steps
 
-1. **Lead check, first.** `project p<id> --json`: `lead.id` is not this session's id (`CLAUDE_CODE_SESSION_ID`):
-   stop before any connector call ("p<id> is led by <lead.name>: ask it to push"). The lead is null (its lead was
-   forgotten): on the user's word take it, `project p<id> --lead <this session>`, else stop.
+1. **Lead check, first.** `project p<id> --json` (the export carries no session ids by design): `lead.id` is not
+   this session's id (`CLAUDE_CODE_SESSION_ID`): stop before any connector call ("p<id> is led by <lead.name>: ask it
+   to push"). The lead is null (its lead was forgotten): on the user's word take it,
+   `project p<id> --lead <this session>`, else stop.
 2. **Profile.** `<workspace>/.claude/templates/tracker.md`: the profile, or a pointer file `template: <path>`.
    Absent: ask which tool, or none; draft one from the connected server's tools (its `tools/list`) or the user's
    words, shaped as `tracker-asana.md`; show it; write it on the user's word. Where the workspace has
@@ -28,8 +33,8 @@ the only dates pushed.
 4. **Mapping.** `<project docs>/tracker.md` (`docs` resolved against the workspace root, the folder holding
    `.claude/rules/sessions.md`): header `Tracker: <tool> · Project: <outside id> <url> · Last push: <date>`; a table
    task · outside id · url · pushed (title, phase, state, after). No docs folder: propose one first. No mapping file:
-   the tracker project is the history row `tracker: <tool> <url>` (step 8) in `project p<id> --json`; rebuild the
-   header from it; no such row: this is the first push. Recovery, before any create: list the tracker project's
+   the tracker project is the history row `tracker: <tool> <url>` (step 8) in the export's project `history`; rebuild
+   the header from it; no such row: this is the first push. Recovery, before any create: list the tracker project's
    items; one whose name carries `(j<id>)` and has no row is adopted (its id came from the connector, so it is not
    invented); a hit is an update, never a create.
 5. **Plan the push**, compared on `j<id>` and title (an owner renamed is updated silently, never a row of its own):

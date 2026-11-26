@@ -12,10 +12,11 @@ Built-in shape: `report-template.md`.
 
 ## Rules
 
-- Numbers are copied from `project p<id> --json`, never recomputed or rounded differently. Every task counts one.
+- Numbers (`percent`, `done`, `counted`, `phases`, `state`) are copied from the export, never recomputed or rounded
+  differently; field names as `skills/sessions/skill/export.md` spells them. Every task counts one.
 - No effort, no estimate, no ETA, no task dates, anywhere: the project's start and due, with its reason, are the
-  only dates. Dropped and merged tasks appear nowhere.
-- State is the date check's word: on track, at risk, late, no date, no tasks yet, done or dropped. Colours or emoji
+  only dates. Dropped and merged tasks (`counted` false) appear nowhere.
+- State is the export's `state`: on track, at risk, late, no date, no tasks yet, done or dropped. Colours or emoji
   only when the house template maps them. At risk or late: say why in numbers (time gone against done).
 - Honest: new tasks lower the percent; say "scope grew" with the counts, never hide it.
 
@@ -24,19 +25,30 @@ Built-in shape: `report-template.md`.
 1. **Scope.** One project (`p<id>`) or the portfolio; the reader if said. The house template:
    `<workspace>/.claude/templates/report.md`, the template itself or a pointer file `template: <path>`; its sections,
    labels, colours and file name bind. Absent: `report-template.md`.
-2. **Facts.** `project p<id> --json`; the portfolio: `projects --json`, then `project p<id> --json` for each open one.
+2. **Facts.** One project: `export --json --project p<id>`; the portfolio: `export --json` (one call: every project
+   and job). Exit code first: not 0 = `{"error"}`, never parsed (2 can be busy: retry). Add `--with-text` only for
+   `due_why`, `docs` and project history `change`; job `text` and history `note` never reach the report. Tasks =
+   `jobs` with `counted` true. An `after` id missing from `jobs` (a filtered export): look it up in a plain
+   `export --json`. Not exported, derived as export.md's "Left out" says: elapsed % = whole percent of `start` to
+   `due` gone at the local date of `as_of`, kept 0 to 100 (start = due: 0 before that day, 100 from it); days left =
+   `due` minus that date; held = an open job with an open job in `after`.
    The docs folder (`docs`, resolved against the workspace root, the folder holding `.claude/rules/sessions.md`,
    never the current directory): the analysis (its decision, decisions asked), the design (open decisions, parked
    items), `rollout.md` (changes and outcomes), the earlier reports.
-3. **Period.** From the previous report's `Reported:` stamp (UTC) to now. The first report covers "to date": a task
-   linked after it closed counts, so a period from the project's start would disagree with the percent.
+3. **Period.** `Reported:` = the export's `as_of` (UTC). Period = the previous report's `Reported:` stamp to now. The
+   next report also runs the same scope with `--since <previous Reported: stamp minus 60 s>` (export.md's margin):
+   read only for "done since last report" = jobs with `closed_how` done and `closed_at` at or after the previous
+   stamp; dedupe by job id. Everything else (in progress, waiting on, numbers) comes from the plain call: `--since`
+   lists only jobs with an event. The first report covers "to date", no `--since`: a task linked after it closed
+   counts, so a period from the project's start would disagree with the percent.
 4. **Write** to the shape. Scope: the previous report's `Progress:` line against this one, both numbers
    ("done 5 -> 7, counted 24 -> 31: scope grew"); a done rise larger than the tasks listed as done is work done
-   earlier and linked in the period: say so. Changes to the plan: history rows in the period that change the due
-   date, start, name or lead, or reopened it, with the reason (`due 2027-03-01 -> 2027-04-15 (hardware late)`). A
-   project with no lead: the header says no lead. Waiting on: a task's `after` entries still open, with
-   owner and stage. Risks: held tasks, blockers, parked design items, backed-out changes, the date check's reason,
-   each with what is being done. Decisions needed: from the docs and the user, each with a recommendation.
+   earlier and linked in the period: say so. Changes to the plan: project `history` entries with `at` in the period
+   that change the due date, start, name or lead, or reopened it, with the reason
+   (`due 2027-03-01 -> 2027-04-15 (hardware late)`). A project with `lead` null: the header says no lead. Waiting on:
+   a task's `after` jobs still open (`closed_at` null), with their `owner` and `stage`. Risks: held tasks, blockers,
+   parked design items, backed-out changes, the date check's reason, each with what is being done. Decisions needed:
+   from the docs and the user, each with a recommendation.
    Then the humanizer skill on its prose (embedded mode): numbers, ids, labels and the template's sections stay.
    Language: the `language` setting's (none = English), the template's headings translated; humanizer only on
    English prose: another language skips it, and the recap says so.
