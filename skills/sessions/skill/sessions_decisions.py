@@ -11,21 +11,21 @@ from pathlib import Path
 from types import ModuleType
 
 DECISIONS_HEADER = ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
-          'knowledge.py show <path>):')
-_HERE = Path(os.path.abspath(__file__)).parent  # `..` folded lexically, never resolved (linked skills)
+                    'knowledge.py show <path>):')
+_SKILL_FOLDER = Path(os.path.abspath(__file__)).parent  # `..` folded lexically, never resolved (linked skills)
 SEARCH_MODULE = 'cide_knowledge_search_for_sessions'
 SIBLING = 'knowledge_notes'  # knowledge_search's own import: found in sys.modules while it loads
 
 
-def _config(env: Mapping[str, str]) -> Path:
+def _config_folder(env: Mapping[str, str]) -> Path:
     return Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
 
 
 # Where knowledge.py may be, first found wins: installed beside this skill, the CIDE repo's layout, the config folder's.
 KNOWLEDGE_CANDIDATES: list[Callable[[Mapping[str, str]], Path]] = [
-    lambda env: _HERE.parent / 'knowledge' / 'knowledge.py',
-    lambda env: _HERE.parent.parent / 'knowledge' / 'skill' / 'knowledge.py',
-    lambda env: _config(env) / 'skills' / 'knowledge' / 'knowledge.py',
+    lambda env: _SKILL_FOLDER.parent / 'knowledge' / 'knowledge.py',
+    lambda env: _SKILL_FOLDER.parent.parent / 'knowledge' / 'skill' / 'knowledge.py',
+    lambda env: _config_folder(env) / 'skills' / 'knowledge' / 'knowledge.py',
 ]
 
 
@@ -39,12 +39,16 @@ def _search_module(env: Mapping[str, str]) -> ModuleType | None:
     spec = importlib.util.spec_from_file_location(SEARCH_MODULE, folder / 'knowledge_search.py')
     if spec is None or spec.loader is None:
         return None
-    saved_path, saved_sibling = list(sys.path), sys.modules.pop(SIBLING, None)
+    saved_path, saved_sibling = list(sys.path), sys.modules.get(SIBLING)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # its dataclasses look their module up
     try:
+        sys.modules.pop(SIBLING, None)  # knowledge_search imports this folder's own copy
+        sys.modules[spec.name] = module  # its dataclasses look their module up
         sys.path.insert(0, str(folder))
         spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(spec.name, None)  # no half-loaded module left behind
+        raise
     finally:
         sys.path[:] = saved_path
         sys.modules.pop(SIBLING, None)
@@ -73,9 +77,7 @@ def print_decisions(project: Path, env: Mapping[str, str], words: str) -> None:
         return
     text = '\n'.join([DECISIONS_HEADER, *lines])
     try:
-        print(text)
-    except UnicodeEncodeError:
-        encoding = getattr(sys.stdout, 'encoding', None) or 'ascii'
-        print(text.encode(encoding, 'replace').decode(encoding))
-    except OSError:
+        encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+        print(text.encode(encoding, 'replace').decode(encoding))  # encoded once: the one print never re-tried
+    except Exception:  # noqa: BLE001 - a closed pipe or an unknown encoding: the command's result stands
         pass

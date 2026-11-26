@@ -1,6 +1,8 @@
 """Tests for the decision lookup go, grant and queue print (j194 D4): the knowledge skill's find_decisions, loaded
 from knowledge.py's folder, guarded so a knowledge error prints nothing."""
+import io
 import sys
+import types
 
 import sessions_decisions
 from helpers import DECISION_HEADER, decision_note, project
@@ -59,3 +61,56 @@ def test_header_is_exact(tmp_path, capsys):
     assert out[0] == ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
                       'knowledge.py show <path>):') == sessions_decisions.DECISIONS_HEADER == DECISION_HEADER
     assert len(out) == 2 and out[1].startswith(f'{path} -- ')
+
+
+def broken_install(root, source):
+    """A knowledge.py folder whose knowledge_search.py is `source`, the only candidate."""
+    folder = root / 'broken'
+    folder.mkdir(exist_ok=True)
+    (folder / 'knowledge.py').write_text('', encoding='utf-8')
+    (folder / 'knowledge_search.py').write_text(source, encoding='utf-8')
+    return folder / 'knowledge.py'
+
+
+def test_a_failed_load_leaves_sys_modules_as_it_was(tmp_path, monkeypatch):  # review Minor 1
+    folder = project(tmp_path)
+    decision_note(folder)
+    knowledge = broken_install(tmp_path, 'raise RuntimeError("broken install")\n')
+    monkeypatch.setattr(sessions_decisions, 'KNOWLEDGE_CANDIDATES', [lambda env: knowledge])
+    sibling = types.ModuleType('knowledge_notes')
+    monkeypatch.setitem(sys.modules, 'knowledge_notes', sibling)
+    monkeypatch.delitem(sys.modules, sessions_decisions.SEARCH_MODULE, raising=False)
+    assert sessions_decisions.decision_lines(folder, env_of(tmp_path), 'Redraw the logo') == []
+    assert sys.modules['knowledge_notes'] is sibling and sessions_decisions.SEARCH_MODULE not in sys.modules
+
+
+class ClosedPipe:
+    """stdout of a console that encodes ASCII only and whose reader has gone: the first write of a non-ASCII text
+    fails to encode, every write after fails with a broken pipe."""
+    encoding = 'ascii'
+
+    def write(self, text):
+        text.encode('ascii')
+        raise BrokenPipeError('reader gone')
+
+    def flush(self):
+        pass
+
+
+class AsciiConsole(io.StringIO):
+    encoding = 'ascii'
+
+    def write(self, text):
+        text.encode('ascii')
+        return super().write(text)
+
+
+def test_printing_never_raises_into_the_command(tmp_path, monkeypatch):  # review Minor 3
+    folder = project(tmp_path)
+    decision_note(folder, title='Café logo uses the blue fox', tags=('logo',))
+    monkeypatch.setattr(sys, 'stdout', ClosedPipe())
+    sessions_decisions.print_decisions(folder, env_of(tmp_path), 'Redraw the logo')  # no error escapes
+    console = AsciiConsole()
+    monkeypatch.setattr(sys, 'stdout', console)
+    sessions_decisions.print_decisions(folder, env_of(tmp_path), 'Redraw the logo')
+    assert 'Caf? logo uses the blue fox' in console.getvalue()

@@ -1,6 +1,6 @@
 # The coordinator
 
-Read this when you hold the project's coordinator role (`sessions.py register --coordinator`). `sessions.py`
+Read this when you hold the project's coordinator role (`register --coordinator`). `sessions.py`
 is the script, run as SKILL.md says.
 
 ## 1. Your job
@@ -112,8 +112,8 @@ heartbeat if one runs (§7).
 
 ## 7. Auto days
 
-Day mode `auto`: pick by judgment, each session through its next delivery point,
-until total spent or all left waits on the user. Keep picks queued (`plan add`): the mod hands them out;
+Day mode `auto`: pick by judgment, each session through its next delivery point, approved work in progress
+first, until total spent or all left waits on the user. Keep picks queued (`plan add`): the mod hands them out;
 `1 place free` = ran dry.
 
 - Attended project: on the user's word, `day open --auto --total N` or

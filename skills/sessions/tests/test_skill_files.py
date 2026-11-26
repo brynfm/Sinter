@@ -447,6 +447,8 @@ def test_owner_decisions_go_to_notes_and_a_handover_quotes_the_printed_hits():  
     assert 'the user\'s choices: `knowledge.py decide --by owner`, then its note path, never the choice' in coordinator
     assert 'The handover quotes the decision lines `grant` and `queue` print.' in coordinator
     assert len(coordinator.split()) <= 2000
+    auto = coordinator.split('## 7. Auto days')[1].split('## 8.')[0]  # review Important 1: auto picks keep the order
+    assert 'each session through its next delivery point, approved work in progress first, until total spent' in auto
     remote = ' '.join(text('remote.md').split())
     assert 'Mod-reopened sessions record no memories; decisions live in notes.' in remote
     assert len(remote.split()) <= 350
