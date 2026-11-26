@@ -644,3 +644,6 @@ def test_queue_prints_the_decisions_for_its_job(tmp_path, capsys):  # j194 D4: c
     assert out[0].startswith('Queued for ships as j') and out[1] == DECISION_HEADER and len(out) == 3
     assert queue(tmp_path, 'guns') == 0  # listing: none
     assert DECISION_HEADER not in capsys.readouterr().out
+    assert queue(tmp_path, 'guns', drop='j1') == 0  # a drop: none (review Minor 4)
+    out = capsys.readouterr().out
+    assert out.startswith('Dropped j1 for guns: ') and DECISION_HEADER not in out
