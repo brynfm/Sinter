@@ -86,8 +86,11 @@ const cutAskRunValue = (text: string): string => {
   return quote === '' ? out : text
 }
 
+// The text as matched (header, Matching): continuations joined, a lone ask's --run value cut, quotes deleted.
+export const visibleText = (text: string): string => cutAskRunValue(text.replace(CONTINUATION, '')).replace(/['"\\`]/g, '')
+
 export const sessionsMode = (text: string): string | null => {
-  const visible = cutAskRunValue(text.replace(CONTINUATION, '')).replace(/['"\\`]/g, '')
+  const visible = visibleText(text)
   if (SESSIONS_MODE.test(visible)) return `guard G6: ${TERMINAL_ONLY}`
   if (SESSIONS_PY.test(visible) && ENV_TRICKS.some(trick => trick.test(visible))) return `guard G6: ${ENV_KEPT} ${TERMINAL_ONLY}`
   return null

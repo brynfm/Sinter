@@ -118,6 +118,16 @@ test('lets an ordinary command through', async ($, on) => {
   expect(seen).toEqual(['python -c "print(1)"'])
 })
 
+// j58 T8: envforge.ts is wired; a forging command G6's list misses is refused, a read beside sessions.py goes through.
+test('refuses a session env changed beside sessions.py; a read of it goes through', async ($, on) => {
+  const { seen } = world(on)
+  const forged = "python -c \"import os; os.environ.pop('CLAUDE_PID', None)\" && python sessions.py board"
+  const result = await $.tool.call({ tool: 'Bash', command: forged })
+  await $.tool.call({ tool: 'Bash', command: 'echo ${CLAUDE_PID}; python sessions.py backlog' })
+  expect(result.deny).toBe('Changing CLAUDE_CODE_SESSION_ID or CLAUDE_PID beside sessions.py poses as another session: refused.')
+  expect(seen).toEqual(['echo ${CLAUDE_PID}; python sessions.py backlog'])
+})
+
 test('applies the git rules in a repository set up for /sessions, from a folder inside it', async ($, on) => {
   // On Windows the folder is spelled as a user types it: lower-case drive, backslashes.
   const { seen } = world(on, { cwd: IS_POSIX_HOST ? `${ACME}/Saved/x` : ['c:', 'Dev', 'Acme', 'Saved', 'x'].join(BACKSLASH) })
