@@ -194,3 +194,21 @@ An event filter, not a mirror.
 ## Left out
 
 Derivable from `start`, `due`, `as_of` and `after`, so not exported: elapsed time, days left, whether a job is held.
+
+## Snapshot file
+
+A reader with no CIDE installed reads the export from a file: `cide-export.json`, one line, the default shape (no
+`--with-text`).
+
+- Where: `<project>/.claude/session-roles/export/cide-export.json` by default (local, never tracked).
+  `sessions.py snapshot --where` prints the path in use and writes nothing.
+- `sessions.py snapshot --folder PATH` moves it: an existing folder, absolute or relative to the project root, kept
+  for later runs; it writes a snapshot there at once. `--folder none` returns to the default.
+- When: once a day by the coordinator mod (after the daily backup), and on demand: `sessions.py snapshot`, from a
+  session or a plain terminal. Without the mod, that one command is the whole routine.
+- Fresh: `as_of` says when it was taken. The file holds only the latest; history lives inside it.
+- Atomic: written to a temp file beside it, then put in place in one step. A reader never sees half a file.
+- Checked each run: the file is read back and its `schema_version`, `as_of` and project and job counts compared.
+  It prints `Snapshot: <path> (as_of <stamp>, <n> projects, <m> jobs). Check: pass`, exit 0. A failed check or
+  write prints `Check: FAIL <reason>`, exit 1, and leaves the previous file in place. A missing set folder, or a
+  project not set up, is refused, exit 2.
