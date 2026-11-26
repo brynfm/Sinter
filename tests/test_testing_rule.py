@@ -69,3 +69,13 @@ def test_carriers_point_at_the_tiers():
     assert 'targeted tests green' in handovers
     assert "tested by your area's rules" not in handovers
     assert 'testing rule' in read('rules/working-with-the-user.md')
+
+
+def test_a_brief_quotes_the_decision_hits_for_its_topic():
+    # j194 (owner, a145): a brief carries the owner decisions its topic matches; redoing or contradicting one asks first.
+    agents = read('rules/agents.md')
+    start = agents.index("An agent's brief carries every decision")
+    brief = ' '.join(agents[start:agents.index('\n\n', start)].split())
+    for needle in ('decision-hit lines for its topic', '`knowledge.py find --decisions`',
+                   'redoes or contradicts one -> ask the user first'):
+        assert needle in brief, needle

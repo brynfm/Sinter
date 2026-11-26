@@ -2030,3 +2030,12 @@ def test_cide_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
                          cide_dir=folder, now=NOW)
     assert code == 0 and (tmp_path / 'given' / f'cide-chat-2026-11-06-{sha[:7]}' / 'cide-chat.zip').is_file()
     assert out.getvalue().startswith('Chat pack ')
+
+
+def test_compact_instructions_keep_decision_note_paths_last():
+    """j194 D5 (owner, a145): the summary keeps decision note paths; an unrecorded owner decision keeps its words. Last,
+    after the hand-off sentence, so the chat template's block stays the rule's leading words."""
+    rule = ' '.join((ROOT / 'rules' / 'compact-instructions.md').read_text(encoding='utf-8').split())
+    tail = rule[rule.index('need not repeat it.'):]
+    assert tail == ('need not repeat it. Decisions: keep the note paths; an owner decision with no note yet: keep its '
+                    'words, date and artefact paths verbatim.')

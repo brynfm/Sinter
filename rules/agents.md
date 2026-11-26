@@ -71,9 +71,11 @@ Worktrees (each holds its own build output; only an unchanged one is removed by 
 
 An agent's brief carries every decision (it has no conversation), a `Job: j<id>` line when on a job (the coordinator
 mod adds it; without the mod, write it), and bounds its context: files and line ranges it needs, the targeted test
-command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail. The
-guard mod caps context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused and it
-reports. Another cap: `Context cap: Nk` on a line of the brief or a resume. Every file an agent reads or a shell command
+command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail. It
+quotes the decision-hit lines for its topic (`sessions.py go`, `grant`, `queue` print them; else
+`knowledge.py find --decisions`): work that redoes or contradicts one -> ask the user first. The guard mod caps
+context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused and it reports.
+Another cap: `Context cap: Nk` on a line of the brief or a resume. Every file an agent reads or a shell command
 names loads the project rule files whose `paths:` match, whole, once per context, again after each compaction; no
 agent setting skips them: a brief names files, not a folder to explore; size a job to finish before its agent
 compacts, else split it; a project keeps that load small (`knowledge.py check`, `budget:` lines). Watch a long-running agent's usage and stop it early. On a usage-limit stop,
