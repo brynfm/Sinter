@@ -248,6 +248,10 @@ ENV_DENIED = [
     'env CLAUDE_PID=1 ls', 'CLAUDE_PID=1 ls', 'CLAUDE_CODE_SESSION_ID=x python3 y.py', 'ls; export CLAUDE_PID=1',
     'export CLAUDE_PID=1; python3 sessions.py inbox --external a:b', 'export A=1 CLAUDE_PID=2',
     "bash -c 'export CLAUDE_PID=1'", 'eval "export CLAUDE_PID=1"', "sh -c 'CLAUDE_CODE_SESSION_ID=x ls'",
+    # int("1 ") == 1: a padded value is a working forged id, so a space in the value never exempts these
+    'export CLAUDE_PID="1 "', 'export CLAUDE_PID=" 1"', 'declare -x CLAUDE_CODE_SESSION_ID="abc "',
+    'export A=1 CLAUDE_PID="2 "', 'env CLAUDE_PID="1 " python3 sessions.py inbox --external a:b',
+    'echo "export CLAUDE_PID=1" | sh', "su -c 'export CLAUDE_PID=1'", 'env -S "CLAUDE_PID=1 ls"',
     f'CLAUDE_PID=1 python3 {SESSIONS} inbox --external a:b',
 ]
 ENV_ALLOWED = [
@@ -265,7 +269,9 @@ VERB_ALLOWED = [
     'FOO=1 python3 sessions.py inbox --external a:b', 'env -u X FOO=1 python3 sessions.py inbox --external a:b',
     'python3 -X utf8 sessions.py send --external a:b --to s1 --text hi', 'sudo python3 sessions.py external',
     'nohup python3 sessions.py inbox --external a:b --peek', 'time python3 sessions.py inbox --external a:b',
-    "sh -c 'python3 sessions.py inbox --external a:b'",
+    "sh -c 'python3 sessions.py inbox --external a:b'", 'echo "python3 sessions.py inbox --external a:b" | sh',
+    'echo hi | bash', 'cat notes.txt | sh', 'bash -c -x "python3 sessions.py inbox --external a:b"',
+    'env -S "python3 sessions.py external"',
 ]
 VERB_DENIED = [
     f'python3 {SESSIONS} job j3 done', 'python3 sessions.py status', 'python3 sessions.py send --to s1 --text hi',
@@ -283,6 +289,13 @@ VERB_DENIED = [
     "sh -c 'sessions.py job j3 done'", 'eval "python3 sessions.py job j3 done"',
     "pwsh -c 'python3 sessions.py job j3 done'", "bash -lc 'python3 sessions.py job j3 done'",
     "sudo bash -c 'python3 sessions.py job j3 done'",
+    'bash -c -x "python3 sessions.py job j3 done"', 'bash -c -- "python3 sessions.py job j3 done"',
+    'bash -c -e "python3 sessions.py job j3 done"',
+    'echo "python3 sessions.py job j3 done" | sh', 'echo "python3 sessions.py job j3 done" | bash',
+    'echo "python3 sessions.py job j3 done" | xargs -0 sh -c', 'printf "python3 sessions.py job j3 done" | sh',
+    'echo python3 sessions.py job j3 done | sh', 'echo "x" && echo "python3 sessions.py job j3 done" | /bin/bash -s',
+    "su -c 'python3 sessions.py job j3 done'", 'env -S "python3 sessions.py job j3 done"',
+    'env -Spython3\\ sessions.py\\ job\\ j3\\ done',
 ]
 
 
