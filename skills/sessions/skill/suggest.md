@@ -43,7 +43,8 @@ the script in this folder, as in SKILL.md.
    new entry point). Each unit is sized so one standard run of the security-audit skill finishes without compacting;
    riskiest first. How many run, and when, the coordinator and the user decide. It fixes nothing in other sessions'
    files: findings go to their owners. A session already holding the project's security work takes the role.
-   Starter prompt: write the audit plan, then audit its riskiest unit.
+   Scanner runs (security-test skill): only when the owner asks, never by default, under that skill's gates; each
+   run one line in `docs/security/scan-runs.md`. Starter prompt: write the audit plan, then audit its riskiest unit.
    **Platform, once a project is hosted, outside the sizing rule:** a `platform` session opens with the project's
    first server, domain or CI job; one per hosting estate (projects sharing servers and accounts share one). It owns
    the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in other

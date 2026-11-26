@@ -13,6 +13,7 @@
 - [playwright-python](pieces/playwright-python.md) piece, proven: Playwright through Python bindings: page checks, JS unit tests, end-to-end; no Node needed.
 - [plotly](pieces/plotly.md) piece, proven: Plotly charts in Dash apps with one shared template; matplotlib only in offline scripts.
 - [postgres-drizzle](pieces/postgres-drizzle.md) piece, suggested: PostgreSQL everywhere (local and production) with Drizzle; two test tiers: PGlite in-process, embedded real Postgres for locks.
+- [security-scanners](pieces/security-scanners.md) piece, tried: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portable JRE, sslyze; attack scans on a local copy only, read-only graders on live.
 - [stripe-connect](pieces/stripe-connect.md) piece, suggested: Stripe Connect destination charges + manual payouts: a marketplace holds a seller's share until a release rule pays it out.
 - [thin-callbacks-pure-core](pieces/thin-callbacks-pure-core.md) piece, proven: Logic in a pure core behind named functions; GUI callbacks only wire inputs to it.
 - [typescript-web](pieces/typescript-web.md) piece, suggested: TypeScript for a public web site: tsc --noEmit, unit tests, Playwright end-to-end, dev-server run check.
