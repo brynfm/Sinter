@@ -14,6 +14,7 @@ VALIDATE_TIMEOUT_S = 30
 PLUGIN_DESCRIPTION = "CIDE's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
+INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
 STORE_STUB_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe
@@ -109,13 +110,14 @@ def _plugin_json(ctx) -> bytes:
 
 
 def desired(ctx) -> dict:
-    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), guard, hooks.json, rules, plugin.json
+    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard, hooks.json, rules, plugin.json
     last (the plugin is complete before its manifest changes)."""
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if CIDE_SKILL_TEXT.fullmatch(want.source):
             want = Want(_rewritten(want.data, want.source), want.source)
         out[rel] = want
+    out[INBOX_SKILL] = Want(*_harness_file(ctx, INBOX_SKILL))  # j58 T9: every install, whatever the list; not a rule
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
     out[HOOKS] = _hooks(ctx)
     out[RULES] = Want(_rules(ctx), 'rules')

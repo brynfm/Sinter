@@ -3,6 +3,8 @@ Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reaso
 "allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell only; Windows allows all.
 Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
 of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
+G7 sessions.py: only the inbox verbs (inbox, send --external, external with no argument beyond flags); G8 no change
+to the Claude session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID) by assignment, export, unset or env.
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import json
 import posixpath
@@ -19,6 +21,11 @@ STDIN_REDIRECTS = {'<', '<<', '<<<'}
 HEREDOCS = {'<<', '<<<'}
 PYTHON_NAME = re.compile(r'^((python|pypy)[0-9.]*w?|py)$')
 PYTHON_FLAGS = set('bBdEOPqsSuvxI')
+SESSION_ENV = 'CLAUDE_CODE_SESSION_ID|CLAUDE_PID'
+ENV_ASSIGNMENT = re.compile(rf'^({SESSION_ENV})=')
+ENV_NAMING = re.compile(rf'^(?:-u|--unset=)?({SESSION_ENV})(?:=.*)?$')
+ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local'}
+SESSIONS_SCRIPT = 'sessions.py'
 MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
 # A fd number glued to a redirect (`2>`, `1>>`) and starting a word: dropped before shlex, which splits it off and
@@ -245,6 +252,60 @@ def search_refusal(argv, cwd, home):
         "in. CIDE's skills are in ~/.gemini/config/plugins/cide/skills/<name>.")
 
 
+def env_refusal(argv):
+    """G8: this harness must not set, export or unset the Claude session identity (a forged one reads or sends as
+    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change."""
+    changes = any(ENV_ASSIGNMENT.match(arg) for arg in argv)
+    if not changes and posixpath.basename(argv[0]) in ENV_COMMANDS:
+        changes = any(ENV_NAMING.match(arg) for arg in argv[1:])
+    if not changes:
+        return None
+    return ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session; this harness never sets, '
+            'exports or unsets them. Name yourself with the --external flag of the inbox verbs.')
+
+
+def _sessions_call(argv):
+    """The args after `sessions.py` when argv runs that script (it, or an interpreter and flags, then it); else None."""
+    for index, arg in enumerate(argv):
+        if posixpath.basename(arg) != SESSIONS_SCRIPT:
+            continue
+        if index == 0 or (PYTHON_NAME.match(posixpath.basename(argv[0])) and
+                          all(flag.startswith('-') for flag in argv[1:index])):
+            return argv[index + 1:]
+    return None
+
+
+def sessions_refusal(argv):
+    """G7: this harness runs only the inbox verbs of sessions.py: inbox; send with --external; external listing."""
+    args = _sessions_call(argv)
+    if args is not None:
+        verb, rest = (args[0], args[1:]) if args else (None, [])
+        if verb in ('-h', '--help', 'inbox'):
+            return None
+        if verb == 'send' and any(arg == '--external' or arg.startswith('--external=') for arg in rest):
+            return None
+        if verb == 'external' and all(arg.startswith('-') for arg in rest):
+            return None
+        return ('guard G7: from this harness sessions.py runs only `inbox --external NAME`, `send --external NAME '
+                '--to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a Claude Code '
+                'session or the user.')
+    return None
+
+
+def session_refusal(argv, depth=0):
+    """G7 and G8 on one command; `bash -c "..."` and the like: a quoted program is one token, parsed once more."""
+    text = env_refusal(argv) or sessions_refusal(argv)
+    if text or depth:
+        return text
+    for arg in argv[1:]:
+        if re.search(r'\s', arg) and (SESSIONS_SCRIPT in arg or re.search(SESSION_ENV, arg)):
+            for inner, _ in segments(arg) or []:
+                text = inner and session_refusal(inner, depth + 1)
+                if text:
+                    return text
+    return None
+
+
 def judge(payload, home):
     """Deny text for the payload's command, or None. home = posix string."""
     found = command_of(payload)
@@ -257,7 +318,7 @@ def judge(payload, home):
     for argv, stdin in parsed:
         if not argv:
             continue
-        text = python_refusal(argv, stdin) or search_refusal(argv, cwd, home)
+        text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv))
         if text:
             return text
     return None

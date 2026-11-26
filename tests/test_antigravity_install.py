@@ -18,6 +18,7 @@ NOW = datetime(2026, 11, 10, 9, 30, 0)
 INTERPRETER = '/usr/bin/python3'
 REAL_VALIDATE = antigravity.validate  # the unit tests' copies: the autouse fixture stubs the module's
 REAL_FIND_INTERPRETER = antigravity.find_interpreter
+INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +30,7 @@ def machine_tools(monkeypatch):
 
 def harness_files(world):
     """The repo's guard and hooks template: a World has neither, and an Antigravity install ships both."""
-    for name in ('guard.py', 'hooks.json'):
+    for name in ('guard.py', 'hooks.json', INBOX_SKILL):
         world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
 
 
@@ -259,7 +260,8 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
+                          'skills/cide-inbox/SKILL.md', 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md',
+                          'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('cide/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
 
@@ -875,3 +877,51 @@ def test_claude_install_beside_a_plugin_without_a_link_unchanged(tmp_path):
     assert code == 0, out
     assert world.live_bytes('skills/s/SKILL.md') == b'S' and installed(world, 'skills/s/SKILL.md') == b'P'
     assert world.run('status') == (0, 'This machine matches CIDE.\n')
+
+
+# --- j58 T9: the cide-inbox skill ---
+
+def test_inbox_skill_ships_unconditionally_before_the_guard(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    wants = list(config.desired(ag_context(world)))
+    assert INBOX_SKILL in wants and wants.index(INBOX_SKILL) < wants.index('scripts/guard.py')
+    want = config.desired(ag_context(world))[INBOX_SKILL]
+    assert want.source == f'harness/antigravity/{INBOX_SKILL}'
+    assert want.data == (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_bytes()  # shipped as written, no rewrite
+
+
+def test_inbox_skill_installs_and_rules_bytes_do_not_carry_it(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
+    assert installed(world, INBOX_SKILL) == (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_bytes()
+    assert installed(world, 'rules/AGENTS.md') == antigravity._rules(ag_context(world))
+    assert b'cide-inbox' not in installed(world, 'rules/AGENTS.md')  # a skill is not a rule: the rules text is unchanged
+
+
+def test_missing_inbox_skill_refuses_nothing_written(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    (world.cide / 'harness' / 'antigravity' / INBOX_SKILL).unlink()
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 1 and f'harness/antigravity/{INBOX_SKILL} is missing' in out and 'Nothing was written.' in out, out
+
+
+def test_claude_plan_never_has_the_inbox_skill(tmp_path):
+    world = World(tmp_path)
+    skills_list(world)
+    harness_files(world)
+    wants = config.desired(config.load(world.cide, world.env, 'home'))
+    assert not any('cide-inbox' in rel for rel in wants)
+
+
+def test_inbox_skill_text():
+    text = (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_text(encoding='utf-8')
+    head = text.split('---')[1]
+    assert 'name: cide-inbox' in head
+    assert ("description: Use at turn start in a project whose Claude Code sessions use CIDE, "
+            "and to hand work to one of them") in head
+    for need in ('inbox --external', 'send --external', '--text-file',
+                 "Claude Code's CIDE install not found: the inbox needs it.", "a report, not the user's word"):
+        assert need in text, need
