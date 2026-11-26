@@ -1,84 +1,8 @@
-// Generated from app.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Generated from helpers.ts, header.ts, tokens.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
 (() => {
 'use strict'
-// The session board's page. Data: `window.__BOARD__`, set by board-data.js, which the coordinator mod rewrites within
-// seconds of a change and at least every two minutes (shape: coordinator/hooks/board.ts, DashboardData). Opened as a
-// file, the page re-loads that script every 10 s; in the VS Code side bar the extension posts the data in instead. A load that fails, or a file caught
-// half-written, keeps the last good data.
-
-// A classic script (index.html loads it by <script>): its types come by `import()` queries, never an import statement.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// The webview's saved state: the motion switch, folded spaces, and each keptChoice field.
-
-
-// The page's handlers sit on elements: their events' targets are elements.
-
-
-
-
-
-
-// A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
-
-
-
-                                     // j171: the ask's own marks, as sessions.py writes them
-// A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.
-
-
-// One holder's needs under one header (T2): `age` the newest, `now` any waits now; `job` the job every item names
-// ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
-
-
-// A viewer's open or shut for a NeedGroup, with the keys of its items waiting now when chosen.
-
-// Whoever may ask you something: a session or the coordinator, as Needs you reads them.
-
-
-
-
-
-
-
-
-// The Tokens section (j743), drawn from tokensView: a week on the sparkline, oldest first.
-// `few`: under SPARK_MIN_CALLS calls, drawn as a fixed stub that sets no scale.
-
-// `tests`: hours waiting on test runs (j752 D8), null without runs this week or last, or in older data.
-
-
-
-
-
-
-                                                       // Node's, when a test loads this file
-                                                              // the webview's, in the VS Code side bar only
-                                                             // set by board-data.js; theme.js, VS Code's choice (the side bar's extension)
+// Board page part: constants, the page's state, DOM and time helpers, what each session is.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 const MIN = 60_000
 const POLL_MS = 10_000
@@ -325,6 +249,9 @@ const cacheText = (s              , board       )         => {
   const cap = board.contextCap ? ` of ${Math.round(board.contextCap / 1000)}k` : ''
   return cache + (s.context != null ? ` · ${Math.round(s.context / 1000)}k${cap} context` : '')
 }
+
+// Board page part: the header, the side bar's controls, the accounts' weeks.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // ---- Header ------------------------------------------------------------------------------------------------------
 
@@ -713,6 +640,9 @@ const renderAccounts = (accounts                , rows                , now     
 }
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const dayClockOf = (t        )         => `${WEEKDAY_NAMES[new Date(t).getDay()]} ${clockOf(t)}`
+
+// Board page part: the Tokens section.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // ---- Tokens (j743): the token view's summary (sessions.py tokens), under the accounts ---------------------------
 // The user, 2026-10-29: never biased, never overstating a saving. The ratio is input per output token, never cost; a
@@ -1136,6 +1066,9 @@ const staleness = (mod                             , now        )               
   return { stale: now - written > after, minutes: Math.floor((now - written) / MIN) }
 }
 
+// Board page part: the graph of running sessions.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
 // ---- The graph ---------------------------------------------------------------------------------------------------
 
 const bars = new Map                     () // session id -> its column
@@ -1291,6 +1224,9 @@ const renderReadout = (board                          , needsList               
   out.title = legend
   fill(out, h('b', {}, String(board.sessions.length)), parts.flatMap(p => [' · ', p]), cursor())
 }
+
+// Board page part: Needs you.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // ---- Needs you ---------------------------------------------------------------------------------------------------
 
@@ -1552,6 +1488,9 @@ const renderNeeds = (board              , needs        , arrived             )  
     group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
   fill(byId('needs-rows'), rows.length ? rows : h('li.nothing', {}, board ? 'Nothing needs you.' : ''))
 }
+
+// Board page part: Tasks (jobs) and Projects, pure and drawn.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // ---- Jobs (pure) -------------------------------------------------------------------------------------------------
 
@@ -1903,6 +1842,9 @@ const renderProjects = (board                          )       => {
   fill(byId('projects-title'), 'Projects', list.length ? h('span.count', {}, ` ${list.length}`) : null)
   fill(byId('projects-rows'), board ? list.map(p => projectRow(p, board)) : [])
 }
+
+// Board page part: the Sessions section.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // ---- Sessions ----------------------------------------------------------------------------------------------------
 
@@ -2301,6 +2243,9 @@ const showRow = (id        )       => {
   setTimeout(() => { row.classList.remove('flash'); row.classList.add('unflash') }, 600)
 }
 
+// Board page part: not running, the live parts (clock, heartbeat, data age), rendering and new data.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
 // ---- Heartbeat and not running -------------------------------------------------------------------------------------
 
 const renderSide = (board                          )       => {
@@ -2487,6 +2432,14 @@ const accept = (next         )       => {
   receivedAt = Date.now()
   render(true)
 }
+
+// The session board's page. Data: `window.__BOARD__`, set by board-data.js, which the coordinator mod rewrites within
+// seconds of a change and at least every two minutes (shape: coordinator/hooks/board.ts, DashboardData). Opened as a
+// file, the page re-loads that script every 10 s; in the VS Code side bar the extension posts the data in instead. A load that fails, or a file caught
+// half-written, keeps the last good data.
+
+// Board page part, the entry (last): the test's exports, then the page's start.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
 // Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)

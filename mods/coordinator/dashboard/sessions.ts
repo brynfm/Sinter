@@ -1,0 +1,399 @@
+// Board page part: the Sessions section.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
+// ---- Sessions ----------------------------------------------------------------------------------------------------
+
+let terminalIds = new Set<string>() // sessions with a terminal open in this window, as the extension reports them
+
+// The running session or coordinator a term beside this id would open; null for a closed one or none.
+const termTarget = (board: Board | null | undefined, id: string | null): { id: string; name: string } | null => {
+  if (!board || !id) return null
+  const s = board.sessions.find(x => x.id === id)
+  if (s) return { id: s.id, name: nameOf(s) }
+  const co = board.coordinator
+  return co && co.running && co.id === id ? { id: co.id, name: co.name || 'coordinator' } : null
+}
+
+// The side bar's term, beside a running session's name wherever it appears (user, 2026-10-14: no scrolling to
+// Sessions): the extension brings the session's Claude tab forward and opens or shows its terminal in its project
+// folder. Accent-filled while that terminal is open. Inside a clickable row, the click stays the button's.
+const termControl = (board: Board | null | undefined, id: string | null): HTMLElement | null => {
+  const s = vscode ? termTarget(board, id) : null
+  if (!s) return null
+  const open = terminalIds.has(s.id)
+  return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button',
+    title: open ? `Show ${s.name} and its terminal` : `Show ${s.name} and open a terminal in its project folder`,
+    onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'terminal', id: s.id }) },
+    onkeydown: e => e.stopPropagation() }, 'term')
+}
+// The coordinator's row (j363, the user 2026-10-20: they run commands in its window): first in Sessions, in a group of its
+// own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
+// or when the filter leaves it out.
+const coordinatorEntry = (board: Board | null | undefined, query = ''): { id: string; name: string; state: { text: string; tone: string } } | null => {
+  const co = board && board.coordinator
+  if (!co) return null
+  const name = co.name || 'coordinator'
+  const q = String(query || '').trim().toLowerCase()
+  if (q && !name.toLowerCase().includes(q) && !'coordinator'.includes(q)) return null
+  const state = !co.running ? { text: 'not running', tone: 'warn' }
+    : co.state === 'waiting' ? { text: 'waiting for you', tone: 'warn' }
+      : co.state === 'busy' ? { text: 'busy', tone: 'on' } : { text: co.state || 'idle', tone: '' }
+  return { id: co.id, name, state }
+}
+const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
+  const co = coordinatorEntry(board, query)
+  if (!co) return null
+  return h('div.group.honorary', {},
+    h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
+    h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
+      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+        h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
+        fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
+}
+
+// A name and its term as one item of the row, so the row lays out as it did with the name alone.
+const withTerm = (name: HTMLElement, term: HTMLElement | null): HTMLElement => (term ? h('span.who', {}, name, term) : name)
+
+// The status line's age on a row: amber when the session worked past it (`stale`, board truth §4), muted from two
+// hours otherwise.
+const statusAge = (status: BoardStatus | null, board: Board): { text: string; warn: boolean } | null => {
+  const age = status ? since(status.ageMinutes, board) : null
+  if (age === null || !status) return null
+  if (status.stale) return { text: `status ${span(age)} old: may be out of date`, warn: true }
+  return age >= 120 ? { text: `status ${span(age)} old`, warn: false } : null
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const dateClockOf = (t: number): string => `${new Date(t).getDate()} ${MONTHS[new Date(t).getMonth()]} ${clockOf(t)}`
+
+// Claude tabs never typed into (board truth §6): no rows, one quiet line; null when none.
+const emptyTabsLine = (board: Board | null | undefined): string | null => {
+  const tabs = (board && board.emptyTabs) || []
+  if (!tabs.length) return null
+  const one = tabs.length === 1
+  const oldest = Math.min(...tabs.map(t => ms(t.openedAt)).filter(Number.isFinite))
+  const when = !Number.isFinite(oldest) ? ' yet' : one ? ` since ${dateClockOf(oldest)}` : `, the oldest since ${dateClockOf(oldest)}`
+  return `${tabs.length} empty Claude tab${one ? '' : 's'} (nothing typed${when}): use or close ${one ? 'it' : 'them'} in VS Code`
+}
+
+// j55: a parked session's line (as the board's text row): why, by whom, since, until. null: not parked (absent in
+// data from an older sessions.py, or null).
+const parkText = (s: BoardSession): string | null => {
+  const park = s.park
+  if (park == null) return null
+  const until = park.until != null ? `, until ${clockOf(ms(park.until))}` : ''
+  return `${park.reason} (by ${park.by} since ${clockOf(ms(park.since))}${until})`
+}
+
+// A folded session row's counts, on its top line (j92): parked, its grant, requests, queued work, commands to run.
+const foldedCounts = (s: BoardSession): string[] => [
+  ...(s.park != null ? ['parked'] : []),
+  ...(s.cleared ? [`${s.cleared.left} of ${s.cleared.count} cleared`] : []),
+  ...(s.open && s.open.length ? [`${s.open.length} open`] : []),
+  ...(s.queued && s.queued.length ? [`${s.queued.length} queued`] : []),
+  ...(openAsksOf(s).length ? [`${openAsksOf(s).length} to run`] : []), // review M3: answered: not the user's
+  ...(s.ready ? [`${s.ready} ready`] : []), // j161: work advance could grant now (sessions.py counts it)
+]
+// j161: running, nothing queued, idle long enough (sessions.py canClose; no TS copy of its rule): a quiet mark.
+const canCloseMark = (s: BoardSession): { text: string; title: string } | null => s.canClose
+  ? { text: 'can close', title: 'Nothing queued and idle a while: you may close its tab; it stays on the graph.' } : null
+// j161 Part 3: in VS Code a close button (the extension checks again, then closes its one Claude tab); a browser has
+// no tab to close: the mark only.
+const closeControl = (s: BoardSession, inVsCode: boolean): { kind: 'button' | 'mark'; text: string; title: string } | null => {
+  const mark = canCloseMark(s)
+  if (!mark) return null
+  return inVsCode
+    ? { kind: 'button', text: 'close', title: 'Close its Claude tab: nothing queued and idle a while (checked again first); it stays on the graph.' }
+    : { kind: 'mark', ...mark }
+}
+const canCloseSpan = (s: BoardSession): HTMLElement | null => {
+  const control = closeControl(s, Boolean(vscode))
+  if (!control) return null
+  return control.kind === 'button'
+    ? h('button.ctl.close', { type: 'button', title: control.title,
+      onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'close', id: s.id }) },
+      onkeydown: e => e.stopPropagation() }, control.text)
+    : h('span.dim', { title: control.title }, control.text)
+}
+
+// `showSpace`: the activity view on a board with spaces tags each row with its space, first on the meta line: beside
+// the name it cost the name its last letters at side-bar width. A one-line asleep row carries none.
+const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpace = false): HTMLElement => {
+  const kind = kindOf(s)
+  const st = stateText(s, board)
+  const sleeping = asleep(s, board) && !needsYou(s)
+  const folded = !sleeping && !openRows.has(s.id)
+  const park = parkText(s)
+  const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}`
+  const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
+  // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
+  // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
+  if (sleeping)
+    return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
+        park !== null ? h('span.counts', { title: park }, 'parked') : null, state, canCloseSpan(s), termControl(board, s.id)))
+  const counts = folded ? foldedCounts(s) : []
+  const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
+    title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
+    foldMark(!folded))
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
+    h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, canCloseSpan(s),
+      termControl(board, s.id))]
+
+  const status = s.status
+  const meta: (string | HTMLElement)[] = []
+  if (showSpace && s.space) meta.push(h('span.space-tag', {}, s.space))
+  const fableMark = fableMarkSpan(s.fableMark)
+  if (fableMark) meta.push(fableMark)
+  if (s.cleared) {
+    const pips: HTMLElement[] = []
+    for (let i = 0; i < Math.min(s.cleared.count, 12); i++) pips.push(h(`i.pip${i < s.cleared.left ? '.left' : ''}`))
+    meta.push(h('span', { title: s.cleared.tasks || null }, h('span.pips', { 'aria-hidden': 'true' }, pips),
+      `${s.cleared.left} of ${s.cleared.count} cleared`, stuckMark(stuckOf(board, s.id, 'cleared'))))
+  }
+  if (s.open && s.open.length)
+    meta.push(h('span', { title: s.open.map(r => `${r.from}: ${r.job}`).join('\n') }, `${s.open.length} open`,
+      stuckMark(stuckOf(board, s.id, 'handover'))))
+  if (s.queued && s.queued.length)
+    meta.push(h('span', { title: s.queued.map(q => `j${q.id}: ${q.job}`).join('\n') }, `${s.queued.length} queued`))
+  if (openAsksOf(s).length) meta.push(h('span.warn', { title: openAsksOf(s).map(a => a.run).join('\n') }, `${openAsksOf(s).length} to run`)) // review M3
+  if (s.ready) meta.push(`${s.ready} ready`)
+  if (s.waitsOn && !waitSaidByStuck(status, s.waitsOn))
+    meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`, stuckMark(stuckOf(board, s.id, 'wait')))) // else the stuck line says it
+  if (s.releasedAt) meta.push(`released ${clockOf(ms(s.releasedAt))}`)
+  const age = statusAge(status, board)
+  if (age) meta.push(age.warn ? h('span.warn', {}, age.text) : age.text)
+
+  // A click on the row, not on its buttons, folds or unfolds it.
+  const onclick = (e: UiEvent): void => { if (!(e.target.closest && e.target.closest('button, a, input'))) toggleRow(s.id) }
+  return h(classes, { id: `row-${s.id}`, onclick }, ...top,
+    h('div.row-body', {},
+      park !== null ? h('p.parked', {}, h('span.dim', {}, 'Parked: '), park) : null,
+      s.state === 'waiting' ? h('p.question', {}, h('span.dim', {}, 'Waiting for: '), s.waitingFor || 'your answer in its window') : null,
+      status && status.stuck ? h('p.question', {}, h('span.dim', {}, stuckLabel(status)), status.stuck) : null,
+      doingOf(status) ? h('p.doing', {}, ...withHandle(doingOf(status))) : null,
+      nextOf(s).length ? h('ol.steps', {}, nextOf(s).map(taskItem)) : null),
+    !folded && meta.length ? h('div.meta', {}, meta) : null)
+}
+
+// The filter box's text (j92): Jobs and Sessions draw the board filterBoard leaves; Esc clears it.
+let filterText = ''
+
+// Sessions under their spaces, in the agreement's order, then those in none (a session whose space is not listed
+// goes there too, never dropped); null when the board has no spaces: the kind groups and #gone stand as before.
+const spaceGroups = (board: Board | null | undefined): SpaceGroup[] | null => {
+  const spaces = (board && board.spaces) || []
+  if (!board || !spaces.length) return null
+  const list = sorted(board)
+  const gone = (board && board.notRunning) || []
+  const named = new Set(spaces.map(sp => sp.name))
+  const group = (name: string, purpose: string, holds: (space: string | null | undefined) => boolean): SpaceGroup => {
+    const running = list.filter(s => holds(s.space))
+    return { name, purpose, running, gone: gone.filter(g => holds(g.space)), needs: running.filter(needsYou).length }
+  }
+  return [...spaces.map(sp => group(sp.name, sp.purpose, space => space === sp.name)),
+    group('No space', '', space => !space || !named.has(space))].filter(g => g.running.length || g.gone.length)
+}
+
+// How the Sessions list is drawn: by activity (the kind groups) unless the viewer chose space and the board has
+// spaces. User, 2026-10-14: space groups split the list in a way that read worse, so activity is the default.
+const boardView = (board: Board | null | undefined, chosen: unknown): 'space' | 'activity' => chosen === 'space' && spaceGroups(board) ? 'space' : 'activity'
+
+// A viewer's choice kept across reloads: in the side bar the webview's own state (`field`, beside the others), in a
+// browser its storage (`key`); for this page's life alone when storage is refused (a private window).
+const keptChoice = (field: string, key: string,
+  host: { vscode: VsCodeApi | null; storage: () => Storage } = { vscode, storage: () => localStorage }): Kept => {
+  let here: string | undefined
+  return {
+    read: () => {
+      try {
+        // The webview's saved state or the browser's storage: strings this page wrote.
+        return (host.vscode ? (host.vscode.getState() || {})[field] as string | undefined : host.storage().getItem(key)) || here
+      } catch {
+        return here
+      }
+    },
+    write: (value: string): void => {
+      here = value
+      try {
+        if (host.vscode) host.vscode.setState({ ...(host.vscode.getState() || {}), [field]: value })
+        else host.storage().setItem(key, value)
+      } catch {
+        // Storage refused: `here` keeps the choice until the page closes.
+      }
+    },
+  }
+}
+const sessionsView = keptChoice('view', 'claude-board-view')
+const jobsView = keptChoice('jobsView', 'claude-board-jobs-view')
+const projectsOpenKept = keptChoice('projectsOpen', 'claude-board-projects-open')
+
+// Session rows a viewer unfolded (j92, user 2026-10-15: rows fold to a few lines by default), kept like the views;
+// read once a drawing. Ids of sessions gone from the board drop at the next toggle.
+const openRowsKept = keptChoice('openRows', 'claude-board-open-rows')
+const readOpenRows = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(openRowsKept.read() || '[]'))
+  } catch {
+    return new Set()
+  }
+}
+let openRows = new Set<string>()
+const toggleRow = (id: string): void => {
+  const board = data && data.board
+  const open = new Set([...readOpenRows()].filter(x => board && board.sessions.some(s => s.id === x)))
+  if (open.has(id)) open.delete(id)
+  else open.add(id)
+  openRowsKept.write(JSON.stringify([...open]))
+  renderSessions(board, new Set())
+}
+
+// Needs-you groups a viewer opened or shut (T2), kept like the rows; keys of groups gone drop at the next toggle.
+const needsOpenKept = keptChoice('needsOpen', 'claude-board-needs-open')
+const readNeedsOpen = (): Record<string, NeedChoice> => {
+  try {
+    const chosen: unknown = JSON.parse(needsOpenKept.read() || '{}')
+    if (!chosen || typeof chosen !== 'object') return {}
+    // Only well-formed choices: storage this page wrote, an older shape dropped.
+    return Object.fromEntries(Object.entries(chosen as Record<string, Partial<NeedChoice> | null>)
+      .filter(([, c]) => c && typeof c.open === 'boolean' && Array.isArray(c.now))) as Record<string, NeedChoice>
+  } catch {
+    return {}
+  }
+}
+const writeNeedsOpen = (chosen: Record<string, NeedChoice>): void => needsOpenKept.write(JSON.stringify(chosen))
+const toggleNeedGroup = (group: NeedGroup): void => {
+  const board = data && data.board
+  const needs = board ? needsOf(board) : []
+  writeNeedsOpen(needGroupToggled(readNeedsOpen(), group))
+  keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board || null, needs, new Set()))
+}
+
+// A folded space, per viewer: the side bar's own state, the browser's storage. DOM-side, so untested; foldKey is.
+const FOLD_KEY = 'claude-board-folded'
+const foldKey = (board: Board, name: string): string => `${board.project}|${name}`
+const readFolded = (): Set<string> => {
+  try {
+    return new Set(vscode ? (vscode.getState() || {}).folded || [] : JSON.parse(localStorage.getItem(FOLD_KEY) || '[]'))
+  } catch {
+    return new Set()
+  }
+}
+const writeFolded = (folded: Set<string>): void => {
+  try {
+    if (vscode) vscode.setState({ ...(vscode.getState() || {}), folded: [...folded] })
+    else localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]))
+  } catch {
+    // Storage refused (a private window): folding still works until the page closes.
+  }
+}
+
+// A closed session: its name, reopen in the side bar, what it holds. `tag` is plain `li` in the Not running list
+// (its markup as before spaces), `li.row.gone` inside a space.
+// The Not running fold's summary (j105 D9); none closed: no text, and the fold is hidden. `holding`: how many hold
+// open or queued work, so the shut fold says what waits inside it (D8).
+const goneSummary = (count: number, holding: number): string =>
+  count > 0 ? `Not running ${count}${holding > 0 ? `, ${holding} ${holding === 1 ? 'holds' : 'hold'} work` : ''}` : ''
+// A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
+const goneMark = (g: BoardGone): { text: string; title: string } | null => g.transcriptGone
+  ? { text: 'transcript gone',
+      title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+  : null
+const goneRow = (g: BoardGone, tag = 'li'): HTMLElement => { const mark = goneMark(g); return h(tag, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`),
+  mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: 'Open it in a Claude tab, if it runs nowhere',
+    onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
+  g.open ? h('span.warn', {}, `${g.open} open `) : null,
+  g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
+  ...withHandle(doingOf({ doing: g.doing, currentJob: g.currentJob })),
+  nextOf(g).length ? h('ol.steps', {}, nextOf(g).map(taskItem)) : null) }
+
+const spaceGroup = (g: SpaceGroup, board: Board, changed: Set<string>): HTMLElement => {
+  const key = foldKey(board, g.name)
+  const open = !readFolded().has(key)
+  const toggle = () => {
+    const folded = readFolded()
+    if (open) folded.add(key)
+    else folded.delete(key)
+    writeFolded(folded)
+    renderSessions(data && data.board, new Set())
+  }
+  return h('div.group.space', {},
+    h('h3.group-title', { title: g.purpose || '' },
+      h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
+        onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
+      g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
+    open ? h('ul.group-rows', {}, [...g.running.map(s => sessionRow(s, board, changed)), ...g.gone.map(x => goneRow(x, 'li.row.gone'))]) : null)
+}
+
+// The two views as a pair of switches; drawn only when the board has spaces.
+const viewSwitch = (view: string): HTMLElement => h('div.view-switch', {}, 'Group by ',
+  ['activity', 'space'].map(choice => h('button.ctl', { type: 'button', 'aria-pressed': String(view === choice),
+    title: choice === 'activity' ? 'Group sessions by what they are doing' : 'Group sessions by space',
+    onclick: () => {
+      sessionsView.write(choice)
+      renderSessions(data && data.board, new Set())
+      renderSide(data && data.board)
+    } }, choice)))
+
+const renderSessions = (whole: Board | null | undefined, changed: Set<string>): void => {
+  const groups = byId('groups')
+  if (!whole) return fill(groups)
+  openRows = readOpenRows()
+  const board = filterBoard(whole, filterText)
+  if (!board) return fill(groups) // never: a board filtered is a board
+  const none = filterText.trim() ? `Nothing here matches "${filterText.trim()}".` : 'No session is running.'
+  const bySpace = spaceGroups(board)
+  const view = boardView(board, sessionsView.read())
+  const switcher = bySpace ? viewSwitch(view) : null
+  const tabs = emptyTabsLine(board)
+  const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
+  const co = coordinatorRow(whole, filterText)
+  if (view === 'space' && bySpace)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), quiet)
+  const list = sorted(board)
+  const out: HTMLElement[] = []
+  for (const group of GROUPS) {
+    const members = list.filter(s => kindOf(s) === group.kind)
+    if (!members.length) continue
+    out.push(h('div.group', {},
+      h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
+      h('ul.group-rows', {}, members.map(s => sessionRow(s, board, changed, Boolean(bySpace))))))
+  }
+  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), quiet)
+}
+
+// What a session is doing, as one string: a change in it flashes the row when new data comes.
+const signatures = (board: Board): Map<string, string> =>
+  new Map(board.sessions.map(s => [s.id, JSON.stringify([s.state, s.isBusy, s.status && s.status.doing,
+    s.status && s.status.stuck, s.cleared && s.cleared.left])]))
+
+// Sessions new or changed since `before`; none when there is no before (the first data shows no flashes).
+const changedIds = (before: Map<string, string> | null, after: Map<string, string>): Set<string> =>
+  new Set(before ? [...after].filter(([id, sig]) => before.get(id) !== sig).map(([id]) => id) : [])
+
+// In the VS Code side bar a session opens its own tab (the extension checks it is open in this window first); on
+// the full page, where no click can reach VS Code safely, it shows the session's row.
+const openSession = (id: string, name: string | null): void => {
+  if (vscode) vscode.postMessage({ type: 'open', id, name })
+  else showRow(id)
+}
+// A closed column's click (j161): the side bar reopens it (the extension checks it runs nowhere); the page has no row.
+const reopenSession = (id: string): void => {
+  if (vscode) vscode.postMessage({ type: 'reopen', id })
+}
+
+// `name`: what a click posts, the session's own name (null when it has none: the side bar then says why, board
+// truth §6); `label`: what the link shows.
+const sessionLink = (id: string | null, label: string, name: string | null = label): HTMLElement =>
+  id ? h('button.name.link', { type: 'button', title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
+    : h('span.name', {}, label)
+
+const showRow = (id: string): void => {
+  const row = byId(`row-${id}`)
+  if (!row) return
+  row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' })
+  row.classList.remove('unflash')
+  row.classList.add('flash')
+  setTimeout(() => { row.classList.remove('flash'); row.classList.add('unflash') }, 600)
+}
