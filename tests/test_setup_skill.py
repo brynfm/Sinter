@@ -48,7 +48,7 @@ def a_survey(tmp_path, monkeypatch) -> dict:
     probes = doctor.Probes(env={'USERPROFILE': str(home), 'HOME': str(home)}, home=home, platform='win32',
                            run=lambda args, env, timeout: None, which=lambda name: None, drives=lambda: [],
                            clock=lambda: 0.0, python=('3.12.4', 'C:/Tools/Python312/python.exe'),
-                           os_detail='Windows-11', linux_roots=())
+                           os_detail='Windows-11', linux_roots=(), cwd=lambda: cide)  # never this repo
     return doctor.survey(cide, probes)
 
 
@@ -213,3 +213,10 @@ def test_after_install_reads_the_status_list_of_broken_files():
     # (Claude Code 2.1.327); a session cannot run it, so the user types it.
     after = ' '.join(step(6).split())
     assert '`/status`' in after and 'never matches' in after and 'Stop section' in after
+
+
+def test_a_survey_reads_no_real_project(tmp_path, monkeypatch):
+    # The memory key reads the working project's .claude/settings*.json: a_survey's cwd is a temp folder, never this
+    # repo, so the memory folder's key names that temp folder.
+    found = a_survey(tmp_path, monkeypatch)['memory']['folder']
+    assert found.split('/')[-2] == re.sub(r'[^A-Za-z0-9]', '-', str(tmp_path / 'CIDE'))

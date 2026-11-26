@@ -833,13 +833,12 @@ def test_survey_carries_the_memory_key_after_folders(tmp_path, monkeypatch):
 def _sessions_project_key_of():
     """sessions' own project_key_of, compiled from its source: cidelib never imports sessions code, nor does this."""
     import ast
-    import re as re_module
     from pathlib import PurePath
     from helpers import ROOT
     source = (ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_tokens_jobs.py').read_text(encoding='utf-8')
     node = next(item for item in ast.parse(source).body
                 if isinstance(item, ast.FunctionDef) and item.name == 'project_key_of')
-    space = {'re': re_module, 'PurePath': PurePath}
+    space = {'re': re, 'PurePath': PurePath}
     exec(compile(ast.Module(body=[node], type_ignores=[]), 'project_key_of', 'exec'), space)
     return space['project_key_of']
 
@@ -851,3 +850,94 @@ def test_memory_folder_key_matches_sessions_project_key_of():
     for sample in (PureWindowsPath('C:/Dev/CIDE'), PureWindowsPath('D:/a b/c_d.e'), PurePosixPath('/home/u/my.repo'),
                    PurePosixPath('/srv/x-y/Z9')):
         assert doctor_memory.project_key(sample) == theirs(sample)
+
+
+def test_memory_cwd_without_git_is_its_own_project(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    loose = tmp_path / 'loose' / 'folder'
+    loose.mkdir(parents=True)
+    made = dataclasses.replace(made, cwd=lambda: loose)
+    key = re.sub(r'[^A-Za-z0-9]', '-', str(loose))
+    assert memory_of(made)['folder'] == config.posix(claude / 'projects' / key / 'memory')
+
+
+def test_memory_cwd_that_raises_is_not_checked_and_never_raises(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+
+    def deleted():
+        raise FileNotFoundError(2, 'working folder deleted')
+
+    found = memory_of(dataclasses.replace(made, cwd=deleted))
+    assert found['enabled'] is None and found['folder'] is None and found['writable'] is None
+    assert found['why'] == f'not checked here: working folder unreadable; {KNOWN_LIMIT}'
+
+
+def test_memory_walk_that_meets_a_permission_error_never_raises(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    real = Path.exists
+
+    def exists(self, *args, **kwargs):
+        if self.name == '.git':
+            raise PermissionError(13, 'no search permission', str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'exists', exists)
+    found = memory_of(made)  # no .git readable: cwd is its own project
+    assert found['enabled'] is True
+    assert found['folder'] == config.posix(claude / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', str(project)) / 'memory')
+
+
+def test_writable_is_null_on_a_drive_that_does_not_exist(tmp_path, monkeypatch):
+    import os
+    import string
+    absent = next((letter for letter in reversed(string.ascii_uppercase) if not os.path.exists(f'{letter}:/')), None)
+    if os.name != 'nt' or absent is None:
+        pytest.skip('needs a Windows drive letter with no drive')
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryDirectory': f'{absent}:/no/such/memory'})
+    found = memory_of(made)  # the real nearest-parent walk: not even the drive root exists
+    assert found['folder'] == f'{absent}:/no/such/memory' and found['writable'] is None
+
+
+def test_memory_unparsable_managed_file_is_skipped_and_named(tmp_path, monkeypatch):
+    made, claude, project = memory_world(tmp_path, monkeypatch)
+    write_json(claude / 'settings.json', {'autoMemoryEnabled': False})
+    (tmp_path / 'managed').mkdir()
+    (tmp_path / 'managed' / 'managed-settings.json').write_text('{bad', encoding='utf-8')
+    found = memory_of(made)
+    assert found['enabled'] is False
+    assert found['why'].startswith('user settings autoMemoryEnabled false; skipped unreadable ')
+    assert 'managed/managed-settings.json' in found['why']
+
+
+def _sessions_main_tree():
+    """sessions' own main_tree, compiled from its source, as _sessions_project_key_of does."""
+    import ast
+    import os
+    from helpers import ROOT
+    source = (ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_tokens_jobs.py').read_text(encoding='utf-8')
+    node = next(item for item in ast.parse(source).body
+                if isinstance(item, ast.FunctionDef) and item.name == 'main_tree')
+    space = {'os': os, 'Path': Path}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), 'main_tree', 'exec'), space)
+    return space['main_tree']
+
+
+def test_memory_main_tree_matches_sessions_main_tree(tmp_path):
+    from cidelib import doctor_memory
+    theirs = _sessions_main_tree()
+    main = tmp_path / 'main'
+    admin = main / '.git' / 'worktrees' / 'side'
+    admin.mkdir(parents=True)
+    (admin / 'commondir').write_text('../..', encoding='utf-8')
+    absolute, relative, no_commondir, not_gitdir, plain = (tmp_path / name for name in
+                                                           ('absolute', 'relative', 'nocommon', 'notgitdir', 'plain'))
+    for folder in (absolute, relative, no_commondir, not_gitdir, plain):
+        folder.mkdir()
+    (absolute / '.git').write_text(f'gitdir: {admin}', encoding='utf-8')
+    (relative / '.git').write_text('gitdir: ../main/.git/worktrees/side', encoding='utf-8')
+    (no_commondir / '.git').write_text(f'gitdir: {tmp_path / "missing"}', encoding='utf-8')
+    (not_gitdir / '.git').write_text('something else', encoding='utf-8')
+    for folder in (main, absolute, relative, no_commondir, not_gitdir, plain):
+        assert doctor_memory.main_tree(folder) == theirs(folder), folder.name
+    assert doctor_memory.main_tree(absolute) == main
