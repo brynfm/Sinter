@@ -31,8 +31,8 @@ describe('a session env changed beside sessions.py is refused', () => {
     'echo ${CLAUDE_PID}',
     'echo ${CLAUDE_PID}; python sessions.py backlog', // R38: a read beside sessions.py
     'env -u FOO python sessions.py',
-    'echo $env:CLAUDE_CODE_SESSION_ID; python sessions.py board',
-    'echo "${env:CLAUDE_PID}" && python sessions.py board',
+    'echo $env:CLAUDE_CODE_SESSION_ID; python sessions.py board', // this check only: G6 (first) refuses env:NAME
+    'echo "${env:CLAUDE_PID}" && python sessions.py board', // same: refused in the guard by G6
     'CLAUDE_PID=1 python other.py',
     'MY_CLAUDE_PID=1 python sessions.py board',
     "python sessions.py ask --run 'CLAUDE_PID= python sessions.py board' --why x", // the handover path: the value is not run

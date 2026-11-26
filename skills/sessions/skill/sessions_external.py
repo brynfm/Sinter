@@ -24,7 +24,7 @@ from sessions_park import park_key, park_of
 from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
 
-OPEN_PER_NAME = 20  # open (uncleared) externals one outside name may hold
+OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
 OPEN_PER_DB = 100  # open externals the whole project may hold
 NAMES_MAX = 20  # distinct outside names a project keeps
 UNREAD_PER_NAME = 50  # outbox messages waiting for one outside name
@@ -53,17 +53,28 @@ CUT_MARK = '...'
 
 
 def board_line(number: int, name: str, session: str, title: str, most: int) -> str:
-    """BOARD_LINE for one uncleared outside job: name and session one-lined, the title cleaned again with each `"`
-    escaped `\\"`. Longer than `most`: the title cut inside its quotes (CUT_MARK), never in an escape, so the handle
-    and the verbs stay on the line."""
+    """BOARD_LINE for one uncleared outside job: name and session one-lined, the title cleaned again with each `\\`
+    escaped `\\\\`, then each `"` `\\"` (a title ending in `\\` closes its quotes). Longer than `most`: name and
+    session share what the frame leaves beside a CUT_MARK title, each cut (CUT_MARK) only when both do not fit; then
+    the title cut inside its quotes, never in an escape, so the handle and the verbs stay on the line."""
     name, session = _one_line(name) or 'unnamed', _one_line(session) or 'a session'
-    escaped = title_of(title).replace('"', '\\"')
+    room = most - len(BOARD_LINE.format(name='', session='', title=CUT_MARK, id=number))
+    if len(name) + len(session) > room:  # the longer one gives way; both long: half each
+        name_room = max(room - len(session), (room + 1) // 2)
+        session_room = room - min(len(name), name_room)
+        name, session = _fitted(name, name_room), _fitted(session, session_room)
+    escaped = title_of(title).replace('\\', '\\\\').replace('"', '\\"')
     line = BOARD_LINE.format(name=name, session=session, title=escaped, id=number)
     over = len(line) - most
     if over <= 0:
         return line
     kept = escaped[:max(0, len(escaped) - over - len(CUT_MARK))].rstrip('\\')  # a half escape: its backslash goes
     return BOARD_LINE.format(name=name, session=session, title=kept + CUT_MARK, id=number)
+
+
+def _fitted(value: str, most: int) -> str:
+    """`value` in at most `most` characters: cut, CUT_MARK at its end."""
+    return value if len(value) <= most else value[:max(0, most - len(CUT_MARK))] + CUT_MARK
 
 
 def _one_line(value: str) -> str:
@@ -220,11 +231,13 @@ PRIVATE = ('The text holds a name this project keeps private (private-names.loca
            'carries none.')
 PRIVATE_NOT_UTF8 = ('private-names.local.txt is not UTF-8 text, so a reply cannot be checked for private names: save it '
                     'as UTF-8, then send again.')
+PRIVATE_UNREADABLE = ('private-names.local.txt could not be read, so text going outside cannot be checked for private '
+                      'names: tell the user in one line, then send again once it reads.')
 NEEDS_EXTERNAL = 'Outside Claude Code, send names its sender: add --external NAME (a name sessions.py external lists).'
 REPLY_UNREADABLE = ("Could not read Claude Code's session records, so this session cannot be named as the reply's "
                     'sender: tell the user in one line.')
 REPLY_PREFIX = 'external:'
-INSIDE =('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
+INSIDE = ('send --external is for a harness outside Claude Code: a Claude session files work with queue SESSION '
           '--job "<one line>".')
 UNREGISTERED = ("{name} is not a registered outside name (sessions.py external lists them): the coordinator adds one "
                 "on the user's word.")
@@ -232,10 +245,13 @@ TO_COORDINATOR = 'The coordinator takes no outside work: send it to the session 
 NOT_RUNNING = '{to} is no running or parked session here: send to {names}.'
 TOO_LONG = 'The text is {length} characters once cleaned: the most is {most}.'
 BLANK = 'The text is blank once cleaned: give the work to do.'
-NAME_FULL = ("{name} has {most} outside jobs the coordinator has not cleared, the most one name may hold: send more "
-             'once it clears or drops some.')
-PROJECT_FULL = ('This project holds {most} outside jobs the coordinator has not cleared, the most it keeps: send more '
-                'once it clears or drops some.')
+NAME_FULL = ('{name} has {most} open outside jobs (uncleared or cleared, not done or dropped), the most one name may '
+             'hold: send more once some are done or dropped.')
+PROJECT_FULL = ('This project holds {most} open outside jobs (uncleared or cleared, not done or dropped), the most it '
+                'keeps: send more once some are done or dropped.')
+SELF_CLEAR = ('j{id} is filed for you, the coordinator: you never clear your own outside work. Drop it (external drop '
+              'j{id}) or ask the user: sessions.py ask --why "External j{id} from {name} for the coordinator: clear or '
+              'drop?"')
 
 
 def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str | None, name_or_job: str | None,
@@ -252,9 +268,10 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
         raise Refusal(f'external takes add, remove, show, clear or drop, not {_one_line(action)}.')
     if name_or_job is None:
         raise Refusal(f'external {action} takes ' + ('a job: j<id>.' if action in JOB_ACTIONS else 'a name: harness:role.'))
-    project = _coordinator_project(root, env, state_of, in_chain)
+    caller = _coordinator_caller(root, env, state_of, in_chain)
+    project = caller.root
     if action in JOB_ACTIONS:
-        return _outside_job(project, now, action, name_or_job)
+        return _outside_job(project, caller.session_id, now, action, name_or_job)
     name = name_or_job.strip()
     if not valid_name(name):
         raise Refusal(BAD_NAME.format(name=_one_line(name_or_job)))
@@ -273,9 +290,10 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
     return 0
 
 
-def _outside_job(project: Path, now: datetime, action: str, handle: str) -> int:
+def _outside_job(project: Path, session_id: str, now: datetime, action: str, handle: str) -> int:
     """show, clear, drop of one outside job (j58 R19: store.external_job, the coordinator's own read). Only show
-    prints outside text, under SHOW_HEADER; clear and drop never repeat it."""
+    prints outside text, under SHOW_HEADER; clear and drop never repeat it. Clear refuses a job filed for the calling
+    coordinator `session_id` (spec D4: no self-clear)."""
     match = JOB_HANDLE.fullmatch(handle.strip())
     if match is None:
         raise Refusal(f'{_one_line(handle) or "Nothing"} is not a job: name it j<id>.')
@@ -297,6 +315,8 @@ def _outside_job(project: Path, now: datetime, action: str, handle: str) -> int:
         if action == 'clear':
             if row['cleared_at'] is not None:
                 raise Refusal(f'j{number} is cleared already: {owner} lists it in its backlog.')
+            if row['owner'] == store.key_of(conn, session_id):  # filed for it before it took the role
+                raise Refusal(SELF_CLEAR.format(id=number, name=name))
             store.clear_external(conn, number, _stamp(now))
         else:
             store.drop_external(conn, number, _stamp(now))
@@ -317,10 +337,10 @@ def _list_names(root: Path, env: Mapping[str, str]) -> int:
     return 0
 
 
-def _coordinator_project(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State],
-                         in_chain: Callable[[int], bool]) -> Path:
-    """The project of an admin verb's caller: a session (no env: refused) that holds the coordinator role
-    (is_holder) and whose process chain holds the coordinator's live process."""
+def _coordinator_caller(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State],
+                        in_chain: Callable[[int], bool]) -> Caller:
+    """An admin verb's caller: a session (no env: refused) that holds the coordinator role (is_holder) and whose
+    process chain holds the coordinator's live process."""
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE)
     coordinator = project_coordinator(caller.root)
     if coordinator is None:
@@ -328,7 +348,7 @@ def _coordinator_project(root: Path, env: Mapping[str, str], state_of: Callable[
     holder = holder_record(coordinator, caller.records, state_of)
     if holder is None or is_holder(caller, coordinator, state_of) is not True or not in_chain(holder.pid):
         raise Refusal(ADMIN_ONLY)
-    return caller.root
+    return caller
 
 
 def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | None, to: str, text: str | None,
@@ -353,7 +373,7 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | 
         kept = store.externals(conn) if conn is not None else []
     if external not in kept:
         raise Refusal(UNREGISTERED.format(name=_one_line(external)))
-    target, key = _send_target(root, outside_env, now, caller, coordinator, to, state_of)
+    target, key, shown = _send_target(root, outside_env, now, caller, coordinator, to, state_of)
     clean = sanitize(text if text is not None else _input_text(text_file or '', 'text'))
     if not clean.strip():
         raise Refusal(BLANK)
@@ -368,14 +388,15 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | 
             raise Refusal(PROJECT_FULL.format(most=OPEN_PER_DB))
         number = store.file_external(conn, store.party(conn, key, target), external, title_of(clean), clean,
                                      _stamp(now))
-    print(FILED.format(id=number, session=target))
+    print(FILED.format(id=number, session=shown))
     return 0
 
 
 def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
-                 to: str, state_of: Callable[[int, int | None], State]) -> tuple[str, str]:
-    """The session `--to` names, running or parked, never the coordinator: its name and the key its work is kept
-    under (park_key, as the queue keys it). Closed or unknown: refused, naming the running sessions."""
+                 to: str, state_of: Callable[[int, int | None], State]) -> tuple[str, str, str]:
+    """The session `--to` names, running or parked, never the coordinator: its name, the key its work is kept under
+    (park_key, as the queue keys it) and its name as the outside caller sees it (_shown_outside). Closed or unknown:
+    refused, naming the running sessions (each as _shown_outside gives it)."""
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     holder = holder_record(coordinator, caller.records, state_of)
@@ -393,8 +414,8 @@ def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Call
                 or _holds_role(who.session_id, file, coordinator):
             raise Refusal(TO_COORDINATOR)
         if row is not None or park_of(coordinator, who.session_id, file, now) is not None:
-            return who.name, park_key(who.session_id, file)
-    names = sorted({row.name or row.short_id for row in directory.running
+            return who.name, park_key(who.session_id, file), _shown_outside(caller.root, who.name, who.session_id)
+    names = sorted({_shown_outside(caller.root, row.name or '', row.session_id) for row in directory.running
                     if not row.coordinator and (holder is None or row.session_id != holder.session_id)})
     raise Refusal(NOT_RUNNING.format(to=_one_line(to), names=', '.join(names) if names else 'none: none runs now'))
 
@@ -411,9 +432,11 @@ def private_names(project: Path) -> list[str]:
     too, stricter than pack and safe for text going outside."""
     try:
         lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
-    except OSError:
+    except FileNotFoundError:  # no list: nothing is private
         return []
-    except UnicodeDecodeError as error:  # fail closed: an unreadable list checks nothing
+    except OSError as error:  # fail closed: a list that is there but unreadable (locked, denied) checks nothing
+        raise Refusal(PRIVATE_UNREADABLE) from error
+    except UnicodeDecodeError as error:
         raise Refusal(PRIVATE_NOT_UTF8) from error
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
     return [kept for kept in (name[1:] if name[:1] in ('~', '!') else name for name in names) if kept.strip()]
@@ -434,6 +457,12 @@ def _comparable(text: str) -> str:
 def _holds_private(project: Path, text: str) -> bool:
     folded = _comparable(text)
     return any(name and name in folded for name in map(_comparable, private_names(project)))
+
+
+def _shown_outside(project: Path, name: str, session_id: str) -> str:
+    """A session's name as an outside reader sees it (R32): its id's first 8 characters when blank or holding a
+    private name."""
+    return session_id[:8] if not name or _holds_private(project, name) else name
 
 
 def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str | None, text_file: str | None,
@@ -461,10 +490,8 @@ def _reply(root: Path, env: Mapping[str, str], now: datetime, to: str, text: str
     if _holds_private(caller.root, clean):
         raise Refusal(PRIVATE)
     directory = build_directory(root, env, now, state_of, caller=caller)
-    from_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
-        caller.session_id[:8]
-    if _holds_private(caller.root, from_name):  # the header reaches the outside reader too: the id instead
-        from_name = caller.session_id[:8]
+    own = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or ''
+    from_name = _shown_outside(caller.root, own, caller.session_id)  # the header reaches the outside reader too
     with _writing(caller.root) as conn:
         if name not in store.externals(conn):  # removed since the check above: the write decides
             raise Refusal(UNREGISTERED.format(name=name))

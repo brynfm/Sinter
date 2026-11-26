@@ -488,6 +488,23 @@ def test_upgrade_16_to_17_keeps_every_job_row_and_column(tmp_path):
         fresh.close()
 
 
+def test_upgrade_16_to_17_refuses_a_column_it_has_no_place_for(tmp_path):
+    # ledger T1-M1: the rebuild would lose a hand-added jobs column: refused before the drop, the upgrade rolled back
+    v16_database(tmp_path)
+    conn = store.connect(db(tmp_path))
+    try:
+        conn.execute('ALTER TABLE jobs ADD COLUMN hand_note TEXT')
+        store.begin_write(conn)
+        with pytest.raises(store.StoreDamaged, match='hand_note'):
+            store.upgrade(conn, 16)
+        store.rollback(conn)
+        assert columns(conn)[-1] == 'hand_note' and len(jobs_of(conn)) == 3
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == 16
+        assert 'jobs_v17' not in {row['name'] for row in conn.execute('SELECT name FROM sqlite_master')}
+    finally:
+        conn.close()
+
+
 def test_upgrade_under_a_concurrent_reader(tmp_path):
     v16_database(tmp_path)
     other = store.connect(db(tmp_path), read_only=True)  # another reader, open across the upgrade between reads

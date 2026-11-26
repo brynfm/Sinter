@@ -87,7 +87,7 @@ _JOB_INDEXES = ('CREATE INDEX jobs_open ON jobs (owner, origin) WHERE closed_at 
 
 def _remake_jobs(conn: Connection, table: str, create: str, indexes: Iterable[str], columns: str | None = None) -> None:
     """jobs replaced by `table`, which `create` makes: `columns` copied (None: each column both tables hold; a test's
-    hand-made older table may lack some); ids, the id sequence, the rows naming jobs(id) and `indexes` kept. The drop
+    hand-made older table may lack some; an old column the new table lacks is refused, StoreDamaged); ids, the id sequence, the rows naming jobs(id) and `indexes` kept. The drop
     deletes the sequence's row and the copy sets it to max(id): the old value is read first. Foreign keys were never
     enforced, so a broken reference is old data: said, kept. The file's one DROP of jobs (test_job_store guards it)."""
     if conn.execute('PRAGMA foreign_keys').fetchone()[0]:  # the drop deletes every row: job_history's key would
@@ -96,8 +96,12 @@ def _remake_jobs(conn: Connection, table: str, create: str, indexes: Iterable[st
     old = found[0] if found is not None else 0
     conn.execute(create)
     if columns is None:
-        held = {row[1] for row in conn.execute('PRAGMA table_info(jobs)')}
-        columns = ', '.join(row[1] for row in conn.execute(f'PRAGMA table_info({table})') if row[1] in held)
+        held = [row[1] for row in conn.execute('PRAGMA table_info(jobs)')]
+        made = [row[1] for row in conn.execute(f'PRAGMA table_info({table})')]
+        lost = [name for name in held if name not in made]
+        if lost:  # a hand-added column (T1-M1): refused before the drop; the caller's rollback keeps the old table
+            raise StoreDamaged(conn.path, f'its jobs table holds {", ".join(lost)}, which the rebuild has no place for')
+        columns = ', '.join(name for name in made if name in held)
     conn.execute(f'INSERT INTO {table} ({columns}) SELECT {columns} FROM jobs')
     conn.execute('DROP TABLE jobs')
     conn.execute(f'ALTER TABLE {table} RENAME TO jobs')
@@ -1658,8 +1662,9 @@ def file_external(conn: Connection, owner_row_id: int, name: str, title: str, te
 
 
 def open_external_count(conn: Connection, name: str | None) -> int:
-    """Open uncleared outside jobs: one name's, or the whole project's (None)."""
-    query = "SELECT COUNT(*) FROM jobs WHERE origin = 'external' AND closed_at IS NULL AND cleared_at IS NULL"
+    """Open outside jobs, uncleared or cleared (spec D3: a clear frees no place under the caps; done or dropped
+    does): one name's, or the whole project's (None)."""
+    query = "SELECT COUNT(*) FROM jobs WHERE origin = 'external' AND closed_at IS NULL"
     with classified(conn.path):
         if name is None:
             return conn.execute(query).fetchone()[0]
@@ -1746,8 +1751,8 @@ def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> l
 def read_coordinator(conn: Connection) -> dict | None:
     """The coordinator's data as last written, its `queue` from the open queued jobs (by id, under each owner's
     current conversation id), an item filed by a session carrying its `sender` {id, name}, and the open cleared outside
-    jobs carrying `external` (their outside name: j58 R1, the target's backlog reads them here); None when no session
-    took the role."""
+    jobs carrying `external` (their outside name: j58 R1, the target's backlog reads them here; cleaned to one line as
+    at filing: the database is same-user writable); None when no session took the role."""
     with classified(conn.path):
         row = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
         if row is None:
@@ -1760,7 +1765,8 @@ def read_coordinator(conn: Connection) -> dict | None:
     for job in jobs:
         held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
         held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['text'], 'queued': job['created_at'],
-                              **({'external': job['origin_name'] or ''} if job['origin'] == 'external' else
+                              **({'external': ' '.join(sanitize(job['origin_name'] or '').split())}
+                                 if job['origin'] == 'external' else
                                  {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
                                  if job['origin_name'] and job['origin_id'] else {})})
     if queue:

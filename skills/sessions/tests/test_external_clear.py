@@ -182,6 +182,17 @@ def test_clear_refuses_a_cleared_or_closed_row(crewed):
     assert _row(crewed, dropped)['cleared_at'] is None
 
 
+def test_the_coordinator_may_not_clear_work_filed_for_itself(crewed):
+    # spec D4, final review N1: filed for terrain before it took the role; it drops it or asks the user
+    with sessions._writing(project(crewed)) as conn:
+        number = store.file_external(conn, store.party(conn, SID_C, 'terrain'), NAME, 'Fix the map', 'body', STAMP)
+    words = refused(admin, crewed, 'clear', f'j{number}')
+    assert f'External j{number} from {NAME} for the coordinator: clear or drop?' in words
+    assert f'external drop j{number}' in words
+    assert _row(crewed, number)['cleared_at'] is None
+    assert admin(crewed, 'drop', f'j{number}') == 0
+
+
 def test_a_removed_name_leaves_its_rows_for_the_coordinator_to_clear(crewed):
     number = send(crewed)
     assert admin(crewed, 'remove', NAME) == 0
@@ -230,6 +241,21 @@ def test_read_coordinator_lists_open_cleared_rows_only(crewed):
     assert list(queue) == [SID_A]
     assert queue[SID_A]['items'] == [{'id': shown, 'job': 'Fix the gun', 'text': f'Fix the gun{NL}The whole body.',
                                       'queued': STAMP, 'external': NAME}]
+
+
+def test_an_outside_name_written_into_the_database_is_cleaned_before_it_prints(crewed, capsys):
+    # final review N4: read_coordinator cleans origin_name as the filing path would; the backlog prints the clean one
+    number = cleared(crewed)
+    tampered = 'anti' + chr(0x202e) + 'gravity' + chr(0x200b) + ':builder' + NL + MIMIC
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute('UPDATE jobs SET origin_name = ? WHERE id = ?', (tampered, number))
+    [item] = read_coordinator(crewed)['queue'][SID_A]['items']
+    assert item['external'] == 'antigravity:builder ' + MIMIC
+    capsys.readouterr()
+    assert sessions.run_backlog(crewed, guns(crewed), NOW, None, state_of=alive) == 0
+    out = capsys.readouterr().out
+    assert chr(0x202e) not in out and chr(0x200b) not in out
+    assert not any(line.startswith(MIMIC) for line in out.split(NL))
 
 
 def test_clearing_grants_nothing(crewed, capsys):

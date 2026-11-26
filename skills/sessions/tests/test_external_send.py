@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import sessions_external as external
-from helpers import (NOW, SID_A, SID_C, SID_D, alive, cli, coordinated, coordinator_file, crew, drop_coordinator, jsonl,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, coordinated, coordinator_file, crew, drop_coordinator, jsonl,
                      me, project, put_file, sessions, store, title, write_record, write_transcript)
 
 STAMP = '2026-10-06T20:00:00Z'
@@ -49,7 +49,8 @@ def test_filed_row_is_external_uncleared_and_named(tmp_path):
         'Fix the gun', 'the body', 'intake', 0, None)
 
 
-def test_open_count_counts_open_uncleared_rows_per_name_and_in_all(tmp_path):
+def test_open_count_counts_uncleared_and_cleared_open_rows_per_name_and_in_all(tmp_path):
+    # spec D3: open = uncleared + cleared not closed
     _filed(tmp_path)
     _filed(tmp_path)
     _filed(tmp_path, name='other:role')
@@ -57,26 +58,45 @@ def test_open_count_counts_open_uncleared_rows_per_name_and_in_all(tmp_path):
     _, closed = _filed(tmp_path)
     with sessions._writing(project(tmp_path)) as conn:
         store.close_job(conn, closed, 'dropped', STAMP, 'command')
-        assert store.open_external_count(conn, NAME) == 2
-        assert store.open_external_count(conn, None) == 3
+        assert store.open_external_count(conn, NAME) == 3
+        assert store.open_external_count(conn, None) == 4
+
+
+def _in_project_with_a_record(conn, owner, number):
+    """The owner given a record of its own (read_sessions lists it) and the job a delivery project (id 3)."""
+    conn.execute('UPDATE sessions SET has_file = 1 WHERE id = ?', (owner,))
+    conn.execute("INSERT INTO projects (id, name, start, created_at) VALUES (3, 'Fleet', '2026-11-01', "
+                 "'2026-11-01T09:00:00Z')")
+    conn.execute('UPDATE jobs SET next_rank = 0, project = 3 WHERE id = ?', (number,))
+
+
+def _next_jobs(conn):
+    """Each session's `nextJobs` as read_sessions builds it (its `listed` read)."""
+    return [payload.get('nextJobs') for payload in store.read_sessions(conn)]
 
 
 def test_an_uncleared_row_is_in_no_session_or_board_listing(tmp_path):
     owner, number = _filed(tmp_path)
     with sessions._writing(project(tmp_path)) as conn:
-        conn.execute('UPDATE jobs SET next_rank = 0 WHERE id = ?', (number,))
+        _in_project_with_a_record(conn, owner, number)
         listings = {'open_jobs': store.open_jobs(conn, owner), 'job_list': store.job_list(conn, owner, False),
                     'job_list all': store.job_list(conn, None, False), 'board_jobs': store.board_jobs(conn, STAMP)[0],
-                    'jobs_not_dropped': store.jobs_not_dropped(conn), 'next_job_titles': store.next_job_titles(conn)}
+                    'jobs_not_dropped': store.jobs_not_dropped(conn), 'next_job_titles': store.next_job_titles(conn),
+                    'project_jobs': store.project_jobs(conn, 3)}
+        next_jobs = _next_jobs(conn)
     for name, rows in listings.items():
         assert rows == [], name
+    assert next_jobs == [None]  # read_sessions' `listed`: the one session, no next jobs
 
 
 def test_a_cleared_row_is_listed(tmp_path):
     owner, number = _filed(tmp_path, cleared=True)
-    with sessions._reading(project(tmp_path)) as conn:
+    with sessions._writing(project(tmp_path)) as conn:
+        _in_project_with_a_record(conn, owner, number)
         assert [row['id'] for row in store.open_jobs(conn, owner)] == [number]
         assert [row['id'] for row in store.board_jobs(conn, STAMP)[0]] == [number]
+        assert [row['id'] for row in store.project_jobs(conn, 3)] == [number]
+        assert _next_jobs(conn) == [[number]]
 
 
 def test_the_single_job_read_hides_an_uncleared_row_and_shows_a_cleared_one(tmp_path):
@@ -222,6 +242,18 @@ def test_send_to_a_closed_session_is_refused_naming_the_running_ones(crewed):
     assert 'guns' in said and 'ships' in said and 'terrain' not in said
 
 
+def test_a_running_name_holding_a_private_name_reaches_the_outside_caller_as_its_id(crewed, capsys):
+    # final review N2: the R32 swap the reply header has, in the refusal's list and the filed line
+    registered(crewed)
+    (project(crewed) / external.PRIVATE_NAMES).write_text('SHIPS\nguns\n', encoding='utf-8')
+    said = refused(send, crewed, to='nosuch')
+    assert 'ships' not in said.lower() and SID_B[:8] in said and SID_A[:8] in said
+    capsys.readouterr()
+    assert send(crewed) == 0
+    [row] = _jobs(crewed)
+    assert capsys.readouterr().out == external.FILED.format(id=row['id'], session=SID_A[:8]) + '\n'
+
+
 def test_the_text_cap_counts_after_cleaning(crewed):
     registered(crewed)
     assert str(external.TEXT_MAX) in refused(send, crewed, text='a' * (external.TEXT_MAX + 1))
@@ -238,8 +270,19 @@ def test_a_21st_open_job_for_one_name_is_refused(crewed):
 def test_a_101st_open_job_in_the_project_is_refused(crewed):
     registered(crewed)
     for number in range(external.OPEN_PER_DB):
-        _filed(crewed, name=f'h{number % 5}:role')
+        _filed(crewed, name=f'h{number % 5}:role', cleared=number % 2 == 0)  # cleared and open still counts
     assert str(external.OPEN_PER_DB) in refused(send, crewed)
+
+
+def test_cleared_open_jobs_count_under_the_cap_until_one_is_done(crewed):
+    # final review I1: clearing frees no place; done or dropped does
+    registered(crewed)
+    numbers = [_filed(crewed, cleared=True)[1] for _ in range(external.OPEN_PER_NAME)]
+    words = refused(send, crewed)
+    assert str(external.OPEN_PER_NAME) in words and 'open' in words
+    with sessions._writing(project(crewed)) as conn:
+        store.close_job(conn, numbers[0], 'done', STAMP, 'session')
+    assert send(crewed) == 0
 
 
 def _jobs(root):

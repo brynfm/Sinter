@@ -1087,7 +1087,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     # j58 T5 (R6): uncleared outside work for the coordinator's and the user's board; an ordinary session's: none
     data['outside'], data['outsideMore'] = (_outside_waiting(root, caller.root, directory)
                                             if _sees_outside(caller, holder) else ([], 0))
-    data['spaces'] =[{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
+    data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)

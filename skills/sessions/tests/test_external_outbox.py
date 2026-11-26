@@ -188,6 +188,17 @@ def test_a_private_names_file_not_in_utf8_refuses_the_reply(crewed):
     assert rows(crewed) == []
 
 
+def test_a_private_names_file_that_cannot_be_read_refuses_the_reply(crewed):
+    # final review N3: fail closed on any read error but a missing file (a folder in its place: a real read error)
+    registered(crewed)
+    (project(crewed) / 'private-names.local.txt').mkdir()
+    words = refused(reply, crewed, 'nothing private here')
+    assert words == external.PRIVATE_UNREADABLE
+    assert rows(crewed) == []
+    with pytest.raises(sessions.Refusal):
+        external.private_names(project(crewed))
+
+
 def test_a_reply_without_the_records_says_why(crewed):
     registered(crewed)
     shutil.rmtree(crewed / 'sessions')  # Claude Code's records cannot be read

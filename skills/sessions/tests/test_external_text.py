@@ -138,6 +138,23 @@ def test_the_installed_skill_never_imports_cidelib():
     assert {name: imports for name, imports in found.items() if imports} == {}
 
 
+# testing.py loaded by its file path (spec_from_file_location): no module name a variable could make cidelib
+DYNAMIC_IMPORT_KEPT = {'sessions_rename.py': ('importlib.util', 'spec_from_file_location')}
+
+
+def test_no_skill_module_imports_by_a_name_built_at_run_time():
+    # ledger T6-M1: the guard above sees a constant name only; a name built at run time is banned as text
+    modules = sorted(Path(external.__file__).parent.glob('**/*.py'))
+    found = {}
+    for path in modules:
+        text = path.read_text(encoding='utf-8')
+        for kept in DYNAMIC_IMPORT_KEPT.get(path.name, ()):
+            text = text.replace(kept, '')
+        if 'importlib' in text or '__import__' in text:
+            found[path.name] = [line.strip() for line in text.splitlines() if 'importlib' in line or '__import__' in line]
+    assert found == {}
+
+
 def test_own_parent_is_in_the_process_chain():
     assert external.in_process_chain(os.getppid()) is True
 
