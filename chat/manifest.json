@@ -556,6 +556,11 @@
           "path": "pieces/stand-in-data.md",
           "source": "skills/stacks/skill/pieces/stand-in-data.md",
           "action": "copy"
+        },
+        {
+          "path": "pieces/security-scanners.md",
+          "source": "skills/stacks/skill/pieces/security-scanners.md",
+          "action": "copy"
         }
       ],
       "project_files": {
@@ -899,7 +904,7 @@
         "description": "Use before creative work: a new feature, component or behaviour change, or planning anything new, in software or not. Turns an idea into an agreed design, one question at a time."
       },
       "pins": {
-        "third-party/superpowers/brainstorming/SKILL.md": "afce1564f1391f946019499c97649bef8401721ca8e51bcf95e12629d4653f5e"
+        "third-party/superpowers/brainstorming/SKILL.md": "ca5aba5be1e4930358f8f8b97f585efa95033717ad54be83139e0b7b2be4086a"
       },
       "origin": "superpowers",
       "surfaces": {
@@ -914,17 +919,17 @@
           "generator": "frontmatter",
           "replace": [
             {
-              "old": "**Show, don't tell.** Offer the visual companion (below) whenever seeing\nwould help more than reading:\n\n- something they'll look at: a screen, a page, a printout, a sign\n- a layout or arrangement: of a screen, a room, a schedule\n- a flow or a sequence of steps\n- options that would look different from each other\n- a structure that's easier to see than read: a diagram, a timeline, a map\n\nOnce they've accepted, use it for mockups to react to, side-by-side\noptions, and throwaway prototypes they can click.",
+              "old": "**Show, don't tell.** Whenever seeing would help more than reading,\nsketch it in text: a few lines of what they'd see. Offer the visual\ncompanion (below) when the look itself is theirs to decide:\n\n- something they'll look at: a screen, a page, a printout, a sign\n- a layout or arrangement: of a screen, a room, a schedule\n- a flow or a sequence of steps\n- options that would look different from each other\n- a structure that's easier to see than read: a diagram, a timeline, a map\n\nOnce they've accepted, use it for mockups to react to, side-by-side\noptions, and throwaway prototypes they can click.",
               "new": "**Show, don't tell.** Where seeing would help more than reading (a screen, a layout, a flow, options\nthat would look different from each other), put a rough text sketch or a diagram next to the words.\nKeep requirements, scope and tradeoffs in plain text.",
               "count": 1
             },
             {
-              "old": "Before you send a chunk, check it: does it describe something they'll\nlook at, like a page, a screen, a schedule, or a printout? If so, and\nthey haven't seen the visual companion offer yet, send the offer instead\n(its own message, below) and hold the chunk for the next message. Once\nthey've accepted, put a mockup next to the description.",
+              "old": "Before you send a chunk, check it: does it describe something they'll\nlook at, like a page, a screen, a schedule, or a printout? If so, put a\ntext sketch next to the description. If the look itself is theirs to\ndecide and they haven't seen the visual companion offer yet, send the\noffer instead (its own message, below) and hold the chunk for the next\nmessage. Once they've accepted, put a mockup next to the description.",
               "new": "Before you send a chunk, check it: does it describe something they'll look at, like a page, a\nscreen, a schedule, or a printout? If so, put a small sketch next to the description.",
               "count": 1
             },
             {
-              "old": "**Where it goes:** in a software repo,\n`docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`, committed.\nOtherwise, ask. Your human partner's preferences override both.",
+              "old": "**Where it goes:** in a software repo,\n`docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`, committed.\nOtherwise, pick a sensible place and say where. Your human partner's\npreferences override both.",
               "new": "**Where it goes:** the part for your surface at the top of this skill says where the document is saved. Your human\npartner's preferences override it.",
               "count": 1
             },
@@ -1027,9 +1032,9 @@
         "description": "Use to carry out a written plan yourself in this conversation, task by task with its checks, when no helper agents are wanted or available."
       },
       "pins": {
-        "third-party/superpowers/executing-plans/SKILL.md": "fda988f826ca0f49a39f92699681c7a62a4347abb56ed217fa530bf24a67b1aa",
-        "third-party/superpowers/executing-plans/scripts/task-start": "f833693c8fce3700fc9f841562d80f8015cd40f652c168a3405ac3e46947a1fe",
-        "third-party/superpowers/executing-plans/scripts/task-done": "d0d4f2397c85a4426443ea955e699ef12568b41b408ec6122d4ec2433ee3a5f6"
+        "third-party/superpowers/executing-plans/SKILL.md": "eb32e007da11f61ce83fa8bede8394679360523e5b0c0eca07ed0a1459d7a3da",
+        "third-party/superpowers/executing-plans/scripts/task-start": "4ae7ce3b6777c3240af786197836a6b4bbf3b0ee831c25f147c149ea8db54a21",
+        "third-party/superpowers/executing-plans/scripts/task-done": "ac0b5ebafc7d471507b7e94d88da77a11f187ba277c8d48fefaf8ff3e4fee50e"
       },
       "origin": "superpowers",
       "surfaces": {
@@ -1076,11 +1081,6 @@
             {
               "old": "Run `../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`",
               "new": "Run `bash <skill folder>/../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`",
-              "count": 1
-            },
-            {
-              "old": "[Setup: worktree verified]",
-              "new": "[Setup: on a branch]",
               "count": 1
             },
             {
@@ -1236,31 +1236,6 @@
           "path": "find-polluter.sh",
           "source": "third-party/superpowers/systematic-debugging/find-polluter.sh",
           "action": "copy"
-        },
-        {
-          "source": "third-party/superpowers/systematic-debugging/CREATION-LOG.md",
-          "action": "drop",
-          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
-        },
-        {
-          "source": "third-party/superpowers/systematic-debugging/test-academic.md",
-          "action": "drop",
-          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
-        },
-        {
-          "source": "third-party/superpowers/systematic-debugging/test-pressure-1.md",
-          "action": "drop",
-          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
-        },
-        {
-          "source": "third-party/superpowers/systematic-debugging/test-pressure-2.md",
-          "action": "drop",
-          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
-        },
-        {
-          "source": "third-party/superpowers/systematic-debugging/test-pressure-3.md",
-          "action": "drop",
-          "why": "how upstream wrote and pressure-tested the skill, for skill authors: no step of debugging"
         }
       ],
       "changes": [
@@ -1389,9 +1364,11 @@
         "description": "Use to carry out a plan of independent tasks in this conversation: a fresh subagent per task, then a review after each before the next."
       },
       "pins": {
-        "third-party/superpowers/subagent-driven-development/SKILL.md": "b8dcb953234326f2d0796336f98bfe7f42e212b5fb2655523bed0532a6750e41",
-        "third-party/superpowers/subagent-driven-development/re-review-prompt.md": "0828a5e9cbb12ba49f14621dd8c3953c48c0fc383e75bb5494f055ed0d6d824f",
-        "third-party/superpowers/subagent-driven-development/task-reviewer-prompt.md": "bfed55c8f19d0ff6ed57b0fe09127c92890e9311c6c73917129598826bf9ebe8"
+        "third-party/superpowers/subagent-driven-development/SKILL.md": "33576dc67a58e4634e78ffc44f72ebd0656b8ee264657b858c1482b4b6c81368",
+        "third-party/superpowers/subagent-driven-development/re-review-prompt.md": "ad54d0a10f1c2c8e656456e0a46e654af5dfe5ee6bcef63428cfd69b8dcd9311",
+        "third-party/superpowers/subagent-driven-development/task-reviewer-prompt.md": "61a04c2fb29907887d8babee1594f5e35ae26d461e7e584f5b7c283215165e08",
+        "third-party/superpowers/subagent-driven-development/references/final-review.md": "418e15ae7021a1c50daa59e6e3d395d194fe23846447841c2883d7ccdced93c2",
+        "third-party/superpowers/subagent-driven-development/references/fix-loop.md": "72c9cc37443d361746849ccdecea089f4fe23bad9de7ac0a413e9ff6febef121"
       },
       "origin": "superpowers",
       "surfaces": {
@@ -1416,11 +1393,6 @@
               "count": 1
             },
             {
-              "old": "[Setup: worktree verified]",
-              "new": "[Setup: on a branch]",
-              "count": 1
-            },
-            {
               "old": "brief `…/task-N-brief.md`",
               "new": "brief `<workspace>/task-N-brief.md`",
               "count": 1
@@ -1438,7 +1410,7 @@
             {
               "old": "bash scripts/",
               "new": "bash <skill folder>/scripts/",
-              "count": 8
+              "count": 4
             }
           ],
           "why": "a worktree skill is not packed (work on a branch); an abbreviated path reads as a placeholder; the repo is the working folder, so a script runs from the skill folder"
@@ -1473,6 +1445,57 @@
             }
           ],
           "why": "the repo is the working folder, so a script runs from the skill folder"
+        },
+        {
+          "path": "references/batching.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/batching.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/cannot-verify.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/cannot-verify.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/final-review.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/final-review.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "bash scripts/",
+              "new": "bash <skill folder>/scripts/",
+              "count": 2
+            }
+          ],
+          "why": "the repo is the working folder, so a script runs from the skill folder"
+        },
+        {
+          "path": "references/fix-loop.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/fix-loop.md",
+          "action": "copy",
+          "replace": [
+            {
+              "old": "bash scripts/",
+              "new": "bash <skill folder>/scripts/",
+              "count": 1
+            }
+          ],
+          "why": "the repo is the working folder, so a script runs from the skill folder"
+        },
+        {
+          "path": "references/handling-reports.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/handling-reports.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/preflight.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/preflight.md",
+          "action": "copy"
+        },
+        {
+          "path": "references/resuming.md",
+          "source": "third-party/superpowers/subagent-driven-development/references/resuming.md",
+          "action": "copy"
         },
         {
           "path": "scripts/",
@@ -1966,7 +1989,7 @@
     },
     "superpowers": {
       "plugin": "superpowers@claude-plugins-official",
-      "version": "7.0.0",
+      "version": "7.0.2",
       "licence": "MIT",
       "licence_file": "third-party/superpowers/LICENSE",
       "local_changes": [
@@ -2056,6 +2079,9 @@
     },
     "dispatching-parallel-agents": {
       "why": "splits work across helper agents: chat has none; Claude Code cloud sessions get it from the cloud install (machines/cloud.json third_party superpowers)"
+    },
+    "security-test": {
+      "why": "runs scanners from a shell against a local copy of the app: no shell in chat"
     }
   },
   "project_files": {
