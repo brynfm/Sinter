@@ -1,7 +1,8 @@
 """batch: the plan parser behind `sessions.py batch <plan.md>`, a read-only check that tasks marked to run at once
 (`Batch: Task 1, Task 2`) touch disjoint files and do not depend on each other. This part reads the plan text: task
-sections, their Files and Produces blocks, the batch marks, and the glob rules the overlap check uses.
-Spec of record: the plan-batches plan, Parse rules (j207). Pure functions over text: no files, no git.
+sections, their Files and Produces blocks, the batch marks, and the glob rules the overlap check uses; then checks B1-B5
+over them (batch_problems). Spec of record: the plan-batches plan, Parse rules and Checks (j207). Pure functions over
+text: no files, no git.
 Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ def glob_match(pattern: str, path: str) -> bool:
 def globs_overlap(a: str, b: str) -> bool:
     """Whether two spans can name one file: paths equal; path and glob = the glob matches; two globs = one literal
     prefix (up to the first wildcard) starts the other."""
-    a_glob, b_glob = _is_glob(a), _is_glob(b)
+    a_glob, b_glob = is_glob(a), is_glob(b)
     if a_glob and b_glob:
         a_prefix, b_prefix = _fold(_literal_prefix(a)), _fold(_literal_prefix(b))
         return a_prefix.startswith(b_prefix) or b_prefix.startswith(a_prefix)
@@ -243,7 +244,8 @@ def _produced_name(span: str) -> str | None:
     return name if len(name) >= NAME_LEAST and IDENTIFIER.fullmatch(name) else None
 
 
-def _is_glob(path: str) -> bool:
+def is_glob(path: str) -> bool:
+    """A span holding `*` or `?`."""
     return '*' in path or '?' in path
 
 
@@ -272,3 +274,240 @@ def _compile(pattern: str, case_blind: bool) -> re.Pattern[str]:
             parts.append('/')
     flags = re.DOTALL | re.IGNORECASE if case_blind else re.DOTALL
     return re.compile(''.join(parts), flags)
+
+
+# Checks B1-B5 (the plan's Checks): whether a batch mark is safe to run as parallel lanes. Pure: the caller gathers
+# tracked paths, the spans git ignores and the test targets' path lists.
+
+BATCH_MOST = 3  # members a batch may hold; fixed, not the day's at-once
+REFERENCE_START = re.compile(r'(?<![A-Za-z0-9_])(?:T(?=\d)|(?i:tasks?) (?=\d))')
+REFERENCE_ID = re.compile(r'(\d+)([a-z]?)')
+WORD_CHAR = re.compile(r'[A-Za-z0-9_]')
+LIST_JOINER = r',|/|&|\+|and(?![A-Za-z0-9_])|or(?![A-Za-z0-9_])'
+RANGE_JOINER = '-|–|to(?![A-Za-z0-9_])|through(?![A-Za-z0-9_])'  # hyphen, en dash, to, through
+REFERENCE_TAIL = re.compile(
+    r'[ \t]*(?:(?P<list>' + LIST_JOINER + r')|(?P<range>' + RANGE_JOINER + r'))[ \t]*(?:T(?=\d)|(?i:tasks?) )?'
+    r'(?:(?P<number>\d+)(?P<letter>[a-z]?)|(?P<alone>[a-z]))(?![A-Za-z0-9_])')
+
+
+@dataclass(frozen=True)
+class _Reference:
+    text: str  # the token as written, tail included
+    line: int
+    names: tuple[tuple[int, int, str], ...]  # (low, high, letter); letter '' names every <n> and <n><letter>
+    fault: str | None  # why the token refuses; None = it reads
+
+
+def batch_problems(tasks: list[PlanTask], batches: list[Batch], tracked: set[str], ignored: set[str],
+                   test_paths: list[list[str]] | None) -> dict[int, list[str]]:
+    """Each batch's refusals by its number (every batch keyed; empty = safe). tracked = repo paths git tracks;
+    ignored = the spans git ignores; test_paths = each test target's `paths`, None = no map (B5 skipped)."""
+    problems: dict[int, list[str]] = {}
+    for batch in batches:
+        members = [found[0] for found in ([task for task in tasks if task.id == member] for member in batch.members)
+                   if len(found) == 1]  # unknown or duplicated ids are B3's; the other checks skip them
+        prefix = f'Batch {batch.number}'
+        problems[batch.number] = [*_mark_problems(batch, batches, tasks), *_overlaps(prefix, members),
+                                  *_dependencies(prefix, members), *_tree_problems(prefix, members, tracked, ignored),
+                                  *_target_problems(prefix, members, test_paths)]
+    return problems
+
+
+def _code(text: str) -> str:
+    return '`' + text + '`'
+
+
+def _mark_problems(batch: Batch, batches: list[Batch], tasks: list[PlanTask]) -> list[str]:
+    """B3: member count, unknown and duplicated ids, a task in two marks, members apart in plan order."""
+    prefix = f'Batch {batch.number} (line {batch.line})'
+    problems: list[str] = []
+    count = len(batch.members)
+    if count < 2 or count > BATCH_MOST:
+        problems.append(f'{prefix}: {count} member{"" if count == 1 else "s"}; a batch holds 2 to {BATCH_MOST} '
+                        f'tasks.')
+    positions: list[int] = []
+    for member in batch.members:
+        found = [index for index, task in enumerate(tasks) if task.id == member]
+        if not found:
+            problems.append(f'{prefix}: Task {member} has no task heading in the plan.')
+        elif len(found) > 1:
+            lines = ', '.join(str(tasks[index].line) for index in found)
+            problems.append(f'{prefix}: Task {member} has {len(found)} headings (lines {lines}).')
+        else:
+            positions.append(found[0])
+        for other in batches:
+            if other is not batch and member in other.members:
+                problems.append(f'{prefix}: Task {member} is also in Batch {other.number} (line {other.line}).')
+    if positions and len(positions) == count:
+        between = [task.id for index, task in enumerate(tasks)
+                   if min(positions) < index < max(positions) and index not in positions]
+        if between:
+            names = ', '.join(f'Task {member}' for member in batch.members)
+            gap = ', '.join(f'Task {task_id}' for task_id in between)
+            problems.append(f'{prefix}: {names} are not next to each other in plan order; {gap} '
+                            f'sit{"s" if len(between) == 1 else ""} between.')
+    return problems
+
+
+def _overlaps(prefix: str, members: list[PlanTask]) -> list[str]:
+    """B1: two members' spans that can name one file."""
+    problems: list[str] = []
+    for position, first in enumerate(members):
+        for second in members[position + 1:]:
+            for a in first.files:
+                for b in second.files:
+                    if globs_overlap(a.path, b.path):
+                        problem = (f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and "
+                                   f"Task {second.id}'s {_code(b.path)} (line {b.line}) can name the same file.")
+                        if problem not in problems:
+                            problems.append(problem)
+    return problems
+
+
+def _dependencies(prefix: str, members: list[PlanTask]) -> list[str]:
+    """B2: a member's section naming another member, or using a name another member produces."""
+    problems: list[str] = []
+    for member in members:
+        named: set[str] = set()
+        for reference in _references(member):
+            if reference.fault is not None:
+                problem = (f"{prefix}: Task {member.id}'s section line {reference.line}: {_code(reference.text)} "
+                           f"{reference.fault}")
+                if problem not in problems:
+                    problems.append(problem)
+                continue
+            for other in members:
+                if other.id != member.id and other.id not in named and _names(reference, other.id):
+                    named.add(other.id)
+                    problems.append(f"{prefix}: Task {member.id}'s section names Task {other.id} at line "
+                                    f"{reference.line} ({_code(reference.text)}).")
+    for producer in members:
+        for name in producer.produces:
+            word = re.compile(r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])')
+            for user in members:
+                line = next((number for number, text in _scanned_lines(user) if word.search(text)), None)
+                if user is not producer and line is not None:
+                    problems.append(f"{prefix}: Task {user.id}'s section uses {_code(name)} at line {line}, which "
+                                    f"Task {producer.id} produces.")
+    return problems
+
+
+def _scanned_lines(task: PlanTask) -> list[tuple[int, str]]:
+    """The section's lines with their plan line numbers, batch marks left out (a mark names its members)."""
+    lines = task.section.split('\n')
+    fenced = _fenced(lines)
+    return [(task.line + index, line) for index, line in enumerate(lines)
+            if fenced[index] or not line.startswith('Batch:')]
+
+
+def _references(task: PlanTask) -> list[_Reference]:
+    found: list[_Reference] = []
+    for line_number, line in _scanned_lines(task):
+        position = 0
+        while (start := REFERENCE_START.search(line, position)) is not None:
+            reference, position = _reference(line, start.start(), start.end(), line_number)
+            found.append(reference)
+    return found
+
+
+def _reference(line: str, start: int, id_start: int, line_number: int) -> tuple[_Reference, int]:
+    """One token from its start (`T`, `Task `, `Tasks `) through its tail; returns it and the index after it."""
+    head = REFERENCE_ID.match(line, id_start)
+    assert head is not None  # the start's lookahead saw a digit
+    end = head.end()
+    if end < len(line) and WORD_CHAR.match(line, end):
+        stop = _word_end(line, end)
+        return _Reference(line[start:stop], line_number, (), 'does not read as a task reference.'), stop
+    last = (int(head.group(1)), head.group(2))
+    names = [(last[0], last[0], last[1])]
+    fault: str | None = None
+    while (tail := REFERENCE_TAIL.match(line, end)) is not None:
+        if tail['alone'] and not last[1]:
+            break  # `T2 - a note`: prose after the id
+        number, letter = (last[0], tail['alone']) if tail['alone'] else (int(tail['number']), tail['letter'])
+        end = tail.end()
+        if tail['range'] is not None:
+            if last[1] or letter:
+                fault = 'is a range with a lettered end; name each task.'
+            names.append((min(last[0], number), max(last[0], number), ''))
+        else:
+            names.append((number, number, letter))
+        last = (number, letter)
+    return _Reference(line[start:end], line_number, () if fault else tuple(names), fault), end
+
+
+def _word_end(line: str, index: int) -> int:
+    while index < len(line) and WORD_CHAR.match(line, index):
+        index += 1
+    return index
+
+
+def _names(reference: _Reference, task_id: str) -> bool:
+    found = REFERENCE_ID.fullmatch(task_id)
+    if found is None:
+        return False
+    number, letter = int(found.group(1)), found.group(2)
+    return any(low <= number <= high and named in ('', letter) for low, high, named in reference.names)
+
+
+def _tree_problems(prefix: str, members: list[PlanTask], tracked: set[str], ignored: set[str]) -> list[str]:
+    """B4: each member's spans against the tracked tree and git's ignore rules."""
+    files = {_fold(path) for path in tracked}
+    folders = {_fold(path[:index]) for path in tracked for index, char in enumerate(path) if char == '/'}
+    problems: list[str] = []
+    for member in members:
+        if not member.files:
+            problems.append(f'{prefix}: Task {member.id} (line {member.line}) names no files; a batch member lists '
+                            f'its files under **Files:**.')
+        for span in member.files:
+            fault = _span_fault(span, tracked, files, folders, ignored)
+            if fault is not None:
+                problems.append(f"{prefix}: Task {member.id}'s {span.verb} {_code(span.path)} (line {span.line})"
+                                f"{fault}")
+    return problems
+
+
+def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set[str],
+                ignored: set[str]) -> str | None:
+    """The text after a span's name in its refusal, or None when the span is sound."""
+    path = span.path
+    if '/' not in path:
+        return ' has no folder; name it from the repo root.'
+    if path in ignored:
+        return ' is ignored by git.'
+    if span.verb == 'Create':
+        if is_glob(path):  # a new folder's files: the folder before the first wildcard is created, its parent known
+            segments = path.split('/')
+            literal = segments[:next(index for index, segment in enumerate(segments) if is_glob(segment))]
+            parent = '/'.join(literal[:-1])
+        elif _fold(path) in files:
+            return ' is already tracked; list it under Modify.'
+        else:
+            parent = path.rsplit('/', 1)[0]
+        if parent and _fold(parent) not in folders:
+            return f': folder {_code(parent)} holds no tracked file.'
+        return None
+    if is_glob(path):
+        return None if any(glob_match(path, tracked_path) for tracked_path in tracked) else ' matches no tracked file.'
+    if _fold(path) in files:
+        return None
+    return ' is not a tracked file' + ('; new file: list it under Create.' if span.verb == 'Test' else '.')
+
+
+def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list[str]] | None) -> list[str]:
+    """B5: two members' spans under one test target's paths; a target with `**` in its paths is a catch-all check,
+    not a component, and is skipped. No map -> nothing checked (the caller says so)."""
+    problems: list[str] = []
+    for patterns in test_paths or []:
+        if any('**' in pattern for pattern in patterns):
+            continue
+        under = [(member, span) for member in members
+                 for span in [next((span for span in member.files
+                                    if any(globs_overlap(span.path, pattern) for pattern in patterns)), None)]
+                 if span is not None]
+        listed = ', '.join(_code(pattern) for pattern in patterns)
+        for position, (first, a) in enumerate(under):
+            for second, b in under[position + 1:]:
+                problems.append(f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and Task {second.id}'s "
+                                f"{_code(b.path)} (line {b.line}) fall under one test target (paths {listed}).")
+    return problems
