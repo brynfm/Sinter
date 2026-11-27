@@ -10,7 +10,7 @@ ROUTINE = HERE.parent
 ROOT = ROUTINE.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cidelib import chat_pack  # noqa: E402
+from cidelib import chat_pack, pack  # noqa: E402
 
 SKILL = ROUTINE / 'skill'
 SKILL_MD = SKILL / 'SKILL.md'
@@ -21,7 +21,6 @@ PACKED = ('guide.md', 'routine-template.md', 'scripts/make_routine.py')  # SKILL
 JARGON = re.compile(r'\b(repo|test|gate|commit|cli)\b', re.IGNORECASE)
 MACHINE_PATH = re.compile(r'[A-Za-z]:[\\/]|/home/|/Users/|\\Users\\|/mnt/')
 JOB_ID = re.compile(r'\b[jp]\d+\b')
-PRIVATE_NAMES = ROOT / 'private-names.local.txt'
 
 
 def skill_text() -> str:
@@ -80,9 +79,7 @@ def test_packed_files_hold_no_universal_term():
 
 
 def test_every_routine_file_holds_no_job_id_machine_path_or_private_name():
-    names = []
-    if PRIVATE_NAMES.exists():
-        names = [line.strip().lower() for line in PRIVATE_NAMES.read_text(encoding='utf-8').splitlines() if line.strip()]
+    names = [name.lstrip('~!').lower() for name in pack._names(ROOT)]  # `~`/`!` are match-mode marks, not part of the name
     for path in sorted(ROUTINE.rglob('*')):
         if not path.is_file() or path.suffix not in ('.md', '.py', '.json') or '__pycache__' in path.parts:
             continue

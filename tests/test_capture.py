@@ -76,7 +76,7 @@ def test_each_third_party_pack_says_where_it_came_from():
 def test_no_tracked_file_holds_a_private_name():
     """The owner's name and projects (the user, 2026-10-30: a clone holds no private name, person or work detail). Their
     list, private-names.local.txt, is on the owner's machine only: elsewhere there is nothing to check."""
-    if not (ROOT / pack.PRIVATE_NAMES).is_file():
+    if not pack.names_file(ROOT).is_file():
         pytest.skip('no private names list on this machine')
     assert pack.private_hits(ROOT) == []
 
