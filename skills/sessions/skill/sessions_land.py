@@ -1,6 +1,7 @@
 """land: the command `sessions.py land` (landing-gate spec G5, j208): the usage checks per mode, the exit table, and
-`--open` (a batch's record), `--agents` (its lanes' agent ids), `--status`, `--snapshot`. Record writes run under the
-landing lock; --status and --snapshot take none and never write.
+`--open` (a batch's record), `--agents` (its lanes' agent ids), `--accept` (main's foreign changes, ruling Q3),
+`--close` (the batch's end), `--status`, `--snapshot`. Record writes run under the landing lock; --status and
+--snapshot take none and never write.
 Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, main_tree, plan_key, read_record,
                                  run_git, snapshot, this_batch, write_record)
-from sessions_lanes import load_lane_rules
+from sessions_lanes import LaneRules, load_lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
 LAND_USAGE = NL.join([
@@ -28,7 +29,7 @@ LAND_USAGE = NL.join([
     '       sessions.py land --snapshot <plan.md> <n>',
     '       sessions.py land --status'])
 MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
-UNBUILT = ('accept', 'close', 'lane')  # until T3b (--accept, --close) and T4c (land <plan> <task>)
+UNBUILT = ('lane',)  # until T4c (land <plan> <task>)
 NUMBER = re.compile('[0-9]+')
 
 
@@ -41,7 +42,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
         print(LAND_USAGE)
         return 2
     if mode in UNBUILT:
-        print(f'{"land <plan> <task>" if mode == "lane" else "land --" + mode}: not built yet.')
+        print('land <plan> <task>: not built yet.')
         return 2
     try:
         main = main_tree(folder)
@@ -54,6 +55,10 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             print(open_batch(main, plan, number, now))
         elif mode == 'agents':
             print(set_agents(main, plan, number, list(args.pairs), now))
+        elif mode == 'accept':
+            print(accept(main, plan, number, now))
+        elif mode == 'close':
+            print(close_batch(main, plan, number, list(args.given_up), now))
         else:
             print(snapshot_text(main, plan, number))
         return 0
@@ -173,6 +178,110 @@ def _pairs(record: BatchRecord, pairs: list[str]) -> dict[str, str]:
     return given
 
 
+def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
+    """`--accept` (ruling Q3): main moved or changed outside landings, and the controller names why in its ledger; the
+    record takes main's head and snapshot. Stops for the owner when main is off the batch's branch or holds a lane's
+    commits; a pending landing first needs its rerun."""
+    common = common_dir(main)
+    with land_lock(common, f'land --accept {plan} {number}', now):
+        record = this_batch(common, plan, number)
+        symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
+        ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
+        if symbolic.returncode != 0 or ref != record.ref:
+            raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the '
+                               f'batch opened on {record.ref}: stop for the owner (ruling Q3).')
+        _no_pending(record, plan)
+        head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
+        hex_now = snapshot(main, plan, number, _rules(main))
+        if (head, hex_now) == (record.head, record.snapshot):
+            return f'Batch {number}: nothing to accept.'
+        if head != record.head:
+            moved = _git_lines(main, 'rev-list', f'{record.head}..HEAD')  # newest first
+            for lane in record.lanes:
+                tip = _branch_tip(main, lane)
+                if tip is None:
+                    continue
+                theirs = set(_git_lines(main, 'rev-list', f'{record.head}..{tip}'))
+                shared = next((sha for sha in moved if sha in theirs), None)
+                if shared is not None:  # a cherry-pick has another sha: not seen (spec G5)
+                    raise LandError(1, f"Task {lane.task}'s commits reached main outside a landing ({shared}): stop "
+                                       'for the owner (ruling Q3).')
+        line = f'Batch {number}: accepted main {record.head} -> {head}; snapshot {record.snapshot} -> {hex_now}'
+        record.head, record.snapshot = head, hex_now
+        write_record(common, record)
+        return line
+
+
+def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: datetime) -> str:
+    """`--close`: remove the record when each lane is landed (last landing's head on main, branch still at it), named
+    given-up, or has its branch gone (said per lane). A lane never given an agent never ran: it needs --given-up."""
+    common = common_dir(main)
+    with land_lock(common, f'land --close {plan} {number}', now):
+        record = this_batch(common, plan, number)
+        tasks = [lane.task for lane in record.lanes]
+        for task in given_up:
+            if task not in tasks:
+                raise LandError(2, f'--given-up {task}: Task {task} is not in Batch {number} ({", ".join(tasks)}).')
+        _no_pending(record, plan)
+        landed = abandoned = 0
+        gone: list[str] = []
+        for lane in record.lanes:
+            if lane.task in given_up or lane.state == 'given-up':
+                abandoned += 1
+                continue
+            if lane.agent is None and not lane.landings:
+                raise LandError(1, f'Task {lane.task} never landed: land it or --given-up {lane.task}.')
+            tip = _branch_tip(main, lane)
+            if tip is None:
+                branch = lane_branch(lane.agent) if lane.agent is not None else '(no agent)'
+                gone.append(f'Task {lane.task}: branch {branch} gone; '
+                            f'{len(lane.landings)} landings.')
+                continue
+            if not lane.landings:
+                raise LandError(1, f'Task {lane.task} never landed: land it or --given-up {lane.task}.')
+            last = lane.landings[-1].head
+            if run_git(main, 'merge-base', '--is-ancestor', last, 'HEAD').returncode != 0:
+                raise LandError(1, f"Task {lane.task}'s landing {last} is not on main: stop (git log).")
+            if tip != last:
+                raise LandError(1, f"Task {lane.task}'s branch moved past its landing: land it again or --given-up "
+                                   f'{lane.task}.')
+            landed += 1
+        write_record(common, None)
+        return NL.join([f'Batch {number} closed: {landed} landed, {abandoned} given up.', *gone])
+
+
+def _no_pending(record: BatchRecord, plan: Path) -> None:
+    """A lane's write-ahead landing not finished: its rerun completes it before anything else changes the record."""
+    for lane in record.lanes:
+        if lane.pending is not None:
+            raise LandError(1, f'Task {lane.task} has a pending landing: rerun sessions.py land {plan} {lane.task} '
+                               'first.')
+
+
+def _branch_tip(main: Path, lane: Lane) -> str | None:
+    """The sha the lane's branch points at; None when it has no agent or the branch is gone."""
+    if lane.agent is None:
+        return None
+    ran = run_git(main, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + lane_branch(lane.agent))
+    tip = ran.stdout.decode('utf-8', errors='replace').strip()
+    return tip if ran.returncode == 0 and tip else None
+
+
+def _rules(main: Path) -> LaneRules:
+    try:
+        return load_lane_rules(main)
+    except ValueError as error:
+        raise LandError(2, f'.claude/lane-rules.json: {error}') from None
+
+
+def _git_lines(main: Path, *args: str) -> list[str]:
+    ran = run_git(main, *args)
+    if ran.returncode != 0:
+        raise LandError(2, f'git {" ".join(args)} failed in {main}: '
+                           f'{ran.stderr.decode("utf-8", errors="replace").strip()}')
+    return ran.stdout.decode('utf-8', errors='replace').split()
+
+
 def _git_line(main: Path, *args: str) -> str:
     ran = run_git(main, *args)
     answer = ran.stdout.decode('utf-8', errors='replace').strip()
@@ -199,8 +308,4 @@ def status_text(main: Path) -> str:
 
 def snapshot_text(main: Path, plan: Path, number: int) -> str:
     """`--snapshot`: spec G4's hex for batch `number`'s excludes; no record needed, no lock, no write."""
-    try:
-        rules = load_lane_rules(main)
-    except ValueError as error:
-        raise LandError(2, f'.claude/lane-rules.json: {error}') from None
-    return snapshot(main, plan, number, rules)
+    return snapshot(main, plan, number, _rules(main))

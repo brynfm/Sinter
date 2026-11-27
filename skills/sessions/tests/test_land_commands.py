@@ -402,10 +402,9 @@ def test_usage_lists_the_seven_forms():
         '       sessions.py land --status']
 
 
-@pytest.mark.parametrize('words', [['--accept', 'plan.md', '1'], ['--close', 'plan.md', '1'], ['plan.md', '1']])
-def test_unbuilt_forms_exit_2(repo, capsys, words):
+def test_unbuilt_forms_exit_2(repo, capsys):
     state = main_state(repo)
-    assert land(repo, *words) == 2
+    assert land(repo, 'plan.md', '1') == 2
     assert 'not built yet' in said(capsys)
     assert main_state(repo) == state
 
