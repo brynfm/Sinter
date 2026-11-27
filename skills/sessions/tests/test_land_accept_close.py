@@ -136,7 +136,7 @@ def test_accept_refuses_other_branch(repo, capsys, move, where):
     ok(repo.main, *move)
     state = main_state(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 1
-    assert said(capsys) == f'Main is on {where}, the batch opened on refs/heads/main: stop for the owner (ruling Q3).'
+    assert said(capsys) == f'Main is on {where}, the batch opened on refs/heads/main: stop for the owner.'
     assert main_state(repo) == state
 
 
@@ -147,7 +147,7 @@ def test_accept_refuses_hand_merged_lane(repo, capsys):
     state = main_state(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 1
     assert said(capsys) == (f"Task 1's branch and main share {tip} since the batch head (a hand merge, or main merged "
-                            'into the lane): stop for the owner (ruling Q3).')
+                            'into the lane): stop for the owner.')
     assert main_state(repo) == state
 
 
@@ -182,8 +182,7 @@ def test_accept_refuses_main_reset_or_rewritten(repo, capsys, spoil):
     spoil(repo)
     state = main_state(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 1
-    assert said(capsys) == (f'Main was reset or rewritten: {old_head} is not an ancestor of HEAD: stop for the owner '
-                            '(ruling Q3).')
+    assert said(capsys) == (f'Main was reset or rewritten: {old_head} is not an ancestor of HEAD: stop for the owner.')
     assert main_state(repo) == state
 
 
@@ -204,7 +203,7 @@ def test_accept_refuses_pending(repo, capsys):
     commit(repo.main, 'foreign')
     state = main_state(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 1
-    assert said(capsys) == f'Task 1 has a pending landing: rerun sessions.py land {plan(repo)} 1 first.'
+    assert said(capsys) == 'Task 1 has a pending landing: rerun sessions.py land plan.md 1 first.'
     assert main_state(repo) == state
 
 
@@ -280,7 +279,7 @@ def test_close_refuses_pending(repo, capsys):
     set_lane(repo, '2', pending=landing(lane_commit(repo, 'a2'), repo.base))
     state = main_state(repo)
     assert land(repo, '--close', 'plan.md', '1', '--given-up', '1', '--given-up', '2') == 1
-    assert said(capsys) == f'Task 2 has a pending landing: rerun sessions.py land {plan(repo)} 2 first.'
+    assert said(capsys) == 'Task 2 has a pending landing: rerun sessions.py land plan.md 2 first.'
     assert main_state(repo) == state
 
 
@@ -290,8 +289,7 @@ def test_close_refuses_main_on_another_branch(repo, capsys):
     ok(repo.main, 'checkout', '-q', '-b', 'other')
     state = main_state(repo)
     assert land(repo, '--close', 'plan.md', '1', '--given-up', '1', '--given-up', '2') == 1
-    assert said(capsys) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for the owner '
-                            '(ruling Q3).')
+    assert said(capsys) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for the owner.')
     assert main_state(repo) == state
 
 
@@ -317,13 +315,34 @@ def test_close_gone_lane_with_landing_on_main(repo, capsys):
     assert not record_path(repo).exists()
 
 
-def test_close_counts_a_recorded_given_up_lane(repo, capsys):
-    """Review m5: a lane already in state given-up needs no --given-up on the command line."""
+def test_close_reads_given_up_from_the_command_line_only(repo, capsys):
+    """Final review F8: nothing writes state given-up (close removes the record), so close never reads it: a lane is
+    given up by --given-up alone."""
     opened(repo, capsys, '1=a1', '2=a2')
     set_lane(repo, '2', state='given-up')
-    assert land(repo, '--close', 'plan.md', '1', '--given-up', '1') == 0
-    assert said(capsys) == 'Batch 1 closed: 0 landed, 2 given up.'
-    assert not record_path(repo).exists()
+    state = main_state(repo)
+    assert land(repo, '--close', 'plan.md', '1', '--given-up', '1') == 1
+    assert said(capsys) == 'Task 2 never landed: land it or --given-up 2.'
+    assert main_state(repo) == state
+
+
+@pytest.mark.parametrize('command', ['accept', 'close'])
+def test_ancestry_git_error_exit_2(repo, capsys, command):
+    """Ledger T3b-r1: `merge-base --is-ancestor` exit 128 (an unknown sha) is git's error, never "not an ancestor"."""
+    opened(repo, capsys, '1=a1', '2=a2')
+    unknown = 'f' * 40
+    if command == 'accept':
+        data = record(repo)
+        data['head'] = unknown
+        record_path(repo).write_bytes((json.dumps(data, indent=2) + NL).encode('utf-8'))
+        words = ['--accept', 'plan.md', '1']
+    else:
+        set_lane(repo, '1', state='landed', landings=[landing(unknown, repo.base)])
+        words = ['--close', 'plan.md', '1', '--given-up', '2']
+    state = main_state(repo)
+    assert land(repo, *words) == 2
+    assert said(capsys).startswith(f'git merge-base --is-ancestor {unknown} ')
+    assert main_state(repo) == state
 
 
 def test_close_given_up_unknown_task_exit_2(repo, capsys):

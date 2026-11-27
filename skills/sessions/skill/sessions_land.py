@@ -187,8 +187,8 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
         on_batch_ref(main, record)
         if not _is_ancestor(main, record.head, 'HEAD'):
             raise LandError(1, f'Main was reset or rewritten: {record.head} is not an ancestor of HEAD: stop for the '
-                               'owner (ruling Q3).')
-        no_pending(record, plan)
+                               'owner.')
+        no_pending(main, plan, record)
         head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
         hex_now = snapshot(main, plan, number, lane_rules(main))
         if (head, hex_now) == (record.head, record.snapshot):
@@ -203,7 +203,7 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
                 shared = next((sha for sha in moved if sha in theirs), None)
                 if shared is not None:  # a cherry-pick has another sha: not seen (spec G5)
                     raise LandError(1, f"Task {lane.task}'s branch and main share {shared} since the batch head (a "
-                                       'hand merge, or main merged into the lane): stop for the owner (ruling Q3).')
+                                       'hand merge, or main merged into the lane): stop for the owner.')
         line = f'Batch {number}: accepted main {record.head} -> {head}; snapshot {record.snapshot} -> {hex_now}'
         record.head, record.snapshot = head, hex_now
         write_record(common, record)
@@ -212,8 +212,9 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
 
 def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: datetime) -> str:
     """`--close`: remove the record when each lane is landed (last landing's head on the batch's ref, branch still at
-    it), named given-up, or has its branch gone (said per lane; its last landing, if any, still on the ref). A lane
-    never given an agent never ran: it needs --given-up. Main off the batch's ref stops for the owner."""
+    it), named by --given-up, or has its branch gone (said per lane; its last landing, if any, still on the ref). A
+    lane never given an agent never ran: it needs --given-up. Main off the batch's ref stops for the owner. State
+    `given-up` is never read: nothing writes it (close removes the record), so the words alone decide."""
     common = common_dir(main)
     with land_lock(common, f'land --close {plan} {number}', now):
         record = this_batch(common, plan, number)
@@ -222,11 +223,11 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
             if task not in tasks:
                 raise LandError(2, f'--given-up {task}: Task {task} is not in Batch {number} ({", ".join(tasks)}).')
         on_batch_ref(main, record)
-        no_pending(record, plan)
+        no_pending(main, plan, record)
         landed = abandoned = 0
         gone: list[str] = []
         for lane in record.lanes:
-            if lane.task in given_up or lane.state == 'given-up':
+            if lane.task in given_up:
                 abandoned += 1
                 continue
             if lane.agent is None and not lane.landings:
@@ -251,8 +252,12 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
 
 
 def _is_ancestor(main: Path, commit: str, of: str) -> bool:
-    """Any nonzero exit (1 = not, 128 = an unknown sha) reads as not an ancestor: fails safe."""
-    return run_git(main, 'merge-base', '--is-ancestor', commit, of).returncode == 0
+    """`merge-base --is-ancestor`: 0 = is, 1 = is not; any other exit (128: an unknown sha) is git's error -> 2."""
+    ran = run_git(main, 'merge-base', '--is-ancestor', commit, of)
+    if ran.returncode not in (0, 1):
+        raise LandError(2, f'git merge-base --is-ancestor {commit} {of} failed in {main}: '
+                           f'{ran.stderr.decode("utf-8", errors="replace").strip()}')
+    return ran.returncode == 0
 
 
 def _branch_tip(main: Path, lane: Lane) -> str | None:

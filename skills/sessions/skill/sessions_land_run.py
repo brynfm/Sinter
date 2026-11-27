@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sessions_base import NO_WINDOW, Refusal, config_root
-from sessions_batch import _changed, _Stop, outside_paths
+from sessions_batch import _changed, _Stop, outside_paths, plan_word
 from sessions_external import _comparable, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, no_pending, on_batch_ref, run_git,
@@ -30,6 +30,7 @@ NOTHING_MARKER = 'NOTHING TO TEST'  # testing.py: line start when no target read
 TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
 Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
 LANE_CHANGED = 'Task {task}: lane changed during the landing: resume its builder.'
+DIRTY_SHOWN = 10  # status entries a not-clean refusal lists; the rest counted
 
 
 @dataclass(frozen=True)
@@ -61,9 +62,9 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         if lane is None:
             raise LandError(1, f'Task {task} is not in Batch {record.number}.')
         if lane.agent is None:
-            raise LandError(1, f'Task {task} has no agent: sessions.py land --agents {plan} {record.number} '
-                               f'{task}=<agent id> first.')
-        no_pending(record, plan, but=task)  # another lane's landing finishes first: else main moves past its base
+            raise LandError(1, f'Task {task} has no agent: sessions.py land --agents {plan_word(plan, main)} '
+                               f'{record.number} {task}=<agent id> first.')
+        no_pending(main, plan, record, but=task)  # another lane's landing finishes first: else main moves past its base
         rules = lane_rules(main)
         if lane.pending is not None:
             pending = lane.pending
@@ -128,8 +129,9 @@ def _merged(common: Path, main: Path, plan: Path, record: BatchRecord, lane: Lan
             rules: LaneRules, notes: tuple[str, ...]) -> list[str]:
     """Step 9's merge, its pending landing already written. Main's HEAD afterwards decides, whatever git's exit; a
     failed merge is reported, never repaired. Main elsewhere keeps the pending: its rerun stops for the owner.
-    --no-autostash: a user's merge.autoStash would stash main's edits, reset its tree and re-apply them (markers)."""
-    merged = run_git(main, 'merge', '--ff-only', '--no-autostash', landing.head, mutating=True)
+    merge.autoStash=false: a user's merge.autoStash would stash main's edits, reset its tree and re-apply them
+    (markers); the config form, not --no-autostash (git 2.27+), works on every git."""
+    merged = run_git(main, '-c', 'merge.autoStash=false', 'merge', '--ff-only', landing.head, mutating=True)
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
     if head == landing.head:
         return _finish(common, main, plan, record, lane, landing, rules, notes)
@@ -172,11 +174,11 @@ def check_main(main: Path, plan: Path, record: BatchRecord, rules: LaneRules) ->
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
     if head != record.head:
         raise LandError(1, f'Main moved outside landings: {record.head}..{head}: git log; sessions.py land --accept '
-                           f'{plan} {record.number} once explained.')
+                           f'{plan_word(plan, main)} {record.number} once explained.')
     now = snapshot(main, plan, record.number, rules)
     if now != record.snapshot:
         raise LandError(1, f'Main tree changed outside landings (snapshot {record.snapshot} -> {now}): git status; '
-                           f'sessions.py land --accept {plan} {record.number} once explained.')
+                           f'sessions.py land --accept {plan_word(plan, main)} {record.number} once explained.')
 
 
 def prepare_lane(main: Path, plan: Path, record: BatchRecord, lane: Lane, rules: LaneRules) -> Prepared:
@@ -184,8 +186,8 @@ def prepare_lane(main: Path, plan: Path, record: BatchRecord, lane: Lane, rules:
     The plan is never re-read: it may have changed since --open (the snapshot leaves it out); owned = the record's."""
     check_main(main, plan, record, rules)
     if lane.agent is None:  # step 1's check (the caller's); kept so no call rebases a lane without one
-        raise LandError(1, f'Task {lane.task} has no agent: sessions.py land --agents {plan} {record.number} '
-                           f'{lane.task}=<agent id> first.')
+        raise LandError(1, f'Task {lane.task} has no agent: sessions.py land --agents {plan_word(plan, main)} '
+                           f'{record.number} {lane.task}=<agent id> first.')
     branch = lane_branch(lane.agent)
     tree, git_dir = _checked_tree(main, lane.task, lane.agent, branch)
     old = _git_line(tree, 'rev-parse', '--verify', 'refs/heads/' + branch)
@@ -204,7 +206,7 @@ def prepare_lane(main: Path, plan: Path, record: BatchRecord, lane: Lane, rules:
 def _checked_tree(main: Path, task: str, agent: str, branch: str) -> tuple[Path, Path]:
     """Step 3: the lane's worktree and its git dir. Found by its branch, else at its folder when listed there (off the
     branch: a rebase detaches HEAD, so the in-progress check comes before the branch check); nothing stopped mid-way
-    (never aborted here), on the branch, clean."""
+    (never aborted here), on the branch, clean (its entries listed: a stat-only ` M` shows its path)."""
     who = f"Task {task}'s lane tree (agent {agent})"
     tree = lane_tree(main, agent) or _listed_at(main, main.joinpath(*AGENT_FOLDER, AGENT_PREFIX + agent))
     if tree is None or not tree.is_dir():  # a folder deleted by hand stays listed until pruned
@@ -215,8 +217,10 @@ def _checked_tree(main: Path, task: str, agent: str, branch: str) -> tuple[Path,
     symbolic = run_git(tree, 'symbolic-ref', '-q', 'HEAD')
     if symbolic.returncode != 0 or _text(symbolic.stdout) != 'refs/heads/' + branch:
         raise LandError(1, f'{who} is not on {branch}: resume its builder.')
-    if not _clean(tree):
-        raise LandError(1, f'{who} is not clean: resume its builder.')
+    dirty = _dirty(tree)
+    if dirty:
+        more = [f'+{len(dirty) - DIRTY_SHOWN} more'] if len(dirty) > DIRTY_SHOWN else []
+        raise LandError(1, NL.join([f'{who} is not clean: resume its builder.', *dirty[:DIRTY_SHOWN], *more]))
     return tree, git_dir
 
 
@@ -237,10 +241,26 @@ def _in_progress(git_dir: Path) -> bool:
 
 
 def _clean(tree: Path) -> bool:
+    return not _dirty(tree)
+
+
+def _dirty(tree: Path) -> list[str]:
+    """The tree's status entries, `XY path` (a rename's or copy's source after ` <- `); empty = clean."""
     ran = run_git(tree, 'status', '--porcelain=v1', '-z', '--untracked-files=all')
     if ran.returncode != 0:
         raise LandError(2, f'git status failed in {tree}: {_text(ran.stderr)}')
-    return not ran.stdout
+    fields = [field.decode('utf-8', errors='replace') for field in ran.stdout.split(NUL)]
+    entries: list[str] = []
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        if entry and ('R' in entry[:2] or 'C' in entry[:2]) and index < len(fields):  # `XY new`, then its source
+            entry += ' <- ' + fields[index]
+            index += 1
+        if entry:
+            entries.append(entry)
+    return entries
 
 
 def _rebase(tree: Path, git_dir: Path, task: str, branch: str, old: str, head: str) -> None:

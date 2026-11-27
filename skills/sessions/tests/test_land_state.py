@@ -386,6 +386,8 @@ def test_reused_pid_lock_taken_over(tmp_path, monkeypatch, capsys):
 
 
 def test_out_of_view_lock_75(tmp_path, monkeypatch):
+    """Final review F5: a same-view holder this run cannot judge (the Bash sandbox) is held; the line says so and names
+    the way out, never "run again when it ends" (it may have ended)."""
     in_view(monkeypatch, False)
     pid, start = ended_process()
     path = plant_lock(tmp_path, pid, start)
@@ -393,7 +395,10 @@ def test_out_of_view_lock_75(tmp_path, monkeypatch):
     with pytest.raises(LandError) as raised:
         with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
             pytest.fail('the lock was taken')
-    assert raised.value.code == 75 and str(raised.value) == held_text(pid, path)
+    assert raised.value.code == 75
+    assert str(raised.value) == (f'Landing lock {path} is held by pid {pid} (land plan.md 1), which this run cannot see '
+                                 '(the Bash sandbox): run land outside the sandbox, or delete the lock only when no '
+                                 'landing runs.')
     assert path.read_bytes() == before
 
 

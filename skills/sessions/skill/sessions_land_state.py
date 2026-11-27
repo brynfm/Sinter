@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from sessions_base import NO_WINDOW, State, process_creation_time, process_state
-from sessions_batch import GIT_SECONDS, _relative
+from sessions_batch import GIT_SECONDS, _relative, plan_word
 from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
 from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
 
@@ -169,7 +169,7 @@ def on_batch_ref(main: Path, record: BatchRecord) -> None:
     ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
     if symbolic.returncode != 0 or ref != record.ref:
         raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the batch '
-                           f'opened on {record.ref}: stop for the owner (ruling Q3).')
+                           f'opened on {record.ref}: stop for the owner.')
 
 
 # -- the snapshot -----------------------------------------------------------------------------------
@@ -375,13 +375,13 @@ def _retried(step: Callable[[], None], path: Path, verb: str) -> None:
     raise LandError(75, f'{RECORD_NAME} held by another process: {path}; run again.')
 
 
-def no_pending(record: BatchRecord, plan: Path, but: str | None = None) -> None:
+def no_pending(main: Path, plan: Path, record: BatchRecord, but: str | None = None) -> None:
     """A lane's write-ahead landing not finished (lane `but` aside: its own run recovers it): its rerun completes it
     before anything else changes the record or main (final review I1)."""
     for lane in record.lanes:
         if lane.pending is not None and lane.task != but:
-            raise LandError(1, f'Task {lane.task} has a pending landing: rerun sessions.py land {plan} {lane.task} '
-                               'first.')
+            raise LandError(1, f'Task {lane.task} has a pending landing: rerun sessions.py land '
+                               f'{plan_word(plan, main)} {lane.task} first.')
 
 
 def this_batch(common: Path, plan: Path, number: int | None = None) -> BatchRecord:
@@ -575,7 +575,18 @@ def _held_text(path: Path, holder: _Holder, view: str) -> str:
     if holder.view != view:
         return (f'Landing lock {path} is held from another pid view (pid {holder.pid}, {holder.command}): delete it '
                 'only when no landing runs in the other view.')
+    if not _seen_here(holder.pid):  # it may have ended: this run cannot tell (final review F5)
+        return (f'Landing lock {path} is held by pid {holder.pid} ({holder.command}), which this run cannot see (the '
+                'Bash sandbox): run land outside the sandbox, or delete the lock only when no landing runs.')
     return f'Landing in progress (pid {holder.pid}, {holder.command}): {path}. Run again when it ends.'
+
+
+def _seen_here(pid: int) -> bool:
+    """Whether owner_in_view can judge the pid here; an OS fault reads seen (the plain held line, as _ended holds)."""
+    try:
+        return owner_in_view(pid)
+    except OSError:
+        return True
 
 
 def _broken(path: Path) -> str:
