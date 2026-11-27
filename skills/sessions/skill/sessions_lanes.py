@@ -17,6 +17,7 @@ WINDOWS = os.name == 'nt'  # globs case-blind there, as testing.py's
 TASK_HEADING = re.compile(r'### Task(?![A-Za-z0-9_])')  # a `### Task` heading, id parsed or refused
 TASK_ID = re.compile(r'### Task (\d+[a-z]?)(?::|\s|$)')
 HEADING = re.compile(r'#{1,3}(?:\s|$)')  # ends a task section
+FENCE = re.compile(r'[ \t]*(`{3,}|~{3,})(.*)')  # a fence run and the rest of its line
 MARK = re.compile(r'Batch: Task (\d+[a-z]?)((?:, Task \d+[a-z]?)*)')
 MARK_MEMBER = re.compile(r'\d+[a-z]?')
 SPAN = re.compile(r'`([^`]+)`')
@@ -111,14 +112,23 @@ def _lines(text: str) -> list[str]:
 
 
 def _fenced(lines: list[str]) -> list[bool]:
-    """True for fence lines and the lines between them."""
+    """True for fence lines and the lines between them. CommonMark's rule (review I3): a run of 3 or more backticks
+    (no backtick after it on the line) or tildes opens; only a run of the same character, at least as long, with
+    nothing but spaces after, closes; unclosed runs to the end."""
     marks: list[bool] = []
-    inside = False
+    opener: str | None = None
     for line in lines:
-        fence = line.lstrip().startswith('```')
-        marks.append(inside or fence)
-        if fence:
-            inside = not inside
+        found = FENCE.match(line)
+        if opener is None:
+            opens = found is not None and not (found.group(1)[0] == '`' and '`' in found.group(2))
+            marks.append(opens)
+            if opens and found is not None:
+                opener = found.group(1)
+            continue
+        marks.append(True)
+        if (found is not None and found.group(1)[0] == opener[0] and len(found.group(1)) >= len(opener)
+                and not found.group(2).strip(' \t')):
+            opener = None
     return marks
 
 

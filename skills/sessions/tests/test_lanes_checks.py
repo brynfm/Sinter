@@ -208,6 +208,17 @@ def test_b2_double_star_in_produces_no_refusal():
     assert check(text) == {1: []}
 
 
+def test_b2_reference_after_a_longer_or_tilde_fence():
+    # CommonMark fences (review I3): a run of 3+ backticks or tildes closes only on the same character, at least as
+    # long; a heading-shaped line inside never cuts the section, so the reference after the fence still counts.
+    for outer in (TICK * 4, '~~~'):
+        body = ['Writes this file:', outer + 'markdown', '### Task 9: an example heading', TICK * 3 + 'bash',
+                '# a comment', TICK * 3, outer, 'this needs Task 1 to be done.']
+        text = plan(alpha(), beta('2', *body))
+        number = line_of(text, 'this needs')
+        assert only(check(text)) == [f"Batch 1: Task 2's section names Task 1 at line {number} ({code('Task 1')})."], outer
+
+
 # B3: the mark itself
 
 def test_b3_unknown_id():
