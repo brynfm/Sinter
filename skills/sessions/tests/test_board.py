@@ -8,7 +8,7 @@ import sessions_store as store
 from sessions_base import _clock, _stamp, PASSED_OVER_HOURS
 from sessions_files import project_agents
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
-                     project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
+                     project, put_file, request, seen_all, title, wait_on, with_spaces, write_record, write_transcript)
 from sessions import Space, State
 
 
@@ -26,6 +26,7 @@ def board(root, sid=SID_A, pid=100, states=None, brief=False):
 
 
 def test_the_board_shows_each_sessions_state_status_requests_and_wait_never_their_text(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path, statuses=('busy', 'idle', 'idle'))
     put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'attachments plan, task 5',
                                                   'next': ['task 6 [delivers]', 'task 7'], 'stuck': '',
@@ -276,6 +277,7 @@ def test_the_board_shows_three_next_tasks_at_most_and_cuts_every_line(tmp_path):
 
 def test_a_session_idle_or_waiting_ten_minutes_or_more_shows_for_how_long(tmp_path):
     # The heartbeat's sign that a cleared session stopped without a Done or Stuck line (a usage limit, an error).
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path)
     now_ms = 1791316800000  # NOW, in milliseconds
     write_record(tmp_path, 100, SID_A, statusUpdatedAt=now_ms - 25 * 60_000)
@@ -309,6 +311,7 @@ def test_an_unchecked_session_whose_record_waits_says_it_may_and_counts_as_waiti
 
 
 def test_a_status_whose_time_cannot_be_read_says_so(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path)
     put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits', 'next': [], 'stuck': '', 'at': 'yesterday'})
     assert 'ships (idle; status ? old): fits' in board(tmp_path)
@@ -354,6 +357,7 @@ def test_the_coordinators_own_requests_wait_and_stuck_line_sit_under_the_header(
 
 
 def test_a_status_written_this_minute_reads_under_a_minute_old(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path)
     put_file(tmp_path, SID_B, 'Craft.', status={'doing': 'fits', 'next': [], 'stuck': '', 'at': '2026-10-06T19:59:31Z'})
     assert 'ships (idle; status under a minute old): fits' in board(tmp_path)

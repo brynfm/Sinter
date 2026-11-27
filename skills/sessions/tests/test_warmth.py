@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 
 import sessions
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory, jsonl,
+from helpers import (seen_all, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory, jsonl,
                      listing, me, message, model_request, put_file, title, wait_on, write_record, write_transcript)
 from sessions import State
 
@@ -311,6 +311,7 @@ def clock(moment):
 
 def test_the_text_board_puts_cold_or_warm_until_and_the_context_beside_the_idle_time(tmp_path):
     # j290: the coordinator wakes a warm session before its cache lapses, and weighs how big a wake is
+    seen_all(tmp_path)  # j209: idle, not unseen
     three_sessions(tmp_path)
     out = board_for(tmp_path, sid=SID_B, pid=101)
     assert 'guns (idle for 1 h, cold, 150k context; no status)' in out
@@ -319,12 +320,14 @@ def test_the_text_board_puts_cold_or_warm_until_and_the_context_beside_the_idle_
 
 
 def test_a_small_context_past_its_warm_time_shows_no_warm_time_for_a_wake_is_cheap(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path, statuses=('idle', 'idle', 'busy'))
     write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'guns'), model_request(ago(90), 30_000, SID_A)))
     assert 'guns (idle, 30k context; no status)' in board_for(tmp_path, sid=SID_B, pid=101)
 
 
 def test_a_session_with_no_known_request_shows_neither(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path, statuses=('idle', 'idle', 'busy'))
     assert 'guns (idle; no status)' in board_for(tmp_path, sid=SID_B, pid=101)
 
@@ -353,6 +356,7 @@ def test_the_json_board_gives_none_for_a_session_with_no_known_request(tmp_path)
 
 
 def test_a_context_under_cheap_context_has_no_warm_deadline_for_a_wake_is_cheap_whenever(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path, statuses=('idle', 'idle', 'busy'))
     small = sessions.CHEAP_CONTEXT - 1
     write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'guns'), model_request(ago(20), small, SID_A)))
@@ -365,6 +369,7 @@ def test_a_context_under_cheap_context_has_no_warm_deadline_for_a_wake_is_cheap_
 # recommends none, however big and cold a session; a clear that happens anyway is still followed (test_after_clear.py)
 
 def test_a_big_cold_session_with_nothing_open_is_never_marked_worth_a_clear(tmp_path):
+    seen_all(tmp_path)  # j209: idle, not unseen
     crew(tmp_path, statuses=('idle', 'idle', 'busy'))
     write_transcript(tmp_path, SID_A, jsonl(title(SID_A, 'guns'), model_request(ago(90), 400_000, SID_A)))
     write_record(tmp_path, 100, SID_A, statusUpdatedAt=NOW_MS - 90 * 60_000)

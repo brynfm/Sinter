@@ -54,11 +54,12 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
+from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
                                top_data, triage_due, triage_text, Work)
 
 
-def _board_state(row: Row, now: datetime) -> str:
+def _board_state(row: Row, now: datetime, unseen: bool = False) -> str:
     """A running session's state as the board shows it, with how long it has stood when it is not busy and has
     stood ACTIVE_MINUTES or more: a cleared session idle that long stopped without a Done or Stuck line. Then its
     cache (warm and cold, spec 2026-10-17; j290): cold, or until when a wake stays warm (not busy: a turn keeps it
@@ -67,7 +68,7 @@ def _board_state(row: Row, now: datetime) -> str:
     cache = ', cold' if row.warmth.cold else (f', warm to {_clock(_stamp(until))}' if until is not None and until > now
                                                else '')
     size = f', {round(row.warmth.context / 1000)}k context' if row.warmth.context is not None else ''
-    return _board_standing(row, now) + cache + size
+    return _board_standing(row, now, unseen) + cache + size
 
 
 def _doing_with_handle(doing: str, job: int) -> str:
@@ -88,7 +89,7 @@ def _unchecked(row: Row) -> bool:
     return row.status.endswith(', unverified')
 
 
-def _board_standing(row: Row, now: datetime) -> str:
+def _board_standing(row: Row, now: datetime, unseen: bool = False) -> str:
     if _unchecked(row):  # T2: its process could not be checked; its record's state is a guess, its time too
         if row.record is not None and row.record.status == 'waiting':  # a prompt it may hold: still the user's
             return f'unknown (may be waiting: {row.record.waiting_for})' if row.record.waiting_for \
@@ -97,6 +98,8 @@ def _board_standing(row: Row, now: datetime) -> str:
     changed = row.record.status_updated_at if row.record is not None else None
     if row.record is None or row.record.status == 'busy' or changed is None:
         return row.status
+    if unseen:  # finished_unseen (j209 U4): in place of `idle for <age>`, whatever the age
+        return f'finished, not seen ({_age(_stamp(changed), now)})'
     if now - changed < timedelta(minutes=ACTIVE_MINUTES):
         return row.status
     return f'{row.status} for {_age(_stamp(changed), now)}'
@@ -427,11 +430,13 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lookout)}  # j169 D9
     unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root,
                             now) if coordinator is not None else {}  # j191
+    seen = read_seen(caller.root)
+    unseen = [row for row in rows if finished_unseen(row, directory.files.get(row.session_id), seen, now)]  # j209
     if not spaces.spaces:
         for row in rows:
             lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner, directory,
                                       works.get(row.session_id, NO_WORK), row.session_id in closing,
-                                      unoffered.get(row.session_id))
+                                      unoffered.get(row.session_id), row in unseen)
         lines += [line for _, line in gone]
     else:  # each space in the agreement's order, then the sessions in none (spec §3)
         for label in [space.name for space in spaces.spaces] + [None]:
@@ -452,8 +457,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             for row in members:
                 lines += _board_row_lines(row, coordinator, directory.files.get(row.session_id), now, owner,
                                           directory, works.get(row.session_id, NO_WORK), row.session_id in closing,
-                                          unoffered.get(row.session_id))
+                                          unoffered.get(row.session_id), row in unseen)
             lines += closed
+    if unseen:  # j209 U4: one line under the sessions
+        lines.append(f'{len(unseen)} finished, not seen: ' + ', '.join(row.name or row.short_id for row in unseen))
     if folded:
         lines.append(folded)
     if empty and not brief:  # nothing typed since opened or /clear: no row, one line (board truth §6)
@@ -534,14 +541,14 @@ def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
                      owner: str, directory: Directory, work: Work, closing: bool = False,
-                     unoffered: str | None = None) -> list[str]:
+                     unoffered: str | None = None, unseen: bool = False) -> list[str]:
     """A running session on the board: its state, ready count (`N ready[, passed over Nh]`: the coordinator's order,
     final review I1 I2; `, not offered: <why>`: advance's reason it would not offer that work, j191), `auto close`
     (`closing`: j169 D9) and status line, next tasks, park, clearance, stuck line and details."""
     lines = []
     status = file.status if file is not None else None
     name = row.name or row.short_id
-    state = _board_state(row, now)
+    state = _board_state(row, now, unseen)
     ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
     if work.ready and unoffered is not None and unoffered not in ('busy', 'cleared', 'parked') \
             and not unoffered.startswith('waiting'):  # the row shows these already
@@ -605,6 +612,21 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
     if work.work:
         return [f'{shown}: closed, ' + ('parked' if work.parked else f'{work.work} held')] + asks
     return [f'{shown}: closed'] + asks if asks else []
+
+
+def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datetime], now: datetime) -> bool:
+    """j209 U3: its work ended while the user was not watching. A verified idle record with a state change; not the
+    coordinator, not an empty row; nothing waiting on the user (an ask, a prompt, a stuck line: Needs you shows those);
+    seen (SEEN_FILE's stamp, else its process start: never looked at since) before it went idle. A prompt makes it
+    busy, so the state ends by itself. `now`: the caller's clock, for a stamp ahead of it (clocks) read as now."""
+    record = row.record
+    if record is None or row.empty or row.coordinator or _unchecked(row) or record.status != 'idle' or (
+            record.status_updated_at is None or row.status.startswith('waiting')):
+        return False
+    if _asks_of(file) or _stuck_on_user(file):
+        return False
+    seen_at = seen.get(row.session_id) or record.started_at
+    return seen_at is None or min(seen_at, now) < min(record.status_updated_at, now)
 
 
 def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
@@ -1061,6 +1083,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
     you = next((row for row in directory.running if row.is_you), None)
     lookout = away_of(caller.root, now)
+    seen = read_seen(caller.root)  # j209: finishedUnseen
     data: dict = {
         'generatedAt': _stamp(now), 'project': str(caller.root), 'projectName': caller.root.name or str(caller.root),
         'caller': {'name': you.name if you is not None else None, 'id': caller.session_id or None,
@@ -1206,7 +1229,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'fableMark': marks.get(row.session_id), 'work': work.work, 'ready': work.ready, **_passed_data(work),
             'canClose': closable, 'startedAt': _ms(started) if started is not None else None,  # j169 D3, D4
             'autoClose': auto_close(row, file, closable, lookout),
-            'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now)})
+            'triage': triage_due(coordinator, _ids_of(directory, row.session_id), work, now),
+            'finishedUnseen': finished_unseen(row, file, seen, now)})  # j209 U4
     for entry in _closed_on_board(directory):
         file = files.get(entry.session_id)
         queued = _queued_of(coordinator, entry.session_id, file)

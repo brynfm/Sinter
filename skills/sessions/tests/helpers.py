@@ -379,6 +379,15 @@ def add(root, sender, job='Fit the gun', text='The whole message.', env=None):
 
 # -- the command line -----------------------------------------------------------------------------
 
+def seen_all(root, at=NOW):
+    """j209: every test session seen at `at` (the board folder's seen.json), so a text board shows plain `idle`, never
+    `finished, not seen`."""
+    path = project(root) / sessions.FILES_DIR / 'dashboard' / sessions.SEEN_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict.fromkeys((SID_A, SID_B, SID_C, SID_D), at.strftime('%Y-%m-%dT%H:%M:%S.000Z'))),
+                    encoding='utf-8')
+
+
 def cli(root, *argv, **env):
     return sessions.main(list(argv), {'CLAUDE_CONFIG_DIR': str(root), **env}, NOW)
 
