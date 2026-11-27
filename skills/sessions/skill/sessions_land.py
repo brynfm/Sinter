@@ -13,9 +13,9 @@ from pathlib import Path
 
 from sessions_base import Refusal
 from sessions_batch import _plan_order, _Stop, check_plan
-from sessions_land_state import (AGENT_NAME, NL, BatchRecord, LandError, Lane, batch_line, common_dir, land_lock,
-                                 landing_line, lane_branch, lane_tree, main_tree, plan_key, read_record, run_git,
-                                 snapshot, this_batch, write_record)
+from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
+                                 land_lock, landing_line, lane_branch, lane_tree, main_tree, plan_key, read_record,
+                                 run_git, snapshot, this_batch, write_record)
 from sessions_lanes import load_lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
@@ -49,7 +49,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             print(status_text(main))
             return 0
         plan = Path(args.plan)
-        plan = plan if plan.is_absolute() else folder / plan  # snapshot and check_plan would read it against cwd
+        plan = (plan if plan.is_absolute() else folder / plan).resolve()  # else read against cwd; printed resolved
         if mode == 'open':
             print(open_batch(main, plan, number, now))
         elif mode == 'agents':
@@ -92,20 +92,22 @@ def open_batch(main: Path, plan: Path, number: int, now: datetime) -> str:
         batch = next((batch for batch in checked.batches if batch.number == number), None)
         if batch is None:
             raise LandError(2, f'Batch {number} is not in the plan {plan}.')
+        record = read_record(common)  # before B1-B5: a landed Create is tracked now, yet the batch is the one open
+        if record is not None:
+            same = {lane.task for lane in record.lanes} == set(batch.members)
+            if (record.plan, record.number) == (plan_key(plan), number) and same:
+                return batch_line(record)
+            raise LandError(1, f'Batch {record.number} of {record.plan} is open: sessions.py land --status; close it '
+                               'first.')
         if checked.problems[number]:
             raise LandError(1, NL.join(checked.problems[number]))
         if checked.test_paths is None:
             raise LandError(1, 'Lanes need a test map: .claude/tests.json is absent.')
-        members = list(_plan_order(batch, checked.tasks).members)
-        record = read_record(common)
-        if record is not None:
-            if (record.plan, record.number, [lane.task for lane in record.lanes]) == (plan_key(plan), number, members):
-                return batch_line(record)
-            raise LandError(1, f'Batch {record.number} of {record.plan} is open: sessions.py land --status; close it '
-                               'first.')
-        if run_git(main, 'symbolic-ref', '-q', 'HEAD').returncode != 0:
+        members = list(_plan_order(batch, checked.tasks).members)  # B3 passed: each member has a heading
+        symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
+        ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
+        if symbolic.returncode != 0 or not ref:
             raise LandError(2, 'Main is detached: a batch opens on a branch.')
-        ref = _git_line(main, 'symbolic-ref', '-q', 'HEAD')
         head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
         tasks = {task.id: task for task in checked.tasks}
         lanes = [Lane(member, None, sorted({span.path for span in tasks[member].files}), 'open', None, [])
@@ -156,8 +158,8 @@ def _pairs(record: BatchRecord, pairs: list[str]) -> dict[str, str]:
         if not equals or not task or not agent or '=' in agent:
             raise LandError(2, f'{pair}: a pair reads <task id>=<agent id>.')
         if not AGENT_NAME.fullmatch(AGENT_PREFIX + agent) or '..' in agent:
-            raise LandError(2, f'{pair}: an agent id is letters, digits, dot, dash or underscore, as its '
-                               f'{AGENT_PREFIX}<id> folder.')
+            raise LandError(2, f'{pair}: an agent id is 1-{AGENT_NAME_MOST - len(AGENT_PREFIX)} letters, digits, dots, '
+                               'dashes or underscores, without ".." (its folder name rule).')
         if task not in tasks:
             raise LandError(2, f'{pair}: Task {task} is not in Batch {record.number} ({", ".join(tasks)}).')
         if task in given:

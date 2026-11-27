@@ -897,8 +897,8 @@ def build_parser() -> argparse.ArgumentParser:
     batching.add_argument('task', nargs='?', help='with --lane-paths: the task id')
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
-    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: "
-                                               '--open, --agents, <plan> <task>, --accept, --close; --status')
+    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: --open, "
+                                               '--agents, <plan> <task>, --accept, --close; --snapshot, --status')
     modes = landing.add_mutually_exclusive_group()
     for flag, what in (('open', 'store the batch record: <plan> <n>'), ('agents', 'name lane agents: <task>=<id> ...'),
                        ('accept', 'take main as it is now'), ('close', 'remove the record'),
