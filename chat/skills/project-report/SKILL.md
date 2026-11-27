@@ -34,8 +34,10 @@ unknown.
    has a task and a known state; list what is missing.
 2. **Period.** From `last_report` to today; empty = the first report, "to date".
 3. **Write** to the shape. Done in the period: rows with a `done_on` in it. In progress: `doing` rows. Risks and
-   blockers: `held` and `blocked` rows with their `note`, and the state's reason. Waiting on: from `note`. Decisions
-   needed: from the notes and the user, each with a recommendation. Then the humanizer skill's pass on the prose
+   blockers: `held` and `blocked` rows with their `note`, and the state's reason. Waiting on: from `note`, a person
+   (a decision, an answer) split from another team. Decisions needed: the person waits first, then the notes and the
+   user, each with a recommendation. Portfolio: projects counted by state and both waiting lists. Then the humanizer
+   skill's pass on the prose
    (embedded mode), where installed: numbers, labels and the template's sections stay. Language: the one the user
    writes in, the template's headings translated; humanizer only on English prose: another language skips it, and
    the recap says so.

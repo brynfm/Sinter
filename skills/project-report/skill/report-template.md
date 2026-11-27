@@ -60,6 +60,9 @@ Progress: <done>/<counted>; analysis <d>/<c> · design <d>/<c> · build <d>/<c> 
 # Portfolio: status <date> (the portfolio shape)
 
 Reported: <UTC stamp>
+By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>
+
+> Counts of the open projects by the export's `state`; a state with no project is left out.
 
 | Project | lead | state | % (done/counted) | phase now | due (reason) | top risk |
 |---|---|---|---|---|---|---|
@@ -68,3 +71,20 @@ Reported: <UTC stamp>
 ## Needs attention
 
 > One line each: late, at risk, no date, no tasks yet.
+
+## Waiting on a person
+
+| Task (j<id>) | project | waiting since | ask |
+|---|---|---|---|
+|  |  |  |  |
+
+> Open jobs' `waiting_on` items with `kind` `user`: a decision or answer only a person gives. None: leave the section
+> out.
+
+## Waiting on a session or team
+
+| Task (j<id>) | project | waiting on | since |
+|---|---|---|---|
+|  |  |  |  |
+
+> Items with `kind` `session` (the session's `name`, or unnamed) or `blocked`. None: leave the section out.

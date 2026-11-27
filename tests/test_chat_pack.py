@@ -2039,3 +2039,14 @@ def test_compact_instructions_keep_decision_note_paths_last():
     tail = rule[rule.index('need not repeat it.'):]
     assert tail == ('need not repeat it. Decisions: keep the note paths; an owner decision with no note yet: keep its '
                     'words, date and artefact paths verbatim.')
+
+
+def test_project_report_portfolio_counts_states_and_splits_waits(real):  # j202: as the CIDE skill's portfolio
+    files, manifest, made = real
+    packed = packed_text(files, 'project-report')
+    skill, template = ' '.join(packed['SKILL.md'].split()), packed['report-template.md']
+    assert 'a person (a decision, an answer) split from another team' in skill
+    assert 'Portfolio: projects counted by state and both waiting lists' in skill
+    portfolio = template[template.index('# Portfolio'):]
+    assert 'By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>' in portfolio
+    assert '## Waiting on a person' in portfolio and '## Waiting on another team' in portfolio

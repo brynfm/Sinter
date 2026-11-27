@@ -52,6 +52,7 @@ Progress: <done>/<counted>
 # Portfolio: status <date> (the portfolio shape)
 
 Reported: <UTC stamp>
+By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>
 
 | Project | state | % (done/counted) | due (reason) | top risk |
 |---|---|---|---|---|
@@ -60,3 +61,11 @@ Reported: <UTC stamp>
 ## Needs attention
 
 > One line each: late, at risk, no date, no tasks yet.
+
+## Waiting on a person
+
+> Tasks whose `note` waits on a decision or answer from a person, with its project and since when. None: leave the section out.
+
+## Waiting on another team
+
+> Tasks whose `note` waits on another team or task, with whom. None: leave the section out.
