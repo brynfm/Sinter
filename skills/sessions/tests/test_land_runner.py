@@ -3,11 +3,15 @@ real runner or the real Claude config: `here`, the module's folder and the confi
 runner is a stub script the test writes."""
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 import sessions_land_run as land_run
+from land_helpers import land_stays_in_tmp
+from sessions_base import NO_WINDOW, config_root
 from sessions_land_state import LandError
 
 TOTAL = 'total 0.1s: 3 passed'
@@ -26,6 +30,11 @@ def runner_in(root: Path, text: str = '') -> Path:
     path.parent.mkdir(parents=True)
     path.write_text(text)
     return path
+
+
+@pytest.fixture(autouse=True)
+def stays_in_tmp(tmp_path, monkeypatch):
+    land_stays_in_tmp(tmp_path, monkeypatch)
 
 
 @pytest.fixture
@@ -112,6 +121,39 @@ def test_run_tests_os_error_exit_2(places, tmp_path, monkeypatch, fault):
     text = str(caught.value)
     assert caught.value.code == 2
     assert text.startswith(f'Cannot run the tests (output {output}): ') and len(text.splitlines()) == 1
+
+
+def test_config_dir_confined_to_the_test_folder(tmp_path):
+    """Final review F6, ledger T4c-r1: code reading os.environ (owner_in_view, a caller env without the key) finds the
+    Claude config under tmp_path, and no sandbox flag from the real environment."""
+    assert config_root(os.environ).resolve().is_relative_to(tmp_path.resolve())
+    assert 'SANDBOX_RUNTIME' not in os.environ
+
+
+def test_runner_outside_the_test_folder_refused(tmp_path, tmp_path_factory):
+    elsewhere = tmp_path_factory.mktemp('elsewhere')
+    runner_in(elsewhere / 'skills')
+    with pytest.raises(AssertionError, match='outside the test folder'):
+        land_run.runner_path({'CLAUDE_CONFIG_DIR': str(elsewhere)}, tmp_path / 'skills' / 'sessions')
+
+
+def test_run_tests_process_options(places, tmp_path, monkeypatch):
+    """Ledger T4b-m4: stdin closed, no timeout (a targeted run takes minutes), no console window, the env whole."""
+    here, config, env = places
+    runner = runner_in(config)
+    seen = []
+
+    def run(command, **options):
+        seen.append((command, options))
+        return subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(land_run.subprocess, 'run', run)
+    assert land_run.run_tests(tmp_path, 'abc', tmp_path / 'out' / 'run.txt', env) == (0, 'exit 0, no total line')
+    [(command, options)] = seen
+    assert command == [sys.executable, str(runner), 'run', '--since', 'abc']
+    assert options['stdin'] is subprocess.DEVNULL and options['stderr'] is subprocess.STDOUT
+    assert options.get('timeout') is None
+    assert options['creationflags'] == (NO_WINDOW if sys.platform == 'win32' else 0)
+    assert options['env'] == env and options['cwd'] == tmp_path
 
 
 @pytest.mark.parametrize('text, code, expect', [

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import sessions
 import sessions_external
+import sessions_land_run
 import sessions_land_state
 from helpers import NOW, fresh_repo, git, patch_all
 
@@ -37,13 +38,18 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
     """Every git run, record write and lock of the land modules names a folder under tmp_path, and the main tree found
     lies there too: a test never reaches the real repo. conftest's GIT_CEILING_DIRECTORIES keeps git itself from
     finding a repository above tmp_path's parent, so checking the argument suffices. The private-names list is read
-    only from a project there too: a test never opens the real one."""
+    only from a project there too: a test never opens the real one. The Claude config is tmp_path/config for code that
+    reads os.environ (owner_in_view, the runner lookup), no sandbox flag reaches it from the real environment, and the
+    test runner found lies under tmp_path (final review F6)."""
     root = tmp_path.resolve()
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
+    monkeypatch.delenv('SANDBOX_RUNTIME', raising=False)
     real_git = sessions_land_state.run_git
     real_write = sessions_land_state.write_record
     real_lock = sessions_land_state.land_lock
     real_main = sessions_land_state.main_tree
     real_names = sessions_external.private_names
+    real_runner = sessions_land_run.runner_path
 
     def run_git(folder, *args, **options):
         _inside(folder, root)
@@ -66,11 +72,18 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
         _inside(project, root)
         return real_names(project)
 
+    def runner_path(env, here=None):
+        found = real_runner(env, here)
+        if found is not None:
+            _inside(found, root)
+        return found
+
     patch_all(monkeypatch, 'run_git', run_git)
     patch_all(monkeypatch, 'write_record', write_record)
     patch_all(monkeypatch, 'land_lock', land_lock)
     patch_all(monkeypatch, 'main_tree', main_tree)
     patch_all(monkeypatch, 'private_names', private_names)
+    patch_all(monkeypatch, 'runner_path', runner_path)
 
 
 @dataclass
