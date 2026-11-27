@@ -169,56 +169,53 @@ def _pass_line(batch: Batch, tasks: list[PlanTask], test_paths: list[list[str]] 
 
 
 def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[str]:
-    """Spec D3 steps 1-6 for one batch, with its real task ids (in landing order: the caller passes plan order) and the
+    """Spec G8 steps 1-6 for one batch, with its real task ids (in landing order: the caller passes plan order) and the
     plan's path; the only copy of this text. main_tree = the repo's top (report and output files go under its temp/);
-    omitted -> `<main tree>`. Review I4: the status snapshot's excludes name real files, never a placeholder."""
+    omitted -> `<main tree>`. The git work is `sessions.py land`'s: no git command is printed."""
     names = ', '.join(f'Task {member}' for member in batch.members)
     tree = main_tree.as_posix() if main_tree is not None else '<main tree>'
     inside = _relative(plan, main_tree)
     shown = inside if inside is not None else plan.as_posix()
     plan_argument = f'"{shown}"' if ' ' in shown else shown
     ledger = f'.superpowers/sdd/{plan.stem}/progress.md'
-    excludes = ' '.join(f'":(exclude){item}"' for item in (*([inside] if inside is not None else []), ledger,
-                                                              f'temp/batch{batch.number}-task-*'))
     prefix = f'Batch {batch.number}'
-    arrows = '; '.join(f'Task {member} -> agent <agent id>' for member in batch.members)
+    pairs = ' '.join(f'{member}=<agent id>' for member in batch.members)
     files = '; '.join(f'Task {member}: {tree}/temp/batch{batch.number}-task-{member}-report.md and '
                       f'{tree}/temp/batch{batch.number}-task-{member}-run.txt' for member in batch.members)
     order = ', then '.join(f'Task {member}' for member in batch.members)
     return [
         f'Run and land {prefix} ({names}):',
-        f"1. Ledger = this plan's SDD progress.md, `{ledger}` in the main tree (kept elsewhere: that path, the same "
-        f'every time; outside the main tree: drop its exclude). Its line before dispatch: `{prefix}: BASE <main HEAD '
-        f'sha>; status <status hash>; {arrows}` (agent id added once dispatched). Status hash, in the main tree, the '
-        f'same shell every time: `git status --porcelain -- . {excludes} | git hash-object --stdin`; a `fatal:` line '
-        f'means no snapshot. handoff.md names the open batch.',
+        f"1. Open the batch in the main tree: `sessions.py land --open {plan_argument} {batch.number}` prints "
+        f"`{prefix}: BASE <sha>; snapshot <hex>`. Copy that line into this plan's SDD progress.md, `{ledger}` in the "
+        f'main tree (kept elsewhere: that path, the same every time). `sessions.py land --status` shows the open '
+        f'batch; handoff.md names it.',
         f'2. Every task before Task {batch.members[0]} closed first. Dispatch {names} in one message: `lean-worker`, '
         f'`isolation: "worktree"`; a member whose worktree is refused (size cap, disk floor) runs in order after the '
         f"batch. Briefs: the task brief; a builder edits only inside its own tree; the main tree's path is for its two "
         f'temp/ files, report and output at absolute paths, the task id in each name ({files}); tests via '
         f'`testing.py run --one ...` only (never the tiered run: its locks and busy gate would pause the lanes); '
-        f'commits with `git -c gc.auto=0`; no sessions.py state commands.',
-        f'3. Land one at a time, plan order ({order}), controller only. `<tree>` = `{tree}/.claude/worktrees/'
-        f'agent-<agent id>`, `<branch>` = `worktree-agent-<agent id>` (`git worktree list` shows both). Lane tree '
-        f'clean (`git -C <tree> status --porcelain` empty, else resume its builder); main status hash = the '
-        f"ledger's snapshot (else stop: `git status` in the main tree; nothing lands until the ledger explains the "
-        f'difference); `git -C <tree> rebase <main HEAD>` (conflict: abort, resume the builder to repair in its tree, '
-        f'land it last); then in the main tree `sessions.py batch --lane-paths {plan_argument} <task id> '
-        f'<main HEAD>..<branch>`; in the lane tree `testing.py run --since <main HEAD>`. Each check: only exit 0 goes '
-        f'on; 1 = not landed, resume the builder; 2 or 3 = not landed, reported; 75 = hold, ledger line, the user '
-        f'told once. Both 0: `LAND_BASE` = main HEAD, then `git merge --ff-only <branch>` in the main tree; ledger '
-        f'line `Task <id>: landed <LAND_BASE>..<head>` (shas).',
-        "4. Task review on the ledger line's `<LAND_BASE>..<head>` (shas: HEAD moves once a later lane lands); the "
+        f'commits with `git -c gc.auto=0`; no sessions.py state commands. Then record the agents: '
+        f'`sessions.py land --agents {plan_argument} {batch.number} {pairs}` (the real agent ids).',
+        f'3. Land one at a time, plan order ({order}), controller only: `sessions.py land {plan_argument} <task id>`. '
+        f"It rebases the lane onto main, checks the lane's paths and commit messages, runs the tests and merges; it "
+        f'prints `Task <id>: landed <land_base>..<tip>; rebased <old> -> <tip>; tests: <result>`. Exit: 0 = landed; '
+        f'1 = refused, the builder or the controller can repair it (resume the builder; after main moved outside '
+        f'landings and the cause is explained, `sessions.py land --accept {plan_argument} {batch.number}`); a '
+        f'refusal that says stop for the owner waits for the owner; 2 = usage or environment; 3 = tests could not '
+        f"prove it (unverified, reported); 75 = hold (tell the user once). Run it with the tool's longest timeout; a "
+        f'run that cannot fit -> background command, wait for its notice. `land` is safe to kill and rerun at any step.',
+        "4. Task review on the landing line's `<land_base>..<tip>` (shas: HEAD moves once a later lane lands); the "
         "review brief quotes the landing run's record line (`testing.py status --json`). Fix rounds resume the lane's "
         'builder in its tree; each round lands again by step 3.',
-        '5. Task closed: `sessions.py worktrees --clean agent-<agent id>`. The next task or batch starts once every '
-        'member is closed; never two batches at once (B2 reads one batch). A lane given up: its task is rebuilt in '
-        'order after the batch; then `git worktree unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` '
-        'after `git log main..<branch>` shows only the given-up commits (ledger line). Builder gone without a report: '
-        'resume it (usage-limit rule); else a fresh builder in the same tree.',
-        '6. After a controller compaction an open Batch line in the ledger means: inspect each lane (`git -C <tree> '
-        'status`, `git log BASE..<branch>`), never re-dispatch. During a batch the controller commits nothing to main '
-        'but landings.',
+        f'5. Close the batch once every lane is landed or given up: `sessions.py land --close {plan_argument} '
+        f'{batch.number}`, adding `--given-up <task id>` for each lane given up. Then per lane `sessions.py worktrees '
+        f'--clean agent-<agent id>`. The next task or batch starts once every member is closed; never two batches at '
+        f'once (B2 reads one batch). A lane given up: its task is rebuilt in order after the batch; then `git worktree '
+        f'unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` after `git log main..worktree-agent-'
+        f'<agent id>` shows only the given-up commits (ledger line). Builder gone without a report: resume it '
+        f"(usage-limit rule); else a fresh builder in the same tree. After the batch closes: the project's push step.",
+        '6. After a controller compaction, `sessions.py land --status` shows the open batch and its lanes: never '
+        're-dispatch. During a batch the controller commits nothing to main but landings.',
     ]
 
 
