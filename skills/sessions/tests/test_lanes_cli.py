@@ -4,6 +4,7 @@ synthetic text in the shape of real plans."""
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -111,7 +112,7 @@ def test_pass_prints_line_and_steps(tmp_path, capsys, repo):
     assert out.splitlines()[0] == PASS_LINE
     assert 'Component independence' not in out
     assert len([line for line in out.splitlines() if re.match('[1-6][.] ', line)]) == 6
-    assert 'Task 1 -> agent' in out and 'Task 2 -> agent' in out
+    assert '1=<agent id> 2=<agent id>' in out
 
 
 def step(out, number):
@@ -124,12 +125,10 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert status == 0
     tree = sessions_batch._top(repo).as_posix()
     one, two, three, four, five, six = (step(out, number) for number in range(1, 7))
-    assert 'Batch 1: BASE' in one
-    assert ('git status --porcelain -- . ":(exclude)plan.md" ":(exclude).superpowers/sdd/plan/progress.md" '
-            '":(exclude)temp/batch1-task-*" | git hash-object --stdin') in one
-    assert "this plan's SDD progress.md" in one
-    assert 'the same shell every time' in one and 'a `fatal:` line means no snapshot' in one
-    assert 'Task 1 -> agent' in one and 'Task 2 -> agent' in one
+    assert 'sessions.py land --open plan.md 1' in one
+    assert '`Batch 1: BASE <sha>; snapshot <hex>`' in one
+    assert "this plan's SDD progress.md" in one and '.superpowers/sdd/plan/progress.md' in one
+    assert 'sessions.py land --status' in one
     assert '`lean-worker`' in two
     assert 'isolation: "worktree"' in two
     assert 'run --one' in two
@@ -139,25 +138,26 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert "a builder edits only inside its own tree; the main tree's path is for its two temp/ files" in two
     assert 'a member whose worktree is refused (size cap, disk floor) runs in order after the batch' in two
     assert 'Every task before Task 1 closed' in two
-    assert '`<tree>` = `' + tree + '/.claude/worktrees/agent-<agent id>`' in three
-    assert '`<branch>` = `worktree-agent-<agent id>`' in three
-    assert 'stop: `git status` in the main tree; nothing lands until the ledger explains the difference' in three
-    assert ('only exit 0 goes on; 1 = not landed, resume the builder; 2 or 3 = not landed, reported; 75 = hold'
-            in three)
-    assert 'batch --lane-paths plan.md <task id> <main HEAD>..<branch>' in three
-    assert 'in the main tree' in three
-    assert 'rebase' in three
-    assert 'run --since' in three
-    assert ' 75 ' in three
-    assert 'LAND_BASE' in three
-    assert 'merge --ff-only' in three
+    assert 'sessions.py land --agents plan.md 1 1=<agent id> 2=<agent id>' in two
+    assert 'sessions.py land plan.md <task id>' in three
+    for phrase in ('0 = landed', '1 = refused', '2 = usage or environment', '3 = tests could not prove it',
+                   '75 = hold', 'sessions.py land --accept plan.md 1', 'stop for the owner',
+                   "the tool's longest timeout", 'background command', 'wait for its notice',
+                   'safe to kill and rerun'):
+        assert phrase in three
+    assert "the landing line's `<land_base>..<tip>` (shas" in four
     assert "quotes the landing run's record line" in four
-    assert "the ledger line's `<LAND_BASE>..<head>` (shas" in four
-    assert 'The next task or batch starts once every member is closed; never two batches at once' in five
     assert 'resume' in four and 'resume' in five
-    assert 'worktrees --clean agent-' in five
+    assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
+    assert '--given-up <task id>' in five
+    assert 'The next task or batch starts once every member is closed; never two batches at once' in five
+    assert "the project's push step" in five
+    assert 'sessions.py land --status' in six
     assert 'never re-dispatch' in six
     assert 'nothing to main but landings' in six
+    assert out.count("the project's push step") == 1
+    for gone in ('git hash-object', 'merge --ff-only', '--lane-paths', ':(exclude)', 'LAND_BASE'):
+        assert gone not in out
 
 
 def test_procedure_is_one_function_with_the_ids():
@@ -166,42 +166,17 @@ def test_procedure_is_one_function_with_the_ids():
     assert 'Batch 2' in text and 'Task 3a' in text and 'Task 3b' in text and '<main tree>/temp/batch2-task-3a' in text
 
 
-def test_snapshot_ignores_the_batch_files_where_temp_is_not_ignored(tmp_path, capsys, repo):
-    # review I4 (c): step 2's report and run files never change step 1's status snapshot.
-    put_map(repo, [])
-    status, out = run(tmp_path, capsys, repo, TWO)
-    assert status == 0
-    excludes = re.findall('":[(]exclude[)]([^"]+)"', step(out, 1))
-    assert excludes == ['plan.md', '.superpowers/sdd/plan/progress.md', 'temp/batch1-task-*']
-
-    def snapshot():
-        ran = subprocess.run(['git', 'status', '--porcelain', '--', '.', *(':(exclude)' + item for item in excludes)],
-                             cwd=repo, capture_output=True, text=True, timeout=60)
-        assert ran.returncode == 0, ran.stderr
-        return ran.stdout
-
-    before = snapshot()
-    (repo / 'temp').mkdir()
-    for name in ('batch1-task-1-report.md', 'batch1-task-1-run.txt', 'batch1-task-2-report.md'):
-        (repo / 'temp' / name).write_text('x' + NL, encoding='utf-8')
-    (repo / 'plan.md').write_text(TWO + 'edited' + NL, encoding='utf-8')
-    assert snapshot() == before
-    (repo / 'tools' / 'stray.py').write_text('x' + NL, encoding='utf-8')
-    assert snapshot() != before
-
-
-def test_plan_outside_the_main_tree_has_no_exclude(tmp_path, capsys, repo):
-    # review I4 (a), T2c-m2: git status refuses a path outside the repo, so the plan's exclude is left out.
+def test_plan_outside_the_main_tree_printed_absolute(tmp_path, capsys, repo):
+    # review I4 (a), T2c-m2: a plan outside the main tree is named by its absolute path, with no exclude anywhere.
     outside = tmp_path / 'plans'
     outside.mkdir()
     (outside / 'plan.md').write_text(TWO, encoding='utf-8')
     capsys.readouterr()
     assert batch(tmp_path, str(outside / 'plan.md')) == 0
     out = capsys.readouterr().out
-    one, three = step(out, 1), step(out, 3)
-    assert '":(exclude)' + outside.as_posix() not in one and 'plan.md' not in one
-    assert '":(exclude).superpowers/sdd/plan/progress.md" ":(exclude)temp/batch1-task-*"' in one
-    assert 'batch --lane-paths ' + outside.as_posix() + '/plan.md <task id>' in three
+    assert 'sessions.py land --open ' + outside.as_posix() + '/plan.md 1' in step(out, 1)
+    assert 'sessions.py land ' + outside.as_posix() + '/plan.md <task id>' in step(out, 3)
+    assert ':(exclude)' not in out
 
 
 def test_plan_path_with_a_space_is_quoted(tmp_path, capsys, repo):
@@ -209,7 +184,20 @@ def test_plan_path_with_a_space_is_quoted(tmp_path, capsys, repo):
     (repo / 'my plans').mkdir()
     status, out = run(tmp_path, capsys, repo, TWO, name='my plans/plan.md')
     assert status == 0
-    assert 'batch --lane-paths "my plans/plan.md" <task id>' in step(out, 3)
+    assert 'sessions.py land "my plans/plan.md" <task id>' in step(out, 3)
+    assert 'sessions.py land --open "my plans/plan.md" 1' in step(out, 1)
+
+
+def test_printed_land_commands_parse(tmp_path, capsys, repo):
+    # every `sessions.py land ...` the procedure prints is a form the parser accepts, placeholders filled.
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    spans = re.findall('`(sessions[.]py land [^`]*)`', out)
+    assert len(spans) >= 6
+    for span in spans:
+        words = shlex.split(span.replace('<task id>', '1').replace('<agent id>', 'a1'))
+        assert words[:2] == ['sessions.py', 'land']
+        assert sessions.build_parser().parse_args(words[1:]).command == 'land', span
 
 
 def test_landing_order_is_plan_order(tmp_path, capsys, repo):
@@ -304,7 +292,7 @@ def test_runs_from_subfolder(tmp_path, monkeypatch, capsys, repo):
     assert batch(tmp_path, '../../plan.md') == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0] == PASS_LINE
-    assert 'batch --lane-paths plan.md <task id>' in out  # printed relative to the main tree, where it runs
+    assert 'sessions.py land plan.md <task id>' in out  # printed relative to the main tree, where it runs
 
 
 def test_config_root_is_not_the_repo(tmp_path, capsys, repo):
@@ -531,19 +519,6 @@ def test_lane_paths_command_line_and_writes_nothing(tmp_path, repo, lane):
     assert ran.stdout.splitlines() == ["Outside Task 1's files:", 'tools/beta.py']
     after = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
     assert after == before
-
-
-def test_step_three_rebases_before_the_lane_paths_check(tmp_path, capsys, repo):
-    """An unrebased lane's `<main HEAD>..<branch>` lists the other lanes' files: the check follows the rebase."""
-    put_map(repo, [])
-    status, out = run(tmp_path, capsys, repo, TWO)
-    assert status == 0
-    three = step(out, 3)
-    assert 'git -C <tree> rebase <main HEAD>' in three
-    rebase = three.index('git -C <tree> rebase')  # the tree path printed earlier may hold the word
-    assert rebase < three.index('--lane-paths') < three.index('run --since') < three.index('merge --ff-only')
-    assert three.index('main status hash') < rebase
-    assert '1 = not landed, resume the builder' in three
 
 
 def test_folder_files_span_covers_everything_below(tmp_path, capsys, repo):
