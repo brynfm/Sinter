@@ -5,10 +5,14 @@ Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from sessions_base import Refusal
+from sessions_base import NO_WINDOW, Refusal, config_root
 from sessions_batch import _changed, _Stop, outside_paths
 from sessions_external import _comparable, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Lane, _text, lane_branch, lane_tree, on_batch_ref,
@@ -19,6 +23,9 @@ from sessions_worktrees import AGENT_FOLDER, AGENT_PREFIX, _blocks
 SKIP_NOTE = 'Commit messages not scanned: no private-names.local.txt in the main tree.'
 IN_PROGRESS = ('rebase-merge', 'rebase-apply', 'MERGE_HEAD')  # in a worktree's git dir: an operation stopped mid-way
 TAB = chr(9)  # ls-files -u: `<mode> <object> <stage>TAB<path>`
+NOTHING_MARKER = 'NOTHING TO TEST'  # testing.py: line start when no target reads the changed paths
+TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
+Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
 
 
 @dataclass(frozen=True)
@@ -174,3 +181,38 @@ def _git_line(folder: Path, *args: str) -> str:
     if ran.returncode != 0 or not answer:
         raise LandError(2, f'git {" ".join(args)} failed in {folder}: {_text(ran.stderr)}')
     return answer
+
+
+def runner_path(env: Mapping[str, str], here: Path | None = None) -> Path | None:
+    """Step 8's testing.py: installed beside the sessions skill (`here` = its folder, unresolved: linked skills), else
+    in the Claude config's skills. Never the CIDE repo's copy: tests never reach the real runner."""
+    here = here or Path(os.path.abspath(__file__)).parent
+    for path in (here.parent / 'testing' / 'testing.py', config_root(env) / 'skills' / 'testing' / 'testing.py'):
+        if path.is_file():
+            return path
+    return None
+
+
+def run_tests(tree: Path, since: str, output: Path, env: Mapping[str, str]) -> tuple[int, str]:
+    """`testing.py run --since <since>` in `tree`, stdout and stderr to `output`, no timeout (a targeted run takes
+    minutes). Returns (exit code, result_text); no runner -> LandError 2."""
+    runner = runner_path(env)
+    if runner is None:
+        here = Path(os.path.abspath(__file__)).parent
+        raise LandError(2, f'testing.py not found: tried {here.parent / "testing" / "testing.py"}, '
+                           f'{config_root(env) / "skills" / "testing" / "testing.py"}.')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('wb') as sink:
+        ran = subprocess.run([sys.executable, str(runner), 'run', '--since', since], cwd=tree, env={**os.environ, **env},
+                             stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    return ran.returncode, result_text(output.read_text(encoding='utf-8', errors='replace'), ran.returncode)
+
+
+def result_text(text: str, code: int) -> str:
+    """The run's one line: `nothing to test` when no target read the paths, else its last `total` line."""
+    lines = text.splitlines()
+    if any(line.startswith(NOTHING_MARKER) for line in lines):
+        return 'nothing to test'
+    totals = [line.strip() for line in lines if line.startswith(TOTAL_MARKER)]
+    return totals[-1] if totals else f'exit {code}, no total line'
