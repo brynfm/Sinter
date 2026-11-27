@@ -2050,3 +2050,5 @@ def test_project_report_portfolio_counts_states_and_splits_waits(real):  # j202:
     portfolio = template[template.index('# Portfolio'):]
     assert 'By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>' in portfolio
     assert '## Waiting on a person' in portfolio and '## Waiting on another team' in portfolio
+    assert 'an unclear note goes under a person, marked unclear' in skill
+    assert '`waiting_on`' not in packed['SKILL.md'] + template  # the chat rows have no export fields

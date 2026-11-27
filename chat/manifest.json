@@ -767,8 +767,8 @@
       "variant": "chat/skills/project-report/SKILL.md",
       "variant_of": "skills/project-report/skill/SKILL.md",
       "pins": {
-        "skills/project-report/skill/SKILL.md": "92c8cc262592a128fd31b7c5b94bc203e5eebaf3d8bd7d8d1d5e9f2d45b1c53e",
-        "skills/project-report/skill/report-template.md": "47c4bc12b22a0c09973ab99b4e3e4876e162676b9d6769ba0cfbf4f78faf19ff"
+        "skills/project-report/skill/SKILL.md": "e46d8507e759a071472c7552911aced0335b4c459add95c7f5fa87f1a80a374b",
+        "skills/project-report/skill/report-template.md": "027c9dc099c0b8aa6b3155159e6f4f7e8207eab4d1293ee043f66f5a5e24baae"
       },
       "files": [
         {
