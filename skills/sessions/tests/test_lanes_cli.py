@@ -271,3 +271,169 @@ def test_real_command_line(tmp_path, repo):
                          capture_output=True, text=True, env=env, timeout=120)
     assert ran.returncode == 0
     assert ran.stdout.splitlines()[0].startswith(PASS_LINE)
+
+
+# -- `batch --lane-paths <plan> <task id> <base>..<head>`: a lane's changed paths against the task's Files (j207 T3) ------
+
+def commit(folder, message='change'):
+    git(folder, '-c', 'user.name=Lane', '-c', 'user.email=lane@example.com', '-c', 'commit.gpgsign=false',
+        'commit', '-q', '-m', message)
+    return git(folder, 'rev-parse', 'HEAD').stdout.strip()
+
+
+def edit(folder, path, text='y'):
+    (folder / path).parent.mkdir(parents=True, exist_ok=True)
+    (folder / path).write_text(text + NL, encoding='utf-8')
+    git(folder, 'add', path)
+
+
+@pytest.fixture
+def lane(repo):
+    """The repo with TRACKED committed (the base sha) and TWO as plan.md (untracked); Task 1 owns alpha and its test."""
+    put_plan(repo, TWO)
+    return commit(repo, 'base')
+
+
+def lane_paths(tmp_path, capsys, *words):
+    capsys.readouterr()
+    status = batch(tmp_path, '--lane-paths', 'plan.md', *words)
+    return status, capsys.readouterr().out
+
+
+def test_lane_inside(tmp_path, capsys, repo, lane):
+    edit(repo, 'tools/alpha.py')
+    edit(repo, 'tools/tests/test_alpha.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..HEAD')
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 2 paths."])
+
+
+def test_lane_outside_listed(tmp_path, capsys, repo, lane):
+    edit(repo, 'tools/alpha.py')
+    edit(repo, 'tools/beta.py')
+    edit(repo, 'tools/new.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..HEAD')
+    assert status == 1
+    assert out.splitlines() == ["Outside Task 1's files:", 'tools/beta.py', 'tools/new.py']
+
+
+def test_lane_rename_shows_both_names(tmp_path, capsys, repo, lane):
+    git(repo, 'mv', 'tools/beta.py', 'tools/gamma.py')
+    git(repo, 'mv', 'tools/alpha.py', 'tools/delta.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..HEAD')
+    assert status == 1
+    # beta -> gamma: both names outside; alpha -> delta: the old name is inside, the new one is not
+    assert out.splitlines() == ["Outside Task 1's files:", 'tools/beta.py', 'tools/delta.py', 'tools/gamma.py']
+
+
+def test_added_then_deleted_outside_refused(tmp_path, capsys, repo, lane):
+    edit(repo, 'tools/stray.py')
+    commit(repo, 'add a stray')
+    git(repo, 'rm', '-q', 'tools/stray.py')
+    head = commit(repo, 'delete it again')
+    assert git(repo, 'diff', '--name-only', lane + '..' + head).stdout.strip() == ''  # the two-dot diff shows nothing
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..' + head)
+    assert status == 1
+    assert out.splitlines() == ["Outside Task 1's files:", 'tools/stray.py']
+
+
+def test_glob_files_cover_changed(tmp_path, capsys, repo):
+    text = plan_text(task('1', 'tools/*.py', 'docs/**'), task('2', 'tools/beta.py'), marks=())
+    put_plan(repo, text)
+    base = commit(repo, 'base')
+    edit(repo, 'tools/alpha.py')
+    edit(repo, 'docs/deep/note.md')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', base + '..HEAD')
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 2 paths."])
+    edit(repo, 'tools/tests/test_alpha.py')  # one folder deeper than `tools/*.py` reaches
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', base + '..HEAD')
+    assert (status, out.splitlines()) == (1, ["Outside Task 1's files:", 'tools/tests/test_alpha.py'])
+
+
+def test_rebased_over_other_lane_main_range_ok(tmp_path, capsys, repo, lane):
+    git(repo, 'checkout', '-q', '-b', 'worktree-agent-one')
+    edit(repo, 'tools/alpha.py')
+    commit(repo, 'lane work')
+    git(repo, 'checkout', '-q', '-b', 'landed-other', lane)
+    edit(repo, 'tools/beta.py')
+    main_head = commit(repo, 'the other lane landed')
+    git(repo, 'checkout', '-q', 'worktree-agent-one')
+    ran = git(repo, '-c', 'user.name=Lane', '-c', 'user.email=lane@example.com', 'rebase', main_head)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    status, out = lane_paths(tmp_path, capsys, '1', main_head + '..worktree-agent-one')
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 1 paths."])
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..worktree-agent-one')  # a stale base blames the lane
+    assert status == 1 and 'tools/beta.py' in out
+
+
+def test_bad_range_exit_2(tmp_path, capsys, repo, lane):
+    for text in ('nosuchbranch..HEAD', lane + '..nosuchbranch', 'HEAD'):
+        status, out = lane_paths(tmp_path, capsys, '1', text)
+        assert status == 2, text
+        assert 'Within' not in out
+
+
+def test_dash_range_exit_2(tmp_path, capsys, repo, lane):
+    mark = tmp_path / 'written.txt'
+    dashed = '--output=' + str(mark) + '..HEAD'
+    with pytest.raises(SystemExit) as stop:  # the command line: argparse takes it for an option
+        lane_paths(tmp_path, capsys, '1', dashed)
+    assert stop.value.code == 2
+    capsys.readouterr()
+    assert sessions_lanes.run_lane_paths(repo, Path('plan.md'), '1', dashed, None) == 2  # the function refuses it too
+    assert not mark.exists()
+
+
+def test_unknown_task_exit_2(tmp_path, capsys, repo, lane):
+    status, out = lane_paths(tmp_path, capsys, '9', lane + '..HEAD')
+    assert status == 2
+    assert 'Task 9' in out
+
+
+def test_empty_range_zero_paths(tmp_path, capsys, repo, lane):
+    status, out = lane_paths(tmp_path, capsys, '1', 'HEAD..HEAD')
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 0 paths."])
+
+
+def test_lane_paths_needs_task_and_range(tmp_path, capsys, repo, lane):
+    for words in ((), ('1',)):
+        status, out = lane_paths(tmp_path, capsys, *words)
+        assert status == 2
+        assert 'Usage' in out
+    capsys.readouterr()
+    assert batch(tmp_path, 'plan.md', '1', lane + '..HEAD') == 2  # extra words without --lane-paths
+
+
+def test_repo_option_names_the_repo(tmp_path, monkeypatch, capsys, repo, lane):
+    edit(repo, 'tools/alpha.py')
+    commit(repo)
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    put_plan(elsewhere, TWO)
+    monkeypatch.chdir(elsewhere)
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..HEAD')
+    assert status == 2 and 'Not a git repository' in out
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '..HEAD', '--repo', str(repo))
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 1 paths."])
+
+
+def test_outside_paths_function():
+    tasks = sessions_lanes.parse_plan(plan_text(task('1', 'tools/alpha.py', 'docs/**'), marks=()))[0]
+    assert sessions_lanes.outside_paths(tasks[0], ['tools/alpha.py', 'docs/a/b.md', 'z.py', 'a.py']) == ['a.py', 'z.py']
+
+
+def test_lane_paths_command_line_and_writes_nothing(tmp_path, repo, lane):
+    edit(repo, 'tools/beta.py')
+    commit(repo)
+    before = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
+    ran = subprocess.run([sys.executable, str(Path(sessions.__file__)), 'batch', '--lane-paths', 'plan.md', '1',
+                          lane + '..HEAD'], cwd=repo, capture_output=True, text=True, env=env, timeout=120)
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines() == ["Outside Task 1's files:", 'tools/beta.py']
+    after = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
+    assert after == before

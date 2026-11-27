@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -567,6 +568,69 @@ def run_batch(folder: Path, plan: Path) -> int:
             lines.extend(procedure(batch, plan_path, top))
     print('\n'.join(lines))
     return 1 if refused else 0
+
+
+LANE_USAGE = 'Usage: sessions.py batch --lane-paths <plan.md> <task id> <base>..<head> [--repo <path>]'
+
+
+def run_batch_command(folder: Path, plan: Path, lane_paths: bool, task_id: str | None, range_text: str | None,
+                      repo: str | None) -> int:
+    """The `batch` dispatch: `--lane-paths` -> run_lane_paths, else run_batch; extra words or `--repo` without it = 2."""
+    if lane_paths:
+        return run_lane_paths(folder, plan, task_id or '', range_text or '', Path(repo) if repo else None)
+    if task_id or range_text or repo:
+        print(LANE_USAGE)
+        return 2
+    return run_batch(folder, plan)
+
+
+def outside_paths(task: PlanTask, changed: Iterable[str]) -> list[str]:
+    """The changed paths no Files span of the task names (a plain span = that path, a glob span = glob_match), sorted."""
+    def inside(path: str) -> bool:
+        return any(glob_match(span.path, path) if is_glob(span.path) else _fold(span.path) == _fold(path)
+                   for span in task.files)
+    return sorted({path for path in changed if not inside(path)})
+
+
+def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo: Path | None) -> int:
+    """`batch --lane-paths`: every path any commit of `<base>..<head>` touched (git log, so a file added then deleted
+    still counts; plus the two-dot diff) must lie within the task's Files. Exit 0 = `Within Task <id>'s files: <k>
+    paths.`; 1 = `Outside Task <id>'s files:` and each path a line; 2 = usage, unknown task, bad range, not a repo."""
+    if not task_id or not range_text or range_text.startswith('-') or '..' not in range_text:
+        print(LANE_USAGE)
+        return 2
+    try:
+        plan_path = plan if plan.is_absolute() else folder / plan
+        try:
+            text = plan_path.read_bytes().decode('utf-8')
+        except (OSError, UnicodeDecodeError) as error:
+            raise _Stop(f'Cannot read the plan {plan}: {error}') from None
+        found = [task for task in parse_plan(text)[0] if task.id == task_id]
+        if not found:
+            raise _Stop(f'Task {task_id} is not in the plan {plan}.')
+        top = _top(folder if repo is None else (repo if repo.is_absolute() else folder / repo))
+        changed = _changed(top, range_text)
+    except _Stop as stop:
+        print(str(stop))
+        return 2
+    outside = outside_paths(found[0], changed)
+    if outside:
+        print(chr(10).join([f"Outside Task {task_id}'s files:", *outside]))
+        return 1
+    print(f"Within Task {task_id}'s files: {len(changed)} paths.")
+    return 0
+
+
+def _changed(top: Path, range_text: str) -> set[str]:
+    """Paths touched in the range: the union of its commits' names and the two-dot diff, renames as delete + add."""
+    changed: set[str] = set()
+    for args in (('log', '-z', '--name-only', '--no-renames', '--format=', range_text, '--'),
+                 ('diff', '-z', '--name-only', '--no-renames', range_text, '--')):
+        ran = _git(top, *args)
+        if ran.returncode != 0:
+            raise _Stop(f'Bad range {range_text}: {_text(ran.stderr)}')
+        changed |= _nul_list(ran.stdout)
+    return changed
 
 
 def _pass_line(batch: Batch, tasks: list[PlanTask], test_paths: list[list[str]] | None) -> str:

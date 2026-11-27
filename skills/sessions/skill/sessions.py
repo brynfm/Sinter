@@ -220,7 +220,7 @@ from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_seen import run_seen
-from sessions_lanes import run_batch
+from sessions_lanes import run_batch_command
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -550,7 +550,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'seen':
         return run_seen(root, env, now, args.session)
     if args.command == 'batch':
-        return run_batch(Path.cwd(), Path(args.plan))
+        return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -880,6 +880,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                  'once; each task\'s `**Files:**` names Create/Modify/Test paths) and '
                                                  'print the run-and-land steps; read-only')
     batching.add_argument('plan', help='the plan file (markdown)')
+    batching.add_argument('--lane-paths', action='store_true',
+                          help="list a lane's changed paths, refuse any outside the task's Files: "
+                               '<plan> <task id> <base>..<head>')
+    batching.add_argument('task', nargs='?', help='with --lane-paths: the task id')
+    batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
+    batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
