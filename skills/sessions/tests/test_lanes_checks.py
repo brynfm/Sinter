@@ -358,6 +358,17 @@ def test_b4_bare_name():
                                  f"it from the repo root."]
 
 
+def test_b4_backslash_root_or_dotdot_span_refused():
+    # review N4, T2c-m3: a backslash, a leading / or a .. segment can spell one file two ways; each refuses.
+    cases = [('tools/sub' + chr(92) + 'x.py', ' holds a backslash; write it with / from the repo root.'),
+             ('/x.py', ' starts with /; name it from the repo root.'),
+             ('tools/../lib/new.py', ' holds a .. segment; name it from the repo root.')]
+    for span, fault in cases:
+        text = plan(task('1', [('Modify', 'tools/alpha.py'), ('Create', span)]), beta())
+        number = line_of(text, code(span))
+        assert only(check(text)) == [f"Batch 1: Task 1's Create {code(span)} (line {number}){fault}"], span
+
+
 def test_b4_no_spans():
     text = plan(alpha(), task('2', [], 'Only prose here.'))
     heading = line_of(text, '### Task 2')
