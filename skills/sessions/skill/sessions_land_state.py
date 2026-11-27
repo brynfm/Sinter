@@ -163,6 +163,15 @@ def lane_tree(main: Path, agent: str) -> Path | None:
     return None
 
 
+def on_batch_ref(main: Path, record: BatchRecord) -> None:
+    """Main's tree is on the branch the batch opened on; another branch or a detached HEAD stops for the owner."""
+    symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
+    ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
+    if symbolic.returncode != 0 or ref != record.ref:
+        raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the batch '
+                           f'opened on {record.ref}: stop for the owner (ruling Q3).')
+
+
 # -- the snapshot -----------------------------------------------------------------------------------
 
 

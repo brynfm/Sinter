@@ -15,8 +15,8 @@ from pathlib import Path
 from sessions_base import Refusal
 from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
-                                 land_lock, landing_line, lane_branch, lane_tree, main_tree, plan_key, read_record,
-                                 run_git, snapshot, this_batch, write_record)
+                                 land_lock, landing_line, lane_branch, lane_tree, main_tree, on_batch_ref, plan_key,
+                                 read_record, run_git, snapshot, this_batch, write_record)
 from sessions_lanes import LaneRules, load_lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
@@ -186,7 +186,7 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
     common = common_dir(main)
     with land_lock(common, f'land --accept {plan} {number}', now):
         record = this_batch(common, plan, number)
-        _on_batch_ref(main, record)
+        on_batch_ref(main, record)
         if not _is_ancestor(main, record.head, 'HEAD'):
             raise LandError(1, f'Main was reset or rewritten: {record.head} is not an ancestor of HEAD: stop for the '
                                'owner (ruling Q3).')
@@ -223,7 +223,7 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
         for task in given_up:
             if task not in tasks:
                 raise LandError(2, f'--given-up {task}: Task {task} is not in Batch {number} ({", ".join(tasks)}).')
-        _on_batch_ref(main, record)
+        on_batch_ref(main, record)
         _no_pending(record, plan)
         landed = abandoned = 0
         gone: list[str] = []
@@ -250,15 +250,6 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
             landed += 1
         write_record(common, None)
         return NL.join([f'Batch {number} closed: {landed} landed, {abandoned} given up.', *gone])
-
-
-def _on_batch_ref(main: Path, record: BatchRecord) -> None:
-    """Main's tree is on the branch the batch opened on; another branch or a detached HEAD stops for the owner."""
-    symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
-    ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
-    if symbolic.returncode != 0 or ref != record.ref:
-        raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the batch '
-                           f'opened on {record.ref}: stop for the owner (ruling Q3).')
 
 
 def _is_ancestor(main: Path, commit: str, of: str) -> bool:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import sessions
+import sessions_external
 import sessions_land_state
 from helpers import NOW, fresh_repo, git, patch_all
 
@@ -35,12 +36,14 @@ def _inside(path, root):
 def land_stays_in_tmp(tmp_path, monkeypatch):
     """Every git run, record write and lock of the land modules names a folder under tmp_path, and the main tree found
     lies there too: a test never reaches the real repo. conftest's GIT_CEILING_DIRECTORIES keeps git itself from
-    finding a repository above tmp_path's parent, so checking the argument suffices."""
+    finding a repository above tmp_path's parent, so checking the argument suffices. The private-names list is read
+    only from a project there too: a test never opens the real one."""
     root = tmp_path.resolve()
     real_git = sessions_land_state.run_git
     real_write = sessions_land_state.write_record
     real_lock = sessions_land_state.land_lock
     real_main = sessions_land_state.main_tree
+    real_names = sessions_external.private_names
 
     def run_git(folder, *args, **options):
         _inside(folder, root)
@@ -59,10 +62,15 @@ def land_stays_in_tmp(tmp_path, monkeypatch):
         _inside(found, root)
         return found
 
+    def private_names(project):
+        _inside(project, root)
+        return real_names(project)
+
     patch_all(monkeypatch, 'run_git', run_git)
     patch_all(monkeypatch, 'write_record', write_record)
     patch_all(monkeypatch, 'land_lock', land_lock)
     patch_all(monkeypatch, 'main_tree', main_tree)
+    patch_all(monkeypatch, 'private_names', private_names)
 
 
 @dataclass
