@@ -25,6 +25,11 @@ PUSH_SECONDS = 600
 NO_URL = 'Set the shared URL first: git config --local cide.sharedUrl <url>'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
 NOTHING_PUSHED = 'Publish: nothing pushed (a check failed).'
+RECREATED = f'After the shared repo is recreated: git update-ref -d {SHARED_REF}'
+# The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
+CHECK_FILES = ('cidelib/publish.py', 'cidelib/publish_checks.py', 'cidelib/pack.py',
+               'skills/sessions/skill/prepush_scan.py')
+CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
 
@@ -128,16 +133,25 @@ def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], 
           allow_binary: list[str], new_top: list[str], now: datetime) -> tuple[int, list[str]]:
     """Spec D3 1-8 after the URL checks."""
     good, provenance_reasons = provenance(cide, canary)  # good read once: every later step takes this hash
+    _refuse_checks_differ(cide, good)
     c4 = checks.mask_reasons(provenance_reasons, names, terms)
     remote = _heads(_ls_remote(cide, url))
     tip = _fetch_shared(cide, url, remote)
+    others = [ref for ref in remote if ref != 'HEAD']
+    if tip is None and others:
+        raise Refusal(f'Refused: the shared repo is not empty ({others[0]}): a first publish needs an empty repo.')
     c7 = checks.tip_is_publish(cide, tip, names=names, terms=terms)
     if c7:
-        return 1, [*_check_lines('C7', c7), NOTHING_PUSHED]
+        return 1, [*_check_lines('C7', c7), RECREATED, NOTHING_PUSHED]
     tree, ignored = checks.build_tree(cide, good)
     if tip is not None and tree == _resolve(cide, f'{tip}^{{tree}}', 'tree'):
         lines = [f'Publish: nothing new (shared at {tip})']
-        return (1, lines + _check_lines('C4', c4)) if c4 else (0, lines)
+        shared_good = remote.get(GOOD_REF)
+        if shared_good != tip:
+            lines.append(f'Publish: shared good is {"at " + shared_good if shared_good else "missing"}, not at main '
+                         f'{tip}: whatever follows good stays behind. Publish never moves it alone; push it by hand: '
+                         f'git push <shared URL> {tip}:{GOOD_REF}')
+        return (1, lines + _check_lines('C4', c4)) if c4 or shared_good != tip else (0, lines)
     message = checks.publish_message(now, good)
     new = _commit(cide, tree, tip, message, now)
     o = checks.Outgoing(cide, new, good, tip, ignored, message, now)
@@ -154,15 +168,19 @@ def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], 
     if not apply:
         return 0, [*lines, _apply_line(cide, allow_binary, new_top)]
     _push_if_clean(reasons, url, new, repo=cide)
-    try:
-        checks.run_git(cide, 'update-ref', '-m', 'cide publish', SHARED_REF, new, tip or '')
-    except Refusal as refusal:
-        raise Refusal(f'Published {new}, but {SHARED_REF} was not moved ({refusal}): the next publish fetches it.')
-    added, changed, removed = totals
+    added, changed, removed = totals  # pushed: permanent; from here a failure still names the publish (I2)
     lines.append(f'Publish: {new} from good {good[:7]} ({added} added, {changed} changed, {removed} removed). '
                  'Check: pass')
-    if tip is None:
-        lines += _confirm_first(cide, url, new)
+    try:
+        try:
+            checks.run_git(cide, 'update-ref', '-m', 'cide publish', SHARED_REF, new, tip or '')
+        except Refusal as refusal:
+            raise Refusal(f'{SHARED_REF} was not moved ({refusal}): the next publish fetches it.')
+        if tip is None:
+            lines += _confirm_first(cide, url, new)
+    except Refusal as refusal:
+        after = f'Published {new}; the check after it failed: {str(refusal).removeprefix("Refused: ")}'
+        return 1, [*lines, *checks.mask_reasons([after], names, terms)]
     return 0, lines
 
 
@@ -217,6 +235,8 @@ def _shared_url(cide: Path) -> str | None:
         raise Refusal(f'Refused: {key} is set {len(values)} times; keep one.')
     if values[0].startswith('-'):
         raise Refusal(f'Refused: {key} starts with "-": git would read it as an option.')
+    if values[0] in checks.run_git(cide, 'remote').decode('utf-8', 'replace').split():
+        raise Refusal(f'Refused: {key} is "{values[0]}", the name of a remote here: set the URL itself.')
     return values[0]
 
 
@@ -262,7 +282,20 @@ def _network(cide: Path, args: list[str], timeout: int, what: str) -> process.Ra
 
 
 def _first_line(text: str, code: int) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), f'exit {code}')
+    """The cause: first line starting `!`, `error:`, `fatal:`, `remote:` (git often leads with `To`/`From <url>`);
+    else the first line."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return next((line for line in lines if line.startswith(CAUSE_PREFIXES)), lines[0] if lines else f'exit {code}')
+
+
+def _refuse_checks_differ(cide: Path, good: str) -> None:
+    """N2: the work tree's check files equal good's (content, after git's filters); no optional index lock."""
+    out = checks.run_git(cide, 'diff', '--name-only', '--no-ext-diff', '--no-textconv', good, '--', *CHECK_FILES,
+                         extra_env={'GIT_OPTIONAL_LOCKS': '0'})
+    differ = out.decode('utf-8', 'replace').split()
+    if differ:
+        raise Refusal(f'Refused: the publish checks in this work tree differ from good ({", ".join(differ)}): '
+                      'commit and install first, so the checks that run are the ones good holds.')
 
 
 def _ls_remote(cide: Path, url: str, *patterns: str, symref: bool = False) -> list[tuple[str, str]]:
@@ -290,7 +323,7 @@ def _fetch_shared(cide: Path, url: str, remote: dict[str, str]) -> str | None:
     ran = _network(cide, ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--no-tags', '--no-prune',
                           '--no-recurse-submodules', url, f'{MAIN_REF}:{SHARED_REF}'], FETCH_SECONDS, 'fetch')
     if ran.code != 0:
-        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}')
+        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}. {RECREATED}')
     tip = _resolve(cide, SHARED_REF)
     if tip != seen:
         raise Refusal(f'Refused: shared main moved during publish ({seen} listed, {tip} fetched): run it again.')
@@ -359,6 +392,6 @@ def _confirm_first(cide: Path, url: str, new: str) -> list[str]:
     """First publish: both refs on shared are the new commit; the default-branch line when HEAD is not main."""
     found = _heads(_ls_remote(cide, url))
     if found.get(MAIN_REF) != new or found.get(GOOD_REF) != new:
-        raise Refusal(f'Published, but the shared repo does not show main and good at {new}: check it by hand.')
+        raise Refusal(f'the shared repo does not show main and good at {new}: check it by hand.')
     symref = _ls_remote(cide, url, 'HEAD', symref=True)
     return [] if (f'ref: {MAIN_REF}', 'HEAD') in symref else [DEFAULT_BRANCH]

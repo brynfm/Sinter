@@ -603,3 +603,223 @@ def test_host_name_is_the_invented_one(world):
     terms = publish._terms(world.home, ENV, str(world.shared), [])
     redirected = socket.gethostname() == HOST and ('host name', HOST) in terms
     assert redirected
+
+
+def publish_commit_by_hand(w, when, parent=None):
+    """A commit shaped as publish makes it (identity, message), made by plumbing: not the code under test."""
+    good = git(w.home, 'rev-parse', 'refs/heads/good')
+    tree, _ = checks.build_tree(w.home, good)
+    stamp = f'{int(when.timestamp())} +0000'
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 'CIDE', 'GIT_AUTHOR_EMAIL': 'cide@example.invalid',
+           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'CIDE', 'GIT_COMMITTER_EMAIL': 'cide@example.invalid',
+           'GIT_COMMITTER_DATE': stamp}
+    return git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, *(['-p', parent] if parent else []),
+               '-F', '-', env=env, stdin=checks.publish_message(when, good).encode('utf-8'))
+
+
+def test_failure_after_first_push_names_the_publish(fresh, monkeypatch):
+    """I2: the push is done and permanent; a failed read-back must not read as nothing happened."""
+    calls = []
+    real = process.run_bounded
+
+    def spy(args, **kwargs):
+        calls.append(list(args))
+        return None if 'ls-remote' in args and pushes(calls) else real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', spy)
+    code, lines = run(fresh, apply=True)
+    new = heads(fresh)['refs/heads/main']
+    assert code == 1, lines
+    assert [line for line in lines if line.startswith(f'Publish: {new} from good ')], lines
+    assert lines[-1] == (f'Published {new}; the check after it failed: git ls-remote did not run or did not '
+                         f'finish within {publish.LS_REMOTE_SECONDS} s.'), lines
+
+
+def test_update_ref_failure_after_push_names_the_publish(world, monkeypatch):
+    """T3-M4 with I2: the push landed, the home copy of shared main did not move."""
+    old = tip(world)
+    advance(world, BENIGN)
+    real = checks.run_git
+
+    def spy(repo, *args, **kwargs):
+        if args[:1] == ('update-ref',):
+            raise Refusal('git update-ref failed: a stand-in failure')
+        return real(repo, *args, **kwargs)
+    monkeypatch.setattr(checks, 'run_git', spy)
+    code, lines = run(world, apply=True)
+    new = tip(world)
+    assert code == 1 and new != old, lines
+    assert [line for line in lines if line.startswith(f'Publish: {new} from good ')], lines
+    assert lines[-1].startswith(f'Published {new}; the check after it failed: {publish.SHARED_REF} was not moved'), lines
+    assert git(world.home, 'rev-parse', publish.SHARED_REF) == old
+
+
+def test_first_publish_refused_when_shared_holds_another_branch(fresh, monkeypatch):
+    """I3: a repo made with a README on a default branch not named main is not empty."""
+    seed = git(fresh.home, 'commit-tree', 'HEAD^{tree}', '-m', 'readme by the host')  # the fixture identity
+    git(fresh.home, 'push', '-q', str(fresh.shared), f'{seed}:refs/heads/trunk')
+    git(fresh.shared, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')
+    calls = network_calls(monkeypatch)
+    before = state(fresh)
+    code, lines = run(fresh, apply=True)
+    assert (code, lines) == (1, ['Refused: the shared repo is not empty (refs/heads/trunk): a first publish needs an '
+                                 'empty repo.'])
+    assert pushes(calls) == [] and state(fresh) == before
+
+
+@pytest.mark.parametrize('case', ['missing', 'behind'])
+def test_nothing_new_but_shared_good_not_at_main(world, case):
+    """N1: consumers gated on shared good stay stale; publish says so and leaves the repair to a hand push."""
+    if case == 'missing':
+        git(world.shared, 'update-ref', '-d', 'refs/heads/good')
+        stale = 'missing'
+    else:
+        stale = tip(world)
+        advance(world, BENIGN)
+        assert run(world, apply=True)[0] == 0
+        git(world.shared, 'update-ref', 'refs/heads/good', stale)
+        stale = f'at {stale}'
+    shared_tip = tip(world)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and lines[0] == f'Publish: nothing new (shared at {shared_tip})', lines
+    assert lines[1] == (f'Publish: shared good is {stale}, not at main {shared_tip}: whatever follows good stays '
+                        'behind. Publish never moves it alone; push it by hand: git push <shared URL> '
+                        f'{shared_tip}:refs/heads/good'), lines
+    assert state(world) == before
+
+
+def test_first_line_prefers_the_cause():
+    """T3-M1: git's first stderr line is often To or From and the URL; the cause comes later."""
+    nl = chr(10)
+    rejected = ' ! [rejected]        main -> main (fetch first)'
+    text = nl.join(['To C:/x/shared.git', rejected, 'error: failed to push some refs', ''])
+    assert publish._first_line(text, 1) == rejected.strip()
+    text = nl.join(['From C:/x/shared.git', 'fatal: could not read from remote', ''])
+    assert publish._first_line(text, 128) == 'fatal: could not read from remote'
+    assert publish._first_line(nl.join(['remote: refused by the hook', 'To C:/x']), 1) == 'remote: refused by the hook'
+    assert publish._first_line(nl.join(['error: one', 'fatal: two']), 1) == 'error: one'
+    assert publish._first_line('plain words' + nl, 1) == 'plain words'
+    assert publish._first_line('', 2) == 'exit 2'
+
+
+def test_shared_main_rewritten_refused_by_fetch_and_ref_kept(world):
+    """N5, T3-M3: shared main replaced by a publish commit not descended from the one fetched before: the fetch (no
+    plus refspec) refuses, the home copy stays, and the line says how to start over after a recreate."""
+    old = tip(world)
+    other = publish_commit_by_hand(world, NOW)
+    git(world.home, 'push', '-q', '--force', str(world.shared), f'{other}:refs/heads/main', f'{other}:refs/heads/good')
+    advance(world, BENIGN)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: git fetch of shared main failed: '), lines
+    assert lines[0].endswith(publish.RECREATED), lines
+    assert state(world) == before and before[1] == old
+
+
+def test_foreign_tip_names_the_recreate_step(world):
+    """T3-M3: a foreign tip on shared is permanent; the way out is a recreated repo and a dropped home copy."""
+    old = tip(world)
+    foreign = git(world.home, 'commit-tree', f'{old}^{{tree}}', '-p', old, '-m', 'written by hand')
+    git(world.home, 'push', '-q', str(world.shared), f'{foreign}:refs/heads/main')
+    code, lines = run(world, apply=True)
+    assert code == 1 and publish.RECREATED in lines, lines
+    assert publish.RECREATED == f'After the shared repo is recreated: git update-ref -d {publish.SHARED_REF}'
+
+
+@pytest.mark.parametrize('name', ['origin', 'blank'])
+def test_shared_url_naming_a_remote_refused(world, monkeypatch, name):
+    """T3-M6: git takes a remote name for that remote: publish and audit would read or push there."""
+    if name == 'blank':  # a remote with no URL at all
+        git(world.home, 'config', '--local', 'remote.blank.fetch', '+refs/heads/*:refs/remotes/blank/*')
+    git(world.home, 'config', '--local', 'cide.sharedUrl', name)
+    advance(world, BENIGN)
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    for audit in (False, True):
+        code, lines = run(world, apply=not audit, audit=audit)
+        assert code == 1 and lines == [f'Refused: cide.sharedUrl is "{name}", the name of a remote here: set the '
+                                       'URL itself.'], lines
+    assert calls == [] and state(world) == before
+
+
+def test_no_shared_main_but_home_copy_refused(fresh, monkeypatch):
+    """T3-M4: Recovery rests on it: a recreated or wrong repo is never taken for a first publish."""
+    git(fresh.home, 'update-ref', publish.SHARED_REF, 'refs/heads/good')
+    calls = network_calls(monkeypatch)
+    before = state(fresh)
+    code, lines = run(fresh, apply=True)
+    assert code == 1 and len(lines) == 1 and f'git update-ref -d {publish.SHARED_REF}' in lines[0], lines
+    assert pushes(calls) == [] and state(fresh) == before
+
+
+def test_shared_main_moved_between_list_and_fetch_refused(world, monkeypatch):
+    old = tip(world)
+    advance(world, BENIGN)
+    later = publish_commit_by_hand(world, NOW, parent=old)
+    calls = []
+    real = process.run_bounded
+
+    def spy(args, **kwargs):
+        calls.append(list(args))
+        if 'fetch' in args:  # shared moves after ls-remote listed it, before the fetch
+            git(world.home, 'push', '-q', str(world.shared), f'{later}:refs/heads/main')
+        return real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', spy)
+    code, lines = run(world, apply=True)
+    assert (code, lines) == (1, [f'Refused: shared main moved during publish ({old} listed, {later} fetched): run it '
+                                 'again.'])
+    assert pushes(calls) == [] and tip(world) == later
+
+
+def test_nothing_new_with_a_c4_reason_exits_1(world):
+    shared_tip = tip(world)
+    before = state(world)
+    code, lines = run(world, apply=True, canary=False)
+    assert code == 1 and lines[0] == f'Publish: nothing new (shared at {shared_tip})' and fail_lines(lines, 'C4'), lines
+    assert state(world) == before
+
+
+def test_push_timeout_says_it_may_have_landed(world, monkeypatch):
+    advance(world, BENIGN)
+    real = process.run_bounded
+    monkeypatch.setattr(process, 'run_bounded', lambda args, **kwargs: None if 'push' in args else real(args, **kwargs))
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and len(lines) == 1 and 'may or may not hold' in lines[0], lines
+    assert state(world) == before
+
+
+@pytest.mark.parametrize('case', ['twice', 'dash'])
+def test_shared_url_set_twice_or_option_like_refused(world, monkeypatch, case):
+    if case == 'twice':
+        git(world.home, 'config', '--local', '--add', 'cide.sharedUrl', str(world.shared))
+    else:
+        git(world.home, 'config', '--local', '--unset', 'cide.sharedUrl')
+        with (world.home / '.git' / 'config').open('a', encoding='utf-8') as handle:
+            handle.write(chr(10).join(['[cide]', chr(9) + 'sharedUrl = -oops-an-option', '']))
+    advance(world, BENIGN)
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: cide.sharedUrl '), lines
+    assert calls == [] and state(world) == before
+
+
+def test_first_publish_with_head_on_main_has_no_default_branch_line(fresh):
+    code, lines = run(fresh, apply=True)
+    new = heads(fresh)['refs/heads/main']
+    assert code == 0 and lines[-1].startswith(f'Publish: {new} from good '), lines
+    assert publish.DEFAULT_BRANCH not in lines
+
+
+def test_checks_differing_from_good_refused(world, monkeypatch):
+    """N2: the checks that decide an irreversible push are good's, not a half-edited work tree's."""
+    monkeypatch.setattr(publish, 'CHECK_FILES', ('cide.py',))
+    advance(world, BENIGN)
+    write(world.home, {'cide.py': 'print("half edited")' + chr(10)})  # not committed
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert (code, lines) == (1, ['Refused: the publish checks in this work tree differ from good (cide.py): commit '
+                                 'and install first, so the checks that run are the ones good holds.'])
+    assert calls == [] and state(world) == before
