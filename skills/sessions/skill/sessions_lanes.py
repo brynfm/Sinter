@@ -544,6 +544,12 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
                 ignored: set[str]) -> str | None:
     """The text after a span's name in its refusal, or None when the span is sound."""
     path = span.path
+    if '\\' in path:  # one file two ways on Windows (review N4)
+        return ' holds a backslash; write it with / from the repo root.'
+    if path.startswith('/'):
+        return ' starts with /; name it from the repo root.'
+    if '..' in path.split('/'):
+        return ' holds a .. segment; name it from the repo root.'
     if '/' not in path:
         return ' has no folder; name it from the repo root.'
     if path in ignored:
