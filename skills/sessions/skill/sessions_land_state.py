@@ -1,0 +1,467 @@
+"""land's state layer (landing-gate spec G1-G3, j208): git started one way (run_git), the main tree, the batch record
+`<git common dir>/cide/open-batch.json` and the landing lock beside it, lane trees by branch, the printed lines. Every
+function that writes takes the folder it writes in (the tests check it lies under their temp folder).
+Part of sessions.py, one module per area (j203)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sessions_base import NO_WINDOW, State, process_creation_time, process_state
+from sessions_batch import GIT_SECONDS
+from sessions_lanes import WINDOWS, _fold
+from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
+
+RECORD_VERSION = 1
+STATE_FOLDER = 'cide'  # under the git common dir: every worktree of the repo sees the one record and lock
+RECORD_NAME = 'open-batch.json'
+LOCK_NAME = 'land.lock'
+REPLACE_TRIES = 3  # os.replace or remove on PermissionError (Windows: a reader holds the record)
+REPLACE_PAUSE_SECONDS = 0.1
+LOCK_EMPTY_SECONDS = 30  # an empty or unparsable lock older than this was left by a run that died writing it
+LOCK_PENDING_SECONDS = 1.0  # Windows: the last holder's lock still being deleted, waited this long
+LOCK_PAUSE_SECONDS = 0.05
+AGENT_NAME = re.compile(r'[A-Za-z0-9._-]{1,64}')  # copy of hooks/worktree-create.py NAME: the agent-<id> folder
+LANE_STATES = ('open', 'landed', 'given-up')
+LANDING_KEYS = ('land_base', 'head', 'rebased_from', 'tests', 'time')
+NL = chr(10)
+
+
+class LandError(Exception):
+    """A refusal or fault of land: str() is the text printed (one reason line, or a heading and one path a line),
+    `code` the exit code."""
+
+    def __init__(self, code: int, text: str) -> None:
+        super().__init__(text)
+        self.code = code
+
+
+@dataclass
+class Landing:
+    land_base: str
+    head: str  # the landed tip
+    rebased_from: str
+    tests: str
+    time: str  # now.isoformat(timespec='seconds')
+
+
+@dataclass
+class Lane:
+    task: str
+    agent: str | None
+    owned: list[str]  # sorted distinct span paths, globs kept
+    state: str  # one of LANE_STATES
+    pending: Landing | None  # the whole landing about to happen: a rerun after a kill prints the same line
+    landings: list[Landing]
+
+
+@dataclass
+class BatchRecord:
+    plan: str  # plan_key
+    number: int
+    ref: str
+    base: str
+    head: str
+    snapshot: str
+    lanes: list[Lane]
+
+
+@dataclass(frozen=True)
+class _Holder:
+    pid: int
+    start: int | None
+    command: str
+    time: str
+
+
+# -- git --------------------------------------------------------------------------------------------
+
+
+def run_git(folder: Path, *args: str, mutating: bool = False,
+            data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """git in `folder`, output as bytes; the land modules start git only here. A read is killed after GIT_SECONDS; a
+    mutating run (rebase, its abort, merge) has no timeout (killed mid-way it leaves the tree half done) and auto gc
+    off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer."""
+    command = ['git', '-c', 'gc.auto=0', *args] if mutating else ['git', *args]
+    try:
+        return subprocess.run(command, cwd=folder, capture_output=True, input=data,
+                              stdin=None if data is not None else subprocess.DEVNULL,
+                              timeout=None if mutating else GIT_SECONDS,
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except OSError as error:
+        raise LandError(2, f'Cannot run git in {folder}: {error}') from None
+    except subprocess.TimeoutExpired:
+        raise LandError(2, f'git {" ".join(args[:1])} ran past {GIT_SECONDS} s in {folder}.') from None
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode('utf-8', errors='replace').strip()
+
+
+def main_tree(cwd: Path) -> Path:
+    """The main tree, resolved: the first block of `git worktree list --porcelain`. cwd in a linked worktree ->
+    LandError 2: land moves the main branch, checked out in the main tree only."""
+    top = run_git(cwd, 'rev-parse', '--show-toplevel')
+    if top.returncode != 0 or not _text(top.stdout):
+        raise LandError(2, f'Not a git repository: {cwd}')
+    listed = run_git(cwd, 'worktree', 'list', '--porcelain')
+    blocks = _blocks(_text(listed.stdout)) if listed.returncode == 0 else []
+    if not blocks or 'worktree' not in blocks[0]:
+        raise LandError(2, f'Not a git repository: {cwd}')
+    main = Path(blocks[0]['worktree']).resolve()
+    if _fold(str(Path(_text(top.stdout)).resolve())) != _fold(str(main)):
+        raise LandError(2, f'Run land from the main tree {main}, not a linked worktree.')
+    return main
+
+
+def common_dir(main: Path) -> Path:
+    """The repo's git common dir, resolved: one for every worktree. A relative answer is joined to `main`; no
+    --path-format (git 2.31+)."""
+    ran = run_git(main, 'rev-parse', '--git-common-dir')
+    answer = _text(ran.stdout)
+    if ran.returncode != 0 or not answer:
+        raise LandError(2, f'Not a git repository: {main}')
+    path = Path(answer)
+    return (path if path.is_absolute() else main / path).resolve()
+
+
+def plan_key(plan: Path) -> str:
+    """The record's name for a plan (absolute: callers make it so): resolved posix path, case-folded on Windows."""
+    return _fold(plan.resolve().as_posix())
+
+
+def lane_branch(agent: str) -> str:
+    return BRANCH_PREFIX + AGENT_PREFIX + agent
+
+
+def lane_tree(main: Path, agent: str) -> Path | None:
+    """The worktree on the agent's lane branch, resolved; None when no worktree has it checked out."""
+    ran = run_git(main, 'worktree', 'list', '--porcelain')
+    if ran.returncode != 0:
+        raise LandError(2, f'Not a git repository: {main}')
+    branch = 'refs/heads/' + lane_branch(agent)
+    for block in _blocks(_text(ran.stdout)):
+        if block.get('branch') == branch and 'worktree' in block:
+            return Path(block['worktree']).resolve()
+    return None
+
+
+# -- the batch record -------------------------------------------------------------------------------
+
+
+def _state_folder(common: Path) -> Path:
+    folder = common / STATE_FOLDER
+    try:
+        folder.mkdir(exist_ok=True)
+    except OSError as error:
+        raise LandError(2, f'Cannot create {folder}: {error}') from None
+    return folder
+
+
+def read_record(common: Path) -> BatchRecord | None:
+    """The open batch; None when there is none. Unreadable, malformed or another version -> LandError 2."""
+    path = common / STATE_FOLDER / RECORD_NAME
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise LandError(2, f'Cannot read {path}: {error}') from None
+    try:
+        data = json.loads(raw.decode('utf-8-sig'))
+        if not isinstance(data, dict):
+            raise ValueError('not a JSON object')
+        version = _value(data, 'version', 'the record')
+    except ValueError as error:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        raise LandError(2, f'{path} is not a batch record: {error}') from None
+    if isinstance(version, bool) or not isinstance(version, int) or version != RECORD_VERSION:
+        raise LandError(2, f'{path} has version {json.dumps(version)}; this sessions.py reads version '
+                           f'{RECORD_VERSION}.')
+    try:
+        return _record(data)
+    except ValueError as error:
+        raise LandError(2, f'{path} is not a batch record: {error}') from None
+
+
+def _value(data: object, key: str, where: str) -> Any:
+    if not isinstance(data, dict):
+        raise ValueError(f'{where} is not a JSON object')
+    if key not in data:
+        raise ValueError(f'{where} has no "{key}"')
+    return data[key]
+
+
+def _string(data: object, key: str, where: str) -> str:
+    value = _value(data, key, where)
+    if not isinstance(value, str):
+        raise ValueError(f'{where} "{key}" is not a string')
+    return value
+
+
+def _list(data: object, key: str, where: str) -> list[Any]:
+    value = _value(data, key, where)
+    if not isinstance(value, list):
+        raise ValueError(f'{where} "{key}" is not a list')
+    return value
+
+
+def _landing(data: object, where: str) -> Landing:
+    return Landing(*(_string(data, key, where) for key in LANDING_KEYS))
+
+
+def _lane(data: object, where: str) -> Lane:
+    agent = _value(data, 'agent', where)
+    if agent is not None and not isinstance(agent, str):
+        raise ValueError(f'{where} "agent" is not a string or null')
+    owned = _list(data, 'owned', where)
+    if not all(isinstance(path, str) for path in owned):
+        raise ValueError(f'{where} "owned" holds a non-string')
+    state = _string(data, 'state', where)
+    if state not in LANE_STATES:
+        raise ValueError(f'{where} "state" is {json.dumps(state)}, not one of {", ".join(LANE_STATES)}')
+    pending = _value(data, 'pending', where)
+    landings = _list(data, 'landings', where)
+    return Lane(_string(data, 'task', where), agent, owned, state,
+                None if pending is None else _landing(pending, f'{where}.pending'),
+                [_landing(item, f'{where}.landings[{index}]') for index, item in enumerate(landings)])
+
+
+def _record(data: dict[str, Any]) -> BatchRecord:
+    where = 'the record'
+    number = _value(data, 'number', where)
+    if isinstance(number, bool) or not isinstance(number, int):
+        raise ValueError(f'{where} "number" is not an integer')
+    lanes = _list(data, 'lanes', where)
+    return BatchRecord(_string(data, 'plan', where), number, _string(data, 'ref', where),
+                       _string(data, 'base', where), _string(data, 'head', where), _string(data, 'snapshot', where),
+                       [_lane(lane, f'lanes[{index}]') for index, lane in enumerate(lanes)])
+
+
+def write_record(common: Path, record: BatchRecord | None) -> None:
+    """Write the record, or delete it (None), so a reader sees the old file or the new, never half: a temp file in the
+    same folder, then os.replace. A Windows reader holding it -> REPLACE_TRIES tries, then LandError 75; a folder or
+    temp file this process may not write (sandbox) -> 2 naming it."""
+    folder = _state_folder(common)
+    path = folder / RECORD_NAME
+    if record is None:
+        _retried(lambda: _remove(path), path, 'remove')
+        return
+    temp = folder / f'{RECORD_NAME}.{os.getpid()}.tmp'
+    text = json.dumps({'version': RECORD_VERSION, **asdict(record)}, indent=2) + NL
+    try:
+        with open(temp, 'wb') as handle:
+            handle.write(text.encode('utf-8'))
+            handle.flush()
+            os.fsync(handle.fileno())  # the bytes on disk before the name points at them
+    except OSError as error:
+        _discard(temp)
+        raise LandError(2, f'Cannot write {temp}: {error}') from None
+    try:
+        _retried(lambda: os.replace(temp, path), path, 'replace')
+    finally:
+        _discard(temp)  # already gone after a replace
+
+
+def _remove(path: Path) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
+
+
+def _discard(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        os.remove(path)
+
+
+def _retried(step: Callable[[], None], path: Path, verb: str) -> None:
+    for attempt in range(REPLACE_TRIES):
+        try:
+            step()
+            return
+        except PermissionError:
+            if attempt + 1 < REPLACE_TRIES:
+                time.sleep(REPLACE_PAUSE_SECONDS)
+        except OSError as error:
+            raise LandError(2, f'Cannot {verb} {path}: {error}') from None
+    raise LandError(75, f'{RECORD_NAME} held by another process: {path}; run again.')
+
+
+def this_batch(common: Path, plan: Path, number: int | None = None) -> BatchRecord:
+    """The open batch when it is the plan's (and Batch `number`, when given); else LandError 1."""
+    record = read_record(common)
+    if record is None:
+        raise LandError(1, 'No open batch: sessions.py land --open <plan> <n> first.')
+    if record.plan != plan_key(plan) or (number is not None and record.number != number):
+        raise LandError(1, f'Open batch is Batch {record.number} of {record.plan}: sessions.py land --status.')
+    return record
+
+
+# -- the landing lock -------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def land_lock(common: Path, command: str, now: datetime) -> Iterator[None]:
+    """<common>/cide/land.lock held for the body (spec G2): created exclusive, holding pid, process start, command,
+    time. Another holder -> LandError 75, unless it is in view (owner_in_view: never inside the Bash sandbox) and its
+    process is gone (a reused pid has another start): then taken over, once, and said. Released only while the file
+    still holds this process."""
+    path = _state_folder(common) / LOCK_NAME
+    mine = _Holder(os.getpid(), process_creation_time(os.getpid()), command, now.isoformat(timespec='seconds'))
+    _take(path, mine)
+    try:
+        yield
+    finally:
+        if _holds(path, mine):
+            _discard(path)
+
+
+def _holds(path: Path, mine: _Holder) -> bool:
+    try:
+        seen = _seen(path)
+    except OSError:  # unreadable: left as it is
+        return False
+    holder = _holder(seen[0]) if seen is not None else None
+    return holder is not None and (holder.pid, holder.start) == (mine.pid, mine.start)
+
+
+def _take(path: Path, mine: _Holder) -> None:
+    retried = False
+    pending_until: float | None = None
+    while True:
+        try:
+            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            if retried:  # another run took it between our two tries: it holds it
+                raise _held(path) from None
+            _free(path)
+            retried = True
+        except PermissionError as error:
+            # Windows: the last holder's lock still being deleted (delete pending). No file there: refused (sandbox).
+            if not (WINDOWS and os.path.lexists(path)):
+                raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None
+            pending_until = time.monotonic() + LOCK_PENDING_SECONDS if pending_until is None else pending_until
+            if time.monotonic() >= pending_until:
+                raise LandError(75, _broken(path)) from None
+            time.sleep(LOCK_PAUSE_SECONDS)
+        except OSError as error:
+            raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None
+    try:
+        os.write(handle, json.dumps({'pid': mine.pid, 'start': mine.start, 'command': mine.command,
+                                     'time': mine.time}).encode('utf-8'))
+    except OSError as error:
+        os.close(handle)
+        _discard(path)
+        raise LandError(2, f'Cannot write the landing lock {path}: {error}') from None
+    os.close(handle)
+
+
+def _free(path: Path) -> None:
+    """Remove a lock left by a run that ended, or left empty or broken past LOCK_EMPTY_SECONDS; LandError 75 while it
+    is held. Returns too when it went or changed meanwhile: the caller's one retry then decides."""
+    try:
+        seen = _seen(path)
+    except OSError:
+        raise LandError(75, _broken(path)) from None
+    if seen is None:
+        return
+    raw, _, modified = seen
+    holder = _holder(raw)
+    if holder is None:
+        if time.time() - modified <= LOCK_EMPTY_SECONDS:
+            raise LandError(75, _broken(path))
+        _remove_if_same(path, seen)
+        return
+    if not _ended(holder):
+        raise LandError(75, _held_text(path, holder))
+    if _remove_if_same(path, seen):
+        print(f'Took over the landing lock from pid {holder.pid} ({holder.command}, {holder.time}): it had ended.')
+
+
+def _seen(path: Path) -> tuple[bytes, tuple[int, int, int], float] | None:
+    """The lock's bytes, identity (device, file id, mtime ns) and mtime; None when it is gone."""
+    try:
+        info = path.stat()
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    return raw, (info.st_dev, info.st_ino, info.st_mtime_ns), info.st_mtime
+
+
+def _remove_if_same(path: Path, seen: tuple[bytes, tuple[int, int, int], float]) -> bool:
+    """Remove the lock if it is still the file judged: another run that took it over first has written its own,
+    which this one must not delete. The check and the remove are two calls: the gap between them is the only race."""
+    try:
+        now = _seen(path)
+    except OSError:
+        return False
+    if now is None or now[:2] != seen[:2]:
+        return False
+    try:
+        os.remove(path)
+    except OSError:
+        return False
+    return True
+
+
+def _holder(raw: bytes) -> _Holder | None:
+    try:
+        data = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    pid, start, command, stamp = data.get('pid'), data.get('start'), data.get('command'), data.get('time')
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    if start is not None and (isinstance(start, bool) or not isinstance(start, int)):
+        return None
+    if not isinstance(command, str) or not isinstance(stamp, str):
+        return None
+    return _Holder(pid, start, command, stamp)
+
+
+def _ended(holder: _Holder) -> bool:
+    try:
+        return owner_in_view(holder.pid) and process_state(holder.pid, holder.start) is State.GONE
+    except Exception:  # ctypes or the OS could not answer: held
+        return False
+
+
+def _held(path: Path) -> LandError:
+    try:
+        seen = _seen(path)
+    except OSError:
+        seen = None
+    holder = _holder(seen[0]) if seen is not None else None
+    return LandError(75, _held_text(path, holder) if holder is not None else _broken(path))
+
+
+def _held_text(path: Path, holder: _Holder) -> str:
+    return f'Landing in progress (pid {holder.pid}, {holder.command}): {path}. Run again when it ends.'
+
+
+def _broken(path: Path) -> str:
+    return f'Landing lock {path} is being written or broken: run again; remove it once no land runs.'
+
+
+# -- printed lines ----------------------------------------------------------------------------------
+
+
+def batch_line(record: BatchRecord) -> str:
+    return f'Batch {record.number}: BASE {record.base}; snapshot {record.snapshot}'
+
+
+def landing_line(task: str, landing: Landing) -> str:
+    return (f'Task {task}: landed {landing.land_base}..{landing.head}; rebased {landing.rebased_from} -> '
+            f'{landing.head}; tests: {landing.tests}')
