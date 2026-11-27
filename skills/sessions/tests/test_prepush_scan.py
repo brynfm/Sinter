@@ -112,6 +112,15 @@ def test_scan_passes_ordinary_code():
     assert prepush_scan.scan(text, []) == []
 
 
+def test_normalise_url_forms():
+    """j205: one form per remote, so the shared repo's URL compares equal however it is spelled."""
+    forms = ['https://GitHub.com/A/B.git/', 'git@github.com:a/b', 'ssh://git@github.com/a/b.git',
+             'https://u:t@github.com/a/b']
+    assert [prepush_scan.normalise_url(form) for form in forms] == ['github.com/a/b'] * 4
+    assert prepush_scan.normalise_url('C:/temp/shared.git') == 'c:/temp/shared'  # a drive letter is no scp host
+    assert prepush_scan.SHARED_URL_KEY == 'cide.sharedUrl'
+
+
 def test_private_names_follow_the_pack_format(tmp_path):
     (tmp_path / 'private-names.local.txt').write_text(
         '# a comment line\nQuillon\n!Brask\n~zeph\nMoraine = a colleague  # what text says instead\n\n',

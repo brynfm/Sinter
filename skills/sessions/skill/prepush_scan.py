@@ -38,6 +38,24 @@ KEYS = [
 ]
 
 
+SHARED_URL_KEY = 'cide.sharedUrl'  # j205: git config key holding the shared repo's URL
+_SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://')
+_SCP = re.compile(r'(?:[^/@:]+@)?([^/:]{2,}):')  # git@host:path; one letter before `:` is a Windows drive
+
+
+def normalise_url(url: str) -> str:
+    """One form per remote (j205), so two spellings of one repo compare equal: lowercase; no scheme, no user info
+    (`git@`, `user:token@`); scp form `git@host:path` -> `host/path`; no trailing `/` or `.git`."""
+    text = url.strip().lower()
+    scheme = _SCHEME.match(text)
+    if scheme:
+        text = re.sub(r'^[^/]*@', '', text[scheme.end():])
+    else:
+        scp = _SCP.match(text)
+        if scp:
+            text = f'{scp.group(1)}/{text[scp.end():]}'
+    return text.rstrip('/').removesuffix('.git').rstrip('/')
+
 class GitFailed(Exception):
     pass
 

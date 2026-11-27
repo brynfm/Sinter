@@ -1,0 +1,437 @@
+"""j205 D4/D5 (spec docs/2026-11-27-two-repos-spec.md): the outgoing tree of a publish and the checks before its push
+(cidelib/publish_checks.py). Temp repos under tmp_path only; home and git config redirected; the private-names list
+is a temp file of invented words. Fake keys are built from parts at run time: no key-shaped literal in this file."""
+import gzip
+import io
+import os
+import re
+import shutil
+import subprocess
+import zipfile
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+import helpers  # noqa: F401  (puts the repo root on sys.path)
+from cidelib import pack
+from cidelib import publish_checks as checks
+from cidelib.config import Refusal
+
+ROOT = Path(__file__).resolve().parent.parent
+NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
+EPOCH = int(NOW.timestamp())
+STAMP = '2026-11-27 09:30Z'
+PERSON = 'CIDE <cide@example.invalid>'
+GITHUB = 'ghp_' + 'a' * 36
+BACKSLASH = chr(92)  # no backslash literal: written test text has lost them before
+NAMES = ['zebulon', '~quiddle']
+NAMES_FILE = 'zebulon\n~quiddle = a stand-in\n# a comment line\n'
+IMAGE = bytes(range(256))
+TEMPLATE_FILES = {
+    '.gitignore': 'private-names.local.txt\n',
+    'README.md': 'CIDE readme\n',
+    'cide.py': 'print("cide")\n',
+    'docs/plan.md': 'owner plan\n',
+    'docs/sub/deep.md': 'owner deep\n',
+    'docs/macos-clone.md': 'colleague doc\n',
+    'docs/linux-team-sandbox.md': 'colleague doc\n',
+    'skills/x/docs/notes.md': 'skill notes\n',
+    'skills/x/docs/sub/more.md': 'more notes\n',
+    'skills/x/skill/SKILL.md': 'skill\n',
+    'skills/x/tests/test_y.py': 'def test_y(): pass\n',
+    'mods/docs/design.md': 'mods design\n',
+    'mods/m/main.py': 'main\n',
+    'tests/test_thing.py': 'def test_thing(): pass\n',
+}
+EXPECTED_MARKED = [
+    '/docs/** export-ignore publish-ignore',
+    '/docs/macos-clone.md -export-ignore -publish-ignore',
+    '/docs/linux-team-sandbox.md -export-ignore -publish-ignore',
+    '/skills/*/docs export-ignore publish-ignore',
+    '/skills/*/docs/** export-ignore publish-ignore',
+    '/mods/docs export-ignore publish-ignore',
+    '/mods/docs/** export-ignore publish-ignore',
+]
+
+
+def git(repo, *args, stdin=None, env=None):
+    done = subprocess.run(['git', *args], cwd=repo, input=stdin, capture_output=True, env=env)
+    if done.returncode != 0:
+        raise AssertionError(f'git {args}: {done.stderr.decode(errors="replace")}')
+    return done.stdout
+
+
+def text(repo, *args, stdin=None):
+    return git(repo, *args, stdin=stdin).decode().strip()
+
+
+def isolate(patch, root):
+    config_file = root / 'gitconfig'
+    config_file.write_text('[user]\n\tname = Test Author\n\temail = author@example.invalid\n'
+                           '[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n', encoding='utf-8')
+    home = root / 'home'
+    home.mkdir(exist_ok=True)
+    for name, value in {'HOME': str(home), 'USERPROFILE': str(home), 'GIT_CONFIG_GLOBAL': str(config_file),
+                        'GIT_CONFIG_NOSYSTEM': '1'}.items():
+        patch.setenv(name, value)
+    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
+        patch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(tmp_path_factory, monkeypatch):
+    isolate(monkeypatch, tmp_path_factory.mktemp('gitenv'))
+
+
+def write(repo, files):
+    for name, content in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, str):
+            path.write_text(content, encoding='utf-8', newline='\n')
+        else:
+            path.write_bytes(content)
+
+
+@pytest.fixture(scope='session')
+def template(tmp_path_factory):
+    root = tmp_path_factory.mktemp('template')
+    patch = pytest.MonkeyPatch()  # session scope: env set by hand, the autouse fixture is per test
+    isolate(patch, root)
+    try:
+        repo = root / 'repo'
+        repo.mkdir()
+        git(repo, 'init', '-q', '-b', 'main')
+        shutil.copyfile(ROOT / '.gitattributes', repo / '.gitattributes')  # the real file, read only
+        write(repo, TEMPLATE_FILES)
+        (repo / pack.PRIVATE_NAMES).write_text(NAMES_FILE, encoding='utf-8')
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-q', '-m', 'template')
+    finally:
+        patch.undo()
+    return repo
+
+
+@pytest.fixture
+def repo(template, tmp_path):
+    target = tmp_path / 'repo'
+    shutil.copytree(template, target)
+    return target
+
+
+def head(repo):
+    return text(repo, 'rev-parse', 'HEAD')
+
+
+def commit(repo, files=None, remove=(), message='work'):
+    write(repo, files or {})
+    for name in remove:
+        git(repo, 'rm', '-q', '--', name)
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', message)
+    return head(repo)
+
+
+def tree_paths(repo, treeish):
+    listing = git(repo, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', treeish).decode()
+    return [path for path in listing.split('\0') if path]
+
+
+def publish_message(good):
+    return f'Publish {STAMP}\n\nPublished-from: {good}\n'
+
+
+def raw_commit(repo, tree, parent=None, *, epoch=EPOCH, offset='+0000', extra='', message):
+    """A commit object written byte for byte: the publish name and email, the given time and offset."""
+    lines = [f'tree {tree}', *([f'parent {parent}'] if parent else []),
+             f'author {PERSON} {epoch} {offset}', f'committer {PERSON} {epoch} {offset}']
+    body = '\n'.join(lines) + '\n' + extra + '\n' + message
+    return text(repo, 'hash-object', '-t', 'commit', '-w', '--stdin', stdin=body.encode())
+
+
+def outgoing(repo, good, *, tree=None, shared_tip=None, message=None):
+    built, ignored = checks.build_tree(repo, good)
+    message = publish_message(good) if message is None else message
+    new = raw_commit(repo, tree or built, shared_tip, message=message)
+    return checks.Outgoing(repo=repo, new=new, good=good, shared_tip=shared_tip, ignored=ignored, message=message,
+                           now=NOW)
+
+
+def clean(o, *, names=NAMES, terms=(), allow=(), binary_rule=True):
+    return checks.content_clean(o, list(names), list(terms), list(allow), binary_rule=binary_rule)
+
+
+def content_of(repo, files, *, names=None, terms=(), message=None):
+    """C2 and C3 reasons for the template plus `files`; names from the temp list unless given."""
+    o = outgoing(repo, commit(repo, files), message=message)
+    return clean(o, names=pack._names(repo) if names is None else names, terms=terms)
+
+
+def zipped(members):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+# D5: the outgoing tree
+
+
+def test_build_tree_drops_docs_keeps_colleague_docs(repo):
+    good = head(repo)
+    tree, ignored = checks.build_tree(repo, good)
+    paths = tree_paths(repo, tree)
+    assert sorted(path for path in paths if path.startswith('docs/')) == ['docs/linux-team-sandbox.md',
+                                                                         'docs/macos-clone.md']
+    assert not [path for path in paths if re.match(r'skills/[^/]+/docs/', path)]
+    assert not [path for path in paths if path.startswith('mods/docs/')]
+    for kept in ('tests/test_thing.py', 'skills/x/tests/test_y.py', 'skills/x/skill/SKILL.md', 'mods/m/main.py',
+                 'README.md', '.gitattributes'):
+        assert kept in paths
+    assert ignored == frozenset(tree_paths(repo, good)) - frozenset(paths)
+    assert {'docs/sub/deep.md', 'skills/x/docs/sub/more.md', 'mods/docs/design.md'} <= ignored
+
+
+def test_build_tree_uses_goods_attributes_not_work_tree(repo):
+    good = head(repo)
+    attributes = (repo / '.gitattributes').read_text(encoding='utf-8')
+    write(repo, {'.gitattributes': attributes.replace(' publish-ignore', '') + '/README.md publish-ignore\n',
+                 'docs/.gitattributes': '* -publish-ignore\n'})
+    git(repo, 'add', '.gitattributes')  # staged in the home index too
+    tree, ignored = checks.build_tree(repo, good)
+    paths = tree_paths(repo, tree)
+    assert 'docs/plan.md' not in paths and 'docs/plan.md' in ignored
+    assert 'README.md' in paths and 'README.md' not in ignored
+
+
+def test_build_tree_refuses_on_git_failure(repo):
+    with pytest.raises(Refusal, match='git read-tree failed: fatal'):
+        checks.build_tree(repo, '0' * 40)
+
+
+def test_build_tree_refuses_a_valued_attribute_or_a_local_override(repo):
+    attributes = (repo / '.gitattributes').read_text(encoding='utf-8')
+    valued = commit(repo, {'.gitattributes': attributes + '/README.md publish-ignore=maybe\n'})
+    with pytest.raises(Refusal, match='publish-ignore'):
+        checks.build_tree(repo, valued)
+    good = commit(repo, {'.gitattributes': attributes})
+    local = repo / '.git' / 'info' / 'attributes'
+    local.parent.mkdir(exist_ok=True)
+    local.write_text('/docs/** -publish-ignore\n', encoding='utf-8')
+    with pytest.raises(Refusal, match='info/attributes'):
+        checks.build_tree(repo, good)
+
+
+def test_build_tree_leaves_home_index_and_work_tree(repo):
+    good = head(repo)
+    write(repo, {'staged.txt': 'staged\n'})
+    git(repo, 'add', 'staged.txt')
+    write(repo, {'README.md': 'changed, not staged\n'})
+    quiet = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
+    status_args = ('status', '--porcelain=v1', '-z', '--untracked-files=all')
+    status = git(repo, *status_args, env=quiet)
+    index = (repo / '.git' / 'index').read_bytes()
+    checks.build_tree(repo, good)
+    assert (repo / '.git' / 'index').read_bytes() == index
+    assert git(repo, *status_args, env=quiet) == status
+    assert b'A  staged.txt\0' in status and b' M README.md\0' in status
+    assert (repo / 'README.md').read_text(encoding='utf-8') == 'changed, not staged\n'
+
+
+def test_publish_ignore_only_on_docs():
+    lines = (ROOT / '.gitattributes').read_text(encoding='utf-8').splitlines()
+    rules = [line for line in lines if not line.startswith('#')]
+    assert [line for line in rules if 'publish-ignore' in line] == EXPECTED_MARKED
+    assert len([line for line in lines if line.startswith('#') and 'publish-ignore' in line]) == 1
+    for unchanged in ('/tests export-ignore', '/tests/** export-ignore', '/CLAUDE.md export-ignore',
+                      '/benchmark export-ignore', '/.github export-ignore'):
+        assert unchanged in rules
+
+
+# C1, C1b: tree
+
+
+def test_c1_extra_path_refused(repo):
+    good = head(repo)
+    whole = text(repo, 'rev-parse', f'{good}^{{tree}}')
+    reasons = checks.tree_matches(outgoing(repo, good, tree=whole))
+    assert 'C1 docs/plan.md: in the outgoing tree, not in good minus the ignored paths' in reasons
+    assert checks.tree_matches(outgoing(repo, good)) == []
+
+
+def test_c1_stale_path_refused(repo):
+    stale, _ = checks.build_tree(repo, head(repo))
+    good = commit(repo, {'README.md': 'newer readme\n', 'added.txt': 'added\n'}, remove=['cide.py'])
+    reasons = checks.tree_matches(outgoing(repo, good, tree=stale))
+    assert 'C1 README.md: differs from good (mode, type or object)' in reasons
+    assert 'C1 cide.py: in the outgoing tree, not in good minus the ignored paths' in reasons
+    assert 'C1 added.txt: in good, missing from the outgoing tree' in reasons
+
+
+def test_c1b_new_top_refused_unless_named(repo):
+    first = outgoing(repo, head(repo))
+    assert checks.top_level_known(first, []) == []  # first publish: the plan prints every entry
+    o = outgoing(repo, commit(repo, {'newdir/file.txt': 'new\n'}), shared_tip=first.new)
+    assert 'newdir' in checks.top_level(o) and 'README.md' in checks.top_level(o)
+    assert checks.top_level_known(o, []) == [
+        'C1b newdir: new top-level entry, not in the shared tip; name it with --new-top newdir']
+    assert checks.top_level_known(o, ['newdir']) == []
+
+
+# C2, C3: content
+
+
+def test_c2_utf16_name_found(repo):
+    c2, _ = content_of(repo, {'notes.txt': 'first line\nsecond\nhere is ZEBULON now\n'.encode('utf-16')})
+    assert 'C2 notes.txt:3: private name' in c2
+    assert not [reason for reason in c2 if 'other binary' in reason]  # UTF-16 with its BOM is text
+
+
+def test_c2_name_in_zip_member(repo):
+    c2, _ = content_of(repo, {'pack.zip': zipped({'inner.txt': 'clean\nthe zebulon plan\n'}),
+                              'notes.txt.gz': gzip.compress(b'one\ntwo\nthe quiddle list\n', mtime=0)})
+    assert 'C2 pack.zip!inner.txt:2: private name' in c2
+    assert 'C2 notes.txt.gz (unpacked):3: private name' in c2
+    assert not [reason for reason in c2 if 'other binary' in reason]  # text members: no binary rule
+
+
+def test_c2_name_in_member_name(repo):
+    c2, _ = content_of(repo, {'pack.zip': zipped({'zebulon-notes.txt': 'clean\n'})})
+    assert 'C2 pack.zip!***-notes.txt (member name): private name' in c2
+
+
+def test_c2_binary_member_makes_archive_binary(repo):
+    o = outgoing(repo, commit(repo, {'pack.zip': zipped({'image.bin': IMAGE, 'read.txt': 'clean\n'})}))
+    reason = 'C2 pack.zip: other binary, new or changed since the shared tip; allow with --allow-binary pack.zip'
+    assert reason in clean(o)[0]
+    assert reason not in clean(o, allow=['pack.zip'])[0]
+
+
+def test_c2_name_in_path(repo):
+    c2, _ = content_of(repo, {'notes/zebulon-plan.md': 'clean\n'})
+    assert 'C2 notes/***-plan.md (path): private name' in c2
+
+
+def test_c2_run_time_term_found_with_kind(repo):
+    remote = 'https://github.com/' + 'quorvath/secret-repo.git'
+    env = {'USERNAME': 'qtester', 'COMPUTERNAME': 'QBOX-4471', 'USERPROFILE': 'C:/Users/qtester', 'HOME': ''}
+    terms = checks.run_time_terms(env, repo, [remote])
+    windows_home = BACKSLASH.join(['C:', 'Users', 'qtester'])
+    for term in [('user name', 'qtester'), ('host name', 'QBOX-4471'), ('home path', 'C:/Users/qtester'),
+                 ('home path', windows_home), ('git name', 'Test Author'), ('git email', 'author@example.invalid'),
+                 ('url', 'github.com/quorvath/secret-repo'), ('url owner', 'quorvath')]:
+        assert term in terms
+    assert all(value for _, value in terms)  # empty values dropped: HOME was empty
+    c2, _ = content_of(repo, {'README.md': 'intro\nbuilt on qbox-4471 today\n'}, terms=terms)
+    assert 'C2 README.md:2: run-time term (host name)' in c2
+
+
+def test_c2_short_term_whole_word_only(repo):
+    c2, _ = content_of(repo, {'a.txt': 'the qbxlong word\n', 'b.txt': 'one\nsee qbx here\n'},
+                       terms=[('user name', 'qbx')])
+    assert 'C2 b.txt:2: run-time term (user name)' in c2
+    assert not [reason for reason in c2 if reason.startswith('C2 a.txt')]
+    c2, _ = content_of(repo, {'c.txt': 'theqbxqbxword\n'}, terms=[('user name', 'qbxqbx')])  # 6+: inside words
+    assert 'C2 c.txt:1: run-time term (user name)' in c2
+
+
+def test_c2_missing_list_refused(repo):
+    c2, _ = content_of(repo, {'a.txt': 'clean\n'}, names=[])
+    assert c2 == ['C2 no private-names list']
+    (repo / pack.PRIVATE_NAMES).unlink()
+    c2, _ = content_of(repo, {'b.txt': 'clean\n'})  # names from pack._names: the list is gone
+    assert c2 == ['C2 no private-names list']
+
+
+def test_c2_unknown_binary_refused_unless_allowed(repo):
+    reason = 'C2 img.bin: other binary, new or changed since the shared tip; allow with --allow-binary img.bin'
+    first = outgoing(repo, commit(repo, {'img.bin': IMAGE}))
+    assert reason in clean(first)[0]
+    assert reason not in clean(first, allow=['img.bin'])[0]
+    assert reason not in clean(first, binary_rule=False)[0]
+    later = outgoing(repo, commit(repo, {'other.txt': 'other\n'}), shared_tip=first.new)
+    assert reason not in clean(later)[0]  # the same blob as the shared tip's
+    changed = outgoing(repo, commit(repo, {'img.bin': IMAGE + b'more'}), shared_tip=first.new)
+    assert reason in clean(changed)[0]
+
+
+def test_c2_reason_never_echoes_name(repo):
+    files = {'zebulon/notes.txt': 'see zebulon here\n', 'bigquiddlething.md': 'clean\n',
+             'pack.zip': zipped({'zebulon.txt': 'quiddle inside\n'}), 'host.txt': 'on qhostbox\n',
+             'wide.txt': 'the Zebulon file\n'.encode('utf-16')}
+    c2, c3 = content_of(repo, files, message=f'Publish {STAMP}\n\nfor zebulon\n',
+                        terms=[('host name', 'qhostbox')])
+    assert len(c2) >= 6
+    for reason in c2 + c3:
+        assert 'zebulon' not in reason.lower() and 'quiddle' not in reason.lower() and 'qhostbox' not in reason
+
+
+def test_c3_key_in_message(repo):
+    message = f'Publish {STAMP}\n\ntoken {GITHUB}\n'
+    _, c3 = content_of(repo, {'keyfile.txt': f'one\n{GITHUB}\n', f'k-{GITHUB}.txt': 'x\n'}, message=message)
+    assert 'C3 message:3: GitHub token' in c3
+    assert 'C3 keyfile.txt:2: GitHub token' in c3
+    assert 'C3 k-***.txt (path): GitHub token' in c3
+    assert not [reason for reason in c3 if GITHUB in reason]
+
+
+# C5, C6, C7: identity and reach
+
+
+def test_c5_raw_object_exact(repo):
+    good = head(repo)
+    o = outgoing(repo, good)
+    tree = text(repo, 'rev-parse', f'{o.new}^{{tree}}')
+    expected = (f'tree {tree}\nauthor {PERSON} {EPOCH} +0000\ncommitter {PERSON} {EPOCH} +0000\n\n'
+                + publish_message(good)).encode()
+    assert git(repo, 'cat-file', 'commit', o.new) == expected
+    assert checks.identity_exact(o) == []
+    encoded = raw_commit(repo, tree, extra='encoding ISO-8859-1\n', message=o.message)
+    assert checks.identity_exact(replace(o, new=encoded)) == [f'C5 commit {encoded}: extra header encoding']
+    later = raw_commit(repo, tree, epoch=EPOCH + 3600, message=o.message)  # header time is not the message's
+    assert checks.identity_exact(replace(o, new=later)) == [
+        f'C5 commit {later}: author line differs from the expected',
+        f'C5 commit {later}: committer line differs from the expected']
+    assert 'C5 message: not the publish message for now and good' in checks.identity_exact(
+        replace(o, message='Publish\n'))
+    assert checks.identity_exact(replace(o, now=NOW.replace(tzinfo=None))) == ['C5 now: not an aware UTC time']
+
+
+def test_c5_local_offset_caught(repo):
+    o = outgoing(repo, head(repo))
+    tree = text(repo, 'rev-parse', f'{o.new}^{{tree}}')
+    local = raw_commit(repo, tree, offset='+0100', message=o.message)
+    assert checks.identity_exact(replace(o, new=local)) == [
+        f'C5 commit {local}: author line differs from the expected',
+        f'C5 commit {local}: committer line differs from the expected']
+
+
+def test_c6_private_commit_reachable_refused(repo):
+    good = head(repo)
+    tree, _ = checks.build_tree(repo, good)
+    private = raw_commit(repo, tree, offset='+0100', message='ordinary work\n')
+    shared = raw_commit(repo, tree, private, message=publish_message(good))
+    assert checks.reach_only_publish(outgoing(repo, good, shared_tip=shared)) == [
+        f'C6 commit {private}: not a publish commit']
+    publish_root = raw_commit(repo, tree, message=publish_message(good))
+    assert checks.reach_only_publish(outgoing(repo, good, shared_tip=publish_root)) == []
+    assert checks.reach_only_publish(outgoing(repo, good)) == []  # first publish
+    stray = replace(outgoing(repo, good, shared_tip=private), shared_tip=publish_root)
+    reasons = checks.reach_only_publish(stray)
+    assert f'C6 commit {private}: reachable from new, not from the shared tip' in reasons
+    assert f"C6 commit {publish_root}: in the shared tip's history, not reachable from new" in reasons
+
+
+def test_c7_foreign_tip_refused(repo):
+    good = head(repo)
+    tree, _ = checks.build_tree(repo, good)
+    foreign = raw_commit(repo, tree, offset='+0100', message='ordinary work\n')
+    assert checks.tip_is_publish(repo, foreign) == [f'C7 shared tip {foreign}: not a publish commit']
+    assert not checks.is_publish_commit(repo, foreign)
+    publish = raw_commit(repo, tree, message=publish_message(good))
+    assert checks.is_publish_commit(repo, publish)
+    assert checks.tip_is_publish(repo, publish) == []
+    assert checks.tip_is_publish(repo, None) == []
