@@ -435,3 +435,141 @@ def test_c7_foreign_tip_refused(repo):
     assert checks.is_publish_commit(repo, publish)
     assert checks.tip_is_publish(repo, publish) == []
     assert checks.tip_is_publish(repo, None) == []
+
+
+# Fix round (task-2-review I1, I2, M1, M2, M3)
+
+
+def first_member_data_offset(data):
+    """Where the first zip member's stored bytes start: after its local header, name and extra field."""
+    name_length = int.from_bytes(data[26:28], 'little')
+    extra_length = int.from_bytes(data[28:30], 'little')
+    return 30 + name_length + extra_length
+
+
+def deflate_corrupt_zip():
+    data = bytearray(zipped({'inner.txt': 'clean words ' * 40}))
+    data[first_member_data_offset(data)] = 0x07  # deflate block type 3: reserved, zlib refuses it
+    return bytes(data)
+
+
+def lzma_corrupt_zip():
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_LZMA) as archive:
+        archive.writestr('inner.txt', 'clean words ' * 40)
+    data = bytearray(buffer.getvalue())
+    start = first_member_data_offset(data) + 9  # past the 4-byte LZMA header and 5 property bytes
+    data[start:start + 8] = b'\xff' * 8
+    return bytes(data)
+
+
+def corrupt_gzip():
+    data = bytearray(gzip.compress(b'clean words ' * 40, mtime=0))
+    data[10] = 0x07  # first deflate byte after the 10-byte gzip header
+    return bytes(data)
+
+
+def encrypted_zip():
+    """A zip whose member carries the encrypted flag (general purpose bit 0) in both headers."""
+    data = bytearray(zipped({'inner.txt': 'clean\n'}))
+    data[6] |= 1
+    central = data.find(b'PK\x01\x02')
+    data[central + 8] |= 1
+    return bytes(data)
+
+
+def unreadable(path):
+    return f'C2 {path}: archive not fully readable'
+
+
+def test_c2_corrupt_archive_refused_not_raised(repo):
+    files = {'deflate.zip': deflate_corrupt_zip(), 'lzma.zip': lzma_corrupt_zip(), 'body.gz': corrupt_gzip()}
+    o = outgoing(repo, commit(repo, files))
+    c2, _ = clean(o)
+    for path in files:
+        assert unreadable(path) in c2
+        assert not [reason for reason in c2 if reason.startswith(f'C2 {path}: other binary')]
+
+
+def test_c2_unreadable_archive_not_cleared_by_allow(repo, monkeypatch):
+    nested = zipped({'inner.zip': zipped({'deep.txt': 'clean\n'})})
+    files = {'locked.zip': encrypted_zip(), 'nested.zip': nested,
+             'big.zip': zipped({'a.txt': 'x' * 64, 'b.txt': 'y' * 64}), 'big.gz': gzip.compress(b'z' * 64, mtime=0)}
+    o = outgoing(repo, commit(repo, files))
+    monkeypatch.setattr(checks, 'UNPACK_LIMIT', 32)
+    for allow, binary_rule in ((list(files), True), ((), False)):
+        c2, _ = clean(o, allow=allow, binary_rule=binary_rule)
+        for path in files:
+            assert unreadable(path) in c2
+    monkeypatch.setattr(checks, 'UNPACK_LIMIT', 256 * 1024 * 1024)
+    c2, _ = clean(o)
+    assert unreadable('big.zip') not in c2 and unreadable('big.gz') not in c2
+    image = outgoing(repo, commit(repo, {'pack.zip': zipped({'image.bin': IMAGE})}))
+    assert unreadable('pack.zip') not in clean(image)[0]  # fully read, binary member: plain other binary
+
+
+def test_build_tree_refuses_root_attributes_missing_or_not_a_file(repo):
+    missing = commit(repo, remove=['.gitattributes'])
+    with pytest.raises(Refusal, match='root .gitattributes'):
+        checks.build_tree(repo, missing)
+    restored = commit(repo, {'.gitattributes': (ROOT / '.gitattributes').read_text(encoding='utf-8')})
+    checks.build_tree(repo, restored)
+    target = text(repo, 'hash-object', '-w', '--stdin', stdin=b'elsewhere/attributes')
+    git(repo, 'update-index', '--add', '--cacheinfo', f'120000,{target},.gitattributes')
+    git(repo, 'commit', '-q', '-m', 'attributes as a link')
+    linked = head(repo)
+    assert git(repo, 'ls-tree', linked, '.gitattributes').startswith(b'120000 ')
+    with pytest.raises(Refusal, match='root .gitattributes'):
+        checks.build_tree(repo, linked)
+
+
+@pytest.mark.parametrize('rule', ['* publish-ignore', '* -publish-ignore', '* !publish-ignore',
+                                  '* publish-ignore=kept'])
+def test_build_tree_refuses_publish_ignore_in_other_attributes(repo, rule):
+    good = commit(repo, {'docs/sub/.gitattributes': rule + '\n'})
+    with pytest.raises(Refusal, match='docs/sub/.gitattributes'):
+        checks.build_tree(repo, good)
+
+
+def test_build_tree_allows_other_attributes_without_publish_ignore(repo):
+    good = commit(repo, {'skills/x/.gitattributes': '*.md text eol=lf\n'})
+    _, ignored = checks.build_tree(repo, good)
+    assert 'docs/plan.md' in ignored
+
+
+def test_build_tree_refuses_empty_ignored_set_with_owner_docs(repo):
+    attributes = (ROOT / '.gitattributes').read_text(encoding='utf-8')
+    dropped = commit(repo, {'.gitattributes': attributes.replace(' publish-ignore', '')})
+    with pytest.raises(Refusal, match='docs/'):
+        checks.build_tree(repo, dropped)
+    only_colleague = commit(repo, remove=['docs/plan.md', 'docs/sub/deep.md'])
+    _, ignored = checks.build_tree(repo, only_colleague)  # only the colleague docs under docs/: nothing to drop
+    assert 'docs/plan.md' not in ignored
+
+
+def test_c5_shared_tip_not_a_full_hash(repo):
+    o = outgoing(repo, head(repo))
+    reasons = checks.identity_exact(replace(o, shared_tip='refs/cide/shared/main'))
+    assert reasons == ['C5 shared tip: not a full hash']
+
+
+def test_mask_reasons_masks_names_terms_and_keys():
+    reasons = ['C1 docs/zebulon.md: in good', f'C1 k-{GITHUB}.txt: x', 'C1b bigquiddlething: new', 'C1 qhost.txt: y']
+    masked = checks.mask_reasons(reasons, NAMES, [('host name', 'qhost')])
+    assert masked == ['C1 docs/***.md: in good', 'C1 k-***.txt: x', 'C1b big***thing: new', 'C1 ***.txt: y']
+
+
+def test_every_check_masks_its_reasons(repo):
+    first = outgoing(repo, head(repo))
+    good = commit(repo, {'zebulon-dir/notes.txt': 'clean\n', 'quiddle.txt': 'clean\n'})
+    o = outgoing(repo, good, tree=text(repo, 'rev-parse', f'{first.good}^{{tree}}'), shared_tip=first.new)
+    c1 = checks.tree_matches(o, names=NAMES)
+    assert 'C1 zebulon-dir/notes.txt: in good, missing from the outgoing tree' not in c1
+    assert 'C1 ***-dir/notes.txt: in good, missing from the outgoing tree' in c1
+    built = outgoing(repo, good, shared_tip=first.new)
+    c1b = checks.top_level_known(built, [], names=NAMES)
+    assert 'C1b ***-dir: new top-level entry, not in the shared tip; name it with --new-top ***-dir' in c1b
+    reasons = (c1 + c1b + checks.identity_exact(o, names=NAMES) + checks.reach_only_publish(o, names=NAMES)
+               + checks.tip_is_publish(repo, first.new, names=NAMES))
+    for reason in reasons:
+        assert 'zebulon' not in reason.lower() and 'quiddle' not in reason.lower()

@@ -14,7 +14,7 @@ import socket
 import subprocess
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -37,11 +37,13 @@ DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_D
 # The temp index stays one plain file: no split index, untracked cache, fsmonitor or sparse index.
 INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsmonitor=false', 'index.sparse=false')
 PUBLIC_TERMS = {'cide', 'cide@example.invalid'}  # the publish identity: in every shared commit by design
-TEXT, ZIP, GZIP, BINARY = 'text', 'zip', 'gzip', 'other binary'
+TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
+COLLEAGUE_DOCS = frozenset({'docs/macos-clone.md', 'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
 
 
 @dataclass(frozen=True)
 class Outgoing:
+    """One publish's inputs. new, good, shared_tip: full commit hashes (shared_tip None on the first publish)."""
     repo: Path
     new: str
     good: str
@@ -115,6 +117,34 @@ def _local_attributes_guard(repo: Path) -> None:
         raise Refusal(f'{path} (info/attributes) names {ATTRIBUTE}: only good\'s .gitattributes decides what publishes')
 
 
+def _staged(listing: bytes) -> dict[str, tuple[str, str]]:
+    """`ls-files -s -z` output -> path: (mode, object)."""
+    staged: dict[str, tuple[str, str]] = {}
+    for record in _decode(listing).split('\0'):
+        if not record:
+            continue
+        head, tab, path = record.partition('\t')
+        fields = head.split(' ')
+        if not tab or len(fields) != 3 or fields[2] != '0':
+            raise Refusal(f'git ls-files gave an entry it cannot read: {head[:80]!r}')
+        staged[path] = (fields[0], fields[1])
+    return staged
+
+
+def _attributes_guard(repo: Path, staged: dict[str, tuple[str, str]]) -> None:
+    """Root .gitattributes stays the one exclusion source: it must be a regular file (git ignores a link one,
+    so every doc would publish), and no other .gitattributes in good may name publish-ignore in any form."""
+    if staged.get('.gitattributes', ('', ''))[0] != '100644':
+        raise Refusal('root .gitattributes missing from good or not a regular file (mode 100644): '
+                      'nothing would be held back from publishing')
+    others = {path: object_id for path, (_, object_id) in staged.items()
+              if path != '.gitattributes' and path.rsplit('/', 1)[-1].lower() == '.gitattributes'}
+    blobs = _objects(repo, list(dict.fromkeys(others.values())), 'blob') if others else {}
+    for path, object_id in sorted(others.items()):
+        if ATTRIBUTE.encode() in blobs[object_id]:
+            raise Refusal(f'{path} names {ATTRIBUTE}: only the root .gitattributes decides what publishes')
+
+
 def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
     """Tree of `good` minus every path good's own .gitattributes marks publish-ignore, and those paths."""
     revision = _revision(good)
@@ -124,7 +154,9 @@ def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
         no_attributes = Path(folder).resolve() / 'attributes'  # stands in for core.attributesFile
         no_attributes.write_bytes(b'')
         _index_git(repo, index, 'read-tree', '--no-sparse-checkout', revision)
-        paths = [path for path in _decode(_index_git(repo, index, 'ls-files', '-z')).split('\0') if path]
+        staged = _staged(_index_git(repo, index, 'ls-files', '-s', '-z'))
+        _attributes_guard(repo, staged)
+        paths = list(staged)
         answers = _decode(_index_git(repo, index, 'check-attr', '--cached', '-z', '--stdin', ATTRIBUTE,
                                      stdin=b''.join(_encode(path) + b'\0' for path in paths),
                                      configs=(f'core.attributesFile={no_attributes}',))).split('\0')
@@ -139,6 +171,10 @@ def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
                 ignored.append(path)
             elif value not in ('unset', 'unspecified'):
                 raise Refusal(f'{path}: {ATTRIBUTE} has a value; only set or unset is understood')
+        owner_docs = [path for path in paths if path.startswith('docs/') and path not in COLLEAGUE_DOCS]
+        if not ignored and owner_docs:
+            raise Refusal(f'nothing marked {ATTRIBUTE} while good holds {len(owner_docs)} paths under docs/ '
+                          'besides the colleague docs: root .gitattributes lost its publish-ignore lines?')
         if ignored:
             _index_git(repo, index, 'update-index', '--force-remove', '-z', '--stdin',
                        stdin=b''.join(_encode(path) + b'\0' for path in ignored))
@@ -201,8 +237,13 @@ def is_publish_commit(repo: Path, commit: str) -> bool:
     return _is_publish_raw(_raw_commit(repo, commit))
 
 
-def tree_matches(o: Outgoing) -> list[str]:
-    """C1: the outgoing tree is good's minus the ignored paths, entry for entry (mode, type, object, path)."""
+def tree_matches(o: Outgoing, *, names: Sequence[str] = (), terms: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """C1: the outgoing tree is good's minus the ignored paths, entry for entry (mode, type, object, path).
+    Reasons masked (`mask_reasons`) with the caller's names and terms."""
+    return mask_reasons(_tree_reasons(o), names, terms)
+
+
+def _tree_reasons(o: Outgoing) -> list[str]:
     new = _entries(o.repo, o.new)
     expected = [entry for entry in _entries(o.repo, o.good) if entry.path not in o.ignored]
     if new == expected:
@@ -223,13 +264,14 @@ def top_level(o: Outgoing) -> list[str]:
     return [entry.path for entry in _entries(o.repo, o.new, recursive=False)]
 
 
-def top_level_known(o: Outgoing, new_top: list[str]) -> list[str]:
-    """C1b: a top-level entry the shared tip lacks needs naming (`--new-top`); first publish -> pass."""
+def top_level_known(o: Outgoing, new_top: list[str], *, names: Sequence[str] = (),
+                    terms: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """C1b: a top-level entry the shared tip lacks needs naming (`--new-top`); first publish -> pass. Reasons masked."""
     if o.shared_tip is None:
         return []
     known = {entry.path for entry in _entries(o.repo, o.shared_tip, recursive=False)}
-    return [f'C1b {name}: new top-level entry, not in the shared tip; name it with --new-top {name}'
-            for name in top_level(o) if name not in known and name not in new_top]
+    return mask_reasons([f'C1b {name}: new top-level entry, not in the shared tip; name it with --new-top {name}'
+                         for name in top_level(o) if name not in known and name not in new_top], names, terms)
 
 
 @lru_cache(maxsize=1)
@@ -271,9 +313,10 @@ def _utf16_text(data: bytes) -> str | None:
     return None
 
 
-def _members(data: bytes, kind: str) -> tuple[list[tuple[str, bytes | None]], bool]:
-    """Archive members one level down (name, bytes; None for a folder), and whether it counts as other binary:
-    a binary or archive member, or a part that cannot be read in full."""
+def _members(data: bytes, kind: str) -> tuple[list[tuple[str, bytes | None]], str]:
+    """Archive members one level down (name, bytes; None for a folder), and the archive's state: UNREADABLE when any
+    part went unread (corrupt, encrypted, unknown method, past UNPACK_LIMIT, a nested archive: content no check
+    read, so no --allow-binary may clear it); else BINARY for a binary member, TEXT otherwise."""
     members: list[tuple[str, bytes | None]] = []
     budget = UNPACK_LIMIT
     try:
@@ -293,10 +336,12 @@ def _members(data: bytes, kind: str) -> tuple[list[tuple[str, bytes | None]], bo
                     budget -= len(content)
                     if budget < 0:
                         break
-    except (OSError, EOFError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
-        return members, True  # corrupt, encrypted, unknown method: content unread
-    binary = budget < 0 or any(content is not None and _kind(content) != TEXT for _, content in members)
-    return members, binary
+    except Exception:  # any unpacking error (zlib.error, LZMAError, ...): never raise on content
+        return members, UNREADABLE
+    kinds = {_kind(content) for _, content in members if content is not None}
+    if budget < 0 or kinds & {ZIP, GZIP}:
+        return members, UNREADABLE
+    return members, BINARY if BINARY in kinds else TEXT
 
 
 @dataclass(frozen=True)
@@ -349,12 +394,21 @@ def _text_findings(scanner: ModuleType, data: bytes, lists: _Lists) -> list[tupl
 
 
 def _shown(text: str, scanner: ModuleType, lists: _Lists) -> str:
-    """A path or member name fit for a reason: names, terms and keys masked; undecodable bytes replaced."""
+    """A reason fit to print or relay: names, terms and keys masked (`***`); undecodable bytes replaced."""
     pattern = scanner.private_pattern(lists.every)
     shown = pattern.sub('***', text) if pattern is not None else text
     for _, key in scanner.KEYS:
         shown = key.sub('***', shown)
     return _encode(shown).decode('utf-8', 'replace')
+
+
+def mask_reasons(reasons: Sequence[str], names: Sequence[str] = (),
+                 terms: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """The one mask every check's reasons pass through: names and run-time terms (C2's readings) and keys -> `***`.
+    Keys are masked even with no names."""
+    scanner = _scanner()
+    lists = _lists(list(names), list(terms), scanner)
+    return [_shown(reason, scanner, lists) for reason in reasons]
 
 
 def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], allow_binary: list[str], *,
@@ -378,27 +432,29 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
     shared = {entry.path: entry.object for entry in _entries(o.repo, o.shared_tip)} if o.shared_tip else {}
     blobs = _objects(o.repo, [entry.object for entry in entries if entry.kind == 'blob'], 'blob')
     for entry in entries:
-        where = _shown(entry.path, scanner, lists)
+        where = entry.path  # every reason masked once at the end
         add(f'{where} (path)', plain(_findings(scanner, entry.path, lists)))
         if entry.kind != 'blob':
             continue
         data = blobs[entry.object]
         add(where, list(_text_findings(scanner, data, lists)))
-        kind = _kind(data)
-        binary = kind == BINARY
+        kind = state = _kind(data)
         if kind in (ZIP, GZIP):
-            members, binary = _members(data, kind)
+            members, state = _members(data, kind)
             for member, content in members:
-                inside = f'{where}!{_shown(member, scanner, lists)}' if kind == ZIP else f'{where} (unpacked)'
+                inside = f'{where}!{member}' if kind == ZIP else f'{where} (unpacked)'
                 if kind == ZIP:
                     add(f'{inside} (member name)', plain(_findings(scanner, member, lists)))
                 if content is not None:
                     add(inside, list(_text_findings(scanner, content, lists)))
-        if (binary and binary_rule and shared.get(entry.path) != entry.object
+        if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
+            c2.append(f'C2 {where}: archive not fully readable')
+        elif (state == BINARY and binary_rule and shared.get(entry.path) != entry.object
                 and entry.path not in allow_binary):
             c2.append(f'C2 {where}: other binary, new or changed since the shared tip; allow with --allow-binary {where}')
     add('message', list(_findings(scanner, o.message, lists)))
-    return list(dict.fromkeys(c2)), list(dict.fromkeys(c3))
+    return (list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c2)),
+            list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c3)))
 
 
 def publish_message(now: datetime, good: str) -> str:
@@ -411,13 +467,19 @@ def _headers(head: bytes) -> list[tuple[str, bytes]]:
             for line in head.split(b'\n') if line and not line.startswith(b' ')]
 
 
-def identity_exact(o: Outgoing) -> list[str]:
+def identity_exact(o: Outgoing, *, names: Sequence[str] = (), terms: Sequence[tuple[str, str]] = ()) -> list[str]:
     """C5: the raw commit object is exactly tree, parent (shared tip, if any), author and committer as the publish
-    identity at `now` +0000, blank line, the publish message: no gpgsig, encoding or other header."""
+    identity at `now` +0000, blank line, the publish message: no gpgsig, encoding or other header. Reasons masked."""
+    return mask_reasons(_identity_reasons(o), names, terms)
+
+
+def _identity_reasons(o: Outgoing) -> list[str]:
     if o.now.tzinfo is None or o.now.utcoffset() != timedelta(0):
         return ['C5 now: not an aware UTC time']
     if not FULL_HASH.fullmatch(o.good):
         return ['C5 good: not a full hash']
+    if o.shared_tip is not None and not FULL_HASH.fullmatch(o.shared_tip):
+        return ['C5 shared tip: not a full hash']  # a ref name here would only ever fail as "parent line differs"
     message = publish_message(o.now, o.good)
     reasons = [] if o.message == message else ['C5 message: not the publish message for now and good']
     raw = _raw_commit(o.repo, o.new)
@@ -449,8 +511,14 @@ def identity_exact(o: Outgoing) -> list[str]:
     return reasons or [f'{where}: raw object differs from the expected bytes']
 
 
-def reach_only_publish(o: Outgoing) -> list[str]:
-    """C6: new reaches only the shared tip's history plus itself, and every commit in it is a publish commit."""
+def reach_only_publish(o: Outgoing, *, names: Sequence[str] = (),
+                       terms: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """C6: new reaches only the shared tip's history plus itself, and every commit in it is a publish commit.
+    Reasons masked."""
+    return mask_reasons(_reach_reasons(o), names, terms)
+
+
+def _reach_reasons(o: Outgoing) -> list[str]:
     new = _decode(run_git(o.repo, 'rev-parse', '--verify', f'{_revision(o.new)}^{{commit}}')).strip()
     reached = _decode(run_git(o.repo, 'rev-list', new, '--')).split()
     before = _decode(run_git(o.repo, 'rev-list', _revision(o.shared_tip), '--')).split() if o.shared_tip else []
@@ -464,11 +532,12 @@ def reach_only_publish(o: Outgoing) -> list[str]:
     return reasons
 
 
-def tip_is_publish(repo: Path, tip: str | None) -> list[str]:
-    """C7: the shared tip, when there is one, is a publish commit."""
+def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
+                   terms: Sequence[tuple[str, str]] = ()) -> list[str]:
+    """C7: the shared tip, when there is one, is a publish commit. Reasons masked."""
     if tip is None or is_publish_commit(repo, tip):
         return []
-    return [f'C7 shared tip {tip}: not a publish commit']
+    return mask_reasons([f'C7 shared tip {tip}: not a publish commit'], names, terms)
 
 
 def _global_config(repo: Path, key: str) -> list[str]:
