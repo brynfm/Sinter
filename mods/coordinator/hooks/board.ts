@@ -90,7 +90,7 @@ export type BoardSession = {
   // Absent in older data.
   startedAt?: number | null
   autoClose?: boolean
-  // j209: idle since before the user last looked at it (sessions_board.finished_unseen; seen.json). Absent in older data.
+  // j209: went idle after the user last looked at it (sessions_board.finished_unseen; seen.json). Absent in older data.
   finishedUnseen?: boolean
   triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
   // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
