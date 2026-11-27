@@ -1,0 +1,298 @@
+"""j205 D2/D3 (spec docs/2026-11-27-two-repos-spec.md): `cide.py publish`. One snapshot commit of the canary-proven
+`good` minus the publish-ignore paths, built by plumbing in the home repo; every check (cidelib/publish_checks.py); a
+plan; `--apply` pushes it by URL to the shared repo. Shared history is fast-forward only, so a leak is permanent:
+nothing is pushed unless every check passed. Home index and work tree untouched; no force, no `+` refspec."""
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+
+from cidelib import pack, process
+from cidelib import publish_checks as checks
+from cidelib.config import Refusal
+from cidelib.proven import PROVEN_REFLOG
+
+SHARED_REF = 'refs/cide/shared/main'  # the home repo's copy of shared main; moved only by fetch or a done push
+MAIN_REF = 'refs/heads/main'
+GOOD_REF = 'refs/heads/good'
+GENERIC_TERMS = frozenset({'root', 'user', 'admin', 'administrator', 'localhost', 'runner'})  # leak nothing
+LS_REMOTE_SECONDS = 60
+FETCH_SECONDS = 300
+PUSH_SECONDS = 600
+NO_URL = 'Set the shared URL first: git config --local cide.sharedUrl <url>'
+DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
+NOTHING_PUSHED = 'Publish: nothing pushed (a check failed).'
+PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
+
+
+def run(cide: Path, env: Mapping[str, str], *, apply: bool, audit: bool, canary: bool, allow_binary: list[str],
+        new_top: list[str], now: datetime) -> tuple[int, list[str]]:
+    """The one entry cide.py calls: (exit code, lines)."""
+    if audit and apply:
+        return 1, ['Refused: --audit only reads the shared repo; it takes no --apply.']
+    if audit:
+        return 1, ['Refused: publish --audit is not built yet (j205 task 4).']
+    return publish(cide, env, apply=apply, canary=canary, allow_binary=allow_binary, new_top=new_top, now=now)
+
+
+def publish(cide: Path, env: Mapping[str, str], *, apply: bool, canary: bool, allow_binary: list[str],
+            new_top: list[str], now: datetime) -> tuple[int, list[str]]:
+    names: list[str] = []
+    terms: list[tuple[str, str]] = []
+    try:
+        now = _utc(now)
+        url = _shared_url(cide)
+        if url is None:
+            return 1, [NO_URL]
+        names = pack._names(cide)
+        remotes = _remote_urls(cide)
+        terms = [term for term in checks.run_time_terms(env, cide, [url, *(value for _, value in remotes)])
+                 if term[1].lower() not in GENERIC_TERMS]
+        _refuse_remote_match(url, remotes)
+        return _flow(cide, url, names, terms, apply=apply, canary=canary, allow_binary=allow_binary,
+                     new_top=new_top, now=now)
+    except Refusal as refusal:
+        return 1, checks.mask_reasons([str(refusal)], names, terms)
+
+
+def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
+          allow_binary: list[str], new_top: list[str], now: datetime) -> tuple[int, list[str]]:
+    """Spec D3 1-8 after the URL checks."""
+    good, provenance_reasons = provenance(cide, canary)  # good read once: every later step takes this hash
+    c4 = checks.mask_reasons(provenance_reasons, names, terms)
+    remote = _heads(_ls_remote(cide, url))
+    tip = _fetch_shared(cide, url, remote)
+    c7 = checks.tip_is_publish(cide, tip, names=names, terms=terms)
+    if c7:
+        return 1, [*_check_lines('C7', c7), NOTHING_PUSHED]
+    tree, ignored = checks.build_tree(cide, good)
+    if tip is not None and tree == _resolve(cide, f'{tip}^{{tree}}', 'tree'):
+        lines = [f'Publish: nothing new (shared at {tip})']
+        return (1, lines + _check_lines('C4', c4)) if c4 else (0, lines)
+    message = checks.publish_message(now, good)
+    new = _commit(cide, tree, tip, message, now)
+    o = checks.Outgoing(cide, new, good, tip, ignored, message, now)
+    lines, totals = _plan_lines(o, names, terms)
+    c2, c3 = checks.content_clean(o, names, terms, allow_binary)
+    results = [('C1', checks.tree_matches(o, names=names, terms=terms)),
+               ('C1b', checks.top_level_known(o, new_top, names=names, terms=terms)), ('C2', c2), ('C3', c3),
+               ('C4', c4), ('C5', checks.identity_exact(o, names=names, terms=terms)),
+               ('C6', checks.reach_only_publish(o, names=names, terms=terms)), ('C7', c7)]
+    lines += [line for label, reasons in results for line in _check_lines(label, reasons)]
+    reasons = [reason for _, found in results for reason in found]
+    if reasons:
+        return 1, [*lines, NOTHING_PUSHED]
+    if not apply:
+        return 0, [*lines, _apply_line(cide, allow_binary, new_top)]
+    _push_if_clean(reasons, url, new, repo=cide)
+    try:
+        checks.run_git(cide, 'update-ref', '-m', 'cide publish', SHARED_REF, new, tip or '')
+    except Refusal as refusal:
+        raise Refusal(f'Published {new}, but {SHARED_REF} was not moved ({refusal}): the next publish fetches it.')
+    added, changed, removed = totals
+    lines.append(f'Publish: {new} from good {good[:7]} ({added} added, {changed} changed, {removed} removed). '
+                 'Check: pass')
+    if tip is None:
+        lines += _confirm_first(cide, url, new)
+    return 0, lines
+
+
+def provenance(cide: Path, canary: bool) -> tuple[str, list[str]]:
+    """C4 (spec D3 1): good's full hash, read once, and the reasons it may not publish: newest reflog entry not the
+    canary's proof at that hash, good not an ancestor of main, not the canary machine. No good -> Refusal."""
+    good = _resolve(cide, GOOD_REF)
+    if good is None:
+        raise Refusal(f'Refused: no {GOOD_REF} here: a clean install on the canary sets it (cide.py install --apply).')
+    reasons = [] if canary else ['C4 machine: not the canary (its machine list sets no "canary": true)']
+    newest = checks.run_git(cide, 'reflog', 'show', '-n', '1', '--format=%H%x00%gs', GOOD_REF, '--')
+    entry, _, subject = newest.decode('utf-8', 'replace').strip().partition('\0')
+    if entry != good or subject != PROVEN_REFLOG:
+        reasons.append(f'C4 good {good}: newest reflog entry is not "{PROVEN_REFLOG}" at that hash')
+    bases = checks.run_git(cide, 'merge-base', '--all', good, MAIN_REF, ok=(0, 1)).decode().split()
+    if bases != [good]:
+        reasons.append(f'C4 good {good}: not an ancestor of {MAIN_REF}')
+    return good, reasons
+
+
+def push_args(url: str, new: str) -> list[str]:
+    """The one push: by URL, atomic, two explicit refspecs; no force, no tags, no submodules, no signing."""
+    return ['git', 'push', '--atomic', '--no-follow-tags', '--recurse-submodules=no', '--no-signed', url,
+            f'{new}:{MAIN_REF}', f'{new}:{GOOD_REF}']
+
+
+def _push_if_clean(reasons: list[str], url: str, new: str, *, repo: Path) -> None:
+    """The only caller of the push: any reason -> Refusal, nothing run."""
+    if reasons or not checks.FULL_HASH.fullmatch(new):
+        raise Refusal(f'Refused: {len(reasons)} check reasons or no commit hash; nothing pushed.')
+    ran = process.run_bounded(push_args(url, new), timeout=PUSH_SECONDS, env=_network_env(), cwd=repo)
+    if ran is None:
+        raise Refusal(f'Publish: git push did not run or did not finish within {PUSH_SECONDS} s; the shared repo '
+                      f'may or may not hold {new}: run publish again to see.')
+    if ran.code != 0:
+        raise Refusal(f'Publish: push failed, nothing published: {_first_line(ran.err, ran.code)}')
+
+
+def _utc(now: datetime) -> datetime:
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise Refusal('Refused: the publish time must be an aware time (datetime.now(timezone.utc)), not naive.')
+    return now.astimezone(timezone.utc).replace(microsecond=0)
+
+
+def _shared_url(cide: Path) -> str | None:
+    key = checks._scanner().SHARED_URL_KEY
+    values = checks.run_git(cide, 'config', '--local', '--get-all', key, ok=(0, 1)).decode('utf-8').splitlines()
+    values = [value.strip() for value in values if value.strip()]
+    if not values:
+        return None
+    if len(values) > 1:
+        raise Refusal(f'Refused: {key} is set {len(values)} times; keep one.')
+    if values[0].startswith('-'):
+        raise Refusal(f'Refused: {key} starts with "-": git would read it as an option.')
+    return values[0]
+
+
+def _remote_urls(cide: Path) -> list[tuple[str, str]]:
+    """(remote name, URL) for every remote's url and pushurl, as configured and as git rewrites them (insteadOf)."""
+    listing = checks.run_git(cide, 'config', '-z', '--get-regexp', r'^remote\..+\.(url|pushurl)$', ok=(0, 1))
+    found: list[tuple[str, str]] = []
+    for record in listing.decode('utf-8', 'replace').split('\0'):
+        key, _, value = record.partition('\n')
+        if key:
+            found.append((key[len('remote.'):key.rfind('.')], value))
+    for name in dict.fromkeys(name for name, _ in found):
+        for push in ([], ['--push']):
+            out = checks.run_git(cide, 'remote', 'get-url', *push, '--all', '--', name, ok=(0, 2))
+            found += [(name, line) for line in out.decode('utf-8', 'replace').splitlines() if line.strip()]
+    return found
+
+
+def _refuse_remote_match(url: str, remotes: Sequence[tuple[str, str]]) -> None:
+    target = checks._scanner().normalise_url(url)
+    for name, value in remotes:
+        if checks._scanner().normalise_url(value) == target:
+            raise Refusal(f'Refused: remote {name} has the shared URL: publish pushes by URL alone (spec D2); remove '
+                          'that URL from the remote first.')
+
+
+def _resolve(cide: Path, revision: str, kind: str = 'commit') -> str | None:
+    out = checks.run_git(cide, 'rev-parse', '--verify', '--quiet', f'{revision}^{{{kind}}}', ok=(0, 1))
+    return out.decode().strip() or None
+
+
+def _network_env() -> dict[str, str]:
+    """No prompt; no inherited variable pointing git at another repo, index or object store."""
+    env = {key: value for key, value in os.environ.items() if key.upper() not in checks.DROPPED_VARIABLES}
+    return {**env, **process.NO_PROMPT_ENV, 'GIT_NO_REPLACE_OBJECTS': '1'}
+
+
+def _network(cide: Path, args: list[str], timeout: int, what: str) -> process.Ran:
+    ran = process.run_bounded(['git', *args], timeout=timeout, env=_network_env(), cwd=cide)
+    if ran is None:
+        raise Refusal(f'Refused: git {what} did not run or did not finish within {timeout} s.')
+    return ran
+
+
+def _first_line(text: str, code: int) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), f'exit {code}')
+
+
+def _ls_remote(cide: Path, url: str, *patterns: str, symref: bool = False) -> list[tuple[str, str]]:
+    ran = _network(cide, ['ls-remote', *(['--symref'] if symref else []), url, *patterns], LS_REMOTE_SECONDS, 'ls-remote')
+    if ran.code != 0:
+        raise Refusal('Refused: git ls-remote failed, so the shared repo was not read (never taken for a first '
+                      f'publish): {_first_line(ran.err, ran.code)}')
+    pairs = [line.split('\t', 1) for line in ran.out.splitlines() if '\t' in line]
+    return [(left, right) for left, right in pairs]
+
+
+def _heads(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    return {ref: commit for commit, ref in pairs if checks.FULL_HASH.fullmatch(commit)}
+
+
+def _fetch_shared(cide: Path, url: str, remote: dict[str, str]) -> str | None:
+    """Shared main into SHARED_REF (fast-forward only); its hash, None on a first publish."""
+    local = _resolve(cide, SHARED_REF)
+    seen = remote.get(MAIN_REF)
+    if seen is None:
+        if local is not None:
+            raise Refusal(f'Refused: the shared repo has no main, but {SHARED_REF} is at {local}: is cide.sharedUrl '
+                          f'the repo published before? A new empty repo: git update-ref -d {SHARED_REF} first.')
+        return None
+    ran = _network(cide, ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--no-tags', '--no-prune',
+                          '--no-recurse-submodules', url, f'{MAIN_REF}:{SHARED_REF}'], FETCH_SECONDS, 'fetch')
+    if ran.code != 0:
+        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}')
+    tip = _resolve(cide, SHARED_REF)
+    if tip != seen:
+        raise Refusal(f'Refused: shared main moved during publish ({seen} listed, {tip} fetched): run it again.')
+    return tip
+
+
+def _commit(cide: Path, tree: str, tip: str | None, message: str, now: datetime) -> str:
+    name, email = re.fullmatch(r'(.*) <(.*)>', checks.IDENTITY).groups()
+    stamp = f'{int(now.timestamp())} +0000'
+    identity = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': stamp,
+                'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email, 'GIT_COMMITTER_DATE': stamp}
+    out = checks.run_git(cide, 'commit-tree', tree, *(['-p', tip] if tip else []), '-F', '-',
+                         stdin=message.encode('utf-8'), configs=('commit.gpgsign=false', 'i18n.commitEncoding=UTF-8'),
+                         extra_env=identity)
+    new = out.decode().strip()
+    if not checks.FULL_HASH.fullmatch(new):
+        raise Refusal(f'git commit-tree gave no commit id: {new[:80]!r}')
+    return new
+
+
+def _plan_lines(o: checks.Outgoing, names: list[str], terms: list[tuple[str, str]]
+                ) -> tuple[list[str], tuple[int, int, int]]:
+    """Header, path lines (masked), message line; and (added, changed, removed)."""
+    if o.shared_tip is None:
+        listing = checks.run_git(o.repo, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', o.new)
+        counts: dict[str, int] = {}
+        for path in filter(None, listing.decode('utf-8', 'surrogateescape').split('\0')):
+            counts[path.split('/', 1)[0]] = counts.get(path.split('/', 1)[0], 0) + 1
+        totals = (sum(counts.values()), 0, 0)
+        body = [f'  {entry}: {count} files' for entry, count in counts.items()]
+    else:
+        out = checks.run_git(o.repo, 'diff-tree', '-r', '-z', '--no-renames', '--name-status', o.shared_tip, o.new)
+        fields = out.decode('utf-8', 'surrogateescape').split('\0')
+        fields = fields[:-1] if fields and fields[-1] == '' else fields
+        if len(fields) % 2:
+            raise Refusal('git diff-tree gave output not understood')
+        groups: dict[str, list[str]] = {'added': [], 'changed': [], 'removed': []}
+        for status, path in zip(fields[::2], fields[1::2]):
+            kind = {'A': 'added', 'D': 'removed', 'M': 'changed', 'T': 'changed'}.get(status)
+            if kind is None:
+                raise Refusal(f'git diff-tree gave status {status!r}, not understood')
+            groups[kind].append(path)
+        totals = (len(groups['added']), len(groups['changed']), len(groups['removed']))
+        body = [f'  {kind} {path}' for kind, paths in groups.items() for path in paths]
+    head = (f'Publish plan: {totals[0]} added, {totals[1]} changed, {totals[2]} removed vs shared '
+            f'{o.shared_tip or "none"}')
+    return [head, *checks.mask_reasons(body, names, terms), f'Message: {o.message.splitlines()[0]}'], totals
+
+
+def _check_lines(label: str, reasons: list[str]) -> list[str]:
+    if not reasons:
+        return [f'{label} pass']
+    return [f'{label} FAIL {reason[len(label) + 1:] if reason.startswith(label + " ") else reason}'
+            for reason in reasons]
+
+
+def _apply_line(cide: Path, allow_binary: list[str], new_top: list[str]) -> str:
+    def quoted(value: str) -> str:
+        return value if PLAIN_ARGUMENT.fullmatch(value) else f'"{value}"'
+    flags = [*(f'--allow-binary {quoted(path)}' for path in allow_binary),
+             *(f'--new-top {quoted(name)}' for name in new_top)]
+    return ' '.join([f'Apply: python "{(Path(cide).resolve() / "cide.py").as_posix()}" publish --apply', *flags])
+
+
+def _confirm_first(cide: Path, url: str, new: str) -> list[str]:
+    """First publish: both refs on shared are the new commit; the default-branch line when HEAD is not main."""
+    found = _heads(_ls_remote(cide, url))
+    if found.get(MAIN_REF) != new or found.get(GOOD_REF) != new:
+        raise Refusal(f'Published, but the shared repo does not show main and good at {new}: check it by hand.')
+    symref = _ls_remote(cide, url, 'HEAD', symref=True)
+    return [] if (f'ref: {MAIN_REF}', 'HEAD') in symref else [DEFAULT_BRANCH]
