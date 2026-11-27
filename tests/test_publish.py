@@ -466,6 +466,86 @@ def test_audit_with_apply_refused(world, monkeypatch):
     assert calls == []
 
 
+def audit_lines(w):
+    code, lines = run(w, audit=True)
+    return code, [line for line in lines if line.startswith('Audit ')], lines
+
+
+def test_audit_finds_name_added_later(world):
+    first = tip(world)
+    advance(world, {'skills/x/skill/note.md': 'a zorptang note\n'})
+    assert run(world, apply=True)[0] == 0
+    second = tip(world)
+    advance(world, remove=['skills/x/skill/note.md'])
+    assert run(world, apply=True)[0] == 0
+    third = tip(world)
+    assert len({first, second, third}) == 3
+    assert audit_lines(world)[:2] == (0, [f'Audit {first}: pass', f'Audit {second}: pass', f'Audit {third}: pass'])
+    with (world.home / pack.PRIVATE_NAMES).open('a', encoding='utf-8') as names:
+        names.write('zorptang\n')  # a name added after the publishes: only the middle commit's tree holds it
+    code, audit, lines = audit_lines(world)
+    assert code == 1, lines
+    assert [line.split(': ')[0] for line in audit] == [f'Audit {first}', f'Audit {second}', f'Audit {third}']
+    assert audit[0].endswith(': pass') and audit[2].endswith(': pass'), audit
+    assert audit[1].startswith(f'Audit {second}: FAIL C2 skills/x/skill/note.md'), audit
+    assert 'zorptang' not in '\n'.join(lines)  # reasons masked
+
+
+def test_audit_finds_key_in_history(world):
+    first = tip(world)
+    git(world.shared, 'config', 'gc.auto', '0')
+    leaked = git(world.home, 'commit-tree', git(world.home, 'rev-parse', f'{first}^{{tree}}'), '-p', first, '-m',
+                 f'note {KEY}')
+    git(world.home, 'push', '-q', str(world.shared), f'{leaked}:refs/heads/main', f'{leaked}:refs/heads/good')
+    code, audit, lines = audit_lines(world)
+    assert code == 1 and audit[0] == f'Audit {first}: pass', lines
+    assert audit[1].startswith(f'Audit {leaked}: FAIL C3 message') and KEY not in '\n'.join(lines), lines
+
+
+def test_audit_writes_nothing(world, monkeypatch):
+    calls = network_calls(monkeypatch)
+    shared_tip = tip(world)
+    git(world.home, 'update-ref', '-d', publish.SHARED_REF)  # the one ref an audit may write
+    advance(world, BENIGN)  # home moves on: its refs, index and work tree must stay as they are
+
+    def snapshot():
+        refs = [line for line in git(world.home, 'for-each-ref').splitlines() if publish.SHARED_REF not in line]
+        return refs, git(world.home, 'status', '--porcelain'), git(world.home, 'reflog', 'show', 'refs/heads/good'), \
+            heads(world)
+
+    before = snapshot()
+    code, audit, lines = audit_lines(world)
+    assert (code, audit) == (0, [f'Audit {shared_tip}: pass']), lines
+    assert snapshot() == before
+    assert git(world.home, 'rev-parse', publish.SHARED_REF) == shared_tip
+    assert pushes(calls) == [] and all(call[1] in ('ls-remote', '-c') for call in calls), calls
+    assert audit_lines(world)[:2] == (0, [f'Audit {shared_tip}: pass'])  # again: SHARED_REF unchanged
+    assert git(world.home, 'rev-parse', publish.SHARED_REF) == shared_tip
+
+
+@pytest.mark.parametrize('case', ['extra branch', 'extra tag', 'good behind'])
+def test_audit_flags_extra_ref(world, case):
+    old = tip(world)
+    if case == 'good behind':
+        advance(world, BENIGN)
+        assert run(world, apply=True)[0] == 0
+        git(world.shared, 'update-ref', 'refs/heads/good', old)
+    elif case == 'extra branch':
+        git(world.shared, 'update-ref', 'refs/heads/side', old)
+    else:
+        git(world.shared, 'update-ref', 'refs/tags/v1', old)
+    code, audit, lines = audit_lines(world)
+    assert code == 1, lines
+    refs = [line for line in audit if line.startswith('Audit refs: FAIL ')]
+    assert len(refs) == 1 and all(line.startswith('Audit ') for line in audit), audit
+    assert [line for line in audit if ': pass' in line], audit  # commits still reported
+
+
+def test_audit_missing_url_refused(world):
+    git(world.home, 'config', '--local', '--unset-all', 'cide.sharedUrl')
+    assert run(world, audit=True) == (1, [publish.NO_URL])
+
+
 def test_cli_publish_wired(tmp_path):
     world = helpers.World(tmp_path)
     shutil.copyfile(ROOT / '.gitattributes', world.cide / '.gitattributes')
