@@ -878,9 +878,8 @@ def build_parser() -> argparse.ArgumentParser:
     seeing = commands.add_parser('seen', help="mark a session seen now: the board stops saying `finished, not seen`")
     seeing.add_argument('session', help='the session: its name or the start of its id; all = every running '
                                          'session (one named all: give its id)')
-    batching = commands.add_parser('batch', help='prove a plan\'s `Batch: Task <id>, Task <id>` mark (2-3 tasks that run at '
-                                                 'once; each task\'s `**Files:**` names Create/Modify/Test paths) and '
-                                                 'print the run-and-land steps; read-only')
+    batching = commands.add_parser('batch', help=f"prove a plan's `Batch:` mark (2-{sessions_lanes.BATCH_MOST} tasks "
+                                                 'at once, disjoint Files), print the run-and-land steps; read-only')
     batching.add_argument('plan', help='the plan file (markdown)')
     batching.add_argument('--lane-paths', action='store_true',
                           help="list a lane's changed paths, refuse any outside the task's Files: "
