@@ -122,6 +122,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
+    sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
 """
 
 from __future__ import annotations
@@ -183,6 +184,7 @@ import sessions_tokens_jobs
 import sessions_rename
 import sessions_export
 import sessions_lanes
+import sessions_batch
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -220,7 +222,7 @@ from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_seen import run_seen
-from sessions_lanes import run_batch_command
+from sessions_batch import run_batch_command
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -1166,7 +1168,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
-          sessions_rename, sessions_export, sessions_lanes)
+          sessions_rename, sessions_export, sessions_lanes, sessions_batch)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
