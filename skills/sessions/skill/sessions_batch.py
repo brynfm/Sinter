@@ -56,7 +56,7 @@ def run_batch(folder: Path, plan: Path) -> int:
             continue
         lines.append(_pass_line(batch, tasks, test_paths))
         if not refused:
-            lines.extend(procedure(batch, plan_path, top))
+            lines.extend(procedure(_plan_order(batch, tasks), plan_path, top))
     print('\n'.join(lines))
     return 1 if refused else 0
 
@@ -135,11 +135,17 @@ def _pass_line(batch: Batch, tasks: list[PlanTask], test_paths: list[list[str]] 
 
 
 def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[str]:
-    """Spec D3 steps 1-6 for one batch, with its real task ids and the plan's path; the only copy of this text.
-    main_tree = the repo's top (report and output files go under its temp/); omitted -> `<main tree>`."""
+    """Spec D3 steps 1-6 for one batch, with its real task ids (in landing order: the caller passes plan order) and the
+    plan's path; the only copy of this text. main_tree = the repo's top (report and output files go under its temp/);
+    omitted -> `<main tree>`. Review I4: the status snapshot's excludes name real files, never a placeholder."""
     names = ', '.join(f'Task {member}' for member in batch.members)
     tree = main_tree.as_posix() if main_tree is not None else '<main tree>'
-    shown = _shown(plan, main_tree)
+    inside = _relative(plan, main_tree)
+    shown = inside if inside is not None else plan.as_posix()
+    plan_argument = f'"{shown}"' if ' ' in shown else shown
+    ledger = f'.superpowers/sdd/{plan.stem}/progress.md'
+    excludes = ' '.join(f'":(exclude){item}"' for item in (*([inside] if inside is not None else []), ledger,
+                                                              f'temp/batch{batch.number}-task-*'))
     prefix = f'Batch {batch.number}'
     arrows = '; '.join(f'Task {member} -> agent <agent id>' for member in batch.members)
     files = '; '.join(f'Task {member}: {tree}/temp/batch{batch.number}-task-{member}-report.md and '
@@ -147,26 +153,34 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
     order = ', then '.join(f'Task {member}' for member in batch.members)
     return [
         f'Run and land {prefix} ({names}):',
-        f'1. Ledger (SDD progress.md) line before dispatch: `{prefix}: BASE <main HEAD sha>; status <status hash>; '
-        f'{arrows}` (agent id added once dispatched). Status hash, in the main tree: `git status --porcelain -- . '
-        f'":(exclude){shown}" ":(exclude)<ledger path>" | git hash-object --stdin`. handoff.md names the open batch.',
-        f'2. Dispatch {names} in one message: `lean-worker`, `isolation: "worktree"`. Briefs: the task brief; tests via '
-        f'`testing.py run --one ...` only (never the tiered run: its locks and busy gate would pause the lanes); report '
-        f'and output files at absolute paths under the main tree, the task id in each name ({files}); commits with '
-        f'`git -c gc.auto=0`; no sessions.py state commands.',
-        f'3. Land one at a time, plan order ({order}), controller only: lane tree clean (`git -C <tree> status '
-        f"--porcelain` empty, else resume its builder); main status hash = the ledger's snapshot; `git -C <tree> rebase "
-        f'<main HEAD>` (conflict: abort, resume the builder to repair in its tree, land it last); then in the main '
-        f'tree `sessions.py batch --lane-paths {shown} <task id> <main HEAD>..<branch>` (exit 1 = not landed, resume '
-        f'the builder); in the lane tree `testing.py run --since <main HEAD>`: exit 0 lands; 75 = hold, ledger line, '
-        f'the user told once; 2 or 3 = not landed, reported; `LAND_BASE` = main HEAD, then `git merge --ff-only <branch>` in the main tree; '
-        f'ledger line `Task <id>: landed <LAND_BASE>..<head>`.',
-        "4. Task review on `LAND_BASE..HEAD`; the review brief quotes the landing run's record line "
-        "(`testing.py status --json`). Fix rounds resume the lane's builder in its tree; each round lands again by "
-        'step 3.',
-        '5. Task closed: `sessions.py worktrees --clean agent-<id>`. A lane given up: its task is rebuilt in order after '
-        'the batch; then `git worktree unlock` and `remove`, and `git branch -D worktree-agent-<id>` after '
-        '`git log main..<branch>` shows only the given-up commits (ledger line). Builder gone without a report: '
+        f"1. Ledger = this plan's SDD progress.md, `{ledger}` in the main tree (kept elsewhere: that path, the same "
+        f'every time; outside the main tree: drop its exclude). Its line before dispatch: `{prefix}: BASE <main HEAD '
+        f'sha>; status <status hash>; {arrows}` (agent id added once dispatched). Status hash, in the main tree, the '
+        f'same shell every time: `git status --porcelain -- . {excludes} | git hash-object --stdin`; a `fatal:` line '
+        f'means no snapshot. handoff.md names the open batch.',
+        f'2. Every task before Task {batch.members[0]} closed first. Dispatch {names} in one message: `lean-worker`, '
+        f'`isolation: "worktree"`; a member whose worktree is refused (size cap, disk floor) runs in order after the '
+        f"batch. Briefs: the task brief; a builder edits only inside its own tree; the main tree's path is for its two "
+        f'temp/ files, report and output at absolute paths, the task id in each name ({files}); tests via '
+        f'`testing.py run --one ...` only (never the tiered run: its locks and busy gate would pause the lanes); '
+        f'commits with `git -c gc.auto=0`; no sessions.py state commands.',
+        f'3. Land one at a time, plan order ({order}), controller only. `<tree>` = `{tree}/.claude/worktrees/'
+        f'agent-<agent id>`, `<branch>` = `worktree-agent-<agent id>` (`git worktree list` shows both). Lane tree '
+        f'clean (`git -C <tree> status --porcelain` empty, else resume its builder); main status hash = the '
+        f"ledger's snapshot (else stop: `git status` in the main tree; nothing lands until the ledger explains the "
+        f'difference); `git -C <tree> rebase <main HEAD>` (conflict: abort, resume the builder to repair in its tree, '
+        f'land it last); then in the main tree `sessions.py batch --lane-paths {plan_argument} <task id> '
+        f'<main HEAD>..<branch>`; in the lane tree `testing.py run --since <main HEAD>`. Each check: only exit 0 goes '
+        f'on; 1 = not landed, resume the builder; 2 or 3 = not landed, reported; 75 = hold, ledger line, the user '
+        f'told once. Both 0: `LAND_BASE` = main HEAD, then `git merge --ff-only <branch>` in the main tree; ledger '
+        f'line `Task <id>: landed <LAND_BASE>..<head>` (shas).',
+        "4. Task review on the ledger line's `<LAND_BASE>..<head>` (shas: HEAD moves once a later lane lands); the "
+        "review brief quotes the landing run's record line (`testing.py status --json`). Fix rounds resume the lane's "
+        'builder in its tree; each round lands again by step 3.',
+        '5. Task closed: `sessions.py worktrees --clean agent-<agent id>`. The next task or batch starts once every '
+        'member is closed; never two batches at once (B2 reads one batch). A lane given up: its task is rebuilt in '
+        'order after the batch; then `git worktree unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` '
+        'after `git log main..<branch>` shows only the given-up commits (ledger line). Builder gone without a report: '
         'resume it (usage-limit rule); else a fresh builder in the same tree.',
         '6. After a controller compaction an open Batch line in the ledger means: inspect each lane (`git -C <tree> '
         'status`, `git log BASE..<branch>`), never re-dispatch. During a batch the controller commits nothing to main '
@@ -174,14 +188,20 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
     ]
 
 
-def _shown(plan: Path, main_tree: Path | None) -> str:
-    """The plan's path as printed: relative to the main tree when inside it (the commands run there)."""
-    if main_tree is not None:
-        try:
-            return plan.resolve().relative_to(main_tree.resolve()).as_posix()
-        except (ValueError, OSError):
-            pass
-    return plan.as_posix()
+def _relative(plan: Path, main_tree: Path | None) -> str | None:
+    """The plan's path relative to the main tree (the commands run there); None = outside it, or no tree given."""
+    if main_tree is None:
+        return None if plan.is_absolute() else plan.as_posix()
+    try:
+        return plan.resolve().relative_to(main_tree.resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _plan_order(batch: Batch, tasks: list[PlanTask]) -> Batch:
+    """The batch with its members in plan order, the order they land (review N3 e); ids B3 passed are each once."""
+    position = {task.id: index for index, task in enumerate(tasks)}
+    return Batch(batch.number, batch.line, tuple(sorted(batch.members, key=lambda member: position[member])))
 
 
 def _git(folder: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:

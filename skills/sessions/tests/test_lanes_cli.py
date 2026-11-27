@@ -125,7 +125,10 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     tree = sessions_batch._top(repo).as_posix()
     one, two, three, four, five, six = (step(out, number) for number in range(1, 7))
     assert 'Batch 1: BASE' in one
-    assert 'git status --porcelain -- . ":(exclude)plan.md" ":(exclude)<ledger path>" | git hash-object --stdin' in one
+    assert ('git status --porcelain -- . ":(exclude)plan.md" ":(exclude).superpowers/sdd/plan/progress.md" '
+            '":(exclude)temp/batch1-task-*" | git hash-object --stdin') in one
+    assert "this plan's SDD progress.md" in one
+    assert 'the same shell every time' in one and 'a `fatal:` line means no snapshot' in one
     assert 'Task 1 -> agent' in one and 'Task 2 -> agent' in one
     assert '`lean-worker`' in two
     assert 'isolation: "worktree"' in two
@@ -133,6 +136,14 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert 'gc.auto=0' in two
     assert 'no sessions.py state commands' in two
     assert tree + '/temp/batch1-task-1-report.md' in two and tree + '/temp/batch1-task-2-run.txt' in two
+    assert "a builder edits only inside its own tree; the main tree's path is for its two temp/ files" in two
+    assert 'a member whose worktree is refused (size cap, disk floor) runs in order after the batch' in two
+    assert 'Every task before Task 1 closed' in two
+    assert '`<tree>` = `' + tree + '/.claude/worktrees/agent-<agent id>`' in three
+    assert '`<branch>` = `worktree-agent-<agent id>`' in three
+    assert 'stop: `git status` in the main tree; nothing lands until the ledger explains the difference' in three
+    assert ('only exit 0 goes on; 1 = not landed, resume the builder; 2 or 3 = not landed, reported; 75 = hold'
+            in three)
     assert 'batch --lane-paths plan.md <task id> <main HEAD>..<branch>' in three
     assert 'in the main tree' in three
     assert 'rebase' in three
@@ -141,6 +152,8 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert 'LAND_BASE' in three
     assert 'merge --ff-only' in three
     assert "quotes the landing run's record line" in four
+    assert "the ledger line's `<LAND_BASE>..<head>` (shas" in four
+    assert 'The next task or batch starts once every member is closed; never two batches at once' in five
     assert 'resume' in four and 'resume' in five
     assert 'worktrees --clean agent-' in five
     assert 'never re-dispatch' in six
@@ -151,6 +164,61 @@ def test_procedure_is_one_function_with_the_ids():
     lines = procedure(Batch(2, 5, ('3a', '3b')), Path('p.md'))
     text = NL.join(lines)
     assert 'Batch 2' in text and 'Task 3a' in text and 'Task 3b' in text and '<main tree>/temp/batch2-task-3a' in text
+
+
+def test_snapshot_ignores_the_batch_files_where_temp_is_not_ignored(tmp_path, capsys, repo):
+    # review I4 (c): step 2's report and run files never change step 1's status snapshot.
+    put_map(repo, [])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    excludes = re.findall('":[(]exclude[)]([^"]+)"', step(out, 1))
+    assert excludes == ['plan.md', '.superpowers/sdd/plan/progress.md', 'temp/batch1-task-*']
+
+    def snapshot():
+        ran = subprocess.run(['git', 'status', '--porcelain', '--', '.', *(':(exclude)' + item for item in excludes)],
+                             cwd=repo, capture_output=True, text=True, timeout=60)
+        assert ran.returncode == 0, ran.stderr
+        return ran.stdout
+
+    before = snapshot()
+    (repo / 'temp').mkdir()
+    for name in ('batch1-task-1-report.md', 'batch1-task-1-run.txt', 'batch1-task-2-report.md'):
+        (repo / 'temp' / name).write_text('x' + NL, encoding='utf-8')
+    (repo / 'plan.md').write_text(TWO + 'edited' + NL, encoding='utf-8')
+    assert snapshot() == before
+    (repo / 'tools' / 'stray.py').write_text('x' + NL, encoding='utf-8')
+    assert snapshot() != before
+
+
+def test_plan_outside_the_main_tree_has_no_exclude(tmp_path, capsys, repo):
+    # review I4 (a), T2c-m2: git status refuses a path outside the repo, so the plan's exclude is left out.
+    outside = tmp_path / 'plans'
+    outside.mkdir()
+    (outside / 'plan.md').write_text(TWO, encoding='utf-8')
+    capsys.readouterr()
+    assert batch(tmp_path, str(outside / 'plan.md')) == 0
+    out = capsys.readouterr().out
+    one, three = step(out, 1), step(out, 3)
+    assert '":(exclude)' + outside.as_posix() not in one and 'plan.md' not in one
+    assert '":(exclude).superpowers/sdd/plan/progress.md" ":(exclude)temp/batch1-task-*"' in one
+    assert 'batch --lane-paths ' + outside.as_posix() + '/plan.md <task id>' in three
+
+
+def test_plan_path_with_a_space_is_quoted(tmp_path, capsys, repo):
+    # review N3 (f): the printed command keeps a path with a space whole.
+    (repo / 'my plans').mkdir()
+    status, out = run(tmp_path, capsys, repo, TWO, name='my plans/plan.md')
+    assert status == 0
+    assert 'batch --lane-paths "my plans/plan.md" <task id>' in step(out, 3)
+
+
+def test_landing_order_is_plan_order(tmp_path, capsys, repo):
+    # review N3 (e): a mark listing Task 2 first still lands Task 1 first.
+    text = plan_text(task('1', 'tools/alpha.py'), task('2', 'tools/beta.py'), marks=('Batch: Task 2, Task 1',))
+    status, out = run(tmp_path, capsys, repo, text)
+    assert status == 0
+    assert 'plan order (Task 1, then Task 2)' in step(out, 3)
+    assert 'Every task before Task 1 closed' in step(out, 2)
 
 
 def test_two_batches_one_bad_both_reported(tmp_path, capsys, repo):
@@ -463,9 +531,10 @@ def test_step_three_rebases_before_the_lane_paths_check(tmp_path, capsys, repo):
     assert status == 0
     three = step(out, 3)
     assert 'git -C <tree> rebase <main HEAD>' in three
-    assert three.index('rebase') < three.index('--lane-paths') < three.index('run --since') < three.index('merge --ff-only')
-    assert three.index('main status hash') < three.index('rebase')
-    assert 'exit 1 = not landed' in three
+    rebase = three.index('git -C <tree> rebase')  # the tree path printed earlier may hold the word
+    assert rebase < three.index('--lane-paths') < three.index('run --since') < three.index('merge --ff-only')
+    assert three.index('main status hash') < rebase
+    assert '1 = not landed, resume the builder' in three
 
 
 def test_folder_files_span_covers_everything_below(tmp_path, capsys, repo):
