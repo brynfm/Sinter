@@ -330,6 +330,8 @@ REFERENCE_TAIL = re.compile(
     r'[ \t]*(?:(?P<list>' + LIST_JOINER + r')|(?P<range>' + RANGE_JOINER + r'))[ \t]*(?:T(?=\d)|(?i:tasks?)[ \t]+)?'
     r'(?:(?P<number>\d+)(?P<letter>[a-z]?)|(?P<alone>[a-z]))(?![A-Za-z0-9_])')
 ASIDE = re.compile(r'[ \t]*\(([^()]*)\)')  # `Tasks 3 (parser) and 1`: skipped when it holds no reference
+RELATIVE = re.compile(r'(?<![A-Za-z0-9_])(?i:(?:previous|prior|preceding|next|following|earlier|later|last)[ \t]+tasks?'
+                      r'|tasks?[ \t]+(?:above|below))(?![A-Za-z0-9_])')  # a task named by its place (review N5)
 
 
 @dataclass(frozen=True)
@@ -407,7 +409,8 @@ def _overlaps(prefix: str, members: list[PlanTask]) -> list[str]:
 
 
 def _dependencies(prefix: str, members: list[PlanTask]) -> list[str]:
-    """B2: a member's section naming another member, or using a name another member produces."""
+    """B2: a member's section naming another member (a task named by its place refuses too), or using a name another
+    member produces."""
     problems: list[str] = []
     for member in members:
         named: set[str] = set()
@@ -423,6 +426,12 @@ def _dependencies(prefix: str, members: list[PlanTask]) -> list[str]:
                     named.add(other.id)
                     problems.append(f"{prefix}: Task {member.id}'s section names Task {other.id} at line "
                                     f"{reference.line} ({_code(reference.text)}).")
+        for line_number, line in _joined_lines(member):
+            for found in RELATIVE.finditer(line):
+                problem = (f"{prefix}: Task {member.id}'s section line {line_number}: {_code(found.group(0))} names a "
+                           f"task by its place; name the task by its id.")
+                if problem not in problems:
+                    problems.append(problem)
     for producer in members:
         for name in producer.produces:
             word = re.compile(r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])')
