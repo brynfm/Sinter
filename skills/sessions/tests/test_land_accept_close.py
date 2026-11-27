@@ -146,8 +146,55 @@ def test_accept_refuses_hand_merged_lane(repo, capsys):
     ok(repo.main, 'merge', '-q', '--ff-only', 'worktree-agent-a1')
     state = main_state(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 1
-    assert said(capsys) == f"Task 1's commits reached main outside a landing ({tip}): stop for the owner (ruling Q3)."
+    assert said(capsys) == (f"Task 1's branch and main share {tip} since the batch head (a hand merge, or main merged "
+                            'into the lane): stop for the owner (ruling Q3).')
     assert main_state(repo) == state
+
+
+def drop_lane_tree(repo, agent):
+    """The lane's worktree and branch removed, as `worktrees --clean` or a hand clean-up leaves them."""
+    ok(repo.main, 'worktree', 'remove', '--force', '.claude/worktrees/agent-' + agent)
+    ok(repo.main, 'branch', '-q', '-D', 'worktree-agent-' + agent)
+
+
+def foreign_commit(repo, text='foreign'):
+    edit(repo.main, 'tools/beta.py', text + NL)
+    return commit(repo.main, 'foreign')
+
+
+def _rewind(repo):
+    ok(repo.main, 'reset', '-q', '--hard', repo.base)
+
+
+def _rewrite(repo):
+    ok(repo.main, 'reset', '-q', '--hard', repo.base)
+    foreign_commit(repo, 'rewritten')
+
+
+@pytest.mark.parametrize('spoil', [_rewind, _rewrite], ids=['rewound', 'rewritten'])
+def test_accept_refuses_main_reset_or_rewritten(repo, capsys, spoil):
+    """Review m1, ruling I1: the recorded head left main's history: stop for the owner, nothing written."""
+    opened(repo, capsys)
+    foreign_commit(repo)
+    assert land(repo, '--accept', 'plan.md', '1') == 0
+    old_head = record(repo)['head']
+    said(capsys)
+    spoil(repo)
+    state = main_state(repo)
+    assert land(repo, '--accept', 'plan.md', '1') == 1
+    assert said(capsys) == (f'Main was reset or rewritten: {old_head} is not an ancestor of HEAD: stop for the owner '
+                            '(ruling Q3).')
+    assert main_state(repo) == state
+
+
+def test_accept_skips_lanes_without_a_branch(repo, capsys):
+    """Review m5: a lane with no agent, or whose branch is gone, has no commits to compare while HEAD moved."""
+    opened(repo, capsys, '1=a1')
+    drop_lane_tree(repo, 'a1')
+    new_head = foreign_commit(repo)
+    assert land(repo, '--accept', 'plan.md', '1') == 0
+    assert said(capsys).startswith(f'Batch 1: accepted main {repo.base} -> {new_head}; snapshot ')
+    assert record(repo)['head'] == new_head
 
 
 def test_accept_refuses_pending(repo, capsys):
@@ -201,8 +248,7 @@ def test_close_landed_lane_removes_record(repo, capsys):
 
 def test_close_branch_gone_removable(repo, capsys):
     opened(repo, capsys, '1=a1', '2=a2')
-    ok(repo.main, 'worktree', 'remove', '--force', '.claude/worktrees/agent-a2')
-    ok(repo.main, 'branch', '-q', '-D', 'worktree-agent-a2')
+    drop_lane_tree(repo, 'a2')
     assert land(repo, '--close', 'plan.md', '1', '--given-up', '1') == 0
     assert said(capsys) == ('Batch 1 closed: 0 landed, 1 given up.' + NL
                             + 'Task 2: branch worktree-agent-a2 gone; 0 landings.')
@@ -236,6 +282,48 @@ def test_close_refuses_pending(repo, capsys):
     assert land(repo, '--close', 'plan.md', '1', '--given-up', '1', '--given-up', '2') == 1
     assert said(capsys) == f'Task 2 has a pending landing: rerun sessions.py land {plan(repo)} 2 first.'
     assert main_state(repo) == state
+
+
+def test_close_refuses_main_on_another_branch(repo, capsys):
+    """Ruling I1 (review m3): close checks main is on the batch's ref first, as accept does."""
+    opened(repo, capsys, '1=a1', '2=a2')
+    ok(repo.main, 'checkout', '-q', '-b', 'other')
+    state = main_state(repo)
+    assert land(repo, '--close', 'plan.md', '1', '--given-up', '1', '--given-up', '2') == 1
+    assert said(capsys) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for the owner '
+                            '(ruling Q3).')
+    assert main_state(repo) == state
+
+
+def test_close_refuses_gone_lane_whose_landing_left_main(repo, capsys):
+    """Ruling I1 (review m2): a gone branch with landings is removable only while its last landing is on the ref."""
+    opened(repo, capsys, '1=a1', '2=a2')
+    tip = landed_lane(repo)
+    ok(repo.main, 'reset', '-q', '--hard', repo.base)
+    drop_lane_tree(repo, 'a1')
+    state = main_state(repo)
+    assert land(repo, '--close', 'plan.md', '1', '--given-up', '2') == 1
+    assert said(capsys) == f"Task 1's landing {tip} is not on main: stop (git log)."
+    assert main_state(repo) == state
+
+
+def test_close_gone_lane_with_landing_on_main(repo, capsys):
+    opened(repo, capsys, '1=a1', '2=a2')
+    landed_lane(repo)
+    drop_lane_tree(repo, 'a1')
+    assert land(repo, '--close', 'plan.md', '1', '--given-up', '2') == 0
+    assert said(capsys) == ('Batch 1 closed: 0 landed, 1 given up.' + NL
+                            + 'Task 1: branch worktree-agent-a1 gone; 1 landings.')
+    assert not record_path(repo).exists()
+
+
+def test_close_counts_a_recorded_given_up_lane(repo, capsys):
+    """Review m5: a lane already in state given-up needs no --given-up on the command line."""
+    opened(repo, capsys, '1=a1', '2=a2')
+    set_lane(repo, '2', state='given-up')
+    assert land(repo, '--close', 'plan.md', '1', '--given-up', '1') == 0
+    assert said(capsys) == 'Batch 1 closed: 0 landed, 2 given up.'
+    assert not record_path(repo).exists()
 
 
 def test_close_given_up_unknown_task_exit_2(repo, capsys):

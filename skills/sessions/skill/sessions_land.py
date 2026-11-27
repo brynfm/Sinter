@@ -180,16 +180,16 @@ def _pairs(record: BatchRecord, pairs: list[str]) -> dict[str, str]:
 
 def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
     """`--accept` (ruling Q3): main moved or changed outside landings, and the controller names why in its ledger; the
-    record takes main's head and snapshot. Stops for the owner when main is off the batch's branch or holds a lane's
-    commits; a pending landing first needs its rerun."""
+    record takes main's head and snapshot. Stops for the owner when main is off the batch's branch, no longer holds the
+    recorded head (reset or rewritten) or shares a commit with a lane's branch; a pending landing first needs its
+    rerun."""
     common = common_dir(main)
     with land_lock(common, f'land --accept {plan} {number}', now):
         record = this_batch(common, plan, number)
-        symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
-        ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
-        if symbolic.returncode != 0 or ref != record.ref:
-            raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the '
-                               f'batch opened on {record.ref}: stop for the owner (ruling Q3).')
+        _on_batch_ref(main, record)
+        if not _is_ancestor(main, record.head, 'HEAD'):
+            raise LandError(1, f'Main was reset or rewritten: {record.head} is not an ancestor of HEAD: stop for the '
+                               'owner (ruling Q3).')
         _no_pending(record, plan)
         head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
         hex_now = snapshot(main, plan, number, _rules(main))
@@ -204,8 +204,8 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
                 theirs = set(_git_lines(main, 'rev-list', f'{record.head}..{tip}'))
                 shared = next((sha for sha in moved if sha in theirs), None)
                 if shared is not None:  # a cherry-pick has another sha: not seen (spec G5)
-                    raise LandError(1, f"Task {lane.task}'s commits reached main outside a landing ({shared}): stop "
-                                       'for the owner (ruling Q3).')
+                    raise LandError(1, f"Task {lane.task}'s branch and main share {shared} since the batch head (a "
+                                       'hand merge, or main merged into the lane): stop for the owner (ruling Q3).')
         line = f'Batch {number}: accepted main {record.head} -> {head}; snapshot {record.snapshot} -> {hex_now}'
         record.head, record.snapshot = head, hex_now
         write_record(common, record)
@@ -213,8 +213,9 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
 
 
 def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: datetime) -> str:
-    """`--close`: remove the record when each lane is landed (last landing's head on main, branch still at it), named
-    given-up, or has its branch gone (said per lane). A lane never given an agent never ran: it needs --given-up."""
+    """`--close`: remove the record when each lane is landed (last landing's head on the batch's ref, branch still at
+    it), named given-up, or has its branch gone (said per lane; its last landing, if any, still on the ref). A lane
+    never given an agent never ran: it needs --given-up. Main off the batch's ref stops for the owner."""
     common = common_dir(main)
     with land_lock(common, f'land --close {plan} {number}', now):
         record = this_batch(common, plan, number)
@@ -222,6 +223,7 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
         for task in given_up:
             if task not in tasks:
                 raise LandError(2, f'--given-up {task}: Task {task} is not in Batch {number} ({", ".join(tasks)}).')
+        _on_batch_ref(main, record)
         _no_pending(record, plan)
         landed = abandoned = 0
         gone: list[str] = []
@@ -232,22 +234,36 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
             if lane.agent is None and not lane.landings:
                 raise LandError(1, f'Task {lane.task} never landed: land it or --given-up {lane.task}.')
             tip = _branch_tip(main, lane)
-            if tip is None:
+            if lane.landings and not _is_ancestor(main, lane.landings[-1].head, record.ref):
+                raise LandError(1, f"Task {lane.task}'s landing {lane.landings[-1].head} is not on main: stop (git "
+                                   'log).')
+            if tip is None:  # gone: its landings (if any) are on the ref, checked above
                 branch = lane_branch(lane.agent) if lane.agent is not None else '(no agent)'
                 gone.append(f'Task {lane.task}: branch {branch} gone; '
                             f'{len(lane.landings)} landings.')
                 continue
             if not lane.landings:
                 raise LandError(1, f'Task {lane.task} never landed: land it or --given-up {lane.task}.')
-            last = lane.landings[-1].head
-            if run_git(main, 'merge-base', '--is-ancestor', last, 'HEAD').returncode != 0:
-                raise LandError(1, f"Task {lane.task}'s landing {last} is not on main: stop (git log).")
-            if tip != last:
+            if tip != lane.landings[-1].head:
                 raise LandError(1, f"Task {lane.task}'s branch moved past its landing: land it again or --given-up "
                                    f'{lane.task}.')
             landed += 1
         write_record(common, None)
         return NL.join([f'Batch {number} closed: {landed} landed, {abandoned} given up.', *gone])
+
+
+def _on_batch_ref(main: Path, record: BatchRecord) -> None:
+    """Main's tree is on the branch the batch opened on; another branch or a detached HEAD stops for the owner."""
+    symbolic = run_git(main, 'symbolic-ref', '-q', 'HEAD')
+    ref = symbolic.stdout.decode('utf-8', errors='replace').strip()
+    if symbolic.returncode != 0 or ref != record.ref:
+        raise LandError(1, f'Main is on {ref if symbolic.returncode == 0 and ref else "a detached HEAD"}, the batch '
+                           f'opened on {record.ref}: stop for the owner (ruling Q3).')
+
+
+def _is_ancestor(main: Path, commit: str, of: str) -> bool:
+    """Any nonzero exit (1 = not, 128 = an unknown sha) reads as not an ancestor: fails safe."""
+    return run_git(main, 'merge-base', '--is-ancestor', commit, of).returncode == 0
 
 
 def _no_pending(record: BatchRecord, plan: Path) -> None:
