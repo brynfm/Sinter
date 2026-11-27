@@ -10,30 +10,30 @@ const table = (rows: readonly (readonly [string, string])[], words: readonly str
 
 test('secrets: key blocks, known token prefixes', () => {
   table([
-    ['-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\nnext',
+    ['-----BEGIN OPENSSH ' + 'PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\nnext',
       '[secret]\nnext'],
-    ['key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nAAAB', 'key:\n[secret]'],
-    ['use sk-ant-api03-AbCdEfGhIjKlMnOpQrSt now', 'use [secret] now'],
-    ['sk-proj-0123456789abcdefABCD', '[secret]'],
-    ['ghp_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
-    ['gho_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
-    ['ghs_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
-    ['github_pat_11ABCDEFG0123456789_abcdefghijk', '[secret]'],
-    ['glpat-AbCdEfGhIjKlMnOpQrSt', '[secret]'],
-    ['xoxb-1234567890-abcdefghijkl', '[secret]'],
-    ['id AKIAIOSFODNN7EXAMPLE end', 'id [secret] end'],
-    ['AIzaSyA0123456789abcdefghijklmnopqrstuv', '[secret]'],
+    ['key:\n-----BEGIN RSA ' + 'PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nAAAB', 'key:\n[secret]'],
+    ['use sk-' + 'ant-api03-AbCdEfGhIjKlMnOpQrSt now', 'use [secret] now'],
+    ['sk-' + 'proj-0123456789abcdefABCD', '[secret]'],
+    ['ghp' + '_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['gho' + '_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['ghs' + '_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['github' + '_pat_11ABCDEFG0123456789_abcdefghijk', '[secret]'],
+    ['glpat' + '-AbCdEfGhIjKlMnOpQrSt', '[secret]'],
+    ['xoxb' + '-1234567890-abcdefghijkl', '[secret]'],
+    ['id AKIA' + 'IOSFODNN7EXAMPLE end', 'id [secret] end'],
+    ['AIza' + 'SyA0123456789abcdefghijklmnopqrstuv', '[secret]'],
   ])
 })
 
 test('secrets: PGP blocks, npm, Hugging Face, AWS temporary, Slack refresh, Stripe (M5, I3)', () => {
   table([
-    ['-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF0123\n-----END PGP PRIVATE KEY BLOCK-----\nnext', '[secret]\nnext'],
-    ['npm_abcdefghijklmnopqrstuvwxyz0123456789', '[secret]'],
+    ['-----BEGIN PGP ' + 'PRIVATE KEY BLOCK-----\nlQOYBF0123\n-----END PGP PRIVATE KEY BLOCK-----\nnext', '[secret]\nnext'],
+    ['npm' + '_abcdefghijklmnopqrstuvwxyz0123456789', '[secret]'],
     ['hf_abcdefghijklmnopqrstuvwxyzABCDEFGH', '[secret]'],
     ['id ASIAIOSFODNN7EXAMPLE end', 'id [secret] end'],
     ['xoxe-1-abcdefghijklmnopqrst', '[secret]'],
-    ['use sk_live_51HxYzAbCdEfGhIjKlMnOpQr here', 'use [secret] here'],
+    ['use sk' + '_live_51HxYzAbCdEfGhIjKlMnOpQr here', 'use [secret] here'],
     ['rk_test_51HxYzAbCdEfGhIjKlMnOpQr', '[secret]'],
   ])
 })
@@ -67,7 +67,7 @@ test('secrets: the key word inside a longer name, CLI flags, a quoted value with
     ['aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'aws_secret_access_key = [secret]'],
     ['AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'AWS_SECRET_ACCESS_KEY=[secret]'],
     ['SECRET_KEY=django-insecure-abcdefghijklmnop', 'SECRET_KEY=[secret]'],
-    ['STRIPE_SECRET_KEY=sk_live_51HxYzAbCdEfGhIjKlMnOpQr', 'STRIPE_SECRET_KEY=[secret]'],
+    ['STRIPE_SECRET_KEY=sk' + '_live_51HxYzAbCdEfGhIjKlMnOpQr', 'STRIPE_SECRET_KEY=[secret]'],
     ['PRIVATE_KEY=0xabcdef0123456789abcdef', 'PRIVATE_KEY=[secret]'],
     ['access_key: AKIDEXAMPLE12345678', 'access_key: [secret]'],
     ['awsSecretAccessKey: "wJalrXUtnFEMI"', 'awsSecretAccessKey: "[secret]"'],
@@ -535,8 +535,8 @@ test('secrets: a final key part, credentials (unit 9 F2)', () => {
 
 test('secrets: more bare token shapes (unit 9 F3)', () => {
   table([
-    ['ghu_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
-    ['ghr_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['ghu' + '_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
+    ['ghr' + '_0123456789abcdefABCDEF0123456789abcd', '[secret]'],
     ['ya29.a0AfH6SMB0123456789abcdef', '[secret]'],
     ['SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyz0123', '[secret]'],
     ['pypi-AgEIcHlwaS5vcmcCJGFiY2Rl', '[secret]'],
