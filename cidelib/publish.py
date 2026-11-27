@@ -34,7 +34,7 @@ def run(cide: Path, env: Mapping[str, str], *, apply: bool, audit: bool, canary:
     if audit and apply:
         return 1, ['Refused: --audit only reads the shared repo; it takes no --apply.']
     if audit:
-        return 1, ['Refused: publish --audit is not built yet (j205 task 4).']
+        return audit_shared(cide, env)
     return publish(cide, env, apply=apply, canary=canary, allow_binary=allow_binary, new_top=new_top, now=now)
 
 
@@ -49,13 +49,74 @@ def publish(cide: Path, env: Mapping[str, str], *, apply: bool, canary: bool, al
             return 1, [NO_URL]
         names = pack._names(cide)
         remotes = _remote_urls(cide)
-        terms = [term for term in checks.run_time_terms(env, cide, [url, *(value for _, value in remotes)])
-                 if term[1].lower() not in GENERIC_TERMS]
+        terms = _terms(cide, env, url, remotes)
         _refuse_remote_match(url, remotes)
         return _flow(cide, url, names, terms, apply=apply, canary=canary, allow_binary=allow_binary,
                      new_top=new_top, now=now)
     except Refusal as refusal:
         return 1, checks.mask_reasons([str(refusal)], names, terms)
+
+
+def _terms(cide: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple[str, str]]
+           ) -> list[tuple[str, str]]:
+    return [term for term in checks.run_time_terms(env, cide, [url, *(value for _, value in remotes)])
+            if term[1].lower() not in GENERIC_TERMS]
+
+
+def audit_shared(cide: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
+    """Recovery (spec D2): every commit of shared main against today's names, terms and keys, plus the ref rule.
+    Read only: the one write is the fetch into SHARED_REF. content_clean takes no cache, so each commit's tree is
+    scanned whole: cost = commits x tree size (shared history is one snapshot per publish)."""
+    names: list[str] = []
+    terms: list[tuple[str, str]] = []
+    try:
+        url = _shared_url(cide)
+        if url is None:
+            return 1, [NO_URL]
+        names = pack._names(cide)
+        terms = _terms(cide, env, url, _remote_urls(cide))
+        pairs = _ls_remote(cide, url)
+        tip = _fetch_shared(cide, url, _heads(pairs))
+        lines = [f'Audit refs: FAIL {reason}' for reason in _ref_reasons(pairs)]
+        failed = bool(lines)
+        for commit, parent in _shared_commits(cide, tip):
+            reasons = _audit_commit(cide, commit, parent, names, terms)
+            failed = failed or bool(reasons)
+            lines.append(f'Audit {commit}: ' + ('pass' if not reasons else f'FAIL {"; ".join(reasons)}'))
+        if tip is None and not lines:
+            lines = ['Audit: the shared repo has no main: nothing to audit']
+        return (1 if failed else 0), checks.mask_reasons(lines, names, terms)
+    except Refusal as refusal:
+        return 1, checks.mask_reasons([str(refusal)], names, terms)
+
+
+def _ref_reasons(pairs: list[tuple[str, str]]) -> list[str]:
+    """Shared holds main and good only, at one commit (HEAD is a pointer to one of them, not a ref of its own)."""
+    refs = {ref: commit for commit, ref in pairs if ref != 'HEAD'}
+    reasons = [f'unexpected ref {ref}' for ref in refs if ref not in (MAIN_REF, GOOD_REF)]
+    if refs.get(MAIN_REF) is None or refs.get(GOOD_REF) != refs[MAIN_REF]:
+        reasons.append(f'{GOOD_REF} ({refs.get(GOOD_REF, "missing")}) is not at {MAIN_REF} '
+                       f'({refs.get(MAIN_REF, "missing")})')
+    return reasons
+
+
+def _shared_commits(cide: Path, tip: str | None) -> list[tuple[str, str | None]]:
+    """(commit, first parent or None) for every commit reachable from SHARED_REF, oldest first."""
+    if tip is None:
+        return []
+    out = checks.run_git(cide, 'rev-list', '--reverse', '--parents', tip).decode().splitlines()
+    return [(fields[0], fields[1] if len(fields) > 1 else None) for fields in (line.split() for line in out)]
+
+
+def _audit_commit(cide: Path, commit: str, parent: str | None, names: list[str], terms: list[tuple[str, str]]
+                  ) -> list[str]:
+    raw = checks._raw_commit(cide, commit).decode('utf-8', 'surrogateescape')
+    message = raw.partition('\n\n')[2]
+    source = re.search(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', message, re.MULTILINE)
+    o = checks.Outgoing(cide, commit, source.group(1) if source else commit, parent, frozenset(), message,
+                        datetime.now(timezone.utc))
+    c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False)
+    return [*c2, *c3]
 
 
 def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
