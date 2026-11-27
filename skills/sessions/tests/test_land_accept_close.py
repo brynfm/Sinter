@@ -188,8 +188,9 @@ def test_accept_refuses_main_reset_or_rewritten(repo, capsys, spoil):
 
 def test_accept_skips_lanes_without_a_branch(repo, capsys):
     """Review m5: a lane with no agent, or whose branch is gone, has no commits to compare while HEAD moved."""
-    opened(repo, capsys, '1=a1')
-    drop_lane_tree(repo, 'a1')
+    opened(repo, capsys, '1=a1')  # Task 2 never given an agent (final review T3b-r2)
+    drop_lane_tree(repo, 'a1')  # Task 1's branch gone
+    assert [lane['agent'] for lane in record(repo)['lanes']] == ['a1', None]
     new_head = foreign_commit(repo)
     assert land(repo, '--accept', 'plan.md', '1') == 0
     assert said(capsys).startswith(f'Batch 1: accepted main {repo.base} -> {new_head}; snapshot ')
