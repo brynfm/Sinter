@@ -21,6 +21,8 @@
     python cide.py clear-allow [--apply]      remove allow rules the machine list does not name; plan first
     python cide.py admin-kit [--out DIR]      a zip an organization's admin reads to approve CIDE's mods
     python cide.py account-window --name NAME the shortcut line for a second Claude account (INSTALL.md)
+    python cide.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   the shared repo: a
+                                              snapshot of good minus private notes; plan first
 """
 import sys
 
@@ -36,7 +38,7 @@ import dataclasses  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import subprocess  # noqa: E402
-from datetime import datetime  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 # Windows: an exe in the starting folder must not run in place of git, py, tasklist; Claude Code sets this, a plain terminal does not.
@@ -60,6 +62,7 @@ from cidelib import packs  # noqa: E402
 from cidelib import plan as planning  # noqa: E402
 from cidelib import plugin_copies  # noqa: E402
 from cidelib import proven  # noqa: E402
+from cidelib import publish as publishing  # noqa: E402
 from cidelib import rollback as rolling  # noqa: E402
 from cidelib import status as statusing  # noqa: E402
 from cidelib import uninstall as uninstalling  # noqa: E402
@@ -181,6 +184,13 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     window = sub.add_parser('account-window', help='the shortcut line for a second Claude account (INSTALL.md)')
     window.add_argument('--name', required=True, help='the account folder suffix: .claude-<name>, Code-<name>')
     window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
+    publish = sub.add_parser('publish', help='the shared repo: a snapshot of good minus private notes; plan first')
+    publish.add_argument('--apply', action='store_true', help='push it, only when every check passed')
+    publish.add_argument('--audit', action='store_true', help='check what the shared repo holds; pushes nothing')
+    publish.add_argument('--allow-binary', action='append', default=[], metavar='PATH',
+                         help='a binary file new or changed since the shared tip that may publish')
+    publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
+                         help='a top-level entry the shared tip lacks that may publish')
     args = parser.parse_args(argv)
     now = now or datetime.now()
 
@@ -334,6 +344,11 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
             return 0 if current else 1
         elif args.command == 'clear-allow':
             lines = clear_allow.clear(_context(cide_dir, env, record, None), args.apply, now)
+        elif args.command == 'publish':  # its own aware UTC time, never the naive `now` above
+            code, lines = publishing.run(cide_dir, env, apply=args.apply, audit=args.audit,
+                                         canary=_canary(cide_dir, env, choice), allow_binary=args.allow_binary,
+                                         new_top=args.new_top, now=datetime.now(timezone.utc))
+            failed = code != 0
         elif args.command == 'adopt':
             context = _context(cide_dir, env, record, None, harness=choice)
             lines = applying.adopt(context, record, args.id)

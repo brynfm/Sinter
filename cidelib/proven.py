@@ -17,6 +17,7 @@ KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
             'git fetch origin good. Or wait for the canary install.')
+PROVEN_REFLOG = 'cide install: proven on the canary'  # good's reflog line; publish's C4 reads it
 REFUSED = "{line} Install it anyway only on the user's yes: --apply --unproven. Nothing was written."
 
 
@@ -93,7 +94,7 @@ def _move_good(cide: Path, commit: str) -> str:
         return NOT_MOVED.format(short=short(commit), reason=f'git could not compare {short(old)} and {short(commit)}.')
     if not forward:
         return KEPT.format(short=short(commit), good=short(old))
-    done = _git(cide, 'update-ref', '-m', 'cide install: proven on the canary', GOOD, commit, old or '')
+    done = _git(cide, 'update-ref', '-m', PROVEN_REFLOG, GOOD, commit, old or '')
     if done is None or done.returncode != 0:
         said = done.stderr.decode(errors='replace').strip().splitlines() if done is not None else []
         return NOT_MOVED.format(short=short(commit), reason=said[0] if said else 'git did not run or did not finish.')

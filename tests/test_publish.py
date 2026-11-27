@@ -1,0 +1,487 @@
+"""j205 D2/D3 (spec docs/2026-11-27-two-repos-spec.md): `cide.py publish` (cidelib/publish.py): one snapshot commit of
+good minus the publish-ignore paths, every check, a plan; --apply pushes it by URL to the shared repo. Temp repos under
+tmp_path only (bare shared, bare origin, a home clone); HOME, USERPROFILE and git config redirected; the private-names
+list is a temp file of invented words; keys are built from parts at run time: no key-shaped literal in this file."""
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import helpers
+from cidelib import config, pack, process, proven
+from cidelib import publish
+from cidelib import publish_checks as checks
+from cidelib.config import Refusal
+
+ROOT = Path(__file__).resolve().parent.parent
+NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
+EARLIER = datetime(2026, 11, 20, 8, 0, 0, tzinfo=timezone.utc)
+ENV = {'USERNAME': 'plinthwick', 'COMPUTERNAME': 'grassmoor-box'}  # run-time terms: invented
+NAMES_FILE = 'frobmorten\n~quaxley = a stand-in\n'
+KEY = 'ghp_' + 'a' * 36
+LABELS = ['C1', 'C1b', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7']
+BENIGN = {'skills/x/skill/new.md': 'new text\n'}
+FILES = {
+    '.gitignore': 'private-names.local.txt\nmachine.local.json\n',
+    'README.md': 'readme of the kit\n',
+    'cide.py': 'print("kit")\n',
+    'docs/plan.md': 'owner plan\n',
+    'docs/macos-clone.md': 'colleague doc\n',
+    'skills/x/skill/SKILL.md': 'skill\n',
+    'tests/test_thing.py': 'def test_thing(): pass\n',
+}
+
+
+def git(repo, *args, env=None, stdin=None):
+    done = subprocess.run(['git', *args], cwd=repo, input=stdin, capture_output=True, env=env)
+    if done.returncode != 0:
+        raise AssertionError(f'git {args}: {done.stderr.decode(errors="replace")}')
+    return done.stdout.decode('utf-8').strip()
+
+
+def isolate(patch, root):
+    root.mkdir(parents=True, exist_ok=True)
+    config_file = root / 'gitconfig'
+    config_file.write_text('[user]\n\tname = Fixture Author\n\temail = fixture@example.invalid\n'
+                           '[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n', encoding='utf-8')
+    home = root / 'userhome'
+    home.mkdir(exist_ok=True)
+    for name, value in {'HOME': str(home), 'USERPROFILE': str(home), 'GIT_CONFIG_GLOBAL': str(config_file),
+                        'GIT_CONFIG_NOSYSTEM': '1'}.items():
+        patch.setenv(name, value)
+    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
+        patch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(tmp_path_factory, monkeypatch):
+    isolate(monkeypatch, tmp_path_factory.mktemp('gitenv'))
+
+
+def write(repo, files):
+    for name, content in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, str):
+            path.write_text(content, encoding='utf-8', newline='\n')
+        else:
+            path.write_bytes(content)
+
+
+def commit(home, files=None, remove=(), message='work'):
+    write(home, files or {})
+    for name in remove:
+        git(home, 'rm', '-q', '--', name)
+    git(home, 'add', '-A')
+    git(home, 'commit', '-q', '--allow-empty', '-m', message)
+    return git(home, 'rev-parse', 'HEAD')
+
+
+def advance(w, files=None, remove=()):
+    """A new commit on main and good moved to it, as a clean canary install does."""
+    head = commit(w.home, files, remove)
+    git(w.home, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', head)
+    return head
+
+
+def build_fresh(root):
+    world = root / 'world'
+    home = world / 'home'
+    home.mkdir(parents=True)
+    git(world, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
+    git(world, 'init', '-q', '--bare', '-b', 'main', 'shared.git')
+    git(home, 'init', '-q', '-b', 'main')
+    shutil.copyfile(ROOT / '.gitattributes', home / '.gitattributes')  # the real file, read only
+    write(home, FILES)
+    (home / pack.PRIVATE_NAMES).write_text(NAMES_FILE, encoding='utf-8')
+    commit(home, message='one')
+    git(home, 'remote', 'add', 'origin', str(world / 'origin.git'))
+    git(home, 'push', '-q', 'origin', 'refs/heads/main:refs/heads/main')
+    git(home, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
+    return world
+
+
+def build_published(root, fresh):
+    """The fresh world after one publish made by hand (plumbing, not the code under test)."""
+    w = copy_world(fresh, root)
+    good = git(w.home, 'rev-parse', 'refs/heads/good')
+    tree, _ = checks.build_tree(w.home, good)
+    stamp = f'{int(EARLIER.timestamp())} +0000'
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 'CIDE', 'GIT_AUTHOR_EMAIL': 'cide@example.invalid',
+           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'CIDE', 'GIT_COMMITTER_EMAIL': 'cide@example.invalid',
+           'GIT_COMMITTER_DATE': stamp}
+    first = git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-F', '-', env=env,
+                stdin=checks.publish_message(EARLIER, good).encode('utf-8'))
+    git(w.home, 'push', '-q', str(w.shared), f'{first}:refs/heads/main', f'{first}:refs/heads/good')
+    git(w.home, 'update-ref', publish.SHARED_REF, first)
+    return w.root
+
+
+def copy_world(source, parent):
+    target = parent / 'world'
+    shutil.copytree(source, target)
+    w = SimpleNamespace(root=target, home=target / 'home', origin=target / 'origin.git', shared=target / 'shared.git')
+    git(w.home, 'config', '--local', 'remote.origin.url', str(w.origin))
+    git(w.home, 'config', '--local', 'cide.sharedUrl', str(w.shared))
+    return w
+
+
+@pytest.fixture(scope='session')
+def templates(tmp_path_factory):
+    root = tmp_path_factory.mktemp('publish-template')
+    patch = pytest.MonkeyPatch()  # session scope: env set by hand, the autouse fixture is per test
+    isolate(patch, root / 'env')
+    try:
+        fresh = build_fresh(root / 'fresh')
+        published = build_published(root / 'published', fresh)
+    finally:
+        patch.undo()
+    return SimpleNamespace(fresh=fresh, published=published)
+
+
+@pytest.fixture
+def fresh(templates, tmp_path):
+    return copy_world(templates.fresh, tmp_path)
+
+
+@pytest.fixture
+def world(templates, tmp_path):
+    return copy_world(templates.published, tmp_path)
+
+
+def run(w, *, apply=False, canary=True, allow_binary=(), new_top=(), now=NOW, audit=False):
+    return publish.run(w.home, ENV, apply=apply, audit=audit, canary=canary, allow_binary=list(allow_binary),
+                       new_top=list(new_top), now=now)
+
+
+def heads(w):
+    pairs = (line.split(chr(9)) for line in git(w.home, 'ls-remote', str(w.shared)).splitlines())
+    return {ref: commit_id for commit_id, ref in pairs}
+
+
+def state(w):
+    """What a refused publish must leave as it was: the shared repo's refs and the home repo's copy of its main."""
+    local = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', publish.SHARED_REF], cwd=w.home,
+                           capture_output=True).stdout.decode().strip()
+    return heads(w), local
+
+
+def tip(w):
+    return git(w.shared, 'rev-parse', 'refs/heads/main')
+
+
+def fail_lines(lines, label):
+    return [line for line in lines if line.startswith(f'{label} FAIL ')]
+
+
+def network_calls(monkeypatch):
+    calls = []
+    real = process.run_bounded
+
+    def spy(args, **kwargs):
+        calls.append(list(args))
+        return real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', spy)
+    return calls
+
+
+def pushes(calls):
+    return [call for call in calls if 'push' in call]
+
+
+def test_plan_default_pushes_nothing(world, monkeypatch):
+    calls = network_calls(monkeypatch)
+    shared_tip = tip(world)
+    advance(world, BENIGN)
+    before = state(world)
+    code, lines = run(world)
+    assert code == 0, lines
+    assert lines[0] == f'Publish plan: 1 added, 0 changed, 0 removed vs shared {shared_tip}'
+    assert '  added skills/x/skill/new.md' in lines
+    assert 'Message: Publish 2026-11-27 09:30Z' in lines
+    assert [line for line in lines if line.startswith('C')] == [f'{label} pass' for label in LABELS], lines
+    assert lines[-1].startswith('Apply: python "'), lines
+    assert state(world) == before
+    assert pushes(calls) == []
+
+
+def test_nothing_new(world):
+    shared_tip = tip(world)
+    before = state(world)
+    assert run(world, apply=True) == (0, [f'Publish: nothing new (shared at {shared_tip})'])
+    advance(world, {'docs/plan.md': 'a changed owner plan\n'})  # publish-ignored: still nothing new
+    assert run(world, apply=True) == (0, [f'Publish: nothing new (shared at {shared_tip})'])
+    assert state(world) == before
+
+
+def test_first_publish_one_root_commit_both_refs(fresh):
+    git(fresh.shared, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')  # a host that chose another default branch
+    good = git(fresh.home, 'rev-parse', 'refs/heads/good')
+    code, lines = run(fresh, apply=True)
+    assert code == 0, lines
+    found = heads(fresh)
+    new = found['refs/heads/main']
+    assert found['refs/heads/good'] == new
+    assert git(fresh.shared, 'rev-list', '--parents', new) == new  # one commit, no parent
+    assert git(fresh.home, 'rev-parse', publish.SHARED_REF) == new
+    assert lines[0] == 'Publish plan: 7 added, 0 changed, 0 removed vs shared none'
+    assert {'  docs: 1 files', '  skills: 1 files', '  README.md: 1 files'} <= set(lines), lines
+    assert f'Publish: {new} from good {good[:7]} (7 added, 0 changed, 0 removed). Check: pass' in lines
+    assert lines[-1] == "Set the default branch to main in the repository's settings."
+    published = git(fresh.shared, 'ls-tree', '-r', '--name-only', new).splitlines()
+    assert 'docs/macos-clone.md' in published and 'docs/plan.md' not in published
+
+
+def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
+    url, some = str(world.shared), 'a' * 40
+    args = publish.push_args(url, some)
+    assert args[:2] == ['git', 'push'] and '--atomic' in args
+    assert args[-3:] == [url, f'{some}:refs/heads/main', f'{some}:refs/heads/good']
+    assert not {'--force', '-f', '--force-with-lease', '--all', '--tags', '--mirror', '--delete', '--prune'} & set(args)
+    assert not [arg for arg in args if arg.startswith('+')]
+    calls = network_calls(monkeypatch)
+    old = tip(world)
+    good = advance(world, {**BENIGN, 'cide.py': 'print("kit two")\n'}, remove=['README.md'])
+    code, lines = run(world, apply=True)
+    assert code == 0, lines
+    new = tip(world)
+    assert git(world.shared, 'rev-parse', 'refs/heads/good') == new
+    assert git(world.shared, 'rev-parse', f'{new}^') == old  # fast-forward: the old tip is its parent
+    assert git(world.home, 'rev-parse', publish.SHARED_REF) == new
+    assert pushes(calls) == [publish.push_args(url, new)]
+    assert {'  added skills/x/skill/new.md', '  changed cide.py', '  removed README.md'} <= set(lines), lines
+    assert lines[-1] == f'Publish: {new} from good {good[:7]} (1 added, 1 changed, 1 removed). Check: pass'
+    assert not [line for line in lines if line.startswith('Apply:')]
+
+
+def test_push_if_clean_refuses_with_reasons(world, monkeypatch):
+    calls = network_calls(monkeypatch)
+    with pytest.raises(Refusal):
+        publish._push_if_clean(['C2 x: name'], str(world.shared), 'a' * 40, repo=world.home)
+    assert calls == []
+
+
+FAILING = {
+    'C2': ({'skills/x/skill/new.md': 'a note on frobmorten\n'}, None),
+    'C3': ({'skills/x/skill/conf.txt': f'token = {KEY}\n'}, None),
+    'C1b': ({'extras/thing.md': 'thing\n'}, None),
+    'C1': (BENIGN, 'tree_matches'),
+    'C5': (BENIGN, 'identity_exact'),
+    'C6': (BENIGN, 'reach_only_publish'),
+}
+
+
+@pytest.mark.parametrize('label', list(FAILING))
+def test_apply_with_failing_check_pushes_nothing(world, monkeypatch, label):
+    files, patched = FAILING[label]
+    if patched:
+        monkeypatch.setattr(checks, patched, lambda *args, **kwargs: [f'{label} forced: a stand-in failure'])
+    advance(world, files)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1, lines
+    assert fail_lines(lines, label), lines
+    assert not [line for line in lines if line.endswith('Check: pass')], lines
+    assert state(world) == before
+
+
+@pytest.mark.parametrize('kind', ['url', 'pushurl'])
+def test_remote_with_shared_url_refused(world, monkeypatch, kind):
+    git(world.home, 'config', '--local', 'cide.sharedUrl', 'https://x/y')
+    if kind == 'url':
+        git(world.home, 'remote', 'add', 'mirror', 'https://X/Y.git')
+    else:
+        git(world.home, 'remote', 'add', 'mirror', 'https://elsewhere.invalid/other')
+        git(world.home, 'remote', 'set-url', '--push', 'mirror', 'https://X/Y.git')
+    advance(world, BENIGN)
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: remote mirror has the shared URL'), lines
+    assert calls == [] and state(world) == before
+
+
+def test_missing_url_refused(world, monkeypatch):
+    git(world.home, 'config', '--local', '--unset', 'cide.sharedUrl')
+    advance(world, BENIGN)
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    assert run(world, apply=True) == (1, ['Set the shared URL first: git config --local cide.sharedUrl <url>'])
+    assert calls == [] and state(world) == before
+
+
+@pytest.mark.parametrize('case', ['missing', 'timed out'])
+def test_ls_remote_failure_refused(world, monkeypatch, tmp_path, case):
+    advance(world, BENIGN)
+    before = state(world)
+    if case == 'missing':
+        git(world.home, 'config', '--local', 'cide.sharedUrl', str(tmp_path / 'nowhere.git'))
+    else:
+        monkeypatch.setattr(process, 'run_bounded', lambda args, **kwargs: None)
+    code, lines = run(world, apply=True)
+    assert code == 1 and len(lines) == 1 and 'ls-remote' in lines[0], lines
+    assert state(world) == before
+
+
+def test_c4_reflog_not_proven(world):
+    advance(world, BENIGN)
+    moved = commit(world.home, {'skills/x/skill/two.md': 'two\n'})
+    git(world.home, 'update-ref', '-m', 'moved by hand', 'refs/heads/good', moved)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and fail_lines(lines, 'C4'), lines
+    assert state(world) == before
+
+
+def test_c4_good_not_ancestor(world):
+    git(world.home, 'checkout', '-q', '-b', 'side')
+    side = commit(world.home, {'skills/x/skill/side.md': 'side\n'})
+    git(world.home, 'checkout', '-q', 'main')
+    git(world.home, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', side)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and fail_lines(lines, 'C4'), lines
+    assert state(world) == before
+
+
+def test_c4_not_canary(world):
+    advance(world, BENIGN)
+    before = state(world)
+    code, lines = run(world, apply=True, canary=False)
+    assert code == 1 and fail_lines(lines, 'C4'), lines
+    assert state(world) == before
+
+
+def test_foreign_tip_refused(world):
+    old = tip(world)
+    foreign = git(world.home, 'commit-tree', f'{old}^{{tree}}', '-p', old, '-m', 'written by hand')
+    git(world.home, 'push', '-q', str(world.shared), f'{foreign}:refs/heads/main')
+    advance(world, BENIGN)
+    before = heads(world)
+    code, lines = run(world, apply=True)
+    assert code == 1 and f'C7 FAIL shared tip {foreign}: not a publish commit' in lines, lines
+    assert heads(world) == before
+
+
+def test_naive_now_refused(world, monkeypatch):
+    advance(world, BENIGN)
+    calls = network_calls(monkeypatch)
+    before = state(world)
+    code, lines = run(world, apply=True, now=datetime(2026, 11, 27, 9, 30))
+    assert code == 1 and len(lines) == 1 and 'aware' in lines[0], lines
+    assert calls == [] and state(world) == before
+
+
+def test_message_time_is_utc_of_commit_epoch(world):
+    advance(world, BENIGN)
+    local = datetime(2026, 11, 28, 1, 15, 40, tzinfo=timezone(timedelta(hours=5)))
+    code, lines = run(world, apply=True, now=local)
+    assert code == 0, lines
+    epoch = int(local.timestamp())
+    raw = git(world.shared, 'cat-file', 'commit', 'refs/heads/main')
+    head, _, message = raw.partition('\n\n')
+    assert f'author CIDE <cide@example.invalid> {epoch} +0000' in head.splitlines()
+    assert f'committer CIDE <cide@example.invalid> {epoch} +0000' in head.splitlines()
+    stamp = datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y-%m-%d %H:%M')
+    assert stamp == '2026-11-27 20:15'
+    assert message.splitlines()[0] == f'Publish {stamp}Z'
+    assert f'Message: Publish {stamp}Z' in lines
+
+
+def test_odd_paths_publish_exactly(world):
+    odd = ['skills/x/skill/with space.md', 'skills/x/skill/' + chr(0xFC) + '.md', 'skills/x/skill/-dash.md']
+    good = advance(world, {path: 'odd\n' for path in odd})
+    code, lines = run(world, apply=True)
+    assert code == 0, lines
+    assert {f'  added {path}' for path in odd} <= set(lines), lines
+
+    def listed(repo, treeish):
+        return [path for path in git(repo, 'ls-tree', '-r', '-z', '--name-only', treeish).split(chr(0)) if path]
+    published = listed(world.shared, 'refs/heads/main')
+    assert set(odd) <= set(published)
+    assert published == [path for path in listed(world.home, good) if path != 'docs/plan.md']
+
+
+def test_good_read_once(world, monkeypatch):
+    first = advance(world, {'skills/x/skill/first.md': 'first\n'})
+    later = commit(world.home, {'skills/x/skill/later.md': 'later\n'})  # main only: good stays at first
+    calls, moved = [], []
+    real = checks.run_git
+
+    def resolves():
+        return [args for args in calls if 'reflog' not in args and any('refs/heads/good' in part for part in args)]
+
+    def spy(repo, *args, **kwargs):
+        out = real(repo, *args, **kwargs)
+        calls.append(args)
+        if resolves() and not moved:  # good moves just after publish first reads it
+            git(world.home, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', later, first)
+            moved.append(later)
+        return out
+    monkeypatch.setattr(checks, 'run_git', spy)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert len(resolves()) == 1, resolves()
+    assert code == 1 and fail_lines(lines, 'C4'), lines  # the move is seen: newest reflog entry is not the hash read
+    assert '  added skills/x/skill/first.md' in lines and not [line for line in lines if 'later.md' in line], lines
+    assert state(world) == before
+
+
+def test_failed_push_leaves_ref(world):
+    hook = world.shared / 'hooks' / 'pre-receive'
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\necho refused by the fixture >&2\nexit 1\n', encoding='utf-8', newline='\n')
+    hook.chmod(0o755)
+    advance(world, BENIGN)
+    before = state(world)
+    code, lines = run(world, apply=True)
+    assert code == 1, lines
+    assert lines[-1].startswith('Publish: push failed, nothing published: '), lines
+    assert 'refused by the fixture' in lines[-1], lines
+    assert state(world) == before
+
+
+def test_plan_prints_apply_line_never_git_push(world, monkeypatch):
+    calls = network_calls(monkeypatch)
+    advance(world, {'extras/a.md': 'extra\n', 'skills/x/skill/pic.bin': bytes(range(256))})
+    before = state(world)
+    code, lines = run(world, allow_binary=['skills/x/skill/pic.bin'], new_top=['extras'])
+    assert code == 0, lines
+    cide_py = (world.home / 'cide.py').resolve().as_posix()
+    assert lines[-1] == (f'Apply: python "{cide_py}" publish --apply --allow-binary skills/x/skill/pic.bin '
+                         '--new-top extras')
+    assert 'git push' not in ' '.join(lines)
+    assert pushes(calls) == [] and state(world) == before
+
+
+def test_audit_with_apply_refused(world, monkeypatch):
+    calls = network_calls(monkeypatch)
+    code, lines = run(world, apply=True, audit=True)
+    assert code == 1 and len(lines) == 1, lines
+    assert calls == []
+
+
+def test_cli_publish_wired(tmp_path):
+    world = helpers.World(tmp_path)
+    shutil.copyfile(ROOT / '.gitattributes', world.cide / '.gitattributes')
+    world.cide_file('.gitignore', 'private-names.local.txt\nmachine.local.json\n')
+    world.cide_file(pack.PRIVATE_NAMES, NAMES_FILE)
+    shared = tmp_path / 'shared.git'
+    git(tmp_path, 'init', '-q', '--bare', '-b', 'main', str(shared))
+    git(world.cide, 'init', '-q', '-b', 'main')
+    commit(world.cide, message='one')
+    git(world.cide, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
+    git(world.cide, 'config', '--local', 'cide.sharedUrl', str(shared))
+    world.live_file('cide/installed.json', json.dumps({'machine': 'home'}))
+    world.cide_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
+    code, out = world.run('publish')
+    assert code == 0 and 'Publish plan: ' in out and 'Apply: python "' in out, out
+    (world.cide / config.LOCAL_LIST_DEFAULT).unlink()  # no longer the canary
+    code, out = world.run('publish')
+    assert code == 1 and 'C4 FAIL ' in out, out
+    assert git(world.cide, 'ls-remote', str(shared)) == ''
