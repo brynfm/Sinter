@@ -11,10 +11,12 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from sessions_base import NO_WINDOW
-from sessions_lanes import Batch, PlanTask, _fold, batch_problems, glob_match, has_mark, is_glob, parse_plan
+from sessions_lanes import (Batch, LaneRules, PlanTask, _fold, batch_problems, glob_match, has_mark, is_glob,
+                            load_lane_rules, parse_plan, with_derived)
 
 GIT_SECONDS = 60
 NO_BATCH = 'No batch: every task runs in order.'
@@ -25,38 +27,69 @@ class _Stop(Exception):
     """A usage or environment fault: printed, exit 2."""
 
 
+@dataclass(frozen=True)
+class PlanCheck:
+    """What `check_plan` read and proved: tasks already expanded by the lane rules' derived files."""
+    top: Path
+    plan_path: Path
+    text: str
+    tasks: list[PlanTask]
+    batches: list[Batch]
+    parse_refusals: list[str]
+    problems: dict[int, list[str]]
+    test_paths: list[list[str]] | None
+    rules: LaneRules
+
+
+def check_plan(folder: Path, plan: Path) -> PlanCheck:
+    """Read the plan and git's file lists and the test map, expand each task by the lane rules, check B1-B5.
+    Raises _Stop: not a repo, unreadable plan, bad `.claude/tests.json` or `.claude/lane-rules.json`."""
+    top = _top(folder)
+    plan_path = plan if plan.is_absolute() else folder / plan
+    try:
+        text = plan_path.read_bytes().decode('utf-8')
+    except (OSError, UnicodeDecodeError) as error:
+        raise _Stop(f'Cannot read the plan {plan}: {error}') from None
+    rules = _rules(top)
+    parsed, batches, parse_refusals = parse_plan(text)
+    tasks = [with_derived(task, rules) for task in parsed]
+    members = [task for batch in batches for member in batch.members for task in tasks if task.id == member]
+    tracked = _tracked(top)
+    ignored = _ignored(top, [span.path for task in members for span in task.files])
+    test_paths = _test_paths(top)
+    problems = batch_problems(tasks, batches, tracked, ignored, test_paths)
+    return PlanCheck(top, plan_path, text, tasks, batches, parse_refusals, problems, test_paths, rules)
+
+
+def _rules(top: Path) -> LaneRules:
+    try:
+        return load_lane_rules(top)
+    except ValueError as error:
+        raise _Stop(f'.claude/lane-rules.json: {error}') from None
+
+
 def run_batch(folder: Path, plan: Path) -> int:
     """`batch <plan>`: parse the plan, prove each Batch mark against git's files and the test map, print. Exit 0 = every
     mark safe (each pass line, then its run-and-land steps; no mark = `No batch`); 1 = refusals (all listed, each good
     batch's pass line, no steps); 2 = usage: not a repo, unreadable plan, malformed `.claude/tests.json`."""
     try:
-        top = _top(folder)
-        plan_path = plan if plan.is_absolute() else folder / plan
-        try:
-            text = plan_path.read_bytes().decode('utf-8')
-        except (OSError, UnicodeDecodeError) as error:
-            raise _Stop(f'Cannot read the plan {plan}: {error}') from None
-        tasks, batches, parse_refusals = parse_plan(text)
-        members = [task for batch in batches for member in batch.members for task in tasks if task.id == member]
-        tracked = _tracked(top)
-        ignored = _ignored(top, [span.path for task in members for span in task.files])
-        test_paths = _test_paths(top)
+        checked = check_plan(folder, plan)
     except _Stop as stop:
         print(str(stop))
         return 2
-    problems = batch_problems(tasks, batches, tracked, ignored, test_paths)
-    if not has_mark(text):
+    tasks, problems, test_paths = checked.tasks, checked.problems, checked.test_paths
+    if not has_mark(checked.text):
         print(NO_BATCH)
         return 0
-    refused = bool(parse_refusals) or any(problems.values())
-    lines: list[str] = list(parse_refusals)
-    for batch in batches:
+    refused = bool(checked.parse_refusals) or any(problems.values())
+    lines: list[str] = list(checked.parse_refusals)
+    for batch in checked.batches:
         if problems[batch.number]:
             lines.extend(problems[batch.number])
             continue
         lines.append(_pass_line(batch, tasks, test_paths))
         if not refused:
-            lines.extend(procedure(_plan_order(batch, tasks), plan_path, top))
+            lines.extend(procedure(_plan_order(batch, tasks), checked.plan_path, checked.top))
     print('\n'.join(lines))
     return 1 if refused else 0
 
@@ -103,11 +136,12 @@ def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo
             lines = ' and '.join(str(task.line) for task in found)
             raise _Stop(f'Task {task_id} has two headings in the plan {plan} (lines {lines}): which Files list?')
         top = _top(folder if repo is None else (repo if repo.is_absolute() else folder / repo))
+        expanded = with_derived(found[0], _rules(top))
         changed = _changed(top, range_text)
     except _Stop as stop:
         print(str(stop))
         return 2
-    outside = outside_paths(found[0], changed)
+    outside = outside_paths(expanded, changed)
     if outside:
         print(chr(10).join([f"Outside Task {task_id}'s files:", *outside]))
         return 1

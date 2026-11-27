@@ -7,10 +7,12 @@ Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from pathlib import Path
 
 WINDOWS = os.name == 'nt'  # globs case-blind there, as testing.py's
 
@@ -121,6 +123,69 @@ def globs_overlap(a: str, b: str) -> bool:
     if b_glob:
         return glob_match(b, a)
     return _fold(a) == _fold(b)
+
+
+@dataclass(frozen=True)
+class LaneRules:
+    """`.claude/lane-rules.json` (j208, spec G6): derived = (file, from entries) rows, a lane whose Files span meets an
+    entry owns the file too; unwatched = globs the landing gate ignores."""
+    derived: tuple[tuple[str, tuple[str, ...]], ...]
+    unwatched: tuple[str, ...]
+
+
+def load_lane_rules(top: Path) -> LaneRules:
+    """The rules of the repo at `top`; no file = no rules. ValueError(one line naming the fault) on a bad file."""
+    path = top / '.claude' / 'lane-rules.json'
+    try:
+        text = path.read_bytes().decode('utf-8-sig')
+    except FileNotFoundError:
+        return LaneRules((), ())
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f'cannot be read: {error}'.replace(chr(10), ' ')) from None
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f'is not valid JSON: {error}'.replace(chr(10), ' ')) from None
+    if not isinstance(data, dict):
+        raise ValueError('must be a JSON object holding derived and unwatched')
+    for key in data:
+        if key not in ('derived', 'unwatched'):
+            raise ValueError(f'unknown key {key!r}; only derived and unwatched')
+    derived = data.get('derived', [])
+    if not isinstance(derived, list):
+        raise ValueError('derived must be a list')
+    rows = [_derived_row(index, row) for index, row in enumerate(derived)]
+    unwatched = data.get('unwatched', [])
+    if not isinstance(unwatched, list) or not all(isinstance(item, str) for item in unwatched):
+        raise ValueError('unwatched must be a list of strings')
+    return LaneRules(tuple(rows), tuple(unwatched))
+
+
+def _derived_row(index: int, row: object) -> tuple[str, tuple[str, ...]]:
+    name = f'derived[{index}]'
+    if not isinstance(row, dict) or set(row) != {'file', 'from'}:
+        raise ValueError(f'{name} must be an object holding exactly file and from')
+    file, sources = row['file'], row['from']
+    if not isinstance(file, str):
+        raise ValueError(f'{name}.file must be a string')
+    if not isinstance(sources, list) or not sources or not all(isinstance(item, str) for item in sources):
+        raise ValueError(f'{name}.from must be a non-empty list of strings')
+    if '/' not in file or any(char in file for char in '*?['):
+        raise ValueError(f'{name}.file {file!r} must be one path with a folder: a / and no * ? [')
+    return file, tuple(sources)
+
+
+def with_derived(task: PlanTask, rules: LaneRules) -> PlanTask:
+    """The task with each derived file its Files meet added as `Modify <file>` at the meeting span's line. Rows apply in
+    order over the grown list; a file a span already covers (same path or a glob over it) is not added."""
+    files = list(task.files)
+    for file, sources in rules.derived:
+        if any(globs_overlap(span.path, file) for span in files):
+            continue
+        meeting = next((span for span in files if any(globs_overlap(span.path, entry) for entry in sources)), None)
+        if meeting is not None:
+            files.append(FileSpan('Modify', file, meeting.line))
+    return replace(task, files=tuple(files))
 
 
 def _lines(text: str) -> list[str]:
