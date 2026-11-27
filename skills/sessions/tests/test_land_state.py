@@ -1,0 +1,545 @@
+"""sessions_land_state (j208 T2a, landing-gate spec G1-G3): the git runner, the main tree, the batch record in the git
+common dir, the landing lock, lane trees, the agent-name rule, the printed lines."""
+import ast
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_land_state as land_state
+import sessions_worktrees
+from helpers import NOW, fresh_repo, patch_all
+from land_helpers import NL, lane_repo, land_stays_in_tmp, main_state, plant_lock
+from sessions_base import process_creation_time
+from sessions_batch import GIT_SECONDS, check_plan
+from sessions_land_state import BatchRecord, Landing, Lane, LandError
+
+STAMP = NOW.isoformat(timespec='seconds')
+REAL_OPEN = os.open
+REAL_REPLACE = os.replace
+
+
+@pytest.fixture(autouse=True)
+def stays_in_tmp(tmp_path, monkeypatch):
+    land_stays_in_tmp(tmp_path, monkeypatch)
+
+
+def fake_run(monkeypatch, answer=b'', error=None):
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        if error is not None:
+            raise error
+        return subprocess.CompletedProcess(command, 0, answer, b'')
+
+    monkeypatch.setattr(land_state.subprocess, 'run', run)
+    return calls
+
+
+def answer_git(monkeypatch, stdout, code=0):
+    patch_all(monkeypatch, 'run_git', lambda folder, *args, **options: subprocess.CompletedProcess(
+        ['git', *args], code, stdout, b''))
+
+
+def sample(plan='/work/Main/plan.md', number=1):
+    first = Landing('base1', 'head1', 'tip1', 'PASS root', STAMP)
+    second = Landing('head1', 'head2', 'tip2', 'REUSED root', '2026-10-06T20:05:00+00:00')
+    pending = Landing('head2', 'head3', 'tip3', 'PASS sessions', '2026-10-06T20:09:00+00:00')
+    lanes = [Lane('1', 'a1', ['tools/alpha.py', 'tools/tests/test_alpha.py'], 'open', pending, [first, second]),
+             Lane('2', None, ['tools/b*.py'], 'given-up', None, [])]
+    return BatchRecord(plan, number, 'refs/heads/main', 'base1', 'head2', '0123456789abcdef', lanes)
+
+
+def record_path(common):
+    return common / land_state.STATE_FOLDER / land_state.RECORD_NAME
+
+
+def lock_path(common):
+    return common / land_state.STATE_FOLDER / land_state.LOCK_NAME
+
+
+def in_view(monkeypatch, answer=True):
+    patch_all(monkeypatch, 'owner_in_view', lambda pid, *args, **options: answer)
+
+
+def ended_pid():
+    child = subprocess.Popen([sys.executable, '-c', 'pass'])
+    child.wait()
+    return child.pid
+
+
+def refused(call):
+    with pytest.raises(LandError) as raised:
+        call()
+    return raised.value
+
+
+# -- the git runner ---------------------------------------------------------------------------------
+
+
+def test_run_git_read_has_timeout(tmp_path, monkeypatch):
+    calls = fake_run(monkeypatch, b'abc')
+    ran = land_state.run_git(tmp_path, 'rev-parse', 'HEAD')
+    [(command, options)] = calls
+    assert command == ['git', 'rev-parse', 'HEAD'] and ran.stdout == b'abc'
+    assert options['timeout'] == GIT_SECONDS and options['stdin'] is subprocess.DEVNULL
+    assert options['cwd'] == tmp_path and options['capture_output'] is True
+
+
+def test_run_git_data_goes_to_stdin(tmp_path, monkeypatch):
+    calls = fake_run(monkeypatch)
+    land_state.run_git(tmp_path, 'hash-object', '--stdin', data=b'x')
+    [(command, options)] = calls
+    assert options['input'] == b'x' and options.get('stdin') is None
+
+
+def test_run_git_mutating_no_timeout_gc_off(tmp_path, monkeypatch):
+    calls = fake_run(monkeypatch)
+    land_state.run_git(tmp_path, 'rebase', 'x', mutating=True)
+    [(command, options)] = calls
+    assert command == ['git', '-c', 'gc.auto=0', 'rebase', 'x']
+    assert options['timeout'] is None and options['stdin'] is subprocess.DEVNULL
+
+
+@pytest.mark.parametrize('error', [FileNotFoundError(2, 'no git here'), subprocess.TimeoutExpired(['git'], 60)],
+                         ids=['os-error', 'timeout'])
+def test_run_git_os_error_exit_2(tmp_path, monkeypatch, error):
+    fake_run(monkeypatch, error=error)
+    found = refused(lambda: land_state.run_git(tmp_path, 'status'))
+    assert found.code == 2 and str(tmp_path) in str(found)
+
+
+@pytest.mark.parametrize('call', ['run_git', 'write_record', 'land_lock'])
+def test_guard_refuses_folder_outside_tmp(monkeypatch, call):
+    calls = fake_run(monkeypatch)
+    skill = Path(sessions.__file__).parent
+    with pytest.raises(AssertionError):
+        if call == 'run_git':
+            land_state.run_git(skill, 'status')
+        elif call == 'write_record':
+            land_state.write_record(skill, None)
+        else:
+            land_state.land_lock(skill, 'land plan.md 1', NOW)
+    assert calls == []
+
+
+# -- the main tree and the common dir -------------------------------------------------------------
+
+
+def test_main_tree_from_subfolder(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch, agents=('a1',))
+    assert land_state.main_tree(repo.main / 'tools') == repo.main.resolve()
+
+
+def test_main_tree_from_linked_worktree_refused(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch, agents=('a1',))
+    before = main_state(repo)
+    error = refused(lambda: land_state.main_tree(repo.lanes['a1']))
+    assert error.code == 2
+    assert str(error) == f'Run land from the main tree {repo.main.resolve()}, not a linked worktree.'
+    assert main_state(repo) == before
+
+
+def test_main_tree_outside_a_repo_exit_2(tmp_path):
+    error = refused(lambda: land_state.main_tree(tmp_path))
+    assert error.code == 2 and str(error) == f'Not a git repository: {tmp_path}'
+
+
+def test_common_dir_of_a_repo(tmp_path, monkeypatch):
+    folder = fresh_repo(tmp_path, monkeypatch)
+    assert land_state.common_dir(folder) == (folder / '.git').resolve()
+
+
+@pytest.mark.parametrize('relative', [True, False], ids=['relative', 'absolute'])
+def test_common_dir_relative_answer_joined(tmp_path, monkeypatch, relative):
+    answer = '.git' if relative else (tmp_path / 'elsewhere.git').as_posix()
+    answer_git(monkeypatch, answer.encode('utf-8') + NL.encode('ascii'))
+    expected = tmp_path / '.git' if relative else tmp_path / 'elsewhere.git'
+    assert land_state.common_dir(tmp_path) == expected.resolve()
+
+
+@pytest.mark.parametrize('other', [
+    'dotted',
+    pytest.param('case', marks=pytest.mark.skipif(os.name != 'nt', reason='case-blind paths: Windows only'))])
+def test_plan_key_normalised(tmp_path, other):
+    (tmp_path / 'tools').mkdir()
+    (tmp_path / 'plan.md').write_text('x', encoding='utf-8')
+    key = land_state.plan_key(tmp_path / 'plan.md')
+    asked = tmp_path / 'tools' / '..' / 'plan.md' if other == 'dotted' else Path(str(tmp_path / 'plan.md').upper())
+    assert land_state.plan_key(asked) == key
+    assert key.endswith('/plan.md') and chr(92) not in key
+
+
+# -- the batch record -------------------------------------------------------------------------------
+
+
+def test_record_round_trip(tmp_path):
+    common = tmp_path / 'common'
+    common.mkdir()
+    land_state.write_record(common, sample())
+    assert land_state.read_record(common) == sample()
+    raw = record_path(common).read_bytes()
+    assert raw.endswith(b'}' + NL.encode('ascii')) and (NL + '  "plan": ').encode('ascii') in raw
+    data = json.loads(raw)
+    assert list(data) == ['version', 'plan', 'number', 'ref', 'base', 'head', 'snapshot', 'lanes']
+    assert data['version'] == 1
+    assert list(data['lanes'][0]) == ['task', 'agent', 'owned', 'state', 'pending', 'landings']
+    assert list(data['lanes'][0]['pending']) == ['land_base', 'head', 'rebased_from', 'tests', 'time']
+    assert data['lanes'][1]['agent'] is None and data['lanes'][1]['pending'] is None
+    assert sorted(path.name for path in record_path(common).parent.iterdir()) == [land_state.RECORD_NAME]
+
+
+def test_no_record_reads_none(tmp_path):
+    assert land_state.read_record(tmp_path) is None
+
+
+def _without_owned():
+    data = {'version': 1, **json.loads(json.dumps(sample(), default=vars))}
+    del data['lanes'][0]['owned']
+    return json.dumps(data).encode('utf-8')
+
+
+@pytest.mark.parametrize('raw', [b'{not json', b'[1]', _without_owned(), bytes([0xFF]) + b'{}'],
+                         ids=['bad-json', 'not-an-object', 'lane-missing-a-key', 'not-utf-8'])
+def test_record_unreadable_exit_2(tmp_path, raw):
+    path = record_path(tmp_path)
+    path.parent.mkdir()
+    path.write_bytes(raw)
+    error = refused(lambda: land_state.read_record(tmp_path))
+    assert error.code == 2 and str(error).startswith(f'{path} is not a batch record: ')
+    assert NL not in str(error) and path.read_bytes() == raw
+
+
+def test_record_read_refused_exit_2(tmp_path):
+    path = record_path(tmp_path)
+    path.mkdir(parents=True)  # a folder where the file goes: reading it fails on every system
+    error = refused(lambda: land_state.read_record(tmp_path))
+    assert error.code == 2 and str(error).startswith(f'Cannot read {path}: ')
+
+
+def test_unknown_version_exit_2(tmp_path):
+    path = record_path(tmp_path)
+    path.parent.mkdir()
+    path.write_bytes(json.dumps({'version': 2}).encode('utf-8'))
+    error = refused(lambda: land_state.read_record(tmp_path))
+    assert error.code == 2 and str(error) == f'{path} has version 2; this sessions.py reads version 1.'
+
+
+def test_write_none_deletes(tmp_path):
+    land_state.write_record(tmp_path, sample())
+    land_state.write_record(tmp_path, None)
+    assert not record_path(tmp_path).exists()
+    land_state.write_record(tmp_path, None)  # absent: nothing to do
+    assert land_state.read_record(tmp_path) is None
+
+
+def test_delete_held_retried_then_75(tmp_path, monkeypatch):
+    land_state.write_record(tmp_path, sample())
+    pauses = []
+
+    def held(path):
+        raise PermissionError(13, 'held')
+
+    monkeypatch.setattr(land_state.os, 'remove', held)
+    monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
+    error = refused(lambda: land_state.write_record(tmp_path, None))
+    assert error.code == 75
+    assert str(error) == f'open-batch.json held by another process: {record_path(tmp_path)}; run again.'
+    assert pauses == [land_state.REPLACE_PAUSE_SECONDS] * (land_state.REPLACE_TRIES - 1)
+
+
+def test_replace_retries_then_75(tmp_path, monkeypatch):
+    land_state.write_record(tmp_path, sample())
+    path = record_path(tmp_path)
+    old = path.read_bytes()
+    tries, pauses = [], []
+
+    def held(source, target):
+        tries.append(target)
+        raise PermissionError(13, 'held')
+
+    monkeypatch.setattr(land_state.os, 'replace', held)
+    monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
+    error = refused(lambda: land_state.write_record(tmp_path, sample(number=2)))
+    assert error.code == 75 and str(error) == f'open-batch.json held by another process: {path}; run again.'
+    assert len(tries) == land_state.REPLACE_TRIES
+    assert pauses == [land_state.REPLACE_PAUSE_SECONDS] * (land_state.REPLACE_TRIES - 1)
+    assert path.read_bytes() == old and [entry.name for entry in path.parent.iterdir()] == [land_state.RECORD_NAME]
+
+
+def test_replace_failing_once_then_written(tmp_path, monkeypatch):
+    land_state.write_record(tmp_path, sample())
+    tries, pauses = [], []
+
+    def once(source, target):
+        tries.append(target)
+        if len(tries) == 1:
+            raise PermissionError(13, 'held')
+        REAL_REPLACE(source, target)
+
+    monkeypatch.setattr(land_state.os, 'replace', once)
+    monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
+    land_state.write_record(tmp_path, sample(number=2))
+    assert land_state.read_record(tmp_path) == sample(number=2)
+    assert len(tries) == 2 and pauses == [land_state.REPLACE_PAUSE_SECONDS]
+
+
+@pytest.mark.parametrize('blocked', ['folder-create', 'temp-write'])
+def test_record_write_refused_exit_2_names_path(tmp_path, blocked):
+    folder = tmp_path / land_state.STATE_FOLDER
+    if blocked == 'folder-create':
+        folder.write_bytes(b'')  # a file where the folder goes
+        named = folder
+    else:
+        named = folder / f'{land_state.RECORD_NAME}.{os.getpid()}.tmp'
+        named.mkdir(parents=True)  # a folder where the temp file goes
+    error = refused(lambda: land_state.write_record(tmp_path, sample()))
+    assert error.code == 2 and str(named) in str(error)
+    assert not record_path(tmp_path).is_file()
+
+
+@pytest.mark.parametrize('case', ['none', 'other-plan', 'other-number', 'match'])
+def test_this_batch(tmp_path, case):
+    plan = tmp_path / 'plan.md'
+    if case != 'none':
+        land_state.write_record(tmp_path, sample(plan=land_state.plan_key(plan), number=1))
+    asked = tmp_path / 'other.md' if case == 'other-plan' else plan
+    number = 2 if case == 'other-number' else 1
+    if case == 'match':
+        assert land_state.this_batch(tmp_path, asked, number) == sample(plan=land_state.plan_key(plan))
+        assert land_state.this_batch(tmp_path, asked) == sample(plan=land_state.plan_key(plan))
+        return
+    error = refused(lambda: land_state.this_batch(tmp_path, asked, number))
+    assert error.code == 1
+    if case == 'none':
+        assert str(error) == 'No open batch: sessions.py land --open <plan> <n> first.'
+    else:
+        assert str(error) == f'Open batch is Batch 1 of {land_state.plan_key(plan)}: sessions.py land --status.'
+
+
+# -- the landing lock -------------------------------------------------------------------------------
+
+
+def held_text(pid, path, command='land plan.md 1'):
+    return f'Landing in progress (pid {pid}, {command}): {path}. Run again when it ends.'
+
+
+def test_live_pid_lock_75(tmp_path, monkeypatch):
+    in_view(monkeypatch)
+    path = plant_lock(tmp_path, os.getpid(), process_creation_time(os.getpid()))
+    before = path.read_bytes()
+    with pytest.raises(LandError) as raised:
+        with land_state.land_lock(tmp_path, 'land plan.md 2', NOW):
+            pytest.fail('the lock was taken')
+    assert raised.value.code == 75 and str(raised.value) == held_text(os.getpid(), path)
+    assert path.read_bytes() == before
+
+
+def test_dead_pid_lock_taken_over(tmp_path, monkeypatch, capsys):
+    in_view(monkeypatch)
+    pid = ended_pid()
+    path = plant_lock(tmp_path, pid, None)
+    with land_state.land_lock(tmp_path, 'land --accept plan.md 1', NOW):
+        inside = json.loads(path.read_bytes())
+    assert capsys.readouterr().out == (f'Took over the landing lock from pid {pid} (land plan.md 1, {STAMP}): '
+                                       'it had ended.' + NL)
+    assert inside == {'pid': os.getpid(), 'start': process_creation_time(os.getpid()),
+                      'command': 'land --accept plan.md 1', 'time': STAMP}
+    assert not path.exists()
+
+
+@pytest.mark.skipif(process_creation_time(os.getpid()) is None, reason='no process start times on this system')
+def test_reused_pid_lock_taken_over(tmp_path, monkeypatch, capsys):
+    in_view(monkeypatch)
+    path = plant_lock(tmp_path, os.getpid(), process_creation_time(os.getpid()) + 10**9)
+    with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+        assert json.loads(path.read_bytes())['pid'] == os.getpid()
+    assert 'Took over the landing lock from pid' in capsys.readouterr().out
+    assert not path.exists()
+
+
+def test_out_of_view_lock_75(tmp_path, monkeypatch):
+    in_view(monkeypatch, False)
+    pid = ended_pid()
+    path = plant_lock(tmp_path, pid, None)
+    before = path.read_bytes()
+    with pytest.raises(LandError) as raised:
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            pytest.fail('the lock was taken')
+    assert raised.value.code == 75 and str(raised.value) == held_text(pid, path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('content, old', [(b'', False), (b'', True), (b'{"pid": ', True)],
+                         ids=['empty-young', 'empty-old', 'unparsable-old'])
+def test_empty_lock(tmp_path, monkeypatch, content, old):
+    in_view(monkeypatch)
+    path = lock_path(tmp_path)
+    path.parent.mkdir()
+    path.write_bytes(content)
+    if old:
+        past = time.time() - land_state.LOCK_EMPTY_SECONDS - 5
+        os.utime(path, (past, past))
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            assert json.loads(path.read_bytes())['pid'] == os.getpid()
+        assert not path.exists()
+        return
+    with pytest.raises(LandError) as raised:
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            pytest.fail('the lock was taken')
+    assert raised.value.code == 75
+    assert str(raised.value) == (f'Landing lock {path} is being written or broken: run again; remove it once no land '
+                                 'runs.')
+    assert path.read_bytes() == content
+
+
+def test_lock_create_refused_exit_2(tmp_path, monkeypatch):
+    path = lock_path(tmp_path)
+
+    def refuse(name, flags, *rest):
+        if Path(name).name == land_state.LOCK_NAME:
+            raise PermissionError(13, 'refused')
+        return REAL_OPEN(name, flags, *rest)
+
+    monkeypatch.setattr(land_state.os, 'open', refuse)
+    with pytest.raises(LandError) as raised:
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            pytest.fail('the lock was taken')
+    assert raised.value.code == 2 and str(raised.value).startswith(f'Cannot create the landing lock {path}: ')
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('clears', [True, False], ids=['delete-completes', 'stays-pending'])
+def test_lock_delete_pending_retried(tmp_path, monkeypatch, clears):
+    """Windows: the last holder's lock still being deleted refuses a create with PermissionError while it is there."""
+    monkeypatch.setattr(land_state, 'WINDOWS', True)
+    path = plant_lock(tmp_path, os.getpid(), None)
+    pauses = []
+    monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
+    if not clears:
+        monkeypatch.setattr(land_state, 'LOCK_PENDING_SECONDS', 0.0)
+    calls = []
+
+    def pending(name, flags, *rest):
+        if Path(name).name != land_state.LOCK_NAME:
+            return REAL_OPEN(name, flags, *rest)
+        calls.append(name)
+        if clears and len(calls) == 2:
+            path.unlink()  # the delete completed
+            return REAL_OPEN(name, flags, *rest)
+        raise PermissionError(13, 'delete pending')
+
+    monkeypatch.setattr(land_state.os, 'open', pending)
+    if clears:
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            assert json.loads(path.read_bytes())['command'] == 'land plan.md 1'
+        assert pauses == [land_state.LOCK_PAUSE_SECONDS] and not path.exists()
+        return
+    error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 1', NOW).__enter__())
+    assert error.code == 75 and str(path) in str(error)
+
+
+def test_lost_take_over_race_held_75(tmp_path, monkeypatch, capsys):
+    """A take-over happens once: another run that took the freed lock first holds it, even when it too has ended."""
+    in_view(monkeypatch)
+    first, second = ended_pid(), ended_pid()
+    path = plant_lock(tmp_path, first, None)
+    calls = []
+
+    def racing(name, flags, *rest):
+        if Path(name).name == land_state.LOCK_NAME:
+            calls.append(name)
+            if len(calls) == 2:
+                plant_lock(tmp_path, second, None, 'land plan.md 2')
+        return REAL_OPEN(name, flags, *rest)
+
+    monkeypatch.setattr(land_state.os, 'open', racing)
+    error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 1', NOW).__enter__())
+    assert error.code == 75 and str(error) == held_text(second, path, 'land plan.md 2')
+    assert capsys.readouterr().out.count('Took over') == 1
+
+
+def test_take_over_never_removes_a_newer_lock(tmp_path, monkeypatch, capsys):
+    """Another run took the dead holder's lock over while this one judged it: its new lock is not removed."""
+    in_view(monkeypatch)
+    dead = ended_pid()
+    path = plant_lock(tmp_path, dead, None)
+    newer = []
+
+    def judged_meanwhile(pid, start):
+        path.unlink()
+        newer.append(plant_lock(tmp_path, os.getpid(), process_creation_time(os.getpid()), 'land plan.md 2'))
+        return land_state.State.GONE
+
+    patch_all(monkeypatch, 'process_state', judged_meanwhile)
+    error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 1', NOW).__enter__())
+    assert error.code == 75 and str(error) == held_text(os.getpid(), path, 'land plan.md 2')
+    assert json.loads(path.read_bytes())['command'] == 'land plan.md 2' and 'Took over' not in capsys.readouterr().out
+
+
+class BodyFailed(Exception):
+    pass
+
+
+def test_lock_released_after_error(tmp_path, monkeypatch):
+    with pytest.raises(BodyFailed):
+        with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+            assert lock_path(tmp_path).exists()
+            raise BodyFailed
+    assert not lock_path(tmp_path).exists()
+
+
+def test_lock_kept_when_another_holds_it(tmp_path, monkeypatch):
+    with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+        lock_path(tmp_path).unlink()
+        other = plant_lock(tmp_path, os.getpid() + 1, 12345, 'land plan.md 2').read_bytes()
+    assert lock_path(tmp_path).read_bytes() == other
+
+
+# -- lanes, names, lines ----------------------------------------------------------------------------
+
+
+def test_lane_tree_by_branch(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch)
+    assert land_state.lane_branch('a1') == 'worktree-agent-a1'
+    assert land_state.lane_tree(repo.main, 'a1') == repo.lanes['a1'].resolve()
+    assert land_state.lane_tree(repo.main, 'a2') == repo.lanes['a2'].resolve()
+    assert land_state.lane_tree(repo.main, 'zz') is None
+
+
+def test_lane_repo_plan_is_one_batch(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch, agents=())
+    checked = check_plan(repo.main, repo.main / 'plan.md')
+    assert checked.parse_refusals == [] and [batch.members for batch in checked.batches] == [('1', '2')]
+    assert [[span.path for span in task.files] for task in checked.tasks] == [
+        ['tools/alpha.py', 'tools/tests/test_alpha.py'], ['tools/beta.py', 'tools/tests/test_beta.py']]
+
+
+def _hook_value(tree, name):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == name
+                                                for target in node.targets):
+            return node.value
+    raise AssertionError(f'hooks/worktree-create.py has no {name}')
+
+
+def test_agent_name_matches_hook():
+    hook = Path(__file__).resolve().parents[3] / 'hooks' / 'worktree-create.py'
+    tree = ast.parse(hook.read_text(encoding='utf-8'))
+    name = _hook_value(tree, 'NAME')
+    assert isinstance(name, ast.Call) and name.args[0].value == land_state.AGENT_NAME.pattern
+    assert _hook_value(tree, 'BRANCH_PREFIX').value == sessions_worktrees.BRANCH_PREFIX
+    assert land_state.AGENT_NAME.fullmatch(sessions_worktrees.AGENT_PREFIX + 'a1')
+    assert not land_state.AGENT_NAME.fullmatch(sessions_worktrees.AGENT_PREFIX + 'a/b')
+
+
+def test_lines():
+    assert land_state.batch_line(sample()) == 'Batch 1: BASE base1; snapshot 0123456789abcdef'
+    landing = Landing('b1', 'h1', 'r1', 'PASS root', STAMP)
+    assert land_state.landing_line('2a', landing) == 'Task 2a: landed b1..h1; rebased r1 -> h1; tests: PASS root'

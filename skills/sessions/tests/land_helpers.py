@@ -1,0 +1,148 @@
+"""Helpers the `sessions.py land` test files share (j208, landing-gate plan T2a): the guard that keeps every land call
+inside the test's temp folder, and a main tree with lane worktrees to land from."""
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import sessions
+import sessions_land_state
+from helpers import NOW, fresh_repo, git, patch_all
+
+NL = chr(10)
+TICK = chr(96)
+TRACKED = ('tools/alpha.py', 'tools/beta.py', 'tools/tests/test_alpha.py', 'tools/tests/test_beta.py')
+
+
+def _code(path):
+    return TICK + path + TICK
+
+
+def _task(task_id, name, *paths):
+    return ['### Task ' + task_id + ': ' + name, '', '**Files:**', *['- Modify: ' + _code(path) for path in paths], '']
+
+
+PLAN = NL.join(['# A plan', '', 'Batch: Task 1, Task 2', '',
+                *_task('1', 'alpha', 'tools/alpha.py', 'tools/tests/test_alpha.py'),
+                *_task('2', 'beta', 'tools/beta.py', 'tools/tests/test_beta.py')])
+
+
+def _inside(path, root):
+    resolved = Path(path).resolve()
+    assert resolved.is_relative_to(root), f'land call outside the test folder: {resolved}'
+
+
+def land_stays_in_tmp(tmp_path, monkeypatch):
+    """Every git run, record write and lock of the land modules names a folder under tmp_path, and the main tree found
+    lies there too: a test never reaches the real repo. conftest's GIT_CEILING_DIRECTORIES keeps git itself from
+    finding a repository above tmp_path's parent, so checking the argument suffices."""
+    root = tmp_path.resolve()
+    real_git = sessions_land_state.run_git
+    real_write = sessions_land_state.write_record
+    real_lock = sessions_land_state.land_lock
+    real_main = sessions_land_state.main_tree
+
+    def run_git(folder, *args, **options):
+        _inside(folder, root)
+        return real_git(folder, *args, **options)
+
+    def write_record(common, record):
+        _inside(common, root)
+        return real_write(common, record)
+
+    def land_lock(common, command, now):
+        _inside(common, root)
+        return real_lock(common, command, now)
+
+    def main_tree(cwd):
+        found = real_main(cwd)
+        _inside(found, root)
+        return found
+
+    patch_all(monkeypatch, 'run_git', run_git)
+    patch_all(monkeypatch, 'write_record', write_record)
+    patch_all(monkeypatch, 'land_lock', land_lock)
+    patch_all(monkeypatch, 'main_tree', main_tree)
+
+
+@dataclass
+class LaneRepo:
+    main: Path
+    lanes: dict[str, Path]
+    base: str
+    env: dict[str, str]
+
+
+def _git_ok(folder, *args):
+    ran = git(folder, *args)
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout.strip()
+
+
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+
+
+def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
+    """A main tree on branch main with tools/ committed as `base`, an untracked plan.md (PLAN), and one lane worktree
+    per agent at .claude/worktrees/agent-<id> on branch worktree-agent-<id>. No machine or user git config reaches
+    it."""
+    empty = tmp_path / 'gitconfig'
+    empty.write_text('', encoding='utf-8')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    main = fresh_repo(tmp_path, monkeypatch, 'Main')
+    _git_ok(main, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+    _git_ok(main, 'config', 'user.name', 'Lane Tester')
+    _git_ok(main, 'config', 'user.email', 'lane.tester@example.invalid')
+    _git_ok(main, 'config', 'commit.gpgsign', 'false')
+    for path in TRACKED:
+        _write(main / path, 'x = 1' + NL)
+    _write(main / '.claude' / 'tests.json', json.dumps({'version': 1, 'targets': []}) + NL)
+    _git_ok(main, 'add', '.')
+    _git_ok(main, 'commit', '-q', '-m', 'base')
+    base = _git_ok(main, 'rev-parse', 'HEAD')
+    _write(main / 'plan.md', PLAN)
+    lanes = {}
+    for agent in agents:
+        _git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/agent-' + agent, '-b', 'worktree-agent-' + agent)
+        lanes[agent] = main / '.claude' / 'worktrees' / ('agent-' + agent)
+    config = tmp_path / 'config'
+    config.mkdir(exist_ok=True)
+    return LaneRepo(main, lanes, base, {'CLAUDE_CONFIG_DIR': str(config)})
+
+
+def commit(folder, message='change'):
+    """Commit what is staged; the new HEAD."""
+    _git_ok(folder, 'commit', '-q', '-m', message)
+    return _git_ok(folder, 'rev-parse', 'HEAD')
+
+
+def edit(folder, path, text='y'):
+    """Write `path` under `folder` (exact bytes) and stage it."""
+    _write(Path(folder) / path, text)
+    _git_ok(folder, 'add', '--', path)
+
+
+def land(repo, *words):
+    return sessions.main(['land', *words], repo.env, NOW)
+
+
+def main_state(repo):
+    """What a refused land must leave as it was: HEAD, the status entries, the batch record's bytes (None: none)."""
+    head = _git_ok(repo.main, 'rev-parse', 'HEAD')
+    status = subprocess.run(['git', '-C', str(repo.main), '--no-optional-locks', 'status', '--porcelain=v1', '-z',
+                             '--untracked-files=all'], capture_output=True)
+    assert status.returncode == 0, status.stderr
+    record = repo.main / '.git' / sessions_land_state.STATE_FOLDER / sessions_land_state.RECORD_NAME
+    return head, status.stdout, record.read_bytes() if record.exists() else None
+
+
+def plant_lock(common, pid, start, command='land plan.md 1'):
+    """A landing lock as another land run writes it."""
+    path = Path(common) / sessions_land_state.STATE_FOLDER / sessions_land_state.LOCK_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {'pid': pid, 'start': start, 'command': command, 'time': NOW.isoformat(timespec='seconds')}
+    path.write_bytes(json.dumps(data).encode('utf-8'))
+    return path
