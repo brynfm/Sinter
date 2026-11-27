@@ -386,8 +386,23 @@ def test_consumes_bullet_ends_produces():
     ('parse_plan(text: str) -> tuple[list[PlanTask], list[Batch], list[str]]', 'parse_plan'),
     ('<out>/routine-<name>/', None),
     ('.claude/tests.json', None),
-    ('pack.names_file', None),
+    ('pack.names_file', 'names_file'),
     ('RUN_LIMIT = 3', 'RUN_LIMIT'),
+    # review I2: dotted names and other languages' signatures; a keyword is never the name
+    ('pack.names_file(cide: Path) -> Path', 'names_file'),
+    ('Parser.parse(text)', 'parse'),
+    ('sessions_lanes.BATCH_MOST', 'BATCH_MOST'),
+    ('export function decide(input: HookInput): Verdict', 'decide'),
+    ('function renderBoard(state)', 'renderBoard'),
+    ('const LANE_LIMIT = 3', 'LANE_LIMIT'),
+    ('async def fetch_all(urls)', 'fetch_all'),
+    ('pub fn parse_plan(text: &str) -> Plan', 'parse_plan'),
+    ('void render_frame(Frame& frame)', 'render_frame'),
+    ('struct LaneReport', 'LaneReport'),
+    ('@staticmethod @cache def lookup(key)', 'lookup'),
+    ('export', None),
+    ('python -c "print(1)"', None),
+    ('tools/build(x).py', None),
 ])
 def test_produced_names_identifier_shaped(span, name):
     produced = only_task(plan('### Task 1: names', 'Produces: ' + code(span))).produces

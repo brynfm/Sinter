@@ -31,6 +31,11 @@ DECORATOR = re.compile(r'@[\w.]+(?:\([^)]*\))?\s*')
 NAME_END = re.compile(r'[(\s:=\[]')
 NAME_LEAST = 4
 IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')  # a produced name; files are B1's, commands are skipped
+DOTTED = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)+')  # `pack.names_file`: the last part
+BEFORE_PAREN = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)[ \t]*$')  # the identifier a `(` follows
+KEYWORDS = ('class', 'def', 'async', 'function', 'export', 'default', 'const', 'let', 'var', 'fn', 'pub', 'struct',
+            'enum', 'trait', 'interface', 'type', 'static', 'impl', 'public', 'private', 'protected', 'abstract')
+LEADING_KEYWORD = re.compile(r'(?:' + '|'.join(KEYWORDS) + r')(?:[(][^)]*[)])?[ \t]+')  # `pub(crate) fn` too
 CONSUMES = re.compile(r'\s*(?:[-*+]|\d+\.)\s+(?:\*\*)?Consumes')  # a Consumes bullet ends a Produces block
 
 
@@ -241,17 +246,29 @@ def _produces_block(lines: list[str], fenced: list[bool], start: int, end: int, 
 
 
 def _produced_name(span: str) -> str | None:
-    name = DECORATOR.sub('', span.strip(), count=1) if span.strip().startswith('@') else span.strip()
-    for keyword in ('class ', 'def '):
-        if name.startswith(keyword):
-            name = name[len(keyword):].lstrip()
-    cut = NAME_END.search(name)
-    if cut is not None:
-        rest = name[cut.start():]
-        if rest[0].isspace() and ('/' in rest or rest.lstrip().startswith('-')):
+    """The name a Produces span declares (review I2): decorators and leading keywords stripped; a span holding `(` ->
+    the identifier right before it (`pack.names_file(...)` -> `names_file`); else the first word, a dotted chain ->
+    its last part. None: a command line, a path, a keyword, shorter than NAME_LEAST."""
+    text = span.strip()
+    while text.startswith('@') and (decorator := DECORATOR.match(text)) is not None:
+        text = text[decorator.end():]
+    while (keyword := LEADING_KEYWORD.match(text)) is not None:
+        text = text[keyword.end():]
+    head = text.split('(', 1)[0]
+    cut = NAME_END.search(head)
+    if cut is not None and head[cut.start()].isspace():
+        rest = head[cut.start():]
+        if '/' in rest or rest.lstrip().startswith('-'):
             return None  # a command line, not a name
-        name = name[:cut.start()]
-    return name if len(name) >= NAME_LEAST and IDENTIFIER.fullmatch(name) else None
+    if '(' in text:
+        before = BEFORE_PAREN.search(head)
+        name = before.group(1) if before is not None and '/' not in head else ''
+    else:
+        name = head[:cut.start()] if cut is not None else head
+        name = name.rsplit('.', 1)[-1] if DOTTED.fullmatch(name) and '/' not in text else name
+    if name in KEYWORDS or len(name) < NAME_LEAST or not IDENTIFIER.fullmatch(name):
+        return None
+    return name
 
 
 def is_glob(path: str) -> bool:
