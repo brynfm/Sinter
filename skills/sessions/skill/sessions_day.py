@@ -687,6 +687,8 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
     return 0
 
 
+# -- the day roll (j68 T7, spec D6) -------------------------------------------------------------------------------
+
 # The zone for the start hour and day dates; None = the machine's. Tests set one (no tzset on Windows).
 LOCAL_ZONE: tzinfo | None = None
 NO_ROLL = 'no roll'
