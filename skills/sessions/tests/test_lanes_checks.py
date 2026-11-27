@@ -244,6 +244,16 @@ def test_b2_bullet_after_a_reference_line_is_not_joined():
     assert check(text) == {1: []}
 
 
+def test_b2_relative_reference_refused():
+    # review N5: a task named by its place hides a dependency the checker cannot resolve; it refuses.
+    for phrase in ('previous task', 'prior task', 'next task', 'task above', 'preceding tasks', 'Earlier  Task'):
+        text = plan(alpha(), beta('2', 'Builds on the ' + phrase + ' output.'))
+        assert only(check(text)) == [f"Batch 1: Task 2's section line {line_of(text, 'Builds on')}: {code(phrase)} "
+                                     f"names a task by its place; name the task by its id."], phrase
+    text = plan(alpha(), beta('2', 'The next step reads a previous run; the taskbar above stays.'))
+    assert check(text) == {1: []}
+
+
 def test_b2_reference_after_a_longer_or_tilde_fence():
     # CommonMark fences (review I3): a run of 3+ backticks or tildes closes only on the same character, at least as
     # long; a heading-shaped line inside never cuts the section, so the reference after the fence still counts.
