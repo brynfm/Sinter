@@ -283,7 +283,8 @@ BATCH_MOST = 3  # members a batch may hold; fixed, not the day's at-once
 REFERENCE_START = re.compile(r'(?<![A-Za-z0-9_])(?:T(?=\d)|(?i:tasks?) (?=\d))')
 REFERENCE_ID = re.compile(r'(\d+)([a-z]?)')
 WORD_CHAR = re.compile(r'[A-Za-z0-9_]')
-LIST_JOINER = r',|/|&|\+|and(?![A-Za-z0-9_])|or(?![A-Za-z0-9_])'
+# a run of , / & + ( and the words and, or, spaces between: `, and`, `and/or`, `(and` (review I2)
+LIST_JOINER = r'(?:[ \t]*(?:,|/|&|\+|\(|and(?![A-Za-z0-9_])|or(?![A-Za-z0-9_])))+'
 RANGE_JOINER = '-|–|to(?![A-Za-z0-9_])|through(?![A-Za-z0-9_])'  # hyphen, en dash, to, through
 REFERENCE_TAIL = re.compile(
     r'[ \t]*(?:(?P<list>' + LIST_JOINER + r')|(?P<range>' + RANGE_JOINER + r'))[ \t]*(?:T(?=\d)|(?i:tasks?) )?'
@@ -476,10 +477,10 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
     if path in ignored:
         return ' is ignored by git.'
     if span.verb == 'Create':
-        if is_glob(path):  # a new folder's files: the folder before the first wildcard is created, its parent known
+        if is_glob(path):  # its folder = the path up to the first wildcard segment, which must exist (review m1)
             segments = path.split('/')
             literal = segments[:next(index for index, segment in enumerate(segments) if is_glob(segment))]
-            parent = '/'.join(literal[:-1])
+            parent = '/'.join(literal)
         elif _fold(path) in files:
             return ' is already tracked; list it under Modify.'
         else:
@@ -495,11 +496,12 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
 
 
 def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list[str]] | None) -> list[str]:
-    """B5: two members' spans under one test target's paths; a target with `**` in its paths is a catch-all check,
-    not a component, and is skipped. No map -> nothing checked (the caller says so)."""
+    """B5: two members' spans under one test target's paths; a target whose paths hold the exact pattern `**` is a
+    catch-all check, not a component, and is skipped (`dir/**` is a component; review I1).
+    No map -> nothing checked (the caller says so)."""
     problems: list[str] = []
     for patterns in test_paths or []:
-        if any('**' in pattern for pattern in patterns):
+        if '**' in patterns:
             continue
         under = [(member, span) for member in members
                  for span in [next((span for span in member.files

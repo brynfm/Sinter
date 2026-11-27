@@ -132,6 +132,12 @@ def test_b2_and_list():
         problems = only(check(text))
         assert len(problems) == 2, phrase
         assert 'names Task 1' in problems[0] and 'names Task 2' in problems[1], phrase
+    # A joiner may be a run (`, and`, `and/or`, `(and`): a later bare number still counts (review I2).
+    for phrase in ('Tasks 1, 2, and 3', 'Tasks 1, 2, or 3', 'Tasks 1 and/or 3', 'Task 1 (and 3)'):
+        text = plan(gamma('3'), delta('4', 'Waits for ' + phrase + '.'), marks=('Batch: Task 3, Task 4',))
+        problems = only(check(text))
+        assert len(problems) == 1, phrase
+        assert problems[0].startswith("Batch 1: Task 4's section names Task 3 at line "), phrase
 
 
 def test_b2_slash_list_letters():
@@ -244,7 +250,7 @@ def test_b3_duplicate_heading():
     first = line_of(text, '### Task 2')
     second = line_of(text, '### Task 2', after=first)
     mark = line_of(text, 'Batch:')
-    assert only(check(text)) == [f'Batch 1 (line {mark}): Task 2 has {2} headings (lines {first}, {second}).']
+    assert only(check(text)) == [f'Batch 1 (line {mark}): Task 2 has 2 headings (lines {first}, {second}).']
 
 
 # B4: spans against the tracked tree
@@ -278,11 +284,24 @@ def test_b4_create_tracked():
 
 
 def test_b4_create_parent_missing():
-    text = plan(task('1', [('Create', 'newdir/thing.py'), ('Create', 'tools/fresh.py'), ('Create', 'lib/sub/')]),
+    text = plan(task('1', [('Create', 'newdir/thing.py'), ('Create', 'tools/fresh.py'), ('Create', 'lib/tests/')]),
                 beta())
     number = line_of(text, 'newdir/thing.py')
     assert only(check(text)) == [f"Batch 1: Task 1's Create {code('newdir/thing.py')} (line {number}): folder "
                                  f"{code('newdir')} holds no tracked file."]
+
+
+def test_b4_create_glob_parent_missing():
+    # A Create glob's folder = the path up to its first wildcard segment; it must hold a tracked file (review m1).
+    text = plan(task('1', [('Create', 'newdir/*.py'), ('Create', 'lib/tests/*.py'), ('Create', 'lib/sub/')]),
+                beta())
+    first = line_of(text, 'newdir/*.py')
+    second = line_of(text, 'lib/sub/')
+    assert only(check(text)) == [
+        f"Batch 1: Task 1's Create {code('newdir/*.py')} (line {first}): folder {code('newdir')} holds no tracked "
+        f"file.",
+        f"Batch 1: Task 1's Create {code('lib/sub/**')} (line {second}): folder {code('lib/sub')} holds no tracked "
+        f"file."]
 
 
 def test_b4_bare_name():
@@ -321,8 +340,17 @@ def test_b5_same_target_refused():
 
 def test_b5_catch_all_target_ignored():
     text = plan(alpha(), beta())
-    assert check(text, test_paths=[['tools/**']]) == {1: []}
-    assert check(text, test_paths=[['**/*.py', 'tools/alpha.py']]) == {1: []}
+    assert check(text, test_paths=[['**']]) == {1: []}
+    assert check(text, test_paths=[['**', 'tools/alpha.py']]) == {1: []}
+
+
+def test_b5_component_folder_glob_refused():
+    # `dir/**` is a component, not a catch-all: only the exact pattern `**` skips a target (review I1).
+    text = plan(alpha(), beta())
+    problems = only(check(text, test_paths=[['tools/**'], ['**/*.py']]))
+    assert len(problems) == 2
+    assert problems[0].endswith(f"fall under one test target (paths {code('tools/**')}).")
+    assert problems[1].endswith(f"fall under one test target (paths {code('**/*.py')}).")
 
 
 def test_clean_batch_no_problems():
