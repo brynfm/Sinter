@@ -6,6 +6,7 @@ Part of sessions.py, one module per area (j203)."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -19,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from sessions_base import NO_WINDOW, State, process_creation_time, process_state
-from sessions_batch import GIT_SECONDS
-from sessions_lanes import WINDOWS, _fold
+from sessions_batch import GIT_SECONDS, _relative
+from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
 from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
 
 RECORD_VERSION = 1
@@ -36,6 +37,9 @@ AGENT_NAME = re.compile(r'[A-Za-z0-9._-]{1,64}')  # copy of hooks/worktree-creat
 LANE_STATES = ('open', 'landed', 'given-up')
 LANDING_KEYS = ('land_base', 'head', 'rebased_from', 'tests', 'time')
 NL = chr(10)
+NUL = bytes(1)  # git -z field separator
+DIGEST_CHUNK = 1 << 20
+WORKTREES_FOLDER = '.claude/worktrees/'  # lane trees: never main's state
 
 
 class LandError(Exception):
@@ -156,6 +160,65 @@ def lane_tree(main: Path, agent: str) -> Path | None:
         if block.get('branch') == branch and 'worktree' in block:
             return Path(block['worktree']).resolve()
     return None
+
+
+# -- the snapshot -----------------------------------------------------------------------------------
+
+
+def snapshot(main: Path, plan: Path, number: int, rules: LaneRules) -> str:
+    """First 16 hex of sha256 over the main tree's status entries (spec G4 rev 3), in git's order: each kept entry's
+    bytes, a rename's or copy's source, the sha256 of its path's working-tree bytes. Left out: the plan, its ledger
+    folder, this batch's temp files, lane trees, unwatched globs. Reads only: no record write, no lock. git failure ->
+    LandError 2, never a hash."""
+    ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+    if ran.returncode != 0:
+        raise LandError(2, f'git status failed in {main}: {_text(ran.stderr)}')
+    fields = ran.stdout.split(NUL)
+    if fields and fields[-1] == b'':
+        fields.pop()
+    excluded = _excluded(main, plan, number, rules)
+    total = hashlib.sha256()
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        source = None
+        if entry[:1] in (b'R', b'C') and index < len(fields):  # -z: `XY new` then the source as its own field
+            source = fields[index]
+            index += 1
+        path = entry[3:].decode('utf-8', errors='surrogateescape')
+        if excluded(path):
+            continue
+        total.update(entry if source is None else entry + NUL + source)
+        total.update(NUL + _digest(main / path).encode('ascii') + NUL)
+    return total.hexdigest()[:16]
+
+
+def _excluded(main: Path, plan: Path, number: int, rules: LaneRules) -> Callable[[str], bool]:
+    """Whether a status path is the batch's own or unwatched; compared folded (case-blind on Windows)."""
+    relative = _relative(plan, main)
+    plan_path = None if relative is None else _fold(relative)
+    prefixes = (_fold(f'.superpowers/sdd/{plan.stem}/'), _fold(WORKTREES_FOLDER))
+    globs = (f'temp/batch{number}-task-*', *rules.unwatched)
+
+    def excluded(path: str) -> bool:
+        folded = _fold(path)
+        return folded == plan_path or folded.startswith(prefixes) or any(glob_match(glob, path) for glob in globs)
+    return excluded
+
+
+def _digest(path: Path) -> str:
+    """sha256 hex of a file's bytes; `-` when absent, a folder or unreadable (no exception escapes)."""
+    digest = hashlib.sha256()
+    try:
+        if not path.is_file():
+            return '-'
+        with open(path, 'rb') as file:
+            for chunk in iter(lambda: file.read(DIGEST_CHUNK), b''):
+                digest.update(chunk)
+    except (OSError, ValueError):
+        return '-'
+    return digest.hexdigest()
 
 
 # -- the batch record -------------------------------------------------------------------------------
