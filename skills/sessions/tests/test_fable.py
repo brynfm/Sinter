@@ -447,7 +447,8 @@ def test_the_board_carries_the_attended_verdict_or_null_without_a_registry(tmp_p
 
 def test_shared_settings_carry_the_share_and_the_model_switch_hook():
     shared = json.loads((REPO / 'settings' / 'shared.json').read_text(encoding='utf-8'))
-    assert shared['env']['CIDE_FABLE_SHARE'] == str(fable.SHARE_DEFAULT)
+    # Owner 2026-11-27: shipped 100 (attended sessions keep Fable); SHARE_DEFAULT stays the cautious fallback.
+    assert shared['env']['CIDE_FABLE_SHARE'] == '100'
     [entry] = shared['hooks']['PreModelSwitch']
     # Matcher: only a switch to Fable runs the hook; a timed-out PreModelSwitch hook blocks the switch (hooks reference,
     # read 2026-11-12), so a slow machine must never block `/model opus`.
