@@ -13,6 +13,7 @@ from land_helpers import NL, PLAN, TICK, commit, edit, land, lane_repo, land_sta
 from sessions_base import process_creation_time
 from sessions_land_state import BatchRecord, Landing, Lane
 from sessions_lanes import load_lane_rules
+from sessions_worktrees import AGENT_PREFIX
 
 STAMP = NOW.isoformat(timespec='seconds')
 
@@ -84,9 +85,24 @@ def test_open_writes_record_and_line(repo, capsys):
 def test_open_idempotent(repo, capsys):
     first = opened(repo, capsys)
     before = record_path(repo).read_bytes(), record_path(repo).stat().st_mtime_ns
-    (repo.main / 'tools' / 'alpha.py').write_text('dirty' + NL, encoding='utf-8')  # snapshot moves: the stored one prints
+    (repo.main / 'tools' / 'alpha.py').write_text('dirty' + NL, encoding='utf-8')  # snapshot moves: stored line prints
     assert opened(repo, capsys) == first
     assert (record_path(repo).read_bytes(), record_path(repo).stat().st_mtime_ns) == before
+
+
+def test_open_idempotent_after_a_landing_tracked_a_create(repo, capsys):
+    """Review I1: the record check comes before B1-B5, so a lane's Create file landed on main (now tracked: B-checks
+    would refuse it) still reopens to the stored line."""
+    alpha = '- Modify: ' + TICK + 'tools/alpha.py' + TICK
+    (repo.main / 'plan.md').write_text(PLAN.replace(alpha, '- Create: ' + TICK + 'tools/new.py' + TICK + NL + alpha),
+                                       encoding='utf-8')
+    first = opened(repo, capsys)
+    before = record_path(repo).read_bytes()
+    edit(repo.main, 'tools/new.py', 'made = 1' + NL)
+    commit(repo.main, 'task 1 landed')
+    assert land(repo, '--open', 'plan.md', '1') == 0
+    assert said(capsys) == first
+    assert record_path(repo).read_bytes() == before
 
 
 def _overlap(repo):
@@ -115,6 +131,12 @@ def test_open_unknown_batch_number_exit_2(repo, capsys):
     assert land(repo, '--open', 'plan.md', '3') == 2
     assert said(capsys) == f'Batch 3 is not in the plan {repo.main / "plan.md"}.'
     assert main_state(repo) == state
+
+
+def test_open_names_the_plan_resolved(repo, capsys, monkeypatch):
+    monkeypatch.chdir(repo.main / 'tools')
+    assert land(repo, '--open', '../plan.md', '3') == 2
+    assert said(capsys) == f'Batch 3 is not in the plan {(repo.main / "plan.md").resolve()}.'
 
 
 def test_open_refuses_no_test_map(repo, capsys):
@@ -198,7 +220,7 @@ def test_agents_idempotent(repo, capsys):
 
 
 @pytest.mark.parametrize('pairs', [['1a1'], ['1='], ['1=../x'], ['1=' + 'a' * 65], ['9=a1'], ['1=a1', '2=a1'],
-                                   ['=a1'], ['1=a1=b'], ['1=a1', '1=a2']])
+                                   ['=a1'], ['1=a1=b'], ['1=a1', '1=a2'], ['1=' + 'a' * 59], ['1=a..b']])
 def test_agents_usage_exit_2(repo, capsys, pairs):
     opened(repo, capsys)
     state = main_state(repo)
@@ -215,6 +237,28 @@ def test_agents_id_set_on_another_task_exit_2(repo, capsys):
     assert land(repo, '--agents', 'plan.md', '1', '2=a1') == 2
     assert 'a1' in said(capsys)
     assert main_state(repo) == state
+
+
+def test_agents_bad_id_line_names_the_rule(repo, capsys):
+    opened(repo, capsys)
+    assert land(repo, '--agents', 'plan.md', '1', '1=a..b') == 2
+    out = said(capsys)
+    most = land_state.AGENT_NAME_MOST - len(AGENT_PREFIX)
+    assert f'1-{most} ' in out and '..' in out and 'underscore' in out and NL not in out
+
+
+def test_agents_longest_id_reaches_the_branch_check(repo, capsys):
+    opened(repo, capsys)
+    assert land(repo, '--agents', 'plan.md', '1', '1=' + 'a' * 58) == 1
+    assert 'run the batch in order' in said(capsys)
+
+
+def test_land_help_names_every_mode():
+    parser = sessions.build_parser()
+    commands = next(action for action in parser._actions
+                    if isinstance(getattr(action, 'choices', None), dict) and 'land' in action.choices)
+    text = next(choice.help for choice in commands._choices_actions if choice.dest == 'land')
+    assert all('--' + mode in text for mode in ('open', 'agents', 'accept', 'close', 'snapshot', 'status'))
 
 
 def test_agents_missing_branch(repo, capsys):
