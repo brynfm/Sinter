@@ -90,6 +90,13 @@ def parse_plan(text: str) -> tuple[list[PlanTask], list[Batch], list[str]]:
     return tasks, batches, [message for _line, message in refusals]
 
 
+def has_mark(text: str) -> bool:
+    """Whether the plan holds a batch mark, good or bad: an unfenced line starting `Batch:` (spec D2: none = no batch,
+    whatever else the parser refuses; review N1)."""
+    lines = _lines(text)
+    return any(line.startswith('Batch:') for line, fenced in zip(lines, _fenced(lines)) if not fenced)
+
+
 def glob_match(pattern: str, path: str) -> bool:
     """testing.py's glob translation: whole path; `**` a whole segment, `**/` zero or more folders, a last `**`
     everything below; `*` and `?` within one segment; case-blind on Windows."""

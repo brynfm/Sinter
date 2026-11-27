@@ -89,6 +89,13 @@ def test_no_batch_line(tmp_path, capsys, repo):
     assert out.strip() == 'No batch: every task runs in order.'
 
 
+def test_no_mark_with_a_parse_refusal_is_no_batch(tmp_path, capsys, repo):
+    # Spec D2 (review N1): no `Batch:` line -> `No batch`, exit 0, whatever else the parser would refuse.
+    verbless = ['### Task 2: a piece', '', '**Files:** ' + code('tools/beta.py'), '']
+    status, out = run(tmp_path, capsys, repo, plan_text(task('1', 'tools/alpha.py'), verbless, marks=()))
+    assert (status, out.strip()) == (0, 'No batch: every task runs in order.')
+
+
 def test_pass_prints_line_and_steps(tmp_path, capsys, repo):
     put_map(repo, [{'name': 'x', 'paths': ['other/**']}])
     status, out = run(tmp_path, capsys, repo, TWO)

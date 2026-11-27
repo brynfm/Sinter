@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from sessions_base import NO_WINDOW
-from sessions_lanes import Batch, PlanTask, _fold, batch_problems, glob_match, is_glob, parse_plan
+from sessions_lanes import Batch, PlanTask, _fold, batch_problems, glob_match, has_mark, is_glob, parse_plan
 
 GIT_SECONDS = 60
 NO_BATCH = 'No batch: every task runs in order.'
@@ -45,7 +45,7 @@ def run_batch(folder: Path, plan: Path) -> int:
         print(str(stop))
         return 2
     problems = batch_problems(tasks, batches, tracked, ignored, test_paths)
-    if not batches and not parse_refusals:
+    if not has_mark(text):
         print(NO_BATCH)
         return 0
     refused = bool(parse_refusals) or any(problems.values())
