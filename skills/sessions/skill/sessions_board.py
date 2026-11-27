@@ -38,7 +38,8 @@ from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
 from sessions_external import _one_line, BOARD_MORE, board_line, BOARD_SHOWN, frame_external
-from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting, _reached_finish, stale_jobs
+from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting
+from sessions_stale import _reached_finish, stale_jobs
 from sessions_jobs import _same_plan, fact_tags
 from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
