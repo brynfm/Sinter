@@ -20,6 +20,8 @@ HEADING = re.compile(r'#{1,3}(?:\s|$)')  # ends a task section
 FENCE = re.compile(r'[ \t]*(`{3,}|~{3,})(.*)')  # a fence run and the rest of its line
 MARK = re.compile(r'Batch: Task (\d+[a-z]?)((?:, Task \d+[a-z]?)*)')
 MARK_MEMBER = re.compile(r'\d+[a-z]?')
+# reads as a mark once indent, a quote, a bullet and bold are stripped, any case: refused unless it starts `Batch:`
+NEAR_MARK = re.compile(r'[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[*_ \t]*(?i:batch)[*_ \t]*:')
 SPAN = re.compile(r'`([^`]+)`')
 VERB = re.compile(r'\b(Create|Modify|Test|Delete|Move)\b')
 AS_MODIFY = {'Delete': 'Modify', 'Move': 'Modify'}
@@ -79,6 +81,9 @@ def parse_plan(text: str) -> tuple[list[PlanTask], list[Batch], list[str]]:
             batch = _mark(line, marks, index + 1, refusals)
             if batch is not None:
                 batches.append(batch)
+        elif NEAR_MARK.match(line):
+            refusals.append((index + 1, f'Line {index + 1}: a batch mark starts its line: '
+                                        f'`Batch: Task <id>, Task <id>`: {line.strip()}'))
         if HEADING.match(line):
             starts.append((index, _task_id(line, index + 1, refusals)))
     for position, (start, task_id) in enumerate(starts):
@@ -91,10 +96,11 @@ def parse_plan(text: str) -> tuple[list[PlanTask], list[Batch], list[str]]:
 
 
 def has_mark(text: str) -> bool:
-    """Whether the plan holds a batch mark, good or bad: an unfenced line starting `Batch:` (spec D2: none = no batch,
-    whatever else the parser refuses; review N1)."""
+    """Whether the plan holds a batch mark, good, bad or a near miss (`**Batch:**`): an unfenced line starting `Batch:`
+    or matching NEAR_MARK (spec D2: none = no batch, whatever else the parser refuses; review N1, N2)."""
     lines = _lines(text)
-    return any(line.startswith('Batch:') for line, fenced in zip(lines, _fenced(lines)) if not fenced)
+    return any(line.startswith('Batch:') or NEAR_MARK.match(line)
+               for line, fenced in zip(lines, _fenced(lines)) if not fenced)
 
 
 def glob_match(pattern: str, path: str) -> bool:
