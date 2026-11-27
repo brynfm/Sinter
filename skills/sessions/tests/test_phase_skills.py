@@ -328,6 +328,10 @@ def test_portfolio_counts_projects_by_state_and_splits_who_each_wait_is_on():  #
     portfolio = template[template.index('# Portfolio'):]
     assert 'By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>' in portfolio
     assert '## Waiting on a person' in portfolio and '## Waiting on a session or team' in portfolio
-    assert ('Waiting on a person = `waiting_on` items with `kind` `user`; on a session or team = `kind` `session` '
-            '(its `name`) or `blocked`') in skill
-    assert 'Decisions needed: the `user` items first' in skill
+    assert 'Waiting on a person = `waiting_on` items with `kind` `user`' in skill
+    assert '`kind` `session` (its `name`) or `blocked`' in skill
+    assert 'Decisions needed: the `kind` `user` items first' in skill
+    assert 'One project: its `session` and `blocked` items go in Risks' in skill
+    assert "Portfolio: projects counted by `state` and both waiting lists, from its projects' jobs only" in skill
+    assert 'never ask text' in skill and '| ask id |' in portfolio and 'never quoted ask text' in portfolio
+    assert '"unnamed session"' in portfolio and '"blocked"' in portfolio

@@ -74,12 +74,13 @@ By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet
 
 ## Waiting on a person
 
-| Task (j<id>) | project | waiting since | ask |
+| Task (j<id>) | project | waiting since | ask id |
 |---|---|---|---|
 |  |  |  |  |
 
-> Open jobs' `waiting_on` items with `kind` `user`: a decision or answer only a person gives. None: leave the section
-> out.
+> Open jobs' `waiting_on` items with `kind` `user`: a decision or answer only a person gives. Ask id: the item's
+> `ask`, blank when null; what is needed comes from the job's title and the docs, never quoted ask text (none is
+> exported). `since` null: "unknown". None: leave the section out.
 
 ## Waiting on a session or team
 
@@ -87,4 +88,5 @@ By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet
 |---|---|---|---|
 |  |  |  |  |
 
-> Items with `kind` `session` (the session's `name`, or unnamed) or `blocked`. None: leave the section out.
+> Items with `kind` `session` or `blocked`. Waiting on: the session's `name`, "unnamed session" when null; a `blocked`
+> item: "blocked". `since` null: "unknown". None: leave the section out.
