@@ -31,6 +31,7 @@ Design: docs/ in the source folder.
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
+    sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
@@ -181,6 +182,7 @@ import sessions_tokens
 import sessions_tokens_jobs
 import sessions_rename
 import sessions_export
+import sessions_lanes
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -218,6 +220,7 @@ from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_seen import run_seen
+from sessions_lanes import run_batch
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -546,6 +549,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_close_ask(root, env, now, args.session)
     if args.command == 'seen':
         return run_seen(root, env, now, args.session)
+    if args.command == 'batch':
+        return run_batch(Path.cwd(), Path(args.plan))
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -871,6 +876,10 @@ def build_parser() -> argparse.ArgumentParser:
     seeing = commands.add_parser('seen', help="mark a session seen now: the board stops saying `finished, not seen`")
     seeing.add_argument('session', help='the session: its name or the start of its id; all = every running '
                                          'session (one named all: give its id)')
+    batching = commands.add_parser('batch', help='prove a plan\'s `Batch: Task <id>, Task <id>` mark (2-3 tasks that run at '
+                                                 'once; each task\'s `**Files:**` names Create/Modify/Test paths) and '
+                                                 'print the run-and-land steps; read-only')
+    batching.add_argument('plan', help='the plan file (markdown)')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -1151,7 +1160,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
-          sessions_rename, sessions_export)
+          sessions_rename, sessions_export, sessions_lanes)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
