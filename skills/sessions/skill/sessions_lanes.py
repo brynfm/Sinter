@@ -307,15 +307,16 @@ def _compile(pattern: str, case_blind: bool) -> re.Pattern[str]:
 # tracked paths, the spans git ignores and the test targets' path lists.
 
 BATCH_MOST = 3  # members a batch may hold; fixed, not the day's at-once
-REFERENCE_START = re.compile(r'(?<![A-Za-z0-9_])(?:T(?=\d)|(?i:tasks?) (?=\d))')
+REFERENCE_START = re.compile(r'(?<![A-Za-z0-9_])(?:T(?=\d)|(?i:tasks?)[ \t]+(?=\d))')
 REFERENCE_ID = re.compile(r'(\d+)([a-z]?)')
 WORD_CHAR = re.compile(r'[A-Za-z0-9_]')
-# a run of , / & + ( and the words and, or, spaces between: `, and`, `and/or`, `(and` (review I2)
-LIST_JOINER = r'(?:[ \t]*(?:,|/|&|\+|\(|and(?![A-Za-z0-9_])|or(?![A-Za-z0-9_])))+'
+# a run of , / & + ( ) and the words and, or, spaces between: `, and`, `and/or`, `(and`, `((or) 2` (reviews I2, m3)
+LIST_JOINER = r'(?:[ \t]*(?:,|/|&|\+|\(|\)|and(?![A-Za-z0-9_])|or(?![A-Za-z0-9_])))+'
 RANGE_JOINER = '-|–|to(?![A-Za-z0-9_])|through(?![A-Za-z0-9_])'  # hyphen, en dash, to, through
 REFERENCE_TAIL = re.compile(
-    r'[ \t]*(?:(?P<list>' + LIST_JOINER + r')|(?P<range>' + RANGE_JOINER + r'))[ \t]*(?:T(?=\d)|(?i:tasks?) )?'
+    r'[ \t]*(?:(?P<list>' + LIST_JOINER + r')|(?P<range>' + RANGE_JOINER + r'))[ \t]*(?:T(?=\d)|(?i:tasks?)[ \t]+)?'
     r'(?:(?P<number>\d+)(?P<letter>[a-z]?)|(?P<alone>[a-z]))(?![A-Za-z0-9_])')
+ASIDE = re.compile(r'[ \t]*\(([^()]*)\)')  # `Tasks 3 (parser) and 1`: skipped when it holds no reference
 
 
 @dataclass(frozen=True)
@@ -428,9 +429,32 @@ def _scanned_lines(task: PlanTask) -> list[tuple[int, str]]:
             if fenced[index] or not line.startswith('Batch:')]
 
 
+def _joined_lines(task: PlanTask) -> list[tuple[int, str]]:
+    """_scanned_lines with each continuation line joined to the one before by one space, numbered by the first
+    (review I1: a wrap between `Task` and its number still reads). A continuation: not blank, a bullet, a heading, a
+    fence run or a `**` start; the line before not blank, a heading, a fence run or a batch mark. A wrong join only
+    refuses."""
+    lines = task.section.split(chr(10))
+    fenced = _fenced(lines)
+    joined: list[tuple[int, str]] = []
+    joinable = False
+    for index, line in enumerate(lines):
+        if not fenced[index] and line.startswith('Batch:'):
+            joinable = False  # a mark names its members: never scanned, never joined across
+            continue
+        fence = FENCE.match(line) is not None
+        if joinable and not (BULLET.match(line) or fence or line.lstrip().startswith('**') or not line.strip()):
+            first, before = joined[-1]
+            joined[-1] = (first, before.rstrip() + ' ' + line.lstrip())
+        else:
+            joined.append((task.line + index, line))
+        joinable = bool(line.strip()) and not fence and not HEADING.match(line)
+    return joined
+
+
 def _references(task: PlanTask) -> list[_Reference]:
     found: list[_Reference] = []
-    for line_number, line in _scanned_lines(task):
+    for line_number, line in _joined_lines(task):
         position = 0
         while (start := REFERENCE_START.search(line, position)) is not None:
             reference, position = _reference(line, start.start(), start.end(), line_number)
@@ -449,7 +473,7 @@ def _reference(line: str, start: int, id_start: int, line_number: int) -> tuple[
     last = (int(head.group(1)), head.group(2))
     names = [(last[0], last[0], last[1])]
     fault: str | None = None
-    while (tail := REFERENCE_TAIL.match(line, end)) is not None:
+    while (tail := _tail(line, end)) is not None:
         if tail['alone'] and not last[1]:
             break  # `T2 - a note`: prose after the id
         number, letter = (last[0], tail['alone']) if tail['alone'] else (int(tail['number']), tail['letter'])
@@ -462,6 +486,14 @@ def _reference(line: str, start: int, id_start: int, line_number: int) -> tuple[
             names.append((number, number, letter))
         last = (number, letter)
     return _Reference(line[start:end], line_number, () if fault else tuple(names), fault), end
+
+
+def _tail(line: str, end: int) -> re.Match[str] | None:
+    """The joiner and next id after `end`; past a parenthetical that holds no reference (its own are found apart)."""
+    tail = REFERENCE_TAIL.match(line, end)
+    if tail is None and (aside := ASIDE.match(line, end)) is not None and not REFERENCE_START.search(aside.group(1)):
+        tail = REFERENCE_TAIL.match(line, aside.end())
+    return tail
 
 
 def _word_end(line: str, index: int) -> int:

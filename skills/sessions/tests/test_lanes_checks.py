@@ -217,6 +217,33 @@ def test_b2_double_star_in_produces_no_refusal():
     assert check(text) == {1: []}
 
 
+def test_b2_reference_split_by_a_wrap_spaces_or_a_parenthetical():
+    # review I1: references read over joined continuation lines (numbered by the first), spaces or a tab after Task,
+    # a parenthetical after an id skipped, a `)` between joiner and id (T2b-m3).
+    shapes = [
+        ['builds on what Task', '1 leaves behind.'],
+        ['Runs after Tasks 3 and', '1 are closed.'],
+        ['Runs after T3,', '1 and the rest.'],
+        ['Needs Task  1 first.'],
+        ['Needs Task' + chr(9) + '1 first.'],
+        ['Runs after Tasks 3 (parser) and 1 (checks).'],
+        ['- uses the result of Task', '  1 as wrapped bullet text.'],
+        ['Runs after Task 3 ((or) 1).'],
+    ]
+    for body in shapes:
+        text = plan(alpha(), beta('2', *body))
+        problems = only(check(text))
+        assert len(problems) == 1, body
+        assert problems[0].startswith(
+            f"Batch 1: Task 2's section names Task 1 at line {line_of(text, body[0])} "), (body, problems)
+
+
+def test_b2_bullet_after_a_reference_line_is_not_joined():
+    # A bullet starts its own line: `Task 1` and `3 files` never read as the range `Task 1 - 3`.
+    text = plan(gamma('3'), delta('4', '- uses Task 1', '- 3 files'), marks=('Batch: Task 3, Task 4',))
+    assert check(text) == {1: []}
+
+
 def test_b2_reference_after_a_longer_or_tilde_fence():
     # CommonMark fences (review I3): a run of 3+ backticks or tildes closes only on the same character, at least as
     # long; a heading-shaped line inside never cuts the section, so the reference after the fence still counts.
