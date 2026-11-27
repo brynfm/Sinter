@@ -64,9 +64,9 @@ def _terms(cide: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple
 
 
 def audit_shared(cide: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
-    """Recovery (spec D2): every commit of shared main against today's names, terms and keys, plus the ref rule.
-    Read only: the one write is the fetch into SHARED_REF. content_clean takes no cache, so each commit's tree is
-    scanned whole: cost = commits x tree size (shared history is one snapshot per publish)."""
+    """Recovery (spec D2): every commit of shared main against today's names, terms and keys, plus the ref rule
+    (an empty shared repo has nothing to audit; `refs/pull/*` and the like fail). Read only: the one write is the
+    fetch into SHARED_REF. One blob cache across commits: each unique blob is read and scanned once."""
     names: list[str] = []
     terms: list[tuple[str, str]] = []
     try:
@@ -77,46 +77,51 @@ def audit_shared(cide: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
         terms = _terms(cide, env, url, _remote_urls(cide))
         pairs = _ls_remote(cide, url)
         tip = _fetch_shared(cide, url, _heads(pairs))
+        if not any(ref != 'HEAD' for _, ref in pairs):
+            return 0, ['Audit: the shared repo has no main: nothing to audit']
         lines = [f'Audit refs: FAIL {reason}' for reason in _ref_reasons(pairs)]
         failed = bool(lines)
-        for commit, parent in _shared_commits(cide, tip):
-            reasons = _audit_commit(cide, commit, parent, names, terms)
+        cache: dict[str, checks.BlobScan] = {}
+        for commit in _shared_commits(cide, tip):
+            reasons = _audit_commit(cide, commit, names, terms, cache)
             failed = failed or bool(reasons)
             lines.append(f'Audit {commit}: ' + ('pass' if not reasons else f'FAIL {"; ".join(reasons)}'))
-        if tip is None and not lines:
-            lines = ['Audit: the shared repo has no main: nothing to audit']
         return (1 if failed else 0), checks.mask_reasons(lines, names, terms)
     except Refusal as refusal:
         return 1, checks.mask_reasons([str(refusal)], names, terms)
 
 
 def _ref_reasons(pairs: list[tuple[str, str]]) -> list[str]:
-    """Shared holds main and good only, at one commit (HEAD is a pointer to one of them, not a ref of its own)."""
+    """Shared holds main and good only, at one commit (HEAD is a pointer to one of them, not a ref of its own).
+    Called when shared lists some ref."""
     refs = {ref: commit for commit, ref in pairs if ref != 'HEAD'}
     reasons = [f'unexpected ref {ref}' for ref in refs if ref not in (MAIN_REF, GOOD_REF)]
-    if refs.get(MAIN_REF) is None or refs.get(GOOD_REF) != refs[MAIN_REF]:
-        reasons.append(f'{GOOD_REF} ({refs.get(GOOD_REF, "missing")}) is not at {MAIN_REF} '
-                       f'({refs.get(MAIN_REF, "missing")})')
+    if refs.get(MAIN_REF) is None:
+        reasons.append(f'{MAIN_REF} is missing')
+    elif refs.get(GOOD_REF) != refs[MAIN_REF]:
+        reasons.append(f'{GOOD_REF} ({refs.get(GOOD_REF, "missing")}) is not at {MAIN_REF} ({refs[MAIN_REF]})')
     return reasons
 
 
-def _shared_commits(cide: Path, tip: str | None) -> list[tuple[str, str | None]]:
-    """(commit, first parent or None) for every commit reachable from SHARED_REF, oldest first."""
+def _shared_commits(cide: Path, tip: str | None) -> list[str]:
+    """Every commit reachable from SHARED_REF, oldest first."""
     if tip is None:
         return []
-    out = checks.run_git(cide, 'rev-list', '--reverse', '--parents', tip).decode().splitlines()
-    return [(fields[0], fields[1] if len(fields) > 1 else None) for fields in (line.split() for line in out)]
+    return checks.run_git(cide, 'rev-list', '--reverse', tip).decode().split()
 
 
-def _audit_commit(cide: Path, commit: str, parent: str | None, names: list[str], terms: list[tuple[str, str]]
-                  ) -> list[str]:
+def _audit_commit(cide: Path, commit: str, names: list[str], terms: list[tuple[str, str]],
+                  cache: dict[str, checks.BlobScan]) -> list[str]:
+    """C2, C3 over the commit's tree and message (binary rule off: bytes still scanned), C5: made by publish."""
     raw = checks._raw_commit(cide, commit).decode('utf-8', 'surrogateescape')
     message = raw.partition('\n\n')[2]
     source = re.search(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', message, re.MULTILINE)
-    o = checks.Outgoing(cide, commit, source.group(1) if source else commit, parent, frozenset(), message,
+    o = checks.Outgoing(cide, commit, source.group(1) if source else commit, None, frozenset(), message,
                         datetime.now(timezone.utc))
-    c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False)
-    return [*c2, *c3]
+    c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False, blob_findings=cache)
+    c5 = [] if checks.is_publish_commit(cide, commit) else [
+        'C5 not made by publish (author, committer or Published-from line differs)']
+    return [*c2, *c3, *c5]
 
 
 def _flow(cide: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,

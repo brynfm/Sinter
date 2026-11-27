@@ -411,42 +411,60 @@ def mask_reasons(reasons: Sequence[str], names: Sequence[str] = (),
     return [_shown(reason, scanner, lists) for reason in reasons]
 
 
+BlobScan = tuple[list[tuple[str, int | None, str]], str]  # ((where suffix, line, kind) per finding, content state)
+
+
+def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
+    """What one blob's bytes yield, path-free: findings keyed by the suffix after the path, and the state (text, zip,
+    gzip, other binary, unreadable archive)."""
+    found: list[tuple[str, int | None, str]] = [('', number, kind)
+                                                for number, kind in _text_findings(scanner, data, lists)]
+    kind = state = _kind(data)
+    if kind in (ZIP, GZIP):
+        members, state = _members(data, kind)
+        for member, content in members:
+            inside = f'!{member}' if kind == ZIP else ' (unpacked)'
+            if kind == ZIP:
+                found += [(f'{inside} (member name)', None, found_kind)
+                          for _, found_kind in _findings(scanner, member, lists)]
+            if content is not None:
+                found += [(inside, number, found_kind)
+                          for number, found_kind in _text_findings(scanner, content, lists)]
+    return found, state
+
+
 def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], allow_binary: list[str], *,
-                  binary_rule: bool = True) -> tuple[list[str], list[str]]:
+                  binary_rule: bool = True, blob_findings: dict[str, BlobScan] | None = None
+                  ) -> tuple[list[str], list[str]]:
     """C2 (names, run-time terms, binaries) and C3 (keys) over every blob, path and archive member of the outgoing
-    tree and the message."""
+    tree and the message. `blob_findings`: a caller's dict, blob id -> that blob's scan (kept across calls for one
+    fixed names/terms set): a blob already in it is neither read nor scanned again. Paths, message and the binary
+    rule are always per call."""
     scanner = _scanner()
     lists = _lists(names, terms, scanner)
     c2: list[str] = [] if names else ['C2 no private-names list']
     c3: list[str] = []
+    cache: dict[str, BlobScan] = {} if blob_findings is None else blob_findings
 
     def add(where: str, findings: list[tuple[int | None, str]]) -> None:
         for number, kind in findings:
             line = f'{where}:{number}' if number is not None else where
             (c3 if kind in lists.keys else c2).append(f'{"C3" if kind in lists.keys else "C2"} {line}: {kind}')
 
-    def plain(findings: list[tuple[int, str]]) -> list[tuple[int | None, str]]:
-        return [(None, kind) for _, kind in findings]
-
     entries = _entries(o.repo, o.new)
     shared = {entry.path: entry.object for entry in _entries(o.repo, o.shared_tip)} if o.shared_tip else {}
-    blobs = _objects(o.repo, [entry.object for entry in entries if entry.kind == 'blob'], 'blob')
+    blobs = _objects(o.repo, [entry.object for entry in entries if entry.kind == 'blob' and entry.object not in cache],
+                     'blob')
     for entry in entries:
         where = entry.path  # every reason masked once at the end
-        add(f'{where} (path)', plain(_findings(scanner, entry.path, lists)))
+        add(f'{where} (path)', [(None, kind) for _, kind in _findings(scanner, entry.path, lists)])
         if entry.kind != 'blob':
             continue
-        data = blobs[entry.object]
-        add(where, list(_text_findings(scanner, data, lists)))
-        kind = state = _kind(data)
-        if kind in (ZIP, GZIP):
-            members, state = _members(data, kind)
-            for member, content in members:
-                inside = f'{where}!{member}' if kind == ZIP else f'{where} (unpacked)'
-                if kind == ZIP:
-                    add(f'{inside} (member name)', plain(_findings(scanner, member, lists)))
-                if content is not None:
-                    add(inside, list(_text_findings(scanner, content, lists)))
+        if entry.object not in cache:
+            cache[entry.object] = _scan_blob(scanner, blobs[entry.object], lists)
+        found, state = cache[entry.object]
+        for suffix, number, kind in found:
+            add(f'{where}{suffix}', [(number, kind)])
         if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
             c2.append(f'C2 {where}: archive not fully readable')
         elif (state == BINARY and binary_rule and shared.get(entry.path) != entry.object

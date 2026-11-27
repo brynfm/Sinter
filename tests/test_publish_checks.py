@@ -573,3 +573,42 @@ def test_every_check_masks_its_reasons(repo):
                + checks.tip_is_publish(repo, first.new, names=NAMES))
     for reason in reasons:
         assert 'zebulon' not in reason.lower() and 'quiddle' not in reason.lower()
+
+
+# Fix round (task-4-review I2): one scan per unique blob across commits
+
+def test_blob_findings_cache_scans_each_unique_blob_once(repo, monkeypatch):
+    first = commit(repo, {'pack.zip': zipped({'inner.txt': 'the zebulon plan\n'}), 'a.txt': 'clean\n'})
+    second = commit(repo, {'b.txt': 'the quiddle list\n'})
+    third = commit(repo, {'a.txt': 'the zebulon note\n'})
+    expected = [clean(outgoing(repo, good)) for good in (first, second, third)]
+    calls = []
+    real = checks._text_findings
+
+    def spy(scanner, data, lists):
+        calls.append(data)
+        return real(scanner, data, lists)
+    monkeypatch.setattr(checks, '_text_findings', spy)
+    cache = {}
+    outs = [outgoing(repo, good) for good in (first, second, third)]
+    got = [checks.content_clean(o, NAMES, [], [], binary_rule=False, blob_findings=cache) for o in outs]
+    blobs = {line.split()[2] for o in outs for line in text(repo, 'ls-tree', '-r', '--full-tree', o.new).splitlines()}
+    assert len(calls) == len(blobs) + 1, (len(calls), len(blobs))  # +1: the one member of the archive
+    assert set(cache) == blobs
+    assert got == [clean(outgoing(repo, good), binary_rule=False) for good in (first, second, third)]
+    assert any('pack.zip!inner.txt' in reason for reason in got[0][0]) and expected
+    calls.clear()
+    assert checks.content_clean(outgoing(repo, first), NAMES, [], [], binary_rule=False, blob_findings=cache) == got[0]
+    assert calls == []
+
+
+def test_blob_findings_cache_keeps_the_binary_rule_per_commit(repo):
+    first = commit(repo, {'pic.bin': IMAGE})
+    second = commit(repo, {'other.txt': 'plain\n'})
+    cache = {}
+    one = checks.content_clean(outgoing(repo, first), NAMES, [], [], blob_findings=cache)
+    two = checks.content_clean(outgoing(repo, second), NAMES, [], [], blob_findings=cache)
+    assert any('pic.bin: other binary' in reason for reason in one[0])
+    assert any('pic.bin: other binary' in reason for reason in two[0])
+    allowed = checks.content_clean(outgoing(repo, second), NAMES, [], ['pic.bin'], blob_findings=cache)
+    assert not any('other binary' in reason for reason in allowed[0])
