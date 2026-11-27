@@ -94,7 +94,8 @@ class LaneRepo:
     env: dict[str, str]
 
 
-def _git_ok(folder, *args):
+def git_ok(folder, *args):
+    """git in `folder`, asserted to exit 0; its stdout stripped."""
     ran = git(folder, *args)
     assert ran.returncode == 0, ran.stderr
     return ran.stdout.strip()
@@ -114,20 +115,20 @@ def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
     main = fresh_repo(tmp_path, monkeypatch, 'Main')
-    _git_ok(main, 'symbolic-ref', 'HEAD', 'refs/heads/main')
-    _git_ok(main, 'config', 'user.name', 'Lane Tester')
-    _git_ok(main, 'config', 'user.email', 'lane.tester@example.invalid')
-    _git_ok(main, 'config', 'commit.gpgsign', 'false')
+    git_ok(main, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+    git_ok(main, 'config', 'user.name', 'Lane Tester')
+    git_ok(main, 'config', 'user.email', 'lane.tester@example.invalid')
+    git_ok(main, 'config', 'commit.gpgsign', 'false')
     for path in TRACKED:
         _write(main / path, 'x = 1' + NL)
     _write(main / '.claude' / 'tests.json', json.dumps({'version': 1, 'targets': []}) + NL)
-    _git_ok(main, 'add', '.')
-    _git_ok(main, 'commit', '-q', '-m', 'base')
-    base = _git_ok(main, 'rev-parse', 'HEAD')
+    git_ok(main, 'add', '.')
+    git_ok(main, 'commit', '-q', '-m', 'base')
+    base = git_ok(main, 'rev-parse', 'HEAD')
     _write(main / 'plan.md', PLAN)
     lanes = {}
     for agent in agents:
-        _git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/agent-' + agent, '-b', 'worktree-agent-' + agent)
+        git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/agent-' + agent, '-b', 'worktree-agent-' + agent)
         lanes[agent] = main / '.claude' / 'worktrees' / ('agent-' + agent)
     config = tmp_path / 'config'
     config.mkdir(exist_ok=True)
@@ -136,14 +137,14 @@ def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
 
 def commit(folder, message='change'):
     """Commit what is staged; the new HEAD."""
-    _git_ok(folder, 'commit', '-q', '-m', message)
-    return _git_ok(folder, 'rev-parse', 'HEAD')
+    git_ok(folder, 'commit', '-q', '-m', message)
+    return git_ok(folder, 'rev-parse', 'HEAD')
 
 
 def edit(folder, path, text='y'):
     """Write `path` under `folder` (exact bytes) and stage it."""
     _write(Path(folder) / path, text)
-    _git_ok(folder, 'add', '--', path)
+    git_ok(folder, 'add', '--', path)
 
 
 def land(repo, *words):
@@ -152,7 +153,7 @@ def land(repo, *words):
 
 def main_state(repo):
     """What a refused land must leave as it was: HEAD, the status entries, the batch record's bytes (None: none)."""
-    head = _git_ok(repo.main, 'rev-parse', 'HEAD')
+    head = git_ok(repo.main, 'rev-parse', 'HEAD')
     status = subprocess.run(['git', '-C', str(repo.main), '--no-optional-locks', 'status', '--porcelain=v1', '-z',
                              '--untracked-files=all'], capture_output=True)
     assert status.returncode == 0, status.stderr

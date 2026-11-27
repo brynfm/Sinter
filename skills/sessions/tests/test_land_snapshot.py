@@ -109,6 +109,17 @@ def test_snapshot_rename_out_of_unwatched_folder_seen(tmp_path, monkeypatch):
     assert snap(repo, DOCS_UNWATCHED) != first
 
 
+def test_snapshot_rename_from_unwatched_into_watched_seen(tmp_path, monkeypatch):
+    """Final review T2b-r1: the source excluded, the new path watched -> the entry counts."""
+    repo = lane_repo(tmp_path, monkeypatch)
+    put(repo.main, 'docs/keep.md', 'k')
+    git_ok(repo.main, 'add', '--', 'docs/keep.md')
+    git_ok(repo.main, 'commit', '-q', '-m', 'docs')
+    first = snap(repo, DOCS_UNWATCHED)
+    git_ok(repo.main, 'mv', 'docs/keep.md', 'tools/keep.md')
+    assert snap(repo, DOCS_UNWATCHED) != first
+
+
 def status_bytes(folder):
     ran = subprocess.run(['git', '-C', str(folder), 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
                          capture_output=True)

@@ -9,7 +9,7 @@ import pytest
 import sessions_land_run as land_run
 import sessions_land_state as land_state
 from helpers import git
-from land_helpers import NL, commit, edit, land, lane_repo, land_stays_in_tmp
+from land_helpers import NL, commit, edit, git_ok, land, lane_repo, land_stays_in_tmp
 
 TOTAL = 'total 0.1 s: 1 pass, 0 reused; flags: none'
 STUB = NL.join([
@@ -24,12 +24,6 @@ STUB = NL.join([
 @pytest.fixture(autouse=True)
 def stays_in_tmp(tmp_path, monkeypatch):
     land_stays_in_tmp(tmp_path, monkeypatch)
-
-
-def ok(folder, *args):
-    ran = git(folder, *args)
-    assert ran.returncode == 0, ran.stderr
-    return ran.stdout.strip()
 
 
 def test_two_lanes_land_through_the_gate(tmp_path, monkeypatch):
@@ -49,15 +43,18 @@ def test_two_lanes_land_through_the_gate(tmp_path, monkeypatch):
     tip_two = commit(repo.lanes['a2'], 'beta work')
     assert land(repo, '--agents', 'plan.md', '1', '1=a1', '2=a2') == 0
     assert land(repo, 'plan.md', '1') == 0
-    head_after_one = ok(repo.main, 'rev-parse', 'HEAD')
+    head_after_one = git_ok(repo.main, 'rev-parse', 'HEAD')
     assert land(repo, 'plan.md', '2') == 0
     assert land(repo, '--close', 'plan.md', '1') == 0
 
-    subjects = ok(repo.main, 'log', '--format=%s', repo.base + '..HEAD').splitlines()
+    subjects = git_ok(repo.main, 'log', '--format=%s', repo.base + '..HEAD').splitlines()
     assert subjects == ['beta work', 'alpha work']
-    head = ok(repo.main, 'rev-parse', 'HEAD')
+    head = git_ok(repo.main, 'rev-parse', 'HEAD')
     assert head != tip_two  # lane 2 was rebased onto lane 1's landing
-    assert ok(repo.main, 'rev-parse', 'refs/heads/worktree-agent-a2') == head
+    assert git_ok(repo.main, 'rev-parse', 'refs/heads/worktree-agent-a2') == head
+    tip_one = git_ok(repo.main, 'rev-parse', 'refs/heads/worktree-agent-a1')
+    assert tip_one == head_after_one
+    assert git(repo.main, 'merge-base', '--is-ancestor', tip_one, 'HEAD').returncode == 0  # lane 1 kept on main
     folder = repo.main / '.git' / land_state.STATE_FOLDER
     assert not (folder / land_state.RECORD_NAME).exists()
     assert not (folder / land_state.LOCK_NAME).exists()

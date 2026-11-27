@@ -157,6 +157,19 @@ def test_open_refuses_other_batch(repo, capsys):
     assert main_state(repo) == state
 
 
+def test_open_same_number_other_members_refused(repo, capsys):
+    """Final review T3a-r1: the plan edited after --open, batch 1 with another member set -> not the batch open."""
+    opened(repo, capsys)
+    plan_text = (repo.main / 'plan.md').read_text(encoding='utf-8')
+    assert plan_text.count('Batch: Task 1, Task 2') == 1
+    (repo.main / 'plan.md').write_text(plan_text.replace('Batch: Task 1, Task 2', 'Batch: Task 1'), encoding='utf-8')
+    state = main_state(repo)
+    assert land(repo, '--open', 'plan.md', '1') == 1
+    key = land_state.plan_key(repo.main / 'plan.md')
+    assert said(capsys) == f'Batch 1 of {key} is open: sessions.py land --status; close it first.'
+    assert main_state(repo) == state
+
+
 def test_open_refuses_detached(repo, capsys):
     git(repo.main, 'checkout', '-q', '--detach')
     state = main_state(repo)
