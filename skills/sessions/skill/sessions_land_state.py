@@ -168,7 +168,8 @@ def lane_tree(main: Path, agent: str) -> Path | None:
 def snapshot(main: Path, plan: Path, number: int, rules: LaneRules) -> str:
     """First 16 hex of sha256 over the main tree's status entries (spec G4 rev 3), in git's order: each kept entry's
     bytes, a rename's or copy's source, the sha256 of its path's working-tree bytes. Left out: the plan, its ledger
-    folder, this batch's temp files, lane trees, unwatched globs. Reads only: no record write, no lock. git failure ->
+    folder, this batch's temp files, lane trees, unwatched globs; a rename or copy only when both its paths are.
+    Reads only: no record write, no lock. git failure ->
     LandError 2, never a hash."""
     ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all')
     if ran.returncode != 0:
@@ -183,12 +184,12 @@ def snapshot(main: Path, plan: Path, number: int, rules: LaneRules) -> str:
         entry = fields[index]
         index += 1
         source = None
-        if entry[:1] in (b'R', b'C') and index < len(fields):  # -z: `XY new` then the source as its own field
+        if (b'R' in entry[:2] or b'C' in entry[:2]) and index < len(fields):  # X or Y column: `XY new`, then source
             source = fields[index]
             index += 1
         path = entry[3:].decode('utf-8', errors='surrogateescape')
-        if excluded(path):
-            continue
+        if excluded(path) and (source is None or excluded(source.decode('utf-8', errors='surrogateescape'))):
+            continue  # a rename or copy counts while either side is watched
         total.update(entry if source is None else entry + NUL + source)
         total.update(NUL + _digest(main / path).encode('ascii') + NUL)
     return total.hexdigest()[:16]
@@ -207,10 +208,14 @@ def _excluded(main: Path, plan: Path, number: int, rules: LaneRules) -> Callable
     return excluded
 
 
-def _digest(path: Path) -> str:
-    """sha256 hex of a file's bytes; `-` when absent, a folder or unreadable (no exception escapes)."""
+def _digest(path: Path, is_link: Callable[[str], bool] = os.path.islink,
+            readlink: Callable[[str], str] = os.readlink) -> str:
+    """sha256 hex of a file's bytes, of a symlink's text (never followed: git tracks the text); `-` when absent, a
+    folder or unreadable (no exception escapes)."""
     digest = hashlib.sha256()
     try:
+        if is_link(str(path)):
+            return hashlib.sha256(os.fsencode(readlink(str(path)))).hexdigest()
         if not path.is_file():
             return '-'
         with open(path, 'rb') as file:
