@@ -1,5 +1,7 @@
 """sessions_land_state.snapshot (j208 T2b, landing-gate spec G4): a short hash of the main tree's working state, the
 batch's own files and the unwatched globs left out, that land compares to see main move under a batch."""
+import hashlib
+import os
 import re
 import subprocess
 
@@ -97,6 +99,89 @@ def test_snapshot_rename_into_excluded_path_dropped(tmp_path, monkeypatch):
     git_ok(repo.main, 'add', '--', 'docs/keep.md')
     git_ok(repo.main, 'mv', 'docs/keep.md', 'docs/moved.md')
     assert snap(repo, DOCS_UNWATCHED) == first
+
+
+def test_snapshot_rename_out_of_unwatched_folder_seen(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch)
+    first = snap(repo, DOCS_UNWATCHED)
+    (repo.main / 'docs').mkdir()
+    git_ok(repo.main, 'mv', 'tools/alpha.py', 'docs/alpha.py')
+    assert snap(repo, DOCS_UNWATCHED) != first
+
+
+def status_bytes(folder):
+    ran = subprocess.run(['git', '-C', str(folder), 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+                         capture_output=True)
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout
+
+
+def test_snapshot_worktree_column_rename_pairs_source(tmp_path, monkeypatch):
+    """git add -N of a moved file: ` R new` then its source; a source starting R must not swallow the next entry."""
+    repo = lane_repo(tmp_path, monkeypatch, agents=())
+    put(repo.main, 'Readme.md', 'readme text, its own bytes')
+    git_ok(repo.main, 'add', '--', 'Readme.md')
+    git_ok(repo.main, 'commit', '-q', '-m', 'readme')
+    (repo.main / 'Readme.md').rename(repo.main / 'Rnew.md')
+    git_ok(repo.main, 'add', '-N', '--', 'Rnew.md')
+    put(repo.main, 'aaa.py', 'a = 1')
+    nul = chr(0).encode()
+    assert (b' R Rnew.md' + nul + b'Readme.md' + nul + b'?? aaa.py' + nul) in status_bytes(repo.main)
+    first = snap(repo)
+    assert snap(repo) == first
+    put(repo.main, 'aaa.py', 'a = 2')
+    assert snap(repo) != first
+
+
+def test_snapshot_copy_entry_pairs_source(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch, agents=())
+    git_ok(repo.main, 'config', 'status.renames', 'copies')
+    put(repo.main, 'tools/source.py', 'source = 1' + chr(10) + 'more = 2' + chr(10))
+    git_ok(repo.main, 'add', '--', 'tools/source.py')
+    git_ok(repo.main, 'commit', '-q', '-m', 'source')
+    put(repo.main, 'tools/copy.py', 'source = 1' + chr(10) + 'more = 2' + chr(10))
+    put(repo.main, 'tools/source.py', 'source = 1' + chr(10) + 'more = 2' + chr(10) + 'extra = 3' + chr(10))
+    git_ok(repo.main, 'add', '--', 'tools/copy.py', 'tools/source.py')
+    put(repo.main, 'aaa.py', 'a = 1')
+    nul = chr(0).encode()
+    assert (b'C  tools/copy.py' + nul + b'tools/source.py' + nul) in status_bytes(repo.main)
+    first = snap(repo)
+    assert snap(repo) == first
+    put(repo.main, 'aaa.py', 'a = 2')
+    assert snap(repo) != first
+    put(repo.main, 'tools/copy.py', 'changed')
+    assert snap(repo) != first
+
+
+def test_snapshot_symlink_digests_its_text(tmp_path, monkeypatch):
+    repo = lane_repo(tmp_path, monkeypatch)
+    put(repo.main, 'tools/one.txt', 'same bytes')
+    put(repo.main, 'tools/two.txt', 'same bytes')
+    link = repo.main / 'tools' / 'link'
+    try:
+        os.symlink('one.txt', link)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f'cannot create a symlink here: {error}')
+    first = snap(repo)
+    assert snap(repo) == first
+    link.unlink()
+    os.symlink('two.txt', link)
+    assert snap(repo) != first
+
+
+def test_digest_of_a_link_is_its_text(tmp_path):
+    """Runs where creating a symlink needs a privilege too: the link check and readlink are injected."""
+    target = tmp_path / 'link'
+    target.write_bytes(b'same bytes')
+    one = land_state._digest(target, is_link=lambda path: True, readlink=lambda path: 'one.txt')
+    two = land_state._digest(target, is_link=lambda path: True, readlink=lambda path: 'two.txt')
+    assert one == hashlib.sha256(b'one.txt').hexdigest()
+    assert two != one
+    assert land_state._digest(target, is_link=lambda path: True, readlink=refuse_read) == '-'
+
+
+def refuse_read(path):
+    raise OSError('gone')
 
 
 def test_snapshot_plan_outside_main_tree(tmp_path, monkeypatch):
