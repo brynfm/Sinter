@@ -92,8 +92,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
     sessions_jobs               job stages a skill, plan script or gate moves
     sessions_next               a session's next lines as jobs
-    sessions_work               adopt, forget, recover-prompt, queue, job, jobs
-    sessions_day                day, budget, usage, requests, grant, park; day roll (j68)
+    sessions_work               queue, job, jobs, triage; job events
+    sessions_adopt              adopt, forget, recover-prompt; the handoff note (j203)
+    sessions_stale              jobs --stale: open jobs that look finished (j203)
+    sessions_day                day, grant, grants, park; day roll (j68)
+    sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_board              board, here, state, reach, close-ask (j169)
     sessions_publish            board --publish
@@ -151,7 +154,10 @@ import sessions_setup
 import sessions_project_commands
 import sessions_handover
 import sessions_work
+import sessions_adopt
+import sessions_stale
 import sessions_day
+import sessions_usage
 import sessions_key
 import sessions_fable
 import sessions_external
@@ -201,10 +207,11 @@ from sessions_remote import run_remote
 from sessions_autonomous import run_mode
 from sessions_digest import ASKED_MOST_DAYS, run_asked_most, run_decided, run_digest
 from sessions_restore import run_restore
-from sessions_work import (run_adopt, run_forget, run_job, run_jobs, run_queue, run_recover_prompt, run_stale_jobs,
-                           run_triage)
-from sessions_day import (run_account, run_agents, run_budget, run_day, run_day_roll, run_grant, run_grants, run_park,
-                          run_requests, run_usage, run_usage_fable)
+from sessions_work import run_job, run_jobs, run_queue, run_triage
+from sessions_adopt import run_adopt, run_forget, run_recover_prompt
+from sessions_stale import run_stale_jobs
+from sessions_day import run_day, run_day_roll, run_grant, run_grants, run_park
+from sessions_usage import run_account, run_agents, run_budget, run_requests, run_usage, run_usage_fable
 from sessions_fable import run_fable
 from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
@@ -1140,7 +1147,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
+          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
           sessions_rename, sessions_export)

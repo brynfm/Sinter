@@ -8,8 +8,8 @@ import pytest
 
 import sessions
 import sessions_accounts as accounts
-import sessions_day
 import sessions_store as store
+import sessions_usage
 from helpers import NOW, SID_A, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project
 
 NOW_MS = 1791316800000  # NOW, in milliseconds
@@ -109,7 +109,7 @@ def test_usage_saves_its_row_when_the_registry_stays_locked(tmp_path, monkeypatc
     def locked(*arguments):
         raise sessions.Refusal(accounts.REGISTRY_BUSY)
 
-    monkeypatch.setattr(sessions_day, 'record_reading', locked)
+    monkeypatch.setattr(sessions_usage, 'record_reading', locked)
     assert usage(tmp_path, seven_day=42.0, seven_day_resets=RESETS) == 0
     with sessions._writing(project(tmp_path)) as conn:
         assert store.newest_usage(conn)['sevenDay']['percentUsed'] == 42.0
@@ -162,7 +162,7 @@ def test_an_account_request_leaves_the_coordinators_record_alone(tmp_path, capsy
     coordinate(tmp_path)
     anchor = seed(tmp_path).anchor
     saved = []
-    monkeypatch.setattr(sessions_day, '_save_coordinator', lambda *arguments: saved.append(arguments))
+    monkeypatch.setattr(sessions_usage, '_save_coordinator', lambda *arguments: saved.append(arguments))
     ask(tmp_path, f'{NOW_MS}-a1b2', {'at': NOW_MS, 'account': {'action': 'never', 'anchor': anchor}})
     assert requests(tmp_path, capsys)[0]['ok'] is True
     assert saved == []
@@ -237,7 +237,7 @@ def test_an_account_request_says_when_it_applies(tmp_path, capsys):
     capsys.readouterr()
     assert account_run(tmp_path, 'never', key) == 0
     assert capsys.readouterr().out.endswith('; the coordinator mod applies it within a minute.\n')
-    minutes = int(sessions_day.REQUEST_MAX_AGE.total_seconds() // 60)
+    minutes = int(sessions_usage.REQUEST_MAX_AGE.total_seconds() // 60)
     waits = (f'; no coordinator runs in this project now: one that starts within {minutes} minutes applies it, '
              'else it lapses.\n')
     assert account_run(tmp_path, 'never', key, state_of=lambda pid, start: sessions.State.GONE) == 0
@@ -258,10 +258,10 @@ def test_an_account_request_waits_while_the_registry_stays_locked(tmp_path, caps
     def locked(*arguments):
         raise sessions.Refusal(accounts.REGISTRY_BUSY)
 
-    monkeypatch.setattr(sessions_day, 'apply_request', locked)
+    monkeypatch.setattr(sessions_usage, 'apply_request', locked)
     assert requests(tmp_path, capsys) == []  # no reply: the side bar keeps it pending
     assert path.exists()
-    monkeypatch.setattr(sessions_day, 'apply_request', accounts.apply_request)
+    monkeypatch.setattr(sessions_usage, 'apply_request', accounts.apply_request)
     [reply] = requests(tmp_path, capsys)
     assert reply['ok'] is True and not path.exists()
     assert registry(tmp_path).accounts[0].state == 'ignored'

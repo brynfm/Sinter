@@ -1,17 +1,15 @@
-"""adopt, forget, queue, job and jobs.
+"""queue, job, jobs and triage.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import json
 import os
-import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
@@ -19,237 +17,23 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    _age, ASKS_MAX, CLOSE_IDLE_MINUTES, _clock, EVENTS_DIR, FILES_DIR, find_transcript, FORMER_IDS_MAX, JOB_ACTIONS, JOB_HANDLE, _line, MERGE_NOTE,
-    _cut_text, _one_line, NOT_SET_UP, TRIAGE_OVER, ORIGIN_WORDS, _plural, process_state, QUEUE_DONE_MAX, _queue_items, Queued,
-    _parse_stamp, read_title, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp, State, TEMP_MAX_AGE, _trim_job,
-    Who)
-from sessions_agreement import _script_path
+    _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, _line, MERGE_NOTE, _cut_text, _one_line,
+    TRIAGE_OVER, ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, _stamp,
+    State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
-    asks_on_user, once_saved, stuck_on_user,
-    forget_session_file, _input_text, last_ask_id, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
-    _unlink_once_saved, _unlink_text_file_once_saved, _writing)
+    asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
+    SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _queued_of,
-    _save_coordinator)
+    Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _save_coordinator)
 from sessions_directory import (
-    build_directory, Caller, Directory, find_caller, _holder_name, _identity, _mine, _owner_name, resolve_session,
-    _session_caller)
+    build_directory, Caller, _holder_name, _mine, _owner_name, resolve_session, _session_caller)
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_external import _one_line as external_one_line, frame_external, title_of
-from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt, _write_own
+from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
-from sessions_setup import _git
 from sessions_decisions import print_decisions
-from sessions_workload import _ids_of as conversation_ids, session_work
-
-
-def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who | None:
-    """The one closed session's file under this name (its title, else its registered name), for adopt and forget
-    when the name also belongs to a running session (review D3: the user renamed the new conversation first)."""
-    found = []
-    for sid, file in files.items():
-        if sid in directory.aliases:
-            continue  # running, or carried over by a running conversation
-        transcript = find_transcript(root, sid)
-        name = (read_title(transcript, sid) if transcript else None) or file.name
-        if name and name.casefold() == key.strip().casefold():
-            found.append(Who(name, sid))
-    if len(found) > 1:
-        raise Refusal(f'{len(found)} closed sessions are called {key.strip()}: name one by the start of its id '
-                      f'({", ".join(who.session_id[:8] for who in found)}).')
-    return found[0] if found else None
-
-
-def _closed_target(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who:
-    """The session adopt or forget names: as resolve_session finds it, except that a name a running session and a
-    closed one share means the closed one (review D3)."""
-    try:
-        who = resolve_session(directory, key, files=files)
-    except Refusal:
-        closed = _closed_named(root, directory, files, key)
-        if closed is None:
-            raise
-        return closed
-    if who.session_id in directory.aliases:
-        return _closed_named(root, directory, files, key) or who
-    return who
-
-
-def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
-              state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`adopt`: this conversation takes over a closed session's role, on the user's word only (spec D2): its note,
-    status line and wait where this one has none, its open requests before this one's own, its finished queue ids,
-    its commands for the user (renumbered), its starts of the open day (as `adopted`, so the day's count holds and no
-    grant is spent: S19), and its ids, so its queued work and the requests naming it follow. Its file goes once this
-    one is written. Grants do not move: the coordinator grants again."""
-    caller = _session_caller(root, env)
-    directory = build_directory(root, env, now, state_of, caller=caller)
-    if caller.session_id not in directory.aliases:
-        raise Refusal('This conversation is not among the running sessions here: adopt from the one taking the role.')
-    files = load_session_files(caller.root)
-    who = _closed_target(root, directory, files, session or '')
-    now_id = directory.aliases.get(who.session_id)
-    if now_id == caller.session_id:
-        earlier = ' (an id it had before, or one it adopted)' if who.session_id != caller.session_id else ''
-        raise Refusal(f'{who.name} is this conversation already{earlier}.')
-    if now_id is not None:
-        raise Refusal(f'{who.name} is running: adopt only a closed session.')
-    theirs = files.get(who.session_id)
-    if theirs is None:
-        raise Refusal(f'{who.name} has no file in this project to adopt.')
-    mine, previous = _mine(caller, files)
-    coordinator = project_coordinator(caller.root)
-    day = coordinator.day if coordinator is not None else None
-    payload = {**_payload(mine, caller.session_id), **_identity(root, env, caller, now)}
-    adopted = _payload(theirs, theirs.session_id)
-    said: list[str] = []
-    if payload['note'] is None and theirs.note:
-        payload['note'] = theirs.note
-        said.append('its note')
-    elif theirs.note:
-        said.append(f'kept your note (its note: {theirs.note})')
-    if payload['status'] is None and adopted['status'] is not None:
-        payload['status'] = adopted['status']
-        said.append('its status line')
-    if adopted['backlog']:
-        before = ', before your own' if payload['backlog'] else ''
-        payload['backlog'] = adopted['backlog'] + payload['backlog']
-        said.append(_plural(len(adopted['backlog']), 'open request') + before)
-    if payload['waiting'] is None and theirs.waiting is not None:
-        payload['waiting'] = adopted['waiting']
-        said.append(f'its wait on {theirs.waiting.on_name}')
-    queued = _queued_of(coordinator, theirs.session_id, theirs)
-    if queued:
-        said.append(_plural(len(queued), 'queued item'))
-    payload['queueDone'] = sorted({*payload['queueDone'], *theirs.queue_done})[-QUEUE_DONE_MAX:]
-    held = mine.asks if mine is not None else ()
-    last = max([mine.ask_last if mine is not None else 0, *(item.id for item in held),
-                last_ask_id(caller.root)])  # d111: carried asks take new project-wide ids
-    room = max(0, ASKS_MAX - len(held))
-    carried, dropped = theirs.asks[:room], theirs.asks[room:]
-    for number, item in enumerate(carried, last + 1):
-        payload['asks'].append({'id': number, 'run': item.run, 'why': item.why, 'at': item.at,
-                                **({'job': item.job} if item.job is not None else {}),
-                                **({'blocks': item.blocks} if item.blocks is not None else {}),  # job ids survive adopt
-                                **({'detail': item.detail} if item.detail else {}),
-                                **({'atPc': True} if item.at_pc else {})})
-    payload['askLast'] = last + len(carried)  # d111: the adopted session's ask_last stays held, carried or not
-    if carried:
-        handles = ', '.join(f'a{number}' for number in range(last + 1, last + 1 + len(carried)))
-        said.append(_plural(len(carried), 'command') + f' for the user, now {handles}')
-    today = day.id if day is not None and day.open else None
-    starts = [{'day': start.day, 'task': start.task, 'at': start.at, 'by': 'adopted'}
-              for start in theirs.starts if today is not None and start.day == today]
-    if starts:
-        payload['starts'] += starts
-        said.append(_plural(len(starts), 'start') + ' today')
-    former = [sid for sid in (*theirs.former_ids, theirs.session_id) if sid != caller.session_id]
-    payload['formerIds'] = ([sid for sid in payload['formerIds'] if sid not in former] + former)[-FORMER_IDS_MAX:]
-    _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id,
-               carried_asks={item.id: number for number, item in enumerate(carried, last + 1)})
-    lines = [f'Adopted {who.name} ({theirs.session_id[:8]}): {"; ".join(said) or "its ids alone"}.']
-    if dropped:
-        lines.append(f'Not carried (at most {ASKS_MAX} wait): {"; ".join(item.run or item.why for item in dropped)}. Tell the '
-                     'user.')
-    if coordinator is not None and coordinator.holder == theirs.session_id:
-        lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")
-    if who.name != theirs.session_id[:8]:
-        lines.append(f'Ask the user to rename this conversation "{who.name}" (/rename).')
-    print('\n'.join(lines + rebuild_steps(root, theirs)))
-    return 0
-
-
-HANDOFFS = ('cide', 'handoffs')  # <config root>/<these>/<session id>/: hooks/compact-handoff.py HANDOFFS
-USED_NOTE = 'handoff.used-*.md'  # a fed note, renamed by hooks/compact-handoff.py
-
-
-def handoff_note(root: Path, file: SessionFile) -> Path | None:
-    """A session's handoff note: its live handoff.md under its id or a former one, newest id first; else its newest
-    used note. The path alone: never read."""
-    folders = [root.joinpath(*HANDOFFS, sid) for sid in (file.session_id, *reversed(file.former_ids))
-               if SESSION_ID.fullmatch(sid)]
-    for folder in folders:
-        if (folder / 'handoff.md').is_file():
-            return folder / 'handoff.md'
-    used: list[tuple[float, Path]] = []
-    for folder in folders:
-        for path in folder.glob(USED_NOTE) if folder.is_dir() else ():
-            with contextlib.suppress(OSError):
-                used.append((path.stat().st_mtime, path))
-    return max(used)[1] if used else None
-
-
-def rebuild_steps(root: Path, file: SessionFile) -> list[str]:
-    """How a conversation that took over a closed session's role rebuilds its context from durable sources (adopt and
-    recover-prompt print these; GitHub #43). Names the handoff note's path, never its contents."""
-    script = f'python "{_script_path(root)}"'
-    status = file.status
-    said = ((f'"{status.doing}"' + (f' (next: {"; ".join(status.next)})' if status.next else ''))
-            if status is not None else 'none recorded')
-    note = handoff_note(root, file)
-    return ['Rebuild its context from durable sources only, in this order:',
-            f"- Its open jobs: {script} jobs (yours once adopted), then {script} job j<id> for each one's facts.",
-            f'- Its backlog: {script} backlog.',
-            f'- Its last status line: {said}.',
-            *([f'- Its handoff note: {note.as_posix()} (read it).'] if note is not None else []),
-            '- The memory index (MEMORY.md): read only its lines on this part, and the files they name.',
-            "Read only the files those name. Honour the project's confidentiality rules.",
-            'Report to the coordinator in three lines: who you are, what you hold, what you would do next.',
-            f'Start no work until {script} go says go.']
-
-
-def run_recover_prompt(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
-                       state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`recover-prompt`: a paste-ready prompt for a new session here to adopt a closed session and rebuild its context
-    (GitHub #43: its transcript gone, its role kept). Writes nothing; the name resolves as adopt's does."""
-    caller = find_caller(root, env)
-    if not caller.set_up:
-        raise Refusal(NOT_SET_UP)
-    directory = build_directory(root, env, now, state_of, caller=caller)
-    files = load_session_files(caller.root)
-    who = _closed_target(root, directory, files, session or '')
-    if who.session_id in directory.aliases:
-        raise Refusal(f'{who.name} is running: recover only a closed session.')
-    theirs = files.get(who.session_id)
-    if theirs is None:
-        raise Refusal(f'{who.name} has no file in this project to recover.')
-    present = any(find_transcript(root, sid) is not None for sid in (theirs.session_id, *theirs.former_ids))
-    head = (f'{who.name}: its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
-            else f'{who.name} ({theirs.session_id[:8]}): its transcript is gone. Paste the prompt below into a new '
-                 'session in this project.')
-    state = 'closed' if present else 'lost'
-    print('\n'.join([head, '', f'You take over the session "{who.name}", whose conversation is {state}. In order:',
-                     f'Run python "{_script_path(root)}" adopt "{who.name}" (the user agreed by pasting this).',
-                     *rebuild_steps(root, theirs)]))
-    return 0
-
-
-def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
-               state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`forget`: delete a closed session's file, its role note and history with it, on the user's word only. A
-    running session, under any id it has had, and the coordinator's holder are refused."""
-    caller = _session_caller(root, env)
-    directory = build_directory(root, env, now, state_of, caller=caller)
-    files = load_session_files(caller.root)
-    who = _closed_target(root, directory, files, session or '')
-    now_id = directory.aliases.get(who.session_id)
-    own = files.get(caller.session_id)
-    # A copy adopt could not delete (review D4): this conversation holds its role in its own file already.
-    leftover = (now_id == caller.session_id and who.session_id != caller.session_id and own is not None
-                and who.session_id in own.former_ids)
-    if now_id is not None and not leftover:
-        as_now = f' (as {directory.display[now_id]})' if now_id != who.session_id else ''
-        raise Refusal(f'{who.name} is running{as_now}: forget only a closed session.')
-    coordinator = project_coordinator(caller.root)
-    if coordinator is not None and coordinator.holder == who.session_id:
-        raise Refusal(f"{who.name} holds this project's coordinator role: hand the role on first.")
-    file = files.get(who.session_id)
-    if file is None:
-        raise Refusal(f'{who.name} has no file in this project to forget.')
-    forget_session_file(caller.root, file.session_id, _stamp(now))
-    print(f'Forgot {who.name}: its file is deleted.')
-    return 0
+from sessions_workload import session_work
 
 
 def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | None, job: str | None = None,
@@ -711,105 +495,4 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
     print('\n'.join(_job_line(row, now, files, _owner_name(root, directory, row['owner_id']) if directory else None,
                               place=places.get(row['id']), links=_link_tags(row, *facts)) for row in rows)
           or 'No jobs.')
-    return 0
-
-
-FINISHED_STAGES = ('review', 'gates')  # j161 4c: a `(jN)` commit after the job reached one says its work is done
-STALE_GIT_SECONDS = 5  # review I4: the board's git lookup gives up so; a hung git leaves that job unnamed
-STALE_GIT_CANDIDATES = 20  # commits whose message has a line ending `(jN)`: the newest whose subject does wins
-JOB_SUBJECT = re.compile(r'\(j([0-9]+)\)[ \t]*$')
-
-
-@dataclasses.dataclass(frozen=True)
-class Stale:
-    """A job that looks finished but is still open (j161 spec 4c): its session's name, idle minutes and last commit."""
-    job: int
-    name: str
-    idle_minutes: int
-    commit_at: datetime | None
-
-
-def _reached_finish(history: Sequence, stage: str) -> datetime | None:
-    """When the job last reached review or gates and stayed there (the first of its trailing rows in those stages);
-    None while its stage is neither: a job sent back to build is not finished."""
-    if stage not in FINISHED_STAGES:
-        return None
-    reached = None
-    for row in reversed(history):
-        if row['stage'] not in FINISHED_STAGES:
-            break
-        reached = _parse_stamp(row['at'])
-    return reached
-
-
-def _last_job_commit(repo: Path, number: int, since: datetime | None = None) -> datetime | None:
-    """When the newest commit on any branch whose subject ends `(jN)` was made, from `since` on when given (the walk
-    stops there); None with none, no git, or git past STALE_GIT_SECONDS. Any author: git cannot tell which session
-    made a commit; the job's number stands for its owner (review m3). A timeout reads as no commit: `jobs --stale`
-    then says `last commit none` (N4)."""
-    said = _git(repo, 'log', '--all', f'--max-count={STALE_GIT_CANDIDATES}', '--format=%ct%x09%s', '-E',
-                f'--grep=\\(j{number}\\)$', *([f'--since={_stamp(since)}'] if since is not None else []),
-                timeout=STALE_GIT_SECONDS)
-    for line in (said or '').splitlines():
-        stamp, _, subject = line.partition('\t')
-        named = JOB_SUBJECT.search(subject)
-        if named is not None and named.group(1) == str(number) and stamp.isdigit():
-            return datetime.fromtimestamp(int(stamp), timezone.utc)
-    return None
-
-
-def stale_jobs(project: Path, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
-               commits: bool = True) -> list[Stale]:
-    """Running sessions whose current job looks finished (j161 4c): the job open, the session idle CLOSE_IDLE_MINUTES+
-    (as can_close reads idle: never busy), and its last `(jN)` commit after the job reached review or gates, or its
-    status `doing` empty. Git runs only for those idle with an open current job; `commits=False` skips it where
-    `doing` alone decides (the board's count). Unverified and empty rows: never."""
-    found: list[tuple[str, int, bool, datetime | None, int]] = []
-    with _reading(project) as conn:
-        if conn is None:
-            return []
-        for row in directory.running:
-            record = row.record
-            if (record is None or row.empty or row.status.endswith(', unverified') or record.status != 'idle'
-                    or record.status_updated_at is None
-                    or now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
-                continue
-            job = None
-            former = sorted(conversation_ids(directory, row.session_id) - {row.session_id})
-            for conversation in [row.session_id, *former]:
-                key = store.key_of(conn, conversation)
-                job = store.current_job(conn, key) if key is not None else None
-                if job is not None:
-                    break
-            if job is None or job['closed_at'] is not None:
-                continue
-            file = directory.files.get(row.session_id) or files.get(row.session_id)
-            empty = file is None or file.status is None or not file.status.doing
-            found.append((row.name or row.short_id, job['id'], empty,
-                          _reached_finish(store.history(conn, job['id']), job['stage']),
-                          int((now - record.status_updated_at).total_seconds() // 60)))
-    out = []
-    for name, number, empty, reached, idle in found:
-        # Doing set: only a commit after the finish counts, so the walk stops there; empty: any, for the line's age.
-        commit_at = (_last_job_commit(project, number, None if empty else reached)
-                     if commits or (not empty and reached is not None) else None)
-        if empty or (commit_at is not None and reached is not None and commit_at >= reached):
-            out.append(Stale(number, name, idle, commit_at))
-    return out
-
-
-def stale_line(item: Stale, now: datetime) -> str:
-    """`jobs --stale`'s line: `jN open, last commit Nh ago, idle Nm (NAME)`; `last commit none` with none found."""
-    commit = ('none' if item.commit_at is None
-              else f'{max(0, int((now - item.commit_at).total_seconds() // 3600))}h ago')
-    return f'j{item.job} open, last commit {commit}, idle {item.idle_minutes}m ({item.name})'
-
-
-def run_stale_jobs(root: Path, env: Mapping[str, str], now: datetime,
-                   state_of: Callable[[int, int | None], State] | None = None) -> int:
-    """`jobs --stale` (j161 4c, the no-mod path): every running session's job that looks finished, one line each."""
-    caller = _session_caller(root, env, writes=False)
-    directory = build_directory(root, env, now, state_of or process_state, caller=caller)
-    found = stale_jobs(caller.root, directory, load_session_files(caller.root), now)
-    print('\n'.join(stale_line(item, now) for item in found) or 'No job looks finished.')
     return 0
