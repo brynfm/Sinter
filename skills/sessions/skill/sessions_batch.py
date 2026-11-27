@@ -185,7 +185,8 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
         f'Run and land {prefix} ({names}):',
         f"1. Open the batch in the main tree: `sessions.py land --open {plan_argument} {batch.number}` prints "
         f"`{prefix}: BASE <sha>; snapshot <hex>`. Copy that line into this plan's SDD progress.md, `{ledger}` in the "
-        f'main tree (kept elsewhere: that path, the same every time). `sessions.py land --status` shows the open '
+        f'main tree (kept elsewhere: that path, the same every time). It refuses (exit 1) on a batch problem or a '
+        f'missing test map: run the members in order instead, no lanes. `sessions.py land --status` shows the open '
         f'batch; handoff.md names it.',
         f'2. Every task before Task {batch.members[0]} closed first. Dispatch {names} in one message: `lean-worker`, '
         f'`isolation: "worktree"`; a member whose worktree is refused (size cap, disk floor) runs in order after the '
@@ -194,24 +195,29 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
         f'`testing.py run --one ...` only (never the tiered run: its locks and busy gate would pause the lanes); '
         f'commits with `git -c gc.auto=0`; no sessions.py state commands. Then record the agents: '
         f'`sessions.py land --agents {plan_argument} {batch.number} {pairs}` (the real agent ids).',
-        f'3. Land one at a time, plan order ({order}), controller only: `sessions.py land {plan_argument} <task id>`. '
-        f"It rebases the lane onto main, checks the lane's paths and commit messages, runs the tests and merges; it "
-        f'prints `Task <id>: landed <land_base>..<tip>; rebased <old> -> <tip>; tests: <result>`. Exit: 0 = landed; '
-        f'1 = refused, the builder or the controller can repair it (resume the builder; after main moved outside '
-        f'landings and the cause is explained, `sessions.py land --accept {plan_argument} {batch.number}`); a '
-        f'refusal that says stop for the owner waits for the owner; 2 = usage or environment; 3 = tests could not '
-        f"prove it (unverified, reported); 75 = hold (tell the user once). Run it with the tool's longest timeout; a "
-        f'run that cannot fit -> background command, wait for its notice. `land` is safe to kill and rerun at any step.',
+        f'3. Land one at a time in the main tree, plan order ({order}), controller only: `sessions.py land '
+        f"{plan_argument} <task id>`. It rebases the lane onto main, checks the lane's paths and commit messages, runs "
+        f'the tests and merges; it prints `Task <id>: landed <land_base>..<tip>; rebased <old> -> <tip>; tests: '
+        f'<result>`: copy each landing line into progress.md. Exit: 0 = landed; 1 = refused, the builder or the '
+        f'controller can repair it (resume the builder; after main moved outside landings and the cause is explained, '
+        f'`sessions.py land --accept {plan_argument} {batch.number}`, its accept line into progress.md); 2 = usage or '
+        f'environment (fix the command or the machine, then rerun); a refusal (1 or 2) that says stop for the owner '
+        f'waits for the owner; 3 = tests could not prove it (unverified, reported); 75 = hold (tell the user once). '
+        f"Run it with the tool's longest timeout; a run that cannot fit -> background command, wait for its notice. "
+        f'`land` is safe to kill and rerun at any step.',
         "4. Task review on the landing line's `<land_base>..<tip>` (shas: HEAD moves once a later lane lands); the "
         "review brief quotes the landing run's record line (`testing.py status --json`). Fix rounds resume the lane's "
         'builder in its tree; each round lands again by step 3.',
-        f'5. Close the batch once every lane is landed or given up: `sessions.py land --close {plan_argument} '
-        f'{batch.number}`, adding `--given-up <task id>` for each lane given up. Then per lane `sessions.py worktrees '
+        f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
+        f'{plan_argument} {batch.number}`; each lane given up adds its flag (`sessions.py land --close {plan_argument} '
+        f'{batch.number} --given-up <task id>`, once per lane). The close line goes into progress.md; it holds no '
+        f'landing lines (the record goes with it): copy them first. Then per lane `sessions.py worktrees '
         f'--clean agent-<agent id>`. The next task or batch starts once every member is closed; never two batches at '
         f'once (B2 reads one batch). A lane given up: its task is rebuilt in order after the batch; then `git worktree '
         f'unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` after `git log main..worktree-agent-'
-        f'<agent id>` shows only the given-up commits (ledger line). Builder gone without a report: resume it '
-        f"(usage-limit rule); else a fresh builder in the same tree. After the batch closes: the project's push step.",
+        f'<agent id>` shows only the given-up commits (a progress.md line names the lane and why it was given up). '
+        f'Builder gone without a report: resume it (usage-limit rule); else a fresh builder in the same tree. After the '
+        f"batch closes: the project's push step.",
         '6. After a controller compaction, `sessions.py land --status` shows the open batch and its lanes: never '
         're-dispatch. During a batch the controller commits nothing to main but landings.',
     ]
