@@ -342,6 +342,14 @@ def test_crlf_and_bom_plan_same_result(tmp_path, capsys, repo):
     assert capsys.readouterr().out.splitlines()[0] == out_plain.splitlines()[0]
 
 
+def test_batch_help_names_the_member_cap(monkeypatch):
+    # review T2c-m4: the help reads BATCH_MOST, never a copy of it.
+    monkeypatch.setattr(sessions_lanes, 'BATCH_MOST', 5)
+    commands = next(action for action in sessions.build_parser()._actions if action.dest == 'command')
+    help_text = next(choice.help for choice in commands._choices_actions if choice.dest == 'batch')
+    assert '(2-5 tasks at once' in help_text
+
+
 def test_usage_exit_2(tmp_path, capsys):
     with pytest.raises(SystemExit) as stop:
         batch(tmp_path)
