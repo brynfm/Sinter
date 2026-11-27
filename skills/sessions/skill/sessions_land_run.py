@@ -7,6 +7,7 @@ steps 9-10 the landing written ahead, main fast-forwarded, the landing recorded.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from sessions_base import NO_WINDOW, Refusal, config_root
 from sessions_batch import _changed, _Stop, outside_paths, plan_word
-from sessions_external import _comparable, private_names
+from sessions_external import PRIVATE_NAMES, _comparable, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, no_pending, on_batch_ref, run_git,
                                  snapshot, this_batch, write_record)
@@ -31,6 +32,7 @@ TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
 Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
 LANE_CHANGED = 'Task {task}: lane changed during the landing: resume its builder.'
 DIRTY_SHOWN = 10  # status entries a not-clean refusal lists; the rest counted
+COMMIT_ID = re.compile('[0-9a-f]{40}|[0-9a-f]{64}')  # git log %H: a sha-1 or sha-256 object name
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,34 @@ class Prepared:
     tip: str  # the branch after it
     tree: Path  # the lane's worktree, resolved
     notes: tuple[str, ...]  # lines for the landing's output: the skipped name scan
+
+
+@dataclass(frozen=True)
+class Names:
+    """The main tree's private-names list, read once per prepare_lane: step 4's git texts and step 7's scan."""
+    folded: tuple[str, ...]  # the names, _comparable, empty ones dropped
+    listed: bool  # the list holds a name: else step 7 skips with SKIP_NOTE
+    unreadable: str | None  # the list there but unreadable: step 7 refuses with it (fails closed)
+
+
+def read_names(main: Path) -> Names:
+    try:
+        listed = private_names(main)
+    except Refusal as refusal:
+        return Names((), True, str(refusal))
+    return Names(tuple(name for name in map(_comparable, listed) if name), bool(listed), None)
+
+
+def scrubbed(raw: bytes, names: Names) -> str:
+    """git's words for a step 4 text, each line holding a listed name (_comparable substring) left out: git's
+    `could not apply <sha>... <subject>` prints a subject step 7 has not scanned yet. Unreadable list -> withheld."""
+    if names.unreadable is not None:
+        return f'(git output withheld: {PRIVATE_NAMES} unreadable, its names not checked)'
+    lines = _text(raw).splitlines()
+    kept = [line for line in lines if not any(name in _comparable(line) for name in names.folded)]
+    dropped = len(lines) - len(kept)
+    more = [f'({dropped} line{"" if dropped == 1 else "s"} holding a private name left out)'] if dropped else []
+    return NL.join([*kept, *more])
 
 
 def lane_rules(main: Path) -> LaneRules:
@@ -191,7 +221,8 @@ def prepare_lane(main: Path, plan: Path, record: BatchRecord, lane: Lane, rules:
     branch = lane_branch(lane.agent)
     tree, git_dir = _checked_tree(main, lane.task, lane.agent, branch)
     old = _git_line(tree, 'rev-parse', '--verify', 'refs/heads/' + branch)
-    _rebase(tree, git_dir, lane.task, branch, old, record.head)
+    names = read_names(main)
+    _rebase(tree, git_dir, lane.task, branch, old, record.head, names)
     tip = _git_line(tree, 'rev-parse', '--verify', 'refs/heads/' + branch)
     at = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
     if at != tip:
@@ -200,7 +231,7 @@ def prepare_lane(main: Path, plan: Path, record: BatchRecord, lane: Lane, rules:
     if _git_line(tree, 'rev-list', '--count', f'{record.head}..{tip}') == '0':
         raise LandError(1, f'Task {lane.task}: no commits to land ({record.head}..{tip} is empty).')
     _owned_only(main, lane, f'{record.head}..{tip}')
-    return Prepared(record.head, old, tip, tree, _messages_checked(main, lane.task, f'{record.head}..{tip}'))
+    return Prepared(record.head, old, tip, tree, _messages_checked(main, lane.task, f'{record.head}..{tip}', names))
 
 
 def _checked_tree(main: Path, task: str, agent: str, branch: str) -> tuple[Path, Path]:
@@ -263,26 +294,26 @@ def _dirty(tree: Path) -> list[str]:
     return entries
 
 
-def _rebase(tree: Path, git_dir: Path, task: str, branch: str, old: str, head: str) -> None:
+def _rebase(tree: Path, git_dir: Path, task: str, branch: str, old: str, head: str, names: Names) -> None:
     """Step 4: the lane branch rebased onto the batch head in its own tree (mutating: no timeout, auto gc off). A
     conflict is aborted (this run's own rebase only) and the branch proved back at `old`, the tree clean -> 1; any
-    other failure, or an abort that fails or does not restore -> 2 with git's words."""
+    other failure, or an abort that fails or does not restore -> 2 with git's words, scrubbed of listed names."""
     ran = run_git(tree, 'rebase', head, mutating=True)
     if ran.returncode == 0:
         return
     unmerged = run_git(tree, 'ls-files', '-u', '-z')
     if unmerged.returncode != 0 or not unmerged.stdout:
         left = f' A rebase is left in progress in {tree}.' if _in_progress(git_dir) else ''
-        raise LandError(2, f'Task {task}: rebase failed: {_text(ran.stderr)}{left}')
+        raise LandError(2, f'Task {task}: rebase failed: {scrubbed(ran.stderr, names)}{left}')
     paths = sorted({field.decode('utf-8', errors='replace').partition(TAB)[2]
                     for field in unmerged.stdout.split(NUL) if field})
     aborted = run_git(tree, 'rebase', '--abort', mutating=True)
     if aborted.returncode != 0:
-        raise LandError(2, f'Task {task}: rebase --abort failed in {tree}: {_text(aborted.stderr)}')
+        raise LandError(2, f'Task {task}: rebase --abort failed in {tree}: {scrubbed(aborted.stderr, names)}')
     now = _git_line(tree, 'rev-parse', '--verify', 'refs/heads/' + branch)
     if now != old or _in_progress(git_dir) or not _clean(tree):
         raise LandError(2, f'Task {task}: rebase --abort left {branch} at {now} (was {old}) or the tree not clean in '
-                           f'{tree}: {_text(aborted.stderr) or _text(ran.stderr)}')
+                           f'{tree}: {scrubbed(aborted.stderr, names) or scrubbed(ran.stderr, names)}')
     raise LandError(1, f'Task {task}: conflict rebasing onto {head} ({", ".join(paths)}): resume the builder to repair '
                        'in its tree.')
 
@@ -299,26 +330,30 @@ def _owned_only(main: Path, lane: Lane, range_text: str) -> None:
         raise LandError(1, NL.join([f"Outside Task {lane.task}'s owned files:", *outside]))
 
 
-def _messages_checked(main: Path, task: str, range_text: str) -> tuple[str, ...]:
+def _messages_checked(main: Path, task: str, range_text: str, names: Names) -> tuple[str, ...]:
     """Step 7: each commit message line (subject = 1) against the main tree's names list (gitignored: absent in a
-    lane tree), read once, both folded by _comparable: substring, any case. A hit names sha and line, never the name.
-    No list -> the skip note; an unreadable list -> 2 (fails closed)."""
-    try:
-        listed = private_names(main)
-    except Refusal as refusal:
-        raise LandError(2, str(refusal)) from None
-    if not listed:
+    lane tree), both folded by _comparable: substring, any case. A hit names sha and line, never the name. No list ->
+    the skip note; an unreadable list -> 2 (fails closed). Each -z entry starts with its sha (40 or 64 hex), else 2:
+    a NUL inside a message would split an entry and pass a message line off as a sha."""
+    if names.unreadable is not None:
+        raise LandError(2, names.unreadable)
+    if not names.listed:
         return (SKIP_NOTE,)
-    names = [name for name in map(_comparable, listed) if name]
     ran = run_git(main, 'log', '-z', '--no-show-signature', '--encoding=UTF-8', '--format=%H%n%B', range_text)
     if ran.returncode != 0:
         raise LandError(2, f'git log {range_text} failed in {main}: {_text(ran.stderr)}')
-    for entry in ran.stdout.split(NUL):
+    entries = ran.stdout.split(NUL)
+    if entries and not entries[-1]:  # -z ends each entry with NUL: the empty piece after the last
+        entries.pop()
+    for entry in entries:
         sha, _, message = entry.decode('utf-8', errors='replace').partition(NL)
+        if not COMMIT_ID.fullmatch(sha):
+            raise LandError(2, f'git log {range_text} in {main}: an entry does not start with a commit id (a NUL in a '
+                               'commit message?): stop for the owner.')
         for number, line in enumerate(message.split(NL), start=1):
             folded = _comparable(line)
-            if any(name in folded for name in names):
-                raise LandError(1, f'Task {task}: commit {sha.strip()} line {number} holds a private name (substring '
+            if any(name in folded for name in names.folded):
+                raise LandError(1, f'Task {task}: commit {sha} line {number} holds a private name (substring '
                                    'match, any case): reword it in the lane (resume the builder).')
     return ()
 
