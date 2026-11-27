@@ -11,9 +11,11 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_batch
 import sessions_lanes
 from helpers import NOW, fresh_repo, git
-from sessions_lanes import Batch, procedure
+from sessions_batch import procedure
+from sessions_lanes import Batch
 
 TICK = chr(96)
 NL = chr(10)
@@ -105,7 +107,7 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     put_map(repo, [])
     status, out = run(tmp_path, capsys, repo, TWO)
     assert status == 0
-    tree = sessions_lanes._top(repo).as_posix()
+    tree = sessions_batch._top(repo).as_posix()
     one, two, three, four, five, six = (step(out, number) for number in range(1, 7))
     assert 'Batch 1: BASE' in one
     assert 'git status --porcelain -- . ":(exclude)plan.md" ":(exclude)<ledger path>" | git hash-object --stdin' in one
@@ -384,7 +386,7 @@ def test_dash_range_exit_2(tmp_path, capsys, repo, lane):
         lane_paths(tmp_path, capsys, '1', dashed)
     assert stop.value.code == 2
     capsys.readouterr()
-    assert sessions_lanes.run_lane_paths(repo, Path('plan.md'), '1', dashed, None) == 2  # the function refuses it too
+    assert sessions_batch.run_lane_paths(repo, Path('plan.md'), '1', dashed, None) == 2  # the function refuses it too
     assert not mark.exists()
 
 
@@ -423,7 +425,7 @@ def test_repo_option_names_the_repo(tmp_path, monkeypatch, capsys, repo, lane):
 
 def test_outside_paths_function():
     tasks = sessions_lanes.parse_plan(plan_text(task('1', 'tools/alpha.py', 'docs/**'), marks=()))[0]
-    assert sessions_lanes.outside_paths(tasks[0], ['tools/alpha.py', 'docs/a/b.md', 'z.py', 'a.py']) == ['a.py', 'z.py']
+    assert sessions_batch.outside_paths(tasks[0], ['tools/alpha.py', 'docs/a/b.md', 'z.py', 'a.py']) == ['a.py', 'z.py']
 
 
 def test_lane_paths_command_line_and_writes_nothing(tmp_path, repo, lane):
