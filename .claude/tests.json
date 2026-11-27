@@ -163,7 +163,7 @@
       "name": "routine",
       "budget_seconds": 20,
       "paths": ["skills/routine/**"],
-      "inputs": ["cidelib/chat_pack.py", "machines/**", "skills/token-audit/skill/SKILL.md"],
+      "inputs": ["cidelib/chat_pack.py", "cidelib/pack.py", "machines/**", "skills/token-audit/skill/SKILL.md"],
       "command": ["{python}", "-m", "pytest", "skills/routine/tests", "-q", "-p", "no:cacheprovider",
                   "--junitxml={junit}"],
       "junit": true,

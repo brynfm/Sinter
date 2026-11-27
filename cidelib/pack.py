@@ -75,10 +75,35 @@ def _dirty(cide: Path) -> list[str]:
     return sorted(path for path in _shipped(cide, _changed(cide)) if path not in NEVER_SHIPPED)
 
 
+def _common_dir(cide: Path) -> Path | None:
+    """The git common dir, absolute; git < 2.31 lacks --path-format and echoes the flag back (exit 0): relative form."""
+    first = _git(cide, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    value = first.stdout.strip() if first.returncode == 0 else ''
+    if value and '\n' not in value and not value.startswith('-') and os.path.isabs(value):
+        return Path(value)
+    second = _git(cide, 'rev-parse', '--git-common-dir')
+    value = second.stdout.strip() if second.returncode == 0 else ''
+    if not value or '\n' in value or value.startswith('-'):
+        return None
+    return Path(value) if os.path.isabs(value) else cide / value
+
+
+def names_file(cide: Path) -> Path:
+    """The list's path: the folder's own when present, else a linked worktree's main checkout's (gitignored, so a
+    worktree has none); any git failure -> the folder's."""
+    own = cide / PRIVATE_NAMES
+    if own.exists():
+        return own
+    common = _common_dir(cide)
+    if common is None or common.name != '.git':
+        return own
+    return common.parent / PRIVATE_NAMES
+
+
 def _names(cide: Path) -> list[str]:
     """The owner's list: one a line, `name` or `name = what text says instead`; `#` a comment."""
     try:
-        lines = (cide / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
+        lines = names_file(cide).read_text(encoding='utf-8').splitlines()
     except OSError:
         return []
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
