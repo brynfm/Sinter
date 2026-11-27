@@ -83,6 +83,7 @@ class _Holder:
     start: int | None
     command: str
     time: str
+    view: str  # pid_view of the run that wrote the lock
 
 
 # -- git --------------------------------------------------------------------------------------------
@@ -309,20 +310,37 @@ def this_batch(common: Path, plan: Path, number: int | None = None) -> BatchReco
 # -- the landing lock -------------------------------------------------------------------------------
 
 
+def pid_view(platform: str = sys.platform, readlink: Callable[[str], str] = os.readlink) -> str:
+    """The PID namespace this process's pids belong to (spec G2, review I1). Linux: `pid:[<inode>]`; the Bash sandbox
+    gives each command a namespace of its own, so a pid in a lock written there means nothing outside it. `host`
+    elsewhere, or when /proc cannot be read. Tests fake it."""
+    if not platform.startswith('linux'):
+        return 'host'
+    try:
+        return readlink('/proc/self/ns/pid')
+    except OSError:
+        return 'host'
+
+
 @contextlib.contextmanager
 def land_lock(common: Path, command: str, now: datetime) -> Iterator[None]:
     """<common>/cide/land.lock held for the body (spec G2): created exclusive, holding pid, process start, command,
-    time. Another holder -> LandError 75, unless it is in view (owner_in_view: never inside the Bash sandbox) and its
-    process is gone (a reused pid has another start): then taken over, once, and said. Released only while the file
-    still holds this process."""
-    path = _state_folder(common) / LOCK_NAME
-    mine = _Holder(os.getpid(), process_creation_time(os.getpid()), command, now.isoformat(timespec='seconds'))
+    time and pid view. Another holder -> LandError 75, unless it is of this pid view, in view (owner_in_view: never
+    inside the Bash sandbox) and its process is gone (a reused pid has another start): then taken over, once, and said.
+    Every record write runs under it, so a temp record found then is a killed run's leftover: removed. Released only
+    while the file still holds this process."""
+    folder = _state_folder(common)
+    path = folder / LOCK_NAME
+    mine = _Holder(os.getpid(), process_creation_time(os.getpid()), command, now.isoformat(timespec='seconds'),
+                   pid_view())
     _take(path, mine)
     try:
+        for stray in folder.glob(f'{RECORD_NAME}.*.tmp'):
+            _discard(stray)
         yield
     finally:
         if _holds(path, mine):
-            _discard(path)
+            _release(path)
 
 
 def _holds(path: Path, mine: _Holder) -> bool:
@@ -331,11 +349,27 @@ def _holds(path: Path, mine: _Holder) -> bool:
     except OSError:  # unreadable: left as it is
         return False
     holder = _holder(seen[0]) if seen is not None else None
-    return holder is not None and (holder.pid, holder.start) == (mine.pid, mine.start)
+    return holder is not None and (holder.pid, holder.start, holder.view) == (mine.pid, mine.start, mine.view)
+
+
+def _release(path: Path) -> None:
+    """Remove this run's lock. Windows: a run reading it at that moment makes the remove fail (Python opens files
+    without FILE_SHARE_DELETE): retried as a record write is; still refused -> left, and a later run takes it over
+    once this process has ended."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.remove(path)
+            return
+        except PermissionError:
+            if attempt + 1 < REPLACE_TRIES:
+                time.sleep(REPLACE_PAUSE_SECONDS)
+        except OSError:  # gone already, or a fault a retry does not mend
+            return
 
 
 def _take(path: Path, mine: _Holder) -> None:
     retried = False
+    taken: _Holder | None = None  # the ended holder this run removed: said once this run holds the lock
     pending_until: float | None = None
     while True:
         try:
@@ -343,8 +377,8 @@ def _take(path: Path, mine: _Holder) -> None:
             break
         except FileExistsError:
             if retried:  # another run took it between our two tries: it holds it
-                raise _held(path) from None
-            _free(path)
+                raise _held(path, mine) from None
+            taken = _free(path, mine)
             retried = True
         except PermissionError as error:
             # Windows: the last holder's lock still being deleted (delete pending). No file there: refused (sandbox).
@@ -358,34 +392,36 @@ def _take(path: Path, mine: _Holder) -> None:
             raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None
     try:
         os.write(handle, json.dumps({'pid': mine.pid, 'start': mine.start, 'command': mine.command,
-                                     'time': mine.time}).encode('utf-8'))
+                                     'time': mine.time, 'view': mine.view}).encode('utf-8'))
     except OSError as error:
         os.close(handle)
         _discard(path)
         raise LandError(2, f'Cannot write the landing lock {path}: {error}') from None
     os.close(handle)
+    if taken is not None:
+        print(f'Took over the landing lock from pid {taken.pid} ({taken.command}, {taken.time}): it had ended.')
 
 
-def _free(path: Path) -> None:
-    """Remove a lock left by a run that ended, or left empty or broken past LOCK_EMPTY_SECONDS; LandError 75 while it
-    is held. Returns too when it went or changed meanwhile: the caller's one retry then decides."""
+def _free(path: Path, mine: _Holder) -> _Holder | None:
+    """Remove a lock left by a run of this pid view that ended, or left empty or broken past LOCK_EMPTY_SECONDS: the
+    ended holder removed, else None. LandError 75 while it is held. Returns too when it went or changed meanwhile:
+    the caller's one retry then decides."""
     try:
         seen = _seen(path)
     except OSError:
         raise LandError(75, _broken(path)) from None
     if seen is None:
-        return
+        return None
     raw, _, modified = seen
     holder = _holder(raw)
     if holder is None:
         if time.time() - modified <= LOCK_EMPTY_SECONDS:
             raise LandError(75, _broken(path))
         _remove_if_same(path, seen)
-        return
-    if not _ended(holder):
-        raise LandError(75, _held_text(path, holder))
-    if _remove_if_same(path, seen):
-        print(f'Took over the landing lock from pid {holder.pid} ({holder.command}, {holder.time}): it had ended.')
+        return None
+    if holder.view != mine.view or not _ended(holder):
+        raise LandError(75, _held_text(path, holder, mine.view))
+    return holder if _remove_if_same(path, seen) else None
 
 
 def _seen(path: Path) -> tuple[bytes, tuple[int, int, int], float] | None:
@@ -422,32 +458,36 @@ def _holder(raw: bytes) -> _Holder | None:
     if not isinstance(data, dict):
         return None
     pid, start, command, stamp = data.get('pid'), data.get('start'), data.get('command'), data.get('time')
+    view = data.get('view', 'host')  # a lock written before views counts as the host's (ruling T2a review I1)
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return None
     if start is not None and (isinstance(start, bool) or not isinstance(start, int)):
         return None
-    if not isinstance(command, str) or not isinstance(stamp, str):
+    if not isinstance(command, str) or not isinstance(stamp, str) or not isinstance(view, str):
         return None
-    return _Holder(pid, start, command, stamp)
+    return _Holder(pid, start, command, stamp, view)
 
 
 def _ended(holder: _Holder) -> bool:
     try:
         return owner_in_view(holder.pid) and process_state(holder.pid, holder.start) is State.GONE
-    except Exception:  # ctypes or the OS could not answer: held
+    except OSError:  # ctypes or the OS could not answer: held. Any other fault is a bug: raised
         return False
 
 
-def _held(path: Path) -> LandError:
+def _held(path: Path, mine: _Holder) -> LandError:
     try:
         seen = _seen(path)
     except OSError:
         seen = None
     holder = _holder(seen[0]) if seen is not None else None
-    return LandError(75, _held_text(path, holder) if holder is not None else _broken(path))
+    return LandError(75, _held_text(path, holder, mine.view) if holder is not None else _broken(path))
 
 
-def _held_text(path: Path, holder: _Holder) -> str:
+def _held_text(path: Path, holder: _Holder, view: str) -> str:
+    if holder.view != view:
+        return (f'Landing lock {path} is held from another pid view (pid {holder.pid}, {holder.command}): delete it '
+                'only when no landing runs in the other view.')
     return f'Landing in progress (pid {holder.pid}, {holder.command}): {path}. Run again when it ends.'
 
 

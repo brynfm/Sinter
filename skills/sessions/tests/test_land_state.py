@@ -13,20 +13,32 @@ import pytest
 import sessions
 import sessions_land_state as land_state
 import sessions_worktrees
-from helpers import NOW, fresh_repo, patch_all
+from helpers import NOW, patch_all
 from land_helpers import NL, lane_repo, land_stays_in_tmp, main_state, plant_lock
-from sessions_base import process_creation_time
+from sessions_base import State, process_creation_time, process_state
 from sessions_batch import GIT_SECONDS, check_plan
 from sessions_land_state import BatchRecord, Landing, Lane, LandError
 
 STAMP = NOW.isoformat(timespec='seconds')
 REAL_OPEN = os.open
 REAL_REPLACE = os.replace
+REAL_REMOVE = os.remove
+REAL_PID_VIEW = getattr(land_state, 'pid_view', None)  # before host_view fakes it
 
 
 @pytest.fixture(autouse=True)
 def stays_in_tmp(tmp_path, monkeypatch):
     land_stays_in_tmp(tmp_path, monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def host_view(monkeypatch):
+    """This run's pid view is faked: no test reads /proc, and every system answers alike."""
+    this_view(monkeypatch, 'host')
+
+
+def this_view(monkeypatch, view):
+    patch_all(monkeypatch, 'pid_view', lambda: view, raising=False)
 
 
 def fake_run(monkeypatch, answer=b'', error=None):
@@ -68,10 +80,17 @@ def in_view(monkeypatch, answer=True):
     patch_all(monkeypatch, 'owner_in_view', lambda pid, *args, **options: answer)
 
 
-def ended_pid():
+def ended_process():
+    """pid and start of a child that has exited and reads gone. The start is read while it runs: should the system hand
+    the pid to another process at once, that one has another start and still reads gone."""
     child = subprocess.Popen([sys.executable, '-c', 'pass'])
+    start = process_creation_time(child.pid)
     child.wait()
-    return child.pid
+    deadline = time.monotonic() + 10
+    while process_state(child.pid, start) is not State.GONE:
+        assert time.monotonic() < deadline, f'pid {child.pid} never read as gone'
+        time.sleep(0.05)
+    return child.pid, start
 
 
 def refused(call):
@@ -116,17 +135,17 @@ def test_run_git_os_error_exit_2(tmp_path, monkeypatch, error):
 
 
 @pytest.mark.parametrize('call', ['run_git', 'write_record', 'land_lock'])
-def test_guard_refuses_folder_outside_tmp(monkeypatch, call):
+def test_guard_refuses_folder_outside_tmp(tmp_path, monkeypatch, call):
     calls = fake_run(monkeypatch)
-    skill = Path(sessions.__file__).parent
+    outside = tmp_path.parent / 'outside'  # beside the test's folder: a guard that let it through writes nothing real
     with pytest.raises(AssertionError):
         if call == 'run_git':
-            land_state.run_git(skill, 'status')
+            land_state.run_git(Path(sessions.__file__).parent, 'status')  # git itself is faked
         elif call == 'write_record':
-            land_state.write_record(skill, None)
+            land_state.write_record(outside, None)
         else:
-            land_state.land_lock(skill, 'land plan.md 1', NOW)
-    assert calls == []
+            land_state.land_lock(outside, 'land plan.md 1', NOW)
+    assert calls == [] and not outside.exists()
 
 
 # -- the main tree and the common dir -------------------------------------------------------------
@@ -152,8 +171,8 @@ def test_main_tree_outside_a_repo_exit_2(tmp_path):
 
 
 def test_common_dir_of_a_repo(tmp_path, monkeypatch):
-    folder = fresh_repo(tmp_path, monkeypatch)
-    assert land_state.common_dir(folder) == (folder / '.git').resolve()
+    repo = lane_repo(tmp_path, monkeypatch, agents=())
+    assert land_state.common_dir(repo.main) == (repo.main / '.git').resolve()
 
 
 @pytest.mark.parametrize('relative', [True, False], ids=['relative', 'absolute'])
@@ -168,12 +187,14 @@ def test_common_dir_relative_answer_joined(tmp_path, monkeypatch, relative):
     'dotted',
     pytest.param('case', marks=pytest.mark.skipif(os.name != 'nt', reason='case-blind paths: Windows only'))])
 def test_plan_key_normalised(tmp_path, other):
+    # The plan file does not exist: resolve() keeps an absent path's case, so only the fold makes the two keys one.
     (tmp_path / 'tools').mkdir()
-    (tmp_path / 'plan.md').write_text('x', encoding='utf-8')
     key = land_state.plan_key(tmp_path / 'plan.md')
-    asked = tmp_path / 'tools' / '..' / 'plan.md' if other == 'dotted' else Path(str(tmp_path / 'plan.md').upper())
+    asked = tmp_path / 'tools' / '..' / 'plan.md' if other == 'dotted' else tmp_path / 'PLAN.MD'
     assert land_state.plan_key(asked) == key
     assert key.endswith('/plan.md') and chr(92) not in key
+    if other == 'case':
+        assert key == key.casefold()
 
 
 # -- the batch record -------------------------------------------------------------------------------
@@ -343,14 +364,14 @@ def test_live_pid_lock_75(tmp_path, monkeypatch):
 
 def test_dead_pid_lock_taken_over(tmp_path, monkeypatch, capsys):
     in_view(monkeypatch)
-    pid = ended_pid()
-    path = plant_lock(tmp_path, pid, None)
+    pid, start = ended_process()
+    path = plant_lock(tmp_path, pid, start)
     with land_state.land_lock(tmp_path, 'land --accept plan.md 1', NOW):
         inside = json.loads(path.read_bytes())
     assert capsys.readouterr().out == (f'Took over the landing lock from pid {pid} (land plan.md 1, {STAMP}): '
                                        'it had ended.' + NL)
     assert inside == {'pid': os.getpid(), 'start': process_creation_time(os.getpid()),
-                      'command': 'land --accept plan.md 1', 'time': STAMP}
+                      'command': 'land --accept plan.md 1', 'time': STAMP, 'view': 'host'}
     assert not path.exists()
 
 
@@ -366,8 +387,8 @@ def test_reused_pid_lock_taken_over(tmp_path, monkeypatch, capsys):
 
 def test_out_of_view_lock_75(tmp_path, monkeypatch):
     in_view(monkeypatch, False)
-    pid = ended_pid()
-    path = plant_lock(tmp_path, pid, None)
+    pid, start = ended_process()
+    path = plant_lock(tmp_path, pid, start)
     before = path.read_bytes()
     with pytest.raises(LandError) as raised:
         with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
@@ -446,30 +467,31 @@ def test_lock_delete_pending_retried(tmp_path, monkeypatch, clears):
 
 
 def test_lost_take_over_race_held_75(tmp_path, monkeypatch, capsys):
-    """A take-over happens once: another run that took the freed lock first holds it, even when it too has ended."""
+    """A take-over happens once: another run that took the freed lock first holds it, even when it too has ended. The
+    take-over line is printed only by the run that then holds the lock."""
     in_view(monkeypatch)
-    first, second = ended_pid(), ended_pid()
-    path = plant_lock(tmp_path, first, None)
+    (first, first_start), (second, second_start) = ended_process(), ended_process()
+    path = plant_lock(tmp_path, first, first_start)
     calls = []
 
     def racing(name, flags, *rest):
         if Path(name).name == land_state.LOCK_NAME:
             calls.append(name)
             if len(calls) == 2:
-                plant_lock(tmp_path, second, None, 'land plan.md 2')
+                plant_lock(tmp_path, second, second_start, 'land plan.md 2')
         return REAL_OPEN(name, flags, *rest)
 
     monkeypatch.setattr(land_state.os, 'open', racing)
     error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 1', NOW).__enter__())
     assert error.code == 75 and str(error) == held_text(second, path, 'land plan.md 2')
-    assert capsys.readouterr().out.count('Took over') == 1
+    assert 'Took over' not in capsys.readouterr().out
 
 
 def test_take_over_never_removes_a_newer_lock(tmp_path, monkeypatch, capsys):
     """Another run took the dead holder's lock over while this one judged it: its new lock is not removed."""
     in_view(monkeypatch)
-    dead = ended_pid()
-    path = plant_lock(tmp_path, dead, None)
+    dead, start = ended_process()
+    path = plant_lock(tmp_path, dead, start)
     newer = []
 
     def judged_meanwhile(pid, start):
@@ -500,6 +522,112 @@ def test_lock_kept_when_another_holds_it(tmp_path, monkeypatch):
         lock_path(tmp_path).unlink()
         other = plant_lock(tmp_path, os.getpid() + 1, 12345, 'land plan.md 2').read_bytes()
     assert lock_path(tmp_path).read_bytes() == other
+
+
+@pytest.mark.parametrize('frees', [True, False], ids=['reader-done', 'reader-stays'])
+def test_release_retried_while_a_reader_holds_the_lock(tmp_path, monkeypatch, frees):
+    """Windows: a run reading the lock as this one releases it makes the remove fail (no FILE_SHARE_DELETE)."""
+    pauses, removes = [], []
+
+    def being_read(path):
+        removes.append(path)
+        if not frees or len(removes) == 1:
+            raise PermissionError(13, 'being read')
+        REAL_REMOVE(path)
+
+    with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+        monkeypatch.setattr(land_state.os, 'remove', being_read)
+        monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
+    assert lock_path(tmp_path).exists() is not frees  # still held at the end: left for a later run to take over
+    tries = 2 if frees else land_state.REPLACE_TRIES
+    assert len(removes) == tries and pauses == [land_state.REPLACE_PAUSE_SECONDS] * (tries - 1)
+
+
+def test_lock_clears_stray_temp_records(tmp_path):
+    """A run killed between its temp write and the replace left open-batch.json.<pid>.tmp. Readers never look at it;
+    the next run to hold the lock (so no write is in flight) removes it."""
+    folder = tmp_path / land_state.STATE_FOLDER
+    land_state.write_record(tmp_path, sample())
+    stray = folder / f'{land_state.RECORD_NAME}.99999.tmp'
+    stray.write_bytes(b'{')
+    kept = folder / 'notes.txt'
+    kept.write_bytes(b'x')
+    assert land_state.read_record(tmp_path) == sample()
+    with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
+        assert not stray.exists()
+    assert kept.exists() and land_state.read_record(tmp_path) == sample()
+
+
+@pytest.mark.parametrize('fault', [OSError(5, 'denied'), TypeError('a changed signature')], ids=['os-error', 'other'])
+def test_judge_fault(tmp_path, monkeypatch, fault):
+    """The OS could not say whether the holder runs: held. Any other fault is a bug and is raised, never hidden."""
+    def broken(pid, *args, **options):
+        raise fault
+
+    patch_all(monkeypatch, 'owner_in_view', broken)
+    pid, start = ended_process()
+    path = plant_lock(tmp_path, pid, start)
+    if isinstance(fault, OSError):
+        error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 2', NOW).__enter__())
+        assert error.code == 75 and str(error) == held_text(pid, path)
+    else:
+        with pytest.raises(TypeError):
+            land_state.land_lock(tmp_path, 'land plan.md 2', NOW).__enter__()
+    assert path.exists()
+
+
+# -- pid views: a lock from another PID namespace (Linux Bash sandbox) ------------------------------
+
+
+OTHER_VIEW = 'pid:[4026532001]'
+
+
+def other_view_text(path, pid, command='land plan.md 1'):
+    return (f'Landing lock {path} is held from another pid view (pid {pid}, {command}): delete it only when no '
+            'landing runs in the other view.')
+
+
+@pytest.mark.parametrize('ended', [False, True], ids=['live', 'dead'])
+def test_other_view_lock_held_75(tmp_path, monkeypatch, capsys, ended):
+    """Its pid means nothing in this view (spec G2, review I1): held even when that pid reads gone here."""
+    in_view(monkeypatch)
+    pid, start = ended_process() if ended else (os.getpid(), process_creation_time(os.getpid()))
+    path = plant_lock(tmp_path, pid, start, view=OTHER_VIEW)
+    before = path.read_bytes()
+    error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 2', NOW).__enter__())
+    assert error.code == 75 and str(error) == other_view_text(path, pid)
+    assert path.read_bytes() == before and 'Took over' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('view', ['host', OTHER_VIEW], ids=['this-run-host', 'this-run-other'])
+def test_lock_without_view_read_as_host(tmp_path, monkeypatch, view):
+    in_view(monkeypatch)
+    this_view(monkeypatch, view)
+    pid, start = ended_process()
+    path = plant_lock(tmp_path, pid, start, view=None)
+    if view == 'host':
+        with land_state.land_lock(tmp_path, 'land plan.md 2', NOW):
+            assert json.loads(path.read_bytes())['view'] == 'host'
+        return
+    error = refused(lambda: land_state.land_lock(tmp_path, 'land plan.md 2', NOW).__enter__())
+    assert error.code == 75 and str(error) == other_view_text(path, pid)
+
+
+@pytest.mark.parametrize('platform, answer, expected', [
+    ('linux', 'pid:[4026531836]', 'pid:[4026531836]'),
+    ('linux', OSError(2, 'no /proc'), 'host'),
+    ('win32', 'never read', 'host')], ids=['linux', 'linux-no-proc', 'windows'])
+def test_pid_view(platform, answer, expected):
+    asked = []
+
+    def readlink(path):
+        asked.append(path)
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    assert REAL_PID_VIEW(platform, readlink) == expected
+    assert asked == ([] if platform == 'win32' else ['/proc/self/ns/pid'])
 
 
 # -- lanes, names, lines ----------------------------------------------------------------------------
