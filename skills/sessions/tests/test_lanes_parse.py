@@ -215,8 +215,21 @@ def test_malformed_mark_refused():
     )
     _tasks, batches, refusals = parse_plan(text)
     assert batches == [Batch(1, 5, ('1', '2')), Batch(5, 9, ('3',))]
-    assert [refusal.split(':')[0] for refusal in refusals] == ['Line 6', 'Line 7', 'Line 8']
+    assert [refusal.split(':')[0] for refusal in refusals] == ['Line 6', 'Line 7', 'Line 8', 'Line 10']
     assert 'Batch: Task 1 and Task 3' in refusals[0]
+    assert 'a batch mark starts its line' in refusals[3]  # the bullet form is a near miss (review N2)
+
+
+def test_near_miss_mark_refused():
+    # review N2: a bold, bullet, indented, quoted or lowercase mark is no mark; each refuses with the shape to write.
+    for line in ('**Batch:** Task 1, Task 2', '**Batch**: Task 1, Task 2', '- Batch: Task 1, Task 2',
+                 '  Batch: Task 1, Task 2', 'batch: Task 1, Task 2', '> Batch: Task 1, Task 2'):
+        _tasks, batches, refusals = parse_plan(plan('### Task 1: a', '### Task 2: b', '', line))
+        assert batches == [], line
+        assert refusals == [f'Line 4: a batch mark starts its line: {code("Batch: Task <id>, Task <id>")}: '
+                            f'{line.strip()}'], line
+    for prose in ('Batch size: 3 tasks.', 'Batching: later.', '- ' + code('batch') + ': the command'):
+        assert parse_plan(plan('### Task 1: a', prose))[2] == [], prose
 
 
 def test_same_id_twice_in_mark_refused():

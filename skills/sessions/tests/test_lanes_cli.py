@@ -96,6 +96,14 @@ def test_no_mark_with_a_parse_refusal_is_no_batch(tmp_path, capsys, repo):
     assert (status, out.strip()) == (0, 'No batch: every task runs in order.')
 
 
+def test_near_miss_mark_alone_refuses(tmp_path, capsys, repo):
+    # review N2: a bold mark is a refusal, never a silent `No batch`.
+    text = plan_text(task('1', 'tools/alpha.py'), task('2', 'tools/beta.py'), marks=('**Batch:** Task 1, Task 2',))
+    status, out = run(tmp_path, capsys, repo, text)
+    assert status == 1
+    assert 'a batch mark starts its line' in out and 'No batch' not in out
+
+
 def test_pass_prints_line_and_steps(tmp_path, capsys, repo):
     put_map(repo, [{'name': 'x', 'paths': ['other/**']}])
     status, out = run(tmp_path, capsys, repo, TWO)
