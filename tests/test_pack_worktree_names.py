@@ -22,7 +22,7 @@ def git(cwd: Path, *args: str) -> str:
 def main_repo(tmp_path: Path) -> Path:
     folder = tmp_path / 'main'
     folder.mkdir()
-    (folder / 'a.txt').write_text('plain\n', encoding='utf-8')
+    (folder / 'a.txt').write_text('plain' + NL, encoding='utf-8')
     git(folder, 'init', '-q')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'one')
@@ -36,7 +36,7 @@ def worktree(main: Path, tmp_path: Path) -> Path:
 
 
 def write_list(folder: Path, names: list[str]) -> None:
-    (folder / pack.PRIVATE_NAMES).write_text('\n'.join(names) + '\n', encoding='utf-8')
+    (folder / pack.PRIVATE_NAMES).write_text(NL.join(names) + NL, encoding='utf-8')
 
 
 def test_worktree_finds_main_repo_list(tmp_path):
@@ -44,7 +44,7 @@ def test_worktree_finds_main_repo_list(tmp_path):
     write_list(main, NAMES)
     linked = worktree(main, tmp_path)
     assert pack._names(linked) == NAMES
-    (linked / 'b.txt').write_text('holds zorblax here\n', encoding='utf-8')
+    (linked / 'b.txt').write_text('holds zorblax here' + NL, encoding='utf-8')
     git(linked, 'add', 'b.txt')
     assert pack.private_hits(linked) == ['b.txt: zorblax']
 
