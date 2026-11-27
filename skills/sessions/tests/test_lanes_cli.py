@@ -13,6 +13,7 @@ import pytest
 
 import sessions
 import sessions_batch
+import sessions_land
 import sessions_lanes
 from helpers import NOW, fresh_repo, git
 from sessions_batch import procedure
@@ -129,6 +130,7 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert '`Batch 1: BASE <sha>; snapshot <hex>`' in one
     assert "this plan's SDD progress.md" in one and '.superpowers/sdd/plan/progress.md' in one
     assert 'sessions.py land --status' in one
+    assert 'It refuses (exit 1) on a batch problem or a missing test map: run the members in order' in one  # T5-m3
     assert '`lean-worker`' in two
     assert 'isolation: "worktree"' in two
     assert 'run --one' in two
@@ -140,6 +142,10 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert 'Every task before Task 1 closed' in two
     assert 'sessions.py land --agents plan.md 1 1=<agent id> 2=<agent id>' in two
     assert 'sessions.py land plan.md <task id>' in three
+    assert three.startswith('3. Land one at a time in the main tree, ')  # T5-m4: the plan path is the main tree's
+    assert '2 = usage or environment (fix the command or the machine, then rerun)' in three  # T5-m1
+    assert 'a refusal (1 or 2) that says stop for the owner waits for the owner' in three
+    assert 'copy each landing line into progress.md' in three and 'its accept line into progress.md' in three  # T5-m2
     for phrase in ('0 = landed', '1 = refused', '2 = usage or environment', '3 = tests could not prove it',
                    '75 = hold', 'sessions.py land --accept plan.md 1', 'stop for the owner',
                    "the tool's longest timeout", 'background command', 'wait for its notice',
@@ -150,6 +156,11 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert 'resume' in four and 'resume' in five
     assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
     assert '--given-up <task id>' in five
+    assert five.startswith('5. Close the batch in the main tree ')  # T5-m4
+    assert '`sessions.py land --close plan.md 1 --given-up <task id>`' in five  # T5-m5: the whole form, parsed below
+    assert ('The close line goes into progress.md; it holds no landing lines (the record goes with it): copy them '
+            'first.') in five  # T5-m2
+    assert '(ledger line)' not in five and 'a progress.md line names the lane and why it was given up' in five
     assert 'The next task or batch starts once every member is closed; never two batches at once' in five
     assert "the project's push step" in five
     assert 'sessions.py land --status' in six
@@ -193,11 +204,15 @@ def test_printed_land_commands_parse(tmp_path, capsys, repo):
     status, out = run(tmp_path, capsys, repo, TWO)
     assert status == 0
     spans = re.findall('`(sessions[.]py land [^`]*)`', out)
-    assert len(spans) >= 6
+    assert len(spans) >= 7
+    assert any(span.startswith('sessions.py land --close') and '--given-up' in span for span in spans)  # T5-m5
     for span in spans:
         words = shlex.split(span.replace('<task id>', '1').replace('<agent id>', 'a1'))
         assert words[:2] == ['sessions.py', 'land']
-        assert sessions.build_parser().parse_args(words[1:]).command == 'land', span
+        arguments = sessions.build_parser().parse_args(words[1:])
+        assert arguments.command == 'land', span
+        mode = next((name for name in sessions_land.MODES if getattr(arguments, name)), 'lane')
+        assert sessions_land._usage(mode, arguments) is not None, span  # the words the mode takes, as run_land checks
 
 
 def test_landing_order_is_plan_order(tmp_path, capsys, repo):
