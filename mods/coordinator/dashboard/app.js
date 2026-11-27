@@ -1951,6 +1951,13 @@ const closeControl = (s              , inVsCode         )                       
     ? { kind: 'button', text: 'close', title: 'Close its Claude tab: nothing queued and idle a while (checked again first); it stays on the graph.' }
     : { kind: 'mark', ...mark }
 }
+// j209 U5: finished while the user was not watching (sessions.py finishedUnseen; no TS copy of its rule): a quiet mark.
+const unseenMark = (s              )                                         => s.finishedUnseen
+  ? { text: 'not seen', title: 'Finished while you were away: open its tab to mark it seen.' } : null
+const unseenSpan = (s              )                     => {
+  const mark = unseenMark(s)
+  return mark ? h('span.dim', { title: mark.title }, mark.text) : null
+}
 const canCloseSpan = (s              )                     => {
   const control = closeControl(s, Boolean(vscode))
   if (!control) return null
@@ -1976,14 +1983,15 @@ const sessionRow = (s              , board       , changed             , showSpa
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
       h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
-        park !== null ? h('span.counts', { title: park }, 'parked') : null, state, canCloseSpan(s), termControl(board, s.id)))
+        park !== null ? h('span.counts', { title: park }, 'parked') : null,
+        state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
   const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
-    h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, canCloseSpan(s),
-      termControl(board, s.id))]
+    h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
+      canCloseSpan(s), termControl(board, s.id))]
 
   const status = s.status
   const meta                           = []
@@ -2448,7 +2456,7 @@ if (typeof module === 'object' && module.exports)
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
     accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
-    stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, closeControl,
+    stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens,

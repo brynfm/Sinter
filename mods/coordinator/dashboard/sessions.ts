@@ -106,6 +106,13 @@ const closeControl = (s: BoardSession, inVsCode: boolean): { kind: 'button' | 'm
     ? { kind: 'button', text: 'close', title: 'Close its Claude tab: nothing queued and idle a while (checked again first); it stays on the graph.' }
     : { kind: 'mark', ...mark }
 }
+// j209 U5: finished while the user was not watching (sessions.py finishedUnseen; no TS copy of its rule): a quiet mark.
+const unseenMark = (s: BoardSession): { text: string; title: string } | null => s.finishedUnseen
+  ? { text: 'not seen', title: 'Finished while you were away: open its tab to mark it seen.' } : null
+const unseenSpan = (s: BoardSession): HTMLElement | null => {
+  const mark = unseenMark(s)
+  return mark ? h('span.dim', { title: mark.title }, mark.text) : null
+}
 const canCloseSpan = (s: BoardSession): HTMLElement | null => {
   const control = closeControl(s, Boolean(vscode))
   if (!control) return null
@@ -131,14 +138,15 @@ const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpa
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
       h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name),
-        park !== null ? h('span.counts', { title: park }, 'parked') : null, state, canCloseSpan(s), termControl(board, s.id)))
+        park !== null ? h('span.counts', { title: park }, 'parked') : null,
+        state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
   const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name)),
-    h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, canCloseSpan(s),
-      termControl(board, s.id))]
+    h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
+      canCloseSpan(s), termControl(board, s.id))]
 
   const status = s.status
   const meta: (string | HTMLElement)[] = []

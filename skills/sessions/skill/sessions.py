@@ -30,6 +30,7 @@ Design: docs/ in the source folder.
     sessions.py board                                 what every session here is doing, for the coordinator
     sessions.py board --brief                         the same without the Jobs block: counts for stuck work and projects
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
+    sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
@@ -93,6 +94,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_next               a session's next lines as jobs
     sessions_work               adopt, forget, recover-prompt, queue, job, jobs
     sessions_day                day, budget, usage, requests, grant, park; day roll (j68)
+    sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_board              board, here, state, reach, close-ask (j169)
     sessions_publish            board --publish
     sessions_roadmap            roadmap: the page's data and files
@@ -153,6 +155,7 @@ import sessions_day
 import sessions_key
 import sessions_fable
 import sessions_external
+import sessions_seen
 import sessions_board
 import sessions_publish
 import sessions_roadmap
@@ -206,6 +209,7 @@ from sessions_fable import run_fable
 from sessions_external import run_external, run_inbox, run_send
 from sessions_key import run_key
 from sessions_mode import permission_denial
+from sessions_seen import run_seen
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -532,6 +536,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_triage(root, env, now, args.words)
     if args.command == 'close-ask':
         return run_close_ask(root, env, now, args.session)
+    if args.command == 'seen':
+        return run_seen(root, env, now, args.session)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -854,6 +860,8 @@ def build_parser() -> argparse.ArgumentParser:
     closing = commands.add_parser('close-ask', help="ask the board extension to close a session's tab the board marks "
                                                     "auto close (the user away, reopened by the coordinator, idle)")
     closing.add_argument('session', help='the session: its name, or the start of its id')
+    seeing = commands.add_parser('seen', help="mark a session seen now: the board stops saying `finished, not seen`")
+    seeing.add_argument('session', help='the session: its name, the start of its id, or all')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -1132,7 +1140,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_busy,
-          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance,
+          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
           sessions_rename, sessions_export)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
