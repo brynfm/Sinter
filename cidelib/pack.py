@@ -76,7 +76,8 @@ def _dirty(cide: Path) -> list[str]:
 
 
 def _common_dir(cide: Path) -> Path | None:
-    """The git common dir, absolute; git < 2.31 lacks --path-format and echoes the flag back (exit 0): relative form."""
+    """The git common dir, absolute; git < 2.31 lacks --path-format and echoes the flag back (exit 0): the relative
+    form, joined to the folder."""
     first = _git(cide, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     value = first.stdout.strip() if first.returncode == 0 else ''
     if value and '\n' not in value and not value.startswith('-') and os.path.isabs(value):

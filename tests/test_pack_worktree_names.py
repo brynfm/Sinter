@@ -10,6 +10,7 @@ from cidelib import pack
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NAMES = ['Zorblax', 'quuxinator']
+NL = chr(10)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -71,3 +72,36 @@ def test_not_a_repo_reads_folder(tmp_path):
     assert pack._names(folder) == []
     write_list(folder, NAMES)
     assert pack._names(folder) == NAMES
+
+
+def fake_git(answers, calls):
+    """pack._git answering from a table, recording each call's arguments."""
+    def run(cide, *args, stdin=None):
+        calls.append(args)
+        return answers[args]
+    return run
+
+
+def test_old_git_echoed_flag_falls_back_to_the_relative_dir(tmp_path, monkeypatch):
+    # review T1-m2: git < 2.31 echoes --path-format back with exit 0; the second rev-parse answers and its relative
+    # value is joined to the folder.
+    linked = tmp_path / 'linked'
+    linked.mkdir()
+    calls = []
+    answers = {('rev-parse', '--path-format=absolute', '--git-common-dir'):
+               pack._Done(0, '--path-format=absolute' + NL + '../main/.git' + NL, ''),
+               ('rev-parse', '--git-common-dir'): pack._Done(0, '../main/.git' + NL, '')}
+    monkeypatch.setattr(pack, '_git', fake_git(answers, calls))
+    assert pack._common_dir(linked) == linked / '../main/.git'
+    assert calls == list(answers)
+    assert pack.names_file(linked) == linked / '../main' / pack.PRIVATE_NAMES
+
+
+def test_common_dir_not_named_git_reads_the_folder(tmp_path, monkeypatch):
+    # review T1-m2: a common dir such as x.git (a bare repo's) is no main checkout: the folder's own path.
+    linked = tmp_path / 'linked'
+    linked.mkdir()
+    answers = {('rev-parse', '--path-format=absolute', '--git-common-dir'):
+               pack._Done(0, (tmp_path / 'x.git').as_posix() + NL, '')}
+    monkeypatch.setattr(pack, '_git', fake_git(answers, []))
+    assert pack.names_file(linked) == linked / pack.PRIVATE_NAMES
