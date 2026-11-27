@@ -126,7 +126,7 @@
                  "skills/project-analysis/skill/**", "skills/project-design/skill/**",
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
-                 "hooks/worktree-create.py"],
+                 "hooks/worktree-create.py", "settings/shared.json"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider",
                   "--ignore=skills/sessions/tests/test_land_flow.py", "--junitxml={junit}"],
       "junit": true,
