@@ -53,7 +53,9 @@ Built-in shape: `report-template.md`.
    (`due 2027-03-01 -> 2027-04-15 (hardware late)`). A project with `lead` null: the header says no lead. Waiting on:
    a task's `after` jobs still open (`closed_at` null), with their `owner` and `stage`. Risks: held tasks, blockers,
    parked design items, backed-out changes, the date check's reason, each with what is being done. Decisions needed:
-   from the docs and the user, each with a recommendation.
+   the `user` items first, then the docs and the user, each with a recommendation. Waiting on a person =
+   `waiting_on` items with `kind` `user`; on a session or team = `kind` `session` (its `name`) or `blocked`; each
+   with its job, project and `since`. Portfolio: projects counted by `state` and both waiting lists.
    Then the humanizer skill on its prose (embedded mode): numbers, ids, labels and the template's sections stay.
    Language: the `language` setting's (none = English), the template's headings translated; humanizer only on
    English prose: another language skips it, and the recap says so.

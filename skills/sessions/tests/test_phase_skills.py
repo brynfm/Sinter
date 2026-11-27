@@ -321,3 +321,13 @@ def test_tracker_facts_name_handle_and_counted_and_say_with_text_also_returns_jo
     text = flat(skill_text('project-tracker'))
     assert '`handle`' in text and '`counted`' in text
     assert '`--with-text` also returns job `text` and history `note`: read, never pushed' in text
+
+
+def test_portfolio_counts_projects_by_state_and_splits_who_each_wait_is_on():  # j202: read interface item 4
+    skill, template = flat(skill_text('project-report')), flat(skill_text('project-report', 'report-template.md'))
+    portfolio = template[template.index('# Portfolio'):]
+    assert 'By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>' in portfolio
+    assert '## Waiting on a person' in portfolio and '## Waiting on a session or team' in portfolio
+    assert ('Waiting on a person = `waiting_on` items with `kind` `user`; on a session or team = `kind` `session` '
+            '(its `name`) or `blocked`') in skill
+    assert 'Decisions needed: the `user` items first' in skill
