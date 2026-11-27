@@ -189,7 +189,7 @@ def test_every_git_call_goes_through_the_bounded_runner(tmp_path, monkeypatch):
 
     monkeypatch.setattr(process, 'run_bounded', recording)
     pack.pack(folder, tmp_path / 'out', NOW)
-    # j207: the two rev-parse after status look the names list up through the common git dir (no own list here)
+    # j207: one rev-parse after status, one after archive: each names-list lookup (no own list here)
     assert [args[3] for args in calls] == ['rev-parse', 'status', 'rev-parse', 'archive', 'rev-parse']
     assert all(args[:3] == ['git', '-C', str(folder)] for args in calls)
 
