@@ -2,6 +2,7 @@
 pending landing, prepares the lane, runs its tests, writes the landing ahead, fast-forwards main and records it.
 Repos under tmp_path only; the runner is a test function, never the real testing.py; a names list is an invented word
 in the tmp main tree."""
+import json
 import os
 import subprocess
 
@@ -178,6 +179,34 @@ def test_lane_changed_during_tests_refused(repo, capsys, change):
     still_open(repo)
 
 
+def test_lane_changed_before_tests_refused(repo, capsys, monkeypatch):
+    opened(repo, capsys)
+    lane_commit(repo)
+    real = land_run.prepare_lane
+
+    def prepare_lane(*args):
+        prepared = real(*args)
+        (prepared.tree / 'stray.txt').write_bytes(b'stray')
+        return prepared
+    patch_all(monkeypatch, 'prepare_lane', prepare_lane)
+    assert refused(repo, runner=never) == 'Task 1: lane changed during the landing: resume its builder.'
+    still_open(repo)
+
+
+def test_lock_held_while_tests_run(repo, capsys):
+    opened(repo, capsys)
+    lane_commit(repo)
+    seen = []
+
+    def runner(tree, since, output, env):
+        lock = common(repo) / land_state.STATE_FOLDER / land_state.LOCK_NAME
+        seen.append(json.loads(lock.read_bytes()))
+        return 0, PASSED
+
+    landed(repo, runner=runner)
+    assert [(held['pid'], held['command']) for held in seen] == [(os.getpid(), f'land {plan(repo)} 1')]
+
+
 def test_runner_writing_ignored_files_lands(repo, capsys):
     head = main_commit(repo, '.gitignore', 'build/', 'ignore build')
     opened(repo, capsys)
@@ -268,6 +297,22 @@ def test_merge_failure_main_unchanged_1(repo, capsys):
     still_open(repo)
 
 
+def test_merge_never_autostashes_main(repo, capsys):
+    """merge.autoStash set (a user's config): main's uncommitted edit to a file the lane changes, accepted into the
+    snapshot, makes the ff merge refuse; git never stashes it, resets main and re-applies it with conflict markers."""
+    opened(repo, capsys)
+    (repo.main / 'tools' / 'alpha.py').write_bytes(b'owner edit' + NL.encode())
+    assert land(repo, '--accept', 'plan.md', '1') == 0
+    capsys.readouterr()
+    ok(repo.main, 'config', 'merge.autoStash', 'true')
+    lane_commit(repo)
+    text = refused(repo)
+    assert text.startswith('Task 1: merge refused: ') and 'tools/alpha.py' in text
+    assert ok(repo.main, 'stash', 'list') == ''
+    assert (repo.main / 'tools' / 'alpha.py').read_bytes() == b'owner edit' + NL.encode()
+    still_open(repo)
+
+
 def test_merge_failure_main_changed_2(repo, capsys, monkeypatch):
     opened(repo, capsys)
     lane_commit(repo)
@@ -321,6 +366,33 @@ def test_crash_after_merge_rerun_prints_stored_line(repo, capsys, monkeypatch):
     assert stored.head == old
 
 
+def killed_after_merge(repo, monkeypatch):
+    """A landing of Task 1 killed at step 10's write: main at the tip, the pending landing kept."""
+    real = land_run.write_record
+    writes = []
+
+    def write_record(where, stored):
+        writes.append(stored)
+        if len(writes) == 2:
+            raise Killed()
+        return real(where, stored)
+    patch_all(monkeypatch, 'write_record', write_record)
+    with pytest.raises(Killed):
+        landed(repo)
+    patch_all(monkeypatch, 'write_record', real)
+
+
+def test_crash_rerun_on_other_branch_refused(repo, capsys, monkeypatch):
+    opened(repo, capsys)
+    old = lane_commit(repo)
+    killed_after_merge(repo, monkeypatch)
+    ok(repo.main, 'checkout', '-q', '-b', 'other')
+    assert head_of(repo) == old
+    assert refused(repo, runner=never) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for '
+                                           'the owner (ruling Q3).')
+    assert lane_of(repo).pending == Landing(repo.base, old, old, PASSED, STAMP)
+
+
 # -- step 1: record, task, agent, recovery ------------------------------------------------------------
 
 
@@ -332,6 +404,23 @@ def test_pending_with_head_at_base_cleared_and_lands(repo, capsys):
     assert landed(repo)[-1] == line('1', repo.base, old, old)
     lane = lane_of(repo)
     assert (lane.state, lane.pending, lane.landings) == ('landed', None, [Landing(repo.base, old, old, PASSED, STAMP)])
+
+
+def test_pending_at_base_cleared_then_prepare_refusal(repo, capsys, monkeypatch):
+    opened(repo, capsys)
+    old = lane_commit(repo)
+    set_record(repo, lambda stored: setattr(stored.lanes[0], 'pending', Landing(repo.base, old, old, PASSED, STAMP)))
+    (repo.lanes['a1'] / 'stray.txt').write_bytes(b'stray')
+    real = land_run.write_record
+    writes = []
+    patch_all(monkeypatch, 'write_record', lambda where, stored: writes.append(stored) or real(where, stored))
+    with pytest.raises(LandError) as caught:
+        landed(repo, runner=never)
+    assert (caught.value.code, str(caught.value)) == (1, "Task 1's lane tree (agent a1) is not clean: resume its "
+                                                         'builder.')
+    assert len(writes) == 1
+    assert head_of(repo) == repo.base
+    still_open(repo)
 
 
 def test_pending_with_main_elsewhere_refused(repo, capsys):
