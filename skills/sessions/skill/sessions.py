@@ -861,7 +861,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                     "auto close (the user away, reopened by the coordinator, idle)")
     closing.add_argument('session', help='the session: its name, or the start of its id')
     seeing = commands.add_parser('seen', help="mark a session seen now: the board stops saying `finished, not seen`")
-    seeing.add_argument('session', help='the session: its name, the start of its id, or all')
+    seeing.add_argument('session', help='the session: its name or the start of its id; all = every running '
+                                         'session (one named all: give its id)')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')

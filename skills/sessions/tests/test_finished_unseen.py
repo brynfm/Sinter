@@ -8,9 +8,9 @@ import pytest
 
 import sessions
 import sessions_seen
-from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, directory, me,
-                     project, put_file, write_record)
-from sessions_base import FILES_DIR, Refusal, SEEN_FILE
+from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, directory, jsonl, me,
+                     message, project, put_file, write_record, write_transcript)
+from sessions_base import ACTIVE_MINUTES, FILES_DIR, FRESH_START_SECONDS, Refusal, SEEN_FILE
 from test_board import board
 from test_board_json import board_json, session
 
@@ -112,6 +112,42 @@ def test_the_coordinator_and_an_empty_row_are_never_unseen(tmp_path):
     assert sessions.finished_unseen(dataclasses.replace(row, empty=True), None, {}, NOW) is False
 
 
+def test_a_process_start_is_no_finished_work(tmp_path):
+    # review I1: Claude Code writes statusUpdatedAt as a process starts (a reload, a reopen): 0.2 s after startedAt.
+    crew(tmp_path)
+    started = NOW - timedelta(hours=1)
+    write_record(tmp_path, 100, SID_A, startedAt=ms(started), statusUpdatedAt=ms(started) + 200)
+    write_transcript(tmp_path, SID_A, jsonl(message('old work')))  # resumed: not an empty tab
+    assert guns_unseen(tmp_path) is False
+    seen_file(tmp_path, {SID_A: started - timedelta(days=1)})  # seen before the reload
+    assert guns_unseen(tmp_path) is False
+    write_record(tmp_path, 100, SID_A, startedAt=ms(started),
+                 statusUpdatedAt=ms(started + timedelta(seconds=FRESH_START_SECONDS)))  # a first turn ended
+    assert guns_unseen(tmp_path) is True
+
+
+def test_a_stuck_line_on_the_user_is_not_unseen(tmp_path):
+    scene(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'd', 'next': [], 'stuck': 'Which sight?', 'stuckOn': 'user',
+                                                  'at': iso(IDLE_AT)})
+    assert guns_unseen(tmp_path) is False
+
+
+def test_a_stamp_ahead_of_the_clock_reads_as_now(tmp_path):
+    # review M2: the clamp; a status stamp an hour ahead never beats a seen-now stamp
+    scene(tmp_path, statusUpdatedAt=ms(NOW + timedelta(hours=1)))
+    seen_file(tmp_path, {SID_A: NOW})
+    assert guns_unseen(tmp_path) is False
+    seen_file(tmp_path, {SID_A: NOW - timedelta(minutes=1)})
+    assert guns_unseen(tmp_path) is True
+
+
+def test_under_active_minutes_the_text_board_says_idle_not_seen(tmp_path):
+    scene(tmp_path, statusUpdatedAt=ms(NOW - timedelta(minutes=ACTIVE_MINUTES - 5)))
+    seen_file(tmp_path, {SID_B: NOW, SID_C: NOW})
+    assert 'guns (idle, not seen; no status)' in board(tmp_path, sid=SID_C, pid=102)
+
+
 # -- the store -----------------------------------------------------------------------------------------------------
 
 def test_a_missing_or_unreadable_file_has_no_entries(tmp_path):
@@ -184,7 +220,7 @@ def test_the_text_board_says_finished_not_seen_and_sums_it_up(tmp_path):
     write_record(tmp_path, 101, SID_B, statusUpdatedAt=ms(IDLE_AT), startedAt=ms(STARTED))
     seen_file(tmp_path, {SID_B: NOW - timedelta(minutes=1), SID_C: NOW})
     text = board(tmp_path, sid=SID_C, pid=102)
-    assert 'guns (finished, not seen (25 min); no status)' in text
+    assert 'guns (idle for 25 min, not seen; no status)' in text  # review I2: `idle for` stays (coordinator.md)
     assert 'ships (idle for 25 min; no status)' in text
     assert '1 finished, not seen: guns' in text.splitlines()
 

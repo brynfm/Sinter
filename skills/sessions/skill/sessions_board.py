@@ -19,7 +19,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, PRESENCE_FILE, PRESENT_MINUTES, REOPEN_WAIT_MINUTES,
-    _cut, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
+    _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, grant_job_ids,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES,
@@ -98,11 +98,10 @@ def _board_standing(row: Row, now: datetime, unseen: bool = False) -> str:
     changed = row.record.status_updated_at if row.record is not None else None
     if row.record is None or row.record.status == 'busy' or changed is None:
         return row.status
-    if unseen:  # finished_unseen (j209 U4): in place of `idle for <age>`, whatever the age
-        return f'finished, not seen ({_age(_stamp(changed), now)})'
+    mark = ', not seen' if unseen else ''  # finished_unseen (j209 U4); `idle for` stays: coordinator.md's cue
     if now - changed < timedelta(minutes=ACTIVE_MINUTES):
-        return row.status
-    return f'{row.status} for {_age(_stamp(changed), now)}'
+        return row.status + mark
+    return f'{row.status} for {_age(_stamp(changed), now)}{mark}'
 
 
 def _board_details(file: SessionFile | None, queued: list[Queued] | None = None) -> list[str]:
@@ -617,7 +616,8 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
 def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datetime], now: datetime) -> bool:
     """j209 U3: its work ended while the user was not watching. A verified idle record with a state change; not the
     coordinator, not an empty row; nothing waiting on the user (an ask, a prompt, a stuck line: Needs you shows those);
-    seen (SEEN_FILE's stamp, else its process start: never looked at since) before it went idle. A prompt makes it
+    seen (SEEN_FILE's stamp, else its process start: never looked at since) before it went idle, FRESH_START_SECONDS
+    or more after its process started (sooner = the start itself, no work). A prompt makes it
     busy, so the state ends by itself. `now`: the caller's clock, for a stamp ahead of it (clocks) read as now."""
     record = row.record
     if record is None or row.empty or row.coordinator or _unchecked(row) or record.status != 'idle' or (
@@ -625,6 +625,9 @@ def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datet
         return False
     if _asks_of(file) or _stuck_on_user(file):
         return False
+    if record.started_at is not None and (
+            record.status_updated_at - record.started_at < timedelta(seconds=FRESH_START_SECONDS)):
+        return False  # review I1: Claude Code stamps the state as its process starts (a reload, a reopen)
     seen_at = seen.get(row.session_id) or record.started_at
     return seen_at is None or min(seen_at, now) < min(record.status_updated_at, now)
 
