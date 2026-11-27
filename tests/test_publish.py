@@ -5,6 +5,7 @@ list is a temp file of invented words; keys are built from parts at run time: no
 import json
 import os
 import shutil
+import socket
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
 EARLIER = datetime(2026, 11, 20, 8, 0, 0, tzinfo=timezone.utc)
 ENV = {'USERNAME': 'plinthwick', 'COMPUTERNAME': 'grassmoor-box'}  # run-time terms: invented
+HOST = 'fernwhistle-box'  # socket.gethostname() in every test: invented
 NAMES_FILE = 'frobmorten\n~quaxley = a stand-in\n'
 KEY = 'ghp_' + 'a' * 36
 LABELS = ['C1', 'C1b', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7']
@@ -45,6 +47,7 @@ def git(repo, *args, env=None, stdin=None):
 
 
 def isolate(patch, root):
+    patch.setattr(socket, 'gethostname', lambda: HOST)
     root.mkdir(parents=True, exist_ok=True)
     config_file = root / 'gitconfig'
     config_file.write_text('[user]\n\tname = Fixture Author\n\temail = fixture@example.invalid\n'
@@ -593,3 +596,10 @@ def test_cli_publish_wired(tmp_path):
     code, out = world.run('publish')
     assert code == 1 and 'C4 FAIL ' in out, out
     assert git(world.cide, 'ls-remote', str(shared)) == ''
+
+
+def test_host_name_is_the_invented_one(world):
+    """T3-M5: the real host name never meets fixture words (and never shows in a failure)."""
+    terms = publish._terms(world.home, ENV, str(world.shared), [])
+    redirected = socket.gethostname() == HOST and ('host name', HOST) in terms
+    assert redirected

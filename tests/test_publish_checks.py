@@ -6,6 +6,7 @@ import io
 import os
 import re
 import shutil
+import socket
 import subprocess
 import zipfile
 from dataclasses import replace
@@ -27,6 +28,7 @@ PERSON = 'CIDE <cide@example.invalid>'
 GITHUB = 'ghp_' + 'a' * 36
 BACKSLASH = chr(92)  # no backslash literal: written test text has lost them before
 NAMES = ['zebulon', '~quiddle']
+HOST = 'brackenhollow-box'  # socket.gethostname() in every test: invented
 NAMES_FILE = 'zebulon\n~quiddle = a stand-in\n# a comment line\n'
 IMAGE = bytes(range(256))
 TEMPLATE_FILES = {
@@ -68,6 +70,7 @@ def text(repo, *args, stdin=None):
 
 
 def isolate(patch, root):
+    patch.setattr(socket, 'gethostname', lambda: HOST)
     config_file = root / 'gitconfig'
     config_file.write_text('[user]\n\tname = Test Author\n\temail = author@example.invalid\n'
                            '[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n', encoding='utf-8')
@@ -542,8 +545,10 @@ def test_build_tree_refuses_empty_ignored_set_with_owner_docs(repo):
     dropped = commit(repo, {'.gitattributes': attributes.replace(' publish-ignore', '')})
     with pytest.raises(Refusal, match='docs/'):
         checks.build_tree(repo, dropped)
-    only_colleague = commit(repo, remove=['docs/plan.md', 'docs/sub/deep.md'])
-    _, ignored = checks.build_tree(repo, only_colleague)  # only the colleague docs under docs/: nothing to drop
+    owner_docs = ['docs/plan.md', 'docs/sub/deep.md', 'skills/x/docs/notes.md', 'skills/x/docs/sub/more.md',
+                  'mods/docs/design.md']
+    only_colleague = commit(repo, remove=owner_docs)
+    _, ignored = checks.build_tree(repo, only_colleague)  # no owner docs anywhere: nothing to drop
     assert 'docs/plan.md' not in ignored
 
 
@@ -612,3 +617,34 @@ def test_blob_findings_cache_keeps_the_binary_rule_per_commit(repo):
     assert any('pic.bin: other binary' in reason for reason in two[0])
     allowed = checks.content_clean(outgoing(repo, second), NAMES, [], ['pic.bin'], blob_findings=cache)
     assert not any('other binary' in reason for reason in allowed[0])
+
+
+@pytest.mark.parametrize('dropped', ['/docs/**', '/skills/*/docs', '/mods/docs'])
+def test_build_tree_refuses_any_unmarked_owner_docs_area(repo, dropped):
+    """T2-m4: other publish-ignore lines kept, so something is ignored; one owner-docs area left unmarked refuses."""
+    attributes = (ROOT / '.gitattributes').read_text(encoding='utf-8')
+    kept = ''.join(line + chr(10) for line in attributes.splitlines() if not line.startswith(dropped))
+    assert kept != attributes
+    good = commit(repo, {'.gitattributes': kept})
+    with pytest.raises(Refusal, match='not marked publish-ignore'):
+        checks.build_tree(repo, good)
+
+
+def test_git_email_domain_is_a_term_unless_a_public_host(repo, monkeypatch, tmp_path):
+    """N3: the domain of the global git email, alone, is a term; a public mail host or a reserved name is not."""
+    config = tmp_path / 'other.gitconfig'
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(config))
+    git(repo, 'config', '--file', str(config), 'user.email', 'q.tester@quorvathlabs.net')
+    terms = checks.run_time_terms({}, repo, [])
+    assert ('git email domain', 'quorvathlabs.net') in terms, terms
+    c2, _ = content_of(repo, {'README.md': 'intro\nmail goes to quorvathlabs.net now\n'}, terms=terms)
+    assert 'C2 README.md:2: run-time term (git email domain)' in c2
+    for public in ('q.tester@gmail.com', 'q.tester@Outlook.com', 'q.tester@example.invalid', '1+q@users.noreply.github.com'):
+        git(repo, 'config', '--file', str(config), 'user.email', public)
+        assert not [term for term in checks.run_time_terms({}, repo, []) if term[0] == 'git email domain'], public
+
+
+def test_host_name_is_the_invented_one():
+    """T3-M5: the real host name never meets fixture words (and never shows in a failure)."""
+    redirected = socket.gethostname() == HOST
+    assert redirected

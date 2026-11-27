@@ -39,6 +39,16 @@ INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsm
 PUBLIC_TERMS = {'cide', 'cide@example.invalid'}  # the publish identity: in every shared commit by design
 TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
 COLLEAGUE_DOCS = frozenset({'docs/macos-clone.md', 'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
+# Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
+# A guard only: the exclusion list stays .gitattributes alone.
+OWNER_DOCS = re.compile(r'(?:docs|skills/[^/]+/docs|mods/docs)(?:/|$)')
+# Mail hosts anyone uses, and reserved names (RFC 2606): their domain says nothing about the owner.
+PUBLIC_MAIL_HOSTS = frozenset({'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+                               'yahoo.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me',
+                               'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com',
+                               'yandex.com', 'yandex.ru', 'zoho.com', 'fastmail.com', 'hey.com',
+                               'users.noreply.github.com', 'example.com', 'example.net', 'example.org'})
+RESERVED_SUFFIXES = ('.invalid', '.example', '.test', '.localhost')
 
 
 @dataclass(frozen=True)
@@ -171,10 +181,13 @@ def build_tree(repo: Path, good: str) -> tuple[str, frozenset[str]]:
                 ignored.append(path)
             elif value not in ('unset', 'unspecified'):
                 raise Refusal(f'{path}: {ATTRIBUTE} has a value; only set or unset is understood')
-        owner_docs = [path for path in paths if path.startswith('docs/') and path not in COLLEAGUE_DOCS]
-        if not ignored and owner_docs:
-            raise Refusal(f'nothing marked {ATTRIBUTE} while good holds {len(owner_docs)} paths under docs/ '
-                          'besides the colleague docs: root .gitattributes lost its publish-ignore lines?')
+        marked = set(ignored)
+        unmarked = [path for path in paths
+                    if OWNER_DOCS.match(path) and path not in COLLEAGUE_DOCS and path not in marked]
+        if unmarked:
+            raise Refusal(f'{len(unmarked)} paths under docs/, skills/*/docs/ or mods/docs/ (besides the colleague '
+                          f'docs) are not marked {ATTRIBUTE}, first {unmarked[0]}: root .gitattributes lost '
+                          'publish-ignore lines?')
         if ignored:
             _index_git(repo, index, 'update-index', '--force-remove', '-z', '--stdin',
                        stdin=b''.join(_encode(path) + b'\0' for path in ignored))
@@ -571,8 +584,9 @@ def _url_owner(normalised: str) -> str:
 
 
 def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[tuple[str, str]]:
-    """C2's run-time terms as (kind, text): this machine's user, host, home (both slash forms), global git name and
-    email, each URL and its owner. Empty values and the publish identity dropped."""
+    """C2's run-time terms as (kind, text): this machine's user, host, home (both slash forms), global git name,
+    email and the email's domain (not a public mail host), each URL and its owner. Empty values and the publish
+    identity dropped."""
     scanner = _scanner()
     found: list[tuple[str, str]] = []
     backslash = chr(92)
@@ -597,6 +611,9 @@ def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[
         add('git name', value)
     for value in _global_config(repo, 'user.email'):
         add('git email', value)
+        domain = value.strip().rpartition('@')[2].lower()
+        if '@' in value and domain not in PUBLIC_MAIL_HOSTS and not domain.endswith(RESERVED_SUFFIXES):
+            add('git email domain', domain)  # the domain alone (a work domain) is the owner's too
     for url in urls:
         normalised = scanner.normalise_url(url)
         add('url', normalised)
