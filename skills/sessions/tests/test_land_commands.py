@@ -402,13 +402,6 @@ def test_usage_lists_the_seven_forms():
         '       sessions.py land --status']
 
 
-def test_unbuilt_forms_exit_2(repo, capsys):
-    state = main_state(repo)
-    assert land(repo, 'plan.md', '1') == 2
-    assert 'not built yet' in said(capsys)
-    assert main_state(repo) == state
-
-
 def test_mutating_commands_hold_the_lock(repo, capsys):
     opened(repo, capsys)
     plant_lock(repo.main / '.git', os.getpid(), process_creation_time(os.getpid()))

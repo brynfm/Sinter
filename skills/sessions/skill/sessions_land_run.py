@@ -1,7 +1,8 @@
-"""land's lane steps before the tests (landing-gate spec G7 steps 2-7, j208): main checked against the batch record, the
-lane's tree checked, its branch rebased onto the batch head, its commits checked against the lane's owned files and the
-project's private names. Writes only the lane branch and tree (the rebase, its abort): never main, never the record.
-Part of sessions.py, one module per area (j203)."""
+"""`land <plan> <task>`, one lane landed (landing-gate spec G7, j208): step 1 the record and a pending landing's
+recovery; steps 2-7 main checked against the batch record, the lane's tree checked, its branch rebased onto the batch
+head, its commits checked against the lane's owned files and the project's private names; step 8 the lane's tests;
+steps 9-10 the landing written ahead, main fast-forwarded, the landing recorded. Main changes only by step 9's
+`merge --ff-only`. Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
@@ -10,14 +11,16 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from sessions_base import NO_WINDOW, Refusal, config_root
 from sessions_batch import _changed, _Stop, outside_paths
 from sessions_external import _comparable, private_names
-from sessions_land_state import (NL, NUL, BatchRecord, LandError, Lane, _text, lane_branch, lane_tree, on_batch_ref,
-                                 run_git, snapshot)
-from sessions_lanes import FileSpan, LaneRules, PlanTask, _fold
+from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
+                                 land_lock, landing_line, lane_branch, lane_tree, on_batch_ref, run_git, snapshot,
+                                 this_batch, write_record)
+from sessions_lanes import FileSpan, LaneRules, PlanTask, _fold, load_lane_rules
 from sessions_worktrees import AGENT_FOLDER, AGENT_PREFIX, _blocks
 
 SKIP_NOTE = 'Commit messages not scanned: no private-names.local.txt in the main tree.'
@@ -26,6 +29,7 @@ TAB = chr(9)  # ls-files -u: `<mode> <object> <stage>TAB<path>`
 NOTHING_MARKER = 'NOTHING TO TEST'  # testing.py: line start when no target reads the changed paths
 TOTAL_MARKER = 'total '  # testing.py: line start of the run's last summary line
 Runner = Callable[[Path, str, Path, Mapping[str, str]], tuple[int, str]]  # (tree, since, output file, env) -> (exit, line)
+LANE_CHANGED = 'Task {task}: lane changed during the landing: resume its builder.'
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,122 @@ class Prepared:
     tip: str  # the branch after it
     tree: Path  # the lane's worktree, resolved
     notes: tuple[str, ...]  # lines for the landing's output: the skipped name scan
+
+
+def lane_rules(main: Path) -> LaneRules:
+    try:
+        return load_lane_rules(main)
+    except ValueError as error:
+        raise LandError(2, f'.claude/lane-rules.json: {error}') from None
+
+
+def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: datetime,
+              runner: Runner | None = None) -> list[str]:
+    """`land <plan> <task>`: the lines to print (notes, then the landing line); each refusal one LandError (exit
+    table). The landing lock is held for the whole call; the landing is written ahead as the lane's pending before
+    the merge, so a run killed at any step reruns to the same line. runner None -> run_tests, looked up at call time."""
+    common = common_dir(main)
+    with land_lock(common, f'land {plan} {task}', now):
+        record = this_batch(common, plan)
+        lane = next((lane for lane in record.lanes if lane.task == task), None)
+        if lane is None:
+            raise LandError(1, f'Task {task} is not in Batch {record.number}.')
+        if lane.agent is None:
+            raise LandError(1, f'Task {task} has no agent: sessions.py land --agents {plan} {record.number} '
+                               f'{task}=<agent id> first.')
+        rules = lane_rules(main)
+        if lane.pending is not None:
+            pending = lane.pending
+            head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
+            if head == pending.head:  # killed after the merge: the landing happened
+                return _finish(common, main, plan, record, lane, pending, rules, ())
+            if head != pending.land_base:
+                raise LandError(1, f'Task {task}: pending landing {pending.land_base}..{pending.head}, main at '
+                                   f'{head}: stop for the owner (sessions.py land --status).')
+            lane.pending = None  # killed before the merge: it never happened
+            write_record(common, record)
+        branch = lane_branch(lane.agent)
+        if lane.state == 'landed' and lane.landings and _tip(main, branch) == lane.landings[-1].head:
+            return [landing_line(task, lane.landings[-1])]  # a rerun, or killed after step 10's write
+        prepared = prepare_lane(main, plan, record, lane, rules)
+        result = _tested(main / 'temp' / f'batch{record.number}-task-{task}-land.txt', task, branch, prepared, env,
+                         run_tests if runner is None else runner)
+        check_main(main, plan, record, rules)
+        if _tip(main, branch) != prepared.tip:
+            raise LandError(1, LANE_CHANGED.format(task=task))
+        landing = Landing(prepared.head, prepared.tip, prepared.old, result, now.isoformat(timespec='seconds'))
+        lane.pending = landing
+        write_record(common, record)
+        return _merged(common, main, plan, record, lane, landing, rules, prepared.notes)
+
+
+def _tested(output: Path, task: str, branch: str, prepared: Prepared, env: Mapping[str, str], runner: Runner) -> str:
+    """Step 8: the lane's tests on its tip, the lane unchanged before and after. The runner's exit decides; its line
+    only feeds the landing. The env is built on os.environ: runner_path reads the config dir from it alone."""
+    _unchanged(prepared.tree, branch, prepared.tip, task)
+    code, result = runner(prepared.tree, prepared.head, output, {**os.environ, **env})
+    _unchanged(prepared.tree, branch, prepared.tip, task)
+    if code == 0:
+        return result
+    if code == 1:
+        raise LandError(1, f'Task {task}: tests failed: {result} (output {output}).')
+    if code == 75:
+        raise LandError(75, f'Task {task}: tests paused: {result}; hold, tell the user once.')
+    raise LandError(3, f'Task {task}: tests could not prove it: {result} (output {output}).')
+
+
+def _unchanged(tree: Path, branch: str, tip: str, task: str) -> None:
+    at = run_git(tree, 'rev-parse', '--verify', 'HEAD')
+    if at.returncode != 0 or _text(at.stdout) != tip or _tip(tree, branch) != tip or not _clean(tree):
+        raise LandError(1, LANE_CHANGED.format(task=task))
+
+
+def _tip(folder: Path, branch: str) -> str | None:
+    """The sha `refs/heads/<branch>` points at; None when the branch is gone."""
+    ran = run_git(folder, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + branch)
+    tip = _text(ran.stdout)
+    return tip if ran.returncode == 0 and tip else None
+
+
+def _merged(common: Path, main: Path, plan: Path, record: BatchRecord, lane: Lane, landing: Landing,
+            rules: LaneRules, notes: tuple[str, ...]) -> list[str]:
+    """Step 9's merge, its pending landing already written. Main's HEAD afterwards decides, whatever git's exit; a
+    failed merge is reported, never repaired. Main elsewhere keeps the pending: its rerun stops for the owner."""
+    merged = run_git(main, 'merge', '--ff-only', landing.head, mutating=True)
+    head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
+    if head == landing.head:
+        return _finish(common, main, plan, record, lane, landing, rules, notes)
+    if head != landing.land_base:
+        raise LandError(2, f'Main moved during the merge to {head}: stop for the owner.')
+    lane.pending = None
+    write_record(common, record)
+    if snapshot(main, plan, record.number, rules) == record.snapshot:
+        raise LandError(1, f'Task {lane.task}: merge refused: {_text(merged.stderr)}')
+    raise LandError(2, NL.join(['Main tree left changed by a failed merge:',
+                                *_watched_status(main, plan, record.number, rules)]))
+
+
+def _watched_status(main: Path, plan: Path, number: int, rules: LaneRules) -> list[str]:
+    """Main's status lines the snapshot watches (lane trees, the plan, this batch's files left out). A quoted or
+    renamed entry is never matched as left out: shown."""
+    ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all')
+    if ran.returncode != 0:
+        raise LandError(2, f'git status failed in {main}: {_text(ran.stderr)}')
+    excluded = _excluded(main, plan, number, rules)
+    return [entry for entry in ran.stdout.decode('utf-8', errors='replace').splitlines()
+            if entry and not excluded(entry[3:])]
+
+
+def _finish(common: Path, main: Path, plan: Path, record: BatchRecord, lane: Lane, landing: Landing,
+            rules: LaneRules, notes: tuple[str, ...]) -> list[str]:
+    """Step 10, main at the landing's tip: the record takes it (head, snapshot, the landing, landed) in one write."""
+    record.head = landing.head
+    record.snapshot = snapshot(main, plan, record.number, rules)
+    lane.landings.append(landing)
+    lane.state = 'landed'
+    lane.pending = None
+    write_record(common, record)
+    return [*notes, landing_line(lane.task, landing)]
 
 
 def check_main(main: Path, plan: Path, record: BatchRecord, rules: LaneRules) -> None:

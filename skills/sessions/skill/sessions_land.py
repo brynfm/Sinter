@@ -1,7 +1,7 @@
 """land: the command `sessions.py land` (landing-gate spec G5, j208): the usage checks per mode, the exit table, and
 `--open` (a batch's record), `--agents` (its lanes' agent ids), `--accept` (main's foreign changes, ruling Q3),
-`--close` (the batch's end), `--status`, `--snapshot`. Record writes run under the landing lock; --status and
---snapshot take none and never write.
+`--close` (the batch's end), `--status`, `--snapshot`; `land <plan> <task>` runs sessions_land_run.land_lane. Record
+writes run under the landing lock; --status and --snapshot take none and never write.
 Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, main_tree, on_batch_ref, plan_key,
                                  read_record, run_git, snapshot, this_batch, write_record)
-from sessions_lanes import LaneRules, load_lane_rules
+from sessions_land_run import land_lane, lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
 LAND_USAGE = NL.join([
@@ -29,20 +29,16 @@ LAND_USAGE = NL.join([
     '       sessions.py land --snapshot <plan.md> <n>',
     '       sessions.py land --status'])
 MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
-UNBUILT = ('lane',)  # until T4c (land <plan> <task>)
 NUMBER = re.compile('[0-9]+')
 
 
 def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
     """`land`: check the words for the mode, then run it in the main tree. Prints one result or one refusal; exit per
-    the plan's table: 0 ok, 1 refused, 2 usage or environment, 75 hold."""
+    the plan's table: 0 ok, 1 refused, 2 usage or environment, 3 tests could not prove it, 75 hold."""
     mode = next((name for name in MODES if getattr(args, name)), 'lane')
     number = _usage(mode, args)
     if number is None:
         print(LAND_USAGE)
-        return 2
-    if mode in UNBUILT:
-        print('land <plan> <task>: not built yet.')
         return 2
     try:
         main = main_tree(folder)
@@ -59,8 +55,10 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             print(accept(main, plan, number, now))
         elif mode == 'close':
             print(close_batch(main, plan, number, list(args.given_up), now))
-        else:
+        elif mode == 'snapshot':
             print(snapshot_text(main, plan, number))
+        else:
+            print(NL.join(land_lane(main, plan, args.item, env, now)))
         return 0
     except LandError as error:
         print(str(error))
@@ -192,7 +190,7 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
                                'owner (ruling Q3).')
         _no_pending(record, plan)
         head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
-        hex_now = snapshot(main, plan, number, _rules(main))
+        hex_now = snapshot(main, plan, number, lane_rules(main))
         if (head, hex_now) == (record.head, record.snapshot):
             return f'Batch {number}: nothing to accept.'
         if head != record.head:
@@ -274,13 +272,6 @@ def _branch_tip(main: Path, lane: Lane) -> str | None:
     return tip if ran.returncode == 0 and tip else None
 
 
-def _rules(main: Path) -> LaneRules:
-    try:
-        return load_lane_rules(main)
-    except ValueError as error:
-        raise LandError(2, f'.claude/lane-rules.json: {error}') from None
-
-
 def _git_lines(main: Path, *args: str) -> list[str]:
     ran = run_git(main, *args)
     if ran.returncode != 0:
@@ -315,4 +306,4 @@ def status_text(main: Path) -> str:
 
 def snapshot_text(main: Path, plan: Path, number: int) -> str:
     """`--snapshot`: spec G4's hex for batch `number`'s excludes; no record needed, no lock, no write."""
-    return snapshot(main, plan, number, _rules(main))
+    return snapshot(main, plan, number, lane_rules(main))

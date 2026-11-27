@@ -127,7 +127,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
-    sessions_land_run           land: one lane before its tests: main, lane tree, rebase, owned files, names (j208)
+    sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command, its usage checks; --open, --agents, --status, --snapshot (j208)
 """
 
