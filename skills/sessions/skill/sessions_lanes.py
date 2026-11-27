@@ -28,6 +28,8 @@ STEP = re.compile(r'\s*[-*+]\s+\[[ xX]\]')
 DECORATOR = re.compile(r'@[\w.]+(?:\([^)]*\))?\s*')
 NAME_END = re.compile(r'[(\s:=\[]')
 NAME_LEAST = 4
+IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')  # a produced name; files are B1's, commands are skipped
+CONSUMES = re.compile(r'\s*(?:[-*+]|\d+\.)\s+(?:\*\*)?Consumes')  # a Consumes bullet ends a Produces block
 
 
 @dataclass(frozen=True)
@@ -216,7 +218,8 @@ def _produces_block(lines: list[str], fenced: list[bool], start: int, end: int, 
     index = start
     while index < end:
         line = lines[index]
-        if index != start and (fenced[index] or _block_ends(line) or not BULLET.match(line)):
+        if index != start and (fenced[index] or _block_ends(line) or not BULLET.match(line)
+                               or CONSUMES.match(line)):
             break
         for found in SPAN.finditer(line):
             name = _produced_name(found.group(1))
@@ -232,8 +235,12 @@ def _produced_name(span: str) -> str | None:
         if name.startswith(keyword):
             name = name[len(keyword):].lstrip()
     cut = NAME_END.search(name)
-    name = name[:cut.start()] if cut else name
-    return name if len(name) >= NAME_LEAST and re.search(r'[A-Za-z]', name) else None
+    if cut is not None:
+        rest = name[cut.start():]
+        if rest[0].isspace() and ('/' in rest or rest.lstrip().startswith('-')):
+            return None  # a command line, not a name
+        name = name[:cut.start()]
+    return name if len(name) >= NAME_LEAST and IDENTIFIER.fullmatch(name) else None
 
 
 def _is_glob(path: str) -> bool:
