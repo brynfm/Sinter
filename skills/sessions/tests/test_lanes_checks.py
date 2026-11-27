@@ -265,6 +265,19 @@ def test_b2_reference_after_a_longer_or_tilde_fence():
         assert only(check(text)) == [f"Batch 1: Task 2's section names Task 1 at line {number} ({code('Task 1')})."], outer
 
 
+def test_files_and_produces_on_one_line_fail_safe():
+    # review T2a-m4 ruling: a Produces span on the Files line reads as a file with no folder (B4); a column-0
+    # `- Produces:` bullet inside a Files list has no verb (a parser refusal). Either way the batch refuses.
+    one_line = '**Files:** Modify ' + code('tools/alpha.py') + '; Produces ' + code('build_lane(plan)')
+    text = plan(task('1', [], one_line), beta('2', 'Calls build_lane on each plan.'))
+    assert only(check(text)) == [f"Batch 1: Task 1's Modify {code('build_lane(plan)')} (line {line_of(text, one_line)}) "
+                                 f"has no folder; name it from the repo root."]
+    bullet = ['### Task 1: a piece', '', '**Files:**', '- Modify: ' + code('tools/alpha.py'),
+              '- Produces: ' + code('build_lane(plan)'), '']
+    assert parse_plan(chr(10).join(bullet))[2] == [
+        "Line 5: Task 1's Files name build_lane(plan) with no Create, Modify, Test, Delete or Move word before it"]
+
+
 # B3: the mark itself
 
 def test_b3_unknown_id():

@@ -269,6 +269,20 @@ def test_backtick_run_with_a_backtick_after_is_not_a_fence():
     assert spans(only_task(text)) == [('Modify', 'tools/a.py')]
 
 
+def test_first_character_kept_without_a_bom():
+    # review T2a-m1: only a real BOM is cut; a plan starting with its task heading keeps its first character.
+    task = only_task(plan('### Task 1: first', '**Files:** Modify ' + code('tools/a.py')))
+    assert (task.id, task.line, spans(task)) == ('1', 1, [('Modify', 'tools/a.py')])
+
+
+def test_verb_on_the_files_line_does_not_reach_top_bullets():
+    # review T2a-m7: a column-0 bullet is a new item; the verb on the **Files:** line does not carry into it.
+    text = plan('### Task 1: a', '**Files:** Modify', '- ' + code('tools/a.py'), '- ' + code('tools/b.py'))
+    assert parse_plan(text)[2] == [
+        "Line 3: Task 1's Files name tools/a.py with no Create, Modify, Test, Delete or Move word before it",
+        "Line 4: Task 1's Files name tools/b.py with no Create, Modify, Test, Delete or Move word before it"]
+
+
 def test_crlf_and_bom_plan():
     text = plan(
         '### Task 1: a',

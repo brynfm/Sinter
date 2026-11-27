@@ -124,7 +124,7 @@ def globs_overlap(a: str, b: str) -> bool:
 
 
 def _lines(text: str) -> list[str]:
-    if text.startswith('﻿'):
+    if text.startswith(chr(0xFEFF)):  # a BOM, never an invisible literal a tool may strip
         text = text[1:]
     return text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
 
