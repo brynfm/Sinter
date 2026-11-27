@@ -139,10 +139,16 @@ def main_state(repo):
     return head, status.stdout, record.read_bytes() if record.exists() else None
 
 
-def plant_lock(common, pid, start, command='land plan.md 1'):
-    """A landing lock as another land run writes it."""
+THIS_VIEW = object()
+
+
+def plant_lock(common, pid, start, command='land plan.md 1', view=THIS_VIEW):
+    """A landing lock as another land run writes it. view: its pid view, by default this run's (pid_view, as the
+    test may have faked it); None = a lock of the format before views, without the key."""
     path = Path(common) / sessions_land_state.STATE_FOLDER / sessions_land_state.LOCK_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {'pid': pid, 'start': start, 'command': command, 'time': NOW.isoformat(timespec='seconds')}
+    if view is not None:
+        data['view'] = sessions_land_state.pid_view() if view is THIS_VIEW else view
     path.write_bytes(json.dumps(data).encode('utf-8'))
     return path
