@@ -437,3 +437,55 @@ def test_lane_paths_command_line_and_writes_nothing(tmp_path, repo, lane):
     assert ran.stdout.splitlines() == ["Outside Task 1's files:", 'tools/beta.py']
     after = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
     assert after == before
+
+
+def test_step_three_rebases_before_the_lane_paths_check(tmp_path, capsys, repo):
+    """An unrebased lane's `<main HEAD>..<branch>` lists the other lanes' files: the check follows the rebase."""
+    put_map(repo, [])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    three = step(out, 3)
+    assert 'git -C <tree> rebase <main HEAD>' in three
+    assert three.index('rebase') < three.index('--lane-paths') < three.index('run --since') < three.index('merge --ff-only')
+    assert three.index('main status hash') < three.index('rebase')
+    assert 'exit 1 = not landed' in three
+
+
+def test_folder_files_span_covers_everything_below(tmp_path, capsys, repo):
+    """A Files span `dir/` reads as `dir/**` (the parser's rule), so a lane's `dir/x.py` is within."""
+    text = plan_text(task('1', 'tools/'), task('2', 'docs/other.md'), marks=())
+    put_plan(repo, text)
+    base = commit(repo, 'base')
+    edit(repo, 'tools/x.py')
+    edit(repo, 'tools/tests/deep/y.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', base + '..HEAD')
+    assert (status, out.splitlines()) == (0, ["Within Task 1's files: 2 paths."])
+    edit(repo, 'docs/z.md')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', base + '..HEAD')
+    assert (status, out.splitlines()) == (1, ["Outside Task 1's files:", 'docs/z.md'])
+
+
+def test_three_dot_range_exit_2(tmp_path, capsys, repo, lane):
+    edit(repo, 'tools/alpha.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', lane + '...HEAD')
+    assert status == 2
+    assert 'Within' not in out and 'Outside' not in out
+
+
+def test_task_with_two_headings_exit_2(tmp_path, capsys, repo):
+    text = plan_text(task('1', 'tools/alpha.py'), task('2', 'tools/beta.py'), task('1', 'tools/beta.py'), marks=())
+    put_plan(repo, text)
+    base = commit(repo, 'base')
+    edit(repo, 'tools/alpha.py')
+    commit(repo)
+    status, out = lane_paths(tmp_path, capsys, '1', base + '..HEAD')
+    assert status == 2
+    assert 'Task 1' in out and 'two headings' in out
+    lines = text.splitlines()
+    first, second = [number + 1 for number, line in enumerate(lines) if line.startswith('### Task 1')]
+    assert f'lines {first} and {second}' in out
+    status, out = lane_paths(tmp_path, capsys, '2', base + '..HEAD')  # a task with one heading is unaffected
+    assert status == 1

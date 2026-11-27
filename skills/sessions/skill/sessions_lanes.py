@@ -595,8 +595,8 @@ def outside_paths(task: PlanTask, changed: Iterable[str]) -> list[str]:
 def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo: Path | None) -> int:
     """`batch --lane-paths`: every path any commit of `<base>..<head>` touched (git log, so a file added then deleted
     still counts; plus the two-dot diff) must lie within the task's Files. Exit 0 = `Within Task <id>'s files: <k>
-    paths.`; 1 = `Outside Task <id>'s files:` and each path a line; 2 = usage, unknown task, bad range, not a repo."""
-    if not task_id or not range_text or range_text.startswith('-') or '..' not in range_text:
+    paths.`; 1 = `Outside Task <id>'s files:` and each path a line; 2 = usage, unknown or twice-headed task, bad or three-dot range, not a repo."""
+    if not task_id or not range_text or range_text.startswith('-') or '..' not in range_text or '...' in range_text:
         print(LANE_USAGE)
         return 2
     try:
@@ -608,6 +608,9 @@ def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo
         found = [task for task in parse_plan(text)[0] if task.id == task_id]
         if not found:
             raise _Stop(f'Task {task_id} is not in the plan {plan}.')
+        if len(found) > 1:
+            lines = ' and '.join(str(task.line) for task in found)
+            raise _Stop(f'Task {task_id} has two headings in the plan {plan} (lines {lines}): which Files list?')
         top = _top(folder if repo is None else (repo if repo.is_absolute() else folder / repo))
         changed = _changed(top, range_text)
     except _Stop as stop:
@@ -661,11 +664,11 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
         f'and output files at absolute paths under the main tree, the task id in each name ({files}); commits with '
         f'`git -c gc.auto=0`; no sessions.py state commands.',
         f'3. Land one at a time, plan order ({order}), controller only: lane tree clean (`git -C <tree> status '
-        f'--porcelain` empty, else resume its builder); in the main tree `sessions.py batch --lane-paths {shown} '
-        f"<task id> <main HEAD>..<branch>`; main status hash = the ledger's snapshot; `git -C <tree> rebase "
-        f'<main HEAD>` (conflict: abort, resume the builder to repair in its tree, land it last); in the lane tree '
-        f'`testing.py run --since <main HEAD>`: exit 0 lands; 75 = hold, ledger line, the user told once; 2 or 3 = '
-        f'not landed, reported; `LAND_BASE` = main HEAD, then `git merge --ff-only <branch>` in the main tree; '
+        f"--porcelain` empty, else resume its builder); main status hash = the ledger's snapshot; `git -C <tree> rebase "
+        f'<main HEAD>` (conflict: abort, resume the builder to repair in its tree, land it last); then in the main '
+        f'tree `sessions.py batch --lane-paths {shown} <task id> <main HEAD>..<branch>` (exit 1 = not landed, resume '
+        f'the builder); in the lane tree `testing.py run --since <main HEAD>`: exit 0 lands; 75 = hold, ledger line, '
+        f'the user told once; 2 or 3 = not landed, reported; `LAND_BASE` = main HEAD, then `git merge --ff-only <branch>` in the main tree; '
         f'ledger line `Task <id>: landed <LAND_BASE>..<head>`.',
         "4. Task review on `LAND_BASE..HEAD`; the review brief quotes the landing run's record line "
         "(`testing.py status --json`). Fix rounds resume the lane's builder in its tree; each round lands again by "
