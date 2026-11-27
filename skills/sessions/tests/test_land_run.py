@@ -432,6 +432,51 @@ def test_pending_with_main_elsewhere_refused(repo, capsys):
                                            'the owner (sessions.py land --status).')
 
 
+def pending_on(repo, task='1'):
+    """The lane's landing written ahead, killed before the merge: main still at the record head. -> the lane's tip."""
+    old = lane_commit(repo, task)
+    index = int(task) - 1
+    set_record(repo, lambda stored: setattr(stored.lanes[index], 'pending', Landing(repo.base, old, old, PASSED, STAMP)))
+    return old
+
+
+def test_other_lane_pending_refused_then_both_land(repo, capsys):
+    """Final review I1: lane 1's landing killed before its merge; landing lane 2 first names lane 1's rerun and writes
+    nothing, so no later command meets a pending landing whose main moved on."""
+    opened(repo, capsys)
+    old1 = pending_on(repo, '1')
+    old2 = lane_commit(repo, '2')
+    assert refused(repo, task='2', runner=never) == (f'Task 1 has a pending landing: rerun sessions.py land {plan(repo)} '
+                                                     '1 first.')
+    assert landed(repo, '1')[-1] == line('1', repo.base, old1, old1)
+    assert landed(repo, '2')[-1] == line('2', old1, tip_of(repo, '2'), old2)
+    assert head_of(repo) == tip_of(repo, '2')
+
+
+def test_pending_at_base_with_main_changed_kept_2(repo, capsys):
+    """Final review F1: killed during the merge's checkout, main at land_base with its tree half merged: the gate's own
+    leftover, never offered to --accept; the pending landing stays."""
+    opened(repo, capsys)
+    old = pending_on(repo)
+    (repo.main / 'tools' / 'alpha.py').write_bytes(b'half merged' + NL.encode())
+    assert refused(repo, code=2, runner=never) == NL.join(['Main tree left changed by a killed landing: stop for the '
+                                                           'owner.', ' M tools/alpha.py'])
+    assert lane_of(repo).pending == Landing(repo.base, old, old, PASSED, STAMP)
+
+
+@pytest.mark.parametrize('where', ['land_base', 'elsewhere'])
+def test_pending_recovery_on_other_branch_refused(repo, capsys, where):
+    """Ledger T4c-r2: main on another branch stops for the owner before any recovery case, the pending kept."""
+    opened(repo, capsys)
+    old = pending_on(repo)
+    if where == 'elsewhere':
+        main_commit(repo)
+    ok(repo.main, 'checkout', '-q', '-b', 'other')
+    assert refused(repo, runner=never) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for '
+                                           'the owner (ruling Q3).')
+    assert lane_of(repo).pending == Landing(repo.base, old, old, PASSED, STAMP)
+
+
 def test_rerun_after_landing_prints_stored_line(repo, capsys):
     opened(repo, capsys)
     lane_commit(repo)

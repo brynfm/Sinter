@@ -15,8 +15,8 @@ from pathlib import Path
 from sessions_base import Refusal
 from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
-                                 land_lock, landing_line, lane_branch, lane_tree, main_tree, on_batch_ref, plan_key,
-                                 read_record, run_git, snapshot, this_batch, write_record)
+                                 land_lock, landing_line, lane_branch, lane_tree, main_tree, no_pending, on_batch_ref,
+                                 plan_key, read_record, run_git, snapshot, this_batch, write_record)
 from sessions_land_run import land_lane, lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
@@ -188,7 +188,7 @@ def accept(main: Path, plan: Path, number: int, now: datetime) -> str:
         if not _is_ancestor(main, record.head, 'HEAD'):
             raise LandError(1, f'Main was reset or rewritten: {record.head} is not an ancestor of HEAD: stop for the '
                                'owner (ruling Q3).')
-        _no_pending(record, plan)
+        no_pending(record, plan)
         head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
         hex_now = snapshot(main, plan, number, lane_rules(main))
         if (head, hex_now) == (record.head, record.snapshot):
@@ -222,7 +222,7 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
             if task not in tasks:
                 raise LandError(2, f'--given-up {task}: Task {task} is not in Batch {number} ({", ".join(tasks)}).')
         on_batch_ref(main, record)
-        _no_pending(record, plan)
+        no_pending(record, plan)
         landed = abandoned = 0
         gone: list[str] = []
         for lane in record.lanes:
@@ -253,14 +253,6 @@ def close_batch(main: Path, plan: Path, number: int, given_up: list[str], now: d
 def _is_ancestor(main: Path, commit: str, of: str) -> bool:
     """Any nonzero exit (1 = not, 128 = an unknown sha) reads as not an ancestor: fails safe."""
     return run_git(main, 'merge-base', '--is-ancestor', commit, of).returncode == 0
-
-
-def _no_pending(record: BatchRecord, plan: Path) -> None:
-    """A lane's write-ahead landing not finished: its rerun completes it before anything else changes the record."""
-    for lane in record.lanes:
-        if lane.pending is not None:
-            raise LandError(1, f'Task {lane.task} has a pending landing: rerun sessions.py land {plan} {lane.task} '
-                               'first.')
 
 
 def _branch_tip(main: Path, lane: Lane) -> str | None:
