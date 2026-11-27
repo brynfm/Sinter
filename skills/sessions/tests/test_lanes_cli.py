@@ -1,0 +1,273 @@
+"""j207 T2c: `sessions.py batch <plan.md>`: git facts into the checks, the printed lines and exit codes, the run-and-land
+procedure. Each test builds a temp git repo (never the real one) with CLAUDE_CONFIG_DIR in another folder; plans are
+synthetic text in the shape of real plans."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_lanes
+from helpers import NOW, fresh_repo, git
+from sessions_lanes import Batch, procedure
+
+TICK = chr(96)
+NL = chr(10)
+BOM = chr(0xFEFF)
+
+TRACKED = ('tools/alpha.py', 'tools/beta.py', 'tools/tests/test_alpha.py', 'tools/tests/test_beta.py')
+
+
+def code(text):
+    return TICK + text + TICK
+
+
+def task(task_id, *paths):
+    lines = ['### Task ' + task_id + ': a piece', '', '**Files:**']
+    lines += ['- Modify: ' + code(path) for path in paths]
+    return [*lines, '']
+
+
+def plan_text(*blocks, marks=('Batch: Task 1, Task 2',)):
+    lines = ['# A plan', '', *marks, '']
+    for block in blocks:
+        lines += block
+    return NL.join(lines) + NL
+
+
+TWO = plan_text(task('1', 'tools/alpha.py', 'tools/tests/test_alpha.py'),
+                task('2', 'tools/beta.py', 'tools/tests/test_beta.py'))
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A git repo holding the TRACKED files, made the current directory; the config root is another folder."""
+    folder = fresh_repo(tmp_path, monkeypatch)
+    for path in TRACKED:
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text('x' + NL, encoding='utf-8')
+    git(folder, 'add', '.')
+    return folder
+
+
+def batch(tmp_path, *words):
+    config = tmp_path / 'config'
+    config.mkdir(exist_ok=True)
+    return sessions.main(['batch', *words], {'CLAUDE_CONFIG_DIR': str(config)}, NOW)
+
+
+def put_plan(folder, text, name='plan.md', raw=None):
+    path = folder / name
+    path.write_bytes(raw if raw is not None else text.encode('utf-8'))
+    return name
+
+
+def run(tmp_path, capsys, folder, text, name='plan.md'):
+    put_plan(folder, text, name)
+    capsys.readouterr()
+    code_ = batch(tmp_path, name)
+    return code_, capsys.readouterr().out
+
+
+def put_map(folder, targets):
+    (folder / '.claude').mkdir(exist_ok=True)
+    (folder / '.claude' / 'tests.json').write_text(json.dumps({'version': 1, 'targets': targets}), encoding='utf-8')
+
+
+PASS_LINE = 'Batch 1: Task 1, Task 2: disjoint (4 paths), no dependency.'
+
+
+def test_no_batch_line(tmp_path, capsys, repo):
+    status, out = run(tmp_path, capsys, repo, plan_text(task('1', 'tools/alpha.py'), marks=()))
+    assert status == 0
+    assert out.strip() == 'No batch: every task runs in order.'
+
+
+def test_pass_prints_line_and_steps(tmp_path, capsys, repo):
+    put_map(repo, [{'name': 'x', 'paths': ['other/**']}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    assert out.splitlines()[0] == PASS_LINE
+    assert 'Component independence' not in out
+    assert len([line for line in out.splitlines() if re.match(r'[1-6]\. ', line)]) == 6
+    assert 'Task 1 -> agent' in out and 'Task 2 -> agent' in out
+
+
+def step(out, number):
+    return next(line for line in out.splitlines() if line.startswith(f'{number}. '))
+
+
+def test_procedure_pins_each_step(tmp_path, capsys, repo):
+    put_map(repo, [])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    tree = sessions_lanes._top(repo).as_posix()
+    one, two, three, four, five, six = (step(out, number) for number in range(1, 7))
+    assert 'Batch 1: BASE' in one
+    assert 'git status --porcelain -- . ":(exclude)plan.md" ":(exclude)<ledger path>" | git hash-object --stdin' in one
+    assert 'Task 1 -> agent' in one and 'Task 2 -> agent' in one
+    assert '`lean-worker`' in two
+    assert 'isolation: "worktree"' in two
+    assert 'run --one' in two
+    assert 'gc.auto=0' in two
+    assert 'no sessions.py state commands' in two
+    assert tree + '/temp/batch1-task-1-report.md' in two and tree + '/temp/batch1-task-2-run.txt' in two
+    assert 'batch --lane-paths plan.md <task id> <main HEAD>..<branch>' in three
+    assert 'in the main tree' in three
+    assert 'rebase' in three
+    assert 'run --since' in three
+    assert ' 75 ' in three
+    assert 'LAND_BASE' in three
+    assert 'merge --ff-only' in three
+    assert "quotes the landing run's record line" in four
+    assert 'resume' in four and 'resume' in five
+    assert 'worktrees --clean agent-' in five
+    assert 'never re-dispatch' in six
+    assert 'nothing to main but landings' in six
+
+
+def test_procedure_is_one_function_with_the_ids():
+    lines = procedure(Batch(2, 5, ('3a', '3b')), Path('p.md'))
+    text = NL.join(lines)
+    assert 'Batch 2' in text and 'Task 3a' in text and 'Task 3b' in text and '<main tree>/temp/batch2-task-3a' in text
+
+
+def test_two_batches_one_bad_both_reported(tmp_path, capsys, repo):
+    text = plan_text(task('1', 'tools/alpha.py'), task('2', 'tools/beta.py'), task('3', 'tools/alpha.py'),
+                     task('4', 'tools/alpha.py'),
+                     marks=('Batch: Task 1, Task 2', 'Batch: Task 3, Task 4'))
+    status, out = run(tmp_path, capsys, repo, text)
+    assert status == 1
+    assert 'Batch 1: Task 1, Task 2: disjoint (2 paths), no dependency.' in out
+    assert 'Batch 2' in out and 'can name the same file' in out
+    assert not [line for line in out.splitlines() if re.match(r'[1-6]\. ', line)]
+    assert 'Run and land' not in out
+
+
+def test_parser_refusal_is_exit_1_without_steps(tmp_path, capsys, repo):
+    text = TWO + '### Task x1 a heading whose id does not parse' + NL
+    status, out = run(tmp_path, capsys, repo, text)
+    assert status == 1
+    assert re.search(r'^Line \d+: ', out, re.MULTILINE)
+    assert 'Run and land' not in out
+
+
+def test_ignored_span_refused(tmp_path, capsys, repo):
+    (repo / '.gitignore').write_text('*.log' + NL, encoding='utf-8')
+    text = plan_text(task('1', 'tools/alpha.py'), [*task('2', 'tools/beta.py')[:-1], '- Create: ' + code('tools/out.log'), ''])
+    status, out = run(tmp_path, capsys, repo, text)
+    assert status == 1
+    assert 'ignored' in out and 'tools/out.log' in out
+
+
+def test_no_map_suffix(tmp_path, capsys, repo):
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 0
+    assert out.splitlines()[0] == PASS_LINE + ' Component independence not checked.'
+
+
+def test_test_target_collision_refused(tmp_path, capsys, repo):
+    put_map(repo, [{'name': 'tools', 'paths': ['tools/**']}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 1
+    assert 'one test target' in out
+
+
+def test_malformed_tests_json_exit_2(tmp_path, capsys, repo):
+    (repo / '.claude').mkdir()
+    (repo / '.claude' / 'tests.json').write_text('{not json', encoding='utf-8')
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 2
+    assert 'tests.json' in out
+    assert 'Run and land' not in out
+
+
+def test_tests_json_wrong_shape_exit_2(tmp_path, capsys, repo):
+    (repo / '.claude').mkdir()
+    (repo / '.claude' / 'tests.json').write_text(json.dumps({'version': 1, 'targets': [{'name': 'x'}]}),
+                                                 encoding='utf-8')
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 2
+
+
+def test_not_a_repo_exit_2(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / 'plain'
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    put_plan(folder, TWO)
+    capsys.readouterr()
+    assert batch(tmp_path, 'plan.md') == 2
+    assert 'Not a git repository' in capsys.readouterr().out
+
+
+def test_unreadable_plan_exit_2(tmp_path, capsys, repo):
+    capsys.readouterr()
+    assert batch(tmp_path, 'missing.md') == 2
+    assert 'Cannot read the plan' in capsys.readouterr().out
+
+
+def test_runs_from_subfolder(tmp_path, monkeypatch, capsys, repo):
+    put_map(repo, [])
+    put_plan(repo, TWO)
+    (repo / 'tools' / 'deep').mkdir()
+    monkeypatch.chdir(repo / 'tools' / 'deep')
+    capsys.readouterr()
+    assert batch(tmp_path, '../../plan.md') == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == PASS_LINE
+    assert 'batch --lane-paths plan.md <task id>' in out  # printed relative to the main tree, where it runs
+
+
+def test_config_root_is_not_the_repo(tmp_path, capsys, repo):
+    config = tmp_path / 'config'
+    config.mkdir()
+    (config / 'tools').mkdir()
+    (config / 'tools' / 'alpha.py').write_text('x', encoding='utf-8')  # the config root holds look-alike files
+    put_plan(repo, TWO)
+    capsys.readouterr()
+    assert batch(tmp_path, 'plan.md') == 0
+    assert capsys.readouterr().out.splitlines()[0].startswith(PASS_LINE)
+    assert not (repo / 'sessions.db').exists()
+
+
+def test_runs_without_session_id_or_db(tmp_path, monkeypatch, capsys, repo):
+    for name in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'CLAUDE_SESSION_ID'):
+        monkeypatch.delenv(name, raising=False)
+    put_plan(repo, TWO)
+    before = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
+    capsys.readouterr()
+    status = sessions.main(['batch', 'plan.md'], {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}, NOW)
+    assert status == 0
+    after = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
+    assert after == before  # nothing written anywhere: no database, no record, no stamp
+    assert not list(tmp_path.rglob('*.db'))
+
+
+def test_crlf_and_bom_plan_same_result(tmp_path, capsys, repo):
+    put_map(repo, [])
+    plain, out_plain = run(tmp_path, capsys, repo, TWO)
+    raw = (BOM + TWO.replace(NL, chr(13) + NL)).encode('utf-8')
+    put_plan(repo, None, 'crlf.md', raw=raw)
+    capsys.readouterr()
+    assert batch(tmp_path, 'crlf.md') == plain == 0
+    assert capsys.readouterr().out.splitlines()[0] == out_plain.splitlines()[0]
+
+
+def test_usage_exit_2(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stop:
+        batch(tmp_path)
+    assert stop.value.code == 2
+
+
+def test_real_command_line(tmp_path, repo):
+    """The script itself, from the repo folder: exit code and first line."""
+    put_plan(repo, TWO)
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
+    ran = subprocess.run([sys.executable, str(Path(sessions.__file__)), 'batch', 'plan.md'], cwd=repo,
+                         capture_output=True, text=True, env=env, timeout=120)
+    assert ran.returncode == 0
+    assert ran.stdout.splitlines()[0].startswith(PASS_LINE)
