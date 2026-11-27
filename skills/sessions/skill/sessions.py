@@ -32,6 +32,9 @@ Design: docs/ in the source folder.
     sessions.py board --publish [--loop]              the side bar's board page, where the coordinator mod cannot load
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
+    sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
+    sessions.py land <plan.md> <task id>              land one lane on main: rebase, test, merge (j208)
+    sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
@@ -124,6 +127,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
+    sessions_land               land: the command, its usage checks; --open, --agents, --status, --snapshot (j208)
 """
 
 from __future__ import annotations
@@ -187,6 +191,7 @@ import sessions_export
 import sessions_lanes
 import sessions_batch
 import sessions_land_state
+import sessions_land
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -225,6 +230,7 @@ from sessions_key import run_key
 from sessions_mode import permission_denial
 from sessions_seen import run_seen
 from sessions_batch import run_batch_command
+from sessions_land import run_land
 from sessions_board import run_board, run_close_ask, run_here, run_reach, run_state
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
@@ -555,6 +561,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_seen(root, env, now, args.session)
     if args.command == 'batch':
         return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo)
+    if args.command == 'land':
+        return run_land(Path.cwd(), args, env, now)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -889,6 +897,18 @@ def build_parser() -> argparse.ArgumentParser:
     batching.add_argument('task', nargs='?', help='with --lane-paths: the task id')
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
+    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: "
+                                               '--open, --agents, <plan> <task>, --accept, --close; --status')
+    modes = landing.add_mutually_exclusive_group()
+    for flag, what in (('open', 'store the batch record: <plan> <n>'), ('agents', 'name lane agents: <task>=<id> ...'),
+                       ('accept', 'take main as it is now'), ('close', 'remove the record'),
+                       ('snapshot', "print main's snapshot hex"), ('status', 'print the open batch')):
+        modes.add_argument('--' + flag, action='store_true', help=what)
+    landing.add_argument('plan', nargs='?', help='the plan file (markdown)')
+    landing.add_argument('item', nargs='?', help='the batch number <n>, or the task id')
+    landing.add_argument('pairs', nargs='*', help='with --agents: <task id>=<agent id>')
+    landing.add_argument('--given-up', action='append', dest='given_up', default=[], metavar='TASK',
+                         help='with --close: a lane given up, not landed')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -1169,7 +1189,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
-          sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state)
+          sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
