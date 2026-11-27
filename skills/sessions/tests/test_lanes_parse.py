@@ -159,7 +159,7 @@ def test_produces_name_cut():
         '### Task 1: names',
         'Produces: ' + ', '.join(code(name) for name in names),
     )
-    assert only_task(text).produces == ('Alpha', 'Bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', '12_x',
+    assert only_task(text).produces == ('Alpha', 'Bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf',
                                         'hotel')
 
 
@@ -352,3 +352,36 @@ def test_step_line_ends_blocks():
     assert refusals == []
     assert spans(tasks[0]) == [('Modify', 'docs/page.md')]
     assert tasks[1].produces == ('make_page',)
+
+
+def test_consumes_bullet_ends_produces():
+    text = plan(
+        '### Task 2: user',
+        '**Interfaces:**',
+        '- Produces: ' + code('make_report(x)'),
+        '- **Consumes:** ' + code('other_name'),
+        '- then ' + code('after_consumes'),
+        '### Task 3: other',
+        '- Produces: ' + code('third_name'),
+        '- Consumes: ' + code('also_other'),
+    )
+    tasks, _batches, refusals = parse_plan(text)
+    assert refusals == []
+    assert [task.produces for task in tasks] == [('make_report',), ('third_name',)]
+
+
+@pytest.mark.parametrize('span, name', [
+    ('python skills/x.py --today', None),
+    ('sessions.py batch <plan>', None),
+    ('--today', None),
+    ('tool --fast', None),
+    ('@dataclass(frozen=True) class FileSpan: verb: str', 'FileSpan'),
+    ('parse_plan(text: str) -> tuple[list[PlanTask], list[Batch], list[str]]', 'parse_plan'),
+    ('<out>/routine-<name>/', None),
+    ('.claude/tests.json', None),
+    ('pack.names_file', None),
+    ('RUN_LIMIT = 3', 'RUN_LIMIT'),
+])
+def test_produced_names_identifier_shaped(span, name):
+    produced = only_task(plan('### Task 1: names', 'Produces: ' + code(span))).produces
+    assert produced == (() if name is None else (name,))
