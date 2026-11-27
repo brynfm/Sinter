@@ -95,7 +95,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_work               queue, job, jobs, triage; job events
     sessions_adopt              adopt, forget, recover-prompt; the handoff note (j203)
     sessions_stale              jobs --stale: open jobs that look finished (j203)
-    sessions_day                day, grant, grants, park; day roll (j68)
+    sessions_day                day, grant, grants, park; day roll (j68); week-used readings
     sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_board              board, here, state, reach, close-ask (j169)
