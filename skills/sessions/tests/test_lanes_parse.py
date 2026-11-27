@@ -249,6 +249,13 @@ def test_batch_line_in_code_fence_ignored():
     assert batches == [Batch(1, 8, ('1',))]
 
 
+def test_backtick_run_with_a_backtick_after_is_not_a_fence():
+    # CommonMark: a backtick opener's info string holds no backtick, so this line is inline code (review I3).
+    text = plan('### Task 1: a piece', '', TICK * 3 + 'x' + TICK * 3 + ' is inline code',
+                '**Files:** Modify ' + code('tools/a.py'))
+    assert spans(only_task(text)) == [('Modify', 'tools/a.py')]
+
+
 def test_crlf_and_bom_plan():
     text = plan(
         '### Task 1: a',
