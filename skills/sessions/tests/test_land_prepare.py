@@ -1,6 +1,7 @@
 """sessions_land_run (j208 T4a, landing-gate spec G7 steps 2-7): prepare_lane checks main against the batch record and
 the lane's tree, rebases the lane branch onto the batch head, checks the owned files and the commit messages; main is
 never touched. Repos under tmp_path only; the names list is an invented word in the tmp main tree."""
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -176,6 +177,16 @@ def test_lane_tree_missing_refused(repo, capsys):
                              'close.')
 
 
+def test_lane_folder_deleted_while_listed_refused(repo, capsys):
+    """Final review T4a-m2: a folder deleted by hand stays listed until pruned: refused as not listed."""
+    opened(repo, capsys)
+    lane_commit(repo)
+    shutil.rmtree(repo.lanes['a1'])
+    assert 'worktree-agent-a1' in ok(repo.main, 'worktree', 'list', '--porcelain')  # still listed
+    assert refused(repo) == ("Task 1's lane tree (agent a1) is not listed: resume its builder, or --given-up at "
+                             'close.')
+
+
 def test_lane_head_off_branch_refused(repo, capsys):
     opened(repo, capsys)
     lane_commit(repo)
@@ -242,6 +253,103 @@ def test_abort_failure_exit_2(repo, capsys, monkeypatch):
     assert 'abort refused' in refused(repo, code=2)
 
 
+def lane_tree_resolved(repo):
+    return repo.lanes['a1'].resolve()
+
+
+def rebase_seen(monkeypatch, abort_code=None, unmerged_empty=False):
+    """run_git runs (guarded), each real `rebase <head>`'s stderr kept in the list returned; abort_code: `rebase
+    --abort` answers that code without running; unmerged_empty: `ls-files -u` answers 0 with nothing."""
+    real = land_run.run_git
+    seen = []
+
+    def run_git(folder, *args, **options):
+        if abort_code is not None and args == ('rebase', '--abort'):
+            return subprocess.CompletedProcess(['git', *args], abort_code, b'', b'')
+        if unmerged_empty and args[:2] == ('ls-files', '-u'):
+            return subprocess.CompletedProcess(['git', *args], 0, b'', b'')
+        ran = real(folder, *args, **options)
+        if args[:1] == ('rebase',) and '--abort' not in args:
+            seen.append(ran.stderr.decode('utf-8', errors='replace'))
+        return ran
+    patch_all(monkeypatch, 'run_git', run_git)
+    return seen
+
+
+def named_conflict(repo, capsys):
+    """conflicting_open with the lane's commit subject holding the listed word (any case) -> (head, lane tip)."""
+    names_list(repo, (WORD + NL).encode('utf-8'))
+    edit(repo.main, 'tools/alpha.py', 'main' + NL)
+    head = commit(repo.main, 'main alpha')
+    opened(repo, capsys)
+    return head, lane_commit(repo, message='lane ' + WORD.upper() + ' work')
+
+
+def no_word(text, capsys):
+    captured = capsys.readouterr()
+    return WORD.casefold() not in (text + captured.out + captured.err).casefold()
+
+
+def test_abort_exit_0_with_rebase_left_exit_2_names_scrubbed(repo, capsys, monkeypatch):
+    """Final review T4a-m1, T4a-m2: an abort answering 0 that leaves the rebase -> 2; git's `could not apply <sha>...
+    <subject>` line, its subject holding a listed name step 7 has not scanned yet, is left out; the shas stay."""
+    head, old = named_conflict(repo, capsys)
+    seen = rebase_seen(monkeypatch, abort_code=0)
+    text = refused(repo, code=2)
+    assert seen and WORD.casefold() in seen[0].casefold(), 'git printed no subject: the test would not bite'
+    assert text.startswith(f'Task 1: rebase --abort left {BRANCH} at {old} (was {old}) or the tree not clean in '
+                           f'{lane_tree_resolved(repo)}: ')
+    assert no_word(text, capsys), 'a listed name was printed'
+    assert 'holding a private name left out' in text
+
+
+def test_rebase_failed_with_rebase_left_notes_it_names_scrubbed(repo, capsys, monkeypatch):
+    """Final review T4a-m1, T4a-m2: a failed rebase with nothing unmerged -> 2, the rebase left noted, git's subject
+    line left out."""
+    named_conflict(repo, capsys)
+    seen = rebase_seen(monkeypatch, unmerged_empty=True)
+    text = refused(repo, code=2)
+    assert seen and WORD.casefold() in seen[0].casefold(), 'git printed no subject: the test would not bite'
+    assert text.startswith('Task 1: rebase failed: ')
+    assert text.endswith(f' A rebase is left in progress in {lane_tree_resolved(repo)}.')
+    assert no_word(text, capsys), 'a listed name was printed'
+
+
+def test_rebase_failed_text_drops_only_lines_holding_a_name(repo, capsys, monkeypatch):
+    names_list(repo, (WORD + NL).encode('utf-8'))
+    opened(repo, capsys)
+    lane_commit(repo)
+    stderr = NL.join(['error: could not apply 1234567... about ' + WORD.upper(), 'hint: resolve it']).encode('utf-8')
+    answer(monkeypatch, lambda args: args[:1] == ('rebase',) and '--abort' not in args, stderr)
+    text = refused(repo, code=2)
+    assert text == 'Task 1: rebase failed: hint: resolve it' + NL + '(1 line holding a private name left out)'
+    assert no_word(text, capsys), 'a listed name was printed'
+
+
+def test_rebase_failed_text_withheld_when_names_list_unreadable(repo, capsys, monkeypatch):
+    names_list(repo, bytes([0xFF]))
+    opened(repo, capsys)
+    lane_commit(repo)
+    answer(monkeypatch, lambda args: args[:1] == ('rebase',) and '--abort' not in args, b'boom')
+    assert refused(repo, code=2) == ('Task 1: rebase failed: (git output withheld: ' + NAMES + ' unreadable, its names '
+                                     'not checked)')
+
+
+def test_names_list_read_once_per_prepare(repo, capsys, monkeypatch):
+    names_list(repo, (WORD + NL).encode('utf-8'))
+    opened(repo, capsys)
+    lane_commit(repo)
+    real = land_run.private_names
+    calls = []
+
+    def private_names(project):
+        calls.append(project)
+        return real(project)
+    patch_all(monkeypatch, 'private_names', private_names)
+    assert prepare(repo).notes == ()
+    assert len(calls) == 1
+
+
 # -- steps 5-6: the range and the owned files --------------------------------------------------------
 
 
@@ -298,6 +406,42 @@ def test_unreadable_names_list_exit_2(repo, capsys):
     opened(repo, capsys)
     lane_commit(repo)
     assert refused(repo, code=2) == PRIVATE_NOT_UTF8
+
+
+@pytest.mark.parametrize('field', ['not a sha', '0' * 39, '0' * 41, 'g' * 40])
+def test_log_entry_without_a_commit_id_exit_2(repo, capsys, monkeypatch, field):
+    """Final review T4a-m4: each entry's field before its first newline is the sha (40 or 64 hex); else 2, never a
+    message line read as a sha. Only a trailing empty entry is skipped."""
+    names_list(repo, (WORD + NL).encode('utf-8'))
+    opened(repo, capsys)
+    tip = lane_commit(repo)
+    real = land_run.run_git
+    faked = (tip + NL + 'lane work' + NL + chr(0) + field + NL + 'more' + NL + chr(0)).encode('utf-8')
+
+    def run_git(folder, *args, **options):
+        if args[:1] == ('log',):
+            return subprocess.CompletedProcess(['git', *args], 0, faked, b'')
+        return real(folder, *args, **options)
+    patch_all(monkeypatch, 'run_git', run_git)
+    text = refused(repo, code=2)
+    assert text.startswith(f'git log {repo.base}..{tip} in ')
+    assert field not in text
+
+
+@pytest.mark.parametrize('length', [40, 64])
+def test_log_entries_with_sha_ids_pass(repo, capsys, monkeypatch, length):
+    names_list(repo, (WORD + NL).encode('utf-8'))
+    opened(repo, capsys)
+    tip = lane_commit(repo)
+    real = land_run.run_git
+    faked = (tip + NL + 'lane work' + NL + chr(0) + 'a' * length + NL + 'more' + NL + chr(0)).encode('utf-8')
+
+    def run_git(folder, *args, **options):
+        if args[:1] == ('log',):
+            return subprocess.CompletedProcess(['git', *args], 0, faked, b'')
+        return real(folder, *args, **options)
+    patch_all(monkeypatch, 'run_git', run_git)
+    assert prepare(repo).notes == ()
 
 
 def test_names_list_read_only_under_tmp(tmp_path):
