@@ -79,14 +79,15 @@ def test_packed_files_hold_no_universal_term():
 
 
 def test_every_routine_file_holds_no_job_id_machine_path_or_private_name():
-    names = [name.lstrip('~!').lower() for name in pack._names(ROOT)]  # `~`/`!` are match-mode marks, not part of the name
+    names = pack._names(ROOT)
+    pattern = pack.private_pattern(names) if names else None  # the pack's own rule: whole word, marks honoured
     for path in sorted(ROUTINE.rglob('*')):
         if not path.is_file() or path.suffix not in ('.md', '.py', '.json') or '__pycache__' in path.parts:
             continue
         text = path.read_text(encoding='utf-8')
         assert not JOB_ID.search(text) or path.name.startswith('test_'), path
         assert not MACHINE_PATH.search(text) or path.name.startswith('test_'), path
-        assert [name for name in names if name in text.lower()] == [], path
+        assert pattern is None or not pattern.search(text), path  # the path only: a name never reaches the log
 
 
 def test_guide_is_three_to_five_plain_lines():

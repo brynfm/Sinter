@@ -110,7 +110,7 @@ def test_pass_prints_line_and_steps(tmp_path, capsys, repo):
     assert status == 0
     assert out.splitlines()[0] == PASS_LINE
     assert 'Component independence' not in out
-    assert len([line for line in out.splitlines() if re.match(r'[1-6]\. ', line)]) == 6
+    assert len([line for line in out.splitlines() if re.match('[1-6][.] ', line)]) == 6
     assert 'Task 1 -> agent' in out and 'Task 2 -> agent' in out
 
 
@@ -229,7 +229,7 @@ def test_two_batches_one_bad_both_reported(tmp_path, capsys, repo):
     assert status == 1
     assert 'Batch 1: Task 1, Task 2: disjoint (2 paths), no dependency.' in out
     assert 'Batch 2' in out and 'can name the same file' in out
-    assert not [line for line in out.splitlines() if re.match(r'[1-6]\. ', line)]
+    assert not [line for line in out.splitlines() if re.match('[1-6][.] ', line)]
     assert 'Run and land' not in out
 
 
@@ -237,7 +237,7 @@ def test_parser_refusal_is_exit_1_without_steps(tmp_path, capsys, repo):
     text = TWO + '### Task x1 a heading whose id does not parse' + NL
     status, out = run(tmp_path, capsys, repo, text)
     assert status == 1
-    assert re.search(r'^Line \d+: ', out, re.MULTILINE)
+    assert re.search('^Line [0-9]+: ', out, re.MULTILINE)
     assert 'Run and land' not in out
 
 
@@ -339,7 +339,8 @@ def test_crlf_and_bom_plan_same_result(tmp_path, capsys, repo):
     put_plan(repo, None, 'crlf.md', raw=raw)
     capsys.readouterr()
     assert batch(tmp_path, 'crlf.md') == plain == 0
-    assert capsys.readouterr().out.splitlines()[0] == out_plain.splitlines()[0]
+    crlf_out = capsys.readouterr().out.replace('crlf.md', 'plan.md').replace('sdd/crlf/', 'sdd/plan/')
+    assert crlf_out == out_plain  # the whole output, the plan's name aside (review T2c-m7)
 
 
 def test_batch_help_names_the_member_cap(monkeypatch):
