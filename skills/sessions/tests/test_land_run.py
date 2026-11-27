@@ -163,6 +163,22 @@ def test_lands_and_prints_line(repo, capsys):
     assert lane.landings == [Landing(head, tip, old, PASSED, STAMP)]
 
 
+def test_runner_env_caller_keys_win(repo, capsys, monkeypatch):
+    """Ledger T4b-m4: the runner gets the machine's environment with the caller's keys over it."""
+    monkeypatch.setenv('LAND_ORDER_PROBE', 'machine')
+    monkeypatch.setenv('LAND_MACHINE_ONLY', 'kept')
+    repo.env['LAND_ORDER_PROBE'] = 'caller'
+    opened(repo, capsys)
+    lane_commit(repo)
+    seen = []
+
+    def runner(tree, since, output, env):
+        seen.append(dict(env))
+        return 0, PASSED
+    landed(repo, runner=runner)
+    assert (seen[0]['LAND_ORDER_PROBE'], seen[0]['LAND_MACHINE_ONLY']) == ('caller', 'kept')
+
+
 @pytest.mark.parametrize('change', ['commit', 'tracked', 'untracked'])
 def test_lane_changed_during_tests_refused(repo, capsys, change):
     opened(repo, capsys)

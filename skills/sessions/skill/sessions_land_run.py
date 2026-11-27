@@ -331,14 +331,15 @@ def _git_line(folder: Path, *args: str) -> str:
     return answer
 
 
-def runner_path(env: Mapping[str, str], here: Path | None = None) -> Path | None:
-    """Step 8's testing.py: installed beside the sessions skill (`here` = its folder, unresolved: linked skills), else
-    in the Claude config's skills. Never the CIDE repo's copy: tests never reach the real runner."""
+def runner_candidates(env: Mapping[str, str], here: Path | None = None) -> tuple[Path, Path]:
+    """Step 8's testing.py, in lookup order: installed beside the sessions skill (`here` = its folder, unresolved:
+    linked skills), then in the Claude config's skills. Never the CIDE repo's copy: tests never reach the real runner."""
     here = here or Path(os.path.abspath(__file__)).parent
-    for path in (here.parent / 'testing' / 'testing.py', config_root(env) / 'skills' / 'testing' / 'testing.py'):
-        if path.is_file():
-            return path
-    return None
+    return here.parent / 'testing' / 'testing.py', config_root(env) / 'skills' / 'testing' / 'testing.py'
+
+
+def runner_path(env: Mapping[str, str], here: Path | None = None) -> Path | None:
+    return next((path for path in runner_candidates(env, here) if path.is_file()), None)
 
 
 def run_tests(tree: Path, since: str, output: Path, env: Mapping[str, str]) -> tuple[int, str]:
@@ -347,9 +348,7 @@ def run_tests(tree: Path, since: str, output: Path, env: Mapping[str, str]) -> t
     runner, or an output file or interpreter that fails (OSError) -> LandError 2."""
     runner = runner_path(env)
     if runner is None:
-        here = Path(os.path.abspath(__file__)).parent
-        raise LandError(2, f'testing.py not found: tried {here.parent / "testing" / "testing.py"}, '
-                           f'{config_root(env) / "skills" / "testing" / "testing.py"}.')
+        raise LandError(2, f'testing.py not found: tried {", ".join(map(str, runner_candidates(env)))}.')
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open('wb') as sink:
