@@ -66,6 +66,7 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         rules = lane_rules(main)
         if lane.pending is not None:
             pending = lane.pending
+            on_batch_ref(main, record)  # another branch at the same sha is not the batch's: nothing written
             head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
             if head == pending.head:  # killed after the merge: the landing happened
                 return _finish(common, main, plan, record, lane, pending, rules, ())
@@ -91,7 +92,9 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
 
 def _tested(output: Path, task: str, branch: str, prepared: Prepared, env: Mapping[str, str], runner: Runner) -> str:
     """Step 8: the lane's tests on its tip, the lane unchanged before and after. The runner's exit decides; its line
-    only feeds the landing. The env is built on os.environ: runner_path reads the config dir from it alone."""
+    only feeds the landing. The runner gets the whole environment, built here once, env's keys winning: its process
+    needs the machine's (PATH, SYSTEMROOT) beside a caller's own (a test's config dir); production's env is
+    os.environ already."""
     _unchanged(prepared.tree, branch, prepared.tip, task)
     code, result = runner(prepared.tree, prepared.head, output, {**os.environ, **env})
     _unchanged(prepared.tree, branch, prepared.tip, task)
@@ -120,8 +123,9 @@ def _tip(folder: Path, branch: str) -> str | None:
 def _merged(common: Path, main: Path, plan: Path, record: BatchRecord, lane: Lane, landing: Landing,
             rules: LaneRules, notes: tuple[str, ...]) -> list[str]:
     """Step 9's merge, its pending landing already written. Main's HEAD afterwards decides, whatever git's exit; a
-    failed merge is reported, never repaired. Main elsewhere keeps the pending: its rerun stops for the owner."""
-    merged = run_git(main, 'merge', '--ff-only', landing.head, mutating=True)
+    failed merge is reported, never repaired. Main elsewhere keeps the pending: its rerun stops for the owner.
+    --no-autostash: a user's merge.autoStash would stash main's edits, reset its tree and re-apply them (markers)."""
+    merged = run_git(main, 'merge', '--ff-only', '--no-autostash', landing.head, mutating=True)
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
     if head == landing.head:
         return _finish(common, main, plan, record, lane, landing, rules, notes)
@@ -315,18 +319,23 @@ def runner_path(env: Mapping[str, str], here: Path | None = None) -> Path | None
 
 def run_tests(tree: Path, since: str, output: Path, env: Mapping[str, str]) -> tuple[int, str]:
     """`testing.py run --since <since>` in `tree`, stdout and stderr to `output`, no timeout (a targeted run takes
-    minutes). Returns (exit code, result_text); no runner -> LandError 2."""
+    minutes). env: the whole environment for the run (land_lane builds it). Returns (exit code, result_text); no
+    runner, or an output file or interpreter that fails (OSError) -> LandError 2."""
     runner = runner_path(env)
     if runner is None:
         here = Path(os.path.abspath(__file__)).parent
         raise LandError(2, f'testing.py not found: tried {here.parent / "testing" / "testing.py"}, '
                            f'{config_root(env) / "skills" / "testing" / "testing.py"}.')
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open('wb') as sink:
-        ran = subprocess.run([sys.executable, str(runner), 'run', '--since', since], cwd=tree, env={**os.environ, **env},
-                             stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
-                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
-    return ran.returncode, result_text(output.read_text(encoding='utf-8', errors='replace'), ran.returncode)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open('wb') as sink:
+            ran = subprocess.run([sys.executable, str(runner), 'run', '--since', since], cwd=tree, env=dict(env),
+                                 stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                                 creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        written = output.read_text(encoding='utf-8', errors='replace')
+    except OSError as error:
+        raise LandError(2, f'Cannot run the tests (output {output}): {" ".join(str(error).split())}') from None
+    return ran.returncode, result_text(written, ran.returncode)
 
 
 def result_text(text: str, code: int) -> str:

@@ -30,11 +30,12 @@ def runner_in(root: Path, text: str = '') -> Path:
 
 @pytest.fixture
 def places(tmp_path, monkeypatch):
-    """here = tmp/skills/sessions; config = tmp/cfg/skills; this module's folder faked to here."""
+    """here = tmp/skills/sessions; config = tmp/cfg/skills; this module's folder faked to here. env: the whole
+    environment, as land_lane passes it, with the config root moved."""
     here = tmp_path / 'skills' / 'sessions'
     here.mkdir(parents=True)
     monkeypatch.setattr(land_run, '__file__', str(here / 'sessions_land_run.py'))
-    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'cfg')}
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path / 'cfg')}
     return here, tmp_path / 'cfg' / 'skills', env
 
 
@@ -93,6 +94,24 @@ def test_run_tests_runs_stub(places, tmp_path):
     assert Path(seen['cwd']).resolve() == tree.resolve()
     written = output.read_text()
     assert 'noise on stdout' in written and 'noise on stderr' in written and TOTAL in written
+
+
+@pytest.mark.parametrize('fault', ['output folder', 'interpreter'])
+def test_run_tests_os_error_exit_2(places, tmp_path, monkeypatch, fault):
+    """The output folder cannot be made (a file in its place), or the interpreter cannot start: one line, exit 2."""
+    here, config, env = places
+    runner_in(config, STUB)
+    output = tmp_path / 'out' / 'run.txt'
+    if fault == 'output folder':
+        output = tmp_path / 'blocked' / 'run.txt'
+        (tmp_path / 'blocked').write_text('a file, not a folder')
+    else:
+        monkeypatch.setattr(land_run.sys, 'executable', str(tmp_path / 'no-such-python'))
+    with pytest.raises(LandError) as caught:
+        land_run.run_tests(tmp_path, 'abc', output, env)
+    text = str(caught.value)
+    assert caught.value.code == 2
+    assert text.startswith(f'Cannot run the tests (output {output}): ') and len(text.splitlines()) == 1
 
 
 @pytest.mark.parametrize('text, code, expect', [
