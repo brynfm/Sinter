@@ -42,3 +42,27 @@ def test_every_pin_lives_under_a_folder_the_chat_pins_target_watches():
     target = next(t for t in json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
                   if t['name'] == 'chat-pins')
     assert {'skills/**', 'third-party/**', 'rules/**'} <= set(target['inputs'])
+
+
+LANE_RULES = ROOT / '.claude' / 'lane-rules.json'
+
+
+def lane_rules() -> dict:
+    return json.loads(LANE_RULES.read_text(encoding='utf-8-sig'))
+
+
+def test_lane_rules_manifest_row_is_the_pin_list():
+    manifest = json.loads((ROOT / 'chat' / 'manifest.json').read_text(encoding='utf-8'))
+    rows = [row for row in lane_rules()['derived'] if row['file'] == 'chat/manifest.json']
+    assert len(rows) == 1
+    assert rows[0]['from'] == sorted(pins_of(manifest)), 'a pin was added or dropped: refresh the row'
+
+
+def test_lane_rules_cide_rows():
+    rules = lane_rules()
+    assert [(row['file'], row['from']) for row in rules['derived'][1:]] == [
+        ('skills/sessions/skill/sessions.py', ['skills/sessions/skill/sessions_*.py']),
+        ('skills/sessions/tests/test_types.py', ['skills/sessions/skill/*.py']),
+    ]
+    assert rules['derived'][0]['file'] == 'chat/manifest.json'
+    assert rules['unwatched'] == []
