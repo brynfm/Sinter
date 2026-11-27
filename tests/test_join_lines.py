@@ -225,3 +225,81 @@ def test_join_again_after_new_divergence(lines):
     for ancestor in (first_merge, theirs):
         assert git(home, 'merge-base', '--is-ancestor', ancestor, second_merge, check=False) == 0
     assert git(home, 'rev-parse', f'{second_merge}^{{tree}}') == git(home, 'rev-parse', f'{theirs}^{{tree}}')
+
+
+def test_status_runs_without_optional_locks(lines, monkeypatch):
+    """T1-m1: a re-join runs in the live checkout beside other sessions: git status must not take the index lock."""
+    calls = []
+    real = join_lines.run_git
+
+    def spy(repo, *args, **kwargs):
+        calls.append(args)
+        return real(repo, *args, **kwargs)
+    monkeypatch.setattr(join_lines, 'run_git', spy)
+    code, out = join_lines.join(lines / 'home', apply=True, fetch=False, cited_roots=[])
+    assert code == 0, out
+    status_calls = [args for args in calls if 'status' in args]
+    assert len(status_calls) == 2 and all(args[0] == '--no-optional-locks' for args in status_calls), status_calls
+
+
+def test_fetch_text_when_git_did_not_run(lines, monkeypatch):
+    monkeypatch.setattr(join_lines.process, 'run_bounded', lambda *args, **kwargs: None)
+    code, out = join_lines.join(lines / 'home', apply=False, cited_roots=[])
+    assert (code, out) == (1, [f'git fetch origin did not run or did not finish within '
+                               f'{join_lines.FETCH_TIMEOUT:g} s'])
+
+
+def test_post_check_failure_prints_a_working_undo(lines, monkeypatch):
+    home = lines / 'home'
+    ours = git(home, 'rev-parse', 'refs/heads/main')
+    real, tips = join_lines.cited_unreachable, []
+
+    def cited(repo, roots, tip):  # the check after the move finds a newly unreachable commit
+        tips.append(tip)
+        found = real(repo, roots, tip)
+        return found if len(tips) == 1 else found | {'f' * 40}
+    monkeypatch.setattr(join_lines, 'cited_unreachable', cited)
+    code, out = join_lines.join(home, apply=True, fetch=False, cited_roots=[])
+    merged = git(home, 'rev-parse', 'refs/heads/main')
+    assert code == 1 and merged != ours, out
+    assert out[-3:] == ['Post-check failed: a cited commit became unreachable.', f'Before {ours}, after {merged}.',
+                        f'Undo: git update-ref refs/heads/main {ours} {merged}']
+    git(home, *out[-1].removeprefix('Undo: git ').split())
+    assert git(home, 'rev-parse', 'refs/heads/main') == ours
+
+
+def test_cli_main_plan_default_repo_and_bundle(lines, monkeypatch, capsys):
+    home = lines / 'home'
+    main_hash = git(home, 'rev-parse', 'refs/heads/main')
+    monkeypatch.chdir(home)  # no --repo: the work tree it runs in
+    assert join_lines.main(['--no-fetch']) == 0
+    out = capsys.readouterr().out
+    assert f'ours   {main_hash}' in out and 'Plan only; --apply makes the merge commit.' in out, out
+    target = lines / 'cli.bundle'
+    assert join_lines.main(['--repo', str(home), '--bundle', str(target)]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f'main {main_hash}'
+    assert git(home, 'rev-parse', 'refs/heads/main') == main_hash  # --bundle returns before any join
+    assert join_lines.main(['--repo', str(home), '--bundle', str(target)]) == 1
+    assert 'refusing to overwrite' in capsys.readouterr().out
+
+
+def test_cited_short_prefix_alone_resolves(lines):
+    home = lines / 'home'
+    ours = git(home, 'rev-parse', 'refs/heads/main')
+    parent = git(home, 'rev-parse', 'refs/remotes/origin/main~1')  # unreachable from ours in the template
+    docs = home / 'docs'
+    docs.mkdir()
+    (docs / 'note.md').write_text(f'cites only the short {parent[:10]} here\n')
+    assert join_lines.cited_unreachable(home, [docs], ours) == {parent}
+
+
+def test_join_commit_has_the_cide_identity_and_no_signature(lines):
+    """T1-m6: global identity is the fixture's other person; a signing config with no signer must not matter."""
+    home = lines / 'home'
+    git(home, 'config', '--local', 'commit.gpgsign', 'true')
+    git(home, 'config', '--local', 'gpg.program', str(lines / 'no-such-signer'))
+    code, out = join_lines.join(home, apply=True, fetch=False, cited_roots=[])
+    assert code == 0, out
+    merged = git(home, 'rev-parse', 'refs/heads/main')
+    assert git(home, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', merged) == f'{join_lines.IDENTITY}|{join_lines.IDENTITY}'
+    assert 'gpgsig' not in git(home, 'cat-file', 'commit', merged)

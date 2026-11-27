@@ -6,11 +6,13 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from cidelib import process
 from cidelib.config import Refusal
+from cidelib.publish_checks import IDENTITY  # the private repo's one identity too (home resolves it)
 
 MESSAGE = 'Join the two main lines (j205 D1): local main and origin/main hold the same tree'
 MAIN, ORIGIN_MAIN, GOOD = 'refs/heads/main', 'refs/remotes/origin/main', 'refs/heads/good'
@@ -27,15 +29,19 @@ class Join:
     tree: str
 
 
-def run_git(repo: Path, *args: str, stdin: bytes | None = None, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
+def run_git(repo: Path, *args: str, stdin: bytes | None = None, ok: tuple[int, ...] = (0,),
+            extra_env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
     """A local git read or write; exit code outside `ok` -> Refusal with git's first stderr line."""
+    env = {**os.environ, **extra_env} if extra_env else None
     try:
-        done = subprocess.run(['git', *args], cwd=repo, input=stdin, capture_output=True)
+        done = subprocess.run(['git', *args], cwd=repo, input=stdin, capture_output=True, env=env)
     except OSError as error:
         raise Refusal(f'git did not run: {error}')
     if done.returncode not in ok:
         first = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'exit {done.returncode}'])[0]
-        raise Refusal(f'git {args[0]} failed: {first}')
+        command = next((arg for index, arg in enumerate(args)  # the subcommand, past `--no-optional-locks`, `-c x`
+                        if not arg.startswith('-') and args[index - 1:index] != ('-c',)), args[0])
+        raise Refusal(f'git {command} failed: {first}')
     return done
 
 
@@ -67,7 +73,7 @@ def fetch_origin(repo: Path) -> None:
     ran = process.run_bounded(['git', 'fetch', 'origin'], timeout=FETCH_TIMEOUT,
                               env={**os.environ, **process.NO_PROMPT_ENV}, cwd=repo)
     if ran is None:
-        raise Refusal('git fetch origin did not finish')
+        raise Refusal(f'git fetch origin did not run or did not finish within {FETCH_TIMEOUT:g} s')
     if ran.code != 0:
         first = (ran.err.strip().splitlines() or [f'exit {ran.code}'])[0]
         raise Refusal(f'git fetch origin failed: {first}')
@@ -127,6 +133,21 @@ def commit_header(repo: Path, commit: str) -> tuple[str, list[str]]:
     return tree, parents
 
 
+def _status(repo: Path) -> bytes:
+    """Read only: no optional index lock, so a parallel session's add or commit in the live checkout never meets
+    `index.lock exists`."""
+    return run_git(repo, '--no-optional-locks', 'status', '--porcelain=v1', '-z').stdout
+
+
+def _identity_env() -> dict[str, str]:
+    """The join commit goes to the private repo, where every commit has the one CIDE identity: never whatever
+    global identity the machine running it resolves."""
+    name, _, email = IDENTITY.partition(' <')
+    email = email.removesuffix('>')
+    return {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_COMMITTER_NAME': name,
+            'GIT_COMMITTER_EMAIL': email}
+
+
 def join(repo: Path, *, apply: bool, fetch: bool = True, cited_roots: list[Path]) -> tuple[int, list[str]]:
     """(exit code, lines): 0 for a plan or a finished join, 1 for a refusal or a failed post-check."""
     try:
@@ -136,8 +157,10 @@ def join(repo: Path, *, apply: bool, fetch: bool = True, cited_roots: list[Path]
                   f'cited unreachable: {len(cited_before)}']
         if not apply:
             return 0, report + ['Plan only; --apply makes the merge commit.']
-        status_before = run_git(repo, 'status', '--porcelain=v1', '-z').stdout
-        merged = text(repo, 'commit-tree', planned.tree, '-p', planned.ours, '-p', planned.theirs, '-m', MESSAGE)
+        status_before = _status(repo)
+        merged = run_git(repo, '-c', 'commit.gpgsign=false', 'commit-tree', planned.tree, '-p', planned.ours,
+                         '-p', planned.theirs, '-m', MESSAGE, extra_env=_identity_env()
+                         ).stdout.decode('utf-8', 'replace').strip()
         if commit_header(repo, merged) != (planned.tree, [planned.ours, planned.theirs]):
             raise Refusal(f'The new commit {merged} has the wrong tree or parents; main not moved.')
         moved = run_git(repo, 'update-ref', '-m', 'j205 D1', MAIN, merged, planned.ours, ok=(0, 1, 128))
@@ -151,7 +174,7 @@ def join(repo: Path, *, apply: bool, fetch: bool = True, cited_roots: list[Path]
     report.append(f'main {planned.ours} -> {merged}')
     problems = []
     try:
-        if run_git(repo, 'status', '--porcelain=v1', '-z').stdout != status_before:
+        if _status(repo) != status_before:
             problems.append('git status changed')
         if not is_ancestor(repo, planned.theirs, MAIN):
             problems.append('origin/main is not an ancestor of main')
