@@ -174,9 +174,7 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
     omitted -> `<main tree>`. The git work is `sessions.py land`'s: no git command is printed."""
     names = ', '.join(f'Task {member}' for member in batch.members)
     tree = main_tree.as_posix() if main_tree is not None else '<main tree>'
-    inside = _relative(plan, main_tree)
-    shown = inside if inside is not None else plan.as_posix()
-    plan_argument = f'"{shown}"' if ' ' in shown else shown
+    plan_argument = plan_word(plan, main_tree)
     ledger = f'.superpowers/sdd/{plan.stem}/progress.md'
     prefix = f'Batch {batch.number}'
     pairs = ' '.join(f'{member}=<agent id>' for member in batch.members)
@@ -217,6 +215,14 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
         '6. After a controller compaction, `sessions.py land --status` shows the open batch and its lanes: never '
         're-dispatch. During a batch the controller commits nothing to main but landings.',
     ]
+
+
+def plan_word(plan: Path, main_tree: Path | None) -> str:
+    """The plan as a printed command names it, run in the main tree: posix (the Bash tool eats backslashes), relative
+    to the main tree when inside it, quoted on a space. Every printed `sessions.py land` command uses it."""
+    inside = _relative(plan, main_tree)
+    shown = inside if inside is not None else plan.as_posix()
+    return f'"{shown}"' if ' ' in shown else shown
 
 
 def _relative(plan: Path, main_tree: Path | None) -> str | None:

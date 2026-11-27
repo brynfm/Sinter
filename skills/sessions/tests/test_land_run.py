@@ -4,10 +4,13 @@ Repos under tmp_path only; the runner is a test function, never the real testing
 in the tmp main tree."""
 import json
 import os
+import re
+import shlex
 import subprocess
 
 import pytest
 
+import sessions
 import sessions_land_run as land_run
 import sessions_land_state as land_state
 from helpers import NOW, git, patch_all
@@ -279,7 +282,7 @@ def merge_answers(monkeypatch, before_answer):
     real = land_run.run_git
 
     def run_git(folder, *args, **options):
-        if args and args[0] == 'merge':
+        if 'merge' in args:
             before_answer()
             return subprocess.CompletedProcess(['git', *args], 1, b'', b'error: simulated merge failure')
         return real(folder, *args, **options)
@@ -311,6 +314,41 @@ def test_merge_never_autostashes_main(repo, capsys):
     assert ok(repo.main, 'stash', 'list') == ''
     assert (repo.main / 'tools' / 'alpha.py').read_bytes() == b'owner edit' + NL.encode()
     still_open(repo)
+
+
+def test_merge_runs_on_git_without_no_autostash(repo, capsys, monkeypatch):
+    """Final review F2: `merge --no-autostash` needs git 2.27; an older git answers 129 `unknown option` after the
+    whole test run. The config form, `-c merge.autoStash=false`, works on every git."""
+    real = land_run.run_git
+
+    def old_git(folder, *args, **options):
+        if 'merge' in args and '--no-autostash' in args:
+            return subprocess.CompletedProcess(['git', *args], 129, b'', b"error: unknown option `no-autostash'")
+        return real(folder, *args, **options)
+    patch_all(monkeypatch, 'run_git', old_git)
+    opened(repo, capsys)
+    old = lane_commit(repo)
+    assert landed(repo)[-1] == line('1', repo.base, old, old)
+    assert head_of(repo) == old
+
+
+@pytest.mark.parametrize('name', ['plan.md', 'my plans/plan.md'])
+def test_refusal_command_names_the_plan_back(repo, capsys, name):
+    """Final review F3: a printed repair command names the plan posix, relative to the main tree, quoted on a space;
+    run in the main tree it reaches the same record."""
+    (repo.main / name).parent.mkdir(exist_ok=True)
+    (repo.main / name).write_bytes((repo.main / 'plan.md').read_bytes())
+    assert land(repo, '--open', name, '1') == 0
+    assert land(repo, '--agents', name, '1', '1=a1', '2=a2') == 0
+    capsys.readouterr()
+    lane_commit(repo)
+    main_commit(repo)
+    assert land(repo, name, '1') == 1
+    command = re.search('sessions[.]py (land --accept .+) once explained', said(capsys)).group(1)
+    words = shlex.split(command)
+    assert words[2] == name
+    arguments = sessions.build_parser().parse_args(words)
+    assert land_state.plan_key(repo.main.resolve() / arguments.plan) == record(repo).plan
 
 
 def test_merge_failure_main_changed_2(repo, capsys, monkeypatch):
@@ -389,7 +427,7 @@ def test_crash_rerun_on_other_branch_refused(repo, capsys, monkeypatch):
     ok(repo.main, 'checkout', '-q', '-b', 'other')
     assert head_of(repo) == old
     assert refused(repo, runner=never) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for '
-                                           'the owner (ruling Q3).')
+                                           'the owner.')
     assert lane_of(repo).pending == Landing(repo.base, old, old, PASSED, STAMP)
 
 
@@ -417,7 +455,7 @@ def test_pending_at_base_cleared_then_prepare_refusal(repo, capsys, monkeypatch)
     with pytest.raises(LandError) as caught:
         landed(repo, runner=never)
     assert (caught.value.code, str(caught.value)) == (1, "Task 1's lane tree (agent a1) is not clean: resume its "
-                                                         'builder.')
+                                                         'builder.' + NL + '?? stray.txt')
     assert len(writes) == 1
     assert head_of(repo) == repo.base
     still_open(repo)
@@ -446,8 +484,8 @@ def test_other_lane_pending_refused_then_both_land(repo, capsys):
     opened(repo, capsys)
     old1 = pending_on(repo, '1')
     old2 = lane_commit(repo, '2')
-    assert refused(repo, task='2', runner=never) == (f'Task 1 has a pending landing: rerun sessions.py land {plan(repo)} '
-                                                     '1 first.')
+    assert refused(repo, task='2', runner=never) == (f'Task 1 has a pending landing: rerun sessions.py land plan.md 1 '
+                                                     'first.')
     assert landed(repo, '1')[-1] == line('1', repo.base, old1, old1)
     assert landed(repo, '2')[-1] == line('2', old1, tip_of(repo, '2'), old2)
     assert head_of(repo) == tip_of(repo, '2')
@@ -473,7 +511,7 @@ def test_pending_recovery_on_other_branch_refused(repo, capsys, where):
         main_commit(repo)
     ok(repo.main, 'checkout', '-q', '-b', 'other')
     assert refused(repo, runner=never) == ('Main is on refs/heads/other, the batch opened on refs/heads/main: stop for '
-                                           'the owner (ruling Q3).')
+                                           'the owner.')
     assert lane_of(repo).pending == Landing(repo.base, old, old, PASSED, STAMP)
 
 
@@ -517,7 +555,7 @@ def test_foreign_commit_between_landings_refused(repo, capsys):
     landed(repo, '1')
     foreign = main_commit(repo, 'tools/tests/test_beta.py')
     assert refused(repo, task='2', runner=never) == (f'Main moved outside landings: {tip1}..{foreign}: git log; '
-                                                     f'sessions.py land --accept {plan(repo)} 1 once explained.')
+                                                     'sessions.py land --accept plan.md 1 once explained.')
     still_open(repo, '2')
 
 
@@ -542,7 +580,7 @@ def test_step_one_refusals(repo, capsys, case):
     elif case == 'task absent':
         assert text == 'Task 9 is not in Batch 1.'
     else:
-        assert text == f'Task 1 has no agent: sessions.py land --agents {plan(repo)} 1 1=<agent id> first.'
+        assert text == 'Task 1 has no agent: sessions.py land --agents plan.md 1 1=<agent id> first.'
 
 
 # -- the command --------------------------------------------------------------------------------------

@@ -142,7 +142,7 @@ def test_main_moved_refused(repo, capsys):
     edit(repo.main, 'tools/beta.py', 'foreign' + NL)
     now = commit(repo.main, 'foreign')
     assert refused(repo) == (f'Main moved outside landings: {repo.base}..{now}: git log; sessions.py land --accept '
-                             f'{plan(repo)} 1 once explained.')
+                             'plan.md 1 once explained.')
 
 
 def test_main_tree_changed_refused(repo, capsys):
@@ -152,7 +152,7 @@ def test_main_tree_changed_refused(repo, capsys):
     (repo.main / 'notes.txt').write_text('stray' + NL, encoding='utf-8')
     new = land_state.snapshot(repo.main, plan(repo), 1, load_lane_rules(repo.main))
     assert refused(repo) == (f'Main tree changed outside landings (snapshot {old} -> {new}): git status; sessions.py '
-                             f'land --accept {plan(repo)} 1 once explained.')
+                             'land --accept plan.md 1 once explained.')
 
 
 @pytest.mark.parametrize('where', ['branch', 'detached'])
@@ -161,7 +161,7 @@ def test_main_other_branch_refused(repo, capsys, where):
     lane_commit(repo)
     ok(repo.main, 'checkout', '-q', *(['-b', 'other'] if where == 'branch' else ['--detach']))
     on = 'refs/heads/other' if where == 'branch' else 'a detached HEAD'
-    assert refused(repo) == f'Main is on {on}, the batch opened on refs/heads/main: stop for the owner (ruling Q3).'
+    assert refused(repo) == f'Main is on {on}, the batch opened on refs/heads/main: stop for the owner.'
 
 
 # -- step 3: the lane tree ---------------------------------------------------------------------------
@@ -196,12 +196,23 @@ def test_operation_in_progress_refused_not_aborted(repo, capsys, operation):
     assert marker.exists()
 
 
-@pytest.mark.parametrize('dirt', ['tools/alpha.py', 'tools/new.py'])  # an unstaged tracked edit, an untracked file
-def test_dirty_lane_refused(repo, capsys, dirt):
+@pytest.mark.parametrize('dirt, entry', [('tools/alpha.py', ' M tools/alpha.py'),  # an unstaged tracked edit
+                                         ('tools/new.py', '?? tools/new.py')])  # an untracked file
+def test_dirty_lane_refused(repo, capsys, dirt, entry):
+    """Final review F4: the entries are listed, so a stat-only ` M` (same bytes, other line endings) shows its path."""
     opened(repo, capsys)
     lane_commit(repo)
     (repo.lanes['a1'] / dirt).write_text('dirt' + NL, encoding='utf-8')
-    assert refused(repo) == "Task 1's lane tree (agent a1) is not clean: resume its builder."
+    assert refused(repo) == NL.join(["Task 1's lane tree (agent a1) is not clean: resume its builder.", entry])
+
+
+def test_dirty_lane_lists_ten_entries_then_the_rest_counted(repo, capsys):
+    opened(repo, capsys)
+    lane_commit(repo)
+    for number in range(12):
+        (repo.lanes['a1'] / f'stray{number:02}.txt').write_bytes(b'dirt')
+    assert refused(repo).splitlines() == ["Task 1's lane tree (agent a1) is not clean: resume its builder.",
+                                          *[f'?? stray{number:02}.txt' for number in range(10)], '+2 more']
 
 
 # -- step 4: the rebase ------------------------------------------------------------------------------
