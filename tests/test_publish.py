@@ -499,7 +499,8 @@ def test_audit_finds_key_in_history(world):
     git(world.home, 'push', '-q', str(world.shared), f'{leaked}:refs/heads/main', f'{leaked}:refs/heads/good')
     code, audit, lines = audit_lines(world)
     assert code == 1 and audit[0] == f'Audit {first}: pass', lines
-    assert audit[1].startswith(f'Audit {leaked}: FAIL C3 message') and KEY not in '\n'.join(lines), lines
+    assert audit[1].startswith(f'Audit {leaked}: FAIL ') and 'C3 message:1: ' in audit[1], lines
+    assert KEY not in '\n'.join(lines), lines
 
 
 def test_audit_writes_nothing(world, monkeypatch):
@@ -539,6 +540,33 @@ def test_audit_flags_extra_ref(world, case):
     refs = [line for line in audit if line.startswith('Audit refs: FAIL ')]
     assert len(refs) == 1 and all(line.startswith('Audit ') for line in audit), audit
     assert [line for line in audit if ': pass' in line], audit  # commits still reported
+
+
+def test_audit_empty_shared(fresh):
+    assert run(fresh, audit=True) == (0, ['Audit: the shared repo has no main: nothing to audit'])
+    assert heads(fresh) == {}
+
+
+@pytest.mark.parametrize('case', ['good without main', 'branch only'])
+def test_audit_refs_without_main_fail(world, case):
+    first = tip(world)
+    git(world.home, 'update-ref', '-d', publish.SHARED_REF)  # as if home never fetched
+    if case == 'branch only':
+        git(world.shared, 'update-ref', 'refs/heads/side', first)
+        git(world.shared, 'update-ref', '-d', 'refs/heads/good')
+    git(world.shared, 'update-ref', '-d', 'refs/heads/main')
+    code, lines = run(world, audit=True)
+    assert code == 1 and [line for line in lines if line.startswith('Audit refs: FAIL ')], lines
+    assert not [line for line in lines if ': pass' in line], lines
+
+
+def test_audit_flags_commit_not_made_by_publish(world):
+    first = tip(world)
+    other = git(world.home, 'commit-tree', git(world.home, 'rev-parse', f'{first}^{{tree}}'), '-p', first, '-m', 'hand')
+    git(world.home, 'push', '-q', str(world.shared), f'{other}:refs/heads/main', f'{other}:refs/heads/good')
+    code, audit, lines = audit_lines(world)
+    assert code == 1 and audit[0] == f'Audit {first}: pass', lines
+    assert audit[1].startswith(f'Audit {other}: FAIL C5 '), audit
 
 
 def test_audit_missing_url_refused(world):
