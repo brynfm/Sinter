@@ -375,6 +375,15 @@ def _retried(step: Callable[[], None], path: Path, verb: str) -> None:
     raise LandError(75, f'{RECORD_NAME} held by another process: {path}; run again.')
 
 
+def no_pending(record: BatchRecord, plan: Path, but: str | None = None) -> None:
+    """A lane's write-ahead landing not finished (lane `but` aside: its own run recovers it): its rerun completes it
+    before anything else changes the record or main (final review I1)."""
+    for lane in record.lanes:
+        if lane.pending is not None and lane.task != but:
+            raise LandError(1, f'Task {lane.task} has a pending landing: rerun sessions.py land {plan} {lane.task} '
+                               'first.')
+
+
 def this_batch(common: Path, plan: Path, number: int | None = None) -> BatchRecord:
     """The open batch when it is the plan's (and Batch `number`, when given); else LandError 1."""
     record = read_record(common)

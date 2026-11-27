@@ -18,8 +18,8 @@ from sessions_base import NO_WINDOW, Refusal, config_root
 from sessions_batch import _changed, _Stop, outside_paths
 from sessions_external import _comparable, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
-                                 land_lock, landing_line, lane_branch, lane_tree, on_batch_ref, run_git, snapshot,
-                                 this_batch, write_record)
+                                 land_lock, landing_line, lane_branch, lane_tree, no_pending, on_batch_ref, run_git,
+                                 snapshot, this_batch, write_record)
 from sessions_lanes import FileSpan, LaneRules, PlanTask, _fold, load_lane_rules
 from sessions_worktrees import AGENT_FOLDER, AGENT_PREFIX, _blocks
 
@@ -63,6 +63,7 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         if lane.agent is None:
             raise LandError(1, f'Task {task} has no agent: sessions.py land --agents {plan} {record.number} '
                                f'{task}=<agent id> first.')
+        no_pending(record, plan, but=task)  # another lane's landing finishes first: else main moves past its base
         rules = lane_rules(main)
         if lane.pending is not None:
             pending = lane.pending
@@ -73,6 +74,9 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
             if head != pending.land_base:
                 raise LandError(1, f'Task {task}: pending landing {pending.land_base}..{pending.head}, main at '
                                    f'{head}: stop for the owner (sessions.py land --status).')
+            if snapshot(main, plan, record.number, rules) != record.snapshot:  # killed mid-checkout: half merged
+                raise LandError(2, NL.join(['Main tree left changed by a killed landing: stop for the owner.',
+                                            *_watched_status(main, plan, record.number, rules)]))
             lane.pending = None  # killed before the merge: it never happened
             write_record(common, record)
         branch = lane_branch(lane.agent)
