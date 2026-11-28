@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: For a task needing a per-project outside tool - software without source (binary, APK, firmware) -> REA; working a web page (click, screenshot, console) -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; a page that must not look generated -> Hallmark.
+description: Per-project outside tools: software without source (binary, APK, firmware) -> REA; working a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; an isometric explainer figure -> anatomy; a page that must not look AI-made -> Hallmark.
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -14,6 +14,7 @@ CIDE lists it so a session that meets the need proposes it. Installing one is th
 | Playwright CLI | the session must see or work a web page itself (click, screenshot, console, network, record a test) | [tools/playwright-cli.md](tools/playwright-cli.md) |
 | claude-code-setup | which Claude Code automations suit a codebase CIDE did not start | [tools/claude-code-setup.md](tools/claude-code-setup.md) |
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
+| anatomy | an illustrated isometric figure (interactive SVG, or a printed sheet) that explains a technical idea as a physical object, when hours of work are wanted | [tools/anatomy.md](tools/anatomy.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
 
 Steps:
