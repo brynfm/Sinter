@@ -50,6 +50,7 @@ def test_the_rows_keep_the_routing_cues_the_description_cut():
     for tool, cues in {'REA (Reverse Engineer Anything)': ['installer', 'Electron app', 'game build', 'capture'],
                        'Playwright CLI': ['network', 'record a test'],
                        'archify': ['one-page explainer'],
+                       'anatomy': ['printed sheet', 'hours of work'],
                        'Hallmark': ['with Node']}.items():
         assert [cue for cue in cues if cue not in rows[tool]] == [], tool
 
