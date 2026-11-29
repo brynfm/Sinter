@@ -10,7 +10,7 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -536,19 +536,23 @@ def antigravity_env(env: Mapping[str, str]) -> bool:
     return any(key.startswith('ANTIGRAVITY_') for key in env)
 
 
-def _nearest_marker() -> str | None:
-    """'agy' or 'claude', whichever is nearest above this process; None: neither or unreadable. The seam tests
-    replace (conftest: None in every test)."""
+def _markers_above() -> set[str]:
+    """Which of 'agy' and 'claude' run above this process (the cheap walk); none found when unreadable. The seam
+    tests replace (conftest: none found, in every test)."""
     import sessions_external  # lazy: sessions_external imports this module
-    return sessions_external.nearest_marker_above()
+    return sessions_external.markers_here()
 
 
-def antigravity_caller(env: Mapping[str, str], nearest: Callable[[], str | None] | None = None) -> bool:
-    """Called from a Google Antigravity agent (j215 D3): the env test or an `agy` above, and no Claude Code nearer above
-    than the nearest `agy` (ruling 2026-11-29: Claude Code started in an Antigravity editor terminal may carry
-    ANTIGRAVITY_ keys). One cheap walk answers both; walk unreadable -> the env alone."""
-    found = (nearest or _nearest_marker)()
-    return found == 'agy' or (found != 'claude' and antigravity_env(env))
+def antigravity_decision(env: Mapping[str, str], markers: Collection[str]) -> bool:
+    """The one rule (j215 D3, ruling 2026-11-29 option c): an `agy` anywhere above = an Antigravity caller, always; else
+    the env test, which a Claude Code above cancels (Claude Code started in an Antigravity editor terminal may carry
+    ANTIGRAVITY_ keys)."""
+    return 'agy' in markers or (antigravity_env(env) and 'claude' not in markers)
+
+
+def antigravity_caller(env: Mapping[str, str], markers: Callable[[], Collection[str]] | None = None) -> bool:
+    """The gate's question: `antigravity_decision` on one cheap walk; walk unreadable -> the env test alone."""
+    return antigravity_decision(env, (markers or _markers_above)())
 
 
 def outside_allowed(args: argparse.Namespace) -> bool:
@@ -564,23 +568,22 @@ def outside_allowed(args: argparse.Namespace) -> bool:
 
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
                    pid: int | None = None) -> None:
-    """Refuses a command only the user's terminal may run. First test: CLAUDE_CODE_SESSION_ID, set by a session (and
-    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); then an
-    ANTIGRAVITY_ key. Then (F2) an `agy` or Claude Code process above this one: a child can drop the variable, not its
-    parents. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose parent has exited is
-    cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or PSModulePath cannot
-    blind it."""
-    if 'CLAUDE_CODE_SESSION_ID' in env:
-        raise Refusal(TERMINAL_ONLY)
-    if antigravity_env(env):
-        raise Refusal(OUTSIDE_VERBS)
+    """Refuses a command only the user's terminal may run: CLAUDE_CODE_SESSION_ID, set by a session (and the
+    coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); (F2) a
+    Claude Code process above this one: a child can drop the variable, not its parents; an Antigravity caller by
+    `antigravity_decision` on the same rows (refused with OUTSIDE_VERBS, first). List unreadable (a sandbox, no `ps`)
+    -> the variables alone. Limit: a process whose parent has exited is cut off from the tree. The lister runs by fixed
+    path with its own PATH: a caller's PATH or PSModulePath cannot blind it."""
     rows = (processes or _process_rows)()
-    if rows is None:
-        return
     own = os.getpid() if pid is None else pid
-    if agy_above(own, rows) is not None:
+    markers: set[str] = set()
+    if rows is not None and agy_above(own, rows) is not None:
+        markers.add('agy')
+    if rows is not None and claude_above(own, rows) is not None:
+        markers.add('claude')
+    if antigravity_decision(env, markers):
         raise Refusal(OUTSIDE_VERBS)
-    if claude_above(own, rows) is not None:
+    if 'CLAUDE_CODE_SESSION_ID' in env or 'claude' in markers:
         raise Refusal(TERMINAL_ONLY)
 
 
