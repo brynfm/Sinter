@@ -1,8 +1,10 @@
-"""An Antigravity caller (j215 D3): an env key starting ANTIGRAVITY_, or an `agy` process above this one, and no Claude
-Code process nearer above than the nearest `agy` (ruling 2026-11-29: Claude Code started in an Antigravity editor
-terminal may carry ANTIGRAVITY_ keys), runs only `ag <verb>`, `inbox --external NAME`, `send --external NAME ...` and
+"""An Antigravity caller (j215 D3; ruling 2026-11-29, option c): an `agy` process anywhere above this one, or an env
+key starting ANTIGRAVITY_ with no Claude Code above (Claude Code started in an Antigravity editor terminal may carry
+those keys), runs only `ag <verb>`, `inbox --external NAME`, `send --external NAME ...` and
 `external` (the list). The gate's walk is the cheap ancestor walk (`sessions_external._ancestry`), never the lister."""
 import os
+import sys
+import time
 
 import pytest
 
@@ -16,7 +18,7 @@ from sessions_strays import Process, agy_above
 
 AG_ENV = {'ANTIGRAVITY_CONVERSATION_ID': 'c1'}
 A_SESSION = '0b6c5c1e-1111-4222-8333-444455556666'
-REAL_NEAREST = getattr(sessions_directory, '_nearest_marker', None)  # conftest replaces it in every test
+REAL_MARKERS = getattr(sessions_directory, '_markers_above', None)  # conftest replaces it in every test
 
 REFUSED = [
     ['key'],
@@ -63,7 +65,7 @@ def ancestors(*names: str) -> dict[int, tuple[int, str, int | None]]:
 def walk(monkeypatch):
     """`walk(table)`: the gate's real walk over `table` instead of the machine's processes; returns the list of
     `_ancestry` calls (one per walk)."""
-    monkeypatch.setattr(sessions_directory, '_nearest_marker', REAL_NEAREST)
+    monkeypatch.setattr(sessions_directory, '_markers_above', REAL_MARKERS)
 
     def use(table, check_created=True):
         calls = []
@@ -136,28 +138,36 @@ def test_claude_session_walks_once_never_reads_the_lister_and_behaves_as_before(
     assert OUTSIDE_VERBS not in gated[1]
 
 
-def test_ag_env_with_claude_nearer_than_agy_is_a_claude_session(tmp_path, capsys, walk):
-    walk(ancestors('bash.exe', 'claude.exe', 'agy.exe'))
+def test_renamed_claude_between_the_caller_and_agy_refused(tmp_path, capsys, walk):
+    """N1: any binary named `claude` (a renamed python) under an agy: the agy above still decides."""
+    walk(ancestors('claude.exe', 'cmd.exe', 'agy.exe'))
+    assert cli(tmp_path, 'status', '--doing', 'x') == 2
+    assert OUTSIDE_VERBS in capsys.readouterr().out
+
+
+def test_ag_env_with_claude_above_and_no_agy_is_a_claude_session(tmp_path, capsys, walk):
+    walk(ancestors('bash.exe', 'claude.exe', 'code.exe'))
     cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=A_SESSION, **AG_ENV)
     assert OUTSIDE_VERBS not in capsys.readouterr().out
 
 
-def test_ag_env_with_agy_nearer_than_claude_refused(tmp_path, capsys, walk):
-    walk(ancestors('cmd.exe', 'agy.exe', 'claude.exe'))
-    assert cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=A_SESSION, **AG_ENV) == 2
-    assert OUTSIDE_VERBS in capsys.readouterr().out
+def test_ag_env_with_claude_and_agy_above_refused(tmp_path, capsys, walk):
+    for chain_names in (('bash.exe', 'claude.exe', 'agy.exe'), ('cmd.exe', 'agy.exe', 'claude.exe')):
+        walk(ancestors(*chain_names))
+        assert cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=A_SESSION, **AG_ENV) == 2
+        assert OUTSIDE_VERBS in capsys.readouterr().out
 
 
-def test_ag_env_with_neither_above_refused(tmp_path, capsys, walk):
+def test_ag_env_with_nothing_found_refused(tmp_path, capsys, walk):
     walk(ancestors('cmd.exe', 'explorer.exe'))
     assert cli(tmp_path, 'status', '--doing', 'x', **AG_ENV) == 2
     assert OUTSIDE_VERBS in capsys.readouterr().out
 
 
-def test_stripped_env_agy_above_no_claude_refused():
-    table = ancestors('cmd.exe', 'agy.exe')
-    assert sessions_directory.antigravity_caller({}, nearest=lambda: sessions_external.nearest_marker(
-        os.getpid(), table.get, True)) is True
+def test_stripped_env_agy_above_refused(tmp_path, capsys, walk):
+    walk(ancestors('cmd.exe', 'agy.exe'))
+    assert cli(tmp_path, 'status', '--doing', 'x') == 2
+    assert OUTSIDE_VERBS in capsys.readouterr().out
 
 
 def test_walk_failure_uses_env_alone(monkeypatch, walk):
@@ -169,20 +179,45 @@ def test_walk_failure_uses_env_alone(monkeypatch, walk):
     assert sessions_directory.antigravity_caller(AG_ENV) is True
 
 
-def test_nearest_marker_stops_at_a_reused_parent_id():
-    table = ancestors('cmd.exe', 'agy.exe')
+def test_the_one_rule():
+    decide = sessions_directory.antigravity_decision
+    assert decide({}, {'agy'}) is True
+    assert decide({}, {'agy', 'claude'}) is True
+    assert decide(AG_ENV, {'agy', 'claude'}) is True
+    assert decide(AG_ENV, {'claude'}) is False
+    assert decide(AG_ENV, set()) is True
+    assert decide({}, {'claude'}) is False
+    assert decide({}, set()) is False
+
+
+def test_markers_keep_what_was_seen_below_a_reused_parent_id():
+    table = ancestors('cmd.exe', 'claude.exe', 'agy.exe')
     agy = next(pid for pid, row in table.items() if row[1] == 'agy.exe')
     table[agy] = (table[agy][0], 'agy.exe', 1000)  # created after its child: that id was reused
-    assert sessions_external.nearest_marker(os.getpid(), table.get, True) is None
-    assert sessions_external.nearest_marker(os.getpid(), table.get, False) == 'agy'  # POSIX: no creation check
+    assert sessions_external.markers_above(os.getpid(), table.get, True) == {'claude'}
+    assert sessions_external.markers_above(os.getpid(), table.get, False) == {'claude', 'agy'}  # POSIX: no times
 
 
-def test_nearest_marker_names_and_loops():
-    assert sessions_external.nearest_marker(os.getpid(), ancestors('C:/Tools/agy.exe').get, True) == 'agy'
-    assert sessions_external.nearest_marker(os.getpid(), ancestors('/usr/local/bin/claude').get, True) == 'claude'
-    assert sessions_external.nearest_marker(os.getpid(), ancestors('node.exe').get, True) is None  # no command line
-    looped = {os.getpid(): (5, 'python', None), 5: (6, 'sh', None), 6: (5, 'sh', None)}
-    assert sessions_external.nearest_marker(os.getpid(), looped.get, False) is None
+def test_markers_names_and_loops():
+    assert sessions_external.markers_above(os.getpid(), ancestors('C:/Tools/agy.exe').get, True) == {'agy'}
+    assert sessions_external.markers_above(os.getpid(), ancestors('/usr/local/bin/claude').get, True) == {'claude'}
+    assert sessions_external.markers_above(os.getpid(), ancestors('node.exe').get, True) == set()  # no command line
+    looped = {os.getpid(): (5, 'python', None), 5: (6, 'agy', None), 6: (5, 'sh', None)}
+    assert sessions_external.markers_above(os.getpid(), looped.get, False) == {'agy'}
+    assert sessions_external.markers_above(os.getpid(), {}.get, True) == set()  # this process unknown
+
+
+def test_the_real_walk_on_this_platform():
+    """N2: no stub. The machine's own chain: it returns in time, raises nothing, and never sees agy (this suite is
+    never run from an Antigravity agent)."""
+    started = time.perf_counter()
+    hop, check_created = sessions_external._ancestry()
+    assert hop(os.getpid()) is not None
+    found = sessions_external.markers_here()
+    assert time.perf_counter() - started < 1.0
+    assert 'agy' not in found
+    if sys.platform == 'win32':
+        assert os.getpid() in sessions_external._windows_snapshot()
 
 
 def test_linux_stat_and_mac_ps_parse():
@@ -196,11 +231,15 @@ def test_the_env_test_alone():
     assert sessions_directory.antigravity_env({'CLAUDE_CODE_SESSION_ID': A_SESSION}) is False
 
 
-def test_terminal_only_refuses_an_ag_caller_without_reading_the_list():
-    calls = []
+def test_terminal_only_uses_the_one_rule():
     with pytest.raises(Refusal, match='Antigravity'):
-        _terminal_only({'ANTIGRAVITY_CSRF_TOKEN': 't'}, processes=lambda: calls.append(1) or [])
-    assert calls == []
+        _terminal_only({'ANTIGRAVITY_CSRF_TOKEN': 't'}, processes=lambda: [])
+    with pytest.raises(Refusal, match='own terminal'):  # AG keys, Claude Code above, no agy: a Claude session
+        _terminal_only({'ANTIGRAVITY_CSRF_TOKEN': 't'}, processes=lambda: chain('claude.exe'))
+    claude_under_agy = [Process(6, 1, 'agy.exe', 200.0, None, 'agy.exe'), *chain('claude.exe')]
+    claude_under_agy[1] = Process(7, 6, 'claude.exe', 100.0, None, 'claude.exe')
+    with pytest.raises(Refusal, match='Antigravity'):  # N3: agy anywhere above, also past a nearer Claude Code
+        _terminal_only({'CLAUDE_CODE_SESSION_ID': A_SESSION}, processes=lambda: claude_under_agy)
 
 
 def test_terminal_only_refuses_with_agy_above():

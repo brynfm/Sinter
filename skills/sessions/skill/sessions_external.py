@@ -269,42 +269,46 @@ def _ancestry() -> tuple[Hop, bool]:
 
 
 def _marker(name: str) -> str | None:
-    # Claude Code by name only: a snapshot holds no command line, so a `node` running Claude Code is not seen
+    # Claude Code by name only: the snapshot, /proc stat and ps comm hold no command line, so a `node` running Claude
+    # Code (npm install) is not seen; with ANTIGRAVITY_ keys such a session stays refused (the safe side). A renamed
+    # binary may pass as `claude`: under ruling (c) that cancels only the env test, never an `agy` above
     short = _short_name(name)
     return short if short in ('agy', 'claude') else None
 
 
-def nearest_marker(start: int, hop: Hop, check_created: bool) -> str | None:
-    """'agy' or 'claude': whichever comes first above `start` (itself excluded); None: neither, `start` unknown, or the
-    chain breaks (parent unreadable, created after its child when `check_created`, a loop, CHAIN_HOPS_MAX hops)."""
+def markers_above(start: int, hop: Hop, check_created: bool) -> set[str]:
+    """Which of 'agy' and 'claude' run anywhere above `start` (itself excluded), up to where the chain ends: `start`
+    unknown, a parent unreadable or (`check_created`) created after its child, a loop, CHAIN_HOPS_MAX hops. What was
+    seen below a break is kept."""
+    found: set[str] = set()
     current = hop(start)
     seen = {start}
     for _ in range(CHAIN_HOPS_MAX):
         if current is None:
-            return None
+            break
         parent_pid, _, created = current
         if parent_pid <= 0 or parent_pid in seen:
-            return None
+            break
         parent = hop(parent_pid)
         if parent is None:
-            return None
+            break
         if check_created and (created is None or parent[2] is None or parent[2] > created):
-            return None  # a reused pid: that process is no ancestor
-        found = _marker(parent[1])
-        if found is not None:
-            return found
+            break  # a reused pid: that process is no ancestor
+        marker = _marker(parent[1])
+        if marker is not None:
+            found.add(marker)
         seen.add(parent_pid)
         current = parent
-    return None
+    return found
 
 
-def nearest_marker_above() -> str | None:
-    """`nearest_marker` from this process on this platform; any error -> None (the gate then trusts the env alone)."""
+def markers_here() -> set[str]:
+    """`markers_above` from this process on this platform; any error -> none found (the env test alone decides)."""
     try:
         hop, check_created = _ancestry()
-        return nearest_marker(os.getpid(), hop, check_created)
+        return markers_above(os.getpid(), hop, check_created)
     except Exception:  # ruling: any error -> not found, never a crash in a gate
-        return None
+        return set()
 
 
 # -- the commands: external (the registry), send --external (work in) ------------------------------------------------

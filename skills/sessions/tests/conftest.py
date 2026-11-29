@@ -53,7 +53,7 @@ def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
     would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
-    monkeypatch.setattr(sessions_directory, '_nearest_marker', lambda: None)
+    monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
 
 
 @pytest.fixture(autouse=True)
