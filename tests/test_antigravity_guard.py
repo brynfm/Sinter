@@ -440,3 +440,115 @@ def test_windows_payload_keys_judged_by_main(home):
     out = json.loads(run_main(json.dumps(win_payload('agentapi list')), home, platform='win32'))
     assert out['decision'] == 'deny' and 'guard G9' in out['reason']
     assert run_main(json.dumps(win_payload('Get-Date')), home, platform='win32') == ''
+
+
+# --- fix round 1 (task review of T3): I1, M1-M10 ---
+
+def check(rule, denied, allowed, home, platforms=('win32', 'linux')):
+    """Each command is judged on the listed host platforms: denied ones name `rule`, allowed ones pass."""
+    for platform in platforms:
+        for command in denied:
+            said = guard.judge(win_payload(command), home.as_posix(), platform=platform)
+            assert rule in (said or ''), (platform, command, said)
+        for command in allowed:
+            said = guard.judge(win_payload(command), home.as_posix(), platform=platform)
+            assert said is None, (platform, command, said)
+
+
+def test_i1_nested_program_in_its_own_dialect(home):
+    """bash/sh -c gets the POSIX parser and rules, powershell/pwsh -c and cmd /c the Windows ones, on any host."""
+    check('guard G8', [
+        'bash -c "unset ANTIGRAVITY_AGENT ANTIGRAVITY_LS_ADDRESS; python x.py"', 'bash -c "export CLAUDE_PID=1; ls"',
+        'bash -c "env -i python x.py"', 'sh -c "env -u ANTIGRAVITY_AGENT python x.py"',
+        'bash -c "ANTIGRAVITY_AGENT= python x.py"',
+        "pwsh -c 'Remove-Item Env:ANTIGRAVITY_*; python x.py'", "pwsh -c '$env:CLAUDE_PID = 1; python x.py'",
+        'cmd /c "set CLAUDE_PID=1"', "powershell -Command \"Remove-Item Env:ANTIGRAVITY_*\"",
+    ], ['bash -c "export FOO=1; ls"', "pwsh -c '$env:FOO = 1'"], home)
+    check('guard G8', [r'C:\Git\bin\bash.exe -c "export CLAUDE_PID=1; ls"'], [], home, platforms=('win32',))
+    assert 'guard G7' in winverdict(r'C:\Git\bin\bash.exe -c "python sessions.py key s on"', home)
+
+
+def test_m1_powershell_comments(home):
+    check('guard G1', ['python # start a prompt', 'python # c\npython'], [
+        'python x.py # note', 'python <# c #> -c 1', 'echo a#b', 'python -c "# not a comment"'], home,
+        platforms=('win32',))
+    assert guard.windows_segments('a <# x ; y #> b # z\nc') == [['a', 'b'], ['c']]
+
+
+def test_m2_powershell_redirects(home):
+    check('guard G1', ['python *> $null', 'python>out.txt', 'python 2>&1', 'python *>> log.txt', 'echo hi>o.txt; python',
+                       'python 2>$null'], [
+        'python < in.txt', 'python x.py > out.txt 2>&1', 'python -c 1>out.txt', 'python -c "1" *> $null'], home, platforms=('win32',))
+    assert guard.windows_segments('python>out.txt') == [['python']]
+    assert guard.windows_segments('a 2>&1 b *>> c d') == [['a', 'b', 'd']]
+
+
+def test_m3_g1_judges_nested_programs(home):
+    check('guard G1', ['cmd /c python', 'powershell -Command python', 'bash -c python', 'pwsh -c python',
+                       'cmd /k python -i', 'sh -c "ls; python"', 'powershell "python"',
+                       'powershell -NoProfile "cd x; python"'],
+          ['cmd /c python x.py', 'bash -c "python -c 1"', 'powershell "python -c 1"'], home)
+
+
+def test_m4_powershell_positional_command(home):
+    check('guard G7', [f'powershell -NoProfile "python {WIN_SESSIONS} key s on"',
+                       f'pwsh -ExecutionPolicy Bypass -NoLogo "python {WIN_SESSIONS} job j3 done"'], [], home,
+          platforms=('win32',))
+    check('guard G1', ['powershell -NoProfile python'], ['powershell -File x.ps1', 'powershell x.ps1 python',
+                                                          'powershell -NoProfile -File python'], home)
+
+
+def test_m5_comma_lists_of_env_paths(home):
+    check('guard G8', ['Remove-Item Env:CLAUDE_PID,Env:CLAUDE_CODE_SESSION_ID', 'Remove-Item Env:CLAUDE_PID, Env:FOO',
+                       'Remove-Item Env:FOO,Env:CLAUDE_PID', 'Remove-Item -Path "Env:FOO","Env:CLAUDE_PID"',
+                       'Remove-Item (Get-Item Env:CLAUDE_PID)'], ['Remove-Item Env:FOO,Env:BAR'], home,
+          platforms=('win32',))
+
+
+def test_m6_dynamic_name_beside_env_is_denied(home):
+    check('guard G8', [
+        'gci Env:ANTIGRAVITY_* | % { [Environment]::SetEnvironmentVariable($_.Name, $null) }',
+        'gci Env:PATH* | % { [Environment]::SetEnvironmentVariable($_.Name, $null) }',
+        'foreach ($n in (gci Env:ANTIGRAVITY_*)) { [Environment]::SetEnvironmentVariable($n, $null) }',
+        'Remove-Item "Env:$n"', 'Set-Item Env:$name 1', 'Clear-Item Env:$($_.Name)',
+        'Get-ChildItem Env: | ForEach-Object { Remove-Item "Env:$($_.Name)" }',
+    ], [  # documented limit: a dynamic name with no Env: in sight is allowed on doubt
+        '[Environment]::SetEnvironmentVariable($n, $null)', 'Remove-Item $x', 'Remove-Item "C:\\tmp\\$n"'], home,
+        platforms=('win32',))
+
+
+def test_m7_env_listing_into_a_file_writer_allowed(home):
+    check('guard G8', ['Get-ChildItem Env:ANTIGRAVITY_* | Remove-Item', 'gci Env:ANTIGRAVITY_* | ri -Force'], [
+        'Get-ChildItem Env: | Set-Content -Path C:\\tmp\\env.txt', 'Get-Item Env:CLAUDE_PID | Add-Content C:\\tmp\\pid.txt',
+        'Get-ChildItem Env: | Out-File x.txt', 'Get-ChildItem Env: > x.txt', 'Get-ChildItem Env: | Set-Content env.txt',
+        'Get-ChildItem Env: | Remove-Item C:\\tmp\\old.txt'], home, platforms=('win32',))
+
+
+def test_m8_g9_only_in_call_position(home):
+    check('guard G9', [
+        '& $env:ANTIGRAVITY_AGENTAPI_EXE list', '& "$env:ANTIGRAVITY_AGENTAPI_EXE" list',
+        '& ${env:ANTIGRAVITY_AGENTAPI_EXE} list', '. $env:ANTIGRAVITY_AGENTAPI_EXE', '$env:ANTIGRAVITY_AGENTAPI_EXE list',
+        'agentapi.ps1 list', 'Start-Process agentapi',
+        'Start-Process -FilePath agentapi', 'cmd /c agentapi list', 'cmd /c %ANTIGRAVITY_AGENTAPI_EXE% list',
+        'env X=1 agentapi list', 'agy agentapi new-conversation',
+    ], [
+        '$env:ANTIGRAVITY_AGENTAPI_EXE', 'Get-Item Env:ANTIGRAVITY_AGENTAPI_EXE', '"agentapi list" | Set-Content run.txt',
+        'python build.py --target agy --release', 'Copy-Item agy.exe C:\\tmp', 'echo $env:ANTIGRAVITY_AGENTAPI_EXE',
+        'Select-Object agentapi', 'python agentapi_notes.py', 'git add agentapi.py'], home)
+    check('guard G9', [r'C:\x\agentapi-cli.py list', r'"C:\Program Files\x\agentapi.exe" list',
+                       r'& "C:\Program Files\x\agentapi.exe" list', r'cmd /c "C:\Program Files\x\agentapi.exe" list',
+                       '& $env:ANTIGRAVITY_AGENTAPI_EXE', '. $env:ANTIGRAVITY_AGENTAPI_EXE'], [], home,
+          platforms=('win32',))
+
+
+def test_m9_bare_agy_denied(home):
+    check('guard G9', ['agy', 'agy .', 'agy -p x', 'env X=1 agy'],
+          ['agy --version', 'agy -h', 'agy --version --help', 'echo agy'], home)
+    check('guard G9', [r'C:\bin\agy.cmd'], [], home, platforms=('win32',))
+
+
+def test_m10_env_long_option_prefix(home):
+    for command in ('env --ignore python x.py', 'env --ignore-env python x.py', 'env --ignore-environment python x.py'):
+        assert 'guard G8' in verdict(command, home), command
+    assert verdict('env --unset=FOO python x.py', home) is None
+    assert verdict('env --chdir=/tmp python x.py', home) is None
