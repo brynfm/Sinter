@@ -352,6 +352,31 @@ def test_humanizer_keeps_the_no_invention_local_change():
     assert 'humanizer/SKILL.md' in source.split('## Local changes')[1].split('## ')[0]
 
 
+AG_SKILL_BODY_CAP = 24000  # Antigravity loads only this many bytes of a SKILL.md body; `agy plugin validate` warns past it
+
+
+def _skill_body_size(skill_file: Path) -> int:
+    data = skill_file.read_bytes().replace(b'\r\n', b'\n')
+    assert data.startswith(b'---\n'), skill_file
+    return len(data.split(b'\n---\n', 1)[1])
+
+
+def test_every_skill_installed_for_antigravity_fits_its_skill_cap():
+    # j217: humanizer's body was 33,292 bytes; Gemini never saw its later patterns. Packs install every skill folder in them.
+    over = []
+    for machine in sorted((ROOT / 'harness' / 'antigravity').glob('machine-*.json')):
+        listing = json.loads(machine.read_text(encoding='utf-8'))
+        folders = [ROOT / 'skills' / name / 'skill' for name in listing.get('skills', [])]
+        for pack in listing.get('third_party', []):
+            folders += sorted(path for path in (ROOT / 'third-party' / pack).iterdir() if path.is_dir())
+        assert folders, machine.name
+        for folder in folders:
+            size = _skill_body_size(folder / 'SKILL.md')
+            if size > AG_SKILL_BODY_CAP:
+                over.append(f'{machine.name}: {(folder / "SKILL.md").relative_to(ROOT).as_posix()} body {size} bytes')
+    assert over == []
+
+
 def test_text_for_people_goes_through_humanizer_and_text_for_claude_never_does():
     # Product text too: a site's pages written at length no one reads, and read as AI by anyone who does.
     rule = (ROOT / 'rules' / 'writing.md').read_text(encoding='utf-8')

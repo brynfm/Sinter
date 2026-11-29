@@ -3,7 +3,7 @@
 Origin: https://github.com/blader/humanizer. Upstream commit a32f24407364c74c812b43c15926d638bee1e072 (v4.0.0
 plus unreleased changes), `SKILL.md` copied on 2026-11-26 (one local change, below) as `humanizer/SKILL.md`.
 Licence: LICENSE beside this file (MIT).
-Upstream paths: SKILL.md -> humanizer/SKILL.md
+Upstream paths: SKILL.md -> humanizer/SKILL.md; SKILL.md (§12-§26) -> humanizer/more-patterns.md
 Why a copy: every machine takes it (`machines/*.json` `third_party`), including those whose policy blocks
 marketplaces; an upstream change reaches the machines only through a refresh here.
 
@@ -22,8 +22,15 @@ Claude (handoffs, plans, specs, memory, comments) never is: it turns the terse f
   runs this skill on reports, change requests and PR text (`project-report`, `production-change`): a detail the
   model believes true but the source never gave is a false record. The rest of 4.0.0 kept. A refresh re-applies
   it; `tests/test_third_party.py` checks it.
+- `humanizer/SKILL.md` split: Antigravity loads only the first 24,000 bytes of a SKILL.md body; upstream's
+  was 33,292 on a32f244, so Gemini never saw the later patterns. "C. Inflation and borrowed authority" through
+  "F. Writing for the wrong reader" (§12-§26) moved verbatim, in order, to `humanizer/more-patterns.md` (own
+  heading plus one line saying it is part of the skill). `SKILL.md` keeps the rest and gains two pointers: a
+  sentence in "How to work" step 1 and a line ending section B. Both files install together (the installers copy
+  a pack's whole skill folder; the chat pack copies `more-patterns.md`). A refresh re-applies the split;
+  `tests/test_third_party.py::test_every_skill_installed_for_antigravity_fits_its_skill_cap` checks the cap.
 
 ## Refresh
 
-By hand: fetch `SKILL.md` and `LICENSE` at a newer upstream commit, copy them over, re-apply the local changes,
+By hand: fetch `SKILL.md` and `LICENSE` at a newer upstream commit, copy them over, re-apply the local changes (re-split as in Local changes),
 update the commit above, run `tests/test_third_party.py`.
