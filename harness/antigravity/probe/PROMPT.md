@@ -1,3 +1,4 @@
+<!-- Follows Antigravity's builtin skills: agy-customizations/docs/hooks.md (hooks), automation/SKILL.md (sidecars, permission rule text). -->
 # CIDE probe: what to do in Antigravity
 
 This is a short test. It shows how Antigravity treats CIDE's hooks and background helper on this PC. The probe only

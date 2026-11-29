@@ -5,6 +5,8 @@ import json
 import os
 import subprocess
 import sys
+import types
+from pathlib import Path
 
 import pytest
 
@@ -20,13 +22,47 @@ EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'PreInvocation', 'PostInv
 PYTHON = 'C:/Program Files/Python/python.exe'
 
 
+@pytest.fixture(autouse=True)
+def temp_home(tmp_path, monkeypatch):
+    """Structural: no test can reach the real home or a real probe folder (review M5)."""
+    fake = tmp_path / 'fake-home'
+    fake.mkdir()
+    monkeypatch.setenv('HOME', str(fake))
+    monkeypatch.setenv('USERPROFILE', str(fake))
+    monkeypatch.delenv('CIDE_PROBE_DIR', raising=False)
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
+    return fake
+
+
 def run_hook(event, payload, folder, env_extra=None, raw=None):
     """probe_hook.main in process; (exit code, stdout text, sleeps)."""
     out, sleeps = io.StringIO(), []
     env = {'CIDE_PROBE_DIR': str(folder), 'PATH': 'x', **(env_extra or {})}
     code = probe_hook.main(['probe_hook.py', event], stdin=json.dumps(payload) if raw is None else raw, env=env,
-                           out=out, sleep=sleeps.append)
+                           out=out, sleep=sleeps.append, home=folder.parent)
     return code, out.getvalue(), sleeps
+
+
+def test_probe_folder_comes_from_the_callers_home(tmp_path):
+    home = tmp_path / 'caller-home'
+    out = io.StringIO()
+    assert probe_hook.main(['probe_hook.py', 'Stop'], stdin='{}', env={'PATH': 'x'}, out=out, home=home) == 0
+    assert (home / '.gemini' / 'cide' / 'probe' / 'hook.log').exists()
+    assert probe_hook.probe_dir({}, home) == home / '.gemini' / 'cide' / 'probe'
+    assert probe_hook.probe_dir({'CIDE_PROBE_DIR': 'elsewhere'}, home) == Path('elsewhere')
+    assert not (tmp_path / 'fake-home' / '.gemini').exists()
+
+
+def test_posix_process_list_stays_under_the_hook_budget(monkeypatch):
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs)
+        return types.SimpleNamespace(stdout='')
+
+    monkeypatch.setattr(probe_hook.subprocess, 'run', fake_run)
+    probe_hook._posix_table()
+    assert seen['timeout'] <= 2 < probe_hook.HOOK_TIMEOUT_SECONDS
 
 
 def test_record_holds_names_only():
@@ -102,7 +138,8 @@ def test_hook_never_raises(tmp_path):
 
 
 def tree(home):
-    return {p.relative_to(home).as_posix() for p in home.rglob('*') if p.is_file()}
+    """Files and folders: an emptied probe folder left behind must show."""
+    return {p.relative_to(home).as_posix() + ('/' if p.is_dir() else '') for p in home.rglob('*')}
 
 
 def test_install_plan_apply_rerun_remove(tmp_path, capsys):
@@ -123,7 +160,7 @@ def test_install_plan_apply_rerun_remove(tmp_path, capsys):
     assert tree(home) == before
 
     assert install_probe.main(argv + ['--apply']) == 0
-    written = tree(home) - before
+    written = {name for name in tree(home) - before if not name.endswith('/')}
     assert len(written) == len(files)
     stamps = {p: p.stat().st_mtime_ns for p in files}
     capsys.readouterr()
@@ -135,12 +172,19 @@ def test_install_plan_apply_rerun_remove(tmp_path, capsys):
     assert not any(data.startswith(b'\xef\xbb\xbf') for data in files.values())
 
     (home / '.gemini' / 'cide' / 'probe' / 'hook.log').write_text('{}', encoding='utf-8')
+    for folder in ('config/plugins/cide-probe/scripts', 'config/sidecars/cide-probe'):  # a run's bytecode
+        cache = home / '.gemini' / folder / '__pycache__'
+        cache.mkdir()
+        (cache / 'x.pyc').write_bytes(b'x')
     assert install_probe.main(['--home', str(home), '--remove']) == 0
     assert tree(home) == before
     assert bystander.read_text(encoding='utf-8') == 'keep'
 
 
-def test_install_refuses_a_symlinked_target(tmp_path):
+@pytest.mark.parametrize('has_isjunction', [True, False])
+def test_install_refuses_a_symlinked_target(tmp_path, monkeypatch, has_isjunction):
+    if not has_isjunction:
+        monkeypatch.delattr(os.path, 'isjunction', raising=False)  # Python < 3.12 has none: realpath fallback
     home = tmp_path / 'home'
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
@@ -168,6 +212,23 @@ def test_remove_refuses_a_record_outside_the_home(tmp_path):
     record.write_text(json.dumps({'paths': [victim.as_posix()]}), encoding='utf-8')
     assert install_probe.main(['--home', str(home), '--remove']) == 2
     assert victim.exists() and record.exists()
+    sneaky = home / '.gemini' / '..' / '..' / 'victim.txt'  # textually under .gemini, really beside home
+    record.write_text(json.dumps({'paths': [sneaky.as_posix()]}), encoding='utf-8')
+    assert install_probe.main(['--home', str(home), '--remove']) == 2
+    assert victim.exists() and record.exists()
+
+
+def test_remove_with_no_record_says_so_and_lists_what_it_sees(tmp_path, capsys):
+    home = tmp_path / 'home'
+    left = home / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'plugin.json'
+    left.parent.mkdir(parents=True)
+    left.write_text('{}', encoding='utf-8')
+    assert install_probe.main(['--home', str(home), '--remove']) == 0
+    said = capsys.readouterr().out
+    assert 'nothing is recorded' in said and left.as_posix() in said
+    assert left.exists()
+    assert install_probe.main(['--home', str(tmp_path / 'clean'), '--remove']) == 0
+    assert 'nothing is recorded' in capsys.readouterr().out
 
 
 def test_hooks_template_names_all_six_events(tmp_path):
@@ -190,8 +251,10 @@ def test_prompt_and_sidecar_are_filled(tmp_path):
     sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
     assert f'command({PYTHON} {sessions})' in prompt and f'{PYTHON} --version' in prompt
     assert 'cide-probe-deny.txt' in prompt and '{' not in prompt.replace('{}', '')
+    assert prompt.startswith('<!-- Follows ')  # names the doc it follows
     sidecar = json.loads(files[tmp_path / '.gemini' / 'config' / 'sidecars' / 'cide-probe' / 'sidecar.json'])
-    assert sidecar['command'] == PYTHON and sidecar['args'][0].endswith('cide-probe/probe_sidecar.py')
+    assert sidecar['command'] == PYTHON and sidecar['args'][0] == '-B'  # no __pycache__ beside the installed files
+    assert sidecar['args'][1].endswith('cide-probe/probe_sidecar.py')
     assert '_comment' not in sidecar
 
 
@@ -235,3 +298,12 @@ def test_sidecar_missing_agentapi_is_logged_not_raised(tmp_path, monkeypatch):
     probe_sidecar.loop_once(folder, clock=lambda: 1.0)
     wake = json.loads((folder / 'sidecar.log').read_text(encoding='utf-8').splitlines()[-1])
     assert wake['exit_code'] is None and wake['error'] == 'FileNotFoundError'
+
+
+def test_prompt_sessions_path_honours_claude_config_dir(tmp_path, monkeypatch):
+    config = tmp_path / 'elsewhere' / 'claude-config'
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(config))
+    files = install_probe.plan(tmp_path, ROOT, PYTHON)
+    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT.md'].decode('utf-8')
+    assert (config / 'skills' / 'sessions' / 'sessions.py').as_posix() in prompt
+    assert '.claude/skills' not in prompt

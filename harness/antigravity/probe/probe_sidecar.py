@@ -70,9 +70,9 @@ def run(folder, loops=None, clock=time.time, sleep=time.sleep, sender=send_wake,
             sleep(INTERVAL_SECONDS)
 
 
-def main(argv=None):
+def main(argv=None, home=None):
     argv = sys.argv if argv is None else argv
-    folder = Path(argv[1]) if len(argv) > 1 else probe_hook.probe_dir(os.environ)
+    folder = Path(argv[1]) if len(argv) > 1 else probe_hook.probe_dir(os.environ, Path.home() if home is None else home)
     run(folder)
     return 0
 

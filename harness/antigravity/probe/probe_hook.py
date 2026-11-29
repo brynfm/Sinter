@@ -2,7 +2,7 @@
 Follows agy-customizations/docs/hooks.md (Antigravity builtin skill): JSON on stdin, JSON on stdout, camelCase.
 Logs: event, payload key names, tool name, env variable NAMES, conversation id, ancestor process names, duration,
 outcome. Never: lastUserInput, tool args values, env values, paths.
-Behaviour switches = empty flag files in the probe folder (CIDE_PROBE_DIR, else ~/.gemini/cide/probe):
+Behaviour switches = empty flag files in the probe folder (CIDE_PROBE_DIR, else <home>/.gemini/cide/probe):
   inject-on -> SessionStart/PreInvocation print injectSteps; fail-timeout / fail-exit1 / fail-junk -> misbehave on a
   run_command whose command holds `cide-probe-fail`. PreToolUse on a write tool naming `cide-probe-deny.txt` -> deny.
 Always exits 0 and prints nothing on any error, except the deliberate fail-exit1 (exit 1)."""
@@ -22,11 +22,13 @@ FAIL_MARK = 'cide-probe-fail'
 WRITE_TOOL_WORDS = ('write', 'replace', 'edit', 'create')  # unverified: Antigravity's write tool names
 COMMAND_KEYS = ('CommandLine', 'commandLine', 'command', 'cmd')
 MAX_ANCESTORS = 12
+PS_TIMEOUT_SECONDS = 2  # under the hook's budget: a slow `ps` must not eat it
 
 
-def probe_dir(env):
+def probe_dir(env, home):
+    """The probe folder: CIDE_PROBE_DIR, else under `home`, which the caller names (tests pass a temp one)."""
     given = env.get('CIDE_PROBE_DIR')
-    return Path(given) if given else Path.home() / '.gemini' / 'cide' / 'probe'
+    return Path(given) if given else Path(home) / '.gemini' / 'cide' / 'probe'
 
 
 def read_flags(folder):
@@ -139,7 +141,7 @@ def _windows_table():
 
 def _posix_table():
     ran = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,comm='], capture_output=True, encoding='utf-8',
-                         errors='replace', timeout=10)
+                         errors='replace', timeout=PS_TIMEOUT_SECONDS)
     table = {}
     for line in ran.stdout.splitlines():
         parts = line.split(None, 2)
@@ -157,7 +159,7 @@ def append_line(folder, name, line):
         pass
 
 
-def main(argv=None, stdin=None, env=None, out=None, sleep=time.sleep, clock=time.time):
+def main(argv=None, stdin=None, env=None, out=None, sleep=time.sleep, clock=time.time, home=None):
     argv = sys.argv if argv is None else argv
     env = os.environ if env is None else env
     out = sys.stdout if out is None else out
@@ -172,7 +174,7 @@ def main(argv=None, stdin=None, env=None, out=None, sleep=time.sleep, clock=time
             payload = {}
         event = argv[1] if len(argv) > 1 else payload.get('hookEventName')
         event = event if isinstance(event, str) else 'unknown'
-        folder = probe_dir(env)
+        folder = probe_dir(env, Path.home() if home is None else home)
         flags = read_flags(folder)
         fail = _fail_mode(payload, flags)
         text = reply(event, payload, flags)
