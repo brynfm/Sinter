@@ -578,7 +578,8 @@
       },
       "origin": "humanizer",
       "pins": {
-        "third-party/humanizer/humanizer/SKILL.md": "7d410d955295f8e3e49c2f884feaeb55cfff02bec02d95d7d62260e500f8cfc1"
+        "third-party/humanizer/humanizer/SKILL.md": "c41c8345a7363f5727e775f092b336145aba7b555951e9de3896e89dd4edeee8",
+        "third-party/humanizer/humanizer/more-patterns.md": "9c45a49178c425dc300a08cc1b3ddeb2961b79119852d55920279391182a8687"
       },
       "files": [
         {
@@ -587,6 +588,11 @@
           "action": "generate",
           "generator": "frontmatter",
           "why": "body verbatim; frontmatter from this entry: claude.ai takes name and a description of 200 chars at most"
+        },
+        {
+          "path": "more-patterns.md",
+          "source": "third-party/humanizer/humanizer/more-patterns.md",
+          "action": "copy"
         }
       ]
     },
