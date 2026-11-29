@@ -22,6 +22,7 @@ from sessions_base import (
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth, Who)
 from sessions_files import _claim, _continued, _key, load_session_files, project_root, _reading, SessionFile
+from sessions_ag_rows import AG_TARGET, ag_cells, AgRow, ag_rows, is_ag
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, Process, read_processes
 from sessions_coordination import (
@@ -134,6 +135,7 @@ class Directory:
     # Running sessions per address on this machine, every project's (j620: two projects' `coordinator`s): a bare
     # send to an address another session also holds is refused, wherever that session works.
     addresses: Counter = dataclasses.field(default_factory=Counter)
+    antigravity: list[AgRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
 
     def sharing(self, row: 'Row') -> int:
         """How many running sessions on the machine hold `row`'s address (0: it has none)."""
@@ -322,10 +324,13 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     own_holder = holder_in(caller.root)
     aliases = _aliases(sessions)
     # j161 [I2]: own open jobs keep a closed session in view; a running session's former id counts under it (:345)
-    with_jobs = _with_open_jobs(caller.root, [sid for sid in files_in(caller.root)
-                                              if sid not in sessions and sid not in attached and sid not in aliases])
+    with_jobs = _with_open_jobs(caller.root, [sid for sid in files_in(caller.root) if sid not in sessions
+                                              and sid not in attached and sid not in aliases and not is_ag(sid)])
     for file in files_in(caller.root).values():
         if file.session_id in sessions or file.session_id in attached:
+            continue
+        if is_ag(file.session_id):  # spec D2 [I3]: a class of its own, never a closed Claude session
+            display.setdefault(file.session_id, file.name or file.session_id[:8])
             continue
         if file.pid is not None and file.proc_start is not None and any(
                 pid == file.pid and start is not None and _same_start(start, file.proc_start)
@@ -368,7 +373,8 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}, aliases=aliases,
-                     everything=everything, old=old, renamed=renamed, addresses=addresses)
+                     everything=everything, old=old, renamed=renamed, addresses=addresses,
+                     antigravity=ag_rows(caller.root, env, now, files=files_in(caller.root)))
 
 
 def _with_open_jobs(project: Path, session_ids: list[str]) -> set[str]:
@@ -453,6 +459,10 @@ def format_directory(directory: Directory) -> str:
                      'Set it up with /sessions setup: it asks the user first.')
     lines.append(f'Running ({len(rows)}):')
     lines += _columns([_running_cells(row, tag_folders, shared_names, shared_addresses) for row in rows])
+    if directory.antigravity:
+        lines.append(f'Antigravity ({len(directory.antigravity)}, outside Claude Code: grant, queue, '
+                     'send --to external:<name>):')
+        lines += _columns([ag_cells(row) for row in directory.antigravity])
     if directory.dormant:
         lines.append(f'Registered, not running (active in the last {NOT_RUNNING_DAYS} days, or with open requests):')
         lines += _columns([(entry.name or '(no name)', f'last active {entry.last_active}', entry.short_id,
@@ -674,18 +684,28 @@ class UnknownSession(Refusal):
 
 
 def resolve_session(directory: Directory, text: str, include_closed: bool = False,
-                    files: Mapping[str, SessionFile] | None = None) -> Who:
+                    files: Mapping[str, SessionFile] | None = None, antigravity: bool = False) -> Who:
+    """`_resolve_any`'s session; a bound Antigravity row only with `antigravity` (grant, queue), else AG_TARGET."""
+    who = _resolve_any(directory, text, include_closed, files)
+    if is_ag(who.session_id) and not antigravity:
+        raise Refusal(AG_TARGET.format(name=who.name))
+    return who
+
+
+def _resolve_any(directory: Directory, text: str, include_closed: bool,
+                 files: Mapping[str, SessionFile] | None) -> Who:
     """A session named as the listing names it, or by the start of its conversation id (at least eight
     characters). Never by address: addresses change at every restart. With `files`, also any closed session with a
-    file, past the listing's two weeks (queue, adopt, forget: review S10)."""
+    file, past the listing's two weeks (queue, adopt, forget: review S10). An unbound AG row: no one."""
     key = text.strip()
     candidates = [(row.name, row.session_id, row.address) for row in directory.running]
+    candidates += [(row.name, row.session_id, None) for row in directory.antigravity]
     if include_closed or files is not None:
         candidates += [(entry.name, entry.session_id, None) for entry in (*directory.dormant, *directory.old)]
     known = {c[1] for c in candidates} | set(directory.aliases)
     # The rest of the files only when the listing's own sessions match nothing: an old closed file never makes a
     # running session's name ambiguous.
-    extra = [(file.name, sid, None) for sid, file in (files or {}).items() if sid not in known]
+    extra = [(file.name, sid, None) for sid, file in (files or {}).items() if sid not in known and not is_ag(sid)]
     for pool in (candidates, candidates + extra) if extra else (candidates,):
         if len(key) >= 8:
             by_id = [c for c in pool if c[1].casefold().startswith(key.casefold())]
