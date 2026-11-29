@@ -243,8 +243,7 @@ def _open_files(pid: int) -> int | None:
 
 def _lister_env(path: str) -> dict[str, str]:
     # fixed PATH, no PSModulePath: a caller that breaks either must not blind the list (j82 review M1). No USERPROFILE,
-    # HOME: Windows PowerShell creates AppData/Roaming under a fresh one, a write into the caller's home (j215 D3: every
-    # sessions.py call reads the list)
+    # HOME: given a fresh one (a test's temp home), Windows PowerShell creates AppData/Roaming under it
     env = {key: value for key, value in os.environ.items()
            if key.upper() not in ('PATH', 'PSMODULEPATH', 'USERPROFILE', 'HOME')}
     env['PATH'] = path
