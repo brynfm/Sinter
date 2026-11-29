@@ -17,6 +17,7 @@ sys.path.insert(0, str(PROBE))
 import install_probe  # noqa: E402
 import probe_hook  # noqa: E402
 import probe_sidecar  # noqa: E402
+import sandbox_probe  # noqa: E402
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'PreInvocation', 'PostInvocation', 'Stop')
 PYTHON = 'C:/Program Files/Python/python.exe'
@@ -307,3 +308,122 @@ def test_prompt_sessions_path_honours_claude_config_dir(tmp_path, monkeypatch):
     prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT.md'].decode('utf-8')
     assert (config / 'skills' / 'sessions' / 'sessions.py').as_posix() in prompt
     assert '.claude/skills' not in prompt
+
+
+# -- L1 kit: sandbox_probe, start_ms, bypass_sandbox, PROMPT-L1 ---------------------------------------------------------
+
+def temp_paths(tmp_path):
+    paths = sandbox_probe.Paths(home=tmp_path / 'h', workspace=tmp_path / 'w', claude_config=tmp_path / 'h' / '.claude')
+    paths.workspace.mkdir(parents=True)
+    paths.claude_config.mkdir(parents=True)
+    return paths
+
+
+def by_label(results):
+    return {line['label'].split(' [')[0]: line['outcome'] for line in results}
+
+
+def test_sandbox_probe_outcomes(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    (paths.claude_config / 'here.txt').write_text('SECRET-BODY', encoding='utf-8')
+    checks = (sandbox_probe.Check('readable', 'read', lambda p: p.claude_config / 'here.txt'),
+              sandbox_probe.Check('absent', 'read', lambda p: p.claude_config / 'none.txt'),
+              sandbox_probe.Check('writable', 'write', lambda p: p.workspace / 'out'))
+    results = sandbox_probe.run(paths, checks)
+    assert all(set(line) == {'label', 'outcome'} for line in results)
+    assert by_label(results) == {'readable': 'ok', 'absent': 'missing', 'writable': 'ok'}
+    assert 'SECRET-BODY' not in json.dumps(results)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, 'denied')
+
+    monkeypatch.setattr(sandbox_probe, 'open', refuse, raising=False)
+    again = sandbox_probe.run(paths, checks)
+    assert by_label(again)['writable'] == 'denied' and all(set(line) == {'label', 'outcome'} for line in again)
+
+
+def test_sandbox_probe_cleans_up(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    monkeypatch.setattr(sandbox_probe.tempfile, 'tempdir', str(scratch))
+    before = tree(tmp_path)
+    results = sandbox_probe.run(paths)  # the default CHECKS, every root a temp one
+    assert len(results) == len(sandbox_probe.CHECKS)
+    left = [p for root in (tmp_path, ) for p in root.rglob('ag-sandbox-probe*')]
+    assert left == []
+    # a folder the probe had to make is removed again; one that was there stays
+    assert tree(tmp_path) == before
+    assert paths.claude_config.is_dir()
+    outcomes = by_label(results)
+    assert outcomes['sqlite create/insert/commit/delete under session-roles'] == 'ok'
+    assert outcomes['lock O_EXCL create/delete under session-roles'] == 'ok'
+
+
+def test_sandbox_probe_lists_count_only(tmp_path):
+    paths = temp_paths(tmp_path)
+    folder = paths.claude_config / 'sessions'
+    folder.mkdir()
+    (folder / 'secret-name.json').write_text('{}', encoding='utf-8')
+    results = sandbox_probe.run(paths, (sandbox_probe.Check('records', 'list', lambda p: p.claude_config / 'sessions'),))
+    assert 'secret-name' not in json.dumps(results)
+    assert results[0]['outcome'] == 'ok' and '[n=1]' in results[0]['label']
+
+
+def test_sandbox_probe_exits_zero_with_verdict(tmp_path, capsys, monkeypatch):
+    def boom(paths):
+        raise RuntimeError('SECRET-MSG')
+
+    monkeypatch.setattr(sandbox_probe, 'CHECKS', (sandbox_probe.Check('boom', 'read', boom),
+                                                  sandbox_probe.Check('after', 'exists', lambda p: p.workspace)))
+    assert sandbox_probe.main(['--workspace', str(tmp_path), '--home', str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert json.loads(lines[0]) == {'label': 'boom', 'outcome': 'error:RuntimeError'}
+    assert json.loads(lines[1])['outcome'] == 'ok'
+    assert lines[-1] in ('sandboxed: yes', 'sandboxed: no') and 'SECRET-MSG' not in ' '.join(lines)
+    assert sandbox_probe.verdict([]) == 'yes'
+    assert sandbox_probe.verdict(['agy.exe']) == 'no'
+    assert sandbox_probe.above_shell(['powershell.exe']) == []
+    assert sandbox_probe.above_shell(['python.exe', 'powershell.exe', 'agy.exe', 'Code.exe']) == ['agy.exe', 'Code.exe']
+
+
+def test_record_start_ms():
+    line = probe_hook.record('Stop', {}, {}, [], time_now() - 1.0, time_now())
+    assert line['start_ms'] is None or isinstance(line['start_ms'], float)
+    assert probe_hook.process_start_ms(10.0) is None  # a process cannot start after this "body start": no value
+
+
+def time_now():
+    import time
+    return time.time()
+
+
+def test_start_ms_from_a_process_creation_time(monkeypatch):
+    monkeypatch.setattr(probe_hook, 'process_created_at', lambda: 100.0)
+    assert probe_hook.process_start_ms(100.25) == 250.0
+    monkeypatch.setattr(probe_hook, 'process_created_at', lambda: None)
+    assert probe_hook.process_start_ms(100.25) is None
+
+
+def test_record_bypass_key():
+    def payload(args):
+        return {'conversationId': 'c1', 'toolCall': {'name': 'run_command', 'args': args}}
+
+    elevated = payload({'CommandLine': 'dir', 'BypassSandbox': 'SECRET-BYPASS-VALUE'})
+    line = probe_hook.record('PreToolUse', elevated, {}, [], 1.0, 1.1)
+    assert line['bypass_sandbox'] is True
+    assert 'SECRET-BYPASS-VALUE' not in json.dumps(line) and 'dir' not in json.dumps(line['bypass_sandbox'])
+    assert probe_hook.record('PreToolUse', payload({'CommandLine': 'dir'}), {}, [], 1.0, 1.1)['bypass_sandbox'] is False
+    assert probe_hook.record('SessionStart', {'conversationId': 'c1'}, {}, [], 1.0, 1.1)['bypass_sandbox'] is None
+
+
+def test_prompt_l1_is_installed_and_filled(tmp_path):
+    files = install_probe.plan(tmp_path, ROOT, PYTHON)
+    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md'].decode('utf-8')
+    sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
+    assert f'{PYTHON} {sessions} external' in prompt
+    assert f'{PYTHON} {ROOT.as_posix()}/harness/antigravity/probe/sandbox_probe.py' in prompt
+    assert 'CIDE probe:' in prompt and 'cide-probe-fail' in prompt and 'ANTIGRAVITY_' in prompt
+    assert '{' not in prompt and '40%' in prompt
+    record = json.loads(files[tmp_path / '.gemini' / 'cide' / 'probe' / 'installed.json'])
+    assert (tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md').as_posix() in record['paths']
