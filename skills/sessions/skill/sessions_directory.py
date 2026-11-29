@@ -3,6 +3,7 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
 import os
@@ -22,7 +23,7 @@ from sessions_base import (
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth, Who)
 from sessions_files import _claim, _continued, _key, load_session_files, project_root, _reading, SessionFile
 from sessions_agreement import _coordinator_part, _heading_at
-from sessions_strays import claude_above, Process, read_processes
+from sessions_strays import agy_above, claude_above, Process, read_processes
 from sessions_coordination import (
     Coordinator, holder_record, holder_running, load_coordinator, project_coordinator, _queued_of)
 
@@ -525,16 +526,47 @@ def _process_rows() -> list[Process] | None:
     return read_processes()
 
 
+OUTSIDE_VERBS = ('This runs in an Antigravity chat: from here sessions.py runs only `ag <verb>`, `inbox --external '
+                 'NAME`, `send --external NAME ...` and `external` (the list). Anything else belongs to a Claude Code '
+                 'session or the user.')
+
+
+def antigravity_caller(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
+                       pid: int | None = None) -> bool:
+    """Called from a Google Antigravity agent (j215 D3): any env key starting ANTIGRAVITY_, else (the env stripped) an
+    `agy` process above this one. The list is read only when the env says no; unreadable -> the env alone."""
+    if any(key.startswith('ANTIGRAVITY_') for key in env):
+        return True
+    rows = (processes or _process_rows)()
+    return rows is not None and agy_above(os.getpid() if pid is None else pid, rows) is not None
+
+
+def outside_allowed(args: argparse.Namespace) -> bool:
+    """The forms an Antigravity caller may run: `ag <verb>` (plan B), `inbox --external NAME`, `send --external NAME
+    ...`, `external` with no action (the list)."""
+    command = getattr(args, 'command', None)
+    if command == 'ag':
+        return True
+    if command in ('inbox', 'send'):
+        return bool(getattr(args, 'external', None))
+    return command == 'external' and getattr(args, 'action', None) is None
+
+
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
                    pid: int | None = None) -> None:
     """Refuses a command only the user's terminal may run. First test: CLAUDE_CODE_SESSION_ID, set by a session (and
-    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell). Then
-    (F2) a Claude Code process above this one: a child can drop the variable, not its parents. List unreadable (a
-    sandbox, no `ps`) -> the variable alone. Limit: a process whose parent has exited is cut off from the tree. The
-    lister runs by fixed path with its own PATH: a caller's PATH or PSModulePath cannot blind it."""
+    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); an
+    ANTIGRAVITY_ key. Then (F2) a Claude Code or `agy` process above this one: a child can drop the variable, not its
+    parents. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose parent has exited is
+    cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or PSModulePath cannot
+    blind it."""
+    if antigravity_caller(env, lambda: None):  # the env alone here: the list is read once, below
+        raise Refusal(OUTSIDE_VERBS)
     if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(TERMINAL_ONLY)
     rows = (processes or _process_rows)()
+    if antigravity_caller({}, lambda: rows, pid):
+        raise Refusal(OUTSIDE_VERBS)
     if rows is not None and claude_above(os.getpid() if pid is None else pid, rows) is not None:
         raise Refusal(TERMINAL_ONLY)
 
