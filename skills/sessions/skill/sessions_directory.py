@@ -531,14 +531,24 @@ OUTSIDE_VERBS = ('This runs in an Antigravity chat: from here sessions.py runs o
                  'session or the user.')
 
 
-def antigravity_caller(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
-                       pid: int | None = None) -> bool:
-    """Called from a Google Antigravity agent (j215 D3): any env key starting ANTIGRAVITY_, else (the env stripped) an
-    `agy` process above this one. The list is read only when the env says no; unreadable -> the env alone."""
-    if any(key.startswith('ANTIGRAVITY_') for key in env):
-        return True
-    rows = (processes or _process_rows)()
-    return rows is not None and agy_above(os.getpid() if pid is None else pid, rows) is not None
+def antigravity_env(env: Mapping[str, str]) -> bool:
+    """The env test (j215 D3): any key starting ANTIGRAVITY_."""
+    return any(key.startswith('ANTIGRAVITY_') for key in env)
+
+
+def _nearest_marker() -> str | None:
+    """'agy' or 'claude', whichever is nearest above this process; None: neither or unreadable. The seam tests
+    replace (conftest: None in every test)."""
+    import sessions_external  # lazy: sessions_external imports this module
+    return sessions_external.nearest_marker_above()
+
+
+def antigravity_caller(env: Mapping[str, str], nearest: Callable[[], str | None] | None = None) -> bool:
+    """Called from a Google Antigravity agent (j215 D3): the env test or an `agy` above, and no Claude Code nearer above
+    than the nearest `agy` (ruling 2026-11-29: Claude Code started in an Antigravity editor terminal may carry
+    ANTIGRAVITY_ keys). One cheap walk answers both; walk unreadable -> the env alone."""
+    found = (nearest or _nearest_marker)()
+    return found == 'agy' or (found != 'claude' and antigravity_env(env))
 
 
 def outside_allowed(args: argparse.Namespace) -> bool:
@@ -555,19 +565,22 @@ def outside_allowed(args: argparse.Namespace) -> bool:
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
                    pid: int | None = None) -> None:
     """Refuses a command only the user's terminal may run. First test: CLAUDE_CODE_SESSION_ID, set by a session (and
-    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); an
-    ANTIGRAVITY_ key. Then (F2) a Claude Code or `agy` process above this one: a child can drop the variable, not its
+    the coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); then an
+    ANTIGRAVITY_ key. Then (F2) an `agy` or Claude Code process above this one: a child can drop the variable, not its
     parents. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose parent has exited is
     cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or PSModulePath cannot
     blind it."""
-    if antigravity_caller(env, lambda: None):  # the env alone here: the list is read once, below
-        raise Refusal(OUTSIDE_VERBS)
     if 'CLAUDE_CODE_SESSION_ID' in env:
         raise Refusal(TERMINAL_ONLY)
-    rows = (processes or _process_rows)()
-    if antigravity_caller({}, lambda: rows, pid):
+    if antigravity_env(env):
         raise Refusal(OUTSIDE_VERBS)
-    if rows is not None and claude_above(os.getpid() if pid is None else pid, rows) is not None:
+    rows = (processes or _process_rows)()
+    if rows is None:
+        return
+    own = os.getpid() if pid is None else pid
+    if agy_above(own, rows) is not None:
+        raise Refusal(OUTSIDE_VERBS)
+    if claude_above(own, rows) is not None:
         raise Refusal(TERMINAL_ONLY)
 
 

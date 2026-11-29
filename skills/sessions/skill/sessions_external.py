@@ -23,6 +23,7 @@ from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
 from sessions_remote import is_holder
 from sessions_store import sanitize, title_of, TITLE_MAX, UNTITLED  # the store re-cleans each outside title it reads
+from sessions_strays import _short_name
 
 OPEN_PER_NAME = 20  # open externals (uncleared or cleared, not done or dropped: spec D3) one outside name may hold
 OPEN_PER_DB = 100  # open externals the whole project may hold
@@ -131,6 +132,11 @@ def _windows_created(pid: int) -> int | None:
 
 def _windows_parents() -> dict[int, int]:
     """pid -> parent pid for every process, from one Toolhelp32 snapshot."""
+    return {pid: parent for pid, (parent, _) in _windows_snapshot().items()}
+
+
+def _windows_snapshot() -> dict[int, tuple[int, str]]:
+    """pid -> (parent pid, exe file name) for every process, from one Toolhelp32 snapshot (~10 ms)."""
     import ctypes
     from ctypes import wintypes
 
@@ -151,17 +157,17 @@ def _windows_parents() -> dict[int, int]:
     snapshot = kernel32.CreateToolhelp32Snapshot(snapshot_processes, 0)
     if snapshot is None or snapshot == ctypes.c_void_p(-1).value:
         raise OSError('no process snapshot')
-    parents: dict[int, int] = {}
+    rows: dict[int, tuple[int, str]] = {}
     try:
         entry = ProcessEntry()
         entry.dwSize = ctypes.sizeof(ProcessEntry)
         more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
-            parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            rows[int(entry.th32ProcessID)] = (int(entry.th32ParentProcessID), str(entry.szExeFile))
             more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(snapshot)
-    return parents
+    return rows
 
 
 def _posix_parent(pid: int) -> int | None:
@@ -210,6 +216,95 @@ def in_process_chain(pid: int) -> bool:
         return False
     except Exception:  # ruling: any error -> False, never a crash in a gate
         return False
+
+
+# -- the nearest agy or Claude Code above this process (j215 D3 gate): one cheap walk, never the full lister ---------
+Hop = Callable[[int], 'tuple[int, str, int | None] | None']  # pid -> (parent pid, exe name, creation time | None)
+MAC_PS_SECONDS = 2
+
+
+def _stat_hop(text: str) -> tuple[int, str]:
+    """(ppid, comm) from /proc/<pid>/stat text; comm may hold spaces or ')': it ends at the last ')'."""
+    head, tail = text.rsplit(')', 1)
+    return int(tail.split()[1]), head.split('(', 1)[1]
+
+
+def _linux_hop(pid: int) -> tuple[int, str, int | None] | None:
+    try:
+        with open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace') as stat:
+            parent, name = _stat_hop(stat.read())
+    except OSError:
+        return None
+    return parent, name, None
+
+
+def _ps_table(text: str) -> dict[int, tuple[int, str, int | None]]:
+    """`ps -A -o pid=,ppid=,comm=` output -> pid -> (parent, program, None); a line that does not parse is skipped."""
+    table: dict[int, tuple[int, str, int | None]] = {}
+    for line in text.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2], None)
+    return table
+
+
+def _ancestry() -> tuple[Hop, bool]:
+    """This platform's hop and whether each hop checks creation times (Windows: a parent pid outlives its process
+    and may be reused). The seam tests replace. Raises on an unknown platform or an unreadable table."""
+    if sys.platform == 'win32':
+        rows = _windows_snapshot()
+
+        def windows_hop(pid: int) -> tuple[int, str, int | None] | None:
+            return (rows[pid][0], rows[pid][1], _windows_created(pid)) if pid in rows else None
+        return windows_hop, True
+    if sys.platform.startswith('linux'):
+        return _linux_hop, False
+    if sys.platform == 'darwin':
+        ran = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,comm='], capture_output=True, text=True,
+                             timeout=MAC_PS_SECONDS)
+        if ran.returncode != 0:
+            raise OSError('ps failed')
+        return _ps_table(ran.stdout).get, False
+    raise OSError(f'no process walk on {sys.platform}')
+
+
+def _marker(name: str) -> str | None:
+    # Claude Code by name only: a snapshot holds no command line, so a `node` running Claude Code is not seen
+    short = _short_name(name)
+    return short if short in ('agy', 'claude') else None
+
+
+def nearest_marker(start: int, hop: Hop, check_created: bool) -> str | None:
+    """'agy' or 'claude': whichever comes first above `start` (itself excluded); None: neither, `start` unknown, or the
+    chain breaks (parent unreadable, created after its child when `check_created`, a loop, CHAIN_HOPS_MAX hops)."""
+    current = hop(start)
+    seen = {start}
+    for _ in range(CHAIN_HOPS_MAX):
+        if current is None:
+            return None
+        parent_pid, _, created = current
+        if parent_pid <= 0 or parent_pid in seen:
+            return None
+        parent = hop(parent_pid)
+        if parent is None:
+            return None
+        if check_created and (created is None or parent[2] is None or parent[2] > created):
+            return None  # a reused pid: that process is no ancestor
+        found = _marker(parent[1])
+        if found is not None:
+            return found
+        seen.add(parent_pid)
+        current = parent
+    return None
+
+
+def nearest_marker_above() -> str | None:
+    """`nearest_marker` from this process on this platform; any error -> None (the gate then trusts the env alone)."""
+    try:
+        hop, check_created = _ancestry()
+        return nearest_marker(os.getpid(), hop, check_created)
+    except Exception:  # ruling: any error -> not found, never a crash in a gate
+        return None
 
 
 # -- the commands: external (the registry), send --external (work in) ------------------------------------------------
