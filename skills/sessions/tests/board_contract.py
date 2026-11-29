@@ -11,7 +11,15 @@ PRIMITIVES = {'string': str, 'number': (int, float), 'boolean': bool}
 # j161 ruling R6: fields sessions.py writes before board.ts has them, by parent and field (`_ahead`: a board under
 # another type, `here`'s session too), typed here until then; once board.ts names a field, board.ts's type is the one
 # checked.
-AHEAD: dict[str, tuple] = {}
+_TEXT_OR_NULL = ('union', [('ref', 'string'), ('ref', 'null')])
+AHEAD: dict[str, tuple] = {
+    # spec D2 [I1]: bound Antigravity rows beside sessions[]; the mod renders them in a later task
+    'Board.antigravity': ('array', ('object', {
+        'name': (False, ('ref', 'string')), 'id': (False, ('ref', 'string')), 'status': (False, _TEXT_OR_NULL),
+        'seenAt': (False, _TEXT_OR_NULL), 'busy': (False, ('ref', 'boolean')),
+        'quietSeconds': (False, ('union', [('ref', 'number'), ('ref', 'null')])), 'open': (False, ('ref', 'number')),
+        'place': (False, _TEXT_OR_NULL)})),
+}
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 
 
