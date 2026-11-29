@@ -1,7 +1,7 @@
 {
-  "_comment": "Template; install_probe.py drops this key and fills {python}, {script}, {probe_dir}. Follows the automation builtin skill's sidecar.json (snake_case fields, restart_policy lowercase, agent_permissions.access_grants, absolute paths). unverified: a plain command sidecar's fields (command + args instead of builtin schedule), and whether agentapi needs the grant below.",
+  "_comment": "Template; install_probe.py drops this key and fills {python}, {script}, {probe_dir}. Follows the automation builtin skill's sidecar.json (snake_case fields, restart_policy lowercase, agent_permissions.access_grants, absolute paths; -B: no __pycache__ in the installed folder). unverified: a plain command sidecar's fields (command + args instead of builtin schedule), and whether agentapi needs the grant below.",
   "command": "{python}",
-  "args": ["{script}", "{probe_dir}"],
+  "args": ["-B", "{script}", "{probe_dir}"],
   "restart_policy": "always",
   "display_name": "CIDE probe",
   "description": "CIDE probe: logs a heartbeat and sends one wake message when asked. Temporary.",

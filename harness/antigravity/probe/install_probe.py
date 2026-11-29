@@ -5,10 +5,13 @@ sidecar and a PROMPT.md for the owner; never touches plugins/cide.
   python install_probe.py --home <home> --remove   delete every recorded file and the record (--keep-logs keeps logs)
 Layout under <home>/.gemini: config/plugins/cide-probe/{plugin.json,hooks.json,scripts/probe_hook.py},
 config/sidecars/cide-probe/{sidecar.json,probe_sidecar.py,probe_hook.py}, cide/probe/{PROMPT.md,installed.json} plus
-the logs and flag files the probe makes. A symlink on any target path refuses with nothing written."""
+the logs and flag files the probe makes. A symlink or junction on any target path refuses with nothing written.
+plugin.json follows agy-customizations/docs/plugins.md (name, displayName, description, version). The sessions.py
+path in PROMPT.md is <CLAUDE_CONFIG_DIR when set at install time, else <home>/.claude>/skills/sessions/sessions.py."""
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -62,7 +65,7 @@ def _json_bytes(data):
     return (json.dumps(data, indent=2) + '\n').encode('utf-8')  # no BOM: Antigravity v2.33 fixed BOM only on read
 
 
-def plan(home, cide, python):
+def plan(home, cide, python, claude_config=None):
     """{absolute path: bytes} for every file the probe installs, the record last. Pure: writes nothing."""
     home, cide = Path(home), Path(cide)
     gemini = home / '.gemini'
@@ -71,7 +74,8 @@ def plan(home, cide, python):
     probe = gemini / 'cide' / 'probe'
     hook_script = (plugin / 'scripts' / 'probe_hook.py').as_posix()
     sidecar_script = (sidecar / 'probe_sidecar.py').as_posix()
-    claude_sessions = (home / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
+    config = Path(claude_config or os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude')
+    claude_sessions = (config / 'skills' / 'sessions' / 'sessions.py').as_posix()
     values = {'command': hook_command(python, hook_script), 'python': python, 'script': sidecar_script,
               'probe_dir': probe.as_posix()}
     plugin_json = {'name': PLUGIN_ID, 'displayName': 'CIDE probe',
@@ -97,7 +101,14 @@ def plan(home, cide, python):
 
 
 def _is_link(path):
-    return path.is_symlink() or (hasattr(os.path, 'isjunction') and os.path.isjunction(path))
+    """Symlink or junction. os.path.isjunction exists from Python 3.12; before that a path whose realpath differs from
+    its abspath (a junction resolves to its target) counts. Only called on folders below home, so a short-name or
+    case difference above it cannot trip it."""
+    if path.is_symlink():
+        return True
+    if hasattr(os.path, 'isjunction'):
+        return os.path.isjunction(path)
+    return os.path.realpath(path) != os.path.abspath(path)
 
 
 def check_links(home, paths):
@@ -136,22 +147,24 @@ def apply(home, files):
 
 
 def remove(home, keep_logs=False):
-    """Deletes every recorded path under <home>/.gemini, the record, the probe's logs and flags, empty folders."""
+    """Deletes every recorded path under <home>/.gemini (`..` resolved first), the record, the probe's logs and flags,
+    __pycache__ folders a run left, then the emptied probe folders. Returns the removed paths; None when no record."""
     home = Path(home)
     gemini = home / '.gemini'
     probe = gemini / 'cide' / 'probe'
     record = probe / RECORD
     check_links(home, [record])
     if not record.exists():
-        return []
+        return None
     try:
         listed = json.loads(record.read_text(encoding='utf-8')).get('paths', [])
     except (OSError, ValueError):
         raise ProbeRefusal('the record is unreadable: nothing removed.')
     targets = []
+    inside = Path(os.path.normpath(os.path.abspath(gemini)))
     for item in listed:
-        path = Path(item)
-        if gemini not in path.parents:
+        path = Path(os.path.normpath(os.path.abspath(item)))  # `..` resolved before the check
+        if inside not in path.parents:
             raise ProbeRefusal(f'the record names {item}, outside {gemini}: nothing removed.')
         targets.append(path)
     check_links(home, targets)
@@ -162,11 +175,26 @@ def remove(home, keep_logs=False):
             path.unlink()
             removed.append(path)
     config = gemini / 'config'
-    for folder in (config / 'plugins' / PLUGIN_ID / 'scripts', config / 'plugins' / PLUGIN_ID,
-                   config / 'sidecars' / PLUGIN_ID, probe):
-        if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+    plugin, sidecar = config / 'plugins' / PLUGIN_ID, config / 'sidecars' / PLUGIN_ID
+    for folder in (plugin / 'scripts', plugin, sidecar):  # bytecode a run wrote: not recorded, still ours
+        cache = folder / '__pycache__'
+        if cache.is_dir() and not _is_link(cache):
+            shutil.rmtree(cache)
+    for folder in (plugin / 'scripts', plugin, sidecar, config / 'sidecars', probe, gemini / 'cide'):
+        if folder.is_dir() and not _is_link(folder) and not any(folder.iterdir()):
             folder.rmdir()
     return removed
+
+
+def visible_probe_files(home):
+    """Probe files that exist under <home>/.gemini, recorded or not (for a remove with no record)."""
+    gemini = Path(home) / '.gemini'
+    found = []
+    for folder in (gemini / 'config' / 'plugins' / PLUGIN_ID, gemini / 'config' / 'sidecars' / PLUGIN_ID,
+                   gemini / 'cide' / 'probe'):
+        if folder.is_dir() and not _is_link(folder):
+            found.extend(path for path in sorted(folder.rglob('*')) if path.is_file())
+    return found
 
 
 def main(argv=None):
@@ -182,6 +210,11 @@ def main(argv=None):
     try:
         if args.remove:
             removed = remove(home, args.keep_logs)
+            if removed is None:
+                seen = visible_probe_files(home)
+                print('nothing is recorded (no installed.json): nothing removed.'
+                      + (f' Probe files seen, left alone: {", ".join(p.as_posix() for p in seen)}' if seen else ''))
+                return 0
             print(f'removed {len(removed)} file(s)')
             return 0
         files = plan(home, Path(args.cide), args.python or default_python())
