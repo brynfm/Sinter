@@ -1,0 +1,237 @@
+"""harness/antigravity/probe: names-only logging, flag-driven replies, fail modes, installer, sidecar (j215 T1).
+Every test uses a temp home or probe folder: never the real ~/.gemini or ~/.claude."""
+import io
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helpers import ROOT
+
+PROBE = ROOT / 'harness' / 'antigravity' / 'probe'
+sys.path.insert(0, str(PROBE))
+import install_probe  # noqa: E402
+import probe_hook  # noqa: E402
+import probe_sidecar  # noqa: E402
+
+EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'PreInvocation', 'PostInvocation', 'Stop')
+PYTHON = 'C:/Program Files/Python/python.exe'
+
+
+def run_hook(event, payload, folder, env_extra=None, raw=None):
+    """probe_hook.main in process; (exit code, stdout text, sleeps)."""
+    out, sleeps = io.StringIO(), []
+    env = {'CIDE_PROBE_DIR': str(folder), 'PATH': 'x', **(env_extra or {})}
+    code = probe_hook.main(['probe_hook.py', event], stdin=json.dumps(payload) if raw is None else raw, env=env,
+                           out=out, sleep=sleeps.append)
+    return code, out.getvalue(), sleeps
+
+
+def test_record_holds_names_only():
+    payload = {'conversationId': 'c1', 'lastUserInput': 'SECRET-IN',
+               'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'SECRET-CMD'}}}
+    env = {'ANTIGRAVITY_CSRF_TOKEN': 'SECRET-TOK', 'PATH': 'x'}
+    line = json.dumps(probe_hook.record('PreToolUse', payload, env, ['agy.exe'], 10.0, 10.25))
+    for held in ('run_command', 'c1', 'ANTIGRAVITY_CSRF_TOKEN', 'lastUserInput', 'agy.exe'):
+        assert held in line
+    for secret in ('SECRET-IN', 'SECRET-CMD', 'SECRET-TOK'):
+        assert secret not in line
+    assert json.loads(line)['duration_ms'] == 250.0
+
+
+def test_main_logs_no_value_to_disk(tmp_path):
+    payload = {'conversationId': 'c1', 'lastUserInput': 'SECRET-IN', 'workspacePaths': ['C:/SECRET-PATH'],
+               'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'SECRET-CMD'}}}
+    code, out, _ = run_hook('PreToolUse', payload, tmp_path, {'ANTIGRAVITY_CSRF_TOKEN': 'SECRET-TOK'})
+    logged = (tmp_path / 'hook.log').read_text(encoding='utf-8')
+    assert (code, out) == (0, '')
+    assert 'ANTIGRAVITY_CSRF_TOKEN' in logged and '"outcome": "empty"' in logged
+    assert not any(secret in logged for secret in ('SECRET-IN', 'SECRET-CMD', 'SECRET-TOK', 'SECRET-PATH'))
+
+
+def test_ancestor_names_is_a_list_of_names():
+    names = probe_hook.ancestor_names()
+    assert isinstance(names, list) and all(isinstance(name, str) for name in names)
+
+
+@pytest.mark.parametrize('event', ['SessionStart', 'PreInvocation'])
+def test_reply_injects_only_when_flagged(event):
+    text = probe_hook.reply(event, {}, {'inject-on'})
+    assert 'injectSteps' in json.loads(text)
+    assert probe_hook.reply(event, {}, set()) == ''
+    assert probe_hook.reply('Stop', {}, {'inject-on'}) == ''
+
+
+def test_reply_denies_the_probe_file():
+    def write(path, name='write_to_file'):
+        return {'toolCall': {'name': name, 'args': {'TargetFile': path, 'CodeContent': 'x'}}}
+
+    denied = json.loads(probe_hook.reply('PreToolUse', write('C:/Dev/CIDE/cide-probe-deny.txt'), set()))
+    assert denied['decision'] == 'deny'
+    assert probe_hook.reply('PreToolUse', write('C:/Dev/CIDE/other.txt'), set()) == ''
+    assert probe_hook.reply('PreToolUse', write('cide-probe-deny.txt', 'view_file'), set()) == ''
+
+
+def fail_payload(command):
+    return {'conversationId': 'c1', 'toolCall': {'name': 'run_command', 'args': {'CommandLine': command}}}
+
+
+@pytest.mark.parametrize('flag, check', [
+    ('fail-timeout', lambda code, out, sleeps: (code, out) == (0, '') and sleeps and sleeps[0] > 5),
+    ('fail-exit1', lambda code, out, sleeps: code == 1 and out == '' and not sleeps),
+    ('fail-junk', lambda code, out, sleeps: code == 0 and out and not out.lstrip().startswith(('{', '[')))])
+def test_fail_modes(tmp_path, flag, check):
+    (tmp_path / flag).write_text('', encoding='utf-8')
+    assert check(*run_hook('PreToolUse', fail_payload('echo cide-probe-fail now'), tmp_path))
+    # a command without the mark, or another tool, is left alone
+    assert run_hook('PreToolUse', fail_payload('echo hello'), tmp_path) == (0, '', [])
+    other = {'toolCall': {'name': 'view_file', 'args': {'CommandLine': 'cide-probe-fail'}}}
+    assert run_hook('PreToolUse', other, tmp_path) == (0, '', [])
+
+
+def test_hook_never_raises(tmp_path):
+    blocker = tmp_path / 'a-file'
+    blocker.write_text('x', encoding='utf-8')
+    assert run_hook('SessionStart', {}, tmp_path, raw='{not json')[:2] == (0, '')
+    assert run_hook('SessionStart', {}, blocker / 'sub', raw='[1, 2]')[:2] == (0, '')  # unwritable log folder
+    ran = subprocess.run([sys.executable, str(PROBE / 'probe_hook.py'), 'PreToolUse'], input=b'\xff\xfe junk',
+                         capture_output=True, env={**os.environ, 'CIDE_PROBE_DIR': str(blocker / 'x')}, timeout=60)
+    assert (ran.returncode, ran.stdout) == (0, b'')
+
+
+def tree(home):
+    return {p.relative_to(home).as_posix() for p in home.rglob('*') if p.is_file()}
+
+
+def test_install_plan_apply_rerun_remove(tmp_path, capsys):
+    home = tmp_path / 'home'
+    bystander = home / '.gemini' / 'config' / 'plugins' / 'cide' / 'x'
+    bystander.parent.mkdir(parents=True)
+    bystander.write_text('keep', encoding='utf-8')
+    before = tree(home)
+    files = install_probe.plan(home, ROOT, PYTHON)
+    names = {p.relative_to(home / '.gemini').as_posix() for p in files}
+    assert {'config/plugins/cide-probe/plugin.json', 'config/plugins/cide-probe/hooks.json',
+            'config/plugins/cide-probe/scripts/probe_hook.py', 'config/sidecars/cide-probe/sidecar.json',
+            'config/sidecars/cide-probe/probe_sidecar.py', 'cide/probe/installed.json'} <= names
+    assert not any(name.startswith('config/plugins/cide/') for name in names)
+
+    argv = ['--home', str(home), '--python', PYTHON]
+    assert install_probe.main(argv) == 0  # plan only
+    assert tree(home) == before
+
+    assert install_probe.main(argv + ['--apply']) == 0
+    written = tree(home) - before
+    assert len(written) == len(files)
+    stamps = {p: p.stat().st_mtime_ns for p in files}
+    capsys.readouterr()
+    assert install_probe.main(argv + ['--apply']) == 0
+    assert 'nothing to write' in capsys.readouterr().out
+    assert {p: p.stat().st_mtime_ns for p in files} == stamps
+    record = json.loads((home / '.gemini' / 'cide' / 'probe' / 'installed.json').read_text(encoding='utf-8'))
+    assert (home / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'plugin.json').as_posix() in record['paths']
+    assert not any(data.startswith(b'\xef\xbb\xbf') for data in files.values())
+
+    (home / '.gemini' / 'cide' / 'probe' / 'hook.log').write_text('{}', encoding='utf-8')
+    assert install_probe.main(['--home', str(home), '--remove']) == 0
+    assert tree(home) == before
+    assert bystander.read_text(encoding='utf-8') == 'keep'
+
+
+def test_install_refuses_a_symlinked_target(tmp_path):
+    home = tmp_path / 'home'
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    plugins = home / '.gemini' / 'config' / 'plugins'
+    plugins.mkdir(parents=True)
+    link = plugins / 'cide-probe'
+    try:
+        os.symlink(elsewhere, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        made = os.name == 'nt' and subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(elsewhere)],
+                                                  capture_output=True).returncode == 0  # junction: no privilege
+        if not made:
+            pytest.skip('neither symlinks nor junctions can be made here')
+    before = tree(home)
+    assert install_probe.main(['--home', str(home), '--python', PYTHON, '--apply']) == 2
+    assert tree(home) == before and not list(elsewhere.iterdir())
+
+
+def test_remove_refuses_a_record_outside_the_home(tmp_path):
+    home = tmp_path / 'home'
+    victim = tmp_path / 'victim.txt'
+    victim.write_text('keep', encoding='utf-8')
+    record = home / '.gemini' / 'cide' / 'probe' / 'installed.json'
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({'paths': [victim.as_posix()]}), encoding='utf-8')
+    assert install_probe.main(['--home', str(home), '--remove']) == 2
+    assert victim.exists() and record.exists()
+
+
+def test_hooks_template_names_all_six_events(tmp_path):
+    files = install_probe.plan(tmp_path, ROOT, PYTHON)
+    hooks = json.loads(files[tmp_path / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'hooks.json'])
+    assert list(hooks) == ['cide-probe']
+    script = (tmp_path / '.gemini' / 'config' / 'plugins' / 'cide-probe' / 'scripts' / 'probe_hook.py').as_posix()
+    for event in EVENTS:
+        entries = hooks['cide-probe'][event]
+        handlers = entries[0]['hooks'] if event in ('PreToolUse', 'PostToolUse') else entries
+        assert len(handlers) == 1
+        assert handlers[0]['command'] == f'{install_probe.hook_command(PYTHON, script)} {event}'
+        assert handlers[0]['timeout'] == 5 and handlers[0]['type'] == 'command'
+    assert '{command}' not in json.dumps(hooks)
+
+
+def test_prompt_and_sidecar_are_filled(tmp_path):
+    files = install_probe.plan(tmp_path, ROOT, PYTHON)
+    prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT.md'].decode('utf-8')
+    sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
+    assert f'command({PYTHON} {sessions})' in prompt and f'{PYTHON} --version' in prompt
+    assert 'cide-probe-deny.txt' in prompt and '{' not in prompt.replace('{}', '')
+    sidecar = json.loads(files[tmp_path / '.gemini' / 'config' / 'sidecars' / 'cide-probe' / 'sidecar.json'])
+    assert sidecar['command'] == PYTHON and sidecar['args'][0].endswith('cide-probe/probe_sidecar.py')
+    assert '_comment' not in sidecar
+
+
+def fake_agentapi(folder, log):
+    folder.mkdir()
+    if os.name == 'nt':
+        (folder / 'agentapi.cmd').write_text(f'@echo off\r\necho %* >> "{log}"\r\nexit /b 0\r\n', encoding='utf-8')
+    else:
+        script = folder / 'agentapi'
+        script.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 0\n', encoding='utf-8')
+        script.chmod(0o755)
+
+
+def test_sidecar_logs_names_and_exit_codes(tmp_path, monkeypatch):
+    bin_dir, folder, calls = tmp_path / 'bin', tmp_path / 'probe', tmp_path / 'calls.txt'
+    fake_agentapi(bin_dir, calls)
+    folder.mkdir()
+    (folder / 'wake-target').write_text('c1\n', encoding='utf-8')
+    monkeypatch.setenv('PATH', str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
+    ticks = iter(range(100, 200))
+    probe_sidecar.run(folder, loops=1, clock=lambda: float(next(ticks)), sleep=lambda seconds: None,
+                      env={'ANTIGRAVITY_CSRF_TOKEN': 'SECRET-TOK'})
+    sent = calls.read_text(encoding='utf-8').split()
+    assert sent[:2] == ['send-message', 'c1'] and sent.count('send-message') == 1
+    lines = [json.loads(line) for line in (folder / 'sidecar.log').read_text(encoding='utf-8').splitlines()]
+    kinds = [line['kind'] for line in lines]
+    assert kinds == ['start', 'heartbeat', 'wake']
+    assert lines[2]['exit_code'] == 0 and lines[2]['conversation'] == 'c1'
+    logged = (folder / 'sidecar.log').read_text(encoding='utf-8')
+    assert 'CIDE probe wake' not in logged and 'SECRET-TOK' not in logged and 'ANTIGRAVITY_CSRF_TOKEN' in logged
+    assert not (folder / 'wake-target').exists()
+    probe_sidecar.run(folder, loops=1, clock=lambda: float(next(ticks)), sleep=lambda seconds: None, env={})
+    assert calls.read_text(encoding='utf-8').split().count('send-message') == 1  # no target left: no second call
+
+
+def test_sidecar_missing_agentapi_is_logged_not_raised(tmp_path, monkeypatch):
+    folder = tmp_path / 'probe'
+    folder.mkdir()
+    (folder / 'wake-target').write_text('c1', encoding='utf-8')
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    probe_sidecar.loop_once(folder, clock=lambda: 1.0)
+    wake = json.loads((folder / 'sidecar.log').read_text(encoding='utf-8').splitlines()[-1])
+    assert wake['exit_code'] is None and wake['error'] == 'FileNotFoundError'
