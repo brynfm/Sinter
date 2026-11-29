@@ -1,13 +1,13 @@
 """Installs / removes the CIDE probe (S0a) into an Antigravity home. Temporary: the probe plugin `cide-probe`, its
-sidecar and a PROMPT.md for the owner; never touches plugins/cide.
+sidecar and PROMPT.md, PROMPT-L1.md for the owner; never touches plugins/cide.
   python install_probe.py --home <home>            plan only (what would be written)
   python install_probe.py --home <home> --apply    write; a rerun writes nothing
   python install_probe.py --home <home> --remove   delete every recorded file and the record (--keep-logs keeps logs)
 Layout under <home>/.gemini: config/plugins/cide-probe/{plugin.json,hooks.json,scripts/probe_hook.py},
-config/sidecars/cide-probe/{sidecar.json,probe_sidecar.py,probe_hook.py}, cide/probe/{PROMPT.md,installed.json} plus
-the logs and flag files the probe makes. A symlink or junction on any target path refuses with nothing written.
+config/sidecars/cide-probe/{sidecar.json,probe_sidecar.py,probe_hook.py},
+cide/probe/{PROMPT.md,PROMPT-L1.md,installed.json} plus the logs and flag files the probe makes. A symlink or junction on any target path refuses with nothing written.
 plugin.json follows agy-customizations/docs/plugins.md (name, displayName, description, version). The sessions.py
-path in PROMPT.md is <CLAUDE_CONFIG_DIR when set at install time, else <home>/.claude>/skills/sessions/sessions.py."""
+path in the prompts is <CLAUDE_CONFIG_DIR when set at install time, else <home>/.claude>/skills/sessions/sessions.py."""
 import argparse
 import json
 import os
@@ -81,11 +81,17 @@ def plan(home, cide, python, claude_config=None):
     plugin_json = {'name': PLUGIN_ID, 'displayName': 'CIDE probe',
                    'description': 'Temporary CIDE probe: logs hook behaviour by name. Remove after the check.',
                    'version': '0.0.0-probe'}
-    prompt = _text(cide, 'PROMPT.md')
     allow_rule = f'command({python} {claude_sessions})'  # unverified: path form and quoting of a Windows command rule
-    for key, value in {'allow_rule': allow_rule, 'python': python, 'sessions': claude_sessions,
-                       'probe_dir': probe.as_posix()}.items():
-        prompt = prompt.replace('{' + key + '}', value)
+    prompt_values = {'allow_rule': allow_rule, 'python': python, 'sessions': claude_sessions,
+                     'probe_dir': probe.as_posix(), 'cide': cide.as_posix(),
+                     'sessions_command': f'{python} {claude_sessions}'}
+
+    def prompt_text(name):
+        text = _text(cide, name)
+        for key, value in prompt_values.items():
+            text = text.replace('{' + key + '}', value)
+        return text
+
     files = {
         plugin / 'plugin.json': _json_bytes(plugin_json),
         plugin / 'hooks.json': _json_bytes(_fill(json.loads(_text(cide, 'hooks.json')), values)),
@@ -93,7 +99,8 @@ def plan(home, cide, python, claude_config=None):
         sidecar / 'sidecar.json': _json_bytes(_fill(json.loads(_text(cide, 'sidecar.json')), values)),
         sidecar / 'probe_sidecar.py': _text(cide, 'probe_sidecar.py').encode('utf-8'),
         sidecar / 'probe_hook.py': _text(cide, 'probe_hook.py').encode('utf-8'),
-        probe / 'PROMPT.md': prompt.encode('utf-8'),
+        probe / 'PROMPT.md': prompt_text('PROMPT.md').encode('utf-8'),
+        probe / 'PROMPT-L1.md': prompt_text('PROMPT-L1.md').encode('utf-8'),
     }
     record = {'paths': sorted(path.as_posix() for path in files)}
     files[probe / RECORD] = _json_bytes(record)

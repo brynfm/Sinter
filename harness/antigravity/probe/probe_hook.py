@@ -1,7 +1,8 @@
 """CIDE probe hook for Antigravity (S0a): logs NAMES only, never values, to learn how hooks behave (stdlib only).
 Follows agy-customizations/docs/hooks.md (Antigravity builtin skill): JSON on stdin, JSON on stdout, camelCase.
 Logs: event, payload key names, tool name, env variable NAMES, conversation id, ancestor process names, duration,
-outcome. Never: lastUserInput, tool args values, env values, paths.
+start_ms (own process start to body start; Windows only), bypass_sandbox (tool args hold a BypassSandbox key: the
+value is never read), outcome. Never: lastUserInput, tool args values, env values, paths.
 Behaviour switches = empty flag files in the probe folder (CIDE_PROBE_DIR, else <home>/.gemini/cide/probe):
   inject-on -> SessionStart/PreInvocation print injectSteps; fail-timeout / fail-exit1 / fail-junk -> misbehave on a
   run_command whose command holds `cide-probe-fail`. PreToolUse on a write tool naming `cide-probe-deny.txt` -> deny.
@@ -53,10 +54,44 @@ def _command_of(payload):
     return next((args[key] for key in COMMAND_KEYS if isinstance(args.get(key), str)), '')
 
 
+FILETIME_EPOCH_OFFSET = 116444736000000000  # 100 ns ticks from 1601-01-01 to 1970-01-01
+
+
+def process_created_at():
+    """This process's creation time as epoch seconds: Windows GetProcessTimes via ctypes; None elsewhere or on error."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = getattr(ctypes, 'WinDLL')('kernel32', use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        created, spent_exit, spent_kernel, spent_user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel.GetProcessTimes(kernel.GetCurrentProcess(), ctypes.byref(created), ctypes.byref(spent_exit),
+                                      ctypes.byref(spent_kernel), ctypes.byref(spent_user)):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        return (ticks - FILETIME_EPOCH_OFFSET) / 10_000_000
+    except Exception:
+        return None
+
+
+def process_start_ms(body_started):
+    """Milliseconds from this process's start to `body_started` (epoch seconds); None when unknown or negative."""
+    created = process_created_at()
+    if created is None:
+        return None
+    elapsed = (body_started - created) * 1000
+    return round(elapsed, 1) if elapsed >= 0 else None
+
+
 def record(event, payload, env, ancestors, started, now):
     """The log line: names only."""
     payload = payload if isinstance(payload, dict) else {}
     tool = _tool_call(payload).get('name')
+    call = _tool_call(payload)
     conversation = payload.get('conversationId')
     return {
         't': now,
@@ -68,6 +103,8 @@ def record(event, payload, env, ancestors, started, now):
         'env_names': sorted(str(key) for key in env),
         'ancestors': list(ancestors),
         'duration_ms': round((now - started) * 1000, 1),
+        'start_ms': process_start_ms(started),
+        'bypass_sandbox': ('BypassSandbox' in _args(payload)) if call else None,  # the key only, never its value
     }
 
 
