@@ -357,7 +357,8 @@ AG_SKILL_BODY_CAP = 24000  # Antigravity loads only this many bytes of a SKILL.m
 
 def _skill_body_size(skill_file: Path) -> int:
     data = skill_file.read_bytes().replace(b'\r\n', b'\n')
-    assert data.startswith(b'---\n'), skill_file
+    assert data.startswith(b'---\n'), f'{skill_file}: no frontmatter'
+    assert b'\n---\n' in data, f'{skill_file}: frontmatter never closes'
     return len(data.split(b'\n---\n', 1)[1])
 
 
@@ -370,6 +371,7 @@ def test_every_skill_installed_for_antigravity_fits_its_skill_cap():
         for pack in listing.get('third_party', []):
             folders += sorted(path for path in (ROOT / 'third-party' / pack).iterdir() if path.is_dir())
         assert folders, machine.name
+        folders += sorted(path for path in (ROOT / 'harness' / 'antigravity' / 'skills').iterdir() if path.is_dir())
         for folder in folders:
             size = _skill_body_size(folder / 'SKILL.md')
             if size > AG_SKILL_BODY_CAP:

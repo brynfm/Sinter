@@ -3,7 +3,7 @@
 Origin: https://github.com/blader/humanizer. Upstream commit a32f24407364c74c812b43c15926d638bee1e072 (v4.0.0
 plus unreleased changes), `SKILL.md` copied on 2026-11-26 (one local change, below) as `humanizer/SKILL.md`.
 Licence: LICENSE beside this file (MIT).
-Upstream paths: SKILL.md -> humanizer/SKILL.md; SKILL.md (§12-§26) -> humanizer/more-patterns.md
+Upstream paths: SKILL.md -> humanizer/SKILL.md
 Why a copy: every machine takes it (`machines/*.json` `third_party`), including those whose policy blocks
 marketplaces; an upstream change reaches the machines only through a refresh here.
 
@@ -32,5 +32,6 @@ Claude (handoffs, plans, specs, memory, comments) never is: it turns the terse f
 
 ## Refresh
 
-By hand: fetch `SKILL.md` and `LICENSE` at a newer upstream commit, copy them over, re-apply the local changes (re-split as in Local changes),
-update the commit above, run `tests/test_third_party.py`.
+By hand: fetch `SKILL.md` and `LICENSE` at a newer upstream commit, copy them over, re-apply the local changes
+(the split included: `humanizer/more-patterns.md` is never upstream's), update the commit above, run
+`tests/test_third_party.py`.
