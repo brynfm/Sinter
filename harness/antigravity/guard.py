@@ -1,12 +1,19 @@
 """CIDE's command guard for Antigravity: a PreToolUse hook on run_command (stdlib only, Python 3.10+).
 Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reason": ...}; otherwise nothing (never
-"allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell only; Windows allows all.
+"allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell on Linux/macOS; on Windows
+the agent's shell is PowerShell (cmd also parsed): windows_segments splits it, G5 does not run there.
 Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
 of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
-G7 sessions.py: only the inbox verbs (inbox, send --external, external with no argument beyond flags); G8 no change
-to the Claude session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID) by assignment, export, unset or env.
+G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, external with no argument beyond
+flags); G8 no change to the session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID, any ANTIGRAVITY_ name, any
+case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item Env:, SetEnvironmentVariable (D8: an
+agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
+beyond --version/--help, on every platform: agentapi is reachable from the agent's shell.
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
+import base64
+import fnmatch
 import json
+import ntpath
 import posixpath
 import re
 import shlex
@@ -21,9 +28,11 @@ STDIN_REDIRECTS = {'<', '<<', '<<<'}
 HEREDOCS = {'<<', '<<<'}
 PYTHON_NAME = re.compile(r'^((python|pypy)[0-9.]*w?|py)$')
 PYTHON_FLAGS = set('bBdEOPqsSuvxI')
-SESSION_ENV = 'CLAUDE_CODE_SESSION_ID|CLAUDE_PID'
-ENV_ASSIGNMENT = re.compile(rf'^({SESSION_ENV})=')
-ENV_NAMING = re.compile(rf'^(?:-u|--unset=)?({SESSION_ENV})(?:=.*)?$')
+SESSION_ENV = r'CLAUDE_CODE_SESSION_ID|CLAUDE_PID|ANTIGRAVITY_\w*'
+ENV_ASSIGNMENT = re.compile(rf'^({SESSION_ENV})=', re.I)
+ENV_NAMING = re.compile(rf'^(?:-u|--unset=)?({SESSION_ENV})(?:=.*)?$', re.I)
+ENV_OPTIONS_WITH_VALUE = {'-u', '-C', '-S', '--unset', '--chdir', '--split-string'}
+ENV_CLEARS = re.compile(r'^-[^SuC-]*i')  # `-i`, `-vi`: env with an empty environment
 ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local', 'set'}
 SESSIONS_SCRIPT = 'sessions.py'
 MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
@@ -45,6 +54,8 @@ def command_of(payload):
     if command is None:
         return None
     cwd = next((args[key] for key in CWD_KEYS if isinstance(args.get(key), str)), None)
+    if cwd is None and isinstance(payload.get('cwd'), str):
+        cwd = payload['cwd']
     if cwd is None:
         workspaces = payload.get('workspacePaths')
         if isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str):
@@ -91,9 +102,20 @@ def segments(command):
     return result
 
 
-def python_refusal(argv, stdin):
+PROGRAM_SUFFIX = re.compile(r'\.(exe|bat|cmd|com)$')
+
+
+def program_name(arg, windows=False):
+    """The command a path names: Windows paths split on backslash and slash, ignore case and the .exe/.bat/.cmd
+    suffix."""
+    if not windows:
+        return posixpath.basename(arg)
+    return PROGRAM_SUFFIX.sub('', ntpath.basename(arg).lower())
+
+
+def python_refusal(argv, stdin, windows=False):
     """G1: an interpreter started with no program opens a prompt the call cannot answer."""
-    name = posixpath.basename(argv[0])
+    name = program_name(argv[0], windows)
     if not PYTHON_NAME.match(name):
         return None
     index = 1
@@ -259,6 +281,11 @@ VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
 WHITESPACE = re.compile(r'\s')
 
 
+ENV_REFUSAL = ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session, and every ANTIGRAVITY_ '
+               'variable marks an Antigravity chat; this harness never sets, clears, exports or unsets them (env -i '
+               'clears them all). Name yourself with the --external flag of the inbox verbs.')
+
+
 def env_refusal(argv):
     """G8: this harness must not set, export or unset the Claude session identity (a forged one reads or sends as
     another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change. An assignment-shaped word
@@ -276,37 +303,279 @@ def env_refusal(argv):
     if not changes and setter_at < len(argv):
         changes = any(ENV_NAMING.match(arg) and counts(index, arg) for index, arg in enumerate(argv[setter_at + 1:],
                                                                                               start=setter_at + 1))
-    if not changes:
-        return None
-    return ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session; this harness never sets, '
-            'exports or unsets them. Name yourself with the --external flag of the inbox verbs.')
+        changes = changes or (posixpath.basename(argv[setter_at]) == 'env' and _env_clears(argv[setter_at + 1:]))
+    return ENV_REFUSAL if changes else None
 
 
-def sessions_refusal(argv):
-    """G7: this harness runs only the inbox verbs of sessions.py: inbox; send with --external; external listing.
+def _env_clears(args):
+    """`env -i ...` / `env - ...`: runs the command with an empty environment, the identity variables gone."""
+    words = iter(args)
+    for arg in words:
+        if arg in ENV_OPTIONS_WITH_VALUE:
+            next(words, None)
+        elif arg in ('-', '--ignore-environment') or ENV_CLEARS.match(arg):
+            return True
+        elif not arg.startswith('-') and not ASSIGNMENT.match(arg):
+            return False
+    return False
+
+
+def sessions_refusal(argv, windows=False):
+    """G7: this harness runs only `ag <verb>` and the inbox verbs of sessions.py: inbox; send with --external;
+    external listing.
     The script is the first word ending in sessions.py, whatever precedes it (env assignments, env, python flags,
     sudo, xargs...); the verb is the next word that is not a flag. A word that is no verb (`tests/x.py`, `$VERB`)
     is doubt: allowed. No word after it: refused only when the script is run (first word, or after python)."""
-    script = next((index for index, arg in enumerate(argv) if posixpath.basename(arg) == SESSIONS_SCRIPT), None)
+    script = next((index for index, arg in enumerate(argv)
+                   if (ntpath.basename(arg).lower() if windows else posixpath.basename(arg)) == SESSIONS_SCRIPT), None)
     if script is None:
         return None
     args = argv[script + 1:]
     verb_at = next((index for index, arg in enumerate(args) if not arg.startswith('-')), None)
     if verb_at is None:
-        runs = script == 0 or bool(PYTHON_NAME.match(posixpath.basename(argv[script - 1])))
+        runs = script == 0 or bool(PYTHON_NAME.match(program_name(argv[script - 1], windows)))
         if args or not runs:
             return None
     else:
         verb, rest = args[verb_at], args[verb_at + 1:]
-        if not VERB_WORD.match(verb) or verb == 'inbox':
+        if not VERB_WORD.match(verb) or verb in ('inbox', 'ag'):
             return None
         if verb == 'send' and any(arg == '--external' or arg.startswith('--external=') for arg in rest):
             return None
         if verb == 'external' and all(arg.startswith('-') for arg in rest):
             return None
-    return ('guard G7: from this harness sessions.py runs only `inbox --external NAME`, `send --external NAME '
-            '--to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a Claude Code '
-            'session or the user.')
+    return ('guard G7: from this harness sessions.py runs only `ag <verb>`, `inbox --external NAME`, `send '
+            '--external NAME --to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a '
+            'Claude Code session or the user.')
+
+
+# --- Windows: the agent's shell is PowerShell; cmd and bash programs inside it are parsed too ---
+
+REDIRECT_WORD = re.compile(r'^\d*[<>]+(&\d+)?$')
+GLUED_REDIRECT = re.compile(r'^(\d*>>?[^&>]|<).*$')
+WIN_NAME = r'(?:CLAUDE_CODE_SESSION_ID|CLAUDE_PID|ANTIGRAVITY_\w*)'
+WIN_ASSIGN = re.compile(rf'\$\{{?env:{WIN_NAME}\}}?\s*[-+*/%]?=', re.I)
+WIN_SET_ENV = re.compile(rf'SetEnvironmentVariable\(\s*[\'"]?{WIN_NAME}', re.I)
+WIN_SET = re.compile(rf'^(?:set\s+(?:/\w+\s+)*{WIN_NAME}\s*=|setx\s+(?:/\w+\s+)*{WIN_NAME}\b)', re.I)
+ENV_DRIVE_PATH = re.compile(r'^(?:-\w+[:=])?env:[\\/]?(.*)$', re.I)
+IDENTITY_NAMES = ('claude_pid', 'claude_code_session_id')
+WIN_MUTATORS = {
+    'remove-item', 'ri', 'rm', 'del', 'erase', 'rd', 'rmdir', 'set-item', 'si', 'clear-item', 'cli', 'new-item', 'ni',
+    'rename-item', 'rni', 'copy-item', 'cpi', 'cp', 'move-item', 'mi', 'mv', 'set-content', 'sc', 'add-content', 'ac',
+    'clear-content', 'clc', 'remove-itemproperty', 'rp', 'set-itemproperty', 'sp', 'new-itemproperty',
+    'clear-itemproperty'}
+WIN_LOCATION = {'cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location'}
+# Commands that only print or search their arguments: a name in their text is no use of it.
+TEXT_COMMANDS = {
+    'echo', 'write-host', 'write-output', 'write-error', 'git', 'gh', 'cat', 'type', 'get-content', 'gc', 'grep',
+    'egrep', 'rg', 'findstr', 'select-string', 'sls', 'ls', 'dir', 'gci', 'get-childitem', 'where', 'which',
+    'get-command', 'gcm', 'test-path', 'head', 'tail', 'get-help', 'man'}
+AGENTAPI_VARIABLE = re.compile('ANTIGRAVITY_AGENTAPI_EXE', re.I)
+AGY_HARMLESS = {'--version', '-v', '--help', '-h'}
+AGENTAPI_REFUSAL = ('guard G9: agentapi and `agy` start or drive Antigravity agents; this harness never runs them '
+                    '(only `agy --version` and `agy --help`). Talk to other sessions with `sessions.py ag <verb>`.')
+
+
+def _windows_parse(command):
+    """[(argv, piped)] per simple command of a PowerShell/cmd line; None when a quote is left open.
+    Split on ; && || | & and a newline; a leading `&` (call operator) is dropped; piped = fed by a `|`. Double
+    quotes (backtick escape, "" = one quote), single quotes ('' = one quote), backtick outside quotes; backslash is
+    plain. Redirects (`> f`, `2>&1`) are dropped with their target. Braces and parentheses stay inside words."""
+    result = []
+    argv = []
+    token = []
+    started = quoted = skip_target = piped = False
+
+    def end_token():
+        nonlocal token, started, quoted, skip_target
+        if started:
+            word = ''.join(token)
+            if skip_target:
+                skip_target = False
+            elif not quoted and REDIRECT_WORD.match(word):
+                skip_target = '&' not in word
+            elif not (not quoted and GLUED_REDIRECT.match(word)):
+                argv.append(word)
+        token, started, quoted = [], False, False
+
+    def end_segment(next_piped):
+        nonlocal argv, piped
+        end_token()
+        if argv:
+            result.append((argv, piped))
+        argv = []
+        piped = next_piped
+
+    index, size = 0, len(command)
+    while index < size:
+        char = command[index]
+        following = command[index + 1:index + 2]
+        if char == "'" or char == '"':
+            quoted = started = True
+            index += 1
+            while True:
+                if index >= size:
+                    return None
+                inner = command[index]
+                if char == '"' and inner == '`':
+                    if index + 1 >= size:
+                        return None
+                    token.append(command[index + 1])
+                    index += 2
+                elif inner == char and command[index + 1:index + 2] == char:
+                    token.append(char)
+                    index += 2
+                elif inner == char:
+                    break
+                else:
+                    token.append(inner)
+                    index += 1
+            index += 1
+        elif char == '`':
+            if following in ('\r', '\n'):  # line continuation
+                index += 3 if command[index + 1:index + 3] == '\r\n' else 2
+            elif following:
+                token.append(following)
+                started = True
+                index += 2
+            else:
+                index += 1
+        elif char in ' \t':
+            end_token()
+            index += 1
+        elif char in '\r\n;':
+            end_segment(False)
+            index += 1
+        elif char == '|':
+            end_segment(following != '|')
+            index += 2 if following == '|' else 1
+        elif char == '&' and token and token[-1] in '<>':  # `2>&1`
+            token.append(char)
+            index += 1
+        elif char == '&':
+            end_token()
+            if following == '&':
+                end_segment(False)
+                index += 2
+            else:
+                if argv:  # a call operator opening a command is dropped; any other & separates
+                    end_segment(False)
+                index += 1
+        else:
+            token.append(char)
+            started = True
+            index += 1
+    end_segment(False)
+    return result
+
+
+def windows_segments(command):
+    """[argv] per simple command of a PowerShell/cmd line (see _windows_parse); [] when unparsable = allowed."""
+    parsed = _windows_parse(command)
+    return [] if parsed is None else [argv for argv, _ in parsed]
+
+
+def _env_refs(argv):
+    """The names after `Env:` in the words of argv ('' for the drive itself)."""
+    return [found.group(1) for found in (ENV_DRIVE_PATH.match(arg) for arg in argv) if found]
+
+
+def _env_name_hit(name, bare=False):
+    """Whether an Env: name (wildcards allowed) is, or may match, an identity variable. bare: '' (the whole
+    drive) counts."""
+    lowered = name.lower()
+    if lowered == '':
+        return bare
+    parts = re.split(r'[*?\[]', lowered)
+    if len(parts) > 1:
+        prefix = parts[0]
+        return ('antigravity_'.startswith(prefix) or prefix.startswith('antigravity_')
+                or any(fnmatch.fnmatchcase(known, lowered) for known in IDENTITY_NAMES))
+    return lowered in IDENTITY_NAMES or lowered.startswith('antigravity_')
+
+
+class WindowsScope:
+    """What the segments of one Windows command have shown about the Env: drive so far."""
+
+    def __init__(self):
+        self.drive = False      # a cd / Set-Location into Env: ran: a bare name is an Env: name
+        self.piped = False      # the segment being judged is fed by a pipe
+        self.pipe_env = False   # an earlier segment of this pipeline named Env: variables (maybe identity ones)
+
+    def update(self, argv):
+        refs = _env_refs(argv)
+        if any(_env_name_hit(ref, bare=True) for ref in refs):
+            self.pipe_env = True
+        if '' in refs and any(program_name(arg, True) in WIN_LOCATION for arg in argv):
+            self.drive = True
+
+
+def windows_env_refusal(argv, scope):
+    """G8 on a PowerShell/cmd command: `$env:X = ..`, `set X=`, `setx X`, SetEnvironmentVariable('X', ..), a
+    mutating cmdlet (Remove-Item, Set-Item...) on Env:X (wildcards, a pipe from a listing of Env:, a bare name after
+    `cd Env:`) for an identity name (CLAUDE_PID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_*)."""
+    words = [program_name(arg, True) for arg in argv]
+    text = ' '.join(argv)
+    if WIN_SET.match(text):
+        return ENV_REFUSAL
+    if words[0] not in TEXT_COMMANDS and (WIN_ASSIGN.search(text) or WIN_SET_ENV.search(text)):
+        return ENV_REFUSAL
+    if not any(word in WIN_MUTATORS for word in words):
+        return None
+    refs = _env_refs(argv)
+    if any(_env_name_hit(ref) for ref in refs) or (scope.piped and scope.pipe_env):
+        return ENV_REFUSAL
+    if scope.drive or '' in refs:
+        names = [arg for arg in argv[1:] if not arg.startswith('-') and not ENV_DRIVE_PATH.match(arg)]
+        if any(_env_name_hit(arg) for arg in names):
+            return ENV_REFUSAL
+    return None
+
+
+def agentapi_refusal(argv):
+    """G9 (D8): agentapi (reachable from the agent's shell: ANTIGRAVITY_AGENTAPI_EXE) and `agy` beyond --version /
+    --help drive other agents. Any word that is agentapi(.exe|.bat|.cmd) or names that variable, wherever it sits
+    (`agy agentapi ..`, `env X=1 agentapi`), unless the command only prints or searches its arguments."""
+    names = [program_name(arg, True) for arg in argv]
+    if names[0] in TEXT_COMMANDS:
+        return None
+    agy_at = next((index for index, name in enumerate(names) if name == 'agy'), None)
+    if ('agentapi' in names or any(AGENTAPI_VARIABLE.search(arg) for arg in argv)
+            or (agy_at is not None and not all(arg.lower() in AGY_HARMLESS for arg in argv[agy_at + 1:]))):
+        return AGENTAPI_REFUSAL
+    return None
+
+
+def windows_programs(argv):
+    """The program texts a Windows command line hands to another shell: powershell/pwsh -Command and
+    -EncodedCommand, cmd /c, iex, bash -c."""
+    for index, arg in enumerate(argv):
+        name = program_name(arg, True)
+        rest = argv[index + 1:]
+        if name in ('powershell', 'pwsh'):
+            for flag, word in enumerate(rest):
+                stem = word.lower()[1:] if word.startswith('-') else ''
+                if stem and 'command'.startswith(stem):
+                    yield ' '.join(rest[flag + 1:])
+                    break
+                if stem and ('encodedcommand'.startswith(stem) or stem == 'ec'):
+                    try:
+                        yield base64.b64decode(rest[flag + 1]).decode('utf-16-le')
+                    except (IndexError, ValueError):
+                        pass
+                    break
+        elif name == 'cmd':
+            flag = next((at for at, word in enumerate(rest) if word.lower() in ('/c', '/k', '/r')), None)
+            if flag is not None:
+                yield ' '.join(rest[flag + 1:])
+        elif name in ('iex', 'invoke-expression'):
+            yield ' '.join(rest)
+        elif name in ('bash', 'sh', 'zsh', 'dash', 'ksh', 'wsl'):
+            flag = next((at for at, word in enumerate(rest) if SHELL_COMMAND_FLAG.match(word)), None)
+            program = _program_after(rest, flag) if flag is not None else None
+            if program is not None:
+                yield program
+
 
 
 def _program_after(argv, flag):
@@ -353,35 +622,57 @@ def piped_shell_refusal(previous, argv):
     return None
 
 
-def session_refusal(argv, depth=0):
-    """G7 and G8 on one command; a shell runner's program (`bash -c "..."`, `eval ...`) is one more command line,
-    parsed again (twice deep at most). Any other quoted text is a message, never a command."""
-    text = env_refusal(argv) or sessions_refusal(argv)
+def session_refusal(argv, depth=0, windows=False, scope=None, piped=False):
+    """G7, G8 and G9 on one command; a shell runner's program (`bash -c "..."`, `eval ...`, on Windows also
+    powershell -Command, cmd /c, iex) is one more command line, parsed again (twice deep at most). Any other quoted
+    text is a message, never a command. windows: PowerShell/cmd rules; scope carries Env: facts across segments."""
+    scope = scope or WindowsScope()
+    if windows:
+        scope.piped = piped
+        scope.pipe_env = scope.pipe_env and piped
+        env_text = windows_env_refusal(argv, scope)
+        scope.update(argv)
+    else:
+        env_text = env_refusal(argv)
+    text = sessions_refusal(argv, windows) or env_text or agentapi_refusal(argv)
     if text or depth >= 2:
         return text
-    for program in _shell_programs(argv):
-        for inner, _ in segments(program) or []:
-            text = inner and session_refusal(inner, depth + 1)
+    if windows:
+        if program_name(argv[0], True) in TEXT_COMMANDS:
+            return None
+        programs, parse = windows_programs(argv), _windows_parse
+    else:
+        programs, parse = _shell_programs(argv), segments
+    for program in programs:
+        inner_scope = WindowsScope()
+        for inner, flag in parse(program) or []:
+            text = inner and session_refusal(inner, depth + 1, windows, inner_scope, flag if windows else False)
             if text:
                 return text
     return None
 
 
-def judge(payload, home):
-    """Deny text for the payload's command, or None. home = posix string."""
+def judge(payload, home, platform='linux'):
+    """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules
+    (G1, G7, G8, G9); anything else = POSIX shell rules (G1, G5, G7, G8, G9)."""
     found = command_of(payload)
     if found is None:
         return None
     command, cwd = found
-    parsed = segments(command)
+    windows = platform == 'win32'
+    parsed = _windows_parse(command) if windows else segments(command)
     if parsed is None:
         return None
     previous = []
+    scope = WindowsScope()
     for argv, stdin in parsed:
         if not argv:
             continue
-        text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv)
-                or (stdin and piped_shell_refusal(previous, argv)))
+        if windows:
+            text = python_refusal(argv, stdin, True) or session_refusal(argv, 0, True, scope, stdin)
+        else:
+            text = (python_refusal(argv, stdin) or search_refusal(argv, cwd, home) or session_refusal(argv)
+                    or (stdin and piped_shell_refusal(previous, argv)))
         previous = argv
         if text:
             return text
@@ -396,13 +687,11 @@ def main(stdin_text, home, platform=sys.platform):
                 log.write(stdin_text.replace('\r', '').replace('\n', '') + '\n')
         except OSError:
             pass
-    if platform == 'win32':
-        return ''
     try:
         payload = json.loads(stdin_text)
     except ValueError:
         return ''
-    text = judge(payload, home.as_posix())
+    text = judge(payload, home.as_posix(), platform)
     return json.dumps({'decision': 'deny', 'reason': text}) if text else ''
 
 

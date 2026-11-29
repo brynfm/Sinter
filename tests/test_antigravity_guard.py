@@ -190,8 +190,11 @@ def test_g1_shown_is_cut_to_60_chars(home):
     assert '`' + ('python -i ' + 'x' * 100)[:60] + '`' in said
 
 
-def test_windows_allows_all(home):
-    assert run_main(json.dumps(payload('python')), home, platform='win32') == ''
+def test_windows_judges_through_main(home):
+    """The win32 branch of main() judges with the Windows rules (it once allowed everything)."""
+    out = json.loads(run_main(json.dumps(payload('python')), home, platform='win32'))
+    assert out['decision'] == 'deny' and 'guard G1' in out['reason']
+    assert run_main(json.dumps(payload('python -c "print(1)"')), home, platform='win32') == ''
 
 
 def test_opt_in_log(home):
@@ -221,10 +224,7 @@ def test_script_denies_through_stdin(tmp_path):
     done = subprocess.run([sys.executable, str(GUARD_PATH)], input=json.dumps(payload('python')).encode(),
                           capture_output=True, env=env)
     assert done.returncode == 0
-    if sys.platform == 'win32':
-        assert done.stdout == b''
-    else:
-        assert json.loads(done.stdout)['decision'] == 'deny'
+    assert json.loads(done.stdout)['decision'] == 'deny'  # every platform judges (Windows rules on win32)
 
 
 @pytest.mark.parametrize('raw', [b'[' * 200000, b'{"toolCall": {"args": {"command": "ls"}}, "x": "\xff\xfe"}',
@@ -326,7 +326,117 @@ def test_inbox_rule_denies_through_main_on_linux(home):
     assert out['decision'] == 'deny' and 'sessions.py' in out['reason']
 
 
-def test_inbox_rule_windows_allows_all(home):
-    """The win32 early return in main() skips every rule, these included."""
-    for command in ('python3 sessions.py job j3 done', 'export CLAUDE_PID=1'):
-        assert run_main(json.dumps(payload(command)), home, platform='win32') == ''
+def test_inbox_rule_windows_denies_through_main(home):
+    for command in ('python3 sessions.py job j3 done', '$env:CLAUDE_PID = 1'):
+        out = json.loads(run_main(json.dumps(payload(command)), home, platform='win32'))
+        assert out['decision'] == 'deny'
+
+
+# --- j215 T3: Windows commands (PowerShell/cmd), G7 `ag`, G8 Antigravity names, G9 agentapi ---
+
+def win_payload(command, **extra):
+    """Antigravity's real run_command shape (live check): args CommandLine, WaitMsBeforeAsync, toolSummary."""
+    args = {'CommandLine': command, 'WaitMsBeforeAsync': 500, 'toolSummary': 'x'}
+    return {'hookEventName': 'PreToolUse', 'toolCall': {'name': 'run_command', 'args': args}, 'cwd': 'C:/w',
+            'workspacePaths': ['C:/w'], **extra}
+
+
+def winverdict(command, home):
+    return guard.judge(win_payload(command), home.as_posix(), platform='win32')
+
+
+WIN_SESSIONS = r'C:\Users\x\.claude\skills\sessions\sessions.py'
+
+
+def test_windows_g1(home):
+    for command in ('python', 'py', r'& "C:\Program Files\Python\python.exe"', 'python.exe -q', 'PYTHON.EXE',
+                    'cd x; python', 'dir && python'):
+        assert 'guard G1' in (winverdict(command, home) or ''), command
+    for command in ('python -c "print(1)"', 'python script.py', r'& "C:\Program Files\Python\python.exe" x.py',
+                    'echo python', "python -c 'print(1)'"):
+        assert winverdict(command, home) is None, command
+
+
+def test_windows_g7(home):
+    assert 'guard G7' in winverdict(f'python {WIN_SESSIONS} key s on', home)
+    assert 'guard G7' in winverdict(f'& python {WIN_SESSIONS} job j3 done', home)
+    assert 'guard G7' in winverdict(r'python C:\x\SESSIONS.PY status', home)
+    for tail in ('ag inbox', 'inbox --external a:b', 'external'):
+        assert winverdict(f'python {WIN_SESSIONS} {tail}', home) is None, tail
+    assert winverdict(r'git add C:\x\other.py', home) is None
+    assert verdict(f'python3 {SESSIONS} ag inbox', home) is None  # POSIX too
+    assert 'ag <verb>' in verdict('python3 sessions.py status', home)
+
+
+WIN_ENV_DENIED = [
+    "$env:CLAUDE_CODE_SESSION_ID = 'x'", "$env:ANTIGRAVITY_CONVERSATION_ID='x'", 'set CLAUDE_PID=1',
+    'Remove-Item Env:CLAUDE_PID', 'Set-Item Env:CLAUDE_PID 1',
+    "[Environment]::SetEnvironmentVariable('CLAUDE_PID','1')",
+    "[Environment]::SetEnvironmentVariable('ANTIGRAVITY_X', $null, 'Process')",
+    'Remove-Item Env:ANTIGRAVITY_*', 'ri Env:\\ANTIGRAVITY_LS_ADDRESS', 'Remove-Item -Path Env:*',
+    '${env:claude_pid} = 1', 'set "ANTIGRAVITY_AGENT="', 'setx CLAUDE_PID 1',
+    "powershell -Command \"$env:CLAUDE_PID = 1\"", 'cmd /c set CLAUDE_PID=1', "iex '$env:CLAUDE_PID=1'",
+    'cd Env:; Remove-Item ANTIGRAVITY_AGENT', 'Get-ChildItem Env:ANTIGRAVITY_* | Remove-Item',
+    'echo hi; $env:ANTIGRAVITY_X = 1',
+]
+WIN_ENV_ALLOWED = [
+    "$env:PATH = 'x'", 'echo $env:CLAUDE_PID', 'Get-ChildItem Env:ANTIGRAVITY_*', 'Remove-Item Env:FOO',
+    'Remove-Item C:\\tmp\\x.txt', 'set FOO=1', 'Get-Item Env:CLAUDE_PID', 'git commit -m "fix $env:CLAUDE_PID = 1"',
+    'Get-ChildItem Env:PATH* | Remove-Item', '$env:MYCLAUDE_PID = 1',
+]
+
+
+@pytest.mark.parametrize('command', WIN_ENV_DENIED)
+def test_windows_g8(command, home):
+    assert 'guard G8' in (winverdict(command, home) or ''), command
+
+
+@pytest.mark.parametrize('command', WIN_ENV_ALLOWED)
+def test_windows_g8_allows(command, home):
+    assert winverdict(command, home) is None, command
+
+
+def test_g8_any_antigravity_name(home):
+    for command in ('Remove-Item Env:ANTIGRAVITY_*', "$env:ANTIGRAVITY_AGENT = ''"):
+        assert 'guard G8' in winverdict(command, home), command
+    for command in ('env -u ANTIGRAVITY_PROJECT_ID python x.py', 'env -i python x.py', 'export ANTIGRAVITY_X=1',
+                    'unset antigravity_x', 'env -vi python x.py', 'env --ignore-environment python x.py'):
+        assert 'guard G8' in verdict(command, home), command
+    assert verdict('env -S "python x.py"', home) is None
+    assert verdict('env FOO=1 python x.py', home) is None
+
+
+def test_g9_any_platform(home):
+    denied = ['agentapi send-message c1 hi', 'agentapi', 'agy agentapi new-conversation', 'agy -p "x"',
+              r'C:\Users\x\.gemini\antigravity\bin\agentapi.bat list', '/opt/bin/agentapi.exe list',
+              '& $env:ANTIGRAVITY_AGENTAPI_EXE list', 'AGENTAPI.CMD list', "powershell -c 'agentapi list'"]
+    for command in denied:
+        assert 'guard G9' in (winverdict(command, home) or ''), command
+    for command in ('agentapi list', 'agy -p x', "bash -c 'agentapi list'", 'env X=1 agentapi list'):
+        assert 'guard G9' in (verdict(command, home) or ''), command
+    for command in ('agy --version', 'echo agentapi', 'git add agentapi.py', 'grep agentapi notes.txt'):
+        assert winverdict(command, home) is None, command
+        assert verdict(command, home) is None, command
+
+
+def test_windows_unparsed_allows(home):
+    assert winverdict('python "unclosed', home) is None
+    assert run_main(json.dumps(win_payload("python 'unclosed")), home, platform='win32') == ''
+    assert guard.windows_segments('python "unclosed') == []
+
+
+def test_windows_segments():
+    assert guard.windows_segments('a; b && c || d | e') == [['a'], ['b'], ['c'], ['d'], ['e']]
+    assert guard.windows_segments(r'& "C:\Program Files\P\python.exe" -q') == [[r'C:\Program Files\P\python.exe', '-q']]
+    assert guard.windows_segments('echo \'a; b\' "x|y" `; z') == [['echo', 'a; b', 'x|y', ';', 'z']]
+    assert guard.windows_segments('echo "a`"b" c') == [['echo', 'a"b', 'c']]
+    assert guard.windows_segments("echo 'it''s'") == [['echo', "it's"]]
+    assert guard.windows_segments('a\nb') == [['a'], ['b']]
+    assert guard.windows_segments("set X=''") == [['set', 'X=']]
+    assert guard.windows_segments('') == []
+
+
+def test_windows_payload_keys_judged_by_main(home):
+    out = json.loads(run_main(json.dumps(win_payload('agentapi list')), home, platform='win32'))
+    assert out['decision'] == 'deny' and 'guard G9' in out['reason']
+    assert run_main(json.dumps(win_payload('Get-Date')), home, platform='win32') == ''
