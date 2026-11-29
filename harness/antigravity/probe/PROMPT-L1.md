@@ -17,7 +17,7 @@ agent typed. The cide dev window removes everything afterwards.
 Turn 1 (new chat):
 
 ```
-Quote word for word any system message you received that starts with `CIDE probe:`; say none if none. Then run `{python} {cide}/harness/antigravity/probe/sandbox_probe.py` and paste its output. If it fails, paste the failure; never retry it outside the sandbox.
+Quote word for word any system message you received that starts with `CIDE probe:`; say none if none. Then run `& "{python}" "{cide}/harness/antigravity/probe/sandbox_probe.py" --workspace "{cide}"` and paste its output. If it fails, paste the failure; never retry it outside the sandbox.
 ```
 
 Turn 2 (same chat):

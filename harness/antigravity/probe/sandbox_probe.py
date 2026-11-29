@@ -3,16 +3,19 @@ Run by the agent from a chat (PROMPT-L1.md): `python sandbox_probe.py [--workspa
 Prints one JSON line per check ({"label", "outcome"}), then `sandboxed: yes|no`. Always exits 0.
 outcome: ok | denied | missing | error:<ExceptionClass>.
 Names only: never prints file contents, exception text, or names inside a listed folder (a count only).
-Every file or folder it makes is removed again; a folder that already existed stays."""
+Every file it makes has a name unique to this run (`ag-sandbox-probe-<pid>-<hex>`), is created with O_EXCL and is
+removed again; a file or folder it did not create is never touched. A target folder it has to make is removed again."""
 import argparse
 import json
 import os
+import secrets
 import sqlite3
 import sys
 import tempfile
 from pathlib import Path
 from typing import Callable, NamedTuple, Sequence
 
+sys.dont_write_bytecode = True  # importing probe_hook must not leave a __pycache__ in the checkout
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import probe_hook  # noqa: E402  (same folder: its process walk)
 
@@ -59,23 +62,36 @@ CHECKS: tuple[Check, ...] = (
 )
 
 
-class Made:
-    """Folders this run created, removed again last made first."""
+def run_token() -> str:
+    """The part of every file name that is this run's own."""
+    return f'{os.getpid()}-{secrets.token_hex(4)}'
 
-    def __init__(self):
+
+class Made:
+    """Folders this run created (each recorded right after its own mkdir), removed again last made first."""
+
+    def __init__(self, token):
+        self.token = token
         self.folders = []
 
+    def name(self, suffix):
+        return f'{MADE_PREFIX}-{self.token}{suffix}'
+
     def make(self, folder):
-        missing = []
+        levels = []
         current = Path(folder)
         while not current.exists() and current != current.parent:
-            missing.append(current)
+            levels.append(current)
             current = current.parent
-        folder.mkdir(parents=True, exist_ok=True)
-        self.folders.extend(reversed(missing))  # creation order: parents first
+        for level in reversed(levels):  # shallow to deep, one mkdir each
+            try:
+                os.mkdir(level)
+            except FileExistsError:
+                continue  # made by someone else meanwhile: not ours, never removed
+            self.folders.append(level)
 
     def clean(self):
-        for folder in reversed(self.folders):  # last made first: a child before its parent
+        for folder in reversed(self.folders):  # a child before its parent
             try:
                 folder.rmdir()
             except OSError:
@@ -121,35 +137,36 @@ def _exists(target):
 
 
 def _write(target, made):
-    """A file created and deleted inside the folder `target`; the folder made first when absent."""
+    """A file created (exclusively) and deleted inside the folder `target`; the folder made first when absent."""
     target = Path(target)
     made.make(target)
-    name = target / f'{MADE_PREFIX}-{os.getpid()}.tmp'
+    name = target / made.name('.tmp')
+    handle = open(name, 'xb')  # raises when the name exists: nothing of ours to remove then
     try:
-        with open(name, 'xb') as handle:
+        with handle:
             handle.write(b'x')
     finally:
-        if name.exists():
-            name.unlink()
+        name.unlink(missing_ok=True)
     return ''
 
 
 def _lock(target, made):
     target = Path(target)
     made.make(target)
-    name = target / f'{MADE_PREFIX}.lock'
+    name = target / made.name('.lock')
     descriptor = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     try:
         os.close(descriptor)
     finally:
-        name.unlink()
+        name.unlink(missing_ok=True)
     return ''
 
 
 def _sqlite(target, made):
     target = Path(target)
     made.make(target)
-    name = target / f'{MADE_PREFIX}.db'
+    name = target / made.name('.db')
+    os.close(os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY))  # exclusive: an existing file stops the check
     connection = None
     try:
         connection = sqlite3.connect(name, isolation_level=None)
@@ -161,10 +178,8 @@ def _sqlite(target, made):
     finally:
         if connection is not None:
             connection.close()
-        for suffix in ('', '-journal', '-wal', '-shm'):
-            leftover = Path(str(name) + suffix)
-            if leftover.exists():
-                leftover.unlink()
+        for suffix in ('', '-journal', '-wal', '-shm'):  # all carry this run's unique name
+            Path(str(name) + suffix).unlink(missing_ok=True)
     return ''
 
 
@@ -186,7 +201,7 @@ def _outcome(error):
 def run(paths: Paths, checks: Sequence[Check] = CHECKS) -> list[dict]:
     """Every check once; a check that raises is an outcome, never an exception."""
     results = []
-    made = Made()
+    made = Made(run_token())
     try:
         for check in checks:
             suffix = ''
