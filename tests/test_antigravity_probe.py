@@ -422,8 +422,94 @@ def test_prompt_l1_is_installed_and_filled(tmp_path):
     prompt = files[tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md'].decode('utf-8')
     sessions = (tmp_path / '.claude' / 'skills' / 'sessions' / 'sessions.py').as_posix()
     assert f'{PYTHON} {sessions} external' in prompt
-    assert f'{PYTHON} {ROOT.as_posix()}/harness/antigravity/probe/sandbox_probe.py' in prompt
+    root = ROOT.as_posix()
+    assert (f'& "{PYTHON}" "{root}/harness/antigravity/probe/sandbox_probe.py" --workspace "{root}"'
+            in prompt)  # PowerShell form: quoted paths, the CIDE root as the workspace
     assert 'CIDE probe:' in prompt and 'cide-probe-fail' in prompt and 'ANTIGRAVITY_' in prompt
     assert '{' not in prompt and '40%' in prompt
     record = json.loads(files[tmp_path / '.gemini' / 'cide' / 'probe' / 'installed.json'])
     assert (tmp_path / '.gemini' / 'cide' / 'probe' / 'PROMPT-L1.md').as_posix() in record['paths']
+
+
+def test_sandbox_probe_keeps_files_it_did_not_make(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    monkeypatch.setattr(sandbox_probe.tempfile, 'tempdir', str(scratch))
+    roles = paths.workspace / '.claude' / 'session-roles'
+    pycache = paths.claude_config / 'skills' / 'sessions' / '__pycache__'
+    seeded = [roles / 'ag-sandbox-probe.db', roles / 'ag-sandbox-probe.lock', roles / 'ag-sandbox-probe-1.tmp',
+              scratch / f'ag-sandbox-probe-{os.getpid()}.tmp', pycache / f'ag-sandbox-probe-{os.getpid()}.tmp']
+    for path in seeded:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('KEEP', encoding='utf-8')
+    results = by_label(sandbox_probe.run(paths))
+    assert all(path.read_text(encoding='utf-8') == 'KEEP' for path in seeded)
+    for label in ('lock O_EXCL create/delete under session-roles', 'write system temp folder',
+                  'sqlite create/insert/commit/delete under session-roles', 'write sessions __pycache__'):
+        assert results[label] == 'ok', label
+    assert sorted(p.name for p in roles.iterdir()) == sorted(p.name for p in seeded if p.parent == roles)
+
+
+def test_sandbox_probe_name_clash_is_an_error_not_a_delete(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    monkeypatch.setattr(sandbox_probe, 'run_token', lambda: 'fixed')
+    roles = paths.workspace / '.claude' / 'session-roles'
+    roles.mkdir(parents=True)
+    clash = roles / 'ag-sandbox-probe-fixed.lock'
+    clash.write_text('KEEP', encoding='utf-8')
+    checks = (sandbox_probe.Check('lock', 'lock', lambda p: roles),)
+    assert by_label(sandbox_probe.run(paths, checks)) == {'lock': 'error:FileExistsError'}
+    assert clash.read_text(encoding='utf-8') == 'KEEP'
+    assert sandbox_probe.run_token.__name__ == '<lambda>'  # the patched name is the one the run reads
+
+
+def test_sandbox_probe_names_differ_per_run():
+    assert sandbox_probe.run_token() != sandbox_probe.run_token()
+
+
+def test_sandbox_probe_removes_parents_made_before_a_denied_level(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    before = tree(tmp_path)
+    real_mkdir = os.mkdir
+
+    def deny_c(path, *args, **kwargs):
+        if Path(path).name == 'c':  # as the OS does: a missing parent first, then the denial at the deepest level
+            raise PermissionError(13, 'denied') if Path(path).parent.exists() else FileNotFoundError(2, 'no parent')
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, 'mkdir', deny_c)
+    checks = (sandbox_probe.Check('deep', 'write', lambda p: p.workspace / 'a' / 'b' / 'c'),)
+    assert by_label(sandbox_probe.run(paths, checks)) == {'deep': 'denied'}
+    monkeypatch.undo()
+    assert tree(tmp_path) == before
+
+
+def test_sandbox_probe_leaves_a_folder_another_process_made(tmp_path, monkeypatch):
+    paths = temp_paths(tmp_path)
+    real_mkdir = os.mkdir
+
+    def raced_b(path, *args, **kwargs):
+        real_mkdir(path, *args, **kwargs)
+        if Path(path).name == 'b':
+            raise FileExistsError(17, 'made meanwhile')
+
+    monkeypatch.setattr(os, 'mkdir', raced_b)
+    checks = (sandbox_probe.Check('deep', 'write', lambda p: p.workspace / 'a' / 'b' / 'c'),)
+    assert by_label(sandbox_probe.run(paths, checks)) == {'deep': 'ok'}
+    monkeypatch.undo()
+    assert (paths.workspace / 'a' / 'b').is_dir()  # not made by this run: kept
+    assert not (paths.workspace / 'a' / 'b' / 'c').exists()
+
+
+def test_sandbox_probe_script_writes_no_bytecode(tmp_path):
+    copy = tmp_path / 'probe-copy'
+    copy.mkdir()
+    for name in ('sandbox_probe.py', 'probe_hook.py'):
+        (copy / name).write_text((PROBE / name).read_text(encoding='utf-8'), encoding='utf-8')
+    env = {key: value for key, value in os.environ.items() if key != 'PYTHONDONTWRITEBYTECODE'}
+    ran = subprocess.run([sys.executable, str(copy / 'sandbox_probe.py'), '--home', str(tmp_path / 'h'),
+                          '--claude-config', str(tmp_path / 'h' / '.claude'), '--workspace', str(tmp_path / 'w')],
+                         capture_output=True, env=env, timeout=120)
+    assert ran.returncode == 0 and ran.stdout.decode('utf-8').splitlines()[-1].startswith('sandboxed: ')
+    assert not (copy / '__pycache__').exists()
