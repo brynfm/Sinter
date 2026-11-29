@@ -10,6 +10,7 @@ import pytest
 import sessions_ag
 import sessions_ag_rows as ag_rows
 import sessions_board
+import sessions_day
 from helpers import (NOW, SID_A, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, me, project,
                      put_file, sessions, store, use_home)
 
@@ -256,3 +257,158 @@ def test_adopt_refuses_ag_row(board, tmp_path, target):
 def _payloads(folder):
     with sessions._reading(folder) as conn:
         return store.read_sessions(conn)
+
+
+# -- grants, places, queue, board (part 2) ---------------------------------------------------------------------------
+
+DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
+FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'ag_board_sessions.json')
+
+
+def coordinator_env(tmp_path):
+    return env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_C, CLAUDE_PID='102')
+
+
+def opened(tmp_path, grants=None, **day):
+    """The coordinator's record with DAY open (changed by `day`) and these grants."""
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day={**DAY, **day}, grants=grants or {})
+
+
+def ag_grant(count=1, tasks='j1'):
+    return {'name': NAME, 'count': count, 'tasks': tasks, 'granted': '2026-10-06T19:30:00Z', 'pid': None,
+            'procStart': None}
+
+
+def test_grant_reaches_ag_row(board, tmp_path, capsys):
+    join(tmp_path)
+    opened(tmp_path)
+    capsys.readouterr()
+    assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, 'j1', state_of=alive) == 0
+    out = capsys.readouterr().out
+    assert ag_rows.GRANT_AG_LINE.format(name=NAME, what='its next task', line='j1') in out
+    assert 'it sees it at its next turn' in out and 'Send it the handover now' not in out
+    grants = sessions.load_coordinator(board).data['grants']
+    assert list(grants) == [ROW_A] and grants[ROW_A]['name'] == NAME and grants[ROW_A]['pid'] is None
+
+
+def test_grant_helpers_see_ag_row(board, tmp_path, capsys):
+    join(tmp_path)
+    opened(tmp_path, total=2)
+    env = coordinator_env(tmp_path)
+    assert sessions.run_grant(tmp_path, env, NOW, NAME, 2, 'j1, j2', state_of=alive) == 0
+    with pytest.raises(sessions.Refusal) as refused:  # the day total counts the AG row's clearance
+        sessions.run_grant(tmp_path, env, NOW, 'guns', 1, 'j3', state_of=alive)
+    assert "today's total of 2: 0 started, 2 cleared for other sessions" in str(refused.value)
+    capsys.readouterr()
+    assert sessions.run_grants(tmp_path, env, NOW, state_of=alive) == 0
+    out = capsys.readouterr().out
+    assert f'{NAME}: 2 of 2 left (j1, j2)' in out and 'not running' not in out
+    assert sessions.run_grant(tmp_path, env, NOW, NAME, 0, state_of=alive) == 0
+    assert f'{NAME} is no longer cleared' in capsys.readouterr().out
+    assert ROW_A not in sessions.load_coordinator(board).data['grants']
+    assert sessions.run_grants(tmp_path, env, NOW, state_of=alive) == 0
+    assert f'taken back: {NAME} at' in capsys.readouterr().out
+    assert sessions.run_grant(tmp_path, env, NOW, 'guns', 2, 'j3', state_of=alive) == 0  # its clearance freed
+
+
+def test_day_roll_keeps_ag_grant_while_its_job_is_current(board, tmp_path):
+    join(tmp_path)
+    assert sessions_day._carried_grants(board, {ROW_A: ag_grant()}) == {}
+    with sessions._writing(board) as conn:
+        store.new_job(conn, store.key_of(conn, ROW_A), 'Fit the gun', 'intake', STAMP, 'command', True)
+    assert sessions_day._carried_grants(board, {ROW_A: ag_grant()}) == {ROW_A: ag_grant()}
+
+
+def test_queue_to_ag_row(board, tmp_path, capsys):
+    join(tmp_path)
+    assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Fit the gun', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, env_of(tmp_path), NOW, NAME, job='Paint the hull', state_of=alive) == 0  # guns
+    with sessions._reading(board) as conn:
+        titles = sorted(row['title'] for row in store.open_jobs(conn, store.key_of(conn, ROW_A)))
+    assert titles == ['Fit the gun', 'Paint the hull']
+    assert built(tmp_path).antigravity[0].open == 2
+
+
+def test_send_to_ag_name_stays_refused(board, tmp_path, monkeypatch):
+    """An outside harness reaches an Antigravity chat through the outbox (send --to external:NAME), never as a
+    session target."""
+    join(tmp_path)
+    monkeypatch.chdir(board)
+    given = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CIDE_AG_STATE': str(state_dir(tmp_path))}
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_send(tmp_path, given, NOW, OTHER, NAME, 'Fit the gun', None, state_of=alive)
+    assert str(refused.value) == ag_rows.AG_TARGET.format(name=NAME)
+
+
+@pytest.mark.parametrize('busy, age, granted, place', [
+    (True, timedelta(minutes=5), False, 'busy'),
+    (True, timedelta(hours=2), False, None),  # quiet: no place for busy
+    (False, timedelta(minutes=5), True, 'cleared'),
+    (True, timedelta(hours=2), True, 'cleared'),  # quiet, its clearance holds it
+    (False, timedelta(minutes=5), False, None),
+])
+def test_places_count_ag(board, tmp_path, busy, age, granted, place):
+    join(tmp_path)
+    opened(tmp_path, grants={ROW_A: ag_grant()} if granted else None)
+    chat_file(tmp_path, ROW_A, board, seenAt=moment(NOW - age), busy=busy)
+    found = sessions.build_directory(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive)
+    coordinator = sessions.load_coordinator(board)
+    working = [row for row in sessions_day._working(coordinator, found, None, NOW) if row.session_id == ROW_A]
+    assert [sessions_day._place(coordinator, row, found, NOW) for row in working] == ([place] if place else [])
+
+
+def test_busy_ag_row_fills_the_places(board, tmp_path):
+    join(tmp_path)
+    opened(tmp_path, atOnce=1)
+    chat_file(tmp_path, ROW_A, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True)
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, 'guns', 1, 'j3', state_of=alive)
+    assert f'1 sessions hold places ({NAME}: busy)' in str(refused.value)
+
+
+def test_board_json_antigravity(tmp_path, monkeypatch):
+    """The setup the fixture was taken with, before the AG row class (temp fixture maker): sessions[] unchanged."""
+    crew(tmp_path, statuses=('busy', 'idle', 'idle'))
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: {
+        'name': 'guns', 'count': 2, 'tasks': 'j1, j2', 'granted': '2026-10-06T19:30:00Z', 'pid': 100,
+        'procStart': str(START + 100)}})
+    folder = project(tmp_path)
+    with sessions._writing(folder) as conn:
+        store.add_external(conn, NAME, STAMP)
+    use_home(monkeypatch, tmp_path / 'home')
+    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', tmp_path / 'no-prefix.json')
+    assert sessions.main(['ag', 'join', '--role', ROLE],
+                         {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}, NOW) == 0
+    with sessions._writing(folder) as conn:
+        payload = next(item for item in store.read_sessions(conn) if item['sessionId'] == ROW_A)
+        store.write_session(conn, {**payload, 'status': {'doing': 'Planning the build', 'next': [], 'stuck': '',
+                                                         'at': STAMP}}, STAMP)
+    env = {**me(tmp_path, sid=SID_C, pid=102), 'CIDE_AG_STATE': str(tmp_path / 'ag-state')}
+
+    def board_of():
+        caller = sessions.find_caller(tmp_path, env)
+        found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+        files = sessions.load_session_files(caller.root)
+        return (sessions.board_data(tmp_path, caller, found, files, NOW, alive, env),
+                sessions.format_board(tmp_path, caller, found, files, NOW, alive, env=env))
+
+    data, text = board_of()
+    shown = json.dumps(data['sessions'], indent=1, ensure_ascii=False) + '\n'
+    with open(FIXTURE, encoding='utf-8') as fixture:  # universal newlines: git stores it LF
+        assert shown == fixture.read()
+    assert 'ag-' not in shown
+    assert data['antigravity'] == [{'name': NAME, 'id': ROW_A, 'status': '(outside, unverified) "Planning the build"',
+                                    'seenAt': None, 'busy': False, 'quietSeconds': None, 'open': 0, 'place': None}]
+    assert NAME in block(text)[1][0] and 'never seen' in block(text)[1][0]
+
+    grants = sessions.load_coordinator(folder).data['grants']
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={**grants, ROW_A: ag_grant()})
+    chat_file(tmp_path, ROW_A, folder, seenAt=moment(NOW - timedelta(hours=2)), busy=True)
+    data, text = board_of()
+    assert data['antigravity'][0] == {
+        'name': NAME, 'id': ROW_A, 'status': '(outside, unverified) "Planning the build"',
+        'seenAt': '2026-10-06T18:00:00Z', 'busy': False, 'quietSeconds': 7200, 'open': 0, 'place': 'cleared'}
+    assert data['day']['working'] == 2  # guns cleared, the AG row cleared
+    row = block(text)[1][0]
+    assert 'quiet 2 h' in row and 'holds a place: cleared' in row

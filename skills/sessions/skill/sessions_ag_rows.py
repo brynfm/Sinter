@@ -23,6 +23,10 @@ OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote i
 NEVER_SEEN = 'never seen'
 AG_TARGET = ('{name} is an Antigravity chat: this verb acts on Claude Code sessions only. Reach it with grant, queue, '
              'send --to external:{name}, or external release.')
+AG_KIND = 'antigravity'  # a stand-in Row's kind (sessions_directory.ag_stand_ins): no record, walked beside running
+AG_HEADING = 'Antigravity ({count}, outside Claude Code: grant, queue, send --to external:<name>):'
+# spec D4: no message to send it; its next model call (the user's next message, or later in a turn) reads its backlog
+GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it sees it at its next turn.'
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
 
 
@@ -113,8 +117,13 @@ def ag_rows(project: Path, env: Mapping[str, str], now: datetime,
     return rows
 
 
-def ag_cells(row: AgRow) -> tuple[str, ...]:
-    """The listing's columns for one row: name, state, id start, its own status (quoted: an outside chat wrote it)."""
+def _quoted(row: AgRow) -> str | None:
+    return f'{OUTSIDE} "{row.status}"' if row.status else None
+
+
+def ag_cells(row: AgRow, place: str | None = None) -> tuple[str, ...]:
+    """The listing's columns for one row: name, state, id start, its own status (quoted: an outside chat wrote it);
+    the board's adds why it holds a place (`_place`)."""
     seen = _parse_moment(row.seen_at)
     if row.quiet is not None:
         state = 'quiet ' + _age(_stamp(_SPAN_BASE), _SPAN_BASE + row.quiet)
@@ -122,6 +131,16 @@ def ag_cells(row: AgRow) -> tuple[str, ...]:
         state = NEVER_SEEN
     else:
         state = ('busy' if row.busy else 'idle') + f', seen {_stamp(seen)}'
-    status = f'{OUTSIDE} "{row.status}"' if row.status else 'No status.'
     return (_one_line(store.sanitize(row.name)), state, row.session_id[:11],
-            ' '.join(([f'({row.open} open)'] if row.open else []) + [status]))
+            ' '.join(([f'({row.open} open)'] if row.open else []) + ([f'holds a place: {place};'] if place else [])
+                     + [_quoted(row) or 'No status.']))
+
+
+def ag_item(row: AgRow, place: str | None) -> dict:
+    """board --json `antigravity[]` (spec D2 [I1]): one row, keys cased as `sessions[]` items'; seenAt as the
+    board's stamps, place None or why it holds one."""
+    seen = _parse_moment(row.seen_at)
+    return {'name': row.name, 'id': row.session_id, 'status': _quoted(row),
+            'seenAt': _stamp(seen) if seen is not None else None, 'busy': row.busy,
+            'quietSeconds': int(row.quiet.total_seconds()) if row.quiet is not None else None, 'open': row.open,
+            'place': place}

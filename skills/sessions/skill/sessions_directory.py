@@ -22,7 +22,7 @@ from sessions_base import (
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
     SHARED_ADDRESS, this_machine_stamp, UNKNOWN_ADDRESS, Warmth, warmth, Who)
 from sessions_files import _claim, _continued, _key, load_session_files, project_root, _reading, SessionFile
-from sessions_ag_rows import AG_TARGET, ag_cells, AgRow, ag_rows, is_ag
+from sessions_ag_rows import AG_HEADING, AG_KIND, AG_TARGET, ag_cells, AgRow, ag_rows, is_ag
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import agy_above, claude_above, Process, read_processes
 from sessions_coordination import (
@@ -369,12 +369,22 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                 stale.append(temp)  # left by a write that stopped part way
     waits = {sid: aliases[file.waiting.on_id] for sid, (_, file) in sessions.items()
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
+    bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
                      unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases),
                      stale=stale, waits=waits, display=display,
-                     files={sid: file for sid, (_, file) in sessions.items()}, aliases=aliases,
-                     everything=everything, old=old, renamed=renamed, addresses=addresses,
-                     antigravity=ag_rows(caller.root, env, now, files=files_in(caller.root)))
+                     files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
+                     | {row.session_id: files_in(caller.root)[row.session_id] for row in bound}, aliases=aliases,
+                     everything=everything, old=old, renamed=renamed, addresses=addresses, antigravity=bound)
+
+
+def ag_stand_ins(directory: Directory) -> list[Row]:
+    """A Row per bound Antigravity row, no record (AG_KIND, status busy, quiet or idle): what the grant and place
+    helpers walk beside `running` (spec D2 [I2])."""
+    return [Row(name=row.name, address=None, status='busy' if row.busy else 'idle' if row.quiet is None else 'quiet',
+                short_id=row.session_id[:11], session_id=row.session_id, note=None, is_you=False, changed=False,
+                folder=directory.root.name or str(directory.root), kind=AG_KIND, open=row.open, waiting_on=None)
+            for row in directory.antigravity]
 
 
 def _with_open_jobs(project: Path, session_ids: list[str]) -> set[str]:
@@ -460,8 +470,7 @@ def format_directory(directory: Directory) -> str:
     lines.append(f'Running ({len(rows)}):')
     lines += _columns([_running_cells(row, tag_folders, shared_names, shared_addresses) for row in rows])
     if directory.antigravity:
-        lines.append(f'Antigravity ({len(directory.antigravity)}, outside Claude Code: grant, queue, '
-                     'send --to external:<name>):')
+        lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row) for row in directory.antigravity])
     if directory.dormant:
         lines.append(f'Registered, not running (active in the last {NOT_RUNNING_DAYS} days, or with open requests):')

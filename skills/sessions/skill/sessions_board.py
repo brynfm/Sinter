@@ -31,7 +31,7 @@ from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
-    build_directory, Caller, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
+    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
     resolve_session,
     _owner_name, Row, send_address, _session_caller, _waits_on)
 from sessions_project_commands import (
@@ -52,7 +52,8 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
-from sessions_day import (_clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
+from sessions_ag_rows import AG_HEADING, ag_cells, ag_item
+from sessions_day import (ag_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
 from sessions_advance import _hand_releases, not_offered, place_holders, _room
 from sessions_seen import read_seen
@@ -459,6 +460,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
                                           directory, works.get(row.session_id, NO_WORK), row.session_id in closing,
                                           unoffered.get(row.session_id), row in unseen)
             lines += closed
+    if directory.antigravity:  # spec D2: the third class, under the sessions
+        held = ag_places(coordinator, directory, now)
+        lines.append(AG_HEADING.format(count=len(directory.antigravity)))
+        lines += _columns([ag_cells(row, held.get(row.session_id)) for row in directory.antigravity])
     if unseen:  # j209 U4: one line under the sessions
         lines.append(f'{len(unseen)} finished, not seen: ' + ', '.join(row.name or row.short_id for row in unseen))
     if folded:
@@ -1187,6 +1192,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                  if key not in ('accounts', 'spentReported')}  # the per-account days stay in the ledger
         data['budget'] = {**plain, 'budget': ledger.share,
                           'usedToday': used if ledger.date == data['today']['date'] else 0.0}
+    held = ag_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
+    data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
     for row in directory.running:
         if holder is not None and row.session_id == holder.session_id:
             continue

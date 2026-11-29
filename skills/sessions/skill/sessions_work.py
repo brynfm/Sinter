@@ -63,7 +63,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
                                project, phase, text)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
-    who = resolve_session(directory, session or '', files=files)
+    who = resolve_session(directory, session or '', files=files, antigravity=True)  # spec D4: an AG row's backlog
     if who.session_id == holder.session_id:
         raise Refusal('The coordinator does no project work: queue it for the session that will do it.')
     ids, done = _ids_of(who.session_id, directory, files)
@@ -129,7 +129,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
                       'work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
-    who = resolve_session(directory, session or '', files=files)
+    who = resolve_session(directory, session or '', files=files, antigravity=True)  # spec D4: an AG row's backlog
     if holder is not None and who.session_id == holder.session_id:
         raise Refusal('The coordinator does no project work: send it a message instead.')
     if directory.aliases.get(who.session_id, who.session_id) == directory.aliases.get(caller.session_id,
