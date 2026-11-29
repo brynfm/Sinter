@@ -380,7 +380,9 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
             if name not in kept and len(kept) >= NAMES_MAX:
                 raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
             store.add_external(conn, name, _stamp(now))
-            print(f'Added {name}: it may file work here (send --external {name}); you clear each job it files.')
+            import sessions_ag  # lazy: sessions_ag imports this module
+            print(sessions_ag.added_text(name) if name.startswith(sessions_ag.HARNESS) else
+                  f'Added {name}: it may file work here (send --external {name}); you clear each job it files.')
             return 0
         if name not in kept:
             raise Refusal(f'{name} is not kept here (sessions.py external lists the names).')

@@ -123,6 +123,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
+    sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
@@ -170,6 +171,7 @@ import sessions_usage
 import sessions_key
 import sessions_fable
 import sessions_external
+import sessions_ag
 import sessions_seen
 import sessions_board
 import sessions_publish
@@ -552,6 +554,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_send(root, env, now, args.external, args.to, args.text, args.text_file)
     if args.command == 'inbox':
         return run_inbox(root, env, now, args.external, args.peek)
+    if args.command == 'ag':
+        return sessions_ag.run_ag(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -870,6 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument('--external', metavar='NAME', required=True, help='the reading harness, a name `external` '
                                                                          'lists')
     reading.add_argument('--peek', action='store_true', help='leave them unread')
+    sessions_ag.add_ag_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
@@ -1191,7 +1196,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
 _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_directory, sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
+          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land)
