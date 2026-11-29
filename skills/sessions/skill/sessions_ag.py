@@ -21,8 +21,8 @@ from sessions_base import AGREEMENT, NOT_SET_UP, Refusal, _stamp
 from sessions_coordination import project_coordinator
 from sessions_external import NO_COORDINATOR, _one_line, valid_name
 from sessions_files import _claim, _payload, project_root, _reading, _writing
+from sessions_ag_rows import AG_PREFIX  # re-exported: its home is the module sessions_directory can import
 
-AG_PREFIX = 'ag-'  # an Antigravity row's conversation_id starts so: its harness, no column of its own
 HARNESS = 'antigravity:'  # an Antigravity name on the externals list: antigravity:<role>
 CONVERSATION_MAX = 256  # ANTIGRAVITY_CONVERSATION_ID's cap (measured: a 36-character UUID)
 ROW_ID_MAX = 61  # 'ag-' + 61 = 64, the longest id sessions_base.SESSION_ID takes

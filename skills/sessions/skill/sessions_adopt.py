@@ -12,6 +12,7 @@ from sessions_base import (
     ASKS_MAX, find_transcript, FORMER_IDS_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
     Refusal, SESSION_ID, _stamp, State, Who)
 from sessions_agreement import _script_path
+from sessions_ag_rows import is_ag
 from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
 from sessions_coordination import project_coordinator, _queued_of
 from sessions_directory import (
@@ -24,8 +25,8 @@ def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionF
     when the name also belongs to a running session (review D3: the user renamed the new conversation first)."""
     found = []
     for sid, file in files.items():
-        if sid in directory.aliases:
-            continue  # running, or carried over by a running conversation
+        if sid in directory.aliases or is_ag(sid):
+            continue  # running, or carried over by a running conversation; an Antigravity row: AG_TARGET stands
         transcript = find_transcript(root, sid)
         name = (read_title(transcript, sid) if transcript else None) or file.name
         if name and name.casefold() == key.strip().casefold():
