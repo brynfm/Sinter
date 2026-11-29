@@ -213,6 +213,7 @@ from sessions_agreement import (
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template)
 from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
+from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed
 from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy)
 from sessions_project_commands import run_gates, run_project, run_projects
@@ -429,6 +430,8 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
     """One command, as the command line named it."""
+    if not outside_allowed(args) and antigravity_caller(env):  # j215 D3: before every command branch
+        raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):
         directory = build_directory(root, env, now, everything=args.command == 'all')
         for path in directory.stale:

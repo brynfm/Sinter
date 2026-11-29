@@ -123,18 +123,28 @@ def _what(root: Process, tree: list[Process]) -> str:
     return _shortened(text)
 
 
-def _owner(root: Process, by_id: dict[int, Process]) -> int | None:
-    """The session's process: the nearest Claude Code above the call, its parent ids still valid."""
+def _nearest_above(root: Process, by_id: dict[int, Process], matches: Callable[[Process], bool]) -> int | None:
+    """The nearest process above `root` that `matches`, its parent ids still valid (a parent younger than its child:
+    that id was reused)."""
     row = root
     for _ in range(32):
         parent = by_id.get(row.parent)
         if parent is None or parent.pid == row.pid or parent.age < row.age:
             return None
-        name = _short_name(parent.name)
-        if name == 'claude' or (name == 'node' and 'claude' in parent.command):
+        if matches(parent):
             return parent.pid
         row = parent
     return None
+
+
+def _is_claude(row: Process) -> bool:
+    name = _short_name(row.name)
+    return name == 'claude' or (name == 'node' and 'claude' in row.command)
+
+
+def _owner(root: Process, by_id: dict[int, Process]) -> int | None:
+    """The session's process: the nearest Claude Code above the call, its parent ids still valid."""
+    return _nearest_above(root, by_id, _is_claude)
 
 
 def claude_above(pid: int, rows: list[Process]) -> int | None:
@@ -142,6 +152,14 @@ def claude_above(pid: int, rows: list[Process]) -> int | None:
     by_id = {row.pid: row for row in rows}
     own = by_id.get(pid)
     return None if own is None else _owner(own, by_id)
+
+
+def agy_above(pid: int, rows: list[Process]) -> int | None:
+    """The nearest Antigravity agent process (`agy`, `agy.exe`) above `pid`, `_owner`'s id-reuse rule; None: none, or
+    `pid` unlisted (j215 D3)."""
+    by_id = {row.pid: row for row in rows}
+    own = by_id.get(pid)
+    return None if own is None else _nearest_above(own, by_id, lambda row: _short_name(row.name) == 'agy')
 
 
 def _tool_call_roots(rows: list[Process]) -> list[Process]:
@@ -224,8 +242,11 @@ def _open_files(pid: int) -> int | None:
 
 
 def _lister_env(path: str) -> dict[str, str]:
-    # fixed PATH, no PSModulePath: a caller that breaks either must not blind the list (j82 review M1)
-    env = {key: value for key, value in os.environ.items() if key.upper() not in ('PATH', 'PSMODULEPATH')}
+    # fixed PATH, no PSModulePath: a caller that breaks either must not blind the list (j82 review M1). No USERPROFILE,
+    # HOME: Windows PowerShell creates AppData/Roaming under a fresh one, a write into the caller's home (j215 D3: every
+    # sessions.py call reads the list)
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in ('PATH', 'PSMODULEPATH', 'USERPROFILE', 'HOME')}
     env['PATH'] = path
     return env
 
