@@ -19,7 +19,7 @@ from pathlib import Path
 from sessions_base import (
     AGREEMENT, BOARD_LINE_MAX, _cut, FALLBACK, NOT_SET_UP, _one_line, PLAN_DAYS, _plural, process_state, Refusal,
     RESERVED_SPACES, SPACE_MEMBER_MAX, SPACE_NAME_MAX, SPACE_PURPOSE_MAX, State, SURVEY_BUSY, SURVEY_DEPTH,
-    SURVEY_GIT_SECONDS, SURVEY_REPO_LINES, SURVEY_SKIP, SURVEY_SUBFOLDERS, WriteFailed)
+    SURVEY_GIT_SECONDS, SURVEY_REPO_LINES, SURVEY_SKIP, SURVEY_SUBFOLDERS, WriteFailed, _real)
 from sessions_files import write_atomic
 from sessions_agreement import (
     _assemble, _in_order, parse_spaces, project_spaces, render_spaces, Space, space_of, Spaces, _spaces_part)
@@ -276,6 +276,12 @@ def find_repositories(project: Path) -> tuple[list[Path], int]:
 
     walk(project, 0)
     return found, unreadable
+
+
+def inner_repositories(folder: Path) -> int:
+    """How many git repositories sit below `folder`, itself not counted: 2 or more = a workspace (j223)."""
+    here = _real(folder)
+    return sum(1 for repo in find_repositories(folder)[0] if _real(repo) != here)
 
 
 def public_remote(url: str) -> str:

@@ -40,12 +40,18 @@ def _script_path(root: Path) -> str:
     return (root / 'skills' / 'sessions' / 'sessions.py').as_posix()
 
 
+WORKSPACE = 'workspace'  # the one value a `Style:` line may hold (j223)
+PER_PROJECT = 'per project'  # no `Style:` line: one board per project; boards set up before j223 unchanged
+STYLE_PREFIX = 'Style:'
+
+
 def render_agreement(template: str, user: str, script: str, project_part: str, coordinator_part: str = '',
-                     spaces_part: str = '') -> str:
-    """A project's agreement: a line naming whose it is, the standard part, then `## With a coordinator`,
-    `## Spaces` and `## This project`, when the project has them."""
+                     spaces_part: str = '', style: str = '') -> str:
+    """A project's agreement: a line naming whose it is, `Style: workspace` for a workspace, the standard part,
+    then `## With a coordinator`, `## Spaces` and `## This project`, when the project has them."""
     standard = template.replace('<user>', user).replace('<script>', script).strip()
-    text = f'<!-- /sessions agreement for: {user} -->\n{standard}\n'
+    style_line = f'{STYLE_PREFIX} {WORKSPACE}\n' if style == WORKSPACE else ''
+    text = f'<!-- /sessions agreement for: {user} -->\n{style_line}{standard}\n'
     for part in (coordinator_part, spaces_part):
         if part.strip():
             text += f'\n{part.strip()}\n'
@@ -55,6 +61,34 @@ def render_agreement(template: str, user: str, script: str, project_part: str, c
             part = f'{PROJECT_PART}\n\n{part}'
         text += f'\n{part}\n'
     return text
+
+
+def _style_value(text: str) -> str | None:
+    """The value of the `Style:` line directly after the agreement's first line, or None when it has none."""
+    lines = text.split('\n', 2)
+    if len(lines) < 2 or not AGREEMENT_MARK.fullmatch(lines[0].rstrip('\r')):
+        return None
+    second = lines[1].strip()
+    return second[len(STYLE_PREFIX):].strip() if second.startswith(STYLE_PREFIX) else None
+
+
+def agreement_style(text: str) -> str:
+    """WORKSPACE when the agreement says so, else PER_PROJECT (an unknown value too: style_problem names it)."""
+    return WORKSPACE if _style_value(text) == WORKSPACE else PER_PROJECT
+
+
+def style_problem(text: str) -> str | None:
+    """A `Style:` line whose value is not a known style, named; None when there is no such line."""
+    value = _style_value(text)
+    return None if value in (None, WORKSPACE) else f'`{STYLE_PREFIX} {value}` unknown; known: {WORKSPACE}'
+
+
+def _without_style(text: str) -> str:
+    """The text with its `Style:` line (directly after the first line) left out."""
+    if _style_value(text) is None:
+        return text
+    first, _, rest = text.partition('\n')
+    return first + '\n' + rest.partition('\n')[2]
 
 
 def _agreement_user(text: str) -> str | None:

@@ -267,9 +267,9 @@ def git_project(root, monkeypatch, name='Acme'):
     return folder
 
 
-def setup(root, user=None, part=None, refresh=False, dry_run=False, env=None, coordinator=None):
+def setup(root, user=None, part=None, refresh=False, dry_run=False, env=None, coordinator=None, style=None):
     return sessions.run_setup(root, env or {'CLAUDE_CONFIG_DIR': str(root)}, user, str(part) if part else None,
-                              refresh, dry_run, coordinator)
+                              refresh, dry_run, coordinator, style=style)
 
 
 def use_home(monkeypatch, home):
