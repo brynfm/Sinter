@@ -83,6 +83,13 @@ def _mine(caller: Caller, files: Mapping[str, SessionFile]) -> tuple[SessionFile
     return previous, previous.path if previous is not None else None
 
 
+def _merged_target(ids: Mapping[str, str], session_id: str, previous: SessionFile | None) -> str | None:
+    """Conversation `session_id`'s merge target, from `ids` (MergeLookup.ids): its own id's, else that of `previous`,
+    the record its process wrote before a /clear (review I1: a merged tab's later conversations stay merged, its
+    leftover record never revives)."""
+    return ids.get(session_id) or (ids.get(previous.session_id) if previous is not None else None)
+
+
 @dataclasses.dataclass(frozen=True)
 class Row:
     """A running session, as the listing shows it."""
@@ -269,6 +276,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         return holders[_key(project)]
 
     merged = merge_lookup(caller.root)
+    merged_ids = dict(merged.ids)  # grows by each conversation continued from a merged one (review I1)
     rows: list[Row] = []
     coordinated: set[str] = set()
     sessions: dict[str, tuple[Record, SessionFile | None]] = {}
@@ -306,7 +314,9 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if name is None and file is not None:
             name = file.name  # no title line at all; a cleared title ('') stays cleared
         _note_rename(renamed, record.session_id, file, name)
-        merged_into = merged.ids.get(record.session_id) if in_own else None  # never takes or keeps the name (R9)
+        merged_into = _merged_target(merged_ids, record.session_id, file if changed else None) if in_own else None
+        if merged_into is not None:  # never takes or keeps the name (R9)
+            merged_ids[record.session_id] = merged_into
         status = record.status + (f' ({record.waiting_for})' if record.waiting_for else '')
         if state is State.UNVERIFIED:
             status += ', unverified'
@@ -320,6 +330,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                         coordinator=_holds_role(holder_in(project), record), record=record,
                         empty=transcript is None and file is None and record.kind == 'interactive',
                         warmth=session_warmth(record, transcript, now), merged_into=merged_into))
+    merged = dataclasses.replace(merged, ids=merged_ids)
     rows.sort(key=lambda row: (row.name is None, (row.name or row.address or '').casefold()))
     display = {row.session_id: row.name or row.short_id for row in rows}
     running_names = {row.name.casefold() for row in rows if row.name and row.merged_into is None}
@@ -546,7 +557,9 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
         raise Refusal(NOT_SET_UP)
     if writes:
         _claim(caller.root)  # the check below reads in the command's own transaction: one connection (review M4)
-        target = merge_lookup(caller.root).ids.get(caller.session_id)
+        ids = merge_lookup(caller.root).ids
+        mine, replaces = _mine(caller, load_session_files(caller.root)) if ids else (None, None)
+        target = _merged_target(ids, caller.session_id, mine if replaces is not None else None)
         if target is not None:  # a merged source's tab: its writes would bring the source back (j219 R9)
             raise Refusal(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
     return caller
