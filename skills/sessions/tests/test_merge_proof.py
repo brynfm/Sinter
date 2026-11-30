@@ -103,6 +103,10 @@ def test_clean_record_passes(conn, root):
     target, _, before, record = merged(conn)
     assert record.counts == before == {str(target): {'request': 1, 'asks': 1},
                                        str(record.sources[0]['old_id']): {'handover': 1, 'request': 1, 'asks': 1}}
+    # SFX's open handover to VFX keeps its sender's name: origin_name is history, no retired-name orphan
+    conn.execute('INSERT INTO jobs (owner, title, text, origin, origin_from, origin_id, origin_name, owner_name, '
+                 "created_at) VALUES (?, 'Rain bed', 'Rain bed', 'handover', ?, ?, 'SFX', 'VFX', ?)",
+                 (store.key_of(conn, OTHER_ID), target, SOURCE_ID, STAMP))
     assert proof.db_proof(conn, record, before) == []  # apply's call: the database's coordinator record read
     assert proof.db_proof(conn, record, before, coordinator_data()) == []
     assert proof.db_proof(conn, record, None) == []  # merge --check's call: Spaces read too
@@ -122,7 +126,9 @@ def test_counts_equation_detects_a_missing_job(conn, lose, line):
 def test_counts_equation_detects_an_added_job(conn):
     target, _, before, record = merged(conn)
     job(conn, target, 'Made by the fold')
+    job(conn, target, 'Logged by the fold', origin='log')  # an origin no party held: a key only after has
     assert proof.db_proof(conn, record, before) == [
+        f'counts: target {target} holds 1 open log jobs, the parties held 0',
         f'counts: target {target} holds 3 open request jobs, the parties held 2']
 
 
@@ -177,29 +183,43 @@ def test_only_open_rows_and_the_records_own_rows_count(conn):
     assert proof.db_proof(conn, record, before) == []
 
 
-@pytest.mark.parametrize('part, line', [
-    ('grants', 'coordinator grants: key {sid} resolves to no session'),
-    ('parks', 'coordinator parks: key {sid} resolves to no session'),
-    ('plan', 'coordinator plan p2: sessionId {sid} resolves to no session'),
-    ('triage', 'coordinator triage: key {sid} resolves to no session'),
-    ('holder', 'coordinator holder: id {sid} resolves to no session'),
+def plan_item(sid, name, number='p2'):
+    return {'id': number, 'sessionId': sid, 'name': name, 'state': 'granted', 'tasks': 'j2'}
+
+
+@pytest.mark.parametrize('name, lines', [
+    ('effects', ['coordinator plan p2: sessionId {sid} resolves to no session']),
+    ('sfx', ['coordinator plan p2: sessionId {sid} resolves to no session',
+             'coordinator plan p2: name sfx is a retired name, merged into effects']),
 ])
-def test_coordinator_key_resolving_to_no_session_is_named(conn, part, line):
-    target, _, before, record = merged(conn)
-    base = coordinator_data()
-    changes = {
-        'grants': {'grants': {**base['grants'], STRANGER: {'count': 1, 'name': 'Foley'}}},
-        'parks': {'parks': {**base['parks'], STRANGER: {'by': 'self', 'since': STAMP, 'reason': 'Away.'}}},
-        'plan': {'plan': [*base['plan'], {'id': 'p2', 'sessionId': STRANGER, 'name': 'Foley', 'state': 'granted',
-                                          'tasks': 'j2'}]},
-        'triage': {'triage': {**base['triage'], STRANGER: {'date': '2026-11-30', 'count': 1}}},
-        'holder': {'holder': STRANGER},
-    }[part]
-    data = coordinator_data(**changes)
-    assert proof.db_proof(conn, record, before, data) == [line.format(sid=STRANGER)]
+def test_a_partys_plan_item_resolving_to_no_session_is_named(conn, name, lines):
+    # Only an entry naming one of the record's parties counts (task 7 I1 ruling): a plan item by NEW or a retired name
+    _, _, before, record = merged(conn)
+    data = coordinator_data(plan=[*coordinator_data()['plan'], plan_item(STRANGER, name)])
+    expected = [line.format(sid=STRANGER) for line in lines]
+    assert proof.db_proof(conn, record, before, data) == expected
     store.write_coordinator(conn, data, STAMP)
-    if part != 'holder':  # a written holder gets a party row (store.party): it resolves once written
-        assert proof.db_proof(conn, record, None) == [line.format(sid=STRANGER)]
+    assert proof.db_proof(conn, record, None) == expected
+    assert proof.merge_orphan_count(conn) == len(expected)
+
+
+@pytest.mark.parametrize('sid, name', [
+    (STRANGER, 'Foley'),  # a running session with no row yet (a grant keys Claude Code's id)
+    (SPARE_ID, 'VFX'),  # VFX's entry under an id it has not written under
+])
+def test_an_unrelated_sessions_entries_give_no_line(conn, sid, name):
+    # No merge made them, and a park stands until lifted: a line would block every merge and show on the board
+    _, _, before, record = merged(conn)
+    base = coordinator_data()
+    data = coordinator_data(grants={**base['grants'], sid: {'count': 1, 'name': name}},
+                            parks={**base['parks'], sid: {'by': 'self', 'since': STAMP, 'reason': 'Away.'}},
+                            triage={**base['triage'], sid: {'date': '2026-11-30', 'count': 1}},
+                            plan=[*base['plan'], plan_item(sid, name)])
+    assert proof.db_proof(conn, record, before, data) == []
+    assert proof.db_proof(conn, record, before, coordinator_data(holder=sid)) == []
+    store.write_coordinator(conn, data, STAMP)
+    assert proof.db_proof(conn, record, None) == []
+    assert proof.merge_orphan_count(conn) == 0
 
 
 @pytest.mark.parametrize('kind', ['job', 'plan', 'space'])
@@ -241,6 +261,29 @@ def test_spaces_of_a_crlf_agreement(conn, root):
         'Spaces Sound: sessions entry SFX is a retired name, merged into effects']
 
 
+def test_a_live_session_known_by_its_title_holds_the_name(conn, root):
+    # The database holds a later session's row with no name; the directory knows its title: its holders pass it
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects', 'SFX')))
+    _, _, _, record = merged(conn)
+    session(conn, SPARE_ID, None)
+    assert proof.db_proof(conn, record, None) == [
+        'Spaces Sound: sessions entry SFX is a retired name, merged into effects']
+    assert proof.merge_orphan_count(conn) == 1
+    assert proof.db_proof(conn, record, None, live={' sfx '}) == []
+    assert proof.merge_orphan_count(conn, live={'SFX'}) == 0
+
+
+def test_a_leftover_source_row_is_no_live_session(conn, root):
+    # A faulty fold leaves SFX's row (has_file 1, named SFX): a merged conversation never holds a retired name
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects', 'SFX')))
+    target, _, _, record = merged(conn)
+    session(conn, SOURCE_ID, 'SFX')
+    row = job(conn, target, 'Stray', owner_name='SFX')
+    assert proof.db_proof(conn, record, None) == [
+        f'jobs row {row}: owner_name SFX is a retired name, merged into effects',
+        'Spaces Sound: sessions entry SFX is a retired name, merged into effects']
+
+
 def test_record_without_target_skipped(conn):
     target, source, before, record = merged(conn)
     job(conn, source, 'Left behind')  # this record's one orphan
@@ -259,5 +302,25 @@ def test_count_names_a_shared_line_once(conn):
     target, source, before, record = merged(conn)
     store.record_merge(conn, target, 'effects', 'plan02', 'backup/pre-merge-2.db', {}, [
         {'ids': [SPARE_ID], 'old_id': 999}], [], STAMP)
-    store.write_coordinator(conn, coordinator_data(grants={STRANGER: {'count': 1, 'name': 'Foley'}}), STAMP)
-    assert proof.merge_orphan_count(conn) == 1  # one stray grant, seen from both records
+    store.write_coordinator(conn, coordinator_data(plan=[plan_item(STRANGER, 'effects')]), STAMP)
+    assert proof.merge_orphan_count(conn) == 1  # one plan item for NEW, a party of both records, seen from both
+
+
+def test_count_reads_the_agreement_and_the_records_once(conn, root, monkeypatch):
+    # The board counts on every render: one read each, never one per record
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects',)))
+    target, _, _, _ = merged(conn)
+    for number in (2, 3):
+        store.record_merge(conn, target, 'effects', f'plan0{number}', f'backup/pre-merge-{number}.db', {}, [
+            {'ids': [f'ffffffff-0000-4000-8000-00000000001{number}'], 'old_id': 990 + number}], [], STAMP)
+    reads = {'records': 0, 'spaces': 0}
+
+    def counted(function, what):
+        def wrapper(*args, **kwargs):
+            reads[what] += 1
+            return function(*args, **kwargs)
+        return wrapper
+    monkeypatch.setattr(store, 'merge_records', counted(store.merge_records, 'records'))
+    monkeypatch.setattr(proof, 'project_spaces', counted(proof.project_spaces, 'spaces'))
+    assert proof.merge_orphan_count(conn) == 0
+    assert reads == {'records': 1, 'spaces': 1}
