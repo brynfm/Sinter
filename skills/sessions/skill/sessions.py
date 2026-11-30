@@ -551,7 +551,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'account':
         return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into)
     if args.command == 'external':
-        return run_external(root, env, now, args.action, args.name)
+        return run_external(root, env, now, args.action, args.name, force=args.force)
     if args.command == 'send':
         return run_send(root, env, now, args.external, args.to, args.text, args.text_file)
     if args.command == 'inbox':
@@ -859,9 +859,11 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
     outside = commands.add_parser('external', help='the outside harnesses (harness:role) that may file work here; '
                                                    "add and remove: the coordinator's, on the user's word")
-    outside.add_argument('action', nargs='?', choices=('add', 'remove', 'show', 'clear', 'drop'),
-                         help="alone: list the names; show, clear, drop: an outside job, the coordinator's")
+    outside.add_argument('action', nargs='?', choices=('add', 'remove', 'show', 'clear', 'drop', 'release'),
+                         help="alone: list the names; show, clear, drop: an outside job, the coordinator's; release: "
+                              "an Antigravity chat's name freed, its jobs to the coordinator")
     outside.add_argument('name', nargs='?', help='harness:role, lowercase letters, digits and hyphens; or j<id>')
+    outside.add_argument('--force', action='store_true', help='release: move a started job too')
     sending = commands.add_parser('send', help='from a harness outside Claude Code: file work for a session here; '
                                               "it waits for the coordinator's clear. From a session: --to "
                                               'external:NAME replies to an outside agent')

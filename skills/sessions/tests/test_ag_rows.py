@@ -1,6 +1,6 @@
 """Antigravity rows as a third class on the board (spec D2): the chat state its hook writes, busy or quiet by an
-injected clock, the listing's Antigravity block, out of the closed lists, resolved by name; a Claude verb (adopt)
-refuses one. Every run on a temp project and a temp chat state folder; never ~/.gemini."""
+injected clock, the listing's Antigravity block, out of the closed lists, resolved by name; the Claude verbs refuse
+one. Every run on a temp project and a temp chat state folder; never ~/.gemini."""
 import json
 import os
 from datetime import timedelta
@@ -11,8 +11,8 @@ import sessions_ag
 import sessions_ag_rows as ag_rows
 import sessions_board
 import sessions_day
-from helpers import (NOW, SID_A, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, me, project,
-                     put_file, sessions, store, use_home)
+from helpers import (NOW, SID_A, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, live_record,
+                     me, project, put_file, sessions, store, title, use_home, write_transcript)
 
 STAMP = '2026-10-06T20:00:00Z'
 ROLE = 'orchestrator'
@@ -257,6 +257,53 @@ def test_adopt_refuses_ag_row(board, tmp_path, target):
 def _payloads(folder):
     with sessions._reading(folder) as conn:
         return store.read_sessions(conn)
+
+
+CLAUDE_VERBS = [
+    ['adopt', NAME],
+    ['forget', NAME],
+    ['recover-prompt', NAME],
+    ['park', NAME, '--reason', 'Waits for the gun'],
+    ['plan', 'add', NAME, '--count', '1', '--tasks', 'j1'],
+    ['wait', '--on', NAME, '--job', 'Fit the gun', '--then', 'Test it'],
+    ['key', NAME, 'on'],
+]
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    """terrain, the coordinator, is this test process: main's own liveness checks (no seam) find it running. NAME
+    joined."""
+    use_home(monkeypatch, tmp_path / 'home')
+    live_record(tmp_path, SID_C)
+    write_transcript(tmp_path, SID_C, jsonl(title(SID_C, 'terrain')))
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, os.getpid(), sessions.process_creation_time(os.getpid()))
+    with sessions._writing(folder) as conn:
+        store.add_external(conn, NAME, STAMP)
+    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', tmp_path / 'missing' / 'ag-command.json')
+    join(tmp_path)
+    return folder
+
+
+def _snapshot(folder):
+    with sessions._reading(folder) as conn:
+        return (store.read_sessions(conn), store.read_coordinator(conn),
+                [tuple(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')])
+
+
+@pytest.mark.parametrize('argv', CLAUDE_VERBS, ids=[' '.join(argv[:2 if argv[0] == 'plan' else 1])
+                                                     for argv in CLAUDE_VERBS])
+def test_claude_verbs_refuse_ag_target(live, tmp_path, capsys, argv):
+    """Through main, its one write transaction (a refusal keeps what was written before it): AG_TARGET, exit 2,
+    the database as it was."""
+    before = _snapshot(live)
+    capsys.readouterr()
+    given = env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_C, CLAUDE_PID=str(os.getpid()))
+    assert sessions.main(argv, given, NOW) == 2
+    assert capsys.readouterr().out.strip() == ag_rows.AG_TARGET.format(name=NAME)
+    assert _snapshot(live) == before
 
 
 # -- grants, places, queue, board (part 2) ---------------------------------------------------------------------------

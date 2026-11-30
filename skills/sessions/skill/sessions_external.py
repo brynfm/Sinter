@@ -9,15 +9,17 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
-    AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX)
-from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator
+    AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
+from sessions_ag_rows import is_ag
+from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
+from sessions_day import _take_back
 from sessions_directory import build_directory, Caller, find_caller, resolve_session, _session_caller, UnknownSession
 from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
@@ -313,8 +315,17 @@ def markers_here() -> set[str]:
 
 # -- the commands: external (the registry), send --external (work in) ------------------------------------------------
 
-ADMIN_ONLY = ("external add, remove, show, clear and drop are the coordinator's: run them in the coordinator's own "
-              "window; add and remove on the user's word.")
+ADMIN_ONLY = ("external add, remove, show, clear, drop and release are the coordinator's: run them in the coordinator's "
+              "own window; add, remove and release on the user's word.")
+NOT_BOUND = ('{name} is no Antigravity chat bound here: external release takes antigravity:<role>, as the listing '
+             'shows it under Antigravity.')
+RELEASE_RUNNING = ('{name} has started j{id}: release it once that job is done, or add --force to move it to your '
+                   'backlog too (its start stays counted).')
+RELEASED = 'Released {name}: its row kept, the name free for a new chat (ag join --role {role}); {jobs}; {grant}.'
+RELEASE_JOBS = 'moved {ids} to your backlog'
+RELEASE_NO_JOBS = 'no open jobs to move'
+RELEASE_GRANT = 'its grant taken back'
+RELEASE_NO_GRANT = 'it held no grant'
 NO_OUTSIDE_JOB = 'There is no outside job j{id} (the board lists them: external show j<id>).'
 JOB_ACTIONS = ('show', 'clear', 'drop')
 BAD_NAME = '{name} is not an outside name: harness:role, lowercase letters, digits and hyphens, each part 1-32.'
@@ -355,18 +366,22 @@ SELF_CLEAR = ('j{id} is filed for you, the coordinator: you never clear your own
 
 def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str | None, name_or_job: str | None,
                  state_of: Callable[[int, int | None], State] = process_state,
-                 in_chain: Callable[[int], bool] = in_process_chain) -> int:
+                 in_chain: Callable[[int], bool] = in_process_chain, force: bool = False) -> int:
     """`external`: the outside names that may file work here; alone it lists them (anyone, a session or not). add,
     remove: the coordinator's session only, and only from inside its process chain (security review I2: the env
-    routes, the chain proves). `in_chain`: the seam tests replace."""
+    routes, the chain proves). `in_chain`: the seam tests replace. release: run_release."""
+    if force and action != 'release':
+        raise Refusal('--force goes with external release only.')
     if action is None:
         if name_or_job is not None:
             raise Refusal('external takes add NAME or remove NAME; alone it lists the names.')
         return _list_names(root, env)
-    if action not in ('add', 'remove', *JOB_ACTIONS):
-        raise Refusal(f'external takes add, remove, show, clear or drop, not {_one_line(action)}.')
+    if action not in ('add', 'remove', 'release', *JOB_ACTIONS):
+        raise Refusal(f'external takes add, remove, show, clear, drop or release, not {_one_line(action)}.')
     if name_or_job is None:
         raise Refusal(f'external {action} takes ' + ('a job: j<id>.' if action in JOB_ACTIONS else 'a name: harness:role.'))
+    if action == 'release':
+        return run_release(root, env, now, name_or_job, force, state_of=state_of, in_chain=in_chain)
     caller = _coordinator_caller(root, env, state_of, in_chain)
     project = caller.root
     if action in JOB_ACTIONS:
@@ -450,6 +465,55 @@ def _coordinator_caller(root: Path, env: Mapping[str, str], state_of: Callable[[
     if holder is None or is_holder(caller, coordinator, state_of) is not True or not in_chain(holder.pid):
         raise Refusal(ADMIN_ONLY)
     return caller
+
+
+def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, force: bool,
+                state_of: Callable[[int, int | None], State] = process_state,
+                in_chain: Callable[[int], bool] = in_process_chain) -> int:
+    """`external release antigravity:<role>` (spec D2), the coordinator's on the user's word: the bound Antigravity
+    row's name cleared, the row kept, its grant taken back, its open jobs to the coordinator's backlog. Refused while
+    one has started (a start row naming its title or handle), unless `force`: then it moves too, its start kept.
+    Reads first; in the write, the refusal before any write (main commits what a refusal follows), then the name
+    clear (write_session rewrites the backlog: after the move it would bring handover jobs back), then the
+    coordinator's record with its queue (a stale queue would queue the moved jobs back), then the move."""
+    caller = _coordinator_caller(root, env, state_of, in_chain)
+    project, wanted, stamp = caller.root, (name or '').strip(), _stamp(now)
+    coordinator = project_coordinator(project)
+    if coordinator is None:
+        raise Refusal(NO_COORDINATOR)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    files = load_session_files(project)
+    with _writing(project) as conn:
+        bound = next((each for each in store.read_sessions(conn) if is_ag(each['sessionId']) and wanted
+                      and each.get('name') == wanted), None)
+        if bound is None:
+            raise Refusal(NOT_BOUND.format(name=_one_line(wanted) or 'Nothing'))
+        gone = store.key_of(conn, bound['sessionId'])
+        jobs = store.open_jobs(conn, gone) if gone is not None else []
+        started = _started(jobs, bound.get('starts') or [])
+        if started is not None and not force:
+            raise Refusal(RELEASE_RUNNING.format(name=wanted, id=started))
+        taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now)  # reads only
+        store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
+        data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
+        queue = _tidied_queue(data, files, now)
+        store.write_coordinator(conn, {**{key: value for key, value in data.items() if key != 'queue'},
+                                       **({'queue': queue} if queue else {})}, stamp)
+        into = store.party(conn, caller.session_id, None)
+        mine = directory.display.get(caller.session_id) or caller.session_id[:8]
+        moved = store.reown_open_jobs(conn, gone, into, stamp, owner_name=mine) if gone is not None else []
+    print('\n'.join([RELEASED.format(
+        name=wanted, role=wanted.split(':', 1)[1],
+        jobs=RELEASE_JOBS.format(ids=', '.join(f'j{number}' for number in moved)) if moved else RELEASE_NO_JOBS,
+        grant=RELEASE_GRANT if taken.grant is not None else RELEASE_NO_GRANT), *(line for _, line in taken.removed)]))
+    return 0
+
+
+def _started(jobs: Iterable[Any], starts: Iterable[Any]) -> int | None:
+    """The first open job a start row names, by its title (Claude go writes the task so) or its handle; None."""
+    tasks = {str(start.get('task') or '').strip().casefold() for start in starts if isinstance(start, Mapping)}
+    return next((job['id'] for job in jobs if job['title'].strip().casefold() in tasks
+                 or f"j{job['id']}" in tasks), None)
 
 
 def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | None, to: str, text: str | None,
