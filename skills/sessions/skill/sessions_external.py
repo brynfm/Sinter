@@ -570,7 +570,7 @@ def _send_target(root: Path, env: Mapping[str, str], now: datetime, caller: Call
     holder = holder_record(coordinator, caller.records, state_of)
     running = {row.session_id: row for row in directory.running}
     try:
-        who = resolve_session(directory, to, files=files)
+        who = resolve_session(directory, to, files=files, follow_merged=True)
     except UnknownSession:
         who = None  # no match: NOT_RUNNING below names who runs
     except Refusal as refusal:  # a name two sessions share, an address: its own words; `to` is outside text

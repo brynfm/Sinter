@@ -412,6 +412,41 @@ def load_session_files(project: Path) -> dict[str, SessionFile]:
     return {file.session_id: file for file in files if file is not None}
 
 
+@dataclasses.dataclass(frozen=True)
+class MergeLookup:
+    """A project's merge records as the resolver reads them (j219 M7), by conversation id: `names` retired name key
+    (casefold) -> (target, name as recorded); `ids` every source conversation id -> target; `new_names` a merge's new
+    name key -> target."""
+    names: dict[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
+    ids: dict[str, str] = dataclasses.field(default_factory=dict)
+    new_names: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+def merge_lookup(project: Path) -> MergeLookup:
+    """The project's MergeLookup; newest merge wins an id or a new name; a target with no sessions row skipped. Never
+    raises: no database, tables missing (old schema) or a store error -> empty, and the resolver works as before."""
+    try:
+        with _reading(project) as conn:
+            if conn is None:
+                return MergeLookup()
+            records = store.merge_records(conn)
+            targets = {record.target: store.conversation_of(conn, record.target) for record in records}
+    except store.StoreError:
+        return MergeLookup()
+    names: dict[str, tuple[str, str]] = {}
+    ids: dict[str, str] = {}
+    new_names: dict[str, str] = {}
+    for record in records:  # oldest first: a newer merge overwrites
+        target = targets[record.target]
+        if target is None:
+            continue
+        names.update((name.casefold(), (target, name)) for name in record.names)
+        ids.update((sid, target) for source in record.sources for sid in source['ids'])
+        if record.new_name:
+            new_names[record.new_name.casefold()] = target
+    return MergeLookup(names=names, ids=ids, new_names=new_names)
+
+
 _replace_with_retries = store.replace_with_retries
 
 

@@ -147,7 +147,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         return 0
     _link_words(project, phase)
     directory = build_directory(root, env, now, state_of, caller=caller)
-    who = resolve_session(directory, sender or '', include_closed=True)
+    who = resolve_session(directory, sender or '', include_closed=True, follow_merged=True)
     if (text is None) == (text_file is None):
         raise Refusal('backlog add needs --text or --text-file, not both and not neither.')
     joins = _project_named(caller, project)
@@ -225,7 +225,7 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
         print(f'No longer waiting on {mine.waiting.on_name}.')
         return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
-    who = resolve_session(directory, on or '')
+    who = resolve_session(directory, on or '', follow_merged=True)
     if who.session_id == caller.session_id:
         raise Refusal('A session cannot wait on itself.')
     payload['waiting'] = {'on': who.name, 'onId': who.session_id, 'job': _line('--job', job),
@@ -317,7 +317,8 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
         if word in STUCK_ON_WORDS:
             fields['stuckOn'] = word
         else:
-            who = resolve_session(build_directory(root, env, now, state_of, caller=caller), on, include_closed=True)
+            who = resolve_session(build_directory(root, env, now, state_of, caller=caller), on, include_closed=True,
+                                  follow_merged=True)
             if who.session_id == caller.session_id:
                 raise Refusal('A session cannot be stuck on itself: --on user, blocked, or the session you wait on.')
             fields['stuckOn'] = who.session_id
