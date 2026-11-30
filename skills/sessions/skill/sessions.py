@@ -665,8 +665,8 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument('--dry-run', action='store_true', help='print the agreement and write nothing')
     setup.add_argument('--style', choices=sorted(STYLE_FLAGS),
                        help='workspace: one board for every repository under this folder; per-project: one board '
-                            'per project. A first setup without it picks workspace for 2 or more repositories '
-                            'below; with --refresh it adds or removes the agreement\'s Style line')
+                            'per project. A first setup without it is per project, whatever the folder holds; '
+                            'with --refresh it adds or removes the agreement\'s Style line')
     setup.add_argument('--own-board', action='store_true', help='set up a repository under a board as its own board')
     setup.add_argument('--state-dir', metavar='PATH',
                        help="move this project's sessions state to PATH (inside the project, outside .claude) and "

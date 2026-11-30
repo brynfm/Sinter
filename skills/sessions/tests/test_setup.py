@@ -523,6 +523,16 @@ def test_style_with_state_dir_on_a_set_up_project_is_refused(tmp_path, monkeypat
     assert '--style' in capsys.readouterr().out
 
 
+def test_the_style_flags_help_says_a_first_setup_is_per_project_without_it():
+    import argparse  # j233 review I1 (W19): the help states the rule setup runs, never a repository count
+    commands = next(action for action in sessions.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    style = next(action for action in commands.choices['setup']._actions if '--style' in action.option_strings)
+    assert style.help == ("workspace: one board for every repository under this folder; per-project: one board per "
+                          'project. A first setup without it is per project, whatever the folder holds; with --refresh '
+                          "it adds or removes the agreement's Style line")
+
+
 def test_the_style_flag_is_on_the_command_line():
     args = sessions.build_parser().parse_args(['setup', '--refresh', '--style', 'per-project'])
     assert args.style == 'per-project' and args.refresh
@@ -582,6 +592,9 @@ def test_setup_from_the_workspace_folder_itself_is_not_refused(tmp_path, monkeyp
     assert setup(tmp_path, 'Robin', style='workspace') == 0
     assert (space / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8').startswith(
         '<!-- /sessions agreement for: Robin -->\nStyle: workspace\n')
+    from sessions_style import board_above  # j233 review M1: the walk reads neither the folder itself nor below it
+    assert board_above(space) is None
+    assert setup(tmp_path, refresh=True) == 0
 
 
 def test_a_folder_above_that_is_no_board_leaves_first_setup_alone(tmp_path, monkeypatch):
