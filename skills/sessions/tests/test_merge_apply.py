@@ -7,16 +7,19 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 import sessions
 import sessions_merge
+import sessions_merge_apply
 import sessions_merge_fold
 import sessions_merge_proof
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, jsonl, patch_all, project, title, with_spaces,
-                     write_record, write_transcript)
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, jsonl, patch_all, project, title, wait_on,
+                     with_spaces, write_record, write_transcript)
 from sessions import Space
 from sessions_agreement import project_spaces
-from test_merge_plan import AT, NOTE, board
+from test_merge_plan import AT, NOTE, SID_F, board, merged_before
 
 FROM = ('--from', 'SFX', '--from', 'VFX', '--note', NOTE)
 AGAIN = ('--from', 'SFX', '--from', 'VFX')  # the re-run: names only
@@ -98,6 +101,27 @@ def refuse_audio(monkeypatch, audio):
         return real(source, target)
     monkeypatch.setattr(os, 'replace', replace)
     return real
+
+
+def first_apply_misses_audio(root, monkeypatch, capsys, audio):
+    """The first apply writes CLAUDE.md, fails on audio.md (exit 1); the merge stands. Returns the backups then."""
+    real = refuse_audio(monkeypatch, audio)
+    assert apply(root, capsys, *FROM)[0] == 1
+    monkeypatch.setattr(os, 'replace', real)
+    return backups(root)
+
+
+def undo_files(root, target):
+    """Undo step 3 as its text says: each pre-image back only where the file's sha256 still equals the post."""
+    folder = sessions_folder(root) / 'backup' / f'pre-merge-{target}-{STAMP}'
+    for path, entry in manifest(root, target).items():
+        place = project(root) / path
+        if entry['post'] is not None and sha(place.read_bytes()) == entry['post']:
+            place.write_bytes((folder / path).read_bytes())
+
+
+class Crash(BaseException):
+    """The process dies mid-write: nothing in apply catches it."""
 
 
 # -- the whole apply ------------------------------------------------------------------------------------------------
@@ -196,6 +220,30 @@ def test_source_reopened_during_snapshot_refused(tmp_path, monkeypatch, capsys):
     after = files_of(tmp_path)
     after.pop(tmp_path / 'sessions' / '101.json')  # SFX's tab, opened by the patch
     assert after == before
+    assert backups(tmp_path) == []
+
+
+def test_job_queued_during_snapshot_changes_the_plan(tmp_path, monkeypatch, capsys):
+    """A job queued to SFX while the snapshot is taken refuses nothing, yet changes the plan: the plan id checked again
+    inside the write lock rolls the merge back; the database stays as the queue left it (review I1)."""
+    folder = board(tmp_path, monkeypatch)
+    two_files(tmp_path)
+    plan = dry(tmp_path, capsys, *FROM)
+    real, held = store._copy, {}
+
+    def copy_then_queue(conn, target):
+        real(conn, target)
+        with sessions._writing(folder) as other:
+            store.new_job(other, store.key_of(other, SID_B), 'SFX late', 'build', AT, 'command', False,
+                          origin='queued')
+        held.update(files_of(tmp_path))
+    monkeypatch.setattr(store, '_copy', copy_then_queue)
+    code, lines = run(tmp_path, capsys, *FROM, '--apply', '--plan', plan)
+    after = files_of(tmp_path)
+    assert code == 1 and any(line.strip() == PLAN_CHANGED for line in lines), lines
+    backup = sessions_folder(tmp_path) / 'backup'
+    assert after == {path: data for path, data in held.items() if backup not in path.parents}
+    assert query(tmp_path, 'SELECT COUNT(*) FROM merges') == [(0,)]
     assert backups(tmp_path) == []
 
 
@@ -306,28 +354,150 @@ def test_file_write_failure_then_rerun_writes_rest(tmp_path, monkeypatch, capsys
     assert audio.read_bytes() == b'Owner: `effects`.\n'
 
 
-def test_rerun_keeps_first_snapshot_and_preimages(tmp_path, monkeypatch, capsys):
-    """Re-run (Rev 2.1): no new database snapshot; a pre-image saved by the first apply stands, even when the file
-    changed since; the manifest gains the post hash of the file now written."""
+def test_rerun_keeps_first_snapshot_and_written_files_preimages(tmp_path, monkeypatch, capsys):
+    """Re-run (Rev 2.1, review I2): no new database snapshot; a file the first apply wrote keeps its pre-image and pre
+    hash, even when planned again; one it never wrote takes the bytes read now; the manifest gains each post hash."""
     board(tmp_path, monkeypatch)
     claude, audio = two_files(tmp_path)
     target = row_of(tmp_path, SID_A)
-    real = refuse_audio(monkeypatch, audio)
-    assert apply(tmp_path, capsys, *FROM)[0] == 1
-    monkeypatch.setattr(os, 'replace', real)
-    first = backups(tmp_path)
+    first = first_apply_misses_audio(tmp_path, monkeypatch, capsys, audio)
     folder = f'pre-merge-{target}-{STAMP}'
     assert first == [f'{folder}.db', f'{folder}/.claude/rules/audio.md', f'{folder}/CLAUDE.md',
                      f'{folder}/manifest.json']
-    audio.write_bytes(OWNER + b'More.\n')
+    edited = OWNER + b'More.\n'
+    audio.write_bytes(edited)
+    claude.write_bytes(b'Mixing goes to the effects session.\nFoley goes to the SFX session.\n')
     code, lines = apply(tmp_path, capsys, *AGAIN)
     assert code == 0, lines
+    assert claude.read_bytes() == b'Mixing goes to the effects session.\nFoley goes to the effects session.\n'
     assert backups(tmp_path) == first
-    assert (sessions_folder(tmp_path) / 'backup' / folder / '.claude' / 'rules' / 'audio.md').read_bytes() == OWNER
+    images = sessions_folder(tmp_path) / 'backup' / folder
+    assert (images / '.claude' / 'rules' / 'audio.md').read_bytes() == edited
+    assert (images / 'CLAUDE.md').read_bytes() == MIXING
     entries = manifest(tmp_path, target)
-    assert entries['.claude/rules/audio.md']['pre'] == sha(OWNER)
-    assert entries['.claude/rules/audio.md']['post'] == sha(audio.read_bytes())
-    assert entries['CLAUDE.md']['post'] == sha(claude.read_bytes())
+    assert entries['.claude/rules/audio.md'] == {'path': '.claude/rules/audio.md', 'pre': sha(edited),
+                                                 'post': sha(audio.read_bytes())}
+    assert entries['CLAUDE.md'] == {'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(claude.read_bytes())}
+
+
+def test_undo_after_a_rerun_keeps_another_sessions_edit(tmp_path, monkeypatch, capsys):
+    """The first apply fails to write audio.md, another session edits it, the re-run writes it: undo step 3 puts back
+    the edited text, never the text from before the edit (review I2)."""
+    board(tmp_path, monkeypatch)
+    claude, audio = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    first_apply_misses_audio(tmp_path, monkeypatch, capsys, audio)
+    edited = OWNER + b'Another session added this.\n'
+    audio.write_bytes(edited)
+    code, lines = apply(tmp_path, capsys, *AGAIN)
+    assert code == 0, lines
+    assert audio.read_bytes() == b'Owner: `effects`.\nAnother session added this.\n'
+    undo_files(tmp_path, target)
+    assert audio.read_bytes() == edited
+    assert claude.read_bytes() == MIXING
+
+
+def test_rerun_saves_the_preimage_of_a_file_it_plans_first(tmp_path, monkeypatch, capsys):
+    """A rule naming SFX added after the first apply: the re-run saves its pre-image and manifest entry into the first
+    apply's folder before writing it (review m2)."""
+    board(tmp_path, monkeypatch)
+    _, audio = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    first_apply_misses_audio(tmp_path, monkeypatch, capsys, audio)
+    stems = audio.parent / 'stems.md'
+    text = b'Stems go to the SFX session.\n'
+    stems.write_bytes(text)
+    code, lines = apply(tmp_path, capsys, *AGAIN)
+    assert code == 0, lines
+    assert stems.read_bytes() == b'Stems go to the effects session.\n'
+    folder = sessions_folder(tmp_path) / 'backup' / f'pre-merge-{target}-{STAMP}'
+    assert (folder / '.claude' / 'rules' / 'stems.md').read_bytes() == text
+    assert manifest(tmp_path, target)['.claude/rules/stems.md'] == {
+        'path': '.claude/rules/stems.md', 'pre': sha(text), 'post': sha(stems.read_bytes())}
+
+
+def test_manifest_holds_each_post_once_its_file_is_written(tmp_path, monkeypatch, capsys):
+    """The process dies after the first of two file writes: the manifest already names that file's post, so undo step 3
+    restores it with the database (review m3)."""
+    board(tmp_path, monkeypatch)
+    claude, audio = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    plan = dry(tmp_path, capsys, *FROM)
+    real, done = os.replace, []
+
+    def replace(source, destination):
+        if Path(destination) in (claude, audio):
+            if done:
+                raise Crash()
+            done.append(Path(destination))
+        return real(source, destination)
+    monkeypatch.setattr(os, 'replace', replace)
+    with pytest.raises(Crash):
+        run(tmp_path, capsys, *FROM, '--apply', '--plan', plan)
+    monkeypatch.setattr(os, 'replace', real)
+    written = done[0]
+    missed = audio if written == claude else claude
+    entries = manifest(tmp_path, target)
+    assert entries[written.relative_to(project(tmp_path)).as_posix()]['post'] == sha(written.read_bytes())
+    assert entries[missed.relative_to(project(tmp_path)).as_posix()]['post'] is None
+
+
+def test_rerun_with_no_file_left_still_names_the_preimages(tmp_path, monkeypatch, capsys):
+    """Every file written by the first apply: the re-run writes none, yet its undo names the first apply's pre-images,
+    as the database step names its snapshot (review m4)."""
+    board(tmp_path, monkeypatch)
+    two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    assert apply(tmp_path, capsys, *FROM)[0] == 0
+    code, lines = apply(tmp_path, capsys, *AGAIN)
+    assert code == 0 and 'no file left to write' in lines, lines
+    backup = (sessions_folder(tmp_path) / 'backup').as_posix()
+    assert any(line.startswith(f'  3. copy each file in {backup}/pre-merge-{target}-{STAMP}/ back')
+               for line in lines), lines
+
+
+def test_rerun_by_id_starts_finds_its_own_merge_record(tmp_path, monkeypatch, capsys):
+    """`--from` given as id starts, the target merged twice: the re-run takes the record holding those ids, never the
+    newest; pre-images, manifest and undo stay with the first apply's snapshot (review m6)."""
+    board(tmp_path, monkeypatch)
+    _, audio = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    first = first_apply_misses_audio(tmp_path, monkeypatch, capsys, audio)
+    merged_before(tmp_path, SID_A, ['old'], [SID_F])  # a later merge into the same target: its snapshot backup/x.db
+    code, lines = apply(tmp_path, capsys, '--from', SID_B[:8], '--from', SID_C[:8])
+    assert code == 0, lines
+    assert audio.read_bytes() == b'Owner: `effects`.\n'
+    assert backups(tmp_path) == first
+    assert manifest(tmp_path, target)['.claude/rules/audio.md']['post'] == sha(audio.read_bytes())
+    backup = (sessions_folder(tmp_path) / 'backup').as_posix()
+    assert any(line.startswith(f'  2. copy {backup}/pre-merge-{target}-{STAMP}.db over ') for line in lines), lines
+
+
+def test_agreement_held_by_another_write_is_not_written(tmp_path, monkeypatch, capsys):
+    """Another write holds the agreement's lock after the commit: the agreement is named, not written, exit 1; the
+    other file is written and the merge stands (review m2)."""
+    folder = board(tmp_path, monkeypatch)
+    with_spaces(tmp_path, Space('Game', 'the play.', ('effects',)), Space('Audio', 'sound.', ('SFX',), ('Audio',)),
+                Space('Visual', 'effects on screen.', ('VFX', 'terrain')))
+    claude = folder / 'CLAUDE.md'
+    claude.write_bytes(MIXING)
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    held = agreement.read_bytes()
+    lock = sessions_folder(tmp_path) / '_agreement.lock'
+    plan = dry(tmp_path, capsys, *FROM, '--space', 'Game')
+    patch_all(monkeypatch, 'LOCK_WAIT_SECONDS', 0.0)
+    real = sessions_merge_proof.db_proof
+
+    def proof_then_lock(*args, **kwargs):
+        lock.write_bytes(b'4242')
+        return real(*args, **kwargs)
+    patch_all(monkeypatch, 'db_proof', proof_then_lock)
+    code, lines = run(tmp_path, capsys, *FROM, '--space', 'Game', '--apply', '--plan', plan)
+    assert code == 1
+    assert agreement.read_bytes() == held
+    assert any(line.startswith('not written: .claude/rules/sessions.md (') and 'busy' in line for line in lines), lines
+    assert claude.read_bytes() == b'Mixing goes to the effects session.\n'
+    assert query(tmp_path, 'SELECT COUNT(*) FROM merges') == [(1,)]
 
 
 def test_rerun_after_success_is_already_merged(tmp_path, monkeypatch, capsys):
@@ -437,6 +607,98 @@ def test_reopen_of_another_session_stays(tmp_path, monkeypatch, capsys):
     held = reopen.read_bytes()
     assert apply(tmp_path, capsys, *FROM)[0] == 0
     assert reopen.read_bytes() == held
+
+
+def test_dashboard_write_failure_never_fails_the_merge(tmp_path, monkeypatch, capsys):
+    """seen.json cannot be written: the merge stands, exit 0, and the other dashboard files are still tidied
+    (review m2: best effort after the commit)."""
+    folder = board(tmp_path, monkeypatch)
+    dashboard = folder / '.claude' / 'session-roles' / 'dashboard'
+    dashboard.mkdir(parents=True)
+    seen = dashboard / 'seen.json'
+    seen.write_text(json.dumps({SID_A: '2026-10-06T19:00:00.000Z', SID_B: '2026-10-06T19:00:00.000Z'}),
+                    encoding='utf-8')
+    held = seen.read_bytes()
+    (dashboard / 'opened.json').write_text(json.dumps({SID_A: 1, SID_C: 2}), encoding='utf-8')
+    (dashboard / 'reopen.json').write_text(json.dumps({'id': SID_C, 'at': '2026-10-06T19:59:00.000Z'}),
+                                           encoding='utf-8')
+    real = sessions_merge_apply.write_atomic
+
+    def write(path, *args, **kwargs):
+        if Path(path) == seen:
+            raise OSError(13, 'Permission denied', str(path))
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(sessions_merge_apply, 'write_atomic', write)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert query(tmp_path, 'SELECT COUNT(*) FROM merges') == [(1,)]
+    assert seen.read_bytes() == held
+    assert json.loads((dashboard / 'opened.json').read_text(encoding='utf-8')) == {SID_A: 1}
+    assert not (dashboard / 'reopen.json').exists()
+
+
+def test_queue_rebuild_dropping_a_queued_job_rolls_back(tmp_path, monkeypatch, capsys):
+    """The queue rebuild closes an open queued job: a failure line names it and the merge rolls back, nothing written
+    (review m2, carried decision 6)."""
+    folder = board(tmp_path, monkeypatch, coordinator={})
+    with sessions._writing(folder) as conn:
+        conn.execute("UPDATE jobs SET owner_name = 'effects' WHERE origin = 'queued'")
+    queued = query(tmp_path, "SELECT id FROM jobs WHERE origin = 'queued' AND closed_at IS NULL")[0][0]
+    plan = dry(tmp_path, capsys, *FROM)
+    real = store.write_coordinator
+
+    def write_then_drop(conn, *args, **kwargs):
+        real(conn, *args, **kwargs)
+        conn.execute('UPDATE jobs SET closed_at = ? WHERE id = ?', (AT, queued))
+    monkeypatch.setattr(store, 'write_coordinator', write_then_drop)
+    before = files_of(tmp_path)
+    code, lines = run(tmp_path, capsys, *FROM, '--apply', '--plan', plan)
+    assert code == 1
+    assert f'  coordinator queue: rebuilding it would drop j{queued}' in lines, lines
+    assert files_of(tmp_path) == before
+
+
+# -- the planner's decisions, followed (review m1) -------------------------------------------------------------------
+
+def test_the_planners_wait_decision_is_the_one_folded(tmp_path, monkeypatch, capsys):
+    """SFX waits on terrain, a non-party: the target takes that wait, as the dry run said; VFX's on SFX dissolves."""
+    board(tmp_path, monkeypatch, sfx_waiting=wait_on(SID_D, 'terrain'))
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert "  SFX's wait on terrain: carried" in lines, lines
+    assert query(tmp_path, 'SELECT on_name FROM waits WHERE session = ?', row_of(tmp_path, SID_A)) == [('terrain',)]
+
+
+def test_sources_fold_in_the_plans_order(tmp_path, monkeypatch, capsys):
+    """`--from VFX --from SFX`, each holding an ask 2 the target lacks: VFX folds first and keeps its 2, SFX's is
+    renumbered, as the dry run said; never the rows' order."""
+    board(tmp_path, monkeypatch, asks={'effects': [1], 'SFX': [2], 'VFX': [2]})
+    words = ('--from', 'VFX', '--from', 'SFX', '--note', NOTE)
+    code, shown = run(tmp_path, capsys, *words)
+    renumbered = [line.strip() for line in shown if 'renumbered' in line]
+    assert code == 0 and renumbered == ['SFX: ask 2 renumbered 3 (the target holds an ask 2)'], shown
+    code, lines = apply(tmp_path, capsys, *words)
+    assert code == 0, lines
+    assert [line.strip() for line in lines if 'renumbered' in line] == renumbered
+    with sessions._reading(project(tmp_path)) as conn:
+        sources = store.merge_records(conn)[0].sources
+    assert [(source['name'], source['ask_map']) for source in sources] == [('VFX', {}), ('SFX', {'2': 3})]
+
+
+def test_the_proofs_live_names_leave_out_a_running_merged_conversation(tmp_path, monkeypatch, capsys):
+    """An earlier merge's source still runs in a tab: its id start is no live session's name in the proof."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['old'], [SID_F])
+    write_record(tmp_path, 105, SID_F)
+    real, live = sessions_merge_proof.db_proof, []
+
+    def spy(*args, **kwargs):
+        live.append(set(args[4]))
+        return real(*args, **kwargs)
+    patch_all(monkeypatch, 'db_proof', spy)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert 'terrain' in live[-1] and SID_F[:8] not in live[-1], live
 
 
 def test_workspace_merge_across_spaces_and_repos(tmp_path, monkeypatch, capsys):
