@@ -65,11 +65,9 @@ def _reach_answer(allow: bool, why: str, receiver: tuple[str, str] | None, warm:
             'sendTo': send_to}
 
 
-def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator | None, row: Row | None,
-                  to: str) -> dict | None:
-    """No, naming the merge target, when `to` addresses a merged source: its running tab (address, pipe, id) or a
-    retired name or id no session with a file goes by (precedence R12). The mod files the message in the target's
-    queue (spec 2026-11-30 M7 R23). None otherwise."""
+def _merged_target(directory: Directory, row: Row | None, to: str) -> tuple[str, Row | None] | None:
+    """(the target's id now, its running row) when `to` addresses a merged source: its running tab (address, pipe,
+    id) or a retired name or id no session with a file goes by (precedence R12). None otherwise."""
     if row is not None:
         target = row.merged_into
     else:
@@ -78,8 +76,14 @@ def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator
     if target is None:
         return None
     current = directory.aliases.get(target, target)
-    receiver = next((running for running in directory.running if running.session_id == current), None)
-    name = (receiver.name or receiver.short_id) if receiver is not None else directory.display.get(current, target[:8])
+    return current, next((running for running in directory.running if running.session_id == current), None)
+
+
+def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator | None, current: str,
+                  receiver: Row | None) -> dict:
+    """No, naming the merge target `current` (`receiver`: its running row): the mod files the message in the
+    target's queue (spec 2026-11-30 M7 R23)."""
+    name = (receiver.name or receiver.short_id) if receiver is not None else directory.display.get(current, current[:8])
     return _reach_answer(False, f'merged into {name}', (name, current),
                          receiver.warmth if receiver is not None else Warmth(),
                          _hands_back(caller, directory, coordinator, receiver),
@@ -89,7 +93,8 @@ def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator
 def _reach_verdict(caller: Caller, directory: Directory, to: str,
                    state_of: Callable[[int, int | None], State]) -> dict:
     """Whether a model's message to `to` may go (spec 2026-10-17 D5), the first rule that applies answering: `to` is
-    a merged source (`_merged_reach`: no, the target named); no coordinator in the project; `to` is no running
+    a merged source (`_merged_reach`: no, the target named), unless it is the caller's own tab or the caller is its
+    target (then the rules below, a message to oneself: review M2); no coordinator in the project; `to` is no running
     session (an agent, a closed session, a name nobody has: the engine judges); a caller the records do not show
     (the coordinator could not be told from a peer, and its Go and grants would be filed, not sent); a message to
     oneself; the caller or the receiver is the coordinator; the receiver is
@@ -100,9 +105,12 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
     it (the hook files it as a follow-up)."""
     row, missing = _reach_row(directory, to)
     coordinator = project_coordinator(caller.root)
-    merged = _merged_reach(caller, directory, coordinator, row, to)
+    merged = None if row is not None and row.is_you else _merged_target(directory, row, to)
     if merged is not None:
-        return merged
+        current, receiver = merged
+        if receiver is None or not receiver.is_you:
+            return _merged_reach(caller, directory, coordinator, current, receiver)
+        row, missing = receiver, ''  # the caller's own retired name or merged tab: a message to oneself
     warm = row.warmth if row is not None else Warmth()
     hand_back = _hands_back(caller, directory, coordinator, row)
     # j312: addresses change at every restart; this is the one to send to now.
