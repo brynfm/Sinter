@@ -346,6 +346,106 @@ def test_the_hook_file_itself_makes_a_tree_reading_the_real_disk(repo):
     assert Path(done.stdout.decode('utf-8')).is_dir()
 
 
+# j231: a tree copied from a workspace root holds none of its repositories' code: refused, cd into the repo first.
+WORKSPACE_REFUSAL = ('is a workspace folder: a copy of it holds none of its repositories\' code. cd into the repository '
+                     'the agent works in (go names it), then start the agent again.')
+
+
+def agreement(root: Path, text: str = '# Working with the other sessions\n') -> None:
+    """The sessions agreement a board or project carries: `.claude/rules/sessions.md`."""
+    rules = root / '.claude' / 'rules'
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / 'sessions.md').write_text(text, encoding='utf-8')
+
+
+def inner_repo(parent: Path, name: str) -> Path:
+    """A repository with one commit in `parent/name` (parents made as needed)."""
+    root = parent / name
+    root.mkdir(parents=True)
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.email', 'test@example.com')
+    git(root, 'config', 'user.name', 'test')
+    (root / 'code.txt').write_text('code\n', encoding='utf-8')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'code')
+    return root
+
+
+def assert_workspace_refused(workspace: Path, name: str) -> None:
+    done = create(workspace, name)
+    assert done.returncode == 1 and done.stdout == b''
+    text = done.stderr.decode('utf-8')
+    assert text.startswith('CIDE worktree-create: ') and WORKSPACE_REFUSAL in text
+    assert str(Path(git(workspace, 'rev-parse', '--show-toplevel').strip())) in text
+    assert not (workspace / '.claude' / 'worktrees').exists() and branches(workspace) == {'main'}
+    assert len(git(workspace, 'worktree', 'list').splitlines()) == 1
+
+
+def test_create_refuses_a_workspace_root_with_a_style_line_and_makes_nothing(repo):
+    agreement(repo, '# Working with the other sessions\n\nStyle: workspace\n\nMore text.\n')
+    assert_workspace_refused(repo, 'agent-w1')
+
+
+def test_create_refuses_an_old_workspace_root_without_a_style_line_holding_two_repositories(repo):
+    agreement(repo)
+    inner_repo(repo, 'app')
+    inner_repo(repo, 'group/site')  # a grandchild counts too
+    assert_workspace_refused(repo, 'agent-w2')
+
+
+def test_create_refuses_resume_by_name_of_a_tree_left_at_a_workspace_root(repo):
+    agreement(repo, 'Style: workspace\n')
+    path = repo / '.claude' / 'worktrees' / 'agent-w3'
+    git(repo, 'worktree', 'add', '-q', '-b', 'worktree-agent-w3', str(path), 'HEAD')
+    done = create(repo, 'agent-w3')
+    assert done.returncode == 1 and done.stdout == b'' and WORKSPACE_REFUSAL in done.stderr.decode('utf-8')
+
+
+def test_create_makes_the_tree_in_an_inner_repository_of_a_workspace_as_today(repo):
+    agreement(repo, 'Style: workspace\n')
+    app = inner_repo(repo, 'app')
+    inner_repo(repo, 'site')
+    agreement(app)  # its own agreement, no repositories below it
+    tree = made(app, 'agent-w4')
+    assert tree.parent == Path(git(app, 'rev-parse', '--show-toplevel').strip()) / '.claude' / 'worktrees'
+    assert (tree / 'code.txt').is_file() and 'worktree-agent-w4' in branches(app)
+
+
+def test_create_makes_the_tree_in_a_per_project_repo_with_its_agreement_one_inner_repo_and_trees(repo):
+    agreement(repo, '# Working with the other sessions\n\nStyle: per project\n')
+    inner_repo(repo, 'vendor/tool')  # one repository below: not a workspace
+    first = made(repo, 'agent-p1')
+    second = made(repo, 'agent-p2')
+    assert (first / '.git').is_file() and (second / '.git').is_file()  # trees' .git files never count
+    assert made(repo, 'agent-p1') == first  # resume by name unchanged
+    assert made(repo, 'agent-p3').is_dir()
+
+
+def test_create_makes_the_tree_in_a_repo_holding_two_repositories_but_no_agreement(repo):
+    inner_repo(repo, 'one')
+    inner_repo(repo, 'two')
+    assert made(repo, 'agent-p4').is_dir()
+
+
+def test_workspace_count_takes_git_folders_and_submodule_links_never_worktree_links(tmp_path):
+    hook_module = create_module()
+    root = tmp_path / 'board'
+    agreement(root)
+    (root / 'a' / '.git').mkdir(parents=True)
+    assert not hook_module.is_workspace_root(str(root))  # one repository
+    (root / 'tree').mkdir()
+    (root / 'tree' / '.git').write_text('gitdir: C:/x/.git/worktrees/tree\n', encoding='utf-8')
+    (root / 'hidden' / '.x').mkdir(parents=True)
+    (root / '.hidden' / 'b' / '.git').mkdir(parents=True)
+    (root / 'node_modules' / 'c' / '.git').mkdir(parents=True)
+    (root / 'deep' / 'one' / 'two' / '.git').mkdir(parents=True)  # depth 3: not counted
+    assert not hook_module.is_workspace_root(str(root))
+    (root / 'sub').mkdir()
+    (root / 'sub' / '.git').write_text('gitdir: ../.git/modules/sub\n', encoding='utf-8')
+    assert hook_module.is_workspace_root(str(root))  # a submodule's link counts
+    assert not hook_module.is_workspace_root(str(tmp_path / 'none'))  # no agreement, no folder
+
+
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
     path = made(repo, 'agent-r1')
     done = remove(repo, path)
