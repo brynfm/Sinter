@@ -81,16 +81,50 @@ def export_data(conn: store.Connection | None, now: datetime, project: int | Non
             'dates_rule': DATES_RULE,
             'projects': [shown for shown in projects if project is None or shown['id'] == project],
             'jobs': [job for job in jobs if _selected(job, project, since)],
-            'merges': _rows(conn, 'SELECT * FROM merges ORDER BY id'),
-            'mergedSessions': _rows(conn, 'SELECT * FROM merged_sessions ORDER BY rowid')}
+            'merges': _merges(conn, names, with_text) if conn is not None else [],
+            'merged_sessions': _merged_sessions(conn, names) if conn is not None else []}
 
 
-def _rows(conn: store.Connection | None, sql: str) -> list[dict]:
-    """A merge table's rows as stored (R28); no database: none."""
-    if conn is None:
-        return []
+# -- merges (j219, R28): an allow-list of keys; names, never a session or conversation id; no paths ---------------
+
+def _merges(conn: store.Connection, names: Mapping[int, str], with_text: bool) -> list[dict]:
+    """Each merge record, whole whatever the filters. A party (counts) is named by the source that had that row
+    (`old_id`), else the row's stored name, else null."""
+    shown = []
+    for record in store.merge_records(conn):
+        by_old = {item.get('old_id'): item.get('name') for item in record.sources}
+        counts = []
+        for key, value in record.counts.items():
+            row = int(key) if isinstance(key, str) and key.isdigit() else None
+            party = by_old.get(row) if row in by_old else names.get(row) if row is not None else None
+            counts.append({'party': party if isinstance(party, str) else None,
+                           'counts': {kind: number for kind, number in value.items()
+                                      if isinstance(number, int) and not isinstance(number, bool)}
+                           if isinstance(value, dict) else {}})
+        shown.append({'id': record.id, 'at': _stamp_or_none(record.at), 'new_name': record.new_name,
+                      'plan_id': record.plan_id, 'target': names.get(record.target), 'names': record.names,
+                      'counts': counts, 'sources': [_source(item, with_text) for item in record.sources]})
+    return shown
+
+
+def _source(item: Mapping, with_text: bool) -> dict:
+    shown = {key: item.get(key) if isinstance(item.get(key), str) else None for key in ('name', 'registered')}
+    if with_text:
+        wait = item.get('wait')
+        shown.update({key: _cleaned(item.get(key)) for key in ('note', 'doing', 'stuck')},
+                     wait=_cleaned(wait.get('job') if isinstance(wait, Mapping) else wait))
+    return shown
+
+
+def _cleaned(text: object) -> str | None:
+    return store.sanitize(text) if isinstance(text, str) else None
+
+
+def _merged_sessions(conn: store.Connection, names: Mapping[int, str]) -> list[dict]:
+    """Each retired name: its target's stored name and the merge that retired it."""
     with store.classified(conn.path):
-        return [dict(row) for row in conn.execute(sql)]
+        rows = conn.execute('SELECT name, target, merge_id FROM merged_sessions ORDER BY rowid').fetchall()
+    return [{'name': row['name'], 'target': names.get(row['target']), 'merge_id': row['merge_id']} for row in rows]
 
 
 def _selected(job: Mapping, project: int | None, since: str | None) -> bool:

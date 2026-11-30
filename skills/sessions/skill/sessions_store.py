@@ -653,7 +653,10 @@ class MergeRecord:
 def record_merge(conn: Connection, target: int, new_name: str, plan_id: str, snapshot: str, counts: dict,
                  sources: list[dict], names: list[str], stamp: str) -> int:
     """One merge recorded: its `merges` row and a `merged_sessions` row per name; a name another merge holds is
-    replaced (newest wins). Returns the merge's id."""
+    replaced (newest wins). Returns the merge's id. A malformed record (counts not a dict; a source not a dict
+    with a list of str `ids`): ValueError, nothing written."""
+    if not isinstance(counts, dict) or _well_formed(sources) is None:
+        raise ValueError('record_merge: counts must be a dict, sources a list of dicts each with a list of str ids')
     with classified(conn.path):
         conn.execute('INSERT INTO merges (target, at, new_name, plan_id, snapshot, counts, sources) '
                      'VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -671,9 +674,24 @@ def merged_name(conn: Connection, name: str) -> tuple[int, str] | None:
     return (row['target'], row['name']) if row is not None else None
 
 
-def _sources(text: object) -> list[dict]:
-    found = json.loads(text) if isinstance(text, str) and text else []
-    return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+def _well_formed(sources: object) -> list[dict] | None:
+    """`sources` when a list of dicts each with a list of str `ids`; else None."""
+    if not isinstance(sources, list) or not all(
+            isinstance(item, dict) and isinstance(item.get('ids'), list)
+            and all(isinstance(sid, str) for sid in item['ids']) for item in sources):
+        return None
+    return sources
+
+
+def _parsed(row: sqlite3.Row) -> tuple[dict, list[dict]] | None:
+    """A stored record's counts and sources; None when either is not valid JSON of its shape (a hand-edited or
+    damaged row: skipped by every reader, never raised)."""
+    try:
+        counts, sources = json.loads(row['counts'] or ''), json.loads(row['sources'] or '')
+    except ValueError:
+        return None
+    well = _well_formed(sources)
+    return (counts, well) if isinstance(counts, dict) and well is not None else None
 
 
 def _has_merges(conn: Connection) -> bool:
@@ -686,23 +704,24 @@ def merged_conversation(conn: Connection, conversation_id: str) -> int | None:
     with classified(conn.path):
         if not _has_merges(conn):
             return None
-        rows = conn.execute('SELECT target, sources FROM merges ORDER BY id DESC').fetchall()
+        rows = conn.execute('SELECT target, counts, sources FROM merges ORDER BY id DESC').fetchall()
     for row in rows:
-        if any(conversation_id in (item.get('ids') or []) for item in _sources(row['sources'])):
+        parsed = _parsed(row)
+        if parsed is not None and any(conversation_id in item['ids'] for item in parsed[1]):
             return row['target']
     return None
 
 
 def merge_records(conn: Connection) -> list[MergeRecord]:
-    """Every merge, oldest first."""
+    """Every merge, oldest first; a malformed stored record skipped."""
     with classified(conn.path):
         rows = conn.execute('SELECT * FROM merges ORDER BY id').fetchall()
         names: dict[int, list[str]] = {}
         for found in conn.execute('SELECT merge_id, name FROM merged_sessions ORDER BY rowid'):
             names.setdefault(found['merge_id'], []).append(found['name'])
     return [MergeRecord(id=row['id'], target=row['target'], at=row['at'], new_name=row['new_name'],
-                        plan_id=row['plan_id'], snapshot=row['snapshot'], counts=json.loads(row['counts'] or '{}'),
-                        sources=_sources(row['sources']), names=names.get(row['id'], [])) for row in rows]
+                        plan_id=row['plan_id'], snapshot=row['snapshot'], counts=parsed[0], sources=parsed[1],
+                        names=names.get(row['id'], [])) for row in rows if (parsed := _parsed(row)) is not None]
 
 
 def conversation_of(conn: Connection, session: int) -> str | None:
@@ -724,19 +743,19 @@ def party(conn: Connection, conversation_id: str, name: str | None) -> int:
 
 
 def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Mapping[int, int] | None = None,
-           follow_records: bool = True, set_aside_all: bool = False) -> None:
+           set_aside_all: bool = False) -> None:
     """Row `gone` becomes row `into`: what names it names `into`; its own rows and itself go. Of two current jobs,
     `into`'s stays current and `gone`'s is set aside at `stamp` (one current job a session); `set_aside_all`: `gone`'s
     set aside even when `into` has none (merge, R29). `carried_asks`: its ask id -> the adopter's new id; their
-    relayed answers move with them (review B-F8). `follow_records`: merge records naming `gone` as target name
-    `into` (a target adopted keeps its retired names, R10)."""
+    relayed answers move with them (review B-F8). Merge records naming `gone` as target name `into`, always (a
+    target adopted keeps its retired names, R10; else they would dangle)."""
     conn.executemany('UPDATE OR REPLACE ask_answers SET session = ?, id = ? WHERE session = ? AND id = ?',
                      [(into, new, gone, old) for old, new in (carried_asks or {}).items()])
     if set_aside_all:
         _set_current_aside(conn, gone, stamp)
     conn.execute('UPDATE jobs SET current = 0, set_aside = ? WHERE owner = ? AND current = 1 '
                  'AND EXISTS (SELECT 1 FROM jobs WHERE owner = ? AND current = 1)', (stamp, gone, into))
-    if follow_records and _has_merges(conn):
+    if _has_merges(conn):
         for table in ('merges', 'merged_sessions'):
             conn.execute(f'UPDATE {table} SET target = ? WHERE target = ?', (into, gone))
     conn.execute('UPDATE jobs SET next_rank = next_rank + (SELECT COALESCE(MAX(next_rank) + 1, 0) FROM jobs '

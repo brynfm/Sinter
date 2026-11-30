@@ -22,7 +22,7 @@ from test_external_clear import NL, cleared, send
 from test_project_json import setting as dropped_setting
 
 TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
-            'mergedSessions']
+            'merged_sessions']
 DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 PROJECT_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases',
@@ -34,6 +34,11 @@ JOB_KEYS = ['id', 'handle', 'title', 'origin', 'stage', 'project', 'phase', 'own
             'stage_at', 'closed_at', 'closed_how', 'merged_into', 'after', 'set_aside', 'waiting_on', 'history']
 JOB_TEXT_KEYS = ['text']
 JOB_HISTORY_KEYS = ['stage', 'at', 'by']
+MERGE_KEYS = ['id', 'at', 'new_name', 'plan_id', 'target', 'names', 'counts', 'sources']  # j219
+MERGE_COUNT_KEYS = ['party', 'counts']
+MERGE_SOURCE_KEYS = ['name', 'registered']
+MERGE_SOURCE_TEXT_KEYS = ['note', 'doing', 'stuck', 'wait']
+MERGED_SESSION_KEYS = ['name', 'target', 'merge_id']
 
 NULL = type(None)
 PROJECT_TYPES = {
@@ -1063,13 +1068,14 @@ def test_export_md_tables_list_each_objects_keys_in_order():
     page = (SKILL_DIR / 'export.md').read_text(encoding='utf-8')
     tables, rows = [], []
     for line in [*page.split(NL), '']:
-        key = re.match('[|] `([A-Za-z_]+)` [|]', line)
+        key = re.match('[|] `([a-z_]+)` [|]', line)
         if key is not None:
             rows.append(key.group(1))
         elif rows:
             tables, rows = [*tables, rows], []
     assert tables == [TOP_KEYS, PROJECT_KEYS + PROJECT_TEXT_KEYS, PHASE_KEYS, PROJECT_HISTORY_KEYS + ['change'],
-                      JOB_KEYS + JOB_TEXT_KEYS, JOB_HISTORY_KEYS + ['note'], WAITING_KEYS]
+                      JOB_KEYS + JOB_TEXT_KEYS, JOB_HISTORY_KEYS + ['note'], WAITING_KEYS, MERGE_KEYS,
+                      MERGE_COUNT_KEYS, MERGE_SOURCE_KEYS + MERGE_SOURCE_TEXT_KEYS, MERGED_SESSION_KEYS]
 
 
 def test_export_md_lf_endings_and_width():
