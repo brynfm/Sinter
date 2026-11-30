@@ -26,7 +26,7 @@ from sessions_base import (AGREEMENT, config_root, DATABASE, FILES_DIR, find_tra
 from sessions_files import _claim, _reading, _writing, write_atomic
 from sessions_coordination import agreement_lock
 from sessions_directory import build_directory, Caller, _session_caller
-from sessions_merge import _counts, MergePlan, plan_merge
+from sessions_merge import _counts, MergePlan, plan_merge, _record_names
 from sessions_merge_files import FileChange
 from sessions_merge_fold import fold_source
 from sessions_merge_proof import db_proof
@@ -99,7 +99,7 @@ def apply_merge(root: Path, env: Mapping[str, str], now: datetime, args: argpars
     transcript = find_transcript(config_root(env), caller.session_id)
     if (read_title(transcript, caller.session_id) if transcript else None) != plan.new_name:
         lines.append(RENAME.format(new=plan.new_name))
-    lines += ([] if rerun else [OLDER]) + _undo(caller.root, snapshot, bool(plan.files.changes)) + _commits(written)
+    lines += ([] if rerun else [OLDER]) + _undo(caller.root, snapshot) + _commits(written)
     print('\n'.join(lines))
     return 1 if any(not line.startswith('manifest') for line in problems) else 0
 
@@ -140,15 +140,15 @@ def _take_snapshot(plan: MergePlan, now: datetime) -> _Snapshot:
 
 
 def _record_snapshot(plan: MergePlan) -> _Snapshot:
-    """Re-run (Rev 2.1): no database copy; pre-images of the files still to write into the folder of the newest merge
-    record holding an already merged name; one there already stands."""
+    """Re-run (Rev 2.1): no database copy; pre-images of the files still to write into the folder of the target's
+    merge record holding the already merged sources' ids, each `--from` resolved as the planner does (a name or an id
+    start alike: review m6)."""
     with _reading(plan.caller.root) as conn:
         records = [record for record in store.merge_records(conn) if record.target == plan.target_id] \
             if conn is not None else []
-    wanted = {text.strip().casefold() for text in plan.already_merged}
+    ids = {sid for text in plan.already_merged for sid in _record_names(records, text, {}).ids}
     found = next((record for record in reversed(records) if any(
-        isinstance(name, str) and name.casefold() in wanted
-        for source in record.sources for name in (source.get('name'), source.get('registered')))),
+        sid in ids for source in record.sources for sid in source.get('ids') or ())),
         records[-1] if records else None)
     folder_of = (plan.caller.root / DATABASE).parent
     database = folder_of / (found.snapshot if found is not None and found.snapshot else f'{BACKUP}/pre-merge.db')
@@ -160,15 +160,21 @@ def _record_snapshot(plan: MergePlan) -> _Snapshot:
 
 def _save_preimages(root: Path, changes: list[FileChange], folder: Path) -> None:
     """Each file's text as the plan read it, at its path under the board root; manifest.json: path, pre hash, post
-    (None until written). A pre-image or entry already there stands (the first apply's)."""
+    (None until written). Re-run (review I2): a file the first apply wrote (post set) keeps its image and pre; one it
+    never wrote takes the bytes read now, so undo never takes back an edit another session made since."""
     entries = _manifest(folder)
     for change in changes:
         relative = _relative(root, change.path)
-        image = folder / relative
-        if not image.exists():
-            image.parent.mkdir(parents=True, exist_ok=True)
-            _write_bytes(image, change.before.encode('utf-8'))
-        entries.setdefault(relative, {'path': relative, 'pre': _sha(image.read_bytes()), 'post': None})
+        if (entries.get(relative) or {}).get('post') is not None:
+            continue
+        image, data = folder / relative, change.before.encode('utf-8')
+        image.parent.mkdir(parents=True, exist_ok=True)
+        _write_bytes(image, data)
+        entries[relative] = {'path': relative, 'pre': _sha(data), 'post': None}
+    _write_manifest(folder, entries)
+
+
+def _write_manifest(folder: Path, entries: dict[str, dict]) -> None:
     write_atomic(folder / MANIFEST, json.dumps(list(entries.values()), indent=1) + '\n')
 
 
@@ -273,9 +279,11 @@ def _coordinator(conn: store.Connection, ids: set[str], conversation: str, new_n
 
 def _write_files(root: Path, changes: list[FileChange], folder: Path) -> tuple[list[FileChange], list[str]]:
     """Each change re-read (the agreement under its lock) and written whole only when its bytes are still the plan's
-    `before`; else skipped and named. The manifest gains each written file's post hash."""
+    `before`; else skipped and named. The manifest gains each written file's post hash as soon as it is written
+    (review m3: a crash later keeps it, so undo step 3 restores that file with the database)."""
     written, problems = [], []
     entries = _manifest(folder)
+    unsaved: OSError | None = None  # the last manifest write's error: a later success holds every post
     for change in changes:
         shown = _relative(root, change.path)
         lock = agreement_lock(root) if change.path == root / AGREEMENT else contextlib.nullcontext()
@@ -292,11 +300,13 @@ def _write_files(root: Path, changes: list[FileChange], folder: Path) -> tuple[l
         written.append(change)
         if shown in entries:
             entries[shown]['post'] = _sha(data)
-    if written and entries:
-        try:
-            write_atomic(folder / MANIFEST, json.dumps(list(entries.values()), indent=1) + '\n')
-        except OSError as error:
-            problems.append(MANIFEST_FAILED.format(error=error))
+            try:
+                _write_manifest(folder, entries)
+                unsaved = None
+            except OSError as error:
+                unsaved = error
+    if unsaved is not None:
+        problems.append(MANIFEST_FAILED.format(error=unsaved))
     return written, problems
 
 
@@ -358,9 +368,11 @@ def _dry_run(script: str, args: argparse.Namespace) -> str:
     return f'python "{script}" merge ' + ' '.join(words)
 
 
-def _undo(root: Path, snapshot: _Snapshot, files: bool) -> list[str]:
+def _undo(root: Path, snapshot: _Snapshot) -> list[str]:
+    """Step 3 whenever the folder holds a manifest: a re-run writing no file still names the first apply's (m4)."""
     steps = [UNDO_STEPS[0], UNDO_STEPS[1].format(snapshot=snapshot.database.as_posix(),
                                                  database=(root / DATABASE).as_posix())]
+    files = (snapshot.folder / MANIFEST).is_file()
     return [UNDO, *steps, *([UNDO_STEPS[2].format(folder=snapshot.folder.as_posix())] if files else [])]
 
 
