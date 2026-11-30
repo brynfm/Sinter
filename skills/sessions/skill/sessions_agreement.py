@@ -190,6 +190,7 @@ class Space:
     purpose: str
     sessions: tuple[str, ...] = ()
     folders: tuple[str, ...] = ()
+    former: tuple[str, ...] = ()  # names of sessions merged into one of its sessions (j219): grep finds them
 
 
 @dataclasses.dataclass(frozen=True)
@@ -217,7 +218,7 @@ def parse_spaces(part: str) -> Spaces:
                 current = None  # its lines go with it
             else:
                 current = {'name': name, 'purpose': head['purpose'].strip(), 'sessions': (), 'folders': (),
-                           'keys': set()}
+                           'former': (), 'keys': set()}
                 found.append(current)
             continue
         sub = SPACE_SUBLINE.match(text)
@@ -227,7 +228,8 @@ def parse_spaces(part: str) -> Spaces:
             current[sub['key'].lower()] = tuple(item.strip() for item in sub['items'].split(';') if item.strip())
             continue
         lost.append(text.strip())
-    spaces = tuple(Space(space['name'], space['purpose'], space['sessions'], space['folders']) for space in found)
+    spaces = tuple(Space(name=space['name'], purpose=space['purpose'], sessions=space['sessions'],
+                         folders=space['folders'], former=space['former']) for space in found)
     seen: dict[str, int] = {}
     doubled: list[str] = []
     for space in spaces:
@@ -250,6 +252,8 @@ def render_spaces(spaces: Iterable[Space]) -> str:
             lines.append('  - sessions: ' + '; '.join(space.sessions))
         if space.folders:
             lines.append('  - folders: ' + '; '.join(space.folders))
+        if space.former:
+            lines.append('  - former: ' + '; '.join(space.former))
     return '\n'.join(lines)
 
 

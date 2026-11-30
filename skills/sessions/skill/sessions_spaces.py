@@ -125,8 +125,9 @@ def _change_spaces(spaces: list[Space], project: Path, action: str, name: str, p
     if action == 'add':
         added = _space_name(name)
         _refuse_taken(spaces, added, None)
-        spaces.append(Space(added, _space_purpose(purpose or ''), _space_list(members, 'session', _space_member) or (),
-                            _space_list(folders, 'folder', folder) or ()))
+        spaces.append(Space(name=added, purpose=_space_purpose(purpose or ''),
+                            sessions=_space_list(members, 'session', _space_member) or (),
+                            folders=_space_list(folders, 'folder', folder) or ()))
         return _take_out(spaces, spaces[-1].sessions, len(spaces) - 1), True
     if action == 'change':
         index = _find_space(spaces, name)
@@ -136,9 +137,10 @@ def _change_spaces(spaces: list[Space], project: Path, action: str, name: str, p
         renamed = current.name if rename is None else _space_name(rename)
         _refuse_taken(spaces, renamed, index)  # the same name in another case is a rename, not a clash
         listed = _space_list(members, 'session', _space_member)
-        spaces[index] = Space(renamed, current.purpose if purpose is None else _space_purpose(purpose),
-                              current.sessions if listed is None else listed,
-                              current.folders if folders is None else _space_list(folders, 'folder', folder))
+        spaces[index] = dataclasses.replace(  # replace keeps what this change leaves alone: former names (j219)
+            current, name=renamed, purpose=current.purpose if purpose is None else _space_purpose(purpose),
+            sessions=current.sessions if listed is None else listed,
+            folders=current.folders if folders is None else _space_list(folders, 'folder', folder))
         return (_take_out(spaces, listed, index) if listed is not None else []), True
     if action == 'move':
         member = _space_member(name)
