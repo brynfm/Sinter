@@ -3,6 +3,7 @@ Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -10,18 +11,20 @@ from pathlib import Path
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_store import Connection
 from sessions_base import _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP, _unstuck
-from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, _writing
+from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, Start, _writing
 from sessions_agreement import _agreement_owner
 from sessions_coordination import (
-    clearance, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text, project_coordinator)
+    clearance, Coordinator, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text,
+    project_coordinator)
 from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller, _waits_on
 from sessions_day import past_share
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
 from sessions_board import _caller_grant
-from sessions_park import park_of
+from sessions_park import Park, park_of
 
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
@@ -77,42 +80,227 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             sender = held.from_id if held is not None else sender  # a handover: its sender may wait on it
             filed = next((item for item in _my_queued(caller, mine) if item.id == number), None)
             sender = filed.sender.session_id if filed is not None and filed.sender is not None else sender  # as filed
-    stop = (_dropped_stop(caller, number) or _held_stop(root, env, now, caller, number)) if number is not None \
-        else None
-    if stop is not None:  # P1: the project's order, before every pacing rule, no coordinator too
-        print(stop)
-        return STOP
-    code = _go_answer(root, env, now, caller, mine, previous, line, sender, state_of, number)
+    facts = _claude_facts(root, env, now, caller, mine, number, state_of)
+    decision = go_decision(facts, line, now)
+    waiter = ''
+    if sender and decision.kind in AFTER_SENDER:  # the one rule needing the directory: built only when it can answer
+        directory = build_directory(root, env, now, state_of, caller=caller)
+        if _waits_on(directory, sender, {caller.session_id} | ({mine.session_id} if mine is not None else set())):
+            decision = go_decision(dataclasses.replace(facts, sender_waits=True), line, now)
+            waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
+    code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter)
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
     return code
 
 
-def _dropped_stop(caller: Caller, number: int) -> str | None:
-    """go's STOP for a task of a dropped project (analysis and design spec): the user decides its fate; None
-    otherwise (no database yet, a queued id with no job, no project, or a project open or done)."""
-    with _reading(caller.root) as conn:
-        found = store.job(conn, number) if conn is not None else None
-        project = store.project(conn, found['project']) if conn is not None and found is not None \
-            and found['project'] is not None else None
-    if project is None or project['closed_how'] != 'dropped':
-        return None
-    return (f"STOP: j{number} is in p{project['id']}, dropped. Ask the user: drop it (job j{number} drop) or unlink "
-            f'it (job j{number} --project none).')
+# -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------
+
+GO_KINDS = ('dropped', 'held', 'no_coordinator', 'coordinator', 'started', 'parked', 'paused', 'sender_waits',
+            'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open', 'used_up_current', 'used_up',
+            'no_grant')  # go's rules, in the order they answer
+AFTER_SENDER = GO_KINDS[GO_KINDS.index('sender_waits') + 1:]  # answers a waiting sender overrides
 
 
-def _held_stop(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, number: int) -> str | None:
-    """go's STOP for a held job (P1): which open jobs it comes after, whose, at what stage; None when not held."""
-    with _reading(caller.root) as conn:
-        holds = sessions_projects.held(store.after_edges(conn)).get(number, []) if conn is not None else []
-    if not holds:
+@dataclasses.dataclass(frozen=True)
+class GoFacts:
+    """What go decides on: the project database's facts, and three a Claude caller reads from records (an
+    Antigravity caller leaves them at their defaults: it reads no records, D9)."""
+    coordinator: Coordinator | None
+    starts: tuple[Start, ...] = ()  # the row's own
+    grant: Grant | None = None
+    number: int | None = None  # the job go names; None: a --task line with no job
+    project: int | None = None  # that job's project and how it closed (None: open, or none)
+    closed_how: str | None = None
+    holds: tuple[tuple[int, str, str], ...] = ()  # the open jobs it comes after: (id, owner's name, stage)
+    share_spent: int | None = None  # past_share: the share used up, else None
+    park: Park | None = None
+    open_titles: Mapping[int, str] = dataclasses.field(default_factory=dict)  # the grant's named jobs still open
+    current: tuple[int, str] | None = None  # the row's current open job: (id, title)
+    is_coordinator: bool = False  # record facts
+    sender_waits: bool = False
+    coordinator_running: bool = True
+
+
+@dataclasses.dataclass(frozen=True)
+class GoDecision:
+    kind: str  # one of GO_KINDS
+    code: int  # 0 or STOP
+    left: int = 0  # the grant's clearance left before this start
+    named: tuple[int, ...] = ()  # the jobs the grant names
+    following: int | None = None  # the next granted job after this one, for a Go with more left
+
+
+def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
+    """go's rules in order, on facts alone; the first that applies answers. A project's order (dropped, held) comes
+    before every pacing rule, no coordinator too (P1); a task started today spends nothing; a park before the pause
+    (j55), the pause before a waiting sender; a grant's clearance before the coordinator running, the day open and
+    the grant used up (j168: naming the open current job started today)."""
+    number = facts.number
+    if number is not None and facts.closed_how == 'dropped':
+        return GoDecision('dropped', STOP)
+    if number is not None and facts.holds:
+        return GoDecision('held', STOP)
+    coordinator = facts.coordinator
+    if coordinator is None:
+        return GoDecision('no_coordinator', 0)
+    if facts.is_coordinator:
+        return GoDecision('coordinator', 0)
+    day = coordinator.day
+    day_id = day.id if day is not None else ''
+    if any(start.task == line and start.day == day_id for start in facts.starts):
+        return GoDecision('started', 0)
+    if facts.park is not None:
+        return GoDecision('parked', STOP)
+    if day is not None and day.paused_at(now):
+        return GoDecision('paused', STOP)
+    if facts.sender_waits:
+        return GoDecision('sender_waits', 0)
+    grant = facts.grant
+    is_open = day is not None and day.open
+    left = clearance(grant, facts.starts) if is_open else 0
+    if left and grant is not None:
+        named = tuple(_granted_jobs(grant))  # j199: a grant naming jobs clears those only; one naming none, any
+        if facts.share_spent is not None:  # a grant made before the share ran out stops here too (j85 review)
+            return GoDecision('share_spent', STOP, left, named)
+        if number is not None and named and number not in named:
+            return GoDecision('other_job', STOP, left, named)
+        return GoDecision('cleared', 0, left, named, _following(facts, named, day_id) if left > 1 else None)
+    if not facts.coordinator_running:
+        return GoDecision('coordinator_gone', STOP)
+    if not is_open:
+        return GoDecision('day_not_open', STOP)
+    if grant is not None:
+        current = facts.current  # a job named, not a --task line: a --task run keeps its first job current
+        if number is not None and current is not None and current[1] != line and any(
+                start.task == current[1] and start.day == day_id for start in facts.starts):
+            return GoDecision('used_up_current', STOP)
+        return GoDecision('used_up', STOP)
+    return GoDecision('no_grant', STOP)
+
+
+def _following(facts: GoFacts, named: tuple[int, ...], day_id: str) -> int | None:
+    """j55 D6: the job to go on with after job `number`, the first the grant names after it that is still open and not
+    started today (a start under its title); None for a grant naming no job or a job it does not name."""
+    if facts.number is None or facts.number not in named:
         return None
-    directory = build_directory(root, env, now, caller=caller)
-    targets = ', '.join(f"j{edge['after']} ({_owner_name(root, directory, edge['after_owner_id'])}, "
-                        f"{edge['after_stage']})" for edge in holds)
-    return (f'STOP: j{number} comes after {targets}, still open. Start another task; to start it anyway, the user '
-            f'says so and you run job j{number} current.')
+    started = {start.task for start in facts.starts if start.day == day_id}
+    return next((job for job in named[named.index(facts.number) + 1:]
+                 if job in facts.open_titles and facts.open_titles[job] not in started), None)
+
+
+def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: tuple[Start, ...],
+             grant: Grant | None, number: int | None, key: int | None, share_spent: int | None, park: Park | None,
+             owner_of: Callable[[str], str], **record: bool) -> GoFacts:
+    """The database facts both callers read alike; `key`, the row's own (its current job); `owner_of` names a hold's
+    owner by conversation id, called only for a job held and not dropped (Claude go builds its directory then)."""
+    found = store.job(conn, number) if conn is not None and number is not None else None
+    project = store.project(conn, found['project']) if conn is not None and found is not None \
+        and found['project'] is not None else None
+    edges = sessions_projects.held(store.after_edges(conn)).get(number, []) \
+        if conn is not None and number is not None else []
+    dropped = project is not None and project['closed_how'] == 'dropped'
+    holds = tuple((edge['after'], owner_of(edge['after_owner_id']), edge['after_stage']) for edge in edges) \
+        if edges and not dropped else ()
+    named = _granted_jobs(grant) if grant is not None else []
+    jobs = [store.job(conn, job) for job in named] if conn is not None else []
+    current = store.current_job(conn, key) if conn is not None and key is not None else None
+    return GoFacts(coordinator, starts, grant, number, project['id'] if project is not None else None,
+                   project['closed_how'] if project is not None else None, holds, share_spent, park,
+                   {job['id']: job['title'] for job in jobs if job is not None and job['closed_at'] is None},
+                   (current['id'], current['title']) if current is not None else None, **record)
+
+
+def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,
+                  number: int | None, state_of: Callable[[int, int | None], State]) -> GoFacts:
+    """Claude go's facts: the database's, its grant (a /clear's carried one too), and the coordinator's record."""
+    coordinator = project_coordinator(caller.root)
+    grant = _caller_grant(coordinator, caller, mine) if coordinator is not None else None
+    holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
+
+    def owner_of(conversation: str) -> str:
+        return _owner_name(root, build_directory(root, env, now, caller=caller), conversation)
+
+    with _reading(caller.root) as conn:
+        key = _own_key(conn, caller, mine, make=False) if conn is not None and mine is not None else None
+        return go_facts(conn, coordinator, tuple(mine.starts) if mine is not None else (), grant, number, key,
+                        past_share(caller.root, now) if grant is not None else None,
+                        park_of(coordinator, caller.session_id, mine, now) if coordinator is not None else None,
+                        owner_of, is_coordinator=holder is not None and caller.own is not None
+                        and holder.pid == caller.own.pid, coordinator_running=holder is not None)
+
+
+NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '
+            'on record, and this decides: send it one line. Write your status line and stop.')
+PLAIN = {'no_coordinator': 'Go (no coordinator here).', 'coordinator': 'Go (you are the coordinator).',
+         'day_not_open': 'Not cleared: no day is open. Write your status line and stop.', 'no_grant': NO_GRANT}
+
+
+def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime,
+                   line: str, facts: GoFacts, decision: GoDecision, waiter: str) -> int:
+    """Claude go's words for a decision, and its writes: a resume clears the stuck line, a start is recorded (before
+    the line is printed: a refused write says no Go)."""
+    kind, number, coordinator = decision.kind, facts.number, facts.coordinator
+    day = coordinator.day if coordinator is not None else None
+    day_id = day.id if day is not None else ''
+
+    def boss() -> str:
+        assert coordinator is not None  # every rule naming it comes after no_coordinator
+        return _holder_name(root, coordinator, caller.records)
+
+    if kind in PLAIN:
+        print(PLAIN[kind])
+    elif kind == 'dropped':
+        print(f'STOP: j{number} is in p{facts.project}, dropped. Ask the user: drop it (job j{number} drop) or unlink '
+              f'it (job j{number} --project none).')
+    elif kind == 'held':
+        targets = ', '.join(f'j{after} ({owner}, {stage})' for after, owner, stage in facts.holds)
+        print(f'STOP: j{number} comes after {targets}, still open. Start another task; to start it anyway, the user '
+              f'says so and you run job j{number} current.')
+    elif kind == 'started':
+        if mine is not None and mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (§2)
+            payload = _payload(mine, caller.session_id)
+            payload['status'] = {**_unstuck(payload['status']), 'at': _stamp(now)}
+            _write_own(caller, payload, previous, 'clear the stuck line')
+        print(f'Go (already started: {line}).')
+    elif kind == 'parked' and facts.park is not None:  # j55: work the user asks for in its own window never runs go
+        park = facts.park
+        print(f'Not cleared: parked since {_clock(_stamp(park.since))} ({park.reason}), by {park.by}. Your own '
+              "user's requests go ahead.")
+    elif kind == 'paused' and day is not None:  # before the cycle rule: a wait across a pause is accepted
+        print(f'{_pause_text(day)}: start nothing new; write your status line and stop.')
+    elif kind == 'sender_waits':
+        _record_start(caller, mine, previous, now, day_id, line, 'wait')
+        print(f'Go: {waiter} is waiting on this. {SKILLS_NUDGE}')
+    elif kind == 'share_spent':
+        print(SHARE_SPENT.format(share=facts.share_spent))
+    elif kind == 'other_job':
+        handles = ', '.join(f'j{job}' for job in decision.named)
+        print(f'Not cleared: your grant is for {handles}, not j{number}: go --entry {handles.split(", ")[0]}, '
+              f'or send {boss()} one line (j{number} next?) and stop.')
+    elif kind == 'cleared' and facts.grant is not None:
+        _record_start(caller, mine, previous, now, day_id, line, 'grant', facts.grant.granted)
+        print(f'Go: {cleared_text(decision, "go --entry j{}")} {SKILLS_NUDGE}')
+    elif kind == 'coordinator_gone':
+        print(f'The coordinator is not running: tell {_agreement_owner(caller.root)} in one line and stop.')
+    elif kind == 'used_up_current' and facts.current is not None:
+        started, title = facts.current
+        print(f'Batch used up. j{started} ({title}), your current job, started today and is still open: to carry on '
+              f'with it, go --entry j{started} (spends nothing), and job j{number} drop if j{number} is part of it. '
+              f'Else send {boss()} one line (done, next, more?) and stop.')
+    else:  # used_up
+        print(f'Batch used up: send {boss()} one line (done, next, more?) and '
+              'stop.')
+    return decision.code
+
+
+def cleared_text(decision: GoDecision, next_line: str) -> str:
+    """A Go's count: the last one, or how many more (and the next job: `next_line`, {} for its id)."""
+    if decision.left <= 1:
+        return 'this is the last one cleared.'
+    more = f'{decision.left - 1} more cleared after this one'
+    return more + (f' (next: {next_line.format(decision.following)}).' if decision.following is not None else '.')
 
 
 def _go_job(caller: Caller, mine: SessionFile | None, now: datetime, line: str, number: int | None) -> None:
@@ -135,119 +323,9 @@ def _go_job(caller: Caller, mine: SessionFile | None, now: datetime, line: str, 
             store.new_job(conn, key, line, 'intake', stamp, 'command', current=True)
 
 
-def _go_answer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,
-               previous: Path | None, line: str, sender: str,
-               state_of: Callable[[int, int | None], State], number: int | None = None) -> int:
-    """go's answer for a task already named (run_go's rules, in order); `number`, its job's id when it has one."""
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
-        print('Go (no coordinator here).')
-        return 0
-    holder = holder_record(coordinator, caller.records, state_of)
-    if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
-        print('Go (you are the coordinator).')
-        return 0
-    day = coordinator.day
-    day_id = day.id if day is not None else ''
-    if mine is not None and any(start.task == line and start.day == day_id for start in mine.starts):
-        if mine.status is not None and mine.status.stuck:  # resumed: no longer stuck (board truth §2)
-            payload = _payload(mine, caller.session_id)
-            payload['status'] = {**_unstuck(payload['status']), 'at': _stamp(now)}
-            _write_own(caller, payload, previous, 'clear the stuck line')
-        print(f'Go (already started: {line}).')
-        return 0
-    park = park_of(coordinator, caller.session_id, mine, now)
-    if park is not None:  # j55: before the pause and wait rules; work the user asks for in its own window never runs go
-        print(f'Not cleared: parked since {_clock(_stamp(park.since))} ({park.reason}), by {park.by}. Your own '
-              "user's requests go ahead.")
-        return STOP
-    if day is not None and day.paused_at(now):  # before the cycle rule: a wait across a pause is accepted
-        print(f'{_pause_text(day)}: start nothing new; write your status line and stop.')
-        return STOP
-    if sender:
-        directory = build_directory(root, env, now, state_of, caller=caller)
-        if _waits_on(directory, sender, {caller.session_id} | ({mine.session_id} if mine is not None else set())):
-            _record_start(caller, mine, previous, now, day_id, line, 'wait')
-            name = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
-            print(f'Go: {name} is waiting on this. {SKILLS_NUDGE}')
-            return 0
-    is_open = day is not None and day.open
-    grant = _caller_grant(coordinator, caller, mine)
-    left = clearance(grant, mine.starts if mine is not None else ()) if is_open else 0
-    if left and grant is not None:
-        spent_share = past_share(caller.root, now)  # a grant made before the share ran out stops here too (j85 review)
-        if spent_share is not None:
-            print(SHARE_SPENT.format(share=spent_share))
-            return STOP
-        named = _granted_jobs(grant)  # j199: a grant naming jobs clears those only; one naming none, any
-        if number is not None and named and number not in named:
-            handles = ', '.join(f'j{job}' for job in named)
-            print(f'Not cleared: your grant is for {handles}, not j{number}: go --entry {handles.split(", ")[0]}, '
-                  f'or send {_holder_name(root, coordinator, caller.records)} one line (j{number} next?) and stop.')
-            return STOP
-        _record_start(caller, mine, previous, now, day_id, line, 'grant', grant.granted)
-        following = _next_granted(caller, mine, named, number, day_id) if left > 1 else None
-        if left <= 1:
-            cleared = 'this is the last one cleared.'
-        else:
-            cleared = f'{left - 1} more cleared after this one' + (
-                f' (next: go --entry j{following}).' if following is not None else '.')
-        print(f'Go: {cleared} {SKILLS_NUDGE}')
-        return 0
-    if holder is None:
-        print(f'The coordinator is not running: tell {_agreement_owner(caller.root)} in one line and stop.')
-        return STOP
-    if not is_open:
-        print('Not cleared: no day is open. Write your status line and stop.')
-        return STOP
-    if grant is not None:
-        name = _holder_name(root, coordinator, caller.records)
-        # A job named, not a --task line: a --task run keeps its first job current, so naming that would mislead.
-        started = _started_current(caller, mine, day_id, line) if number is not None else None
-        if started is not None:
-            print(f'Batch used up. j{started[0]} ({started[1]}), your current job, started today and is still open: '
-                  f'to carry on with it, go --entry j{started[0]} (spends nothing), and job j{number} drop if '
-                  f'j{number} is part of it. Else send {name} one line (done, next, more?) and stop.')
-            return STOP
-        print(f'Batch used up: send {name} one line (done, next, more?) and stop.')
-        return STOP
-    print('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is on '
-          'record, and this decides: send it one line. Write your status line and stop.')
-    return STOP
-
-
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')
 
 
 def _granted_jobs(grant: Grant) -> list[int]:
     """The jobs a grant's tasks line names by handle, in its order, once each."""
     return list(dict.fromkeys(int(found) for found in GRANTED_JOB.findall(grant.tasks)))
-
-
-def _next_granted(caller: Caller, mine: SessionFile | None, named: list[int], number: int | None,
-                  day_id: str) -> int | None:
-    """j55 D6: the job to go on with after job `number`, the first the grant names after it that is still open and not
-    started today (a start under its title); None for a grant naming no job or a job it does not name."""
-    if number is None or number not in named:
-        return None
-    started = {start.task for start in (mine.starts if mine is not None else ()) if start.day == day_id}
-    with _reading(caller.root) as conn:
-        for job in named[named.index(number) + 1:]:
-            found = store.job(conn, job) if conn is not None else None
-            if found is not None and found['closed_at'] is None and found['title'] not in started:
-                return job
-    return None
-
-
-def _started_current(caller: Caller, mine: SessionFile | None, day_id: str, line: str) -> tuple[int, str] | None:
-    """The caller's current job, open, started today and not the task go names, as (id, title); else None. Its rest,
-    listed as a next task, became a job of its own (j168)."""
-    if mine is None:
-        return None
-    with _reading(caller.root) as conn:
-        key = _own_key(conn, caller, mine, make=False) if conn is not None else None
-        found = store.current_job(conn, key) if conn is not None and key is not None else None
-    if found is None or found['closed_at'] is not None or found['title'] == line:
-        return None
-    started = any(start.task == found['title'] and start.day == day_id for start in mine.starts)
-    return (found['id'], found['title']) if started else None
