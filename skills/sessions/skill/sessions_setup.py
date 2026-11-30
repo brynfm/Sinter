@@ -21,7 +21,8 @@ from sessions_base import (
 from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
-    _agreement_user, _coordinator_part, _in_order, _project_part, project_spaces, render_agreement,
+    _agreement_user, agreement_style, _coordinator_part, _in_order, PER_PROJECT, _project_part, project_spaces,
+    render_agreement, style_problem, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
 from sessions_coordination import agreement_lock, load_coordinator, write_coordinator
 from sessions_directory import (
@@ -469,11 +470,33 @@ def run_backup(root: Path, env: Mapping[str, str], now: datetime) -> int:
     return 0
 
 
+STYLE_FLAGS = {'workspace': WORKSPACE, 'per-project': PER_PROJECT}  # setup --style's values -> agreement_style's
+
+
+def _repositories(count: int) -> str:
+    return f'{count} repositor{"y" if count == 1 else "ies"}'
+
+
+def _first_style(top: Path, style: str | None) -> tuple[str, str]:
+    """A first setup's style and the line saying why: --style when given, else workspace for a folder holding 2 or
+    more repositories below it (survey's walk), else per project."""
+    if style is not None:
+        return STYLE_FLAGS[style], f'style: {STYLE_FLAGS[style]} (--style {style})'
+    from sessions_spaces import inner_repositories  # here, not at the top: sessions_spaces imports this module
+    count = inner_repositories(top)
+    if count >= 2:
+        return WORKSPACE, (f'style: {WORKSPACE} ({_repositories(count)} under it); --style per-project for one '
+                           'board per project')
+    return PER_PROJECT, f'style: {PER_PROJECT} ({_repositories(count)} under it)'
+
+
 def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
-              refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None) -> int:
+              refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None,
+              style: str | None = None) -> int:
     """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
     installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
-    --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup."""
+    --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup.
+    --style (STYLE_FLAGS): the agreement's work style; a first setup without it picks one (_first_style)."""
     caller = find_caller(root, env, need_records=False)
     toplevel = _git(caller.folder, 'rev-parse', '--show-toplevel')
     top = Path(toplevel) if toplevel else caller.folder
@@ -493,6 +516,10 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
                   '--no-coordinator.')
             return 2
         if target.exists() and not (user or project_part_file):
+            if style is not None:
+                print('setup --state-dir on a set-up project goes alone: leave out --style (setup --refresh --style '
+                      'changes the style).')
+                return 2
             return _relocate(root, caller, top, state_dir, dry_run)
     if refresh or coordinator:
         if user or project_part_file:
@@ -503,7 +530,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
             print(f'{top.as_posix()} is not set up for /sessions: nothing to {"refresh" if refresh else "change"}.')
             return 2
         with agreement_lock(top):
-            return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator)
+            return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator,
+                                      None if style is None else STYLE_FLAGS[style])
     if target.exists():
         print(f'{target.as_posix()} exists already: change it by editing it, with the user\'s OK, or refresh its '
               'standard part (setup --refresh).')
@@ -516,7 +544,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         project_part = read_text_file(Path(project_part_file)) if project_part_file else ''
     except OSError as error:
         raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
-    text = render_agreement(_template(), name, script, project_part)
+    chosen, style_line = _first_style(top, style)
+    text = render_agreement(_template(), name, script, project_part, style=chosen)
     plan = plan_state_dir(root, caller, top, state_dir) if state_dir is not None else None
     if dry_run:
         print(f'Would set up {top.as_posix()}: this agreement goes in {AGREEMENT.as_posix()} there, and '
@@ -527,6 +556,7 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         note = keep_conversations(root, dry_run=True)
         if note:
             print(f'\n{note}')
+        print(f'\n{style_line}')
         return 0
     try:  # the agreement last: a setup stopped part way leaves none, so running setup again finishes it
         if plan is not None and plan.action != 'already':
@@ -540,6 +570,7 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     print(f'Set up {top.as_posix()}:')
     print(f'  wrote {AGREEMENT.as_posix()} ({len(text.split())} words): every session started here loads it')
     print(f'  made {FILES_DIR.as_posix()}/ for the sessions\' own files')
+    print(f'  {style_line}')
     if plan is not None:
         print('\n'.join(f'  {line.strip()}' for line in describe_state_dir(plan, dry_run=False)))
     problem = _repository_problem(top) if added is None else None
@@ -569,24 +600,31 @@ def _relocate(root: Path, caller, top: Path, state_dir: str, dry_run: bool) -> i
 
 
 def _rewrite_agreement(root: Path, target: Path, script: str, refresh: bool, dry_run: bool,
-                       coordinator: str | None) -> int:
+                       coordinator: str | None, style: str | None = None) -> int:
     """setup --refresh, --coordinator and --no-coordinator, under the agreement's lock: the standard part from the
-    installed templates, the coordinator section as asked, the spaces and project parts kept verbatim, the sections
-    in render_agreement's order."""
+    installed templates, the coordinator section as asked, the style line as asked (`style`) else as it stands, the
+    spaces and project parts kept verbatim, the sections in render_agreement's order."""
     existing = target.read_text(encoding='utf-8')
     owner = _agreement_user(existing)
     if owner is None:
         print(f'{target.as_posix()} has no "/sessions agreement for" line, so whose it is is unknown: '
               'change it by hand, with the user\'s OK.')
         return 2
-    if coordinator == 'remove' and not _coordinator_part(existing):
+    current = agreement_style(existing)
+    wanted = current if style is None else style
+    unknown = style_problem(existing)  # agreement_style read it as per project: a rewrite drops the line
+    if coordinator == 'remove' and not _coordinator_part(existing) and wanted == current:
         print(f'{target.as_posix()} has no coordinator section: nothing to remove.')
         return 0
     keep = coordinator == 'add' or (coordinator is None and bool(_coordinator_part(existing)))
     section = render_coordinator_part(owner, script) if keep else ''
     text = render_agreement(_template(), owner, script, _project_part(existing), section,
-                            _spaces_part(existing))
+                            _spaces_part(existing), style=wanted)
     reordered = '' if _in_order(existing) else 'Sections put back in order.\n'
+    if wanted != current:
+        reordered += f'Style: {wanted} ({"line added" if wanted == WORKSPACE else "line removed"}).\n'
+    elif unknown:
+        reordered += f'{unknown}: that line goes (no line = {PER_PROJECT}).\n'
     what, done = {None: ('rewrite the standard part of', 'Refreshed the standard part of'),
                   'add': ('add the coordinator section to', 'Added the coordinator section to'),
                   'replace': ('replace the coordinator section of', 'Replaced the coordinator section of'),

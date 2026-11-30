@@ -16,8 +16,8 @@ Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
     sessions.py all                                   every project's sessions on this machine
-    sessions.py setup --user NAME [--project-part FILE] [--dry-run]
-    sessions.py setup --refresh [--dry-run]
+    sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--dry-run]
+    sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
     sessions.py register --note TEXT [--coordinator]
@@ -214,13 +214,14 @@ from sessions_base import (
     STOP, SUBAGENT_DAYS, SURVEY_DAYS, TERMINAL_ONLY, this_machine_stamp, unwritable_line, WriteFailed)
 from sessions_files import _in_scope, project_root
 from sessions_agreement import (
-    _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
-    render_coordinator_part, _script_path, _spaces_part, _standard_part, _template)
+    _agreement_user, agreement_style, _coordinator_part, _heading_at, _in_order, parse_spaces, PER_PROJECT,
+    _project_at, render_agreement, render_coordinator_part, _script_path, _spaces_part, _standard_part, style_problem,
+    _template, _without_style, WORKSPACE)
 from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
 from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed
 from sessions_setup import (
-    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy)
+    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
@@ -244,7 +245,7 @@ from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
-from sessions_spaces import run_space, run_survey
+from sessions_spaces import inner_repositories, run_space, run_survey
 
 
 def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
@@ -270,6 +271,23 @@ def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
     if not _in_order(text):
         results.append((False, 'its sections are out of order: the next setup --refresh or space write puts them '
                                'back'))
+    return results
+
+
+def _style_checks(project: Path, text: str) -> list[tuple[bool, str]]:
+    """The agreement's work style (j223): advisory, never a failure, but an unknown `Style:` value fails."""
+    style = agreement_style(text)
+    count = inner_repositories(project)
+    tail = ''
+    if style == PER_PROJECT and count >= 2:
+        tail = (f'; this folder holds {count} repositories: setup --refresh --style workspace makes it one '
+                'workspace board')
+    elif style == WORKSPACE and count < 2:
+        tail = f'; only {count} {"repository" if count == 1 else "repositories"} under it'
+    results = [(True, f'style: {style}{tail}')]
+    problem = style_problem(text)
+    if problem:
+        results.append((False, f'{problem} (setup --refresh --style workspace or per-project sets it)'))
     return results
 
 
@@ -398,7 +416,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
         results.append((True, f'project {project.as_posix()} is set up: agreement {len(text.split())} words, '
                               f'last changed {changed}'))
         try:
-            current = owner is not None and _standard_part(text) == render_agreement(
+            current = owner is not None and _without_style(_standard_part(text)) == render_agreement(
                 _template(), owner, _script_path(root), '').strip()
             results.append((current, 'its standard part matches the installed agreement.md' if current else
                             'its standard part differs from the installed agreement.md: refresh it with the user\'s '
@@ -411,6 +429,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
                                      'refresh it with the user\'s OK (/sessions setup --refresh)'))
         except Refusal as missing:  # a skill folder copied in part
             results.append((False, str(missing)))
+        results += _style_checks(project, text)
         results += _spaces_checks(project, text)
         path, settings, problem = read_settings(root)
         results.append(_retention_check(root, path, settings, problem))
@@ -446,7 +465,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return 0
     if args.command == 'setup':
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
-                         args.state_dir)
+                         args.state_dir, args.style)
     if args.command == 'register':
         return run_register(root, env, now, args.note, args.coordinator)
     if args.command == 'backlog':
@@ -660,6 +679,10 @@ def build_parser() -> argparse.ArgumentParser:
     change.add_argument('--no-coordinator', dest='coordinator', action='store_const', const='remove',
                         help="remove the agreement's coordinator section")
     setup.add_argument('--dry-run', action='store_true', help='print the agreement and write nothing')
+    setup.add_argument('--style', choices=sorted(STYLE_FLAGS),
+                       help='workspace: one board for every repository under this folder; per-project: one board '
+                            'per project. A first setup without it picks workspace for 2 or more repositories '
+                            'below; with --refresh it adds or removes the agreement\'s Style line')
     setup.add_argument('--state-dir', metavar='PATH',
                        help="move this project's sessions state to PATH (inside the project, outside .claude) and "
                             'link .claude/session-roles there, for a Bash sandbox that mounts .claude read-only; run '

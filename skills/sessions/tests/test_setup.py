@@ -49,7 +49,8 @@ def test_a_dry_run_says_it_would_raise_the_retention_and_writes_no_settings(tmp_
     assert setup(tmp_path, 'Robin', dry_run=True) == 0
     out = capsys.readouterr().out
     assert out.endswith("\nIt would also keep Claude Code's conversations 365 days, not 30 (its default) "
-                        f"(cleanupPeriodDays in {(tmp_path / 'settings.json').as_posix()}).\n")
+                        f"(cleanupPeriodDays in {(tmp_path / 'settings.json').as_posix()}).\n\n"
+                        'style: per project (0 repositories under it)\n')
     assert not (tmp_path / 'settings.json').exists()
 
 
@@ -379,3 +380,93 @@ def test_a_skill_folder_missing_a_template_is_refused_in_one_line(tmp_path, monk
     with pytest.raises(sessions.Refusal, match='missing coordinator-rules.md') as refusal:
         setup(tmp_path, coordinator='add')
     assert '\n' not in str(refusal.value)
+
+
+# -- work style: the agreement's `Style: workspace` line (j223) -----------------------------------------------------
+
+def test_render_writes_the_style_line_after_the_first_line_only_for_a_workspace():
+    from sessions_agreement import render_agreement
+    plain = render_agreement('# Rules for <user>', 'Robin', 's', '')
+    assert plain == '<!-- /sessions agreement for: Robin -->\n# Rules for Robin\n'
+    assert render_agreement('# Rules for <user>', 'Robin', 's', '', style='per project') == plain
+    assert (render_agreement('# Rules for <user>', 'Robin', 's', '', style='workspace')
+            == '<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Rules for Robin\n')
+
+
+def test_the_style_is_per_project_unless_the_second_line_says_workspace_and_an_unknown_value_is_named():
+    from sessions_agreement import agreement_style, style_problem
+    head = '<!-- /sessions agreement for: Robin -->\n'
+    assert agreement_style(head + '# Rules\n') == 'per project' and style_problem(head + '# Rules\n') is None
+    assert agreement_style(head + 'Style: workspace\n# Rules\n') == 'workspace'
+    assert style_problem(head + 'Style: workspace\n# Rules\n') is None
+    assert agreement_style(head + 'Style: galaxy\n# Rules\n') == 'per project'
+    assert style_problem(head + 'Style: galaxy\n# Rules\n') == '`Style: galaxy` unknown; known: workspace'
+    assert agreement_style(head + '# Rules\nStyle: workspace\n') == 'per project'  # only directly after line one
+
+
+def inner_repos(folder, *names):
+    for name in names:
+        (folder / name).mkdir(parents=True)
+        git(folder / name, 'init', '-q')
+
+
+def test_first_setup_in_a_folder_of_two_repositories_writes_a_workspace_agreement(tmp_path, monkeypatch, capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    inner_repos(repo, 'alpha', 'nested/beta')
+    assert setup(tmp_path, 'Robin') == 0
+    text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+    assert text.startswith('<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Working with')
+    assert ('style: workspace (2 repositories under it); --style per-project for one board per project'
+            in capsys.readouterr().out)
+
+
+@pytest.mark.parametrize('inner', [(), ('alpha',)])
+def test_first_setup_with_fewer_than_two_inner_repositories_stays_per_project(tmp_path, monkeypatch, capsys, inner):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    inner_repos(repo, *inner)
+    assert setup(tmp_path, 'Robin') == 0
+    text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+    assert 'Style:' not in text
+    assert text.startswith('<!-- /sessions agreement for: Robin -->\n# Working with')
+    assert 'style: per project' in capsys.readouterr().out
+
+
+def test_style_flag_overrides_the_count_both_ways(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    inner_repos(repo, 'alpha', 'beta')
+    assert setup(tmp_path, 'Robin', style='per-project') == 0
+    assert 'Style:' not in (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
+    other = fresh_repo(tmp_path, monkeypatch, name='Single')
+    assert setup(tmp_path, 'Robin', style='workspace') == 0
+    assert (other / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8').startswith(
+        '<!-- /sessions agreement for: Robin -->\nStyle: workspace\n')
+
+
+def test_refresh_keeps_the_style_line_and_style_adds_and_removes_it(tmp_path, monkeypatch, capsys):
+    agreement = coordinated_repo(tmp_path, monkeypatch)
+    plain = agreement.read_text(encoding='utf-8')
+    assert setup(tmp_path, refresh=True, style='workspace', dry_run=True) == 0
+    assert agreement.read_text(encoding='utf-8') == plain
+    assert 'Style: workspace' in capsys.readouterr().out
+    assert setup(tmp_path, refresh=True, style='workspace') == 0
+    text = agreement.read_text(encoding='utf-8')
+    assert text == plain.replace('-->\n', '-->\nStyle: workspace\n', 1)
+    assert text.endswith('## This project\n\nBuild first.\n')
+    assert setup(tmp_path, refresh=True) == 0
+    assert agreement.read_text(encoding='utf-8') == text
+    assert setup(tmp_path, refresh=True, style='per-project') == 0
+    assert agreement.read_text(encoding='utf-8') == plain
+
+
+def test_style_with_state_dir_on_a_set_up_project_is_refused(tmp_path, monkeypatch, capsys):
+    coordinated_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr('sessions_setup.refuse_windows', lambda: None)
+    capsys.readouterr()
+    assert sessions.run_setup(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, None, None, False, False, None,
+                              'state', style='workspace') == 2
+    assert '--style' in capsys.readouterr().out
+
+
+def test_the_style_flag_is_on_the_command_line():
+    args = sessions.build_parser().parse_args(['setup', '--refresh', '--style', 'per-project'])
+    assert args.style == 'per-project' and args.refresh

@@ -217,3 +217,68 @@ def test_check_in_a_sandbox_says_the_sandbox_rules_are_in_force(tmp_path, monkey
 def test_the_heading_check_looks_for_is_the_sandbox_rule_files_own():
     rule = Path(__file__).resolve().parents[3] / 'rules' / 'sandbox.md'
     assert rule.read_text(encoding='utf-8').splitlines()[0] == sessions_base.SANDBOX_RULE_HEADING
+
+
+# -- work style (j223): advisory, never a failure; an unknown value is ------------------------------------------------
+
+def styled(folder, value):
+    """The agreement with a `Style:` line directly after its first line."""
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    agreement.write_text(agreement.read_text(encoding='utf-8').replace('-->\n', f'-->\nStyle: {value}\n', 1),
+                         encoding='utf-8')
+
+
+def inner_repos(folder, *names):
+    for name in names:
+        (folder / name / '.git').mkdir(parents=True)
+
+
+def test_check_names_a_per_project_style_and_says_nothing_more_with_one_inner_repository(
+        tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    inner_repos(folder, 'alpha')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if 'style:' in line]
+    assert lines == ['ok    style: per project']
+
+
+def test_check_suggests_a_workspace_for_a_per_project_folder_of_repositories(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    inner_repos(folder, 'alpha', 'beta', 'gamma')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    assert ('ok    style: per project; this folder holds 3 repositories: setup --refresh --style workspace makes '
+            'it one workspace board') in capsys.readouterr().out
+
+
+def test_check_reads_a_workspace_line_and_notes_too_few_repositories(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    styled(folder, 'workspace')
+    inner_repos(folder, 'alpha')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    out = capsys.readouterr().out
+    assert 'ok    style: workspace; only 1 repository under it' in out
+    assert 'ok    its standard part matches the installed agreement.md' in out
+    inner_repos(folder, 'beta')
+    assert sessions.run_check(tmp_path, env) == 0
+    assert [line for line in capsys.readouterr().out.splitlines() if 'style:' in line] == ['ok    style: workspace']
+
+
+def test_check_fails_an_unknown_style_value_on_its_own_line(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)
+    styled(folder, 'galaxy')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    out = capsys.readouterr().out
+    assert 'FAIL  `Style: galaxy` unknown; known: workspace' in out
+    assert 'ok    its standard part matches the installed agreement.md' in out
+
+
+def test_check_prints_no_style_line_without_an_agreement(tmp_path, monkeypatch, capsys):
+    plain = project(tmp_path, 'Input', set_up=False)
+    monkeypatch.chdir(plain)
+    live_record(tmp_path, cwd=str(plain))
+    sessions.run_check(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_PID': str(os.getpid())})
+    assert 'style:' not in capsys.readouterr().out

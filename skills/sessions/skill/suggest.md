@@ -6,7 +6,8 @@ the script in this folder, as in SKILL.md.
 
 1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers; a
    `slow git:` line = many loose objects, with the `git gc` command printed, never run: tell the user), the listing's
-   notes (`sessions.py`), and `sessions.py space`.
+   notes (`sessions.py`), and `sessions.py space`. The agreement's `Style:` line (`sessions.py check` prints it)
+   says this folder's style: workspace = one board for every repository under it.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
 3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; stacks skill, `stacks/<name>.md`,
