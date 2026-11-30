@@ -21,7 +21,8 @@ from test_delivery_projects import linked_setting, new_project, new_task, run, s
 from test_external_clear import NL, cleared, send
 from test_project_json import setting as dropped_setting
 
-TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs']
+TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
+            'mergedSessions']
 DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 PROJECT_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases',
@@ -156,8 +157,8 @@ def test_top_level_keys_and_order(tmp_path, capsys):
     found = export(tmp_path, capsys)
     assert list(found) == TOP_KEYS
     assert (found['schema_version'], found['as_of'], found['since'], found['project']) == (
-        1, '2026-10-06T20:00:00Z', None, None)
-    assert type(found['schema_version']) is int and sessions.EXPORT_VERSION == 1
+        2, '2026-10-06T20:00:00Z', None, None)
+    assert type(found['schema_version']) is int and sessions.EXPORT_VERSION == 2
     assert found['dates_rule'] == DATES_RULE
     echoed = export(tmp_path, capsys, '--since', '2026-10-01T00:00:00Z', '--project', 'p1')
     assert (echoed['since'], echoed['project']) == ('2026-10-01T00:00:00Z', 1)
@@ -1062,7 +1063,7 @@ def test_export_md_tables_list_each_objects_keys_in_order():
     page = (SKILL_DIR / 'export.md').read_text(encoding='utf-8')
     tables, rows = [], []
     for line in [*page.split(NL), '']:
-        key = re.match('[|] `([a-z_]+)` [|]', line)
+        key = re.match('[|] `([A-Za-z_]+)` [|]', line)
         if key is not None:
             rows.append(key.group(1))
         elif rows:
