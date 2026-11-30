@@ -32,16 +32,19 @@ def status(*next_lines):
     return {'doing': '', 'next': list(next_lines), 'stuck': '', 'at': AT}
 
 
-def merged(root, tab=False):
+def merged(root, tab=False, leftover=False):
     """guns (100, the target, job j1), ships (101), terrain (102, the coordinator, a day open); SFX, registered as
     sound, merged into guns under the new name effects (conversations SID_D and, before a /clear, SID_E); its record
-    gone, as the merge leaves it. `tab`: SFX's tab still open (running, titled SFX)."""
+    gone, as the merge leaves it. `tab`: SFX's tab still open (running, titled SFX). `leftover`: its record still
+    there (a partial apply), registered as sound."""
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102, day=DAY)
     put_file(root, SID_A, 'Weapons.', status=status('recoil'))
     put_file(root, SID_B, 'Craft.')
     put_file(root, SID_C, 'Terrain.')
+    if leftover:
+        put_file(root, SID_D, 'Sound effects.', name='sound')
     if tab:
         write_record(root, 103, SID_D)
         write_transcript(root, SID_D, jsonl(title(SID_D, 'SFX')))
@@ -87,10 +90,11 @@ def test_grant_follows_a_retired_name(tmp_path, capsys):
     assert list(read_coordinator(tmp_path)['grants']) == [SID_A]
 
 
-def test_queue_follows_a_retired_name(tmp_path, capsys):
+@pytest.mark.parametrize('caller', [terrain, ships])  # the coordinator's queue, a peer's (two resolver calls)
+def test_queue_follows_a_retired_name(tmp_path, capsys, caller):
     merged(tmp_path)
     capsys.readouterr()
-    assert sessions.run_queue(tmp_path, ships(tmp_path), NOW, 'sound', job='Mix the shots', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, caller(tmp_path), NOW, 'sound', job='Mix the shots', state_of=alive) == 0
     assert NOTE in capsys.readouterr().err
     assert [job['owner'] for job in jobs_of(tmp_path) if job['title'] == 'Mix the shots'] == [guns_key(tmp_path)]
 
@@ -152,6 +156,14 @@ def test_adopt_refuses_a_retired_name(tmp_path, command):  # adopt, forget, reco
     before = held(tmp_path)
     assert refusal(getattr(sessions, command), tmp_path, ships(tmp_path), NOW, 'sound', state_of=alive) == REFUSED
     assert held(tmp_path) == before
+
+
+@pytest.mark.parametrize('command', ['run_adopt', 'run_forget', 'run_recover_prompt'])
+def test_adopt_refuses_a_merged_source_left_over(tmp_path, command):  # its name never matches its own file
+    merged(tmp_path, leftover=True)
+    before = held(tmp_path), read_file(tmp_path, SID_D)
+    assert refusal(getattr(sessions, command), tmp_path, ships(tmp_path), NOW, 'sound', state_of=alive) == REFUSED
+    assert (held(tmp_path), read_file(tmp_path, SID_D)) == before
 
 
 def test_close_ask_refuses_a_retired_name(tmp_path):
@@ -301,6 +313,20 @@ def test_merge_lookup_with_the_tables_missing_is_empty(tmp_path):
     finally:
         conn.close()
     assert sessions.merge_lookup(project(tmp_path)) == sessions.MergeLookup(names={}, ids={}, new_names={})
+
+
+@pytest.mark.parametrize('bad', [None, b'SFX', ''])
+def test_merge_lookup_skips_a_malformed_name(tmp_path, bad):  # a hand edit or damage: that name only, never a raise
+    merged(tmp_path)
+    conn = sqlite3.connect(project(tmp_path) / sessions.FILES_DIR / store.DB_NAME)
+    try:
+        conn.execute("UPDATE merged_sessions SET name = ? WHERE name = 'SFX'", (bad,))
+        conn.execute('UPDATE merges SET new_name = ?', (b'effects',))
+        conn.commit()
+    finally:
+        conn.close()
+    assert directory(tmp_path).merged == sessions.MergeLookup(
+        names={'sound': (SID_A, 'sound')}, ids={SID_E: SID_A, SID_D: SID_A}, new_names={})
 
 
 # -- no merge: as before ------------------------------------------------------------------------------------------

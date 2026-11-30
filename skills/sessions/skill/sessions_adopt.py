@@ -27,8 +27,8 @@ def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionF
     when the name also belongs to a running session (review D3: the user renamed the new conversation first)."""
     found = []
     for sid, file in files.items():
-        if sid in directory.aliases or is_ag(sid):
-            continue  # running, or carried over by a running conversation; an Antigravity row: AG_TARGET stands
+        if sid in directory.aliases or sid in directory.merged.ids or is_ag(sid):
+            continue  # running or carried over; a merged source's leftover: MERGED_INTO stands; AG row: AG_TARGET
         transcript = find_transcript(root, sid)
         name = (read_title(transcript, sid) if transcript else None) or file.name
         if name and name.casefold() == key.strip().casefold():

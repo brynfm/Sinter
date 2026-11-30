@@ -424,7 +424,8 @@ class MergeLookup:
 
 def merge_lookup(project: Path) -> MergeLookup:
     """The project's MergeLookup; newest merge wins an id or a new name; a target with no sessions row skipped. Never
-    raises: no database, tables missing (old schema) or a store error -> empty, and the resolver works as before."""
+    raises: no database, tables missing (old schema) or a store error -> empty, and the resolver works as before; a
+    name or new name not a non-empty text (NULL, blob: a hand edit or damage) -> that name skipped (store `_parsed`)."""
     try:
         with _reading(project) as conn:
             if conn is None:
@@ -440,11 +441,15 @@ def merge_lookup(project: Path) -> MergeLookup:
         target = targets[record.target]
         if target is None:
             continue
-        names.update((name.casefold(), (target, name)) for name in record.names)
+        names.update((name.casefold(), (target, name)) for name in record.names if _is_name(name))
         ids.update((sid, target) for source in record.sources for sid in source['ids'])
-        if record.new_name:
+        if _is_name(record.new_name):
             new_names[record.new_name.casefold()] = target
     return MergeLookup(names=names, ids=ids, new_names=new_names)
+
+
+def _is_name(value: object) -> bool:
+    return isinstance(value, str) and value != ''
 
 
 _replace_with_retries = store.replace_with_retries
