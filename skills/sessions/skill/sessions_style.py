@@ -1,0 +1,64 @@
+"""check's work-style lines (j223) and split-board lines (j226, work styles 4): read files only, never write."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from sessions_base import AGREEMENT, _home, _real
+from sessions_agreement import agreement_style, PER_PROJECT, style_problem, WORKSPACE
+from sessions_setup import _repositories
+from sessions_spaces import find_repositories, inner_repositories
+
+
+def style_checks(project: Path, text: str) -> list[tuple[bool, str]]:
+    """check's lines for the agreement's work style: advisory, never a failure, but an unknown `Style:` value fails."""
+    style = agreement_style(text)
+    count = inner_repositories(project)
+    tail = ''
+    if style == PER_PROJECT and count >= 2:
+        tail = (f'; this folder holds {count} repositories: setup --refresh --style workspace makes it one '
+                'workspace board')
+    elif style == WORKSPACE and count < 2:
+        tail = f'; only {_repositories(count)} under it'
+    results = [(True, f'style: {style}{tail}')]
+    problem = style_problem(text)
+    if problem:
+        results.append((False, f'{problem} (setup --refresh --style workspace or per-project sets it)'))
+    return results
+
+
+def split_board_checks(project: Path, text: str, stop: Path | None = None) -> list[tuple[bool, str]]:
+    """check's lines for jobs split across two boards: from a workspace, each repository under it keeping its own
+    agreement; from any board, the nearest workspace above it whose repositories include it. The walk up stops below
+    `stop` (default the home folder, as project_root's does) or at the filesystem root."""
+    results: list[tuple[bool, str]] = []
+    if agreement_style(text) == WORKSPACE:
+        here = _real(project)
+        for repository in find_repositories(project)[0]:
+            if _real(repository) != here and (repository / AGREEMENT).is_file():
+                inner = Path(os.path.relpath(repository, project)).as_posix()
+                results.append((False, f'{inner} keeps its own sessions agreement: sessions started there get a '
+                                       f'separate board. Open sessions in {project.as_posix()} instead; once its jobs '
+                                       f'are moved or closed, remove {inner}/{AGREEMENT.as_posix()}.'))
+    parent = _workspace_above(project, _home() if stop is None else stop)
+    if parent is not None:
+        results.append((False, f'this session\'s board is {project.as_posix()}, inside the workspace '
+                               f'{parent.as_posix()}: open the session in {parent.as_posix()} to share its board.'))
+    return results
+
+
+def _workspace_above(project: Path, stop: Path | None) -> Path | None:
+    """The nearest folder above `project`, below `stop`, holding a workspace agreement whose repositories include
+    `project`; None when there is none."""
+    stops = {_real(stop)} if stop is not None else set()
+    here = _real(project)
+    for parent in Path(os.path.abspath(project)).parents:
+        if _real(parent) in stops:
+            return None
+        try:
+            text = (parent / AGREEMENT).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):  # none there, or unreadable: not a workspace this check can name
+            continue
+        if agreement_style(text) == WORKSPACE and any(_real(found) == here for found in find_repositories(parent)[0]):
+            return parent
+    return None
