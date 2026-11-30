@@ -1,0 +1,132 @@
+{
+ "already_started": [
+  {
+   "code": 0,
+   "out": "Go: 2 more cleared after this one. Think which of your skills fit it, then start.\n"
+  },
+  {
+   "code": 0,
+   "out": "Go (already started: attachments task 5).\n"
+  }
+ ],
+ "clearance_left_count_only": [
+  {
+   "code": 0,
+   "out": "Go: 2 more cleared after this one. Think which of your skills fit it, then start.\n"
+  }
+ ],
+ "clearance_left_with_next": [
+  {
+   "code": 0,
+   "out": "Go: 1 more cleared after this one (next: go --entry j2). Think which of your skills fit it, then start.\n"
+  }
+ ],
+ "coordinator_itself": [
+  {
+   "code": 0,
+   "out": "Go (you are the coordinator).\n"
+  }
+ ],
+ "coordinator_not_running": [
+  {
+   "code": 0,
+   "out": "Go: this is the last one cleared. Think which of your skills fit it, then start.\n"
+  },
+  {
+   "code": 3,
+   "out": "The coordinator is not running: tell Robin in one line and stop.\n"
+  }
+ ],
+ "day_closed": [
+  {
+   "code": 3,
+   "out": "Not cleared: no day is open. Write your status line and stop.\n"
+  }
+ ],
+ "day_not_open": [
+  {
+   "code": 3,
+   "out": "Not cleared: no day is open. Write your status line and stop.\n"
+  }
+ ],
+ "dropped_project": [
+  {
+   "code": 3,
+   "out": "STOP: j1 is in p1, dropped. Ask the user: drop it (job j1 drop) or unlink it (job j1 --project none).\n"
+  }
+ ],
+ "grant_names_another_job": [
+  {
+   "code": 3,
+   "out": "Not cleared: your grant is for j2, not j1: go --entry j2, or send terrain one line (j1 next?) and stop.\n"
+  }
+ ],
+ "held_job": [
+  {
+   "code": 3,
+   "out": "STOP: j2 comes after j1 (ships, intake), still open. Start another task; to start it anyway, the user says so and you run job j2 current.\n"
+  }
+ ],
+ "last_one_cleared": [
+  {
+   "code": 0,
+   "out": "Go: this is the last one cleared. Think which of your skills fit it, then start.\n"
+  }
+ ],
+ "no_coordinator": [
+  {
+   "code": 0,
+   "out": "Go (no coordinator here).\n"
+  }
+ ],
+ "no_grant": [
+  {
+   "code": 3,
+   "out": "Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is on record, and this decides: send it one line. Write your status line and stop.\n"
+  }
+ ],
+ "parked": [
+  {
+   "code": 3,
+   "out": "Not cleared: parked since <clock 2026-10-06T19:30:00Z> (waits for review), by coordinator. Your own user's requests go ahead.\n"
+  }
+ ],
+ "paused": [
+  {
+   "code": 3,
+   "out": "Paused until <clock 2026-10-07T00:00:00Z> (usage): start nothing new; write your status line and stop.\n"
+  }
+ ],
+ "sender_waits": [
+  {
+   "code": 0,
+   "out": "Go: ships is waiting on this. Think which of your skills fit it, then start.\n"
+  }
+ ],
+ "share_spent": [
+  {
+   "code": 3,
+   "out": "This project used its share of the week (50%): nothing starts until the week turns or the share grows.\n"
+  }
+ ],
+ "used_up": [
+  {
+   "code": 0,
+   "out": "Go: this is the last one cleared. Think which of your skills fit it, then start.\n"
+  },
+  {
+   "code": 3,
+   "out": "Batch used up: send terrain one line (done, next, more?) and stop.\n"
+  }
+ ],
+ "used_up_current_started": [
+  {
+   "code": 0,
+   "out": "Go: this is the last one cleared. Think which of your skills fit it, then start.\n"
+  },
+  {
+   "code": 3,
+   "out": "Batch used up. j1 (Part A final), your current job, started today and is still open: to carry on with it, go --entry j1 (spends nothing), and job j2 drop if j2 is part of it. Else send terrain one line (done, next, more?) and stop.\n"
+  }
+ ]
+}
