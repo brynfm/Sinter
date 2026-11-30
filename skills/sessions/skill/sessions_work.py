@@ -25,8 +25,8 @@ from sessions_files import (
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
     Coordinator, holder_record, _next_queue_id, project_coordinator, _queue_data, queued_for, _save_coordinator)
-from sessions_directory import (
-    build_directory, Caller, _holder_name, _mine, _owner_name, resolve_session, _session_caller)
+from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller
+from sessions_resolve import resolve_session
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
 from sessions_external import _one_line as external_one_line, frame_external, title_of

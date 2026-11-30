@@ -25,8 +25,8 @@ from sessions_coordination import (
     Budget, _budget, clearance, Coordinator, Day, _day_data, Grant, grant_for, holder_record, _pause_text,
     plan_items, _plan_named, project_coordinator, _save_coordinator, _spent_text, _tomorrow)
 from sessions_directory import (
-    ag_stand_ins, build_directory, Caller, Directory, find_caller, _holder_name, _mine, resolve_session, Row,
-    _session_caller)
+    ag_stand_ins, build_directory, Caller, Directory, find_caller, _holder_name, _mine, Row, _session_caller)
+from sessions_resolve import resolve_session
 from sessions_ag_rows import AG_KIND, GRANT_AG_LINE, is_ag
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves

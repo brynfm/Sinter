@@ -14,8 +14,8 @@ from sessions_base import (_stamp, AGREEMENT, find_transcript, NOT_SET_UP, proce
                            State)
 from sessions_coordination import holder_record, project_coordinator
 from sessions_day import _is_coordinator
-from sessions_directory import (build_directory, Caller, find_caller, resolve_session, _session_caller,
-                                _terminal_caller)
+from sessions_directory import build_directory, Caller, find_caller, _session_caller, _terminal_caller
+from sessions_resolve import resolve_session
 from sessions_files import _reading, _writing, load_session_files
 from sessions_mode import AUTONOMOUS, read_mode
 

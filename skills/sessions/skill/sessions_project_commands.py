@@ -18,7 +18,8 @@ from sessions_base import (
     Who)
 from sessions_files import load_session_files, _own_key, project_gates, _reading, SessionFile, _writing
 from sessions_coordination import holder_record, project_coordinator, _today_start
-from sessions_directory import build_directory, Caller, Directory, _mine, _owner_name, resolve_session, _session_caller
+from sessions_directory import build_directory, Caller, Directory, _mine, _owner_name, _session_caller
+from sessions_resolve import resolve_session
 
 
 def _namer(root: Path, directory: Directory) -> Callable[[str], tuple[str, str]]:

@@ -32,8 +32,9 @@ from sessions_day import _as_coordinator, _clearance_of, _grant_to
 from sessions_external import frame_external
 from sessions_park import park_of
 from sessions_directory import (
-    build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine,
-    resolve_session, Row, send_address, _session_caller)
+    build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine, Row,
+    send_address, _session_caller)
+from sessions_resolve import resolve_session
 from sessions_project_commands import _kept_lines, _link_words, _project_named
 
 

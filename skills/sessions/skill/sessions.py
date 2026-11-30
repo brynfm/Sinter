@@ -82,6 +82,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spend              which tracked account to be on: spend order, switch advice
     sessions_ag_rows            Antigravity rows on the listing: chat state, busy or quiet, the rows, AG_TARGET
     sessions_directory          who is calling; the listing (no command, all)
+    sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
     sessions_workload           each session's work and ready counts; open me (j161)
     sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
@@ -159,6 +160,7 @@ import sessions_agreement
 import sessions_coordination
 import sessions_ag_rows
 import sessions_directory
+import sessions_resolve
 import sessions_park
 import sessions_workload
 import sessions_mode
@@ -1207,7 +1209,8 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_ag_rows, sessions_directory, sessions_mode,
+_PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_ag_rows, sessions_directory, sessions_resolve,
+          sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,

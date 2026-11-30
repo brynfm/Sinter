@@ -20,7 +20,8 @@ from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's
 from sessions_ag_rows import is_ag
 from sessions_coordination import Coordinator, holder_record, _holds_role, project_coordinator, _tidied_queue
 from sessions_day import _take_back
-from sessions_directory import build_directory, Caller, find_caller, resolve_session, _session_caller, UnknownSession
+from sessions_directory import build_directory, Caller, find_caller, _session_caller
+from sessions_resolve import resolve_session, UnknownSession
 from sessions_files import _input_text, load_session_files, _reading, _writing
 from sessions_park import park_key, park_of
 from sessions_remote import is_holder
