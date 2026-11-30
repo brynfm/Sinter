@@ -439,7 +439,15 @@ def send_address(row: Row, sharing: int) -> str | None:
     return row.address if row.address and sharing <= 1 else None
 
 
-def _running_cells(row: Row, tag_folders: bool, shared_names: Counter, shared_addresses: Counter) -> tuple[str, ...]:
+def former_names(directory: Directory, session_id: str) -> str:
+    """` (was A, B)`: the retired names merged into this session (j219 M7); '' when none (the listing as before)."""
+    names = [name for target, name in directory.merged.names.values()
+             if directory.aliases.get(target, target) == session_id]
+    return f' (was {", ".join(names)})' if names else ''
+
+
+def _running_cells(row: Row, tag_folders: bool, shared_names: Counter, shared_addresses: Counter,
+                   was: str = '') -> tuple[str, ...]:
     words = []
     if row.is_you:
         words.append('(you)')
@@ -459,6 +467,8 @@ def _running_cells(row: Row, tag_folders: bool, shared_names: Counter, shared_ad
         words.append(f'({row.open} open)')
     if row.waiting_on:
         words.append(f'(waiting on {row.waiting_on})')
+    if was:
+        words.append(was.strip())
     if row.note is None:
         words.append('No note yet: run /sessions register.' if row.is_you
                      else 'Empty Claude tab: nothing typed since it opened or was cleared.' if row.empty
@@ -491,7 +501,8 @@ def format_directory(directory: Directory) -> str:
         lines.append(f'This project ({directory.root.name or directory.root}) is not set up for /sessions. '
                      'Set it up with /sessions setup: it asks the user first.')
     lines.append(f'Running ({len(rows)}):')
-    lines += _columns([_running_cells(row, tag_folders, shared_names, shared_addresses) for row in rows])
+    lines += _columns([_running_cells(row, tag_folders, shared_names, shared_addresses,
+                                      former_names(directory, row.session_id)) for row in rows])
     if directory.antigravity:
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row) for row in directory.antigravity])
@@ -501,6 +512,7 @@ def format_directory(directory: Directory) -> str:
                             ' '.join((['(coordinator)'] if entry.coordinator else [])
                                      + (['(transcript gone)'] if entry.transcript_gone else [])
                                      + ([f'({entry.open} open)'] if entry.open else [])
+                                     + [was.strip() for was in [former_names(directory, entry.session_id)] if was]
                                      + [entry.note or 'No note.']))
                            for entry in directory.dormant])
     if directory.old:

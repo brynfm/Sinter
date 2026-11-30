@@ -26,6 +26,9 @@ ADDRESS_D = 'acme-67'  # process 103, SFX's tab
 CLEARED = ('9c3e1a2b-7d4f-4e6a-8b5c-1f2e3d4c5b6a', '0e7f3c2d-5a6b-4c8d-9e1f-2a3b4c5d6e7f')  # SFX's tab, /clear twice
 
 
+WAS = '(was SFX, sound)'  # the target's row names its former names (task 10, spec M7): never a session's row
+
+
 def merge_into_guns(root, *ids):
     """A merge record: `ids` merged into guns (SID_A, which needs its record) under the new name effects."""
     with sessions._writing(project(root)) as conn:
@@ -44,6 +47,8 @@ def test_running_merged_conversation_lists_as_merged_and_takes_no_name(tmp_path)
     assert found.display[SID_D] == SID_D[:8]
     text = listing(tmp_path)
     assert [line.split()[:2] for line in text.splitlines() if TAB in line] == [['(no', 'name)']]
+    assert WAS in text
+    text = text.replace(WAS, '')
     assert 'SFX' not in text and 'sound' not in text.casefold()
     files = sessions.load_session_files(project(tmp_path))
     for name in ('SFX', 'sound'):
@@ -108,7 +113,7 @@ def test_a_cleared_merged_tab_stays_merged(tmp_path, capsys):  # review I1: its 
         row = next(row for row in found.running if row.session_id == sid)
         assert (row.name, row.merged_into, row.note) == (None, SID_A, TAB)
         assert found.merged.ids[sid] == SID_A
-        assert 'sound' not in listing(tmp_path).casefold()
+        assert 'sound' not in listing(tmp_path).replace(WAS, '').casefold()
         files = sessions.load_session_files(project(tmp_path))
         assert sessions.resolve_session(found, 'sound', files=files, follow_merged=True) == sessions.Who('guns', SID_A)
         before = database.read_bytes()
@@ -125,7 +130,7 @@ def test_closed_merged_file_never_takes_the_name(tmp_path):
     write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'SFX')))  # recent: it would list as registered
     found = directory(tmp_path)
     assert SID_D not in [entry.session_id for entry in (*found.dormant, *found.old)]
-    text = listing(tmp_path)
+    text = listing(tmp_path).replace(WAS, '')
     assert 'SFX' not in text and 'sound' not in text.casefold()
     files = sessions.load_session_files(project(tmp_path))
     assert sessions.resolve_session(found, 'sound', files=files, follow_merged=True) == sessions.Who('guns', SID_A)

@@ -1,7 +1,7 @@
 """merge's proof (j219, spec 2026-11-30 M10): after a fold the target's open counts equal the parties' sum, and no
 merge record leaves an orphan. Reads only. Apply runs it inside its write transaction (any line -> rollback); merge
---check and the board on the committed database. A low part (store, base, agreement, coordination only): the board
-calls it. Part of sessions.py, one module per area (j207)."""
+--check and the board on the committed database. A low part (store, base, files, agreement, coordination, directory
+only): the board calls it (`board_orphans`, `live_names`). Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,12 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import DATABASE, SESSION_ID
+from sessions_files import _reading
 from sessions_agreement import project_spaces, Space
 from sessions_coordination import Coordinator, _coordinator_from, plan_items
+from sessions_directory import Directory
 
+BOARD_ORPHANS = 'orphans: {count} after merges: merge --check'  # the board's line, spec M10
 ORPHAN_ROW = '{table} row {row}: {column} {value} has no sessions row'
 ORPHAN_KEY = 'coordinator {where}: {field} {sid} resolves to no session'
 ORPHAN_NAME = '{where}: {field} {name} is a retired name, merged into {new}'
@@ -206,3 +209,26 @@ def merge_orphan_count(conn: store.Connection, live: set[str] | None = None) -> 
         reading = _read(conn, records, store.read_coordinator(conn), _spaces_of(conn), live)
         return len({line for record in records if store.conversation_of(conn, record.target) is not None
                     for line in _orphans(conn, record, reading)})
+
+
+def live_names(directory: Directory) -> set[str]:
+    """The names live sessions go by, titles included, merged conversations left out: `live` for db_proof and
+    merge_orphan_count (a later session going by a retired name through its title alone keeps that name live)."""
+    merged = directory.merged.ids
+    names = {row.name for row in directory.running if row.name and row.merged_into is None}
+    names |= {entry.name for entry in (*directory.dormant, *directory.old) if entry.name}
+    return names | {file.name for sid, file in directory.files.items()
+                    if sid not in merged and file is not None and file.name}
+
+
+def board_orphans(project: Path, directory: Directory) -> int:
+    """The board's orphan count (spec M10): read only when the project holds a merge record whose target has a row
+    (the directory's lookup), so a board without merges reads nothing more; a store error counts none."""
+    merged = directory.merged
+    if not (merged.ids or merged.names or merged.new_names):
+        return 0
+    try:
+        with _reading(project) as conn:
+            return 0 if conn is None else merge_orphan_count(conn, live_names(directory))
+    except store.StoreError:
+        return 0

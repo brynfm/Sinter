@@ -184,8 +184,9 @@ def _shown(project: Path, path: Path, number: int) -> str:
         return f'{path.as_posix()}:{number}'
 
 
-def scan_mentions(project: Path, names: list[str]) -> list[str]:
-    """Every line in the merge's scope still naming one of these names (merge --check: the old names left)."""
+def scan_mentions(project: Path, names: list[str], new_name: str | None = None) -> list[str]:
+    """Every line in the merge's scope still naming one of these names (merge --check: the old names left); a stand
+    inside `new_name` is the new name, no leftover (`sound` in `sound design`)."""
     names = _distinct(names)
     found: list[str] = []
     for root, path, _ in _in_scope(project):
@@ -194,7 +195,7 @@ def scan_mentions(project: Path, names: list[str]) -> list[str]:
         except (OSError, UnicodeError):
             continue
         start = _project_start(root, path, text)
-        _, left = _lines(text[start:], names, None, text[:start].count('\n') + 1, rewrite=False)
+        _, left = _lines(text[start:], names, new_name, text[:start].count('\n') + 1, rewrite=False)
         found += [MENTION.format(where=_shown(project, path, number)) for number in left]
     return found
 

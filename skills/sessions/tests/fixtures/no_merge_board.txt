@@ -1,0 +1,636 @@
+Acme: coordinator terrain (running). <now>.
+Day: none open.
+  waits on SFX: Fit the gun
+
+Questions: 1 open (1 new today); oldest effects a1, 1 h.
+[Game] 1 running: 1 waits on the user
+effects (idle; no status)
+  asks you: Question 1?
+  queued: 1 (first: effects queued)
+[Audio] 0 running
+SFX: closed, 3 held
+  asks you: Question 2?
+VFX: closed, 1 held
+  asks you: Question 3?
+
+Jobs: 9 past intake, 0 at intake, 1 done today.
+  j1  build  effects handover  (effects; 1 h in build; from )
+  j2  build  effects queued  (effects; 1 h in build; queued)
+  j3  build  effects request  (effects; 1 h in build; your request)
+  j4  build  effects log  (effects; 1 h in build; log)
+  j5  build  effects next  (effects; 1 h in build; next list)
+  j7  build  SFX request  (SFX; 1 h in build; your request)
+  j8  build  SFX request  (SFX; 1 h in build; your request)
+  j9  build  SFX next  (SFX; 1 h in build; next list)
+  j10  build  VFX log  (VFX; 1 h in build; log)
+---
+Acme: coordinator terrain (running). <now>.
+Day: none open.
+  waits on SFX: Fit the gun
+
+Questions: 1 open (1 new today); oldest effects a1, 1 h.
+[Game] 1 running: 1 waits on the user
+effects (idle; no status)
+  asks you: Question 1?
+  queued: 1 (first: effects queued)
+[Audio] 0 running
+SFX: closed, 3 held
+  asks you: Question 2?
+VFX: closed, 1 held
+  asks you: Question 3?
+---
+{
+ "accounts": [],
+ "antigravity": [],
+ "askSummary": {
+  "newToday": 1,
+  "oldest": {
+   "at": "2026-10-06T19:00:00Z",
+   "id": 1,
+   "name": "effects"
+  },
+  "open": 1
+ },
+ "away": false,
+ "budget": {
+  "at": null,
+  "budget": 20.0,
+  "date": null,
+  "last": null,
+  "resetsAt": null,
+  "used": 0.0,
+  "usedToday": 0.0,
+  "weekDays": 5
+ },
+ "caller": {
+  "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+  "isCoordinator": false,
+  "name": "effects"
+ },
+ "closeIdleMinutes": 30,
+ "closedBars": [
+  {
+   "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+   "name": "SFX",
+   "openMe": false,
+   "ready": 0,
+   "space": "Audio",
+   "triage": false,
+   "work": 3
+  },
+  {
+   "id": "2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc",
+   "name": "VFX",
+   "openMe": false,
+   "ready": 0,
+   "space": "Audio",
+   "triage": false,
+   "work": 1
+  }
+ ],
+ "contextCap": null,
+ "coordinator": {
+  "agents": 0,
+  "asks": [],
+  "cold": false,
+  "context": null,
+  "fableMark": null,
+  "id": "5061669f-b8b8-4b80-be10-20554cbb8a6c",
+  "idleMinutes": 0,
+  "isBusy": false,
+  "name": "terrain",
+  "open": [],
+  "running": true,
+  "state": "idle",
+  "stuck": "",
+  "stuckAnswered": false,
+  "stuckKind": "",
+  "waitsOn": {
+   "cold": false,
+   "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+   "job": "Fit the gun",
+   "name": "SFX",
+   "since": "2026-10-06T19:00:00Z"
+  },
+  "warmUntil": null
+ },
+ "day": null,
+ "emptyTabs": [],
+ "fableGuard": null,
+ "gates": [],
+ "generatedAt": "2026-10-06T20:00:00Z",
+ "jobs": [
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": "",
+   "handle": "j1",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 1,
+   "origin": "handover",
+   "owner": {
+    "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+    "name": "effects"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "effects handover",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j2",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 2,
+   "origin": "queued",
+   "owner": {
+    "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+    "name": "effects"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "effects queued",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j3",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 3,
+   "origin": "request",
+   "owner": {
+    "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+    "name": "effects"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "effects request",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j4",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 4,
+   "origin": "log",
+   "owner": {
+    "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+    "name": "effects"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "effects log",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j5",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 5,
+   "origin": "next",
+   "owner": {
+    "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+    "name": "effects"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "effects next",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j7",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 7,
+   "origin": "request",
+   "owner": {
+    "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+    "name": "SFX"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "SFX request",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j8",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 8,
+   "origin": "request",
+   "owner": {
+    "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+    "name": "SFX"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "SFX request",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j9",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 9,
+   "origin": "next",
+   "owner": {
+    "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+    "name": "SFX"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "SFX next",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": null,
+   "closedHow": null,
+   "closedToday": false,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j10",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    }
+   ],
+   "id": 10,
+   "origin": "log",
+   "owner": {
+    "id": "2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc",
+    "name": "VFX"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "build",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "VFX log",
+   "waiting": null
+  },
+  {
+   "after": [],
+   "clearedAt": null,
+   "closedAt": "2026-10-06T19:00:00Z",
+   "closedHow": "done",
+   "closedToday": true,
+   "createdAt": "2026-10-06T19:00:00Z",
+   "current": false,
+   "facts": {},
+   "finishedAt": null,
+   "from": null,
+   "handle": "j11",
+   "held": false,
+   "history": [
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "new",
+     "stage": "build"
+    },
+    {
+     "at": "2026-10-06T19:00:00Z",
+     "by": "command",
+     "note": "done",
+     "stage": "done"
+    }
+   ],
+   "id": 11,
+   "origin": "request",
+   "owner": {
+    "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+    "name": "SFX"
+   },
+   "plan": null,
+   "project": null,
+   "setAside": null,
+   "stage": "done",
+   "stageAt": "2026-10-06T19:00:00Z",
+   "text": "",
+   "title": "SFX done",
+   "waiting": null
+  }
+ ],
+ "lineMax": 120,
+ "notRunning": [
+  {
+   "currentJob": null,
+   "doing": null,
+   "id": "73239255-5541-4fe5-a139-c1bcc509206e",
+   "name": "SFX",
+   "next": [],
+   "nextJobs": [],
+   "open": 0,
+   "openMe": false,
+   "queued": 0,
+   "queuedJobs": [],
+   "ready": 0,
+   "requests": [],
+   "space": "Audio",
+   "triage": false,
+   "work": 3
+  },
+  {
+   "currentJob": null,
+   "doing": null,
+   "id": "2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc",
+   "name": "VFX",
+   "next": [],
+   "nextJobs": [],
+   "open": 0,
+   "openMe": false,
+   "queued": 0,
+   "queuedJobs": [],
+   "ready": 0,
+   "requests": [],
+   "space": "Audio",
+   "triage": false,
+   "work": 1
+  }
+ ],
+ "outside": [],
+ "outsideMore": 0,
+ "planNotRunning": [],
+ "present": false,
+ "project": "<root>\\work\\Acme",
+ "projectMode": {
+  "dayStart": "08:00",
+  "label": "attended",
+  "mode": "attended"
+ },
+ "projectName": "Acme",
+ "projects": [],
+ "raised": [],
+ "remote": false,
+ "reopenAttended": false,
+ "reopenWaitMinutes": 10,
+ "reopening": null,
+ "roadmapAt": null,
+ "sessions": [
+  {
+   "agents": 0,
+   "asks": [
+    {
+     "answered": false,
+     "at": "2026-10-06T19:00:00Z",
+     "atPc": false,
+     "blocks": null,
+     "detail": "",
+     "dialog": false,
+     "id": 1,
+     "job": null,
+     "now": false,
+     "run": "",
+     "turn": false,
+     "why": "Question 1?"
+    }
+   ],
+   "autoClose": false,
+   "canClose": false,
+   "cleared": null,
+   "cold": false,
+   "context": null,
+   "countsAsWorking": false,
+   "fableMark": null,
+   "finishedUnseen": false,
+   "holdsPlace": false,
+   "id": "fe81d7a0-f69f-4560-9c4a-c374ba821894",
+   "idleMinutes": 0,
+   "isBusy": false,
+   "limitedUntil": null,
+   "name": "effects",
+   "notReady": "asks the user",
+   "open": [],
+   "park": null,
+   "place": null,
+   "queued": [
+    {
+     "id": 2,
+     "job": "effects queued",
+     "queued": "2026-10-06T19:00:00Z"
+    }
+   ],
+   "ready": 0,
+   "releaseHolds": false,
+   "releasedAt": null,
+   "shortId": "fe81d7a0",
+   "space": "Game",
+   "spokenAt": null,
+   "startedAt": 1791309622527,
+   "state": "idle",
+   "status": null,
+   "triage": false,
+   "unverified": false,
+   "waitingFor": null,
+   "waitsOn": null,
+   "warmUntil": null,
+   "work": 5
+  }
+ ],
+ "spaces": [
+  {
+   "folders": [],
+   "name": "Game",
+   "purpose": "the play.",
+   "sessions": [
+    "effects",
+    "terrain"
+   ]
+  },
+  {
+   "folders": [],
+   "name": "Audio",
+   "purpose": "sound.",
+   "sessions": [
+    "SFX",
+    "VFX"
+   ]
+  }
+ ],
+ "staleJobs": 0,
+ "stuck": [],
+ "tests": null,
+ "today": {
+  "date": "2026-10-06",
+  "endsAt": "2026-10-06T22:00:00Z"
+ },
+ "tokens": null,
+ "usage": null,
+ "warmMinutes": 55
+}

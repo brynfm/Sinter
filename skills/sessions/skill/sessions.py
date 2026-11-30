@@ -139,6 +139,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
     sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
     sessions_merge_fold         merge: the database fold, one source's rows into the target by SQL (j219)
+    sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
     sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
 """
@@ -215,6 +216,7 @@ import sessions_land_run
 import sessions_land
 import sessions_merge
 import sessions_merge_fold
+import sessions_merge_check
 import sessions_merge_text
 import sessions_merge_apply
 from sessions_busy import run_busy
@@ -1248,7 +1250,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
-          sessions_merge, sessions_merge_fold, sessions_merge_text, sessions_merge_apply)
+          sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

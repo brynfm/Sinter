@@ -288,6 +288,8 @@ export type Board = {
   // many look so now (`sessions.py jobs --stale` lists them). Absent in older data.
   closeIdleMinutes?: number
   staleJobs?: number
+  // j219 M10: orphans merges left (`sessions.py merge --check` names them); absent when none.
+  mergeOrphans?: number
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
   // coordinator runs. Absent in older data.
   remote?: boolean

@@ -31,9 +31,10 @@ from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
-    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
-    _owner_name, Row, _session_caller)
+    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, former_names,
+    _holder_name, _mine, _owner_name, Row, _session_caller)
 from sessions_resolve import resolve_session
+from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
@@ -486,6 +487,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
     if stale:
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
+    orphans = board_orphans(caller.root, directory)  # j219 M10: only when a merge left one
+    lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
@@ -501,7 +504,7 @@ def _triage_lines(coordinator: Coordinator | None, directory: Directory, rows: l
     """j161 4b: `triage: NAME holds N open jobs (over M)` for each running and closed session over the cap with no
     triage stamped today (`triage done`). The running coordinator is not in `rows`, a closed one is skipped, as is a
     former id of a running session (its jobs count under the running one)."""
-    names = [(row.session_id, row.name or row.short_id) for row in rows] + [
+    names = [(row.session_id, row.name or row.short_id) for row in rows if row.merged_into is None] + [
         (entry.session_id, entry.name or entry.short_id) for entry in (*directory.dormant, *directory.old)
         if not entry.coordinator and entry.session_id not in directory.aliases]
     return [triage_text(name, works[session_id]) for session_id, name in names
@@ -552,7 +555,7 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
     (`closing`: j169 D9) and status line, next tasks, park, clearance, stuck line and details."""
     lines = []
     status = file.status if file is not None else None
-    name = row.name or row.short_id
+    name = (row.name or row.short_id) + former_names(directory, row.session_id)  # j219: `(was A, B)`
     state = _board_state(row, now, unseen)
     ready = f'; {ready_text(work)}' if work.ready else ''  # in the parentheses: a long doing is cut, never this
     if work.ready and unoffered is not None and unoffered not in ('busy', 'cleared', 'parked') \
@@ -1146,6 +1149,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     works = session_work(caller.root, directory, coordinator, now, files)  # j161: work, ready, open me, can close
     failed = reopen_failed(caller.root, now)  # j161 Part 2: the mod's record of reopens that did not start today
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
+    if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
+        data['mergeOrphans'] = orphans
     working: set[str] = set()
     holds_place: dict[str, int] = {}
     releases: dict[str, datetime] = {}
