@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
+import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, Usage } from '../hooks/board.ts'
 import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, reopenChoice,
   REOPEN_ATTEMPTS_TOTAL, reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
@@ -2409,5 +2409,25 @@ describe('close of an idle reopened session', () => {
     expect(told.news.length).toBe(10)
     expect(told.news.at(-1)).toEqual({ key: 'closed:ui-0000', text: 'closed ui (idle, nothing queued)' })
     expect(told.news.filter(n => n.key === 'closed:ui-0000').length).toBe(1)
+  })
+})
+
+describe('Antigravity rows are display only', () => {
+  const agRow = (over: Partial<AgBoardRow> = {}): AgBoardRow => ({
+    name: 'Gem', id: 'ag-1111-2222', status: '(outside, unverified) "porting"', seenAt: null, busy: false, quietSeconds: null,
+    open: 3, place: 'cleared', ...over,
+  })
+
+  test('no mod action names an ag- id: a board with cleared Antigravity work decides as the same board without', () => {
+    const plain = board([session('guns', { idleMinutes: 12, cleared: cleared(2) }), session('ships', { idleMinutes: 40, canClose: true })])
+    const withAg: Board = { ...plain, antigravity: [agRow(), agRow({ id: 'ag-3333', name: 'Pro', busy: true, quietSeconds: 7200 })] }
+    for (const nudge of [false, true]) {
+      const before = decide(inputs(plain, { nudge }))
+      const after = decide(inputs(withAg, { nudge }))
+      expect(after).toEqual(before)
+      expect(JSON.stringify(after)).not.toContain('ag-')
+    }
+    expect(JSON.stringify(closeChoice(withAg, {}, NOW))).not.toContain('ag-')
+    expect(JSON.stringify(ticks(withAg, 4))).not.toContain('ag-')
   })
 })

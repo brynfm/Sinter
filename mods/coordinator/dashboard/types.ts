@@ -6,6 +6,7 @@
 type BoardData = import('../hooks/board').DashboardData
 type Board = import('../hooks/board').Board
 type BoardSession = import('../hooks/board').BoardSession
+type AgBoardRow = import('../hooks/board').AgBoardRow
 type BoardCoordinator = import('../hooks/board').BoardCoordinator
 type BoardGone = import('../hooks/board').BoardGone
 type BoardClosedBar = import('../hooks/board').BoardClosedBar
