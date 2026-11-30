@@ -1305,7 +1305,7 @@ def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Map
 
     found = [(entry, current(entry['sessionId'])) for entry in items]
     return [{'item': entry['id'], 'id': sid} for entry, sid in found
-            if sid not in directory.merged.ids and set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
+            if set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
 
 
 def _park_data(park: Park) -> dict:
