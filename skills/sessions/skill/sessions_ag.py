@@ -24,7 +24,8 @@ from sessions_base import AGREEMENT, _clock, LINE_MAX, NOT_SET_UP, Refusal, _sta
 from sessions_coordination import Coordinator, Grant, grant_for, _pause_text, project_coordinator
 from sessions_day import past_share
 from sessions_external import (BLANK, frame_outbox, _holds_private, NAME_FULL, NO_COORDINATOR, _one_line, OPEN_PER_DB,
-                               OPEN_PER_NAME, PRIVATE, PROJECT_FULL, TOO_LONG, UNREGISTERED, valid_name)
+                               OPEN_PER_NAME, PRIVATE, PROJECT_FULL, _shown_outside, TOO_LONG, UNREGISTERED,
+                               valid_name)
 from sessions_files import (_claim, _input_text, load_session_files, _payload, project_root, _reading, SessionFile,
                             Start, _writing)
 from sessions_mode import SHARE_SPENT
@@ -238,6 +239,7 @@ JOB_HANDLE = re.compile(r'j?([1-9][0-9]{0,8})')
 @dataclasses.dataclass(frozen=True)
 class _Pacing:
     """What go's rules read once per command for this row, besides each job's own facts."""
+    project: Path
     coordinator: Coordinator | None
     file: SessionFile | None
     grant: Grant | None
@@ -253,7 +255,8 @@ def _pacing(caller: AgCaller, now: datetime) -> _Pacing:
     coordinator = project_coordinator(caller.project)
     file = load_session_files(caller.project).get(caller.row_id)
     grant = grant_for(coordinator, caller.row_id, None) if coordinator is not None else None  # no record: by id only
-    return _Pacing(coordinator, file, grant, past_share(caller.project, now) if grant is not None else None,
+    return _Pacing(caller.project, coordinator, file, grant,
+                   past_share(caller.project, now) if grant is not None else None,
                    park_of(coordinator, caller.row_id, file, now))
 
 
@@ -261,19 +264,20 @@ def _facts(conn: Connection, pacing: _Pacing, number: int, key: int | None) -> s
     """go_facts with record facts at their defaults: no waiting sender, the coordinator taken as running."""
     def name_of(conversation: str) -> str:
         owner = store.key_of(conn, conversation)
-        return owner_name(conn, owner) if owner is not None else conversation[:8]
+        return owner_name(conn, pacing.project, owner) if owner is not None else conversation[:8]
 
     return sessions_go.go_facts(conn, pacing.coordinator, pacing.starts, pacing.grant, number, key,
                                 pacing.share_spent, pacing.park, name_of)
 
 
-def owner_name(conn: Connection, owner_id: int) -> str:
-    """A sessions row's name, cleaned to one line, else its conversation id's first 8 characters: no directory."""
+def owner_name(conn: Connection, project: Path, owner_id: int) -> str:
+    """A sessions row's name as the outside chat may see it (R32, _shown_outside): its id's first 8 characters
+    when blank or holding a private name. The database only: no directory."""
     with store.classified(conn.path):
         found = conn.execute('SELECT name, conversation_id FROM sessions WHERE id = ?', (owner_id,)).fetchone()
     if found is None:
         return f'#{owner_id}'
-    return _one_line(found['name'] or '') or found['conversation_id'][:8]
+    return _shown_outside(project, _one_line(found['name'] or ''), found['conversation_id'])
 
 
 def _joined(caller: AgCaller) -> str:
@@ -360,8 +364,6 @@ def run_inbox(caller: AgCaller, now: datetime, peek: bool) -> int:
             raise Refusal(NOT_JOINED)
         messages = store.unread_outbox(conn, name)
         lines += [frame_outbox(message['from_name'], message['text']) for message in messages]
-        if not peek:
-            store.mark_read(conn, [message['id'] for message in messages], _stamp(now))
         key = store.key_of(conn, caller.row_id)
         boss = store.key_of(conn, pacing.coordinator.holder) if pacing.coordinator is not None else None
         for job in store.open_jobs(conn, key) if key is not None else []:
@@ -369,8 +371,10 @@ def run_inbox(caller: AgCaller, now: datetime, peek: bool) -> int:
             decision = sessions_go.go_decision(_facts(conn, pacing, job['id'], key), line, now)
             sender = job['origin_from'] if job['origin_from'] is not None else boss
             lines += [f"j{job['id']}: {_job_state(decision, job['id'], prefix)}",
-                      frame_outbox(owner_name(conn, sender) if sender is not None else 'the coordinator',
-                                   line + (f"\n{job['text']}" if job['text'] else ''))]
+                      frame_outbox(owner_name(conn, pacing.project, sender) if sender is not None
+                                   else 'the coordinator', line + (f"\n{job['text']}" if job['text'] else ''))]
+        if not peek:  # last: a refusal above marks nothing read
+            store.mark_read(conn, [message['id'] for message in messages], _stamp(now))
     print('\n'.join(lines) if lines else NO_NEWS.format(name=name))
     return 0
 
@@ -474,19 +478,31 @@ def run_done(caller: AgCaller, now: datetime, job: str, note_file: str | None) -
         found = _own_job(conn, key, number, name)
         tasks = {start.task.strip().casefold() for start in pacing.starts}
         title = (found['title'] or '').strip()
-        if not (title and title.casefold() in tasks) and f'j{number}' not in tasks:
-            raise Refusal(NOT_STARTED.format(id=number, prefix=prefix))
+        if not (title and title.casefold() in tasks) and f'j{number}' not in tasks and not found['current'] \
+                and found['set_aside'] is None:  # a cleared go keeps its day's starts only: on this row only
+            raise Refusal(NOT_STARTED.format(id=number, prefix=prefix))  # ag go sets a job current or aside
         lines = [CLOSED.format(id=number, title=_one_line(title) or f'j{number}')]
         if note is not None:
             owner = _note_owner(conn, pacing.coordinator, name, found['origin_from'])
+            shown = owner_name(conn, caller.project, owner)
             filed = store.file_external(conn, owner, name, title_of(note), note, stamp)
-            lines.append(NOTE_FILED.format(id=filed, owner=owner_name(conn, owner)))
+            lines.append(NOTE_FILED.format(id=filed, owner=shown))
+        _clear_doing(conn, caller.row_id, title, stamp)
         store.close_job(conn, number, 'done', stamp, 'session')
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:
         lines.append(NEXT_CLEARED.format(left=following[0], prefix=prefix, id=following[1]))
     print('\n'.join(lines))
     return 0
+
+
+def _clear_doing(conn: Connection, row: str, title: str, stamp: str) -> None:
+    """The doing line cleared when it names the job closing (before the close; the payload read back whole)."""
+    own = _own_payload(store.read_sessions(conn), row)
+    status = own.get('status') if own is not None else None
+    if own is None or not status or not title or (status.get('doing') or '').strip().casefold() != title.casefold():
+        return
+    store.write_session(conn, {**own, 'status': {**status, 'doing': '', 'at': stamp}, 'updatedAt': stamp}, stamp)
 
 
 def _note_text(project: Path, note_file: str) -> str:

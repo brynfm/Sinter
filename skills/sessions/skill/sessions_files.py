@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
+    AG_PREFIX, AGREEMENT, ASKS_MAX, COORDINATOR_FILE, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
     is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, QUEUE_DONE_MAX, _queue_items,
     read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
     _stuck_kind, _text)
@@ -265,7 +265,8 @@ def _status(item: object) -> Status | None:
     stuck = _text(item.get('stuck'))[:LINE_MAX]
     on = _text(item.get('stuckOn'))  # missing (an older file) or unknown: the user's
     status = Status(doing=_text(item.get('doing'))[:LINE_MAX], next=lines, stuck=stuck, at=_text(item.get('at')),
-                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) else 'user') if stuck else '',
+                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) or _ag_row_id(on) else 'user')
+                    if stuck else '',
                     stuck_job=_number(item.get('stuckJob')) if stuck else None)
     return status if status.doing or status.next or status.stuck else None
 
@@ -273,6 +274,11 @@ def _status(item: object) -> Status | None:
 def _whole_id(text: str) -> bool:
     """A full conversation id: SESSION_ID alone matches any short word."""
     return SESSION_ID.fullmatch(text) is not None and len(text) == len(SID_SHAPE)
+
+
+def _ag_row_id(text: str) -> bool:
+    """An Antigravity row's id (`ag status --on` another chat): its prefix, then SESSION_ID's shape."""
+    return text.startswith(AG_PREFIX) and len(text) > len(AG_PREFIX) and SESSION_ID.fullmatch(text) is not None
 
 
 def _start(item: object) -> Start | None:

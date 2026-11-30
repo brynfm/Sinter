@@ -176,6 +176,7 @@ TITLE_NEEDLE = b'"type":"custom-title"'
 HIDDEN_KINDS = frozenset({'daemon', 'daemon-worker'})
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')
 SID_SHAPE = '00000000-0000-0000-0000-000000000000'  # a full conversation id, as Claude Code writes one
+AG_PREFIX = 'ag-'  # an Antigravity row's conversation_id starts so: its harness, no column of its own
 UNKNOWN_ADDRESS = '(unknown: check ListAgents)'
 # Two running sessions drew one derived address (folder name + one random byte at each start, Claude Code 2.1.301
 # `tu`, while its flag tengu_session_stable_address is off). A /rename typed in a session makes its name its address
