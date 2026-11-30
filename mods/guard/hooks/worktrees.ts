@@ -1,7 +1,7 @@
 // Agent worktrees (CIDE #22): the Agent tool's `isolation: "worktree"` leaves `.claude/worktrees/agent-*` behind
 // once an agent committed, each with its own build folder; nothing removed them (a Rust project 2026-10-28: 22, 114 GiB).
-// After each Agent call of the main loop, in a project that has that folder, `sessions.py worktrees --brief` judges
-// them (one copy of the rules, in Python); its line (nothing unmerged, removable, kept a day, too many) reaches the
+// After each Agent call of the main loop, in a project that has that folder or is a workspace (its trees sit in its
+// inner repositories), `sessions.py worktrees --brief` judges them (one copy of the rules, in Python); its line (nothing unmerged, removable, kept a day, too many) reaches the
 // controller on that call's result, once per change. Fails open: a failure adds nothing and the call's own result stands (probe
 // 2026-10-28: a throw after `next` returns the tool's result; the tool does not run again).
 
@@ -18,9 +18,19 @@ const sessionsScript = async ($: EngineInterface) => {
   return `${slashes((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`)}/skills/sessions/sessions.py`
 }
 
-// The line for the project at `root`, or '' (no agent folder, nothing to say, or the script failed).
+// j232 (design D3): a workspace board root, whose agent trees sit in its inner repositories. A loose read: a false hit
+// costs one quiet Python run, which decides by the agreement's own parse. Unreadable or absent: not one.
+const isWorkspaceRoot = async ($: EngineInterface, root: string): Promise<boolean> => {
+  try {
+    return /Style:\s*workspace/.test(await $.fs.read(`${root}/.claude/rules/sessions.md`))
+  } catch {
+    return false
+  }
+}
+
+// The line for the project at `root`, or '' (no agent folder and no workspace, nothing to say, or the script failed).
 export const worktreeLine = async ($: EngineInterface, root: string): Promise<string> => {
-  if (!(await $.fs.exists(`${root}/.claude/worktrees`))) return ''
+  if (!(await $.fs.exists(`${root}/.claude/worktrees`)) && !(await isWorkspaceRoot($, root))) return ''
   const ran = await $.process.run([await python($), await sessionsScript($), 'worktrees', '--brief'], {
     cwd: root,
     timeoutMs: 60_000,

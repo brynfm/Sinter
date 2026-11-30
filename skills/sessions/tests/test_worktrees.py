@@ -780,3 +780,122 @@ def test_the_command_line_reaches_it(repo, monkeypatch, capsys):
     monkeypatch.chdir(repo)
     assert sessions.main(['worktrees', '--clean', 'agent-n1']) == 0
     assert 'worktree-agent-n1' not in branches(repo)
+
+
+# j232 (design 2026-11-30 D3): run from a workspace board root (cwd's top level holds an agreement with `Style:
+# workspace`), `worktrees` covers every repository below it that holds `.claude/worktrees`, each against its own branch.
+def make_repo(root: Path) -> Path:
+    root.mkdir(parents=True)
+    git(root, 'init', '-q', '-b', 'main')
+    git(root, 'config', 'user.email', 'test@example.com')
+    git(root, 'config', 'user.name', 'test')
+    git(root, 'config', 'core.autocrlf', 'false')
+    (root / '.gitignore').write_text('target/\n.claude/\n', encoding='utf-8')
+    (root / 'base.txt').write_text('base\n', encoding='utf-8')
+    git(root, 'add', '.')
+    git(root, 'commit', '-q', '-m', 'base')
+    return root
+
+
+def agreement(root: Path, style: str = '') -> None:
+    rules = root / '.claude' / 'rules'
+    rules.mkdir(parents=True, exist_ok=True)
+    style_line = f'Style: {style}\n' if style else ''
+    (rules / 'sessions.md').write_text(f'<!-- /sessions agreement for: Robin -->\n{style_line}# Working\n',
+                                       encoding='utf-8')
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = make_repo(tmp_path / 'ws')
+    agreement(root, 'workspace')
+    make_repo(root / 'repoA')
+    make_repo(root / 'group' / 'repoB')
+    make_repo(root / 'repoC')  # no .claude/worktrees: never named
+    (root / 'docs').mkdir()
+    return root
+
+
+def test_a_workspace_root_lists_each_inner_repositorys_trees_under_its_relative_path(workspace, capsys):
+    agent(workspace / 'repoA', 'agent-wa', 'not on main\n')
+    agent(workspace / 'group' / 'repoB', 'agent-wb', 'not on main\n')
+    assert run(workspace / 'docs') == 0  # a folder of the workspace repo: its top level decides
+    out = capsys.readouterr().out
+    b_at, a_at = out.index('group/repoB:\n'), out.index('repoA:\n')  # the walk's order: folders sorted
+    assert b_at < out.index('agent-wb') < a_at < out.index('agent-wa')
+    assert f"Agent worktrees in {(workspace / 'repoA').as_posix()} (work goes to main):" in out
+    assert f"Agent worktrees in {(workspace / 'group' / 'repoB').as_posix()} (work goes to main):" in out
+    assert out.count('1 commit not on main') == 2 and 'repoC' not in out
+
+
+def test_a_workspace_root_with_no_agent_trees_says_so_once(workspace, capsys):
+    assert run(workspace) == 0
+    assert capsys.readouterr().out == f'No agent worktrees in any repository of {workspace.as_posix()}.\n'
+
+
+def test_a_workspace_clean_by_name_finds_the_repository_holding_it(workspace, capsys):
+    kept = agent(workspace / 'repoA', 'agent-wc', 'done\n')
+    git(workspace / 'repoA', 'cherry-pick', '-x', 'worktree-agent-wc')
+    inner = workspace / 'group' / 'repoB'
+    path = agent(inner, 'agent-wd', 'done\n')
+    git(inner, 'cherry-pick', '-x', 'worktree-agent-wd')
+    assert run(workspace, clean=True, names=['wd']) == 0
+    out = capsys.readouterr().out
+    assert not path.exists() and 'worktree-agent-wd' not in branches(inner)
+    assert kept.exists() and 'agent-wc' not in out and 'group/repoB:' in out
+
+
+def test_a_workspace_clean_of_a_name_no_repository_holds_refuses_and_removes_nothing(workspace):
+    path = agent(workspace / 'repoA', 'agent-we', 'done\n')
+    git(workspace / 'repoA', 'cherry-pick', '-x', 'worktree-agent-we')
+    with pytest.raises(sessions.Refusal, match='No agent worktree agent-zz in any repository'):
+        run(workspace, clean=True, names=['agent-we', 'agent-zz'])
+    assert path.exists()
+
+
+def test_a_workspace_brief_gives_one_line_per_repository_needing_attention(workspace, capsys):
+    first = workspace / 'repoA'
+    agent(first, 'agent-wf', 'done\n')
+    git(first, 'cherry-pick', '-x', 'worktree-agent-wf')
+    inner = workspace / 'group' / 'repoB'
+    agent(inner, 'agent-wg', 'not on main\n')  # recent, unmerged: nothing to say
+    assert run(workspace, brief=True) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith('repoA: Agent worktrees here: 1 (1 with nothing unmerged')
+    agent(inner, 'agent-wh', 'done\n')
+    git(inner, 'cherry-pick', '-x', 'worktree-agent-wh')
+    assert run(workspace, brief=True) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(':')[0] for line in lines] == ['group/repoB', 'repoA']
+
+
+def test_a_workspace_into_skips_a_repository_lacking_the_branch_in_one_line(workspace, capsys):
+    git(workspace / 'repoA', 'branch', 'release')
+    agent(workspace / 'repoA', 'agent-wi', 'not on main\n')
+    agent(workspace / 'group' / 'repoB', 'agent-wj', 'not on main\n')
+    assert run(workspace, into='release') == 0
+    out = capsys.readouterr().out
+    assert 'work goes to release' in out and 'agent-wi' in out and 'agent-wj' not in out
+    assert out.count('group/repoB') == 1 and 'group/repoB: skipped: No branch release here' in out
+
+
+def test_a_per_project_agreement_keeps_the_one_repository_output(tmp_path, capsys):
+    # D5 pin: no `Style:` line -> the repository's own block exactly as before, a nested repo's trees not looked at.
+    root = make_repo(tmp_path / 'proj')
+    agreement(root)
+    inner = make_repo(root / 'vendor')
+    agent(inner, 'agent-wk', 'not on main\n')
+    path = agent(root, 'agent-wl', 'not on main\n')
+    assert run(root) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f'Agent worktrees in {root.as_posix()} (work goes to main):\n  agent-wl  worktree-agent-wl')
+    assert 'agent-wk' not in out and 'vendor' not in out
+    assert path.exists()
+
+
+def test_run_from_inside_an_inner_repository_covers_that_repository_alone(workspace, capsys):
+    agent(workspace / 'repoA', 'agent-wm', 'not on main\n')
+    agent(workspace / 'group' / 'repoB', 'agent-wn', 'not on main\n')
+    assert run(workspace / 'group' / 'repoB') == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"Agent worktrees in {(workspace / 'group' / 'repoB').as_posix()}") and 'agent-wm' not in out

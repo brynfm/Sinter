@@ -11,8 +11,9 @@ main branch cannot be judged: kept), and its agent done: named by the controller
 closed) or idle a day. A builder resumed for review fixes works on in the same worktree after its first commits merge,
 so recent activity keeps an unnamed one. Everything else is kept and reported, never deleted. Agent branches whose
 worktree is gone are listed, never deleted. The full listing gives each tree's size on disk and their total (j188: an
-asset-heavy repo's two trees held 28.6 GB unseen); --brief walks no folder. Part of sessions.py, one module per area
-(j207)."""
+asset-heavy repo's two trees held 28.6 GB unseen); --brief walks no folder. Run from a workspace board root (j232,
+design D3), it covers every repository below holding `.claude/worktrees`, each under its relative path. Part of
+sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import (NO_WINDOW, Refusal, State, _out_of_view, _record_data, config_root, process_state,
+from sessions_agreement import WORKSPACE, agreement_style
+from sessions_base import (AGREEMENT, NO_WINDOW, Refusal, State, _out_of_view, _record_data, config_root, process_state,
                            this_machine_stamp)
 
 STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
@@ -619,15 +621,9 @@ def _open_verdict(tree: AgentWorktree, now: float) -> str:
     return f'removable (ignored content goes with it: {_listed(tree.ignored)})' if tree.ignored else 'removable'
 
 
-def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = False, into: str | None = None,
-                  names: Sequence[str] = ()) -> int:
-    stamp = now.timestamp()
-    main, into, trees, checked_out = scan(cwd, stamp, into, names)
-    if brief:
-        line = brief_line(trees, stamp)
-        if line:
-            print(line)
-        return 0
+def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[str], stamp: float, clean: bool,
+            names: Sequence[str]) -> None:
+    """One repository's block: --clean's work, each tree with its verdict, then agent branches with no worktree."""
     if clean:
         _clean(main, into, trees, stamp)
     if trees:
@@ -649,4 +645,82 @@ def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = F
         orphans = _orphans(main, into, checked_out)
         if orphans:
             print(f"Agent branches with no worktree: {'; '.join(orphans)}. A merged one can go: git branch -D NAME.")
+
+
+def workspace_root(cwd: Path) -> Path | None:
+    """cwd's top level when it is a workspace board root (its agreement holds `Style: workspace`, j231 ruling), else
+    None: a per-project board or no agreement keeps the one-repository run (design D5)."""
+    top = _git(cwd, 'rev-parse', '--show-toplevel')
+    if top.returncode != 0:
+        return None
+    root = Path(top.stdout.strip())
+    try:
+        text = (root / AGREEMENT).read_text(encoding='utf-8', errors='replace')  # as the sessions code reads it
+    except OSError:
+        return None
+    return root if agreement_style(text) == WORKSPACE else None
+
+
+def _agent_names(repo: Path) -> set[str]:
+    """The agent worktree folder names git lists for `repo`, its gone ones too."""
+    listed = _git(repo, 'worktree', 'list', '--porcelain')
+    if listed.returncode != 0:
+        return set()
+    folder = repo.joinpath(*AGENT_FOLDER).resolve()
+    return {path.name for block in _blocks(listed.stdout)[1:]
+            if (path := Path(block['worktree'])).resolve().parent == folder and path.name.startswith(AGENT_PREFIX)}
+
+
+def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str | None, names: Sequence[str]) -> int:
+    """Design D3: every repository at or below the workspace root holding `.claude/worktrees`, each judged against its
+    own main-tree branch; a name goes to the repositories holding it, and one none holds refuses before any work."""
+    from sessions_spaces import find_repositories  # function level: sessions_spaces pulls in setup and more
+    repos = [repo for repo in find_repositories(root)[0] if repo.joinpath(*AGENT_FOLDER).is_dir()]
+    wanted: dict[Path, list[str]] = {}
+    if names:
+        held = {repo: _agent_names(repo) for repo in repos}
+        missing = []
+        for name in names:
+            holders = [repo for repo in repos if _folder_name(name) in held[repo]]
+            for repo in holders:
+                wanted.setdefault(repo, []).append(name)
+            if not holders:
+                missing.append(_folder_name(name))
+        if missing:
+            raise Refusal(f"No agent worktree {', '.join(sorted(missing))} in any repository of {root.as_posix()}: "
+                          '`worktrees` lists them.')
+        repos = [repo for repo in repos if repo in wanted]
+    if not repos and not brief:
+        print(f'No agent worktrees in any repository of {root.as_posix()}.')
+    for repo in repos:
+        relative = repo.relative_to(root).as_posix()
+        try:
+            main, branch, trees, checked_out = scan(repo, stamp, into, wanted.get(repo, ()))
+        except Refusal as refused:
+            if not brief or into:
+                print(f'{relative}: skipped: {refused}')
+            continue
+        if brief:
+            line = brief_line(trees, stamp)
+            if line:
+                print(f'{relative}: {line}')
+            continue
+        print(f'{relative}:')
+        _report(main, branch, trees, checked_out, stamp, clean, wanted.get(repo, ()))
+    return 0
+
+
+def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = False, into: str | None = None,
+                  names: Sequence[str] = ()) -> int:
+    stamp = now.timestamp()
+    root = workspace_root(cwd)
+    if root is not None:
+        return _run_workspace(root, stamp, clean, brief, into, names)
+    main, into, trees, checked_out = scan(cwd, stamp, into, names)
+    if brief:
+        line = brief_line(trees, stamp)
+        if line:
+            print(line)
+        return 0
+    _report(main, into, trees, checked_out, stamp, clean, names)
     return 0
