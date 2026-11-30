@@ -184,6 +184,7 @@ describe('G4 destroying others work', () => {
   test("names the project's own shared-file rule, touch, and undoing your own edit; no one project's paths", () => {
     const text = verdict('git checkout HEAD -- a') ?? ''
     expect(text).toContain('.claude/rules/sessions.md')
+    expect(text).toContain('this repository or a folder above it') // j228 review W11: a workspace's inner repositories hold none
     expect(text).not.toContain('Acme')
     expect(text).toContain('touch')
     expect(text).toContain('git diff -- <path>')

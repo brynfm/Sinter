@@ -414,7 +414,7 @@ const commit = (args: string[], dir: string | null, kindOf: KindOf): string | nu
 const g4 = (sub: string, args: string[]): string =>
   `guard G4: \`git ${[sub, ...args].join(' ').slice(0, 60)}\` can overwrite or discard other sessions' uncommitted ` +
   'work in the shared tree, or move the branch under them. To commit a file another session is also editing, follow ' +
-  "this project's rule for shared files (its .claude/rules/sessions.md). " +
+  "this project's rule for shared files (the .claude/rules/sessions.md of this repository or a folder above it). " +
   'To undo your own edit, read `git diff -- <path>` and reverse only your lines with the Edit tool. To make a ' +
   'build recompile a file, `touch` it. To unstage your own file, `git restore --staged <path>`.'
 
