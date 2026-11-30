@@ -18,13 +18,19 @@ the script in this folder, as in SKILL.md.
    **Then sessions in each space,** sized by the content: an area with steady work of its own (about 10 commits or
    more in 90 days, an open plan, or a distinct system) gets one; quiet neighbours share one. No cap: give each a
    reason and let the user trim. An empty or young repo (no area with steady work yet): one session, no
-   coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work.
+   coordinator. The coordinator is the first suggestion once about 3 or more sessions have steady work. Workspace:
+   one coordinator serves the whole folder, also acting as project manager until there is a lot to plan; a project
+   with little work is one session in its space.
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
    Files every slice touches (a shared types file, the app shell): list them in the project's CLAUDE.md as
    `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
    coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
    clears one such task at a time.
+   **Core roles by style (backup, tests, security below):** `Style: workspace` = one session of each for the whole
+   folder, covering every repository, not one per project; it keeps its role's files in each repository
+   (`.claude/tests.json`, `docs/security/audit-plan.md`, `docs/backup.md`, the machine record) and runs its tools from
+   inside each repository. Per project: one per project, as below.
    **Backup, every project, outside the sizing rule:** a `backup` session in the space holding the project's
    workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
    edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the

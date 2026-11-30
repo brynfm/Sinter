@@ -123,7 +123,11 @@ def test_repo_safety_rules_stand():
     existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
     assert 'no scaffold' in existing
     repos = text[text.index('**A folder of repos**'):text.index('Inner repos are never')]
-    assert 'two shapes' in repos and repos.index('Per-project (default)') < repos.index('Workspace')
+    # owner 2026-11-29: ask which style, no default, no recommendation
+    assert 'ask which style' in repos and 'no default and no' in repos
+    assert '(default)' not in repos and 'Recommend' not in repos
+    assert 'Per project' in repos and repos.index('Per project') < repos.index('Workspace')
+    assert '`Style: workspace`' in repos
 
 
 def test_survey_lists_every_cide_made_path_with_its_date():
