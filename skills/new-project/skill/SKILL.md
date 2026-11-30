@@ -22,13 +22,18 @@ Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
 - **An existing repo**: no scaffold. Read its README and CLAUDE.md, then propose only the missing parts, each on
   yes: sessions (step 5), backup (step 6), test map (step 8, once it has a test command).
-- **A folder of repos**, not itself a repo: list the repos and offer two shapes, one message, recommend the first.
-  - Per-project (default): a session in each repo, each set up as an existing repo (or an empty one).
-  - Workspace: `git init` here; `.gitignore` lists each inner repo folder; CLAUDE.md names the repos and what each
+- **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
+  recommendation. One plain line each: Per project, for development that needs its own context and parallel
+  builders. Workspace, for many small or configuration repos run by one person, or for a colleague new to AI.
+  - Per project: a session in each repo, each set up as an existing repo (or an empty one).
+  - Workspace: one coordinator (also project manager until there is a lot to plan) and one tests, security and
+    backup session for the whole folder; each keeps its files in each repo. Sessions set up in this folder write
+    `Style: workspace` (`sessions.py setup` does it by itself with 2+ repos; else `--style workspace`).
+    `git init` here; `.gitignore` lists each inner repo folder; CLAUDE.md names the repos and what each
     is. Sessions open here, and `claudeBoard.dashboardFolder` (VS Code setting) names this folder when VS Code holds
     several. Costs, said before the yes: the workspace repo tracks no code, so agent worktrees,
     `testing.py run --since`, the guard's worktree checks and backup all work per inner repo, by hand
-    (`git -C <repo>`), as one session working across two repos does today. Recommend it only for one board and
+    (`git -C <repo>`), as one session working across two repos does today. Gain: one board and
     one CLAUDE.md over repos that each still get their own building sessions.
 - Inner repos are never moved, renamed or edited by the setup.
 

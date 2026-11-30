@@ -159,6 +159,15 @@ def test_suggest_md_names_the_tests_session_and_the_testing_skill():
     assert '`tests` session' in suggest and '`testing` skill' in suggest and '.claude/tests.json' in suggest
 
 
+def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator():
+    # j224 (owner 2026-11-29): Style: workspace = one tests, security and backup session for the whole folder.
+    suggest = ' '.join(text('suggest.md').split())
+    assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
+    assert '`docs/security/audit-plan.md`, `docs/backup.md`' in suggest and 'from inside each repository' in suggest
+    assert 'one coordinator serves the whole folder, also acting as project manager' in suggest
+    assert 'a project with little work is one session in its space' in suggest
+
+
 def test_every_plan_task_is_its_own_go_and_a_stuck_line_says_who_can_unstick_it():
     # Board truth §1, §3 (2026-10-14): grants, the day's total and the board count plan tasks; only a stuck line
     # the user must answer is theirs.
