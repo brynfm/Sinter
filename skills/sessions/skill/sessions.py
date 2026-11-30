@@ -136,6 +136,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
+    sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
 """
 
 from __future__ import annotations
@@ -207,6 +208,7 @@ import sessions_batch
 import sessions_land_state
 import sessions_land_run
 import sessions_land
+import sessions_merge
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -1220,7 +1222,8 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
-          sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land)
+          sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
+          sessions_merge)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
