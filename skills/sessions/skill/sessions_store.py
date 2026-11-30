@@ -652,6 +652,25 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str,
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 
+def reown_open_jobs(conn: Connection, gone: int, into: int, stamp: str, owner_name: str | None = None) -> list[int]:
+    """Row `gone`'s open jobs become row `into`'s (external release, spec D2), _merge's job lines on open jobs only:
+    ranked after `into`'s; a current one set aside at `stamp` (never `into`'s current work); `owner_name`, when given,
+    the queue's name for them. `gone`'s rows (starts, statuses) and its closed jobs stay. Returns the moved ids."""
+    with classified(conn.path):
+        moved = [row['id'] for row in conn.execute('SELECT id FROM jobs WHERE owner = ? AND closed_at IS NULL '
+                                                   'ORDER BY id', (gone,))]
+        conn.execute('UPDATE jobs SET current = 0, set_aside = ? WHERE owner = ? AND current = 1 AND closed_at IS NULL',
+                     (stamp, gone))
+        conn.execute('UPDATE jobs SET next_rank = next_rank + (SELECT COALESCE(MAX(next_rank) + 1, 0) FROM jobs '
+                     'WHERE owner = ?) WHERE owner = ? AND closed_at IS NULL AND next_rank IS NOT NULL', (into, gone))
+        conn.execute('UPDATE jobs SET owner = ?, owner_name = COALESCE(?, owner_name) WHERE owner = ? '
+                     'AND closed_at IS NULL', (into, owner_name, gone))
+        for number in moved:
+            stage = conn.execute('SELECT stage FROM jobs WHERE id = ?', (number,)).fetchone()['stage']
+            _history(conn, number, stage, stamp, 'command', f'moved to {owner_name}' if owner_name else 'moved')
+    return moved
+
+
 def _own_row(conn: Connection, conversation_id: str, previous_id: str | None, stamp: str) -> int:
     """The writer's row: under its id; else the row of the id it had before (/clear), which takes the new id; else
     a new one. A party row under the new id (others named it first) folds in."""
