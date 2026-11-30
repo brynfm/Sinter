@@ -14,7 +14,7 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    ASKS_MAX, config_root, find_transcript, NOTE_MAX, process_state, read_title, Record, Refusal, Who)
+    ASKS_MAX, config_root, find_transcript, NOTE_MAX, process_state, read_title, _real, Record, Refusal, Who)
 from sessions_files import _reading, load_session_files, SessionFile
 from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
@@ -112,11 +112,13 @@ def _carried(directory: Directory, files: Mapping[str, SessionFile], skip: set[s
 
 
 def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], texts: Iterable[str],
-                     target_ids: tuple[str, ...], refusals: list[str]) -> tuple[list[Who], list[str]]:
-    """The live sources `--from` names, once each, and the names already merged into the target (spec M1, R7):
-    a retired name first, else the structural resolver (no merged fallback)."""
+                     target_ids: tuple[str, ...], refusals: list[str]) -> tuple[list[Who], list[str], bool]:
+    """The live sources `--from` names, once each; the names already merged into the target, once each (spec M1,
+    R7); and whether any `--from` was not a retired name, refused or not (MIXED weighs it). A retired name first,
+    else the structural resolver (no merged fallback)."""
     live: dict[str, Who] = {}
     merged: list[str] = []
+    other = False
     for text in texts:
         retired = _retired(directory, text.strip(), files)
         if retired is not None:
@@ -126,6 +128,7 @@ def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], tex
             else:
                 refusals.append(MERGED_ELSEWHERE.format(name=name, target=_shown(directory, into)))
             continue
+        other = True
         try:
             who = resolve_session(directory, text, include_closed=True, files=files)
         except Refusal as refusal:
@@ -137,7 +140,7 @@ def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], tex
             refusals.append(CLOSE_FIRST.format(name=who.name))
         else:
             live.setdefault(who.session_id, who)
-    return list(live.values()), merged
+    return list(live.values()), _distinct(merged), other
 
 
 def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapping[str, tuple[int, str]],
@@ -186,32 +189,38 @@ def _stuck_holds(target: _Party, sources: list[_Party], refusals: list[str]) -> 
 
 def _git_common(root: Path) -> Path | None:
     """A repository's git common dir, read without git: its `.git` folder, else what its `.git` file names (a linked
-    worktree's commondir, else that folder: a submodule's)."""
+    worktree's commondir, else that folder: a submodule's). None: no `.git` there. Raises OSError or ValueError for
+    a `.git` that leads to no folder."""
     marker = root / '.git'
-    try:
-        if marker.is_dir():
-            return marker
-        line = marker.read_text(encoding='utf-8').strip() if marker.is_file() else ''
-        if not line.startswith('gitdir:'):
-            return None
-        admin = root / line.removeprefix('gitdir:').strip()
-        pointer = admin / 'commondir'
-        return Path(os.path.normpath(admin / pointer.read_text(encoding='utf-8').strip())) if pointer.is_file() else admin
-    except OSError:
+    if marker.is_dir():
+        return marker
+    if not marker.exists():
         return None
+    line = marker.read_text(encoding='utf-8').strip()
+    if not line.startswith('gitdir:'):
+        raise ValueError(f'{marker.as_posix()} names no git folder')
+    admin = root / line.removeprefix('gitdir:').strip()
+    pointer = admin / 'commondir'
+    common = Path(os.path.normpath(admin / pointer.read_text(encoding='utf-8').strip())) if pointer.is_file() else admin
+    if not common.is_dir():
+        raise FileNotFoundError(f'{marker.as_posix()} leads to no folder: {common.as_posix()}')
+    return common
 
 
 def _open_batches(project: Path) -> list[str]:
-    """IN_BATCH per repository in scope (board root, inner repositories) with an open batch; a record land cannot
-    read counts as open (Rev 2.1: batch records hold no session, so any open one refuses)."""
+    """IN_BATCH per repository in scope (board root, inner repositories) with an open batch, once per git folder (a
+    linked worktree shares its repository's). Fails closed (review m4): a `.git` or record that cannot be read counts
+    as open (Rev 2.1: batch records hold no session, so any open one refuses)."""
     out: list[str] = []
+    seen: set[str] = set()
     for root in _scope(project):
-        common = _git_common(root)
-        if common is None:
-            continue
         try:
+            common = _git_common(root)
+            if common is None or _real(common) in seen:
+                continue
+            seen.add(_real(common))
             found = read_record(common) is not None
-        except LandError:
+        except (OSError, ValueError, LandError):  # UnicodeDecodeError is a ValueError
             found = True
         if found:
             out.append(IN_BATCH.format(repository=root.as_posix()))
@@ -219,7 +228,10 @@ def _open_batches(project: Path) -> list[str]:
 
 
 def merged_note(base: str | None, names: list[str]) -> str:
-    """The target's note after the merge (spec M4): `base` with ` (was A, B)` unless it holds that already."""
+    """The target's note after the merge (spec M4): `base` with ` (was A, B)` unless it holds that already; `base`
+    alone for no names."""
+    if not names:
+        return (base or '').strip()
     suffix = f'(was {", ".join(names)})'
     text = (base or '').strip()
     if suffix in text:
@@ -272,7 +284,8 @@ def _source_record(config: Path, source: _Party, extra: dict | None) -> dict:
 def _row_names(conn: store.Connection, directory: Directory) -> dict[int, str]:
     with store.classified(conn.path):
         rows = conn.execute('SELECT id, conversation_id, name FROM sessions').fetchall()
-    return {row['id']: _shown(directory, row['conversation_id']) or row['name'] for row in rows}
+    return {row['id']: directory.display.get(directory.aliases.get(row['conversation_id'], row['conversation_id']))
+            or row['name'] or row['conversation_id'][:8] for row in rows}  # display lacks a merged leftover (m5)
 
 
 def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], new_name: str,
@@ -347,22 +360,45 @@ def _reference_lines(conn: store.Connection, directory: Directory, coordinator: 
     return lines
 
 
-def _record_names(records: list[store.MergeRecord], target: int, name: str) -> SourceNames:
-    """An already merged source's names and ids from the newest record into the target holding it (re-run path)."""
-    for record in reversed(records):
-        if record.target != target:
-            continue
-        for source in record.sources:
-            names = [text for text in (source.get('name'), source.get('registered')) if isinstance(text, str)]
-            if name.casefold() in {text.casefold() for text in names}:
-                return SourceNames(tuple(_distinct([*names, name])), tuple(source['ids']))
-    return SourceNames((name,), ())
+def _recorded(source: dict) -> list[str]:
+    return [text for text in (source.get('name'), source.get('registered')) if isinstance(text, str)]
+
+
+def _record_names(records: list[store.MergeRecord], text: str, retired: Mapping[str, object]) -> SourceNames:
+    """An already merged source's names and ids (re-run path), from the newest of the target's `records` holding it:
+    by a recorded name, else by the start of one of its ids. In none: `text` alone when it is a retired name; the
+    start of an id is never a name (review m1)."""
+    fold = text.strip().casefold()
+    sources = [source for record in reversed(records) for source in record.sources]
+    found = next((source for source in sources if fold in {name.casefold() for name in _recorded(source)}), None)
+    if found is None and len(fold) >= 8:  # the resolver's least id start (`_retired`)
+        found = next((source for source in sources if any(
+            isinstance(sid, str) and sid.casefold().startswith(fold) for sid in source.get('ids') or ())), None)
+    if found is None:
+        return SourceNames((text,) if fold in retired else (), ())
+    return SourceNames(tuple(_distinct(_recorded(found))), tuple(found.get('ids') or ()))
+
+
+def _left_names(directory: Directory, files: Mapping[str, SessionFile], skip: set[str], sources: list[SourceNames],
+                new_name: str) -> tuple[list[SourceNames], list[str]]:
+    """Each source's names less those a session with a file carries, `skip`'s ids aside (spec R12: such a name is
+    that session's), and the retired names to record: those less NEW. Both paths, the file planner and the record
+    alike (review I1, m1). The file planner keeps NEW: its lines already hold it, and the receiving space is the
+    target's only while NEW counts as a source's name (`_merged_spaces`)."""
+    carried = _carried(directory, files, skip)
+    left = [dataclasses.replace(source, names=tuple(name for name in _distinct(source.names)
+                                                    if name.casefold() not in carried)) for source in sources]
+    names = _distinct(name for source in left for name in source.names)
+    return left, [name for name in names if name.casefold() != new_name.casefold()]
 
 
 def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: list[str], new_name: str | None,
                note: str | None, space: str | None) -> MergePlan:
     """Every change merging `sources` into the caller would make, and every refusal standing against it (spec M1-M4,
-    M7, M10). Reads only. Inside a claimed write transaction it reads that transaction's rows."""
+    M7, M10). Reads only. Inside a claimed write transaction it reads that transaction's rows. ValueError on no
+    source: the parser requires `--from` (task 6), so none is a caller's mistake, never a user's (review m3)."""
+    if not sources:
+        raise ValueError('plan_merge needs at least one source')
     config = config_root(env)
     directory = build_directory(config, env, now, state_of=process_state, caller=caller)
     files = load_session_files(caller.root)
@@ -384,7 +420,7 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
         target = _Party(title or mine.name or caller.session_id[:8], row,
                         _ids(directory, [caller.session_id, mine.session_id, *mine.former_ids]), mine, caller.own)
         plan.target_id, plan.target_name = row, target.name
-        live, plan.already_merged = _resolve_sources(directory, files, sources, target.ids, plan.refusals)
+        live, plan.already_merged, other = _resolve_sources(directory, files, sources, target.ids, plan.refusals)
         parties: list[_Party] = []
         for who in live:
             file, found = files.get(who.session_id), store.key_of(conn, who.session_id)
@@ -392,13 +428,12 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
                 plan.refusals.append(NO_SOURCE_RECORD.format(name=who.name))
                 continue
             parties.append(_Party(who.name, found, _ids(directory, [file.session_id, *file.former_ids]), file, None))
-        if live and plan.already_merged:
+        if other and plan.already_merged:  # whatever else refuses: one round names every name to drop (m2)
             plan.refusals += [MIXED.format(name=name) for name in plan.already_merged]
         if plan.already_merged and not live:  # the re-run path (Rev 2.1): files only, names from the records
             records = [record for record in store.merge_records(conn) if record.target == row]
             plan.new_name = plan.new_name or (records[-1].new_name if records else '') or title or ''
-            source_names = [_record_names(records, row, name) for name in plan.already_merged]
-            plan.names = _distinct(name for names in source_names for name in names.names)
+            source_names = [_record_names(records, text, directory.merged.names) for text in plan.already_merged]
             plan.note = mine.note or ''
         else:
             plan.new_name = plan.new_name or title or ''
@@ -406,8 +441,10 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
             plan.sources = [SourcePlan(Who(party.name, party.file.session_id), party.row,
                                        _source_record(config, party, _extra(conn, party.row)[0]))
                             for party in parties]
-            source_names = [SourceNames(tuple(_distinct([party.name, party.file.name or ''])),
-                                        tuple(source.record['ids'])) for party, source in zip(parties, plan.sources)]
+            source_names = [SourceNames((party.name, party.file.name or ''), tuple(source.record['ids']))
+                            for party, source in zip(parties, plan.sources)]
+        source_names, plan.names = _left_names(directory, files, {sid for party in parties for sid in party.ids},
+                                               source_names, plan.new_name)
     plan.refusals += _open_batches(caller.root)
     if plan.new_name:
         plan.files = plan_files(caller.root, config, plan.target_name, source_names, plan.new_name, space)
@@ -419,7 +456,7 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
 def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files: Mapping[str, SessionFile],
            coordinator: Coordinator | None, target: _Party, sources: list[_Party], note: str | None,
            now: datetime) -> None:
-    """The live path: NEW, every party's refusals, the retired names, the note, counts and reference lines."""
+    """The live path: NEW, every party's refusals, the note, counts and reference lines."""
     source_ids = {sid for source in sources for sid in source.ids}
     if not plan.new_name:
         plan.refusals.append(NAME_NEEDED)
@@ -431,9 +468,6 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
         plan.refusals += _party_refusals(party, coordinator, agents, now)
     plan.refusals += _asks_over([target, *sources])
     stuck_carried = _stuck_holds(target, sources, plan.refusals)
-    keep = _carried(directory, files, source_ids) | {plan.new_name.casefold()}  # never recorded (spec R12)
-    names = _distinct(name for source in sources for name in (source.name, source.file.name or ''))
-    plan.names = [name for name in names if name.casefold() not in keep]
     if note is None and any(source.file.note for source in sources):
         plan.refusals.append(NOTE_NEEDED)
     plan.note = merged_note(note if note is not None else target.file.note, [source.name for source in sources])
