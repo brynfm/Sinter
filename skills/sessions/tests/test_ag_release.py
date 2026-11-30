@@ -154,7 +154,7 @@ def test_release_moves_jobs_and_grant(board, tmp_path, capsys):
     moved = open_ids(board, ROW_A)
     assert len(moved) == 3 and current in moved
     capsys.readouterr()
-    assert release(tmp_path) == 0
+    assert release(tmp_path, force=True) == 0  # its current job counts as started (3a review M1)
     out = capsys.readouterr().out
     assert all(f'j{number}' in out for number in moved) and external.RELEASE_GRANT in out
     assert open_ids(board, ROW_A) == []
@@ -188,6 +188,26 @@ def test_release_refuses_running_job(board, tmp_path, capsys, task):
     assert open_ids(board, ROW_A) == [] and {number, waiting} <= set(open_ids(board, SID_C))
     kept = payload(board)
     assert kept['name'] is None and [each['task'] for each in kept['starts']] == [start['task']]
+
+
+def test_release_after_ag_go_refuses_without_force(board, tmp_path, capsys):
+    """3a review M1: the start `ag go` writes, and the current job it makes, count as started."""
+    number = ag_job(board, 'Fit the gun')
+    opened(tmp_path, grants={ROW_A: ag_grant(f'j{number}')})
+    given = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}
+    assert sessions.main(['ag', 'go', '--entry', f'j{number}'], given, NOW) == 0
+    before = snapshot(board)
+    with pytest.raises(sessions.Refusal) as refused:
+        release(tmp_path)
+    assert str(refused.value) == external.RELEASE_RUNNING.format(name=NAME, id=number)
+    assert snapshot(board) == before
+    rewrite_row(board, starts=[])  # no start row: the current job alone still counts
+    with pytest.raises(sessions.Refusal) as refused:
+        release(tmp_path)
+    assert str(refused.value) == external.RELEASE_RUNNING.format(name=NAME, id=number)
+    capsys.readouterr()
+    assert release(tmp_path, force=True) == 0
+    assert f'j{number}' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('name', ['guns', OTHER, 'antigravity:nobody', ''])

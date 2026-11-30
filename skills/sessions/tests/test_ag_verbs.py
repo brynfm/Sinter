@@ -1,0 +1,436 @@
+"""A joined Antigravity chat's working verbs (spec D3, D9): `ag status`, `ag inbox`, `ag go`, `ag done`. Go answers by
+Claude go's own decision (sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
+import json
+
+import pytest
+
+import sessions
+import sessions_ag
+import sessions_coordination
+import sessions_external as external
+import sessions_files
+import sessions_go
+from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me,
+                     patch_all, project, request, store, use_home)
+from sessions_base import LINE_MAX, TEXT_MAX
+from sessions_mode import AUTONOMOUS
+
+STAMP = '2026-10-06T20:00:00Z'
+NAME = 'antigravity:orchestrator'
+CHAT_A = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
+ROW_A = 'ag-' + CHAT_A
+PREFIX = 'python "C:/cfg/skills/sessions/sessions.py"'
+DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
+GRANTED = '2026-10-06T19:30:00Z'
+ESC = chr(27)
+EMPTY_TASKS = 'one job (jobs list empty)'
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    """Acme: guns, ships, terrain running (terrain the coordinator, its day open), NAME on the outside list; the
+    install prefix file a temp one; home and the chat state folder temp ones."""
+    use_home(monkeypatch, tmp_path / 'home')
+    crew(tmp_path)
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    opened(tmp_path)
+    with sessions._writing(folder) as conn:
+        store.add_external(conn, NAME, STAMP)
+    prefix = tmp_path / 'skill' / 'ag-command.json'
+    prefix.parent.mkdir()
+    prefix.write_text(json.dumps({'prefix': PREFIX}), encoding='utf-8')
+    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', prefix)
+    return folder
+
+
+@pytest.fixture
+def joined(board, tmp_path, capsys):
+    assert ag(tmp_path, 'join', '--role', 'orchestrator') == 0
+    capsys.readouterr()
+    return board
+
+
+def opened(tmp_path, day=DAY, grants=None, **fields):
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=day, grants=grants or {}, **fields)
+
+
+def ag_env(tmp_path):
+    return {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'CIDE_AG_STATE': str(tmp_path / 'ag-state'),
+            'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}
+
+
+def ag(tmp_path, *argv):
+    return sessions.main(['ag', *argv], ag_env(tmp_path), NOW)
+
+
+def coordinator_env(tmp_path):
+    return {**me(tmp_path, sid=SID_C, pid=102), 'CIDE_AG_STATE': str(tmp_path / 'ag-state')}
+
+
+def ag_job(folder, title, text=''):
+    with sessions._writing(folder) as conn:
+        return store.new_job(conn, store.key_of(conn, ROW_A), title, 'intake', STAMP, 'command', False, text=text)
+
+
+def ag_grant(count, tasks=EMPTY_TASKS):
+    return {'name': NAME, 'count': count, 'tasks': tasks, 'granted': GRANTED, 'pid': None, 'procStart': None}
+
+
+def claude_grant(count, tasks=EMPTY_TASKS):
+    return {'name': 'guns', 'count': count, 'tasks': tasks, 'granted': GRANTED, 'pid': 100,
+            'procStart': str(START + 100)}
+
+
+def payload(folder, sid=ROW_A):
+    with sessions._reading(folder) as conn:
+        return next(each for each in store.read_sessions(conn) if each['sessionId'] == sid)
+
+
+def job_row(folder, number):
+    with sessions._reading(folder) as conn:
+        found = conn.execute('SELECT * FROM jobs WHERE id = ?', (number,)).fetchone()
+    return dict(found)
+
+
+def rewrite_row(folder, **fields):
+    with sessions._writing(folder) as conn:
+        store.write_session(conn, {**payload(folder), **fields}, STAMP)
+
+
+def note_file(tmp_path, text):
+    path = project(tmp_path) / 'note.txt'
+    path.write_text(text, encoding='utf-8')
+    return str(path)
+
+
+# -- every verb needs a name ------------------------------------------------------------------------------------------
+
+def test_verbs_refuse_unjoined(board, tmp_path, capsys):
+    for argv in (['status', '--doing', 'x'], ['inbox'], ['go', '--entry', 'j1'], ['done', 'j1']):
+        assert ag(tmp_path, *argv) == 2
+        assert sessions_ag.NOT_JOINED in capsys.readouterr().out
+
+
+# -- status -----------------------------------------------------------------------------------------------------------
+
+def test_ag_status_framed_capped(joined, tmp_path, capsys):
+    loud = f'{ESC}[31m' + 'x' * 500
+    assert ag(tmp_path, 'status', '--doing', loud) == 0
+    doing = payload(joined)['status']['doing']
+    assert ESC not in doing and len(doing) <= LINE_MAX and doing.startswith('[31m')
+    assert ag(tmp_path, 'status', '--stuck', f'{ESC}[2J' + 'q' * 500, '--on', 'user') == 0
+    status = payload(joined)['status']
+    assert status['doing'] == doing and ESC not in status['stuck'] and len(status['stuck']) <= LINE_MAX
+    assert status['stuckOn'] == 'user'
+    capsys.readouterr()
+    for argv in (['board'], ['board', '--json'], []):
+        assert cli(tmp_path, *argv, **me(tmp_path)) == 0
+        out = capsys.readouterr().out
+        assert ESC not in out and 'x' * (LINE_MAX + 1) not in out
+        assert '(outside, unverified)' in out
+    shown = json.loads(_board_json(tmp_path, capsys))['antigravity'][0]['status']
+    assert shown.startswith('(outside, unverified) "[31m') and 'stuck on user' in shown
+    assert sessions.run_here(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive) == 0
+    assert '1 waiting on you' in capsys.readouterr().out
+    assert ag(tmp_path, 'status', '--on', 'user') == 2  # --on alone
+    assert ag(tmp_path, 'status') == 2
+    assert ag(tmp_path, 'status', '--stuck', 'x', '--on', 'nobody') == 2
+
+
+def _board_json(tmp_path, capsys):
+    capsys.readouterr()
+    assert cli(tmp_path, 'board', '--json', **me(tmp_path)) == 0
+    return capsys.readouterr().out
+
+
+# -- inbox ------------------------------------------------------------------------------------------------------------
+
+def test_inbox_messages_then_jobs(joined, tmp_path, capsys):
+    with sessions._writing(joined) as conn:
+        store.post_outbox(conn, NAME, SID_A, 'guns', 'Use the blue palette.', STAMP)
+    assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Paint the hull',
+                              text='Two coats.', state_of=alive) == 0
+    capsys.readouterr()
+    assert ag(tmp_path, 'inbox', '--peek') == 0
+    peeked = capsys.readouterr().out
+    assert ag(tmp_path, 'inbox') == 0
+    out = capsys.readouterr().out
+    assert out == peeked
+    message, job = out.index('Use the blue palette.'), out.index('Paint the hull')
+    assert message < job
+    assert external.frame_outbox('guns', 'Use the blue palette.') in out
+    assert '  | Two coats.' in out and sessions_ag.WAITS in out
+    assert ag(tmp_path, 'inbox') == 0
+    again = capsys.readouterr().out
+    assert 'Use the blue palette.' not in again and 'Paint the hull' in again  # read once, jobs stay
+    [number] = [row['id'] for row in _open_jobs(joined)]
+    assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, f'j{number}', state_of=alive) == 0
+    capsys.readouterr()
+    assert ag(tmp_path, 'inbox') == 0
+    assert f'{PREFIX} ag go --entry j{number}' in capsys.readouterr().out
+
+
+def _open_jobs(folder):
+    with sessions._reading(folder) as conn:
+        return store.open_jobs(conn, store.key_of(conn, ROW_A))
+
+
+# -- go ---------------------------------------------------------------------------------------------------------------
+
+def _claude_job(tmp_path, title):
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['new', title]) == 0
+    with sessions._reading(project(tmp_path)) as conn:
+        return max(row['id'] for row in store.open_jobs(conn, store.key_of(conn, SID_A)))
+
+
+def _put(folder, key, value):
+    with sessions._writing(folder) as conn:
+        store.set_setting(conn, key, value)
+
+
+def _grants(tmp_path, count, claude_tasks=EMPTY_TASKS, ag_tasks=EMPTY_TASKS, **fields):
+    opened(tmp_path, grants={SID_A: claude_grant(count, claude_tasks), ROW_A: ag_grant(count, ag_tasks)}, **fields)
+
+
+def _setting(tmp_path, folder, state):
+    """Both rows in `state`: guns's jobs (c1, c2) and the chat's (a1, a2); which job each goes for last, and how
+    many go calls come first for each."""
+    c1, c2 = _claude_job(tmp_path, 'Fit the gun'), _claude_job(tmp_path, 'Paint the gun')
+    a1, a2 = ag_job(folder, 'Map the hull'), ag_job(folder, 'Test the hull')
+    first = []
+    if state == 'clearance left':
+        _grants(tmp_path, 2)
+    elif state == 'used up':
+        _grants(tmp_path, 1)
+        first = [c1, a1]
+        c1, a1 = c2, a2
+    elif state == 'day paused':
+        _grants(tmp_path, 2, day={**DAY, 'pausedUntil': '2026-10-07T00:00:00Z', 'pauseReason': 'usage'})
+    elif state == 'parked':
+        park = {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'}
+        _grants(tmp_path, 2, parks={SID_A: park, ROW_A: park})
+    elif state == 'grant naming another job':
+        _grants(tmp_path, 1, f'j{c2}', f'j{a2}')
+    elif state == 'already started':
+        _grants(tmp_path, 2)
+        first = [c1, a1]
+    elif state == 'day not open':
+        _grants(tmp_path, 2, day=None)
+    elif state == 'dropped project':
+        running = lambda pid, start: sessions.State.RUNNING  # noqa: E731
+        assert sessions.run_project(tmp_path, me(tmp_path), NOW, ['new', 'Vault'], state_of=running) == 0
+        with sessions._writing(folder) as conn:
+            for number in (c1, a1):
+                store.link_job(conn, number, 1, None)
+        assert sessions.run_project(tmp_path, me(tmp_path), NOW, ['p1', 'drop'], state_of=running) == 0
+    elif state == 'held job':
+        assert sessions.run_job(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, ['new', 'VLAN']) == 0
+        with sessions._reading(folder) as conn:
+            target = max(row['id'] for row in store.open_jobs(conn, store.key_of(conn, SID_B)))
+        with sessions._writing(folder) as conn:
+            for number in (c1, a1):
+                store.set_after(conn, number, [target])
+    elif state == 'share spent':
+        _grants(tmp_path, 2)
+        _put(folder, 'mode', AUTONOMOUS)
+        _put(folder, 'share', 50)
+        _put(folder, 'weekUsed', {'resetsAt': '2026-10-09T00:00:00Z', 'days': {'2026-10-06': 60.0}})
+    return c1, a1, first
+
+
+STATES = ['no grant', 'clearance left', 'used up', 'day paused', 'parked', 'grant naming another job',
+          'already started', 'day not open', 'dropped project', 'held job', 'share spent']
+
+
+@pytest.mark.parametrize('state', STATES)
+def test_go_matches_claude_go(joined, tmp_path, capsys, monkeypatch, state):
+    kinds = []
+    real = sessions_go.go_decision
+
+    def spied(*args, **kwargs):
+        decision = real(*args, **kwargs)
+        kinds.append(decision.kind)
+        return decision
+
+    monkeypatch.setattr(sessions_go, 'go_decision', spied)
+    claude, chat, first = _setting(tmp_path, joined, state)
+    for number in first[:1]:
+        assert sessions.run_go(tmp_path, me(tmp_path), NOW, None, f'j{number}', state_of=alive) == 0
+    for number in first[1:]:
+        assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    kinds.clear()
+    claude_code = sessions.run_go(tmp_path, me(tmp_path), NOW, None, f'j{claude}', state_of=alive)
+    patch_all(monkeypatch, 'build_directory', _no_records)
+    capsys.readouterr()
+    ag_code = ag(tmp_path, 'go', '--entry', f'j{chat}')
+    out = capsys.readouterr().out
+    assert len(kinds) == 2 and kinds[0] == kinds[1], kinds
+    assert (claude_code, ag_code) == ((0, 0) if kinds[0] in ('cleared', 'started') else (3, 3))
+    assert 'coordinator is not running' not in out
+    if state == 'no grant':
+        assert out.strip() == sessions_ag.AG_NOT_CLEARED
+    if state == 'held job':
+        with sessions._reading(joined) as conn:
+            owner = store.key_of(conn, SID_B)
+            name = sessions_ag.owner_name(conn, owner)
+        assert name in ('ships', SID_B[:8]) and f'({name}, intake)' in out
+
+
+def _no_records(*args, **kwargs):
+    raise AssertionError('an ag verb read Claude records')
+
+
+def test_go_records_start_and_current(joined, tmp_path, capsys):
+    number = ag_job(joined, 'Map the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(2)})
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    assert capsys.readouterr().out.startswith('Go: 1 more cleared after this one')
+    [start] = payload(joined)['starts']
+    assert (start['task'], start['by'], start['grant'], start['day']) == ('Map the hull', 'grant', GRANTED, DAY['id'])
+    assert payload(joined)['status']['doing'] == 'Map the hull'
+    coordinator = sessions.load_coordinator(joined)
+    grant = sessions_coordination.grant_for(coordinator, ROW_A, None)
+    assert sessions_coordination.clearance(grant, sessions_files.load_session_files(joined)[ROW_A].starts) == 1
+    assert job_row(joined, number)['current'] == 1
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0  # again: spends nothing
+    assert len(payload(joined)['starts']) == 1
+
+
+def test_go_refuses_another_rows_job(joined, tmp_path, capsys):
+    other = _claude_job(tmp_path, 'Fit the gun')
+    opened(tmp_path, grants={ROW_A: ag_grant(2)})
+    capsys.readouterr()
+    assert ag(tmp_path, 'go', '--entry', f'j{other}') == 2
+    assert sessions_ag.NOT_YOURS.format(id=other, name=NAME) in capsys.readouterr().out
+    assert ag(tmp_path, 'go', '--entry', 'twelve') == 2
+
+
+def test_go_line_names_next(joined, tmp_path, capsys):
+    first, second = ag_job(joined, 'Map the hull'), ag_job(joined, 'Test the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(2, f'j{first}, j{second}')})
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    out = capsys.readouterr().out
+    assert f'next: {PREFIX} ag go --entry j{second}' in out and 'Think which' not in out
+
+
+def test_go_needs_no_claude_records(joined, tmp_path, capsys, monkeypatch):
+    number = ag_job(joined, 'Map the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(1)})
+    for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
+        patch_all(monkeypatch, name, _no_records)
+    assert not (tmp_path / 'config' / 'sessions').exists()
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    assert capsys.readouterr().out.startswith('Go: this is the last one cleared.')
+
+
+# -- done -------------------------------------------------------------------------------------------------------------
+
+def test_done_own_started_job_only(joined, tmp_path, capsys):
+    other = _claude_job(tmp_path, 'Fit the gun')
+    unstarted, started = ag_job(joined, 'Map the hull'), ag_job(joined, 'Test the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(1, f'j{started}')})
+    assert ag(tmp_path, 'go', '--entry', f'j{started}') == 0
+    capsys.readouterr()
+    assert ag(tmp_path, 'done', f'j{other}') == 2
+    assert sessions_ag.NOT_YOURS.format(id=other, name=NAME) in capsys.readouterr().out
+    assert ag(tmp_path, 'done', f'j{unstarted}') == 2
+    assert sessions_ag.NOT_STARTED.format(id=unstarted, prefix=PREFIX) in capsys.readouterr().out
+    assert job_row(joined, other)['closed_at'] is None and job_row(joined, unstarted)['closed_at'] is None
+    assert ag(tmp_path, 'done', f'j{started}') == 0
+    assert capsys.readouterr().out.startswith(f'Closed j{started}: Test the hull.')
+    assert job_row(joined, started)['closed_how'] == 'done'
+    assert ag(tmp_path, 'done', f'j{started}') == 2  # closed: no open job of this row
+
+
+def test_done_prints_next_cleared(joined, tmp_path, capsys):
+    first, second = ag_job(joined, 'Map the hull'), ag_job(joined, 'Test the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(2, f'j{first}, j{second}')})
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    capsys.readouterr()
+    assert ag(tmp_path, 'done', f'j{first}') == 0
+    assert f'{PREFIX} ag go --entry j{second}' in capsys.readouterr().out
+    assert ag(tmp_path, 'go', '--entry', f'j{second}') == 0
+    capsys.readouterr()
+    assert ag(tmp_path, 'done', f'j{second}') == 0
+    assert 'ag go --entry' not in capsys.readouterr().out  # clearance spent
+
+
+def _handover_started(folder, tmp_path, capsys):
+    """A handover from guns in the chat's backlog, granted and started."""
+    rewrite_row(folder, backlog=[request(SID_A, 'guns', job='Fit the gun')])
+    [number] = [row['id'] for row in _open_jobs(folder)]
+    opened(tmp_path, grants={ROW_A: ag_grant(1)})
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    capsys.readouterr()
+    return number
+
+
+def test_done_note_through_clear(joined, tmp_path, capsys):
+    number = _handover_started(joined, tmp_path, capsys)
+    assert ag(tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, 'x' * (TEXT_MAX + 1))) == 2
+    assert external.TOO_LONG.format(length=TEXT_MAX + 1, most=TEXT_MAX) in capsys.readouterr().out
+    (project(tmp_path) / external.PRIVATE_NAMES).write_text('Zebedee = a person\n', encoding='utf-8')
+    assert ag(tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, 'Ask zebedee.')) == 2
+    assert external.PRIVATE in capsys.readouterr().out
+    assert job_row(joined, number)['closed_at'] is None  # a refused note closes nothing
+    assert ag(tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, f'Gun fitted.{ESC}[2J')) == 0
+    out = capsys.readouterr().out
+    with sessions._reading(joined) as conn:
+        note = conn.execute("SELECT * FROM jobs WHERE origin = 'external'").fetchone()
+        guns = store.key_of(conn, SID_A)
+    assert note['owner'] == guns and note['origin_name'] == NAME and note['cleared_at'] is None
+    assert ESC not in note['text'] and f"j{note['id']}" in out
+    assert job_row(joined, number)['closed_how'] == 'done'
+    capsys.readouterr()
+    assert sessions.run_board(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive) == 0
+    shown = capsys.readouterr().out
+    assert f'from outside {NAME} -> ' in shown and '(unverified)' in shown
+
+
+def test_done_note_to_coordinator(joined, tmp_path, capsys):
+    assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Paint the hull',
+                              state_of=alive) == 0
+    [number] = [row['id'] for row in _open_jobs(joined)]
+    assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, f'j{number}', state_of=alive) == 0
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    assert ag(tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, 'Hull painted.')) == 0
+    with sessions._reading(joined) as conn:
+        note = conn.execute("SELECT * FROM jobs WHERE origin = 'external'").fetchone()
+        terrain = store.key_of(conn, SID_C)
+    assert note['owner'] == terrain
+    capsys.readouterr()
+    for action in ('show', 'drop'):
+        assert external.run_external(tmp_path, coordinator_env(tmp_path), NOW, action, f"j{note['id']}",
+                                     state_of=alive, in_chain=lambda pid: pid == 102) == 0
+        assert action == 'drop' or 'Hull painted.' in capsys.readouterr().out
+    assert job_row(joined, note['id'])['closed_how'] == 'dropped'
+
+
+# -- what the verbs touch (D9) ----------------------------------------------------------------------------------------
+
+def snapshot(top):
+    return {path: ('folder',) if path.is_dir() else (path.stat().st_size, path.stat().st_mtime_ns)
+            for path in top.rglob('*')}
+
+
+def test_status_to_done_touch_only_the_project(joined, tmp_path, monkeypatch, capsys):
+    for folder in (tmp_path / 'config', tmp_path / 'ag-state'):
+        folder.mkdir(exist_ok=True)
+    number = ag_job(joined, 'Map the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(1)})
+    note = note_file(tmp_path, 'Hull mapped.')
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
+    monkeypatch.setenv('CIDE_AG_STATE', str(tmp_path / 'ag-state'))
+    for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
+        patch_all(monkeypatch, name, _no_records)
+    before = snapshot(tmp_path)
+    for argv in (['status', '--doing', 'mapping'], ['inbox'], ['go', '--entry', f'j{number}'],
+                 ['done', f'j{number}', '--note-file', note]):
+        assert ag(tmp_path, *argv) == 0, capsys.readouterr().out
+    after = snapshot(tmp_path)
+    roles = joined / '.claude' / 'session-roles'
+    changed = sorted(str(path) for path in before.keys() | after.keys()
+                     if before.get(path) != after.get(path) and roles not in path.parents)
+    assert changed == []
+    assert not (tmp_path / 'config' / 'sessions').exists()

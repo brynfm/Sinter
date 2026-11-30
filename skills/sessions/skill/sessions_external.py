@@ -510,10 +510,13 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
 
 
 def _started(jobs: Iterable[Any], starts: Iterable[Any]) -> int | None:
-    """The first open job a start row names, by its title (Claude go writes the task so) or its handle; None."""
+    """The first open job a start row names, by its title (go writes the task so) or its handle; else the row's
+    current open job (ag go makes it so); None."""
+    jobs = list(jobs)
     tasks = {str(start.get('task') or '').strip().casefold() for start in starts if isinstance(start, Mapping)}
-    return next((job['id'] for job in jobs if job['title'].strip().casefold() in tasks
-                 or f"j{job['id']}" in tasks), None)
+    named = next((job['id'] for job in jobs if job['title'].strip().casefold() in tasks
+                  or f"j{job['id']}" in tasks), None)
+    return named if named is not None else next((job['id'] for job in jobs if job['current']), None)
 
 
 def run_send(root: Path, env: Mapping[str, str], now: datetime, external: str | None, to: str, text: str | None,
