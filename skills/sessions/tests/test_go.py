@@ -585,6 +585,15 @@ def test_a_workspace_session_in_no_space_or_a_space_without_folders_hears_none_n
                                               for name in ('<space>', 'Game', '"Big game"'))
 
 
+def test_a_space_name_holding_a_quote_mark_is_quoted_to_paste_whole(tmp_path, capsys):  # j226 review M2
+    crew(tmp_path)
+    for name in ('Say "hi"', "Bob's game", 'Both \'"'):
+        workspace(tmp_path, sessions.Space(name, 'the play.', ('guns',)))
+        assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == ''.join(f'Go (no coordinator here).\n{NONE_NAMED.format(shown)}\n'
+                                              for shown in ('\'Say "hi"\'', '"Bob\'s game"', '<space>'))
+
+
 def test_the_workspace_coordinator_hears_no_repository_line(tmp_path, capsys):  # j225 review M1: noise per task
     paced(tmp_path, day=None)
     workspace(tmp_path, sessions.Space('Board', 'the board.', ('terrain',), ('alpha',)))

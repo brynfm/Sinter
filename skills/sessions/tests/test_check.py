@@ -330,6 +330,37 @@ def test_check_from_a_workspaces_repository_names_the_folder_to_open(tmp_path, m
             f'session in {space.as_posix()} to share its board.') in capsys.readouterr().out
 
 
+def unset_check(root, monkeypatch, capsys, folder):
+    """check from a session in `folder`, a folder not set up; the walk up stops at the temp root."""
+    use_home(monkeypatch, root)
+    monkeypatch.chdir(folder)
+    live_record(root, cwd=str(folder))
+    write_transcript(root, SID_A, jsonl(title(SID_A, 'guns')))
+    capsys.readouterr()
+    code = sessions.run_check(root, {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_PID': str(os.getpid())})
+    return code, capsys.readouterr().out
+
+
+def test_check_from_an_unset_repository_in_a_workspace_names_the_workspace_not_setup(tmp_path, monkeypatch,
+                                                                                         capsys):
+    space = project(tmp_path, 'Space')  # j226 review I1: the common mistake: the workspace holds the agreement
+    styled(space, 'workspace')
+    inner = git_repo(space / 'alpha')
+    code, out = unset_check(tmp_path, monkeypatch, capsys, inner)
+    assert code == 1
+    assert (f'FAIL  this session is in {inner.as_posix()}, a repository inside the workspace {space.as_posix()}: '
+            f'open the session in {space.as_posix()} to share its board.\n'
+            f'ok    project {inner.as_posix()} is not set up\n') in out
+    assert '/sessions setup' not in out
+
+
+def test_check_from_an_unset_folder_with_no_workspace_above_says_only_not_set_up(tmp_path, monkeypatch, capsys):
+    inner = git_repo(project(tmp_path, 'Loose', set_up=False) / 'alpha')
+    code, out = unset_check(tmp_path, monkeypatch, capsys, inner)
+    assert code == 0 and 'FAIL' not in out and 'board' not in out
+    assert f'ok    project {inner.as_posix()} is not set up (/sessions setup)\n' in out
+
+
 def test_check_on_a_per_project_board_says_nothing_of_split_boards(tmp_path, monkeypatch, capsys):
     use_home(monkeypatch, tmp_path)
     folder, env = checked_session(tmp_path, monkeypatch)
