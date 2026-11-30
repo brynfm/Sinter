@@ -727,8 +727,9 @@ def _resolve_any(directory: Directory, text: str, include_closed: bool,
     known = {c[1] for c in candidates} | set(directory.aliases)
     # The rest of the files only when the listing's own sessions match nothing: an old closed file never makes a
     # running session's name ambiguous.
-    extra = [(file.name, sid, None) for sid, file in (files or {}).items()
-             if sid not in known and not is_ag(sid) and sid not in merged.ids]
+    extra: list[tuple[str | None, str, str | None]] = [
+        (file.name, sid, None) for sid, file in (files or {}).items()
+        if sid not in known and not is_ag(sid) and sid not in merged.ids]
     for pool in (candidates, candidates + extra) if extra else (candidates,):
         if len(key) >= 8:
             by_id = [c for c in pool if c[1].casefold().startswith(key.casefold())]
