@@ -6,11 +6,12 @@ calls it. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import AGREEMENT, DATABASE, SESSION_ID
-from sessions_agreement import parse_spaces, Space, _spaces_part
+from sessions_base import DATABASE, SESSION_ID
+from sessions_agreement import project_spaces, Space
 from sessions_coordination import Coordinator, _coordinator_from, plan_items
 
 ORPHAN_ROW = '{table} row {row}: {column} {value} has no sessions row'
@@ -26,6 +27,19 @@ _REFERENCES = (
     ('waits', 'on_session', '1'), ('asks', 'session', '1'), ('ask_answers', 'session', '1'),
     ('projects', 'lead', 'closed_at IS NULL'), ('starts', 'session', '1'), ('former_ids', 'session', '1'),
     ('merged_sessions', 'target', '1'), ('merges', 'target', '1'))
+
+
+@dataclass(frozen=True)
+class _Reading:
+    """What every record's proof reads, read once: the board proves every record on each render."""
+    coordinator: Coordinator | None
+    spaces: tuple[Space, ...]
+    known: frozenset[str]  # conversation ids that resolve: sessions, former_ids, every merge record's ids
+    live: frozenset[str]  # names a live session goes by, trimmed and casefold
+
+
+def _folded(name: str) -> str:
+    return name.strip().casefold()
 
 
 def _open_counts(conn: store.Connection, row: int) -> dict[str, int]:
@@ -68,91 +82,124 @@ def _reference_orphans(conn: store.Connection, record: store.MergeRecord) -> lis
                                       'ORDER BY rowid', rows)]
 
 
-def _merged_ids(conn: store.Connection, record: store.MergeRecord) -> set[str]:
-    """Every conversation id a merge record holds: this one's and every stored record's."""
-    return {sid for each in (*store.merge_records(conn), record) for source in each.sources for sid in source['ids']}
+def _party_ids(conn: store.Connection, record: store.MergeRecord) -> set[str]:
+    """The conversation ids a record's parties go by: each source's recorded ids, and the current and former ids of
+    every row the record names (the target; a source row a faulty fold left)."""
+    found = {sid for source in record.sources for sid in source['ids']}
+    rows = _record_rows(record)
+    if rows:
+        marks = ', '.join('?' * len(rows))
+        found |= {row[0] for row in conn.execute(f'SELECT conversation_id FROM sessions WHERE id IN ({marks}) UNION '
+                                                 f'SELECT conversation_id FROM former_ids WHERE session IN ({marks})',
+                                                 [*rows, *rows])}
+    return found
 
 
-def _coordinator_ids(coordinator: Coordinator) -> list[tuple[str, str, str]]:
-    """(where, field, conversation id) for each id the coordinator's record keys or names, read as
-    sessions_coordination reads it (a damaged entry is no reference): holder, grants, parks, triage, plan."""
-    found = [('holder', 'id', coordinator.holder), *(('grants', 'key', grant.session_id)
-                                                      for grant in coordinator.grants)]
+def _coordinator_entries(coordinator: Coordinator) -> list[tuple[str, str, str, str | None]]:
+    """(where, field, conversation id, name) for each id the coordinator's record keys or names, read as
+    sessions_coordination reads it (a damaged entry is no reference): holder, grants, parks, triage, plan. Name: None
+    for a keyed part; a plan item's `name` ('' when it has none)."""
+    found: list[tuple[str, str, str, str | None]] = [
+        ('holder', 'id', coordinator.holder, None),
+        *(('grants', 'key', grant.session_id, None) for grant in coordinator.grants)]
     for part in ('parks', 'triage'):
         raw = coordinator.data.get(part)
-        found += [(part, 'key', key) for key, value in (raw.items() if isinstance(raw, dict) else ())
+        found += [(part, 'key', key, None) for key, value in (raw.items() if isinstance(raw, dict) else ())
                   if isinstance(key, str) and SESSION_ID.fullmatch(key) and isinstance(value, dict)]
-    return found + [(f"plan {item['id']}", 'sessionId', item['sessionId']) for item in plan_items(coordinator.data)]
+    return found + [(f"plan {item['id']}", 'sessionId', item['sessionId'],
+                     item['name'] if isinstance(item.get('name'), str) else '')
+                    for item in plan_items(coordinator.data)]
 
 
-def _key_orphans(conn: store.Connection, coordinator: Coordinator | None, merged: set[str]) -> list[str]:
-    """Coordinator ids resolving through neither sessions, former_ids nor a merge record's ids."""
-    if coordinator is None:
+def _key_orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading,
+                 names: set[str]) -> list[str]:
+    """Coordinator entries naming one of the record's parties whose id resolves through neither sessions, former_ids
+    nor a merge record's ids. Names a party (task 7 I1 ruling): a keyed part by one of its ids; a plan item by NEW or
+    a retired name (`names`). Another session's entry is no merge's orphan (spec R5): a grant or park for a running
+    session not written yet has no row, and a park stands until lifted. A party's id resolves through the record by
+    construction: the lines come from plan items."""
+    if reading.coordinator is None:
         return []
-    known = {row[0] for row in conn.execute('SELECT conversation_id FROM sessions UNION '
-                                            'SELECT conversation_id FROM former_ids')} | merged
+    parties = _party_ids(conn, record)
     return [ORPHAN_KEY.format(where=where, field=field, sid=sid)
-            for where, field, sid in _coordinator_ids(coordinator) if sid not in known]
+            for where, field, sid, name in _coordinator_entries(reading.coordinator)
+            if (sid in parties if name is None else _folded(name) in names) and sid not in reading.known]
 
 
-def _agreement_spaces(conn: store.Connection) -> tuple[Space, ...]:
-    """The board agreement's Spaces, its root read off the database's path (`<root>/` + DATABASE); none when not
-    there or unreadable. read_text: universal newlines (a CRLF agreement exists in the wild)."""
-    path = Path(conn.path)
-    if path.parts[-len(DATABASE.parts):] != DATABASE.parts:
-        return ()
-    try:
-        text = (path.parents[len(DATABASE.parts) - 1] / AGREEMENT).read_text(encoding='utf-8')
-    except (OSError, ValueError):
-        return ()
-    return parse_spaces(_spaces_part(text)).spaces
-
-
-def _name_orphans(conn: store.Connection, record: store.MergeRecord, coordinator: Coordinator | None,
-                  spaces: tuple[Space, ...], merged: set[str]) -> list[str]:
-    """Open jobs (owner_name), plan items and Spaces `sessions:` entries naming one of the record's retired names
-    that no live session (has_file 1, not a merged conversation) goes by."""
-    live = {row['name'].strip().casefold() for row in conn.execute(
-        'SELECT conversation_id, name FROM sessions WHERE has_file = 1 AND name IS NOT NULL')
-        if row['conversation_id'] not in merged}
-    retired = {name.strip().casefold() for name in record.names} - live
+def _name_orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading,
+                  retired: set[str]) -> list[str]:
+    """Open jobs (owner_name), plan items and Spaces `sessions:` entries naming one of the record's retired names."""
     if not retired:
         return []
     named: list[tuple[str, str, str]] = [
         (f"jobs row {row['id']}", 'owner_name', row['owner_name']) for row in conn.execute(
             'SELECT id, owner_name FROM jobs WHERE closed_at IS NULL AND owner_name IS NOT NULL ORDER BY id')]
     named += [(f"coordinator plan {item['id']}", 'name', item['name'])
-              for item in (plan_items(coordinator.data) if coordinator is not None else ())
+              for item in (plan_items(reading.coordinator.data) if reading.coordinator is not None else ())
               if isinstance(item.get('name'), str)]
-    named += [(f'Spaces {space.name}', 'sessions entry', entry) for space in spaces for entry in space.sessions]
+    named += [(f'Spaces {space.name}', 'sessions entry', entry) for space in reading.spaces for entry in space.sessions]
     return [ORPHAN_NAME.format(where=where, field=field, name=name, new=record.new_name)
-            for where, field, name in named if name.strip().casefold() in retired]
+            for where, field, name in named if _folded(name) in retired]
 
 
-def db_proof(conn: store.Connection, record: store.MergeRecord, before: dict | None,
-             data: dict | None = None) -> list[str]:
+def _orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading) -> list[str]:
+    """Spec M10's three orphan kinds for one record. Retired: its names no live session goes by."""
+    retired = {_folded(name) for name in record.names} - reading.live
+    return (_reference_orphans(conn, record) + _key_orphans(conn, record, reading, retired | {_folded(record.new_name)})
+            + _name_orphans(conn, record, reading, retired))
+
+
+def _spaces_of(conn: store.Connection) -> tuple[Space, ...]:
+    """The board agreement's Spaces (project_spaces), the project read off the database's path (`<root>/` +
+    DATABASE); none when the database sits elsewhere or the agreement does not decode (project_spaces catches OSError
+    only). read_text there: universal newlines (a CRLF agreement exists in the wild)."""
+    path = Path(conn.path)
+    if path.parts[-len(DATABASE.parts):] != DATABASE.parts:
+        return ()
+    try:
+        return project_spaces(path.parents[len(DATABASE.parts) - 1]).spaces
+    except ValueError:
+        return ()
+
+
+def _read(conn: store.Connection, records: list[store.MergeRecord], data: object, spaces: tuple[Space, ...],
+          live: set[str] | None) -> _Reading:
+    """One reading for `records`' proofs. Live: has_file 1 rows not a merged conversation, by sessions.name, plus
+    `live` (the directory's names, titles included, from a caller that holds it)."""
+    merged = {sid for each in records for source in each.sources for sid in source['ids']}
+    known = {row[0] for row in conn.execute('SELECT conversation_id FROM sessions UNION '
+                                            'SELECT conversation_id FROM former_ids')} | merged
+    names = [row['name'] for row in conn.execute(
+        'SELECT conversation_id, name FROM sessions WHERE has_file = 1 AND name IS NOT NULL')
+        if row['conversation_id'] not in merged]
+    return _Reading(coordinator=_coordinator_from(data), spaces=spaces, known=frozenset(known),
+                    live=frozenset(_folded(name) for name in (*names, *(live or ()))))
+
+
+def db_proof(conn: store.Connection, record: store.MergeRecord, before: dict | None, data: dict | None = None,
+             live: set[str] | None = None) -> list[str]:
     """Spec M10's failures for one merge record, a line each naming table, row and reference; [] = proved.
     `before` (apply, inside its transaction): every party's open counts as the planner took them (`MergePlan.counts`
     shape); the target's now must equal their sum, and the agreement is skipped: apply writes it after commit (spec
     M5), so its Spaces still list the sources. `before` None (merge --check, the board): no equation, Spaces read.
-    `data`: the coordinator's record (None: read from the database)."""
+    `data`: the coordinator's record (None: read from the database). `live`: names live sessions go by, titles
+    included (a caller holding the directory passes them; None: sessions.name only)."""
     with store.classified(conn.path):
         lines = _count_lines(conn, record.target, before) if before is not None else []
-        coordinator = _coordinator_from(data if data is not None else store.read_coordinator(conn))
-        merged = _merged_ids(conn, record)
-        lines += _reference_orphans(conn, record)
-        lines += _key_orphans(conn, coordinator, merged)
-        return lines + _name_orphans(conn, record, coordinator, _agreement_spaces(conn) if before is None else (),
-                                     merged)
+        reading = _read(conn, [*store.merge_records(conn), record],
+                        data if data is not None else store.read_coordinator(conn),
+                        _spaces_of(conn) if before is None else (), live)
+        return lines + _orphans(conn, record, reading)
 
 
-def merge_orphan_count(conn: store.Connection) -> int:
-    """Orphans left by merges (the board's line, spec M10): db_proof's lines over every record, each line once (a
-    stray coordinator key shows from every record); a record whose target has no sessions row is skipped."""
+def merge_orphan_count(conn: store.Connection, live: set[str] | None = None) -> int:
+    """Orphans left by merges (the board's line, spec M10): the orphan lines over every record, each line once (a
+    plan item for a shared NEW shows from every record); a record whose target has no sessions row is skipped. The
+    records, coordinator and agreement read once. `live`: as db_proof's."""
     with store.classified(conn.path):
         if not store._has_merges(conn):
             return 0
-        data = store.read_coordinator(conn) or {}  # read once; {} = no coordinator, as the reader takes it
-        return len({line for record in store.merge_records(conn)
-                    if store.conversation_of(conn, record.target) is not None
-                    for line in db_proof(conn, record, None, data)})
+        records = store.merge_records(conn)
+        reading = _read(conn, records, store.read_coordinator(conn), _spaces_of(conn), live)
+        return len({line for record in records if store.conversation_of(conn, record.target) is not None
+                    for line in _orphans(conn, record, reading)})
