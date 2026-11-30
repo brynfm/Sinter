@@ -922,6 +922,28 @@ def test_a_workspace_clean_by_path_names_only_the_repository_under_it(workspace,
     assert 'repoA' not in capsys.readouterr().out
 
 
+def test_a_workspace_clean_by_a_relative_path_names_only_the_repository_under_it(workspace, monkeypatch):
+    first = merged_agent(workspace / 'repoA', 'agent-ws')
+    second = merged_agent(workspace / 'group' / 'repoB', 'agent-ws')
+    monkeypatch.chdir(workspace)  # the command's own folder: a relative path is read from there
+    assert run(workspace, clean=True, names=['group/repoB/.claude/worktrees/agent-ws']) == 0
+    assert not second.exists() and first.exists()
+
+
+@pytest.mark.parametrize('relative', [False, True])
+def test_a_workspace_clean_by_a_path_no_repository_holds_refuses_naming_the_path(workspace, monkeypatch, relative):
+    # j233 review M2: the refusal names the path as given, never a bare agent name
+    first = merged_agent(workspace / 'repoA', 'agent-wt')
+    monkeypatch.chdir(workspace)
+    given = 'repoC/.claude/worktrees/agent-wt' if relative else str(workspace / 'repoC' / '.claude' / 'worktrees'
+                                                                    / 'agent-wt')
+    with pytest.raises(sessions.Refusal) as refusal:
+        run(workspace, clean=True, names=[given])
+    assert str(refusal.value) == (f'{given} is not an agent worktree of any repository of {workspace.as_posix()}: '
+                                  '`worktrees` lists them.')
+    assert first.exists()
+
+
 def test_a_workspace_clean_of_a_bare_name_two_repositories_hold_refuses_naming_them(workspace):
     first = merged_agent(workspace / 'repoA', 'agent-wr')
     second = merged_agent(workspace / 'group' / 'repoB', 'agent-wr')

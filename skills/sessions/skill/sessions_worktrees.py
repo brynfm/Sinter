@@ -700,13 +700,18 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
     wanted: dict[Path, list[str]] = {}
     if names:
         held = {repo: _agent_names(repo) for repo in repos}
-        missing = []
+        missing, paths = [], []
         for name in names:
             holders = _holders(root, repos, held, name)
             for repo in holders:
                 wanted.setdefault(repo, []).append(name)
-            if not holders:
+            if not holders and Path(name).name != name:
+                paths.append(name)
+            elif not holders:
                 missing.append(_folder_name(name))
+        if paths:  # j233 review M2: a path is named as given
+            raise Refusal(f"{', '.join(paths)} {'is' if len(paths) == 1 else 'are'} not an agent worktree of any "
+                          f'repository of {root.as_posix()}: `worktrees` lists them.')
         if missing:
             raise Refusal(f"No agent worktree {', '.join(sorted(missing))} in any repository of {root.as_posix()}: "
                           '`worktrees` lists them.')
