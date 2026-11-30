@@ -30,12 +30,20 @@ const AGREEMENT = '.claude/rules/sessions.md'
 // A `.git` file's first line `gitdir: <path>`: a `/worktrees/` segment = linked worktree, one agent's own copy, not the
 // shared tree: false (M12b; checked first, a submodule's worktree names both). A `/modules/` segment = git submodule,
 // shared like a `.git` folder (j234). Anything else: false. An unreadable file throws: the caller logs, fails open.
+// Both segments count only after the path's last `.git` segment (W18): a folder named `worktrees` above the
+// superproject says nothing. No `.git` segment: the whole path.
 const BACKSLASH = String.fromCharCode(92)
 const segment = (name: string) => new RegExp(`(^|/)${name}(/|$)`)
+const afterLastGit = (gitdir: string) => {
+  const parts = gitdir.split('/')
+  return parts.slice(parts.lastIndexOf('.git') + 1).join('/')
+}
 const sharedGitFile = async ($: EngineInterface, path: string): Promise<boolean> => {
   const first = (await $.fs.read(path)).split('\n')[0]
-  const gitdir = /^gitdir:\s*(.+?)\s*$/.exec(first)?.[1].split(BACKSLASH).join('/') // Windows may write `..\.git\modules\x`
-  if (gitdir === undefined || segment('worktrees').test(gitdir)) return false
+  const written = /^gitdir:\s*(.+?)\s*$/.exec(first)?.[1].split(BACKSLASH).join('/') // Windows may write `..\.git\modules\x`
+  if (written === undefined) return false
+  const gitdir = afterLastGit(written)
+  if (segment('worktrees').test(gitdir)) return false
   return segment('modules').test(gitdir)
 }
 const parent = (d: string) => {
