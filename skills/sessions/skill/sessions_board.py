@@ -1423,6 +1423,7 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
         waiting = sum(1 for row in directory.running if (row.record is None or row.record.pid != holder.pid)
                       and (_stuck_on_user(directory.files.get(row.session_id))
                            or _asks_of(directory.files.get(row.session_id))))  # CIDE #17: as the board counts
+        waiting += sum(1 for row in directory.antigravity if row.stuck and row.stuck_on == 'user')
         day = coordinator.day
         done, running = (_day_done_and_running(coordinator, directory, holder, now, files) if day is not None and day.open
                          else (0, 0))

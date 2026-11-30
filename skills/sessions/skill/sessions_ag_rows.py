@@ -51,6 +51,8 @@ class AgRow:
     busy: bool  # busy_now
     quiet: timedelta | None  # quiet_for
     open: int  # its open jobs
+    stuck: str | None = None  # its own stuck line, one line, sanitised; None when it set none
+    stuck_on: str = ''  # with stuck: user, blocked, or the name of the session it waits on
 
 
 def is_ag(session_id: str) -> bool:
@@ -111,14 +113,28 @@ def ag_rows(project: Path, env: Mapping[str, str], now: datetime,
     for file in bound:
         state = chat_state(state_dir, file.session_id, project)
         doing = _one_line(store.sanitize(file.status.doing)) if file.status is not None else ''
+        stuck = _one_line(store.sanitize(file.status.stuck)) if file.status is not None else ''
         rows.append(AgRow(name=file.name or '', session_id=file.session_id, status=doing or None,
                           seen_at=state.seen_at, busy=busy_now(state, now), quiet=quiet_for(state, now),
-                          open=counts[file.session_id]))
+                          open=counts[file.session_id], stuck=stuck or None,
+                          stuck_on=_stuck_on_shown(file, files) if stuck else ''))
     return rows
 
 
+def _stuck_on_shown(file: SessionFile, files: Mapping[str, SessionFile]) -> str:
+    """user or blocked, else the waited-on session's name (its id start when it has none)."""
+    on = file.status.stuck_on if file.status is not None else ''
+    if on in ('user', 'blocked'):
+        return on
+    other = files.get(on)
+    return _one_line(store.sanitize(other.name or '')) if other is not None and other.name else on[:8]
+
+
 def _quoted(row: AgRow) -> str | None:
-    return f'{OUTSIDE} "{row.status}"' if row.status else None
+    """Its own lines, each marked as outside text: doing, then what it is stuck on."""
+    parts = ([f'{OUTSIDE} "{row.status}"'] if row.status else []) + (
+        [f'stuck on {row.stuck_on}: {OUTSIDE} "{row.stuck}"'] if row.stuck else [])
+    return '; '.join(parts) or None
 
 
 def ag_cells(row: AgRow, place: str | None = None) -> tuple[str, ...]:

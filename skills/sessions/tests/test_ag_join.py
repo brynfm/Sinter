@@ -246,12 +246,6 @@ def test_leave_clears_name_keeps_row(board, tmp_path, capsys):
     assert sessions_ag.NOT_JOINED in capsys.readouterr().out
 
 
-def test_other_ag_verbs_not_built(board, tmp_path, capsys):
-    for argv in (['status', '--doing', 'x'], ['inbox'], ['go', '--entry', 'j1'], ['done', 'j1']):
-        assert ag(tmp_path, *argv) == 2
-        assert sessions_ag.NOT_BUILT in capsys.readouterr().out
-
-
 # -- what the verbs touch (D9) ---------------------------------------------------------------------------------------
 
 def snapshot(top):

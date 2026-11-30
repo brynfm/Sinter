@@ -124,7 +124,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
-    sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave
+    sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave,
+                                status, inbox, go (Claude go's go_decision), done
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
