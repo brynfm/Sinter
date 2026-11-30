@@ -163,8 +163,9 @@ def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator()
     # j224 (owner 2026-11-29): Style: workspace = one tests, security and backup session for the whole folder.
     suggest = ' '.join(text('suggest.md').split())
     assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
-    assert '`docs/security/audit-plan.md`, `docs/backup.md`' in suggest and 'from inside each repository' in suggest
-    assert 'one coordinator serves the whole folder, also acting as project manager' in suggest
+    assert '`docs/security/audit-plan.md`, `docs/backup.md`)' in suggest and 'from inside each repository' in suggest
+    assert 'the machine record stays per machine' in suggest and 'suggested on the same trigger' in suggest
+    assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' in suggest
     assert 'a project with little work is one session in its space' in suggest
 
 
