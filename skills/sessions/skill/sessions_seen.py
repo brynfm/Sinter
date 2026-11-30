@@ -11,7 +11,8 @@ from pathlib import Path
 
 from sessions_base import (FILES_DIR, NOT_SET_UP, _parse_moment, process_state, Refusal, SEEN_FILE, SEEN_KEEP_DAYS,
                            State)
-from sessions_directory import build_directory, find_caller, resolve_session
+from sessions_directory import build_directory, find_caller
+from sessions_resolve import resolve_session
 from sessions_files import write_atomic
 
 

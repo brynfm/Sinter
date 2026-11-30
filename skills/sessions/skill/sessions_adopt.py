@@ -15,8 +15,8 @@ from sessions_agreement import _script_path
 from sessions_ag_rows import is_ag
 from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
 from sessions_coordination import project_coordinator, _queued_of
-from sessions_directory import (
-    build_directory, Directory, find_caller, _identity, _mine, resolve_session, _session_caller)
+from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
+from sessions_resolve import resolve_session
 from sessions_handover import _write_own
 
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)

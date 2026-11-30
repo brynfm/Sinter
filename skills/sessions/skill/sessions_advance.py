@@ -14,7 +14,8 @@ from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, 
 from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
 from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
                                    _plan_named as _named, plan_items, _queued_of, _save_coordinator)
-from sessions_directory import build_directory, Directory, _holder_name, resolve_session, Row, send_address
+from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
+from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
                           _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, reopen_failed, _spoken,

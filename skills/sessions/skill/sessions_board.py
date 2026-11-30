@@ -32,8 +32,8 @@ from sessions_coordination import (
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
     build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
-    resolve_session,
     _owner_name, Row, send_address, _session_caller, _waits_on)
+from sessions_resolve import resolve_session
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
