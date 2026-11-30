@@ -1,14 +1,19 @@
 """Tests for merge's dry-run text and command (j219 task 6, spec 2026-11-30 M1 dry run, M8): the sections in the
 spec's order, the tabs' close order, the reopen pause, handoff flags, transcript advice, the first prompt, the exit
 codes and the argument rules. Driven through the command line (`helpers.cli`) so the real transaction scope runs."""
+import json
 import os
+from datetime import timedelta
 
 import pytest
 
 import sessions
+import sessions_directory
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, cli, project, write_record
-from test_merge_plan import NOTE, board
+from helpers import NOW, SID_A, SID_B, SID_C, cli, jsonl, model_request, patch_all, project, with_spaces, write_record
+from sessions import Space
+from sessions_remote import Remote, write_remote
+from test_merge_plan import NOTE, SID_F, board, merged_before
 
 FROM = ('--from', 'SFX', '--from', 'VFX', '--note', NOTE)
 APPLY_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
@@ -106,29 +111,83 @@ def test_tab_order_waiter_first(tmp_path, monkeypatch, capsys):
     assert [line.split()[1] for line in section(lines, 'tabs:') if 'then close it' in line] == ['VFX']
 
 
-def test_reopen_pause_line(tmp_path, monkeypatch, capsys):
+def test_tab_order_waiter_already_first(tmp_path, monkeypatch, capsys):
+    """`--from VFX --from SFX`: the waiter is first already and stays so; reversing `--from` would put SFX first."""
+    board(tmp_path, monkeypatch)
+    write_record(tmp_path, 101, SID_B)
+    write_record(tmp_path, 102, SID_C)
+    _, lines = run(tmp_path, capsys, '--from', 'VFX', '--from', 'SFX', '--note', NOTE)
+    assert [line.split()[1] for line in section(lines, 'tabs:') if 'then close it' in line] == ['VFX', 'SFX']
+
+
+PAUSE = '  pause reopen for SFX, VFX until the merge is applied'
+
+
+def test_reopen_pause_line_autonomous(tmp_path, monkeypatch, capsys):
     folder = board(tmp_path, monkeypatch)
-    pause = '  pause reopen for SFX, VFX until the merge is applied'
     _, lines = run(tmp_path, capsys, *FROM)
-    assert pause not in lines
+    assert PAUSE not in lines
     with sessions._writing(folder) as conn:
         store.set_setting(conn, 'mode', 'autonomous')
     _, lines = run(tmp_path, capsys, *FROM)
-    assert pause in section(lines, 'tabs:')
+    assert PAUSE in section(lines, 'tabs:')
+
+
+def test_reopen_pause_line_remote_on_while_present(tmp_path, monkeypatch, capsys):
+    """Remote on reopens closed sources once the user steps away: the pause line shows though the user is present
+    now, typing the dry run."""
+    folder = board(tmp_path, monkeypatch)
+    dashboard = folder / sessions.FILES_DIR / 'dashboard'
+    dashboard.mkdir(parents=True, exist_ok=True)
+    (dashboard / 'presence.json').write_text(json.dumps({'at': NOW.isoformat()}), encoding='utf-8')
+    write_remote(folder, Remote(on=True, since=NOW.isoformat(), by=SID_A))
+    assert not sessions.away_of(folder, NOW).away
+    _, lines = run(tmp_path, capsys, *FROM)
+    assert PAUSE in section(lines, 'tabs:')
 
 
 def test_handoff_flags(tmp_path, monkeypatch, capsys):
     board(tmp_path, monkeypatch)
-    note = handoff(tmp_path, SID_C)
-    last = transcript(tmp_path, SID_C).stat().st_mtime
-    os.utime(note, (last - 60, last - 60))
+    handoff(tmp_path, SID_C)
     _, lines = run(tmp_path, capsys, *FROM)
     tabs = section(lines, 'tabs:')
     assert '  (SFX has no handoff note)' in tabs
-    assert "  (VFX's handoff note is older than its last activity)" in tabs
-    os.utime(note, (last + 60, last + 60))
+    assert not any('VFX' in line for line in tabs)
+
+
+def stamp(at):
+    return at.strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+
+def prompt_row(at, text='Write your handoff note: the merge is next.'):
+    return {'type': 'user', 'sessionId': SID_C, 'timestamp': stamp(at), 'uuid': f'u-{at.timestamp()}',
+            'message': {'role': 'user', 'content': text}}
+
+
+def tool_result_row(at):
+    return {'type': 'user', 'sessionId': SID_C, 'timestamp': stamp(at), 'uuid': f't-{at.timestamp()}',
+            'toolUseResult': {'type': 'create'},
+            'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'w1', 'content': 'ok'}]}}
+
+
+def test_handoff_flag_reads_the_last_prompt(tmp_path, monkeypatch, capsys):
+    """The note's time against the source's last typed prompt, never the transcript's write time: the turn that
+    wrote the note appends its tool result and closing reply after it; only a later prompt makes the note old."""
+    board(tmp_path, monkeypatch)
+    note = handoff(tmp_path, SID_C)
+    written = NOW - timedelta(minutes=30)
+    os.utime(note, (written.timestamp(), written.timestamp()))
+    path = transcript(tmp_path, SID_C)
+    rows = [prompt_row(written - timedelta(minutes=1)), model_request(written - timedelta(seconds=5), sid=SID_C),
+            tool_result_row(written + timedelta(seconds=1)), model_request(written + timedelta(seconds=4), sid=SID_C)]
+    path.write_bytes(path.read_bytes() + jsonl(*rows))
+    assert path.stat().st_mtime > note.stat().st_mtime
+    old = "  (VFX's handoff note is older than its last activity)"
     _, lines = run(tmp_path, capsys, *FROM)
-    assert not any('VFX' in line for line in section(lines, 'tabs:'))
+    assert old not in section(lines, 'tabs:')
+    path.write_bytes(path.read_bytes() + jsonl(prompt_row(written + timedelta(minutes=5), 'One more thing.')))
+    _, lines = run(tmp_path, capsys, *FROM)
+    assert old in section(lines, 'tabs:')
 
 
 def test_transcript_advice_sizes(tmp_path, monkeypatch, capsys):
@@ -136,10 +195,12 @@ def test_transcript_advice_sizes(tmp_path, monkeypatch, capsys):
     path = transcript(tmp_path, SID_B)
     path.write_bytes(path.read_bytes() + b'{"type":"pad","text":"' + b'x' * 6000 + b'"}\n')
     note = handoff(tmp_path, SID_C, 'y' * 1500)
+    other = transcript(tmp_path, SID_C)
+    other.write_bytes(other.read_bytes() + jsonl(model_request(NOW - timedelta(hours=2), context=87_400, sid=SID_C)))
     _, lines = run(tmp_path, capsys, *FROM)
     window = section(lines, 'first window:')
-    assert f'  SFX: transcript {kb(path)}, handoff note none' in window
-    assert f'  VFX: transcript {kb(transcript(tmp_path, SID_C))}, handoff note {kb(note)}' in window
+    assert f'  SFX: transcript {kb(path)}, handoff note none' in window  # no request: no context reading
+    assert f'  VFX: transcript {kb(other)}, handoff note {kb(note)}, last context 87k' in window
     assert kb(path) == '6 KB' and kb(note) == '2 KB'
     assert window[0].startswith('  open a fresh window named effects')
 
@@ -158,6 +219,72 @@ def test_first_prompt_lines(tmp_path, monkeypatch, capsys):
         f'    3. Read your backlog: {script} backlog',
         f"    4. Read the sources' handoff notes: {note.as_posix()} (VFX)",
         f'    5. Then: {script} go']
+
+
+def test_first_prompt_without_handoff_notes(tmp_path, monkeypatch, capsys):
+    board(tmp_path, monkeypatch)
+    _, lines = run(tmp_path, capsys, *FROM)
+    prompt = section(lines, 'first window:')
+    prompt = prompt[prompt.index('  first prompt:') + 1:]
+    assert prompt[4] == '    4. No source left a handoff note.'
+
+
+@pytest.mark.parametrize('setup, refusal', [
+    ({'titled': False}, 'the target has no title: --name NEW'),
+    ({'target': False}, 'this session has no record yet: register first (register --note ...)')])
+def test_identity_refusal_prints_refusals_and_last_line(tmp_path, monkeypatch, capsys, setup, refusal):
+    """No target or no name: nothing below readiness would hold a real name, so only the refusals and the last line."""
+    board(tmp_path, monkeypatch, **setup)
+    code, lines = run(tmp_path, capsys, *FROM)
+    assert code == 1
+    assert lines[:2] == ['readiness: refused', f'  {refusal}']
+    assert len(lines) == 3 and lines[-1].startswith('--apply --plan ')
+    assert not any('pre-merge-0' in line or 'You are ,' in line for line in lines)
+
+
+def test_emptied_space_has_its_own_line(tmp_path, monkeypatch, capsys):
+    board(tmp_path, monkeypatch)
+    with_spaces(tmp_path, Space('Game', 'the play.', ('effects',)), Space('Audio', 'sound.', ('SFX',), ('Audio',)))
+    code, lines = run(tmp_path, capsys, *FROM, '--space', 'Game')
+    assert code == 0
+    files = section(lines, 'files:')
+    assert '  space Audio emptied' in files
+    assert files.index('  space Audio emptied') > max(at for at, line in enumerate(files) if line.startswith('  +'))
+
+
+def test_rerun_takes_no_database_snapshot(tmp_path, monkeypatch, capsys):
+    """Re-run path (Rev 2.1): no new database snapshot, pre-images only of the files still to write."""
+    folder = board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['old'], [SID_F])
+    (folder / 'CLAUDE.md').write_text('Mixing goes to the old session.\n', encoding='utf-8')
+    code, lines = run(tmp_path, capsys, '--from', 'old')
+    assert code == 0
+    shot = next(line for line in lines if line.startswith('snapshot: '))
+    assert 'no new database snapshot' in shot and '.db' not in shot
+    assert f'pre-merge-{store_row(tmp_path, SID_A)}-<stamp>/' in shot
+
+
+def test_one_directory_read_per_dry_run(tmp_path, monkeypatch, capsys):
+    """The planner and the tabs read one directory: a source starting between two reads cannot split them."""
+    board(tmp_path, monkeypatch)
+    calls = []
+    real = sessions_directory.build_directory
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+    patch_all(monkeypatch, 'build_directory', counted)
+    code, _ = run(tmp_path, capsys, *FROM)
+    assert code == 0 and len(calls) == 1
+
+
+@pytest.mark.parametrize('words, flag', [
+    (('--from', 'SFX'), '--from'), (('--name', 'sound'), '--name'), (('--note', NOTE), '--note'),
+    (('--space', 'Game'), '--space')])
+def test_check_takes_no_merge_words(tmp_path, monkeypatch, capsys, words, flag):
+    board(tmp_path, monkeypatch)
+    code, lines = run(tmp_path, capsys, '--check', *words)
+    assert code == 2 and lines == [f'merge --check takes no {flag}']
 
 
 def test_refusal_exit_1(tmp_path, monkeypatch, capsys):
