@@ -1,6 +1,7 @@
 """Tests for `check`: does /sessions work on this machine, for this session?"""
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import sessions
@@ -8,7 +9,7 @@ import sessions_base
 import sessions_directory
 from helpers import patch_all  # noqa: E402
 from helpers import (SID_A, SID_B, STAMP, START, coordinator_file, jsonl, live_record, project, setup, title,
-                     write_record, write_transcript)
+                     use_home, write_record, write_transcript)
 
 
 def checked_session(root, monkeypatch, name='Fresh'):
@@ -291,3 +292,52 @@ def test_check_prints_no_style_line_without_an_agreement(tmp_path, monkeypatch, 
     live_record(tmp_path, cwd=str(plain))
     sessions.run_check(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_PID': str(os.getpid())})
     assert 'style:' not in capsys.readouterr().out
+
+
+# -- split boards (j226, work styles 4): the walk up stops at the temp root, made the home folder -------------------
+
+def git_repo(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run(['git', 'init', '-q', str(folder)], check=True, capture_output=True)
+    return folder
+
+
+def test_check_from_a_workspace_names_an_inner_repository_keeping_its_own_agreement(tmp_path, monkeypatch, capsys):
+    use_home(monkeypatch, tmp_path)
+    folder, env = checked_session(tmp_path, monkeypatch, 'Space')
+    styled(folder, 'workspace')
+    inner = git_repo(folder / 'alpha')
+    (inner / '.claude' / 'rules').mkdir(parents=True)
+    (inner / '.claude' / 'rules' / 'sessions.md').write_text('<!-- /sessions agreement for: Robin -->\n',
+                                                             encoding='utf-8')
+    git_repo(folder / 'beta')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    assert (f'FAIL  alpha keeps its own sessions agreement: sessions started there get a separate board. Open '
+            f'sessions in {folder.as_posix()} instead; once its jobs are moved or closed, remove '
+            'alpha/.claude/rules/sessions.md.') in capsys.readouterr().out
+
+
+def test_check_from_a_workspaces_repository_names_the_folder_to_open(tmp_path, monkeypatch, capsys):
+    use_home(monkeypatch, tmp_path)
+    space = project(tmp_path, 'Space')
+    styled(space, 'workspace')
+    git_repo(space / 'alpha')  # before setup: else setup's walk up finds the workspace's agreement
+    inner, env = checked_session(tmp_path, monkeypatch, 'Space/alpha')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 1
+    assert (f'FAIL  this session\'s board is {inner.as_posix()}, inside the workspace {space.as_posix()}: open the '
+            f'session in {space.as_posix()} to share its board.') in capsys.readouterr().out
+
+
+def test_check_on_a_per_project_board_says_nothing_of_split_boards(tmp_path, monkeypatch, capsys):
+    use_home(monkeypatch, tmp_path)
+    folder, env = checked_session(tmp_path, monkeypatch)
+    inner = git_repo(folder / 'alpha')
+    (inner / '.claude' / 'rules').mkdir(parents=True)
+    (inner / '.claude' / 'rules' / 'sessions.md').write_text('<!-- /sessions agreement for: Robin -->\n',
+                                                             encoding='utf-8')
+    capsys.readouterr()
+    assert sessions.run_check(tmp_path, env) == 0
+    out = capsys.readouterr().out
+    assert 'board' not in out and 'FAIL' not in out

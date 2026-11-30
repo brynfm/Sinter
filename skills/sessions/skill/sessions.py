@@ -110,6 +110,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
     sessions_advance            plan, advance
     sessions_spaces             space, survey
+    sessions_style              check: the work-style lines, split-board warnings (j226)
     sessions_raised             raise, raised: CIDE work noticed in any project (j1)
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
@@ -220,8 +221,8 @@ from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
 from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed
 from sessions_setup import (
-    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS,
-    style_checks)
+    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
+from sessions_style import split_board_checks, style_checks
 from sessions_project_commands import run_gates, run_project, run_projects
 from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
 from sessions_remote import run_remote
@@ -412,7 +413,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
                                      'refresh it with the user\'s OK (/sessions setup --refresh)'))
         except Refusal as missing:  # a skill folder copied in part
             results.append((False, str(missing)))
-        results += style_checks(project, text)
+        results += style_checks(project, text) + split_board_checks(project, text)
         results += _spaces_checks(project, text)
         path, settings, problem = read_settings(root)
         results.append(_retention_check(root, path, settings, problem))
