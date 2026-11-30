@@ -140,6 +140,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
     sessions_merge_fold         merge: the database fold, one source's rows into the target by SQL (j219)
     sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
+    sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
 """
 
 from __future__ import annotations
@@ -215,6 +216,7 @@ import sessions_land
 import sessions_merge
 import sessions_merge_fold
 import sessions_merge_text
+import sessions_merge_apply
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -258,6 +260,7 @@ from sessions_land import run_land
 from sessions_board import run_board, run_close_ask, run_here, run_state
 from sessions_reach import run_reach
 from sessions_merge_text import merge_usage, run_merge
+from sessions_merge_apply import apply_merge
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
@@ -482,7 +485,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'reach':
         return run_reach(root, env, now, args.to, as_json=args.json)
     if args.command == 'merge':
-        return run_merge(root, env, now, args)
+        return apply_merge(root, env, now, args, args.plan) if args.apply else run_merge(root, env, now, args)
     if args.command == 'here':
         return run_here(root, env, now, as_json=args.json)
     if args.command == 'asked':
@@ -1245,7 +1248,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
-          sessions_merge, sessions_merge_fold, sessions_merge_text)
+          sessions_merge, sessions_merge_fold, sessions_merge_text, sessions_merge_apply)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

@@ -35,10 +35,13 @@ CONTINUE = "to continue a source's transcript instead, run this merge in that so
 SIZES = '{name}: transcript {transcript}, handoff note {handoff}'
 CONTEXT = ', last context {k}k'  # SIZES' tail when the transcript's last request is known (spec M8)
 EMPTIED = 'space {space} emptied'
-SNAPSHOT = ('snapshot: --apply first copies the database to {folder}/pre-merge-{target}-<stamp>.db and each file it '
-            'changes to {folder}/pre-merge-{target}-<stamp>/ (the copy may be a moment older than the merged state)')
-SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply copies each file it still changes to '
-                  '{folder}/pre-merge-{target}-<stamp>/')
+SNAPSHOT_STAMP = '%Y%m%dT%H%M%SZ'  # apply's snapshot stamp: UTC, safe in file names (task 9)
+STAMP_SHOWN = '<YYYYMMDDTHHMMSSZ>'  # SNAPSHOT_STAMP's shape, as the dry run shows it
+SNAPSHOT = ('snapshot: --apply first copies the database to {folder}/pre-merge-{target}-' + STAMP_SHOWN + '.db and '
+            'each file it changes to {folder}/pre-merge-{target}-' + STAMP_SHOWN + '/ (UTC; the copy may be a moment '
+            'older than the merged state)')
+SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply copies each file it still changes into '
+                  "the first apply's folder, {folder}/pre-merge-{target}-" + STAMP_SHOWN + '/ (UTC)')
 CHECK_ALONE = 'merge --check takes no {flag}'
 LAST_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
 NOT_BUILT = 'merge {flag}: not built yet'
@@ -274,7 +277,8 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
 
 def run_merge(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`merge`: fold closed sessions into the calling one. Dry run by default: prints the plan, exit 0 when nothing
-    refuses, else 1 (the refusals printed, none raised). --apply (task 9) and --check (task 10): not built yet.
+    refuses, else 1 (the refusals printed, none raised). --apply: sessions.py sends it to apply_merge (task 9, a
+    higher part). --check (task 10): not built yet.
     --check with a merge's own words: exit 2 naming the first (the parser lets them through)."""
     if args.check:
         given = (('--from', args.sources), ('--name', args.name), ('--note', args.note), ('--space', args.space))
@@ -282,8 +286,8 @@ def run_merge(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
         if flag is not None:
             print(CHECK_ALONE.format(flag=flag))
             return 2
-    if args.apply or args.check:
-        print(NOT_BUILT.format(flag='--apply' if args.apply else '--check'))
+    if args.check:
+        print(NOT_BUILT.format(flag='--check'))
         return 2
     caller = _session_caller(root, env, writes=False)
     directory = build_directory(config_root(env), env, now, state_of=process_state, caller=caller)

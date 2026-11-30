@@ -5,8 +5,8 @@ calls it. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
@@ -177,18 +177,21 @@ def _read(conn: store.Connection, records: list[store.MergeRecord], data: object
 
 
 def db_proof(conn: store.Connection, record: store.MergeRecord, before: dict | None, data: dict | None = None,
-             live: set[str] | None = None) -> list[str]:
+             live: set[str] | None = None, known: Iterable[str] = ()) -> list[str]:
     """Spec M10's failures for one merge record, a line each naming table, row and reference; [] = proved.
     `before` (apply, inside its transaction): every party's open counts as the planner took them (`MergePlan.counts`
     shape); the target's now must equal their sum, and the agreement is skipped: apply writes it after commit (spec
     M5), so its Spaces still list the sources. `before` None (merge --check, the board): no equation, Spaces read.
     `data`: the coordinator's record (None: read from the database). `live`: names live sessions go by, titles
-    included (a caller holding the directory passes them; None: sessions.name only)."""
+    included (a caller holding the directory passes them; None: sessions.name only). `known`: conversation ids that
+    resolve though no row holds them yet: apply's caller after a /clear, the target not yet written under it (task 9:
+    a plan item named NEW under that id is the target's, never an orphan)."""
     with store.classified(conn.path):
         lines = _count_lines(conn, record.target, before) if before is not None else []
         reading = _read(conn, [*store.merge_records(conn), record],
                         data if data is not None else store.read_coordinator(conn),
                         _spaces_of(conn) if before is None else (), live)
+        reading = replace(reading, known=reading.known | frozenset(known))
         return lines + _orphans(conn, record, reading)
 
 
