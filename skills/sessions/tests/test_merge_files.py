@@ -154,6 +154,41 @@ def test_line_ends_kept(tmp_path):
     assert changed(plan(tmp_path)) == {path: '# Rules\r\n- Mixing -> effects\r\n'}
 
 
+def crlf(path):
+    """The file with every line end CRLF, as with_spaces on Windows, git's autocrlf or a hand edit leaves it."""
+    return put(path, path.read_bytes().decode('utf-8').replace('\r\n', '\n').replace('\n', '\r\n'))
+
+
+def test_crlf_agreement_planned_as_lf_and_kept_crlf(tmp_path):
+    audio = Space('Audio', 'sound and music.', ('SFX',), ('Audio',))
+    board(tmp_path, GAME, audio, part='## This project\n\n- Mixing -> SFX\n')
+    as_lf = changed(plan(tmp_path, sources=[SFX], space='Game'))[agreement(tmp_path)]
+    path = crlf(agreement(tmp_path))
+    before = path.read_bytes().decode('utf-8')
+    assert plan(tmp_path, sources=[SFX]).refusals == [
+        merge_files.SPACE_EMPTIED.format(space='Audio', folders='Audio')]
+    chosen = plan(tmp_path, sources=[SFX], space='Game')
+    assert chosen.refusals == []
+    change, = chosen.changes
+    assert change.before == before  # exact bytes: apply compares the file with them
+    assert change.after == as_lf.replace('\n', '\r\n') and '\n' not in change.after.replace('\r\n', '')
+    assert '- Mixing -> effects\r\n' in change.after
+    assert sessions.parse_spaces(sessions._spaces_part(change.after.replace('\r\n', '\n'))).spaces == (
+        Space('Game', GAME.purpose, ('effects', 'ships'), GAME.folders, ('guns', 'SFX', 'sound')),
+        Space('Audio', audio.purpose, (), audio.folders))
+
+
+def test_mixed_line_ends_refused_when_the_file_would_change(tmp_path):
+    folder = board(tmp_path)
+    path = put(folder / 'CLAUDE.md', '# Rules\r\n- Mixing -> SFX\n')
+    put(folder / '.claude' / 'rules' / 'style.md', 'Tabs.\r\nSpaces.\n')  # mixed, unchanged: no refusal
+    result = plan(tmp_path)
+    assert result.refusals == [merge_files.MIXED_ENDS.format(path=path.as_posix())]
+    assert result.refusals == [f'{path.as_posix()} mixes CRLF and LF line ends: make them one kind, then run it '
+                               'again.']
+    assert result.changes == []
+
+
 def test_agreement_rewrites_only_its_project_part(tmp_path):
     head = MARK + 'Routing example: -> SFX\n'
     board(tmp_path, head=head, part='## This project\n\n- Mixing -> SFX\n- SFX is loud.\n')
