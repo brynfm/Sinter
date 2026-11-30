@@ -107,10 +107,10 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
     coordinator = project_coordinator(caller.root)
     merged = None if row is not None and row.is_you else _merged_target(directory, row, to)
     if merged is not None:
-        current, receiver = merged
-        if receiver is None or not receiver.is_you:
-            return _merged_reach(caller, directory, coordinator, current, receiver)
-        row, missing = receiver, ''  # the caller's own retired name or merged tab: a message to oneself
+        current, target_row = merged
+        if target_row is None or not target_row.is_you:
+            return _merged_reach(caller, directory, coordinator, current, target_row)
+        row, missing = target_row, ''  # the caller's own retired name or merged tab: a message to oneself
     warm = row.warmth if row is not None else Warmth()
     hand_back = _hands_back(caller, directory, coordinator, row)
     # j312: addresses change at every restart; this is the one to send to now.
