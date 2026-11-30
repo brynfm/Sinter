@@ -102,6 +102,7 @@ class Row:
     record: Record | None = None  # Claude Code's record of it, for the coordinator's numbers
     empty: bool = False  # an empty tab (opened or /clear'd): no transcript, no session file (board truth §6)
     warmth: Warmth = dataclasses.field(default_factory=Warmth)  # whether a message to it re-writes its prompt cache
+    merged_into: str | None = None  # a merged source's tab: its target's conversation id; no name, note MERGED_TAB
 
 
 @dataclasses.dataclass(frozen=True)
@@ -267,6 +268,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                 holders[_key(project)] = None
         return holders[_key(project)]
 
+    merged = merge_lookup(caller.root)
     rows: list[Row] = []
     coordinated: set[str] = set()
     sessions: dict[str, tuple[Record, SessionFile | None]] = {}
@@ -304,10 +306,12 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if name is None and file is not None:
             name = file.name  # no title line at all; a cleared title ('') stays cleared
         _note_rename(renamed, record.session_id, file, name)
+        merged_into = merged.ids.get(record.session_id) if in_own else None  # never takes or keeps the name (R9)
         status = record.status + (f' ({record.waiting_for})' if record.waiting_for else '')
         if state is State.UNVERIFIED:
             status += ', unverified'
-        rows.append(Row(name=name or None, address=record.address, status=status, short_id=record.session_id[:8],
+        rows.append(Row(name=None if merged_into else name or None, address=record.address, status=status,
+                        short_id=record.session_id[:8],
                         session_id=record.session_id, note=file.note if file else None,
                         is_you=caller.own is not None and record.pid == caller.own.pid, changed=changed,
                         folder=project.name or str(project), kind=record.kind,
@@ -315,10 +319,10 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                         waiting_on=file.waiting.on_name if file is not None and file.waiting else None,
                         coordinator=_holds_role(holder_in(project), record), record=record,
                         empty=transcript is None and file is None and record.kind == 'interactive',
-                        warmth=session_warmth(record, transcript, now)))
+                        warmth=session_warmth(record, transcript, now), merged_into=merged_into))
     rows.sort(key=lambda row: (row.name is None, (row.name or row.address or '').casefold()))
     display = {row.session_id: row.name or row.short_id for row in rows}
-    running_names = {row.name.casefold() for row in rows if row.name}
+    running_names = {row.name.casefold() for row in rows if row.name and row.merged_into is None}
     cutoff = now - timedelta(days=NOT_RUNNING_DAYS)
     dormant: list[Dormant] = []
     old: list[Dormant] = []
@@ -334,6 +338,8 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if is_ag(file.session_id):  # spec D2 [I3]: a class of its own, never a closed Claude session
             display.setdefault(file.session_id, file.name or file.session_id[:8])
             continue
+        if file.session_id in merged.ids:
+            continue  # a merged source's record left over: never listed, never a name (j219 R9)
         if file.pid is not None and file.proc_start is not None and any(
                 pid == file.pid and start is not None and _same_start(start, file.proc_start)
                 for pid, start in own_processes):
@@ -364,6 +370,9 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
             coordinator=own_holder is not None and file.session_id == own_holder.holder, transcript_gone=gone))
     for kept in (dormant, old):
         kept.sort(key=lambda entry: (entry.name is None, (entry.name or '').casefold()))
+    rows = [dataclasses.replace(row, note=MERGED_TAB.format(target=display.get(
+        aliases.get(row.merged_into, row.merged_into), row.merged_into[:8]))) if row.merged_into else row
+        for row in rows]
     roles = caller.root / FILES_DIR
     for temp in (roles.glob('*.tmp') if roles.is_dir() else ()):
         with contextlib.suppress(OSError):
@@ -378,7 +387,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in bound}, aliases=aliases,
                      everything=everything, old=old, renamed=renamed, addresses=addresses, antigravity=bound,
-                     merged=merge_lookup(caller.root))
+                     merged=merged)
 
 
 def ag_stand_ins(directory: Directory) -> list[Row]:
@@ -536,8 +545,25 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
     if writes:
-        _claim(caller.root)
+        _claim(caller.root)  # the check below reads in the command's own transaction: one connection (review M4)
+        target = merge_lookup(caller.root).ids.get(caller.session_id)
+        if target is not None:  # a merged source's tab: its writes would bring the source back (j219 R9)
+            raise Refusal(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
     return caller
+
+
+MERGED_TAB = 'merged into {target}: close this tab'  # a merged source's running tab: its note, and its writes' refusal
+
+
+def merged_target_name(root: Path, project: Path, target: str) -> str:
+    """A merge target named with no Directory at hand: its conversation's title, else its record's name, else the
+    id's start."""
+    transcript = find_transcript(root, target)
+    name = read_title(transcript, target) if transcript else None
+    if not name:
+        file = load_session_files(project).get(target)
+        name = file.name if file is not None else None
+    return name or target[:8]
 
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".'

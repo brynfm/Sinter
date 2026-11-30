@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from sessions_base import FILES_DIR, _parse_moment, process_state, record_state, Refusal, State
-from sessions_directory import find_caller, _terminal_caller
+from sessions_files import merge_lookup
+from sessions_directory import find_caller, merged_target_name, _terminal_caller
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_claude_md import PYTHON
 
@@ -209,10 +210,14 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
         return 0
     records = find_caller(root, env, need_records=False).records
     running = {record.session_id for record in records if record_state(record, state_of) != State.GONE}
+    merged = merge_lookup(project).ids  # a merged source never comes back (j219 R9)
     waiting = []
     for row in rows:
         if row['id'] in running:
             print(f'{_restore_label(row)}: running already, skipped')
+        elif str(row['id']) in merged:
+            target = merged_target_name(root, project, merged[str(row['id'])])
+            print(f'{_restore_label(row)}: merged into {target}, skipped')
         else:
             waiting.append(row)
     waiting = ([row for row in waiting if row.get('coordinator') is not True]
