@@ -25,8 +25,19 @@ const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `$
 // Whether `dir` lies in a shared tree set up for /sessions: the first folder up holding `.git` holds the agreement
 // `sessions.py setup` writes, or (j228) a folder above that repository does: a workspace's inner repositories hold
 // none, yet its sessions share their trees. Any style counts: stricter is safe. Outside any repository: false (git
-// refuses there anyway). A `.git` file = linked worktree, one agent's own copy, not the shared tree: false (M12b).
+// refuses there anyway). A `.git` file: its `gitdir:` line decides (sharedGitFile).
 const AGREEMENT = '.claude/rules/sessions.md'
+// A `.git` file's first line `gitdir: <path>`: a `/worktrees/` segment = linked worktree, one agent's own copy, not the
+// shared tree: false (M12b; checked first, a submodule's worktree names both). A `/modules/` segment = git submodule,
+// shared like a `.git` folder (j234). Anything else: false. An unreadable file throws: the caller logs, fails open.
+const BACKSLASH = String.fromCharCode(92)
+const segment = (name: string) => new RegExp(`(^|/)${name}(/|$)`)
+const sharedGitFile = async ($: EngineInterface, path: string): Promise<boolean> => {
+  const first = (await $.fs.read(path)).split('\n')[0]
+  const gitdir = /^gitdir:\s*(.+?)\s*$/.exec(first)?.[1].split(BACKSLASH).join('/') // Windows may write `..\.git\modules\x`
+  if (gitdir === undefined || segment('worktrees').test(gitdir)) return false
+  return segment('modules').test(gitdir)
+}
 const parent = (d: string) => {
   const up = d.replace(/\/[^/]*$/, '')
   return up === d || up === '' ? undefined : up
@@ -37,8 +48,9 @@ const sessionsProject = async ($: EngineInterface, dir: string): Promise<boolean
   let value = false
   let repo: string | undefined
   for (let d: string | undefined = dir; d !== undefined; d = parent(d)) {
-    if (await $.fs.exists(join(d, '.git'))) {
-      repo = (await $.fs.stat(join(d, '.git'))).kind === 'dir' ? d : undefined
+    const git = join(d, '.git')
+    if (await $.fs.exists(git)) {
+      repo = (await $.fs.stat(git)).kind === 'dir' || (await sharedGitFile($, git)) ? d : undefined
       if (repo !== undefined) value = await $.fs.exists(join(d, AGREEMENT))
       break
     }

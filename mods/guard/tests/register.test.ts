@@ -31,18 +31,44 @@ const DISK = new Map<string, 'file' | 'dir'>([
   [`${WORKSPACE}/Inner/src`, 'dir'],
   [`${WORKSPACE}/Inner/.claude/worktrees/agent/.git`, 'file'],
   [`${LONE}/Inner/.git`, 'dir'],
+  // j234: inner repositories whose `.git` is a file; GIT_FILES holds each one's text.
+  [`${WORKSPACE}/Sub/.git`, 'file'],
+  [`${WORKSPACE}/Sub/src`, 'dir'],
+  [`${WORKSPACE}/SubWin/.git`, 'file'],
+  [`${WORKSPACE}/Tree/.git`, 'file'],
+  [`${WORKSPACE}/SubTree/.git`, 'file'],
+  [`${WORKSPACE}/Junk/.git`, 'file'],
+  [`${WORKSPACE}/Unread/.git`, 'file'],
+  [`${LONE}/Sub/.git`, 'file'],
+  [`${LONE}/Sub/.claude/rules/sessions.md`, 'file'],
+  [`${LONE}/Bare/.git`, 'file'],
   ['/home/robin/proj/.git', 'dir'],
   ['/home/robin/proj/.claude/rules/sessions.md', 'file'],
 ])
 
-type World = { cwd?: string; diskFails?: boolean; linux?: boolean; texts?: Record<string, string> } // texts: files fs.read finds, by path
+// What each `.git` file says (j234). A submodule's names its folder under the parent's `.git/modules/`, a linked
+// worktree's one under `.git/worktrees/` (a submodule's own worktree: both). `${WORKSPACE}/Unread/.git` has none: unreadable.
+const GIT_FILES: Record<string, string> = {
+  [`${ACME}/.worktrees/agent/.git`]: `gitdir: ${ACME}/.git/worktrees/agent\n`,
+  [`${WORKSPACE}/Inner/.claude/worktrees/agent/.git`]: `gitdir: ${WORKSPACE}/Inner/.git/worktrees/agent\n`,
+  [`${WORKSPACE}/Sub/.git`]: 'gitdir: ../.git/modules/sub\n',
+  [`${WORKSPACE}/SubWin/.git`]: ['gitdir: ..', '.git', 'modules', 'SubWin\r\n'].join(BACKSLASH),
+  [`${WORKSPACE}/Tree/.git`]: 'gitdir: C:/w/.git/worktrees/agent-1\n',
+  [`${WORKSPACE}/SubTree/.git`]: `gitdir: ${WORKSPACE}/.git/modules/sub/worktrees/a\n`,
+  [`${WORKSPACE}/Junk/.git`]: 'not a gitdir line\ngitdir: ../.git/modules/junk\n',
+  [`${LONE}/Sub/.git`]: 'gitdir: ../.git/modules/Sub\n',
+  [`${LONE}/Bare/.git`]: 'gitdir: ../.git/modules/Bare\n',
+}
+
+// texts: files fs.read finds, by path, beside GIT_FILES. failsAbove: fs.exists fails for paths outside that folder only.
+type World = { cwd?: string; diskFails?: boolean; failsAbove?: string; linux?: boolean; texts?: Record<string, string> }
 
 // The engine hands these hooks Windows paths (backslashes); the fake disk compares forward-slash ones.
 const slashes = (path: string) => path.split(BACKSLASH).join('/')
 
 // The test's hooks sit beneath the guard: the engine's nouns it reads, and the tool itself. Reaching the tool
 // means the guard let the call through; `seen` lists those calls, `writes` what the guard wrote to disk.
-const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false, texts }: World = {}) => {
+const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false, failsAbove, texts }: World = {}) => {
   const seen: string[] = []
   const writes: { path: string; text: string }[] = []
   mock.env(on, linux ? { HOME: '/home/robin' } : { USERPROFILE: ROBIN_HOME.split('/').join(SEP) })
@@ -52,6 +78,7 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
   on('session.cwd', () => ({ value: cwd }))
   on('fs.exists', ($, e) => {
     if (diskFails) return { deny: 'disk unavailable' }
+    if (failsAbove !== undefined && !onDisk(e.path).startsWith(`${failsAbove}/`)) return { deny: 'disk unavailable above' }
     return { value: DISK.has(onDisk(e.path)) }
   })
   on('fs.stat', ($, e) => {
@@ -59,12 +86,11 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
     if (diskFails || kind === undefined) return { deny: 'ENOENT' }
     return { value: { kind, size: 0, mtimeMs: 0, isLink: false } }
   })
-  if (texts) {
-    on('fs.read', ($, e) => {
-      const text = texts[onDisk(e.path)]
-      return text === undefined ? { deny: 'ENOENT' } : { value: text }
-    })
-  }
+  const files = { ...GIT_FILES, ...texts }
+  on('fs.read', ($, e) => {
+    const text = files[onDisk(e.path)]
+    return text === undefined ? { deny: 'ENOENT' } : { value: text }
+  })
   on('fs.write', ($, e) => {
     writes.push({ path: slashes(e.path), text: e.text })
     return { value: undefined }
@@ -214,6 +240,47 @@ test("a linked worktree of a workspace's inner repository keeps the git rules of
   const { seen } = world(on, { cwd: `${WORKSPACE}/Inner/.claude/worktrees/agent` })
   await $.tool.call({ tool: 'Bash', command: 'git add -A' })
   expect(seen).toEqual(['git add -A'])
+})
+
+// j234: a git submodule's `.git` is a file too; its gitdir line, not the file, tells it from an agent's own copy.
+test("a submodule of a workspace (its .git file names .git/modules/) takes the agreement above", async ($, on) => {
+  const { seen } = world(on, { cwd: `${WORKSPACE}/Sub/src` })
+  const swept = await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  const backslashed = await $.tool.call({ tool: 'Bash', command: `git -C ${WORKSPACE}/SubWin add -A` })
+  expect(swept.deny).toContain('guard G2')
+  expect(backslashed.deny).toContain('guard G2')
+  expect(seen).toEqual([])
+})
+
+test('a submodule holding its own agreement applies the git rules; one with none above keeps them off', async ($, on) => {
+  const { seen } = world(on, { cwd: `${LONE}/Sub` })
+  const own = await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  await $.tool.call({ tool: 'Bash', command: `git -C ${LONE}/Bare add -A` })
+  expect(own.deny).toContain('guard G2')
+  expect(seen).toEqual([`git -C ${LONE}/Bare add -A`])
+})
+
+test("a .git file naming .git/worktrees/, a submodule's own worktree included, or no gitdir line keeps the rules off", async ($, on) => {
+  const { seen } = world(on, { cwd: WORKSPACE })
+  const commands = ['Tree', 'SubTree', 'Junk'].map(name => `git -C ${WORKSPACE}/${name} add -A`)
+  for (const command of commands) await $.tool.call({ tool: 'Bash', command })
+  expect(seen).toEqual(commands)
+})
+
+test('a .git file it cannot read lets the command through, and logs it', async ($, on) => {
+  const { seen, writes } = world(on, { cwd: `${WORKSPACE}/Unread` })
+  await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(seen).toEqual(['git add -A'])
+  expect(writes.map(w => w.path)).toEqual([`${ROBIN_HOME}/.claude/mods/guard-errors.log`])
+})
+
+// j228 review W13: the walk past an inner repository reads folders above it; a disk failing only there fails open too.
+test('a disk failing only above an inner repository lets the command through, and logs it', async ($, on) => {
+  const { seen, writes } = world(on, { cwd: `${WORKSPACE}/Inner/src`, failsAbove: `${WORKSPACE}/Inner` })
+  await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(seen).toEqual(['git add -A'])
+  expect(writes.map(w => w.path)).toEqual([`${ROBIN_HOME}/.claude/mods/guard-errors.log`])
+  expect(writes[0].text).toContain('disk unavailable above')
 })
 
 test('a workspace repository with its own agreement still applies the git rules', async ($, on) => {
