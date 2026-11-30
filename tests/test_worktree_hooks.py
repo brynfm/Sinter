@@ -351,11 +351,18 @@ WORKSPACE_REFUSAL = ('is a workspace folder: a copy of it holds none of its repo
                      'the agent works in (go names it), then start the agent again.')
 
 
+MARK = '<!-- /sessions agreement for: Robin -->'  # an agreement's first line (sessions_base AGREEMENT_MARK)
+NL = chr(10)
+CR = chr(13)
+WORKSPACE_TEXT = NL.join([MARK, 'Style: workspace', '# Working with the other sessions', ''])
+
+
 def agreement(root: Path, text: str = '# Working with the other sessions\n') -> None:
-    """The sessions agreement a board or project carries: `.claude/rules/sessions.md`."""
+    """The sessions agreement a board or project carries: `.claude/rules/sessions.md`, written as given (no newline
+    translation: a CRLF case is CRLF on disk)."""
     rules = root / '.claude' / 'rules'
     rules.mkdir(parents=True, exist_ok=True)
-    (rules / 'sessions.md').write_text(text, encoding='utf-8')
+    (rules / 'sessions.md').write_bytes(text.encode('utf-8'))
 
 
 def inner_repo(parent: Path, name: str) -> Path:
@@ -382,8 +389,14 @@ def assert_workspace_refused(workspace: Path, name: str) -> None:
 
 
 def test_create_refuses_a_workspace_root_with_a_style_line_and_makes_nothing(repo):
-    agreement(repo, '# Working with the other sessions\n\nStyle: workspace\n\nMore text.\n')
+    agreement(repo, WORKSPACE_TEXT)
     assert_workspace_refused(repo, 'agent-w1')
+
+
+def test_create_makes_the_tree_when_the_style_line_is_not_right_after_the_agreements_first_line(repo):
+    """j231 review M1 (W20): the sessions code reads line 2 alone; a `Style: workspace` line further down is text."""
+    agreement(repo, NL.join([MARK, '# Working with the other sessions', '', 'Style: workspace', '']))
+    assert made(repo, 'agent-w6').is_dir() and 'worktree-agent-w6' in branches(repo)
 
 
 def test_create_makes_the_tree_at_an_old_workspace_root_without_a_style_line_as_today(repo):
@@ -403,15 +416,22 @@ def test_create_makes_the_tree_in_a_project_holding_reference_clones_and_no_styl
 
 
 def test_create_refuses_resume_by_name_of_a_tree_left_at_a_workspace_root(repo):
-    agreement(repo, 'Style: workspace\n')
+    agreement(repo, WORKSPACE_TEXT)
     path = repo / '.claude' / 'worktrees' / 'agent-w3'
     git(repo, 'worktree', 'add', '-q', '-b', 'worktree-agent-w3', str(path), 'HEAD')
+    (path / 'work.txt').write_text('uncommitted\n', encoding='utf-8')
+    before = (git(repo, 'rev-parse', 'worktree-agent-w3'), git(repo, 'worktree', 'list', '--porcelain'),
+              sorted(entry.name for entry in path.iterdir()))
     done = create(repo, 'agent-w3')
     assert done.returncode == 1 and done.stdout == b'' and WORKSPACE_REFUSAL in done.stderr.decode('utf-8')
+    # j231 review M2 (W21): the tree folder, its files, its branch and git's entry for it left as they were
+    after = (git(repo, 'rev-parse', 'worktree-agent-w3'), git(repo, 'worktree', 'list', '--porcelain'),
+             sorted(entry.name for entry in path.iterdir()))
+    assert after == before and (path / 'work.txt').read_text(encoding='utf-8') == 'uncommitted\n'
 
 
 def test_create_makes_the_tree_in_an_inner_repository_of_a_workspace_as_today(repo):
-    agreement(repo, 'Style: workspace\n')
+    agreement(repo, WORKSPACE_TEXT)
     app = inner_repo(repo, 'app')
     inner_repo(repo, 'site')
     agreement(app)  # its own agreement, no repositories below it
@@ -444,12 +464,61 @@ def test_workspace_root_is_marked_by_its_agreements_style_line_alone(tmp_path):
     for name in ('a', 'b', 'c'):
         (root / name / '.git').mkdir(parents=True)
     assert not hook_module.is_workspace_root(str(root))  # repositories below never count
-    agreement(root, 'Style: per project' + chr(10))
-    assert not hook_module.is_workspace_root(str(root))
-    agreement(root, chr(10).join(['Intro.', 'Style: workspace  ', 'More.', '']))
-    assert hook_module.is_workspace_root(str(root))
-    agreement(root, 'Style: workspaces' + chr(10))
-    assert not hook_module.is_workspace_root(str(root))
+    for second, expected in (('Style: per project', False), ('Style: workspace  ', True), ('Style:workspace', True),
+                             ('Style: workspaces', False)):
+        for newline in (NL, CR + NL):  # W21: CRLF on disk reads the same
+            agreement(root, newline.join([MARK, second, 'More.', '']))
+            assert hook_module.is_workspace_root(str(root)) is expected, (second, newline)
+    agreement(root, NL.join(['Intro.', 'Style: workspace', 'More.', '']))
+    assert not hook_module.is_workspace_root(str(root))  # no agreement mark on line 1
+
+
+def sessions_agreement():
+    import sys as system
+    folder = str(Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill')
+    if folder not in system.path:
+        system.path.insert(0, folder)
+    import sessions_agreement as module
+    return module
+
+
+def test_the_hooks_own_style_read_agrees_with_the_sessions_code_on_every_case():
+    """W20 parity: the hook's local mirror (used when the sessions skill cannot load) vs agreement_style."""
+    agreements = sessions_agreement()
+    template = '# Working with the other sessions' + NL + 'Run <script>.' + NL
+    workspace = agreements.render_agreement(template, 'Robin', 'sessions.py', '', style=agreements.WORKSPACE)
+    per_project = agreements.render_agreement(template, 'Robin', 'sessions.py', '## This project' + NL + 'Style: workspace')
+    cases = {
+        'rendered workspace': (workspace, True),
+        'rendered per project, a Style line in its own part': (per_project, False),
+        'rendered workspace, CRLF': (workspace.replace(NL, CR + NL), True),
+        'no space': (NL.join([MARK, 'Style:workspace', '']), True),
+        'indented': (NL.join([MARK, '  Style: workspace', '']), True),
+        'line 4': (NL.join([MARK, 'Text.', '', 'Style: workspace', '']), False),
+        'no mark': (NL.join(['Style: workspace', '']), False),
+        'BOM before the mark': (chr(0xFEFF) + workspace, False),
+        'split over two lines': (NL.join([MARK, 'Style:', 'workspace', '']), False),
+        'mark alone': (MARK, False),
+        'other value': (NL.join([MARK, 'Style: workspaces', '']), False),
+    }
+    hook_module = create_module()
+    for name, (text, expected) in cases.items():
+        assert (agreements.agreement_style(text) == agreements.WORKSPACE) is expected, name
+        assert hook_module.style_is_workspace(text) is expected, name
+
+
+def test_the_hook_reads_the_style_with_the_sessions_code_when_it_loads_else_its_own_mirror(tmp_path):
+    """Design D2: import as worktree-remove.py's build_rule does; a hook copied alone keeps its local read."""
+    beside = create_module()
+    assert beside.workspace_reader() is not beside.style_is_workspace
+    assert beside.workspace_reader()(WORKSPACE_TEXT) is True
+    alone = tmp_path / 'hooks' / 'worktree-create.py'
+    alone.parent.mkdir()
+    shutil.copyfile(CREATE, alone)
+    spec = importlib.util.spec_from_file_location('worktree_create_alone', alone)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.workspace_reader() is module.style_is_workspace
 
 
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
