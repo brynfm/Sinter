@@ -1,6 +1,7 @@
 """A joined Antigravity chat's working verbs (spec D3, D9): `ag status`, `ag inbox`, `ag go`, `ag done`. Go answers by
 Claude go's own decision (sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -273,7 +274,7 @@ def test_go_matches_claude_go(joined, tmp_path, capsys, monkeypatch, state):
     if state == 'held job':
         with sessions._reading(joined) as conn:
             owner = store.key_of(conn, SID_B)
-            name = sessions_ag.owner_name(conn, owner)
+            name = sessions_ag.owner_name(conn, joined, owner)
         assert name in ('ships', SID_B[:8]) and f'({name}, intake)' in out
 
 
@@ -434,3 +435,104 @@ def test_status_to_done_touch_only_the_project(joined, tmp_path, monkeypatch, ca
                      if before.get(path) != after.get(path) and roles not in path.parents)
     assert changed == []
     assert not (tmp_path / 'config' / 'sessions').exists()
+
+
+# -- review findings (fix round) --------------------------------------------------------------------------------------
+
+DAY_TWO = {**DAY, 'id': '2026-10-07T09:00:00Z'}
+DAY_TWO_NOW = NOW + timedelta(days=1)
+OTHER_CHAT = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+
+
+def test_done_a_job_started_on_an_earlier_day(joined, tmp_path, capsys):
+    """Review I1: a cleared go keeps only its day's starts; the job it set aside still counts as started."""
+    first, second = ag_job(joined, 'Map the hull'), ag_job(joined, 'Test the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(2)})
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    opened(tmp_path, day=DAY_TWO, grants={ROW_A: {**ag_grant(1), 'granted': '2026-10-07T09:30:00Z'}})
+    assert sessions.main(['ag', 'go', '--entry', f'j{second}'], ag_env(tmp_path), DAY_TWO_NOW) == 0
+    assert [start['task'] for start in payload(joined)['starts']] == ['Test the hull']
+    capsys.readouterr()
+    assert sessions.main(['ag', 'done', f'j{first}'], ag_env(tmp_path), DAY_TWO_NOW) == 0
+    assert capsys.readouterr().out.startswith(f'Closed j{first}: Map the hull.')
+
+
+def test_names_shown_to_the_chat_hide_private_ones(joined, tmp_path, capsys):
+    """Review I2: a session name the project keeps private reaches the chat as its id's start (R32): the inbox
+    sender, a held STOP's owner, the note's owner."""
+    number = _handover_started(joined, tmp_path, capsys)  # from guns
+    held = ag_job(joined, 'Test the hull')
+    assert sessions.run_job(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, ['new', 'VLAN']) == 0
+    with sessions._reading(joined) as conn:
+        [target] = [row['id'] for row in store.open_jobs(conn, store.key_of(conn, SID_B))]
+    with sessions._writing(joined) as conn:
+        store.set_after(conn, held, [target])
+    (project(tmp_path) / external.PRIVATE_NAMES).write_text(''.join(f'{line}{chr(10)}' for line in
+                                                                    ('guns = a part', 'ships = a boat')),
+                                                            encoding='utf-8')
+    capsys.readouterr()
+    assert ag(tmp_path, 'inbox') == 0
+    out = capsys.readouterr().out
+    assert f'From Claude session {SID_A[:8]} (this project)' in out and 'guns' not in out
+    assert ag(tmp_path, 'go', '--entry', f'j{held}') == 3
+    out = capsys.readouterr().out
+    assert f'j{target} ({SID_B[:8]}, intake)' in out and 'ships' not in out
+    assert ag(tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, 'Done.')) == 0
+    out = capsys.readouterr().out
+    assert f'for {SID_A[:8]}:' in out and 'guns' not in out
+
+
+def test_stuck_on_another_chat_names_it(joined, tmp_path, capsys):
+    """Review M1: stuck on another Antigravity row reads back as that row; here counts no wait on the user."""
+    other = 'antigravity:second'
+    with sessions._writing(joined) as conn:
+        store.add_external(conn, other, STAMP)
+    second = {**ag_env(tmp_path), 'ANTIGRAVITY_CONVERSATION_ID': OTHER_CHAT}
+    assert sessions.main(['ag', 'join', '--role', 'second'], second, NOW) == 0
+    assert ag(tmp_path, 'status', '--stuck', 'needs its map', '--on', other) == 0
+    assert payload(joined)['status']['stuckOn'] == 'ag-' + OTHER_CHAT
+    shown = json.loads(_board_json(tmp_path, capsys))['antigravity']
+    assert f'stuck on {other}: ' in next(row for row in shown if row['name'] == NAME)['status']
+    assert sessions.run_here(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive) == 0
+    assert 'waiting on you' not in capsys.readouterr().out
+
+
+def test_stuck_on_a_session_named_user_is_no_user(joined, tmp_path, capsys):
+    """Review M1: a Claude session named `user` is a session: here never counts it as waiting on the user."""
+    with sessions._writing(joined) as conn:
+        store.write_session(conn, {**sessions_files._payload(None, SID_B), 'name': 'user'}, STAMP)
+    rewrite_row(joined, status={'doing': '', 'next': [], 'stuck': 'needs the map', 'stuckOn': SID_B, 'at': STAMP})
+    capsys.readouterr()
+    assert sessions.run_here(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive) == 0
+    assert 'waiting on you' not in capsys.readouterr().out
+
+
+def test_done_clears_the_doing_line_naming_it(joined, tmp_path, capsys):
+    """Review M2: done clears a doing line that names the closed job."""
+    number = ag_job(joined, 'Map the hull')
+    opened(tmp_path, grants={ROW_A: ag_grant(1)})
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    assert payload(joined)['status']['doing'] == 'Map the hull'
+    assert ag(tmp_path, 'done', f'j{number}') == 0
+    assert (payload(joined)['status'] or {}).get('doing', '') == ''
+
+
+def test_claude_held_stop_builds_the_directory_once(joined, tmp_path, capsys, monkeypatch):
+    """Review M3: Claude go's held STOP names every hold's owner from one directory."""
+    claude = _claude_job(tmp_path, 'Fit the gun')
+    for title in ('VLAN', 'DNS'):
+        assert sessions.run_job(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, ['new', title]) == 0
+    with sessions._reading(joined) as conn:
+        targets = [row['id'] for row in store.open_jobs(conn, store.key_of(conn, SID_B))]
+    with sessions._writing(joined) as conn:
+        store.set_after(conn, claude, targets)
+    built = []
+    real = sessions_go.build_directory
+
+    def counted(*args, **kwargs):
+        built.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sessions_go, 'build_directory', counted)
+    assert sessions.run_go(tmp_path, me(tmp_path), NOW, None, f'j{claude}', state_of=alive) == 3
+    assert len(targets) == 2 and len(built) == 1

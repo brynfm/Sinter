@@ -13,10 +13,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store
-from sessions_base import _age, _one_line, _parse_moment, _stamp
+from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _stamp, STUCK_ON_WORDS
 from sessions_files import load_session_files, _reading, SessionFile
 
-AG_PREFIX = 'ag-'  # an Antigravity row's conversation_id starts so: its harness, no column of its own
 AG_BUSY_STALE_S = 1800  # spec D2 proposal: busy only while seenAt is newer; a long run_command sends no hook event
 STATE_ENV = 'CIDE_AG_STATE'  # the chat state folder, for tests and a moved install; else under ~/.gemini
 OUTSIDE = '(outside, unverified)'  # before a status an Antigravity chat wrote itself
@@ -52,7 +51,8 @@ class AgRow:
     quiet: timedelta | None  # quiet_for
     open: int  # its open jobs
     stuck: str | None = None  # its own stuck line, one line, sanitised; None when it set none
-    stuck_on: str = ''  # with stuck: user, blocked, or the name of the session it waits on
+    stuck_on: str = ''  # with stuck, as kept: user, blocked, or the conversation id it waits on
+    stuck_on_name: str = ''  # stuck_on as shown: user, blocked, or that row's name
 
 
 def is_ag(session_id: str) -> bool:
@@ -117,14 +117,15 @@ def ag_rows(project: Path, env: Mapping[str, str], now: datetime,
         rows.append(AgRow(name=file.name or '', session_id=file.session_id, status=doing or None,
                           seen_at=state.seen_at, busy=busy_now(state, now), quiet=quiet_for(state, now),
                           open=counts[file.session_id], stuck=stuck or None,
-                          stuck_on=_stuck_on_shown(file, files) if stuck else ''))
+                          stuck_on=file.status.stuck_on if file.status is not None and stuck else '',
+                          stuck_on_name=_stuck_on_shown(file, files) if stuck else ''))
     return rows
 
 
 def _stuck_on_shown(file: SessionFile, files: Mapping[str, SessionFile]) -> str:
     """user or blocked, else the waited-on session's name (its id start when it has none)."""
     on = file.status.stuck_on if file.status is not None else ''
-    if on in ('user', 'blocked'):
+    if on in STUCK_ON_WORDS:
         return on
     other = files.get(on)
     return _one_line(store.sanitize(other.name or '')) if other is not None and other.name else on[:8]
@@ -133,7 +134,7 @@ def _stuck_on_shown(file: SessionFile, files: Mapping[str, SessionFile]) -> str:
 def _quoted(row: AgRow) -> str | None:
     """Its own lines, each marked as outside text: doing, then what it is stuck on."""
     parts = ([f'{OUTSIDE} "{row.status}"'] if row.status else []) + (
-        [f'stuck on {row.stuck_on}: {OUTSIDE} "{row.stuck}"'] if row.stuck else [])
+        [f'stuck on {row.stuck_on_name}: {OUTSIDE} "{row.stuck}"'] if row.stuck else [])
     return '; '.join(parts) or None
 
 

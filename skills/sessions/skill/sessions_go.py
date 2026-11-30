@@ -18,7 +18,8 @@ from sessions_agreement import _agreement_owner
 from sessions_coordination import (
     clearance, Coordinator, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text,
     project_coordinator)
-from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller, _waits_on
+from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name, _session_caller,
+                                _waits_on)
 from sessions_day import past_share
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
@@ -219,8 +220,12 @@ def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Cal
     grant = _caller_grant(coordinator, caller, mine) if coordinator is not None else None
     holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
 
+    built: list[Directory] = []  # one directory for every hold's owner, built at the first
+
     def owner_of(conversation: str) -> str:
-        return _owner_name(root, build_directory(root, env, now, caller=caller), conversation)
+        if not built:
+            built.append(build_directory(root, env, now, caller=caller))
+        return _owner_name(root, built[0], conversation)
 
     with _reading(caller.root) as conn:
         key = _own_key(conn, caller, mine, make=False) if conn is not None and mine is not None else None
