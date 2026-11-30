@@ -12,6 +12,10 @@ const BACKSLASH = String.fromCharCode(92)
 const SEP = IS_POSIX_HOST ? '/' : BACKSLASH // the engine's own separator
 const ACME = IS_POSIX_HOST ? '/dev/Acme' : 'C:/Dev/Acme'
 const OTHER = IS_POSIX_HOST ? '/dev/ClaudeSessions' : 'C:/Dev/ClaudeSessions' // a repository not set up for /sessions
+// A workspace: a parent repository holding the agreement, with inner repositories that hold none (j228). LONE: an
+// inner repository with no agreement anywhere above.
+const WORKSPACE = IS_POSIX_HOST ? '/dev/Workspace' : 'C:/Dev/Workspace'
+const LONE = IS_POSIX_HOST ? '/dev/Loose' : 'C:/Dev/Loose'
 const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 const DISK = new Map<string, 'file' | 'dir'>([
   [`${ACME}/.git`, 'dir'],
@@ -21,6 +25,12 @@ const DISK = new Map<string, 'file' | 'dir'>([
   [`${ACME}/.worktrees/agent/.git`, 'file'],
   [`${ACME}/.worktrees/agent/.claude/rules/sessions.md`, 'file'],
   [`${OTHER}/.git`, 'dir'],
+  [`${WORKSPACE}/.git`, 'dir'],
+  [`${WORKSPACE}/.claude/rules/sessions.md`, 'file'],
+  [`${WORKSPACE}/Inner/.git`, 'dir'],
+  [`${WORKSPACE}/Inner/src`, 'dir'],
+  [`${WORKSPACE}/Inner/.claude/worktrees/agent/.git`, 'file'],
+  [`${LONE}/Inner/.git`, 'dir'],
   ['/home/robin/proj/.git', 'dir'],
   ['/home/robin/proj/.claude/rules/sessions.md', 'file'],
 ])
@@ -181,6 +191,36 @@ test("in a linked worktree, an agent's own copy (its .git a file), the git rules
   const { seen } = world(on, { cwd: `${ACME}/.worktrees/agent` })
   await $.tool.call({ tool: 'Bash', command: 'git add -A' })
   expect(seen).toEqual(['git add -A'])
+})
+
+// j228: sessions of a workspace work inside its inner repositories, which hold no agreement of their own.
+test('in an inner repository of a workspace, the agreement above turns the git rules on', async ($, on) => {
+  const { seen } = world(on, { cwd: `${WORKSPACE}/Inner/src` })
+  const swept = await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  const pathless = await $.tool.call({ tool: 'PowerShell', command: 'git commit -am x' })
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m x -- src/new.ts' })
+  expect(swept.deny).toContain('guard G2')
+  expect(pathless.deny).toContain('guard G')
+  expect(seen).toEqual(['git commit -m x -- src/new.ts'])
+})
+
+test('an inner repository with no agreement anywhere above keeps the git rules off', async ($, on) => {
+  const { seen } = world(on, { cwd: `${LONE}/Inner` })
+  await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(seen).toEqual(['git add -A'])
+})
+
+test("a linked worktree of a workspace's inner repository keeps the git rules off", async ($, on) => {
+  const { seen } = world(on, { cwd: `${WORKSPACE}/Inner/.claude/worktrees/agent` })
+  await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(seen).toEqual(['git add -A'])
+})
+
+test('a workspace repository with its own agreement still applies the git rules', async ($, on) => {
+  const { seen } = world(on, { cwd: WORKSPACE })
+  const result = await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(seen).toEqual([])
+  expect(result.deny).toContain('guard G2')
 })
 
 test('on Linux, the engine reporting a / rooted folder: the git rules apply in a /sessions project', async ($, on) => {
