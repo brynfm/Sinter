@@ -137,6 +137,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
     sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
+    sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
 """
 
 from __future__ import annotations
@@ -209,6 +210,7 @@ import sessions_land_state
 import sessions_land_run
 import sessions_land
 import sessions_merge
+import sessions_merge_text
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -251,6 +253,7 @@ from sessions_batch import run_batch_command
 from sessions_land import run_land
 from sessions_board import run_board, run_close_ask, run_here, run_state
 from sessions_reach import run_reach
+from sessions_merge_text import merge_usage, run_merge
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
@@ -474,6 +477,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_state(root, env, args.session)
     if args.command == 'reach':
         return run_reach(root, env, now, args.to, as_json=args.json)
+    if args.command == 'merge':
+        return run_merge(root, env, now, args)
     if args.command == 'here':
         return run_here(root, env, now, as_json=args.json)
     if args.command == 'asked':
@@ -1031,6 +1036,17 @@ def build_parser() -> argparse.ArgumentParser:
                                                       'uds:<its pipe>, or the start of its id (eight or more characters)')
     reaching.add_argument('--json', action='store_true', help='the answer as data: allow, id, name, cold, idleMinutes, '
                                                               'context, why')
+    merging = commands.add_parser('merge', help='fold closed sessions into this one: a dry run; --apply only on the '
+                                                "user's own word typed in this window")
+    merging.add_argument('--from', dest='sources', action='append', metavar='NAME',
+                         help='a session to fold in: its name or the start of its id; repeat for more')
+    merging.add_argument('--name', help="this session's name after the merge (needed when it has no title)")
+    merging.add_argument('--note', help="this session's note after the merge (needed when a source has one)")
+    merging.add_argument('--space', help="the space that takes it when a source's space would be left empty")
+    merge_step = merging.add_mutually_exclusive_group()
+    merge_step.add_argument('--apply', action='store_true', help="do it, with --plan (only on the user's word)")
+    merge_step.add_argument('--check', action='store_true', help='check every merge record: orphans, mentions left')
+    merging.add_argument('--plan', help='the plan id the dry run printed')
     adopting = commands.add_parser('adopt', help="take over a closed session's role in this conversation (only on the "
                                                  "user's word)")
     adopting.add_argument('session', help='the closed session: its name, or the start of its id')
@@ -1172,6 +1188,8 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
     args = parser.parse_args(argv)
     if args.command == 'key' and args.session is not None and args.action is None:
         parser.error('key <session> needs on or off')
+    if args.command == 'merge' and (problem := merge_usage(args)) is not None:
+        parser.error(problem)
     root = config_root(env)
     as_json = getattr(args, 'json', False)
 
@@ -1223,7 +1241,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
-          sessions_merge)
+          sessions_merge, sessions_merge_text)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
