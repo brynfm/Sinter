@@ -1,0 +1,263 @@
+"""Tests for merge's proof (j219 task 7, spec 2026-11-30 M10): the count equation and the three orphan kinds, each
+seeded and named by its line; a clean merge passes; a record whose target has no row is skipped. One database in a
+temp folder, one write transaction, rolled back."""
+import pytest
+
+import sessions_merge_proof as proof
+import sessions_store as store
+from sessions_agreement import _assemble, render_spaces, Space
+from sessions_merge import _counts as planner_counts
+
+STAMP = '2026-11-30T10:00:00Z'
+TARGET_ID = 'aaaaaaaa-0000-4000-8000-000000000001'
+SOURCE_ID = 'bbbbbbbb-0000-4000-8000-000000000002'
+SOURCE_FORMER = 'cccccccc-0000-4000-8000-000000000003'
+OTHER_ID = 'dddddddd-0000-4000-8000-000000000004'
+STRANGER = 'eeeeeeee-0000-4000-8000-000000000005'  # no session, former id or record holds it
+SPARE_ID = 'ffffffff-0000-4000-8000-000000000006'
+HEAD = '<!-- /sessions agreement for: Robin -->\n# Working with the other sessions\n'
+
+
+@pytest.fixture
+def root(tmp_path):
+    return tmp_path / 'effects-project'
+
+
+@pytest.fixture
+def conn(root):
+    connection = store.connect(root / '.claude' / 'session-roles' / store.DB_NAME)
+    store.begin_write(connection)
+    store.create(connection)
+    yield connection
+    store.rollback(connection)
+    connection.close()
+
+
+def session(conn, sid, name, has_file=1):
+    return conn.execute('INSERT INTO sessions (conversation_id, name, has_file) VALUES (?, ?, ?)',
+                        (sid, name, has_file)).lastrowid
+
+
+def job(conn, owner, title, origin='request', owner_name=None, origin_from=None, closed=False):
+    return conn.execute('INSERT INTO jobs (owner, title, text, origin, origin_from, owner_name, created_at, closed_at, '
+                        'closed_how) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (owner, title, title, origin, origin_from, owner_name, STAMP, STAMP if closed else None,
+                         'done' if closed else None)).lastrowid
+
+
+def ask(conn, owner, number):
+    return conn.execute('INSERT INTO asks (session, id, run, why, at) VALUES (?, ?, ?, ?, ?)',
+                        (owner, number, '', 'Which mix?', STAMP)).lastrowid
+
+
+def agreement(root, *spaces, newline='\n'):
+    path = root / '.claude' / 'rules' / 'sessions.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_assemble(HEAD, render_spaces(spaces)).replace('\n', newline).encode('utf-8'))
+
+
+def coordinator_data(**changes):
+    """Every part the proof reads, each naming an id that resolves: through sessions, former_ids or the record."""
+    data = {'holder': OTHER_ID, 'grants': {TARGET_ID: {'count': 1, 'name': 'effects'}},
+            'parks': {SOURCE_FORMER: {'by': 'coordinator', 'since': STAMP, 'reason': 'Waits for the score.'}},
+            'plan': [{'id': 'p1', 'sessionId': SOURCE_ID, 'name': 'effects', 'state': 'pending', 'tasks': 'j1'}],
+            'triage': {TARGET_ID: {'date': '2026-11-30', 'count': 2}}}
+    data.update(changes)
+    return data
+
+
+def record_of(conn, target, source, before, names=('SFX',)):
+    sources = [{'ids': [SOURCE_ID, SOURCE_FORMER], 'old_id': source, 'name': 'SFX', 'registered': 'SFX',
+                'note': 'Sound effects.', 'wait': None, 'doing': '', 'stuck': '', 'stuck_job': None, 'extra': None,
+                'ask_map': {}, 'handoff': None}]
+    number = store.record_merge(conn, target, 'effects', 'plan01', 'backup/pre-merge.db', before, sources,
+                                list(names), STAMP)
+    return next(record for record in store.merge_records(conn) if record.id == number)
+
+
+def merged(conn, lose=None):
+    """SFX folded into effects as the fold does (owner_name NEW on open jobs, asks carried, `_merge`); `lose`: what
+    a faulty fold drops on the way."""
+    target, source = session(conn, TARGET_ID, 'effects'), session(conn, SOURCE_ID, 'SFX')
+    session(conn, OTHER_ID, 'VFX')
+    conn.execute('INSERT INTO former_ids (conversation_id, session, position) VALUES (?, ?, 0)', (SOURCE_FORMER, source))
+    job(conn, target, 'Mix the trailer', owner_name='effects')
+    job(conn, source, 'Cut the explosions', owner_name='SFX')
+    handover = job(conn, source, 'Layer the rain', origin='handover', owner_name='SFX', origin_from=target)
+    job(conn, source, 'Old cue', owner_name='SFX', closed=True)
+    ask(conn, target, 1)
+    ask(conn, source, 2)
+    store.write_coordinator(conn, coordinator_data(), STAMP)
+    before = planner_counts(conn, [target, source])
+    conn.execute('UPDATE jobs SET owner_name = ? WHERE owner = ? AND closed_at IS NULL', ('effects', source))
+    if lose == 'job':
+        conn.execute("UPDATE jobs SET closed_at = ?, closed_how = 'dropped' WHERE id = ?", (STAMP, handover))
+    if lose != 'ask':
+        conn.execute('UPDATE asks SET session = ? WHERE session = ?', (target, source))
+    store._merge(conn, source, target, STAMP, set_aside_all=True)
+    return target, source, before, record_of(conn, target, source, before)
+
+
+def test_clean_record_passes(conn, root):
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects',), former=('SFX',)))
+    target, _, before, record = merged(conn)
+    assert record.counts == before == {str(target): {'request': 1, 'asks': 1},
+                                       str(record.sources[0]['old_id']): {'handover': 1, 'request': 1, 'asks': 1}}
+    assert proof.db_proof(conn, record, before) == []  # apply's call: the database's coordinator record read
+    assert proof.db_proof(conn, record, before, coordinator_data()) == []
+    assert proof.db_proof(conn, record, None) == []  # merge --check's call: Spaces read too
+    assert proof.merge_orphan_count(conn) == 0
+
+
+@pytest.mark.parametrize('lose, line', [
+    ('job', 'counts: target {target} holds 0 open handover jobs, the parties held 1'),
+    ('ask', 'counts: target {target} holds 1 open asks, the parties held 2'),
+])
+def test_counts_equation_detects_a_missing_job(conn, lose, line):
+    target, _, before, record = merged(conn, lose=lose)
+    assert proof.db_proof(conn, record, before) == [line.format(target=target)]
+    assert proof.db_proof(conn, record, None) == []  # no before-counts: no equation
+
+
+def test_counts_equation_detects_an_added_job(conn):
+    target, _, before, record = merged(conn)
+    job(conn, target, 'Made by the fold')
+    assert proof.db_proof(conn, record, before) == [
+        f'counts: target {target} holds 3 open request jobs, the parties held 2']
+
+
+def _waits(conn, owner, on):
+    return conn.execute('INSERT INTO waits (session, on_session, on_id, on_name, job, then_text, since) '
+                        'VALUES (?, ?, ?, ?, ?, ?, ?)', (owner, on, SOURCE_ID, 'SFX', 'Mix', 'Test it', STAMP)).lastrowid
+
+
+SEEDS = {  # each leaves one integer reference to the folded source's old row: (table, column, the row's rowid)
+    'jobs.owner': lambda conn, target, source: ('jobs', 'owner', job(conn, source, 'Left behind')),
+    'jobs.origin_from': lambda conn, target, source: (  # owned by VFX: the target's counts stay as they were
+        'jobs', 'origin_from', job(conn, store.key_of(conn, OTHER_ID), 'From SFX', origin='handover',
+                                   origin_from=source)),
+    'waits.session': lambda conn, target, source: ('waits', 'session', _waits(conn, source, target)),
+    'waits.on_session': lambda conn, target, source: (
+        'waits', 'on_session', _waits(conn, store.key_of(conn, OTHER_ID), source)),
+    'asks.session': lambda conn, target, source: ('asks', 'session', ask(conn, source, 5)),
+    'ask_answers.session': lambda conn, target, source: ('ask_answers', 'session', conn.execute(
+        'INSERT INTO ask_answers (session, id, text, at, by) VALUES (?, 5, ?, ?, ?)',
+        (source, 'Yes', STAMP, 'coordinator')).lastrowid),
+    'projects.lead': lambda conn, target, source: ('projects', 'lead', conn.execute(
+        'INSERT INTO projects (name, lead, start, created_at) VALUES (?, ?, ?, ?)',
+        ('Trailer', source, '2026-11-30', STAMP)).lastrowid),
+    'starts.session': lambda conn, target, source: ('starts', 'session', conn.execute(
+        'INSERT INTO starts (session, position, day, task, at, started_by) VALUES (?, 0, ?, ?, ?, ?)',
+        (source, '2026-11-30', 'Mix', STAMP, 'go')).lastrowid),
+    'former_ids.session': lambda conn, target, source: ('former_ids', 'session', conn.execute(
+        'INSERT INTO former_ids (conversation_id, session, position) VALUES (?, ?, 0)', (SPARE_ID, source)).lastrowid),
+    'merged_sessions.target': lambda conn, target, source: ('merged_sessions', 'target', conn.execute(
+        "INSERT INTO merged_sessions (name, name_key, target, merge_id) VALUES ('Foley', 'foley', ?, 1)",
+        (source,)).lastrowid),
+    'merges.target': lambda conn, target, source: ('merges', 'target', conn.execute(
+        "INSERT INTO merges (target, counts, sources) VALUES (?, '{}', '[]')", (source,)).lastrowid),
+}
+
+
+@pytest.mark.parametrize('seed', SEEDS)
+def test_integer_reference_without_a_session_row_is_named(conn, seed):
+    target, source, before, record = merged(conn)
+    table, column, row = SEEDS[seed](conn, target, source)
+    line = f'{table} row {row}: {column} {source} has no sessions row'
+    assert proof.db_proof(conn, record, before) == [line]
+    assert proof.db_proof(conn, record, None) == [line]
+
+
+def test_only_open_rows_and_the_records_own_rows_count(conn):
+    target, source, before, record = merged(conn)
+    job(conn, source, 'Closed long ago', closed=True)  # history: a closed row is no orphan
+    conn.execute("INSERT INTO projects (name, lead, start, created_at, closed_at, closed_how) "
+                 "VALUES ('Old trailer', ?, '2026-11-01', ?, ?, 'done')", (source, STAMP, STAMP))
+    job(conn, 999, 'Owned by a row no merge names')  # not this merge's orphan (spec R5: merge records only)
+    assert proof.db_proof(conn, record, before) == []
+
+
+@pytest.mark.parametrize('part, line', [
+    ('grants', 'coordinator grants: key {sid} resolves to no session'),
+    ('parks', 'coordinator parks: key {sid} resolves to no session'),
+    ('plan', 'coordinator plan p2: sessionId {sid} resolves to no session'),
+    ('triage', 'coordinator triage: key {sid} resolves to no session'),
+    ('holder', 'coordinator holder: id {sid} resolves to no session'),
+])
+def test_coordinator_key_resolving_to_no_session_is_named(conn, part, line):
+    target, _, before, record = merged(conn)
+    base = coordinator_data()
+    changes = {
+        'grants': {'grants': {**base['grants'], STRANGER: {'count': 1, 'name': 'Foley'}}},
+        'parks': {'parks': {**base['parks'], STRANGER: {'by': 'self', 'since': STAMP, 'reason': 'Away.'}}},
+        'plan': {'plan': [*base['plan'], {'id': 'p2', 'sessionId': STRANGER, 'name': 'Foley', 'state': 'granted',
+                                          'tasks': 'j2'}]},
+        'triage': {'triage': {**base['triage'], STRANGER: {'date': '2026-11-30', 'count': 1}}},
+        'holder': {'holder': STRANGER},
+    }[part]
+    data = coordinator_data(**changes)
+    assert proof.db_proof(conn, record, before, data) == [line.format(sid=STRANGER)]
+    store.write_coordinator(conn, data, STAMP)
+    if part != 'holder':  # a written holder gets a party row (store.party): it resolves once written
+        assert proof.db_proof(conn, record, None) == [line.format(sid=STRANGER)]
+
+
+@pytest.mark.parametrize('kind', ['job', 'plan', 'space'])
+def test_retired_name_with_no_live_session_is_named(conn, root, kind):
+    target, _, before, record = merged(conn)
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects', 'SFX') if kind == 'space' else ('effects',)))
+    data = coordinator_data()
+    if kind == 'job':
+        row = job(conn, target, 'Stray', owner_name='sfx')
+        line = f'jobs row {row}: owner_name sfx is a retired name, merged into effects'
+    elif kind == 'plan':
+        data['plan'].append({'id': 'p3', 'sessionId': TARGET_ID, 'name': 'SFX', 'state': 'done', 'tasks': 'j1'})
+        line = 'coordinator plan p3: name SFX is a retired name, merged into effects'
+    else:
+        line = 'Spaces Sound: sessions entry SFX is a retired name, merged into effects'
+    assert proof.db_proof(conn, record, None, data) == [line]
+    job(conn, target, 'Done long ago', owner_name='SFX', closed=True)  # history: a closed job keeps its name
+    session(conn, SPARE_ID, 'SFX', has_file=0)  # a party row is no live session
+    assert proof.db_proof(conn, record, None, data) == [line]
+    conn.execute('UPDATE sessions SET has_file = 1 WHERE conversation_id = ?', (SPARE_ID,))
+    assert proof.db_proof(conn, record, None, data) == []  # a live session goes by the name now: it is its
+
+
+def test_spaces_wait_for_the_files_on_apply(conn, root):
+    # Apply proves inside its transaction; the agreement is written after commit (spec M5): its Spaces still list
+    # the sources then, so only the committed path (`before` None) reads them.
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects', 'SFX')))
+    _, _, before, record = merged(conn)
+    assert proof.db_proof(conn, record, before) == []
+    assert proof.db_proof(conn, record, None) == [
+        'Spaces Sound: sessions entry SFX is a retired name, merged into effects']
+
+
+def test_spaces_of_a_crlf_agreement(conn, root):
+    agreement(root, Space('Sound', 'Audio work.', sessions=('effects', 'SFX')), newline='\r\n')
+    assert b'\r\n' in (root / '.claude' / 'rules' / 'sessions.md').read_bytes()
+    _, _, _, record = merged(conn)
+    assert proof.db_proof(conn, record, None) == [
+        'Spaces Sound: sessions entry SFX is a retired name, merged into effects']
+
+
+def test_record_without_target_skipped(conn):
+    target, source, before, record = merged(conn)
+    job(conn, source, 'Left behind')  # this record's one orphan
+    lost = session(conn, SPARE_ID, 'Foley')
+    gone_source = session(conn, STRANGER, 'Ambience')
+    other = store.record_merge(conn, lost, 'Foley', 'plan02', 'backup/pre-merge-2.db', {}, [
+        {'ids': [STRANGER], 'old_id': gone_source}], [], STAMP)
+    job(conn, gone_source, 'Left behind too')
+    conn.execute('DELETE FROM sessions WHERE id IN (?, ?)', (lost, gone_source))
+    skipped = next(found for found in store.merge_records(conn) if found.id == other)
+    assert proof.db_proof(conn, skipped, None)  # it has orphans when proved by hand
+    assert proof.merge_orphan_count(conn) == 1  # but the count skips a record whose target has no row
+
+
+def test_count_names_a_shared_line_once(conn):
+    target, source, before, record = merged(conn)
+    store.record_merge(conn, target, 'effects', 'plan02', 'backup/pre-merge-2.db', {}, [
+        {'ids': [SPARE_ID], 'old_id': 999}], [], STAMP)
+    store.write_coordinator(conn, coordinator_data(grants={STRANGER: {'count': 1, 'name': 'Foley'}}), STAMP)
+    assert proof.merge_orphan_count(conn) == 1  # one stray grant, seen from both records

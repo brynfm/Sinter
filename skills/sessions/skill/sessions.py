@@ -104,6 +104,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_day                day, grant, grants, park; day roll (j68); week-used readings
     sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
+    sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
     sessions_board              board, here, state, close-ask (j169)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -183,6 +184,7 @@ import sessions_fable
 import sessions_external
 import sessions_ag
 import sessions_seen
+import sessions_merge_proof
 import sessions_board
 import sessions_reach
 import sessions_publish
@@ -1239,7 +1241,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_text)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
