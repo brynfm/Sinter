@@ -1,8 +1,11 @@
 """Tests for the merge records in the sessions database (j219 task 1, spec 2026-11-30 M3, M7): schema 18's `merges`
 and `merged_sessions`, their lookups, `_merge` following them, `forget` freeing a target's names, the export."""
+import json
 import os
 import sqlite3
 from datetime import timedelta
+
+import pytest
 
 import sessions
 import sessions_store as store
@@ -166,17 +169,104 @@ def test_key_of_finds_a_merged_conversation(tmp_path):
         assert store.key_of(conn, SID_C) is None
 
 
-def test_export_holds_merge_tables(tmp_path):
+def export_setting(root):
+    """A merge into `effects` whose record holds every kind of thing the export must leave out: conversation ids,
+    sessions row ids (old_id, counts keys), paths, extra, an ask map."""
+    put_file(root, SID_A, 'Effects.', name='effects')
+    with sessions._writing(project(root)) as conn:
+        target = store.key_of(conn, SID_A)
+        held = {**source((SID_B, SID_D), old_id=777), 'note': 'Sound' + chr(0x202E) + ' effects.',
+                'wait': {'onId': SID_C, 'on': 'music', 'job': 'Mix the score'}, 'extra': {'pinned': SID_C},
+                'handoff': f'C:/Users/someone/handoffs/{SID_B}/handoff.md'}
+        number = store.record_merge(conn, target, 'effects', 'plan01', 'C:/Users/someone/backup/merge-plan01.db',
+                                    {str(target): {'request': 1, 'asks': 0}, '777': {'request': 2, 'asks': 1},
+                                     '888': {'asks': 3}}, [held], ['SFX', 'VFX'], STAMP)
+    return number
+
+
+def leaks(text):
+    found = [sid for sid in (SID_A, SID_B, SID_C, SID_D) if sid[:8] in text]
+    return found + [word for word in ('777', '888', 'someone', 'handoff', 'backup', 'pinned', 'ask_map', 'ids',
+                                      'old_id', 'extra', 'snapshot', 'name_key') if word in text]
+
+
+def test_export_merge_objects_hold_names_never_ids(tmp_path):
+    number = export_setting(tmp_path)
+    with sessions._reading(project(tmp_path)) as conn:
+        found = sessions.export_data(conn, NOW, None, None, False)
+        texted = sessions.export_data(conn, NOW, None, None, True)
+    assert sessions.EXPORT_VERSION == 2 == found['schema_version']
+    assert list(found)[-2:] == ['merges', 'merged_sessions']
+    assert found['merges'] == [{
+        'id': number, 'at': STAMP, 'new_name': 'effects', 'plan_id': 'plan01', 'target': 'effects',
+        'names': ['SFX', 'VFX'],
+        'counts': [{'party': 'effects', 'counts': {'request': 1, 'asks': 0}},
+                   {'party': 'SFX', 'counts': {'request': 2, 'asks': 1}}, {'party': None, 'counts': {'asks': 3}}],
+        'sources': [{'name': 'SFX', 'registered': 'SFX'}]}]
+    assert found['merged_sessions'] == [{'name': 'SFX', 'target': 'effects', 'merge_id': number},
+                                        {'name': 'VFX', 'target': 'effects', 'merge_id': number}]
+    assert leaks(json.dumps(found['merges'] + found['merged_sessions'])) == []
+    assert texted['merges'][0]['sources'] == [{'name': 'SFX', 'registered': 'SFX', 'note': 'Sound effects.',
+                                               'doing': 'mixing', 'stuck': '', 'wait': 'Mix the score'}]
+    assert leaks(json.dumps(texted['merges'])) == []
+    assert list(found['merges'][0]) == ['id', 'at', 'new_name', 'plan_id', 'target', 'names', 'counts', 'sources']
+    assert list(texted['merges'][0]['sources'][0]) == ['name', 'registered', 'note', 'doing', 'stuck', 'wait']
+    assert list(found['merged_sessions'][0]) == ['name', 'target', 'merge_id']
+    empty = sessions.export_data(None, NOW, None, None, False)
+    assert (empty['merges'], empty['merged_sessions']) == ([], [])
+
+
+def test_snapshot_holds_no_merge_ids_or_text(tmp_path):
+    export_setting(tmp_path)
+    assert cli(tmp_path, 'snapshot', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
+    written = (project(tmp_path) / '.claude' / 'session-roles' / 'export' / 'cide-export.json').read_text(
+        encoding='utf-8')
+    merges = json.loads(written)
+    assert merges['merges'][0]['sources'] == [{'name': 'SFX', 'registered': 'SFX'}]
+    assert leaks(json.dumps([merges['merges'], merges['merged_sessions']])) == []
+
+
+def test_adopt_absorbing_a_merged_source_id_never_takes_the_target(tmp_path):
+    put_file(tmp_path, SID_A, 'Effects.')
+    put_file(tmp_path, SID_B, 'Guns.')
+    with sessions._writing(project(tmp_path)) as conn:
+        target = store.key_of(conn, SID_A)
+        number = store.new_job(conn, target, 'Mix the shots', 'build', STAMP, 'command', True)
+        merge_into(conn, target)  # the record holds SID_D
+        store.write_session(conn, {'sessionId': SID_B, 'note': 'Guns.'}, LATER, absorbs=SID_D)
+        assert store.key_of(conn, SID_A) == target
+        assert store.job(conn, number)['owner'] == target
+        assert store.merged_name(conn, 'SFX') == (target, 'SFX')
+        row = conn.execute('SELECT has_file, note FROM sessions WHERE id = ?', (target,)).fetchone()
+        assert (row['has_file'], row['note']) == (1, 'Effects.')
+
+
+@pytest.mark.parametrize('counts, sources', [
+    ([], [source((SID_D,))]),
+    ({}, {'ids': [SID_D]}),
+    ({}, ['not a source']),
+    ({}, [{**source(()), 'ids': SID_D}]),
+    ({}, [{**source(()), 'ids': [7]}]),
+])
+def test_record_merge_refuses_a_malformed_record(tmp_path, counts, sources):
+    put_file(tmp_path, SID_A, 'Effects.')
+    with sessions._writing(project(tmp_path)) as conn:
+        with pytest.raises(ValueError):
+            store.record_merge(conn, store.key_of(conn, SID_A), 'effects', 'plan01', 'snap.db', counts, sources,
+                               ['SFX'], STAMP)
+        assert store.merge_records(conn) == []
+
+
+def test_a_malformed_stored_record_is_skipped_on_read(tmp_path):
     put_file(tmp_path, SID_A, 'Effects.')
     with sessions._writing(project(tmp_path)) as conn:
         target = store.key_of(conn, SID_A)
-        number = merge_into(conn, target)
-    with sessions._reading(project(tmp_path)) as conn:
-        found = sessions.export_data(conn, NOW, None, None, False)
-        merges = [dict(row) for row in conn.execute('SELECT * FROM merges')]
-    assert sessions.EXPORT_VERSION == 2 == found['schema_version']
-    assert list(found)[-2:] == ['merges', 'mergedSessions']
-    assert found['merges'] == merges and [row['id'] for row in found['merges']] == [number]
-    assert found['mergedSessions'] == [{'name': 'SFX', 'name_key': 'sfx', 'target': target, 'merge_id': number},
-                                       {'name': 'VFX', 'name_key': 'vfx', 'target': target, 'merge_id': number}]
-    assert sessions.export_data(None, NOW, None, None, False)['merges'] == []
+        for counts, sources in (('{}', '[{"ids": "' + SID_D + '"}]'), ('not json', '[]'), ('{}', 'not json'),
+                                ('[]', '[]')):
+            conn.execute('INSERT INTO merges (target, at, counts, sources) VALUES (?, ?, ?, ?)',
+                         (target, STAMP, counts, sources))
+        good = merge_into(conn, target, ids=(SID_B,))
+        assert store.merged_conversation(conn, SID_D) is None
+        assert store.merged_conversation(conn, SID_D[:8]) is None  # a string `ids` is never a substring match
+        assert store.merged_conversation(conn, SID_B) == target
+        assert [record.id for record in store.merge_records(conn)] == [good]

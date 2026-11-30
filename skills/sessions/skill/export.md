@@ -29,7 +29,7 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 
 ## Compatibility
 
-- `schema_version` is `2` (2 added `merges`, `mergedSessions`). It is this contract's version, unrelated to the
+- `schema_version` is `2` (2 added `merges`, `merged_sessions`). It is this contract's version, unrelated to the
   database's own.
 - Within v2: keys are only added, at the end of their object; values are only added to a set. A reader ignores
   unknown keys and accepts unknown values.
@@ -47,8 +47,8 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 | `dates_rule` | text | | Fixed sentence, exactly: "CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no planned task dates." Do not parse it. |
 | `projects` | list | | Project objects, by `id` ascending. |
 | `jobs` | list | | Job objects, by `id` ascending. |
-| `merges` | list | | Each `sessions.py merge`, by `id` ascending: its row as stored (`target` = the sessions row it folded into; `counts`, `sources` = JSON text). Whole, whatever the flags. |
-| `mergedSessions` | list | | Each retired session name: `name`, `name_key` (casefold), `target`, `merge_id`. Whole, whatever the flags. |
+| `merges` | list | | Merge objects, by `id` ascending. |
+| `merged_sessions` | list | | Retired session names, oldest first. |
 
 ## Project object
 
@@ -140,7 +140,7 @@ job's `closed_at` and `closed_how`.
 
 ## waiting_on
 
-Open jobs only. One item per wait. No ask, wait or status text is ever exported, with or without `--with-text`.
+Open jobs only. One item per wait. No ask, wait or status text is exported here, with or without `--with-text`.
 
 | Key | Type | Values | Meaning |
 |---|---|---|---|
@@ -161,17 +161,60 @@ Items are ordered by `since`, nulls first. Items with the same `since` are order
 Each item sits on the job it names when that job is open; otherwise on its owner's current job; otherwise it is left
 out. A wait that repeats another, an answered ask, or an ask marked later gives no item.
 
+## Merge object
+
+One per `sessions.py merge`, whole whatever the flags. Names only: no session or conversation id, no path.
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `id` | int | | The merge's own id. Never reused. |
+| `at` | stamp or null | | When it was applied. |
+| `new_name` | text | | The name the merged session was given. |
+| `plan_id` | text | | The dry run's plan id the user applied. |
+| `target` | text or null | | The session it folded into: its stored name as its row holds it now; null when unknown or unnamed. |
+| `names` | list | | The retired names this merge still holds (a later merge may take one over), as text. |
+| `counts` | list | | Count objects: what each party held before the merge. |
+| `sources` | list | | Source objects, one per session folded in, in merge order. |
+
+Count object:
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `party` | text or null | | The source's name, else the target's stored name; null when unknown. |
+| `counts` | object | | Rows the party held, by kind (a job origin, or `asks`) -> int. |
+
+Source object:
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `name` | text or null | | Its name at the merge. |
+| `registered` | text or null | | Its registered name. |
+| `note` | text or null | | Text only. Its role note. |
+| `doing` | text or null | | Text only. Its status line's doing. |
+| `stuck` | text or null | | Text only. Its status line's stuck text. |
+| `wait` | text or null | | Text only. The job text of the wait it held; null when none. |
+
+## merged_sessions
+
+One per retired name, whole whatever the flags. A name a later merge took over shows once, under that merge.
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `name` | text | | The retired name as recorded. |
+| `target` | text or null | | The session that answers to it now: its stored name; null when unknown or unnamed. |
+| `merge_id` | int | | The merge object's `id` that retired it. |
+
 ## Rules
 
 - Stamps are UTC `YYYY-MM-DDTHH:MM:SSZ`. A stored stamp that is empty or malformed prints null. Dates (`start`, `due`)
   are local `YYYY-MM-DD`.
 - A null stamp never matches `--since`.
-- Names (`lead`, `owner`, `name`) are the stored name or null. A stored name that is only the start of the session's
-  id counts as none. No session or conversation ids are exported.
-- Text only keys (`due_why`, `docs`, `change`, `text`, `note`) appear only with `--with-text`, at the end of their
-  object. All of them are cleaned: line breaks normalised; characters that could forge a line, hide text or reorder it
-  dropped. Outside entries' titles are cleaned too. Other titles and names print as stored, and may hold such
-  characters: do not assume they are clean. The line itself is always ASCII-escaped JSON.
+- Names (`lead`, `owner`, `name`, `target`, `party`) are the stored name or null. A stored name that is only the
+  start of the session's id counts as none. No session or conversation ids are exported.
+- Text only keys (`due_why`, `docs`, `change`, `text`, `note`, `doing`, `stuck`, `wait`) appear only with
+  `--with-text`, at the end of their object. All of them are cleaned: line breaks normalised; characters that could
+  forge a line, hide text or reorder it dropped. Outside entries' titles are cleaned too. Other titles and names print
+  as stored, and may hold such characters: do not assume they are clean. The line itself is always ASCII-escaped JSON.
 
 ## History promise
 
