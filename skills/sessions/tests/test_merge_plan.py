@@ -23,13 +23,13 @@ def ask(number):
     return {'id': number, 'run': '', 'why': f'Question {number}?', 'at': AT}
 
 
-def status(stuck='', stuck_job=None):
+def status(stuck='', stuck_job=None, on=None):
     return {'doing': 'mixing', 'next': [], 'stuck': stuck, 'at': AT,
-            **({'stuckJob': stuck_job} if stuck_job is not None else {})}
+            **({'stuckJob': stuck_job} if stuck_job is not None else {}), **({'stuckOn': on} if on else {})}
 
 
 def board(root, monkeypatch, coordinator=None, asks=None, titled=True, target=True, statuses=None, registered='sound',
-          notes=('Sound effects.', 'Visual effects.')):
+          notes=('Sound effects.', 'Visual effects.'), sfx_waiting=None):
     """effects (SID_A, process 100, the caller: the target), terrain (SID_D, process 103, running, not a party), SFX
     (SID_B, closed, registered `registered`, before a /clear SID_E) and VFX (SID_C, closed, waits on SFX); terrain
     waits on SFX. Jobs: effects one of every origin, SFX two requests and a next line (and one closed), VFX a log.
@@ -50,7 +50,7 @@ def board(root, monkeypatch, coordinator=None, asks=None, titled=True, target=Tr
     if target:
         put_file(root, SID_A, 'Effects lead.', asks=[ask(n) for n in asks['effects']], status=statuses.get('effects'))
     put_file(root, SID_B, notes[0], name=registered, formerIds=[SID_E], asks=[ask(n) for n in asks['SFX']],
-             status=statuses.get('SFX'))
+             status=statuses.get('SFX'), waiting=sfx_waiting)
     put_file(root, SID_C, notes[1], name='VFX', waiting=wait_on(SID_B, 'SFX'),
              asks=[ask(n) for n in asks['VFX']], status=statuses.get('VFX'))
     put_file(root, SID_D, 'Terrain.', name='terrain', waiting=wait_on(SID_B, 'SFX'))
@@ -209,6 +209,46 @@ def test_second_source_stuck_hold_refused_when_the_target_has_none(tmp_path, mon
     board(tmp_path, monkeypatch, statuses={'SFX': status('waits on a mix', 7), 'VFX': status('waits on art', 8)})
     assert plan(tmp_path).refusals == [
         'VFX holds j8 as stuck: clear it, or merge into a session without a stuck line']
+
+
+@pytest.mark.parametrize('on, name', [(SID_A, 'effects'), (SID_C, 'VFX')], ids=['on the target', 'on a source'])
+def test_stuck_hold_on_a_party_dissolved_and_uses_no_carry_slot(tmp_path, monkeypatch, on, name):
+    """SFX holds j7 stuck on a party: dissolved, never carried, so VFX's real hold is carried (T8 review I2)."""
+    board(tmp_path, monkeypatch, statuses={'SFX': status('waits on the mix', 7, on=on), 'VFX': status('waits on art', 8)})
+    found = plan(tmp_path)
+    assert found.refusals == []
+    assert 'VFX: its stuck hold on j8 carried' in found.reference_lines
+    assert not any(line.startswith('SFX: its stuck hold') for line in found.reference_lines)
+    assert f'wait on {name} dissolved: its work is yours' in found.reference_lines
+
+
+def test_the_carried_wait_is_marked_on_its_source(tmp_path, monkeypatch):
+    """The planner's wait decision is the one apply folds by (T8 review I1): SFX's wait on terrain, a non-party, is
+    carried; VFX's on SFX is dissolved."""
+    board(tmp_path, monkeypatch, sfx_waiting=wait_on(SID_D, 'terrain'))
+    found = plan(tmp_path)
+    assert "SFX's wait on terrain: carried" in found.reference_lines
+    assert [(source.who.name, source.carry_wait) for source in found.sources] == [('SFX', True), ('VFX', False)]
+
+
+def test_a_clashing_ask_is_shown_renumbered(tmp_path, monkeypatch):
+    """SFX holds an ask 2 as the target does (ids from before d111): the dry run says the fold renumbers it past the
+    project's last id, as the fold does (T8 review m5)."""
+    board(tmp_path, monkeypatch, asks={'effects': [2], 'SFX': [2, 3], 'VFX': [4]})
+    lines = plan(tmp_path).reference_lines
+    assert 'SFX: asks 3 carried, ids kept' in lines
+    assert 'SFX: ask 2 renumbered 5 (the target holds an ask 2)' in lines
+    assert 'VFX: asks 4 carried, ids kept' in lines
+
+
+def test_an_untitled_source_records_no_id_start_name(tmp_path, monkeypatch):
+    """An untitled, unregistered source goes by its id's start: never a retired name (T8 review m9)."""
+    board(tmp_path, monkeypatch, registered=None)
+    write_transcript(tmp_path, SID_B, b'')
+    found = plan(tmp_path, sources=(SID_B[:8], 'VFX'))
+    assert found.refusals == []
+    assert found.sources[0].record['name'] == SID_B[:8]  # shown so in the dry run; the fold stores ''
+    assert found.names == ['VFX']
 
 
 def batch_in(common):

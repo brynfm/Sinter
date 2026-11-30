@@ -43,7 +43,9 @@ SOURCE_IS_TARGET = '{name} is this session'
 MERGED_ELSEWHERE = '{name} was merged into {target}'
 MIXED = '{name} is already merged: run the merge again without it'
 NO_SOURCE_RECORD = '{name} has no record in this project to merge'  # unreachable while records live in the database
-DISSOLVED = 'wait on {name} dissolved: its work is yours'  # fold_source prints the same line (task 8)
+DISSOLVED = 'wait on {name} dissolved: its work is yours'  # fold_source prints the same lines (task 8)
+ASKS_KEPT = '{source}: asks {ids} carried, ids kept'
+RENUMBERED = '{source}: ask {old} renumbered {new} (the target holds an ask {old})'
 
 
 @dataclasses.dataclass
@@ -51,6 +53,7 @@ class SourcePlan:
     who: Who
     session_id: int  # its sessions row
     record: dict  # its merge record entry: store's `sources[*]` (ids, old_id, name, registered, note, wait, ...)
+    carry_wait: bool = False  # its wait is the one the target takes (`_wait_lines`): fold_source's carry_wait
 
 
 @dataclasses.dataclass
@@ -178,12 +181,14 @@ def _asks_over(parties: list[_Party]) -> list[str]:
 
 
 def _stuck_holds(target: _Party, sources: list[_Party], refusals: list[str]) -> list[str]:
-    """Sources whose stuck hold is carried (spec R15): only while the target has no stuck line, one at most."""
+    """Sources whose stuck hold is carried (spec R15): only while the target has no stuck line, one at most. A hold
+    on a party is dissolved (spec M3): it takes no carry slot (T8 review I2)."""
     taken = target.file.status is not None and bool(target.file.status.stuck)
+    party_ids = {sid for party in (target, *sources) for sid in party.ids}
     carried: list[str] = []
     for source in sources:
         status = source.file.status
-        if status is None or not status.stuck or status.stuck_job is None:
+        if status is None or not status.stuck or status.stuck_job is None or status.stuck_on in party_ids:
             continue
         if taken:
             refusals.append(STUCK_HELD.format(name=source.name, job=f'j{status.stuck_job}'))
@@ -295,13 +300,15 @@ def _row_names(conn: store.Connection, directory: Directory) -> dict[int, str]:
 
 
 def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], new_name: str,
-                others: Mapping[int, str]) -> list[str]:
+                others: Mapping[int, str]) -> tuple[list[str], int | None]:
     """Waits and stuck lines (spec M3, R14, R15): between parties dissolved; a non-party's on a source -> NEW; a
-    source's own on a non-party carried when the target has none, else stored."""
+    source's own on a non-party carried when the target has none, else stored. Also the row of the source whose wait
+    is carried, None for none: the one decision apply folds by (`fold_source`'s carry_wait, T8 review I1)."""
     rows = {party.row: party for party in (target, *sources)}
     by_id = {sid: party for party in rows.values() for sid in party.ids}
     lines: list[str] = []
     carried = target.file.waiting is not None
+    carried_row: int | None = None
     with store.classified(conn.path):
         waits = conn.execute('SELECT session, on_session, on_id, on_name FROM waits ORDER BY session').fetchall()
         stuck = conn.execute("SELECT session, stuck_on FROM statuses WHERE stuck != '' AND stuck_on IS NOT NULL "
@@ -315,6 +322,7 @@ def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], n
         elif waiter is not None and waiter is not target and on is None:
             lines.append(f"{waiter.name}'s wait on {wait['on_name']}: "
                          f"{'stored in the record' if carried else 'carried'}")
+            carried_row = carried_row if carried else waiter.row
             carried = True
     for line in stuck:
         holder, on = rows.get(line['session']), by_id.get(line['stuck_on'])
@@ -322,16 +330,19 @@ def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], n
             lines.append(DISSOLVED.format(name=on.name))
         elif holder is None and on is not None and on is not target:
             lines.append(f"{others.get(line['session'], '?')}'s stuck line on {on.name} -> {new_name}")
-    return lines
+    return lines, carried_row
 
 
 def _reference_lines(conn: store.Connection, directory: Directory, coordinator: Coordinator | None, target: _Party,
                      sources: list[_Party], new_name: str, stuck_carried: list[str],
-                     flags: Mapping[int, bool]) -> list[str]:
-    """Spec M3's reference table as this merge applies it, in a fixed order (the plan id covers it)."""
+                     flags: Mapping[int, bool]) -> tuple[list[str], int | None]:
+    """Spec M3's reference table as this merge applies it, in a fixed order (the plan id covers it); and the row of
+    the source whose wait is carried (`_wait_lines`)."""
     lines: list[str] = []
     parties = {party.row: party for party in (target, *sources)}
     marks = ', '.join('?' * len(parties))
+    taken = {item.id for item in target.file.asks}
+    last = store.last_ask_id(conn)
     with store.classified(conn.path):
         for source in sources:
             jobs = conn.execute('SELECT id, current, closed_at FROM jobs WHERE owner = ? ORDER BY id',
@@ -341,9 +352,14 @@ def _reference_lines(conn: store.Connection, directory: Directory, coordinator: 
                          f'as history: {len(jobs) - len(open_ids)}')
             lines += [f"{source.name}: current job j{job['id']} set aside" for job in jobs
                       if job['current'] and job['closed_at'] is None]
-            if source.file.asks:
-                lines.append(f'{source.name}: asks {", ".join(str(item.id) for item in source.file.asks)} carried, '
-                             'ids kept')
+            asks = sorted(item.id for item in source.file.asks)  # as fold_source counts, in this order (T8 m5)
+            kept = [number for number in asks if number not in taken]
+            renumbered = [(old, last + place) for place, old in enumerate([n for n in asks if n in taken], 1)]
+            last += len(renumbered)
+            taken.update(kept, (new for _, new in renumbered))
+            if kept:
+                lines.append(ASKS_KEPT.format(source=source.name, ids=', '.join(map(str, kept))))
+            lines += [RENUMBERED.format(source=source.name, old=old, new=new) for old, new in renumbered]
             status = source.file.status
             if status is not None and (status.doing or status.stuck):
                 lines.append(f'{source.name}: doing and stuck lines stored in the record')
@@ -358,12 +374,13 @@ def _reference_lines(conn: store.Connection, directory: Directory, coordinator: 
                                  (*parties, *parties)).fetchall()
     lines += [f"j{job['id']}: handover from {parties[job['origin_from']].name} to {parties[job['owner']].name} kept"
               for job in handovers]
-    lines += _wait_lines(conn, target, sources, new_name, _row_names(conn, directory))
+    waits, carried = _wait_lines(conn, target, sources, new_name, _row_names(conn, directory))
+    lines += waits
     by_id = {sid: source for source in sources for sid in source.ids}
     lines += [f"plan item {item['id']} of {by_id[item['sessionId']].name} -> {new_name}"
               for item in (plan_items(coordinator.data) if coordinator is not None else ())
               if item['sessionId'] in by_id]
-    return lines
+    return lines, carried
 
 
 def _recorded(source: dict) -> list[str]:
@@ -446,14 +463,17 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
             plan.note = mine.note or ''
         else:
             plan.new_name = plan.new_name or title or ''
-            _check(plan, conn, directory, files, coordinator, target, parties, note, now)
+            carried = _check(plan, conn, directory, files, coordinator, target, parties, note, now)
             plan.sources = [SourcePlan(Who(party.name, party.file.session_id), party.row,
-                                       _source_record(config, party, _extra(conn, party.row)[0]))
+                                       _source_record(config, party, _extra(conn, party.row)[0]),
+                                       party.row == carried)
                             for party in parties]
             source_names = [SourceNames((party.name, party.file.name or ''), tuple(source.record['ids']))
                             for party, source in zip(parties, plan.sources)]
         source_names, plan.names = _left_names(directory, files, {sid for party in parties for sid in party.ids},
                                                source_names, plan.new_name)
+        starts = {sid[:8].casefold() for source in source_names for sid in source.ids}
+        plan.names = [name for name in plan.names if name.casefold() not in starts]  # an id's start: no name (m9)
     plan.refusals += _open_batches(caller.root)
     if plan.new_name:
         plan.files = plan_files(caller.root, config, plan.target_name, source_names, plan.new_name, space)
@@ -464,8 +484,9 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
 
 def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files: Mapping[str, SessionFile],
            coordinator: Coordinator | None, target: _Party, sources: list[_Party], note: str | None,
-           now: datetime) -> None:
-    """The live path: NEW, every party's refusals, the note, counts and reference lines."""
+           now: datetime) -> int | None:
+    """The live path: NEW, every party's refusals, the note, counts and reference lines. Returns the row of the
+    source whose wait is carried, None for none."""
     source_ids = {sid for source in sources for sid in source.ids}
     if not plan.new_name:
         plan.refusals.append(NAME_NEEDED)
@@ -484,5 +505,6 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
         plan.refusals.append(NOTE_LONG.format(length=len(plan.note)))
     plan.counts = _counts(conn, [target.row, *(source.row for source in sources)])
     flags = {party.row: _extra(conn, party.row)[1] for party in (target, *sources)}
-    plan.reference_lines = _reference_lines(conn, directory, coordinator, target, sources, plan.new_name,
-                                            stuck_carried, flags)
+    plan.reference_lines, carried = _reference_lines(conn, directory, coordinator, target, sources, plan.new_name,
+                                                     stuck_carried, flags)
+    return carried

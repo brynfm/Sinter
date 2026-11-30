@@ -3,13 +3,16 @@ database in a temp folder inside one write transaction, rolled back. The fold ru
 caller's transaction, then the merge recorded and proved (task 7's db_proof)."""
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 import sessions_export
+import sessions_merge as merge
 import sessions_merge_fold as fold
 import sessions_merge_proof as proof
 import sessions_store as store
+from sessions_base import QUEUE_DONE_MAX
 from sessions_merge import _counts as planner_counts
 
 STAMP = '2026-11-30T10:00:00Z'
@@ -77,10 +80,13 @@ def parties(conn):
     return target, source
 
 
-def run_fold(conn, target, source, record=None, carried=None):
+def run_fold(conn, target, source, record=None, carried=None, parties=None, carry=False):
+    """One fold as apply runs it: `parties` every party's row (default the pair), `carry` the planner's wait
+    decision for this source (sessions_merge SourcePlan.carry_wait)."""
     record = record if record is not None else record_of(source)
     carried = carried if carried is not None else {}
-    lines = fold.fold_source(conn, source, target, STAMP, NEW, TARGET_ID, record, carried)
+    lines = fold.fold_source(conn, source, target, STAMP, NEW, TARGET_ID, record, carried,
+                             party_ids=parties or {target, source}, carry_wait=carry)
     return lines, record, carried
 
 
@@ -222,7 +228,7 @@ def test_source_wait_carried_when_target_has_none(conn):
     target, source = parties(conn)
     other = session(conn, OTHER_ID, 'VFX')
     wait(conn, source, other, OTHER_ID, 'VFX', job_text='the plates')
-    lines, record, _ = run_fold(conn, target, source)
+    lines, record, _ = run_fold(conn, target, source, carry=True)
     found = row(conn, 'SELECT on_session, on_id, on_name, job, then_text, since FROM waits WHERE session = ?', target)
     assert tuple(found) == (other, OTHER_ID, 'VFX', 'the plates', 'mix it', EARLIER)
     assert record['wait'] == {'on': 'VFX', 'onId': OTHER_ID, 'job': 'the plates', 'then': 'mix it', 'since': EARLIER}
@@ -474,10 +480,10 @@ def test_fold_passes_the_proof(conn):
     conn.execute("INSERT INTO projects (name, lead, start, created_at) VALUES ('Trailer', ?, ?, ?)",
                  (source, STAMP, STAMP))
     before = planner_counts(conn, [target, source])
-    _, record, _ = run_fold(conn, target, source)
-    merge = recorded(conn, target, [record], before)
-    assert proof.db_proof(conn, merge, before) == []
-    assert proof.db_proof(conn, merge, None) == []
+    _, record, _ = run_fold(conn, target, source, carry=True)
+    found = recorded(conn, target, [record], before)
+    assert proof.db_proof(conn, found, before) == []
+    assert proof.db_proof(conn, found, None) == []
 
 
 def test_two_sources_fold_one_after_another(conn):
@@ -489,11 +495,12 @@ def test_two_sources_fold_one_after_another(conn):
     job(conn, source, 'Cut the explosions', origin='handover', origin_from=second, owner_name='SFX')
     job(conn, second, 'Score the trailer', next_rank=0, owner_name='music')
     before = planner_counts(conn, [target, source, second])
-    _, first_record, _ = run_fold(conn, target, source)
-    _, second_record, _ = run_fold(conn, target, second, record=record_of(second, 'music', (SECOND_ID,)))
+    every = {target, source, second}
+    _, first_record, _ = run_fold(conn, target, source, parties=every)
+    _, second_record, _ = run_fold(conn, target, second, record=record_of(second, 'music', (SECOND_ID,)), parties=every)
     assert conn.execute('SELECT COUNT(*) FROM waits').fetchone()[0] == 0
-    merge = recorded(conn, target, [first_record, second_record], before, names=('SFX', 'music'))
-    assert proof.db_proof(conn, merge, before) == []
+    found = recorded(conn, target, [first_record, second_record], before, names=('SFX', 'music'))
+    assert proof.db_proof(conn, found, before) == []
 
 
 def test_fold_writes_no_record_and_opens_no_transaction(conn, monkeypatch):
@@ -515,7 +522,8 @@ def test_fold_writes_no_record_and_opens_no_transaction(conn, monkeypatch):
 def test_fold_refuses_a_bad_pair(conn, gone, into):
     session(conn, TARGET_ID, NEW)
     with pytest.raises(ValueError):
-        fold.fold_source(conn, gone, into, STAMP, NEW, TARGET_ID, record_of(gone), {})
+        fold.fold_source(conn, gone, into, STAMP, NEW, TARGET_ID, record_of(gone), {}, party_ids={gone, into},
+                         carry_wait=False)
 
 
 # -- carried ledger findings --------------------------------------------------------------------------------------
@@ -573,3 +581,158 @@ def test_a_real_name_is_kept_and_exported(conn):
     data = sessions_export.export_data(conn, datetime(2026, 11, 30, 10, tzinfo=timezone.utc), None, None, False)
     assert data['merges'][0]['sources'][0]['name'] == 'SFX' and data['merges'][0]['names'] == ['SFX']
     assert data['merged_sessions'] == [{'name': 'SFX', 'target': NEW, 'merge_id': data['merges'][0]['id']}]
+
+
+# -- several sources: the planner's decision, fold by fold (task 8 review I1, I2) ---------------------------------
+
+def planned(conn, target, sources, names):
+    """sessions_merge._wait_lines on these rows: the dry run's wait lines and the source whose wait it carries."""
+    def party(number, waiting=None):
+        ids = tuple(found['conversation_id'] for found in conn.execute(
+            'SELECT conversation_id FROM sessions WHERE id = ? UNION ALL '
+            'SELECT conversation_id FROM former_ids WHERE session = ?', (number, number)))
+        return merge._Party(names[number], number, ids, SimpleNamespace(waiting=waiting), None)
+
+    others = {found['id']: found['name'] for found in conn.execute('SELECT id, name FROM sessions')}
+    waiting = row(conn, 'SELECT on_id FROM waits WHERE session = ?', target)
+    return merge._wait_lines(conn, party(target, waiting), [party(number) for number in sources], NEW, others)
+
+
+def waits_between_sources(conn, target, first, second, vfx):
+    wait(conn, first, second, SECOND_ID, 'music', job_text='the cue')
+    wait(conn, second, vfx, OTHER_ID, 'VFX', job_text='the plates')
+
+
+def target_waits_on_a_source(conn, target, first, second, vfx):
+    wait(conn, target, first, SOURCE_ID, 'SFX', job_text='the stems')
+    wait(conn, second, vfx, OTHER_ID, 'VFX', job_text='the plates')
+
+
+def both_wait_outside(conn, target, first, second, vfx):
+    wait(conn, first, vfx, OTHER_ID, 'VFX', job_text='the plates')
+    wait(conn, second, vfx, OTHER_ID, 'VFX', job_text='the grade')
+
+
+@pytest.mark.parametrize('case', [waits_between_sources, target_waits_on_a_source, both_wait_outside])
+@pytest.mark.parametrize('reverse', [False, True], ids=['row order', 'given order'])
+def test_waits_of_several_sources_follow_the_planner(conn, case, reverse):
+    """SFX and music folded in turn, either order, each told the planner's decision: every wait line the dry run
+    printed, and the end state it names: the one carried wait on the target, every source's wait in its record."""
+    target, first = parties(conn)
+    second, vfx = session(conn, SECOND_ID, 'music'), session(conn, OTHER_ID, 'VFX')
+    case(conn, target, first, second, vfx)
+    held = {found['session']: found['job'] for found in conn.execute('SELECT session, job FROM waits')}
+    lines_planned, carried_row = planned(conn, target, [first, second], {target: NEW, first: 'SFX', second: 'music'})
+    records = {first: record_of(first), second: record_of(second, 'music', (SECOND_ID,))}
+    lines: list[str] = []
+    for gone in ([second, first] if reverse else [first, second]):
+        lines += run_fold(conn, target, gone, record=records[gone], parties={target, first, second},
+                          carry=gone == carried_row)[0]
+    assert sorted(line for line in lines if 'wait' in line or 'stuck line on' in line) == sorted(lines_planned)
+    left = {found['session']: found['job'] for found in conn.execute('SELECT session, job FROM waits')}
+    assert left == ({target: held[carried_row]} if carried_row is not None else {})
+    assert {gone: (record['wait'] or {}).get('job') for gone, record in records.items()} == {
+        first: held.get(first), second: held.get(second)}
+
+
+def test_source_stuck_hold_on_target_dissolved_not_carried(conn):
+    """A stuck hold on the target is dissolved (spec M3), never carried: the target keeps no stuck line."""
+    target, source = parties(conn)
+    held = job(conn, source, 'Cut the explosions')
+    status(conn, source, doing='Cutting', stuck='Needs the mix', stuck_on=TARGET_ID, stuck_job=held)
+    lines, record, _ = run_fold(conn, target, source)
+    assert row(conn, 'SELECT 1 FROM statuses WHERE session = ?', target) is None
+    assert (record['stuck'], record['stuck_job']) == ('Needs the mix', held)
+    assert f'wait on {NEW} dissolved: its work is yours' in lines
+    assert not any('stuck hold' in line for line in lines)
+
+
+@pytest.mark.parametrize('reverse', [False, True], ids=['row order', 'given order'])
+def test_source_stuck_hold_on_another_source_dissolved_the_next_carried(conn, reverse):
+    """SFX holds a job stuck on music, music one on the user: SFX's is dissolved and takes no carry slot, so music's
+    is carried, either order. Folded after music, SFX's line names the target: music's ids went with its row."""
+    target, first = parties(conn)
+    second = session(conn, SECOND_ID, 'music')
+    cut, score = job(conn, first, 'Cut the explosions'), job(conn, second, 'Score the trailer')
+    status(conn, first, doing='Cutting', stuck='Needs the score', stuck_on=SECOND_ID, stuck_job=cut)
+    status(conn, second, doing='Scoring', stuck='Which tempo?', stuck_on='user', stuck_job=score)
+    records = {first: record_of(first), second: record_of(second, 'music', (SECOND_ID,))}
+    lines: list[str] = []
+    for gone in ([second, first] if reverse else [first, second]):
+        lines += run_fold(conn, target, gone, record=records[gone], parties={target, first, second})[0]
+    found = row(conn, 'SELECT stuck, stuck_on, stuck_job FROM statuses WHERE session = ?', target)
+    assert tuple(found) == ('Which tempo?', 'user', score)
+    assert f'music: its stuck hold on j{score} carried' in lines
+    assert not any(line.startswith('SFX: its stuck hold') for line in lines)
+    assert (records[first]['stuck'], records[first]['stuck_job']) == ('Needs the score', cut)
+    assert f"wait on {NEW if reverse else 'music'} dissolved: its work is yours" in lines
+    assert not any('stuck line on' in line for line in lines)  # a party's line: dissolved, never repointed
+
+
+# -- the rest of the task 8 review --------------------------------------------------------------------------------
+
+def test_record_ids_gain_every_former_id_the_rows_held(conn):
+    """m3: the record names every id before the fold drops the source's former_ids rows, so routing follows it."""
+    target, source = parties(conn)
+    _, record, _ = run_fold(conn, target, source, record=record_of(source, ids=(SOURCE_ID,)))
+    assert record['ids'] == [SOURCE_ID, SOURCE_FORMER]
+    recorded(conn, target, [record], {})
+    assert store._key_of(conn, SOURCE_FORMER) == target
+
+
+def test_a_carried_map_shared_by_two_folds_moves_each_answer_once(conn):
+    """m6: SFX's ask 2 is renumbered 3; music holds an answer to an ask 2 it dropped. One map shared by both folds
+    never re-applies SFX's pair to music's answer."""
+    target, first = parties(conn)
+    second = session(conn, SECOND_ID, 'music')
+    ask(conn, target, 2)
+    ask(conn, first, 2)
+    for owner, text in ((first, 'the long cut'), (second, 'an old answer')):
+        conn.execute("INSERT INTO ask_answers (session, id, text, at, by) VALUES (?, 2, ?, ?, 'coordinator')",
+                     (owner, text, STAMP))
+    carried: dict[int, int] = {}
+    every = {target, first, second}
+    run_fold(conn, target, first, carried=carried, parties=every)
+    run_fold(conn, target, second, record=record_of(second, 'music', (SECOND_ID,)), carried=carried, parties=every)
+    answers = {r['id']: r['text'] for r in conn.execute('SELECT id, text FROM ask_answers WHERE session = ?', (target,))}
+    assert answers == {3: 'the long cut'} and carried == {2: 3}
+
+
+@pytest.mark.parametrize('registered, noted', [('sound', 'sound'), (None, 'an unnamed session')])
+def test_history_notes_never_name_an_id_start(conn, registered, noted):
+    """m8: an untitled source's history notes name it by its registered name, else as an unnamed session."""
+    target = session(conn, TARGET_ID, NEW)
+    source = session(conn, SOURCE_ID, registered)
+    start = SOURCE_ID[:8]
+    moved = job(conn, source, 'Cut the explosions')
+    conn.execute("INSERT INTO projects (name, lead, start, created_at) VALUES ('Trailer', ?, ?, ?)",
+                 (source, STAMP, STAMP))
+    record = {**record_of(source, name=start, ids=(SOURCE_ID,)), 'registered': registered or start}
+    lines, _, _ = run_fold(conn, target, source, record=record)
+    assert [r['note'] for r in conn.execute('SELECT note FROM job_history WHERE job = ?', (moved,))] == [
+        f'moved from {noted} (merge)']
+    assert [r['change'] for r in conn.execute('SELECT change FROM project_history')] == [
+        f'lead moved from {noted} (merge)']
+    assert lines[0].startswith(f'{start} -> {NEW}: ')  # the fold's lines name it as the dry run showed it
+
+
+def test_ask_log_rows_of_closed_asks_follow_the_source(conn):
+    """m1, R19: a source's log rows for asks no longer open move to the target; one whose (target, id) the target's
+    log holds stays where it was (UPDATE OR IGNORE)."""
+    target, source = parties(conn)
+    for owner, number in ((target, 4), (source, 4), (source, 5)):
+        conn.execute("INSERT INTO ask_log (session, id, at, run, why) VALUES (?, ?, ?, '', 'Which mix?')",
+                     (owner, number, STAMP))
+    run_fold(conn, target, source)
+    logged = [tuple(r) for r in conn.execute('SELECT session, id FROM ask_log ORDER BY session, id')]
+    assert logged == [(target, 4), (target, 5), (source, 4)]
+
+
+def test_queue_done_keeps_the_newest_past_the_cap(conn):
+    """m2: the finished queue ids joined, the newest QUEUE_DONE_MAX kept (as adopt)."""
+    target, source = parties(conn)
+    conn.execute('UPDATE sessions SET queue_done = ? WHERE id = ?', (json.dumps(list(range(1, 31))), target))
+    conn.execute('UPDATE sessions SET queue_done = ? WHERE id = ?', (json.dumps(list(range(31, 81))), source))
+    run_fold(conn, target, source)
+    done = json.loads(row(conn, 'SELECT queue_done FROM sessions WHERE id = ?', target)['queue_done'])
+    assert done == list(range(81 - QUEUE_DONE_MAX, 81))
