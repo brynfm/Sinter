@@ -17,6 +17,8 @@ const OTHER = IS_POSIX_HOST ? '/dev/ClaudeSessions' : 'C:/Dev/ClaudeSessions' //
 const WORKSPACE = IS_POSIX_HOST ? '/dev/Workspace' : 'C:/Dev/Workspace'
 const LONE = IS_POSIX_HOST ? '/dev/Loose' : 'C:/Dev/Loose'
 const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
+// j234 review W18: a superproject under a folder named `worktrees`, its submodule's gitdir absolute.
+const UNDER = IS_POSIX_HOST ? '/worktrees/Super' : 'C:/worktrees/Super'
 const DISK = new Map<string, 'file' | 'dir'>([
   [`${ACME}/.git`, 'dir'],
   [`${ACME}/.claude/rules/sessions.md`, 'file'],
@@ -42,6 +44,9 @@ const DISK = new Map<string, 'file' | 'dir'>([
   [`${LONE}/Sub/.git`, 'file'],
   [`${LONE}/Sub/.claude/rules/sessions.md`, 'file'],
   [`${LONE}/Bare/.git`, 'file'],
+  [`${UNDER}/.git`, 'dir'],
+  [`${UNDER}/.claude/rules/sessions.md`, 'file'],
+  [`${UNDER}/Lib/.git`, 'file'],
   ['/home/robin/proj/.git', 'dir'],
   ['/home/robin/proj/.claude/rules/sessions.md', 'file'],
 ])
@@ -58,6 +63,7 @@ const GIT_FILES: Record<string, string> = {
   [`${WORKSPACE}/Junk/.git`]: 'not a gitdir line\ngitdir: ../.git/modules/junk\n',
   [`${LONE}/Sub/.git`]: 'gitdir: ../.git/modules/Sub\n',
   [`${LONE}/Bare/.git`]: 'gitdir: ../.git/modules/Bare\n',
+  [`${UNDER}/Lib/.git`]: `gitdir: ${UNDER}/.git/modules/Lib\n`,
 }
 
 // texts: files fs.read finds, by path, beside GIT_FILES. failsAbove: fs.exists fails for paths outside that folder only.
@@ -265,6 +271,15 @@ test("a .git file naming .git/worktrees/, a submodule's own worktree included, o
   const commands = ['Tree', 'SubTree', 'Junk'].map(name => `git -C ${WORKSPACE}/${name} add -A`)
   for (const command of commands) await $.tool.call({ tool: 'Bash', command })
   expect(seen).toEqual(commands)
+})
+
+// W18: only the part of the gitdir after its last `.git` segment names worktrees/ or modules/: a folder of that name
+// above the superproject says nothing.
+test('a submodule of a superproject under a folder named worktrees applies the git rules', async ($, on) => {
+  const { seen } = world(on, { cwd: `${UNDER}/Lib` })
+  const swept = await $.tool.call({ tool: 'Bash', command: 'git add -A' })
+  expect(swept.deny).toContain('guard G2')
+  expect(seen).toEqual([])
 })
 
 test('a .git file it cannot read lets the command through, and logs it', async ($, on) => {
