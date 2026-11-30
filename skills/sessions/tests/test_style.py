@@ -2,7 +2,7 @@
 agreement, and a session whose board sits inside a workspace. Temp folders only; the walk stops at the temp root."""
 import subprocess
 
-from sessions_style import split_board_checks
+from sessions_style import split_board_checks, unset_checks
 
 MARK = '<!-- /sessions agreement for: Robin -->\n'
 WORKSPACE = MARK + 'Style: workspace\n# Working with the other sessions\n'
@@ -57,6 +57,22 @@ def test_a_session_in_a_workspaces_repository_is_told_to_open_the_workspace(tmp_
     assert split_board_checks(inner, text, stop=tmp_path) == [
         (False, f'this session\'s board is {inner.as_posix()}, inside the workspace {space.as_posix()}: open the '
                 f'session in {space.as_posix()} to share its board.')]
+
+
+def test_an_unset_repository_in_a_workspace_is_told_the_workspace_and_not_setup(tmp_path):  # j226 review I1
+    space = tmp_path / 'space'
+    space.mkdir()
+    agreement(space, WORKSPACE)
+    inner = repo(space / 'alpha')
+    assert unset_checks(inner, stop=tmp_path) == [
+        (False, f'this session is in {inner.as_posix()}, a repository inside the workspace {space.as_posix()}: '
+                f'open the session in {space.as_posix()} to share its board.'),
+        (True, f'project {inner.as_posix()} is not set up')]
+
+
+def test_an_unset_folder_with_no_workspace_above_is_only_not_set_up(tmp_path):
+    inner = repo(tmp_path / 'loose' / 'alpha')
+    assert unset_checks(inner, stop=tmp_path) == [(True, f'project {inner.as_posix()} is not set up (/sessions setup)')]
 
 
 def test_a_session_under_a_per_project_parent_gets_no_line(tmp_path):

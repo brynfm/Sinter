@@ -252,8 +252,17 @@ def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Calle
     folders = next((space.folders for space in spaces.spaces if space.name == where), ())
     if folders:
         return REPOSITORY.format(', '.join((caller.root / folder).as_posix() for folder in folders))
-    named = '<space>' if where is None else f'"{where}"' if any(mark.isspace() for mark in where) else where
-    return NO_REPOSITORY.format(named)
+    return NO_REPOSITORY.format('<space>' if where is None else _shell_word(where))
+
+
+def _shell_word(name: str) -> str:
+    """A space name as one word in bash and PowerShell (j226 review M2): bare, else in the quotes it holds none of;
+    holding both quote marks, `<space>` (no form pastes whole in both)."""
+    if not any(mark.isspace() or mark in '"\'' for mark in name):
+        return name
+    if '"' not in name:
+        return f'"{name}"'
+    return f"'{name}'" if "'" not in name else '<space>'
 
 
 NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '

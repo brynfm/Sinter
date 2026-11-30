@@ -47,9 +47,21 @@ def split_board_checks(project: Path, text: str, stop: Path | None = None) -> li
     return results
 
 
+def unset_checks(project: Path, stop: Path | None = None) -> list[tuple[bool, str]]:
+    """check's lines for a project not set up: inside a workspace, the folder to open first and no setup advice
+    (setup there would split the board, j226 review I1); else the setup advice."""
+    parent = _workspace_above(project, _home() if stop is None else stop)
+    if parent is None:
+        return [(True, f'project {project.as_posix()} is not set up (/sessions setup)')]
+    return [(False, f'this session is in {project.as_posix()}, a repository inside the workspace {parent.as_posix()}: '
+                    f'open the session in {parent.as_posix()} to share its board.'),
+            (True, f'project {project.as_posix()} is not set up')]
+
+
 def _workspace_above(project: Path, stop: Path | None) -> Path | None:
     """The nearest folder above `project`, below `stop`, holding a workspace agreement whose repositories include
-    `project`; None when there is none."""
+    `project`; None when there is none. No home folder known (`stop` None): the walk runs to the filesystem root,
+    reading agreements only, as project_root's does."""
     stops = {_real(stop)} if stop is not None else set()
     here = _real(project)
     for parent in Path(os.path.abspath(project)).parents:
