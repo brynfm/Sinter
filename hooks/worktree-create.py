@@ -43,7 +43,9 @@ NO_LAZY_FETCH = {'GIT_NO_LAZY_FETCH': '1'}  # env for the estimate (git 2.44+): 
 LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree for ones the task needs'
 FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
 AGREEMENT = ('.claude', 'rules', 'sessions.md')  # a board or project's sessions agreement
-WORKSPACE_STYLE = re.compile(r'^Style:\s*workspace\s*$', re.MULTILINE)
+AGREEMENT_MARK = re.compile(r'<!-- /sessions agreement for: (.+?) -->')  # line 1: sessions_base AGREEMENT_MARK
+STYLE_PREFIX = 'Style:'  # line 2, then the style: sessions_agreement STYLE_PREFIX, WORKSPACE
+WORKSPACE = 'workspace'
 WORKSPACE_REFUSAL = ('{root} is a workspace folder: a copy of it holds none of its repositories\' code. cd into the '
                      'repository the agent works in (go names it), then start the agent again.')
 
@@ -132,14 +134,42 @@ def has_lfs_paths(root: str) -> bool:
     return listed.returncode == 0 and bool(listed.stdout.strip('\0'))
 
 
+def style_is_workspace(text: str) -> bool:
+    """Local mirror of sessions_agreement `agreement_style(text) == WORKSPACE` (`_style_value`): line 2, right after
+    the agreement's mark line, is `Style:` then `workspace` (spaces and a CR around them ignored). A BOM fails the mark
+    there too. Parity test: tests/test_worktree_hooks.py."""
+    lines = text.split('\n', 2)
+    if len(lines) < 2 or not AGREEMENT_MARK.fullmatch(lines[0].rstrip('\r')):
+        return False
+    second = lines[1].strip()
+    return second.startswith(STYLE_PREFIX) and second[len(STYLE_PREFIX):].strip() == WORKSPACE
+
+
+def workspace_reader():
+    """The sessions code's own style read (design D2, as worktree-remove.py's build_rule loads _is_build): the skill
+    installed beside this hook's folder (<config>/skills/sessions), or a CIDE checkout's (skills/sessions/skill);
+    style_is_workspace when neither loads."""
+    base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
+    for folder in (base, base / 'skill'):
+        if (folder / 'sessions_agreement.py').is_file():
+            sys.path.insert(0, str(folder))
+            try:
+                from sessions_agreement import WORKSPACE as style, agreement_style
+            except Exception:
+                return style_is_workspace
+            return lambda text: agreement_style(text) == style
+    return style_is_workspace
+
+
 def is_workspace_root(root: str) -> bool:
-    """Its sessions agreement holds a `Style: workspace` line (j223). No repo count: a wrong refusal blocks a real
-    project's agents (a per-project repo can hold clones), a miss only leaves today's copy."""
+    """Its sessions agreement says `Style: workspace` (j223), read as the sessions code reads it (W20). No repo count:
+    a wrong refusal blocks a real project's agents (a per-project repo can hold clones), a miss only leaves today's
+    copy."""
     try:
         text = Path(root).joinpath(*AGREEMENT).read_text(encoding='utf-8', errors='replace')
     except OSError:
         return False
-    return bool(WORKSPACE_STYLE.search(text))
+    return workspace_reader()(text)
 
 
 def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: float = MIN_FREE_GB,
