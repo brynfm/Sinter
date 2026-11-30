@@ -373,7 +373,7 @@ const renderGauges = (board                          )       => {
     }
     // j289: places held, not "working" (the readout's busy count). Who holds each: the graph's capped columns, and
     // this row's title (the user, 2026-10-30: never in its text).
-    const holders = board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`).join('\n')
+    const holders = placeHolders(board)
     rows.push(h('dt', {}, 'Places'), h('dd', { title: holders || null }, h('span.slots', { 'aria-hidden': 'true' }, slots),
       `${day.working} of ${limit}${note ? ` (${note})` : ''}`,
       controls(control('−', 'Lower the limit', step('atOnce', base, -1)), control('+', 'Raise the limit', step('atOnce', base, 1)),
@@ -1896,6 +1896,39 @@ const coordinatorRow = (board       , query        )                     => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
+// ---- Antigravity chats (sessions.py board --json `antigravity[]`): shown, never counted, never acted on ---------------
+
+// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats (never a clickable id).
+const placeHolders = (board       )         => [
+  ...board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`),
+  ...(board.antigravity || []).filter(r => r.place).map(r => `${r.name} (Antigravity): ${r.place}`),
+].join('\n')
+
+// One row per chat the filter keeps. state: quiet <age> (set by quietSeconds) over never seen over busy or idle; the
+// status is the board's own quoted text, shown as it came.
+
+const agEntries = (board                          , query        )            => {
+  const q = String(query || '').trim().toLowerCase()
+  return ((board && board.antigravity) || [])
+    .filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
+    .map(r => ({ name: r.name, id: r.id,
+      state: r.quietSeconds !== null ? { text: `quiet ${span(r.quietSeconds / 60)}`, tone: 'warn' }
+        : r.seenAt === null ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
+      status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
+      title: r.seenAt === null ? 'Never seen' : `Seen ${clockOf(ms(r.seenAt))}` }))
+}
+// The Antigravity group: names are plain text, no open, term or other control; null when the board has none.
+const agBlock = (board                          , query        )                     => {
+  const rows = agEntries(board, query)
+  if (!rows.length) return null
+  return h('div.group', {},
+    h('h3.group-title', {}, 'Antigravity ', h('span.count', {}, String(rows.length))),
+    h('ul.group-rows', {}, rows.map(r => h('li.row.antigravity', {},
+      h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
+        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null),
+      h('div.muted', {}, r.status)))))
+}
+
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
 const withTerm = (name             , term                    )              => (term ? h('span.who', {}, name, term) : name)
 
@@ -2202,8 +2235,9 @@ const renderSessions = (whole                          , changed             )  
   const tabs = emptyTabsLine(board)
   const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
   const co = coordinatorRow(whole, filterText)
+  const ag = agBlock(whole, filterText)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, quiet)
   const list = sorted(board)
   const out                = []
   for (const group of GROUPS) {
@@ -2213,7 +2247,7 @@ const renderSessions = (whole                          , changed             )  
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
       h('ul.group-rows', {}, members.map(s => sessionRow(s, board, changed, Boolean(bySpace))))))
   }
-  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), quiet)
+  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.
@@ -2455,7 +2489,7 @@ if (typeof module === 'object' && module.exports)
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,

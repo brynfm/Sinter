@@ -42,6 +42,14 @@ export type BoardSpace = { name: string; purpose: string; sessions: string[]; fo
 // A session parked (`sessions.py park`, j55): never ready, nudged, placed or granted. `until` null: until lifted.
 export type Park = { by: 'coordinator' | 'self'; since: string; until: string | null; reason: string }
 
+// An Antigravity chat's row (`sessions.py board --json` `antigravity[]`): display only, never in `sessions`, never named
+// by a mod action. `status`: its own lines, already marked `(outside, unverified)`; `seenAt` null: never seen;
+// `quietSeconds`: set while it is quiet; `open`: its open jobs counted; `place`: why it holds a place, else null.
+export type AgBoardRow = {
+  name: string; id: string; status: string | null; seenAt: string | null; busy: boolean; quietSeconds: number | null
+  open: number; place: string | null
+}
+
 export type BoardSession = {
   name: string | null
   id: string
@@ -248,6 +256,7 @@ export type Board = {
   coordinator: BoardCoordinator | null
   day: BoardDay | null
   sessions: BoardSession[]
+  antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]

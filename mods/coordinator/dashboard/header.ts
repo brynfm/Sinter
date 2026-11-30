@@ -121,7 +121,7 @@ const renderGauges = (board: Board | null | undefined): void => {
     }
     // j289: places held, not "working" (the readout's busy count). Who holds each: the graph's capped columns, and
     // this row's title (the user, 2026-10-30: never in its text).
-    const holders = board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`).join('\n')
+    const holders = placeHolders(board)
     rows.push(h('dt', {}, 'Places'), h('dd', { title: holders || null }, h('span.slots', { 'aria-hidden': 'true' }, slots),
       `${day.working} of ${limit}${note ? ` (${note})` : ''}`,
       controls(control('−', 'Lower the limit', step('atOnce', base, -1)), control('+', 'Raise the limit', step('atOnce', base, 1)),
