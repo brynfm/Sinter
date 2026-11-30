@@ -14,6 +14,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, directory, job
 from test_board import _can_close, board
 from test_board_json import board_json, closed_session, own_job
 from test_merge_resolve import AT, SID_F, guns_key, merged, ships, terrain
+from test_plan_advance import plan, setting, status as plan_status
 from test_reach import ADDRESS_B, idle_for, paced, verdict
 from test_restore import Calls, put_list, restore, set_mode, URI
 
@@ -157,7 +158,15 @@ def test_reopen_list_skips_merged_ids(tmp_path):
     merge_into_guns(tmp_path, SID_D)
     data = board_json(tmp_path)
     assert SID_D not in [entry['id'] for entry in (*data['notRunning'], *data['closedBars'])]
-    assert SID_D not in [entry['id'] for entry in data['planNotRunning']]
+
+
+def test_plan_not_running_skips_merged_ids(tmp_path):  # review M3: a merged id has no closed entry, so no Work
+    setting(tmp_path, at_once=1)
+    closed_session(tmp_path, status=plan_status('panel'))  # UI (SID_D), closed, j4 ready
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == [{'item': 'p1', 'id': SID_D}]
+    merge_into_guns(tmp_path, SID_D)
+    assert board_json(tmp_path, sid=SID_C, pid=102)['planNotRunning'] == []
 
 
 # -- reach ---------------------------------------------------------------------------------------------------------
