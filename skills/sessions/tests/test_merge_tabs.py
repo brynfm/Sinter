@@ -9,7 +9,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, directory, jobs_of, jsonl, listing, me, project,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, directory, jobs_of, jsonl, listing, me, project,
                      put_file, read_coordinator, title, write_record, write_transcript)
 from test_board import _can_close, board
 from test_board_json import board_json, closed_session, own_job
@@ -176,6 +176,18 @@ def test_reach_retired_name_shape(tmp_path, capsys):
     capsys.readouterr()
     assert sessions.run_reach(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, 'sound', state_of=alive) == 0
     assert capsys.readouterr().out == 'deny: merged into guns (guns, idle 120 min, 150k context, send to acme-64)\n'
+
+
+def test_reach_to_your_own_retired_name_is_yourself(tmp_path, capsys):  # review M2: yourself before merged
+    merged(tmp_path, tab=True)
+    idle_for(tmp_path, SID_A, 'guns', 120)
+    for to in ('sound', SID_D[:8], ADDRESS_D):  # the target to its own retired names and its merged tab
+        said = verdict(tmp_path, to, capsys, sid=SID_A, pid=100)
+        assert (said['allow'], said['why'], said['id'], said['name']) == (True, 'yourself', SID_A, 'guns')
+    said = verdict(tmp_path, ADDRESS_D, capsys, sid=SID_D, pid=103)  # the merged tab to its own address
+    assert (said['allow'], said['why'], said['id']) == (True, 'yourself', SID_D)
+    said = verdict(tmp_path, 'sound', capsys, sid=SID_B, pid=101)  # anyone else: the merged rule
+    assert (said['allow'], said['why']) == (False, 'merged into guns')
 
 
 def test_reach_retired_name_of_a_closed_target_names_its_id(tmp_path, capsys):
