@@ -495,3 +495,65 @@ def test_style_with_state_dir_on_a_set_up_project_is_refused(tmp_path, monkeypat
 def test_the_style_flag_is_on_the_command_line():
     args = sessions.build_parser().parse_args(['setup', '--refresh', '--style', 'per-project'])
     assert args.style == 'per-project' and args.refresh
+
+
+def board_with_inner(root, monkeypatch, text):
+    """<root>/work/Space holding agreement `text`, with an unset repository alpha under it made the current
+    directory (j229)."""
+    space = project(root, 'Space', set_up=False)
+    agreement = space / '.claude' / 'rules' / 'sessions.md'
+    agreement.parent.mkdir(parents=True)
+    agreement.write_text(text, encoding='utf-8')
+    inner = space / 'alpha'
+    inner.mkdir()
+    git(inner, 'init', '-q')
+    monkeypatch.chdir(inner)
+    return space, inner
+
+
+def refused_text(inner, space):
+    return (f'Will not set up {inner.as_posix()}: it is a repository inside {space.as_posix()}, which is set up for '
+            f'/sessions: sessions opened in {space.as_posix()} share its board. Open the session there. A separate '
+            'board for this repository only on the user\'s word: setup --own-board.')
+
+
+@pytest.mark.parametrize('parent', ['<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Working with\n',
+                                    '<!-- /sessions agreement for: Robin -->\n# Working with\n'])
+@pytest.mark.parametrize('dry_run', [False, True])
+def test_first_setup_in_a_repository_under_a_board_is_refused_and_writes_nothing(
+        tmp_path, monkeypatch, capsys, parent, dry_run):  # j229: a parent with no Style line counts too
+    space, inner = board_with_inner(tmp_path, monkeypatch, parent)
+    capsys.readouterr()
+    assert setup(tmp_path, 'Robin', dry_run=dry_run) == 2
+    assert capsys.readouterr().out.strip() == refused_text(inner, space)
+    assert not (inner / '.claude').exists()
+    assert not (tmp_path / 'settings.json').exists()
+
+
+def test_own_board_sets_up_a_repository_under_a_board(tmp_path, monkeypatch):
+    _, inner = board_with_inner(tmp_path, monkeypatch, '<!-- /sessions agreement for: Robin -->\n# Working with\n')
+    assert sessions.run_setup(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, 'Robin', None, False, False,
+                              own_board=True) == 0
+    assert (inner / '.claude' / 'rules' / 'sessions.md').is_file()
+
+
+def test_refresh_in_a_repository_under_a_board_keeping_its_own_agreement_runs(tmp_path, monkeypatch):
+    _, inner = board_with_inner(tmp_path, monkeypatch, '<!-- /sessions agreement for: Robin -->\n# Working with\n')
+    assert sessions.run_setup(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, 'Robin', None, False, False,
+                              own_board=True) == 0
+    assert setup(tmp_path, refresh=True) == 0
+
+
+def test_a_folder_above_that_is_no_board_leaves_first_setup_alone(tmp_path, monkeypatch):
+    space = project(tmp_path, 'Space', set_up=False)
+    inner = space / 'alpha'
+    inner.mkdir()
+    git(inner, 'init', '-q')
+    monkeypatch.chdir(inner)
+    assert setup(tmp_path, 'Robin') == 0
+    assert (inner / '.claude' / 'rules' / 'sessions.md').is_file()
+
+
+def test_the_own_board_flag_is_on_the_command_line():
+    assert sessions.build_parser().parse_args(['setup', '--user', 'Robin', '--own-board']).own_board
+    assert not sessions.build_parser().parse_args(['setup', '--user', 'Robin']).own_board

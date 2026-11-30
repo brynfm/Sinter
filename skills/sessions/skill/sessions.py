@@ -449,7 +449,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return 0
     if args.command == 'setup':
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
-                         args.state_dir, args.style)
+                         args.state_dir, args.style, args.own_board)
     if args.command == 'register':
         return run_register(root, env, now, args.note, args.coordinator)
     if args.command == 'backlog':
@@ -667,6 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help='workspace: one board for every repository under this folder; per-project: one board '
                             'per project. A first setup without it picks workspace for 2 or more repositories '
                             'below; with --refresh it adds or removes the agreement\'s Style line')
+    setup.add_argument('--own-board', action='store_true', help='set up a repository under a board as its own board')
     setup.add_argument('--state-dir', metavar='PATH',
                        help="move this project's sessions state to PATH (inside the project, outside .claude) and "
                             'link .claude/session-roles there, for a Bash sandbox that mounts .claude read-only; run '

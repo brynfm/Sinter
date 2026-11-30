@@ -492,11 +492,12 @@ def _first_style(top: Path, style: str | None) -> tuple[str, str]:
 
 def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
               refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None,
-              style: str | None = None) -> int:
+              style: str | None = None, own_board: bool = False) -> int:
     """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
     installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
     --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup.
-    --style (STYLE_FLAGS): the agreement's work style; a first setup without it picks one (_first_style)."""
+    --style (STYLE_FLAGS): the agreement's work style; a first setup without it picks one (_first_style).
+    A first setup in a repository under a board (sessions_style.board_above) is refused unless --own-board (j229)."""
     caller = find_caller(root, env, need_records=False)
     toplevel = _git(caller.folder, 'rev-parse', '--show-toplevel')
     top = Path(toplevel) if toplevel else caller.folder
@@ -535,6 +536,13 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     if target.exists():
         print(f'{target.as_posix()} exists already: change it by editing it, with the user\'s OK, or refresh its '
               'standard part (setup --refresh).')
+        return 2
+    from sessions_style import board_above  # here, not at the top: sessions_style imports this module
+    parent = None if own_board else board_above(top)
+    if parent is not None:
+        print(f'Will not set up {top.as_posix()}: it is a repository inside {parent.as_posix()}, which is set up for '
+              f'/sessions: sessions opened in {parent.as_posix()} share its board. Open the session there. A separate '
+              "board for this repository only on the user's word: setup --own-board.")
         return 2
     name = _one_line(user or '')
     if not name or '-->' in name:
