@@ -461,9 +461,10 @@ def write_session_file(project: Path, payload: dict, previous: Path | None = Non
     return project / FILES_DIR / f"{payload['sessionId']}.json"
 
 
-def forget_session_file(project: Path, session_id: str, stamp: str) -> None:
+def forget_session_file(project: Path, session_id: str, stamp: str) -> list[str]:
+    """`forget` in the project's database; returns the retired names it freed (a merge target's)."""
     with _writing(project) as conn:
-        store.forget_session(conn, session_id, stamp)
+        return store.forget_session(conn, session_id, stamp)
 
 
 def last_job_id(project: Path) -> int:

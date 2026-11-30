@@ -19,6 +19,8 @@ from sessions_directory import (
     build_directory, Directory, find_caller, _identity, _mine, resolve_session, _session_caller)
 from sessions_handover import _write_own
 
+NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
+
 
 def _closed_named(root: Path, directory: Directory, files: Mapping[str, SessionFile], key: str) -> Who | None:
     """The one closed session's file under this name (its title, else its registered name), for adopt and forget
@@ -223,6 +225,8 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
     file = files.get(who.session_id)
     if file is None:
         raise Refusal(f'{who.name} has no file in this project to forget.')
-    forget_session_file(caller.root, file.session_id, _stamp(now))
+    freed = forget_session_file(caller.root, file.session_id, _stamp(now))
     print(f'Forgot {who.name}: its file is deleted.')
+    if freed:
+        print(NAMES_FREE.format(names=', '.join(freed)))
     return 0

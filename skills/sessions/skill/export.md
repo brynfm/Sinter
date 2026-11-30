@@ -1,4 +1,4 @@
-# export --json: schema v1
+# export --json: schema v2
 
 Reference for readers (planning apps, report scripts). `sessions.py` is beside this file.
 
@@ -29,23 +29,26 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 
 ## Compatibility
 
-- `schema_version` is `1`. It is this contract's version, unrelated to the database's own.
-- Within v1: keys are only added, at the end of their object; values are only added to a set. A reader ignores
+- `schema_version` is `2` (2 added `merges`, `mergedSessions`). It is this contract's version, unrelated to the
+  database's own.
+- Within v2: keys are only added, at the end of their object; values are only added to a set. A reader ignores
   unknown keys and accepts unknown values.
-- Anything else (a key removed, renamed or retyped; a value's meaning changed) is `schema_version` 2.
+- Anything else (a key removed, renamed or retyped; a value's meaning changed) is `schema_version` 3.
 - Key order in this page is the output order. Do not rely on it for parsing; use key names.
 
 ## Top level
 
 | Key | Type | Values | Meaning |
 |---|---|---|---|
-| `schema_version` | int | 1 | Contract version. |
+| `schema_version` | int | 2 | Contract version. |
 | `as_of` | stamp | UTC `YYYY-MM-DDTHH:MM:SSZ` | When the command started, before it read. |
 | `since` | stamp or null | | The `--since` stamp, else null. |
 | `project` | int or null | | The `--project` id, else null. |
 | `dates_rule` | text | | Fixed sentence, exactly: "CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no planned task dates." Do not parse it. |
 | `projects` | list | | Project objects, by `id` ascending. |
 | `jobs` | list | | Job objects, by `id` ascending. |
+| `merges` | list | | Each `sessions.py merge`, by `id` ascending: its row as stored (`target` = the sessions row it folded into; `counts`, `sources` = JSON text). Whole, whatever the flags. |
+| `mergedSessions` | list | | Each retired session name: `name`, `name_key` (casefold), `target`, `merge_id`. Whole, whatever the flags. |
 
 ## Project object
 

@@ -16,13 +16,14 @@ import sys
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -331,12 +332,24 @@ def _rebuild_jobs_v17(conn: Connection) -> None:
     _remake_jobs(conn, 'jobs_v17', _JOBS_V17, (*_JOB_INDEXES, _JOBS_PROJECT_INDEX))
 
 
+# Schema 18 (j219, merge): one `merges` row per merge (counts, sources: JSON); one `merged_sessions` row per retired
+# name, name_key casefold, newest merge wins. Column `target`: `into` is an SQLite keyword (spec rev 2.1).
+_MERGES = (
+    """CREATE TABLE IF NOT EXISTS merges (
+        id INTEGER PRIMARY KEY, target INTEGER REFERENCES sessions(id), at TEXT, new_name TEXT, plan_id TEXT,
+        snapshot TEXT, counts TEXT, sources TEXT)""",
+    """CREATE TABLE IF NOT EXISTS merged_sessions (
+        name TEXT, name_key TEXT UNIQUE, target INTEGER REFERENCES sessions(id),
+        merge_id INTEGER REFERENCES merges(id))""",
+)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
-    16: (_rebuild_jobs_v17, *_INBOX)}
+    16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES}
 
 
 class StoreError(Exception):
@@ -495,7 +508,7 @@ def create(conn: Connection) -> None:
         _key_flag(conn)
         _ask_log(conn)
         _rebuild_jobs_v17(conn)  # the upgrade's own step: a fresh table and an upgraded one alike
-        for statement in _INBOX:
+        for statement in (*_INBOX, *_MERGES):
             conn.execute(statement)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -609,13 +622,94 @@ _PAYLOAD_KEYS = {'sessionId', 'note', 'name', 'pid', 'procStart', 'cwd', 'update
                  'status', 'starts', 'formerIds', 'queueDone', 'asks', 'nextJobs', 'currentJob'}
 
 
-def _key_of(conn: Connection, conversation_id: str) -> int | None:
-    """The row of a conversation: the session now under that id, else the one that had it before a /clear."""
+def _key_of(conn: Connection, conversation_id: str, follow_merged: bool = True) -> int | None:
+    """The row of a conversation: the session now under that id, else the one that had it before a /clear, else
+    (`follow_merged`) the target of a merge that took it in."""
     row = conn.execute('SELECT id FROM sessions WHERE conversation_id = ?', (conversation_id,)).fetchone()
     if row is not None:
         return row['id']
     row = conn.execute('SELECT session FROM former_ids WHERE conversation_id = ?', (conversation_id,)).fetchone()
-    return row['session'] if row is not None else None
+    if row is not None:
+        return row['session']
+    return merged_conversation(conn, conversation_id) if follow_merged else None
+
+
+# -- merge records (j219, spec M7) ---------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class MergeRecord:
+    """A `merges` row, JSON read; `names`: the retired names it still holds (a newer merge may have taken some)."""
+    id: int
+    target: int
+    at: str
+    new_name: str
+    plan_id: str
+    snapshot: str
+    counts: dict
+    sources: list[dict]
+    names: list[str]
+
+
+def record_merge(conn: Connection, target: int, new_name: str, plan_id: str, snapshot: str, counts: dict,
+                 sources: list[dict], names: list[str], stamp: str) -> int:
+    """One merge recorded: its `merges` row and a `merged_sessions` row per name; a name another merge holds is
+    replaced (newest wins). Returns the merge's id."""
+    with classified(conn.path):
+        conn.execute('INSERT INTO merges (target, at, new_name, plan_id, snapshot, counts, sources) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                     (target, stamp, new_name, plan_id, snapshot, json.dumps(counts), json.dumps(sources)))
+        number: int = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        conn.executemany('INSERT OR REPLACE INTO merged_sessions (name, name_key, target, merge_id) '
+                         'VALUES (?, ?, ?, ?)', [(name, name.casefold(), target, number) for name in names])
+    return number
+
+
+def merged_name(conn: Connection, name: str) -> tuple[int, str] | None:
+    """A retired name's target row and the name as recorded; casefold match."""
+    with classified(conn.path):
+        row = conn.execute('SELECT target, name FROM merged_sessions WHERE name_key = ?', (name.casefold(),)).fetchone()
+    return (row['target'], row['name']) if row is not None else None
+
+
+def _sources(text: object) -> list[dict]:
+    found = json.loads(text) if isinstance(text, str) and text else []
+    return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+
+
+def _has_merges(conn: Connection) -> bool:
+    """Schema 18's tables there: an upgrade's earlier steps (and their tests) run on a database without them."""
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merges'").fetchone() is not None
+
+
+def merged_conversation(conn: Connection, conversation_id: str) -> int | None:
+    """The target of the newest merge whose sources held this conversation id (any of a source's ids)."""
+    with classified(conn.path):
+        if not _has_merges(conn):
+            return None
+        rows = conn.execute('SELECT target, sources FROM merges ORDER BY id DESC').fetchall()
+    for row in rows:
+        if any(conversation_id in (item.get('ids') or []) for item in _sources(row['sources'])):
+            return row['target']
+    return None
+
+
+def merge_records(conn: Connection) -> list[MergeRecord]:
+    """Every merge, oldest first."""
+    with classified(conn.path):
+        rows = conn.execute('SELECT * FROM merges ORDER BY id').fetchall()
+        names: dict[int, list[str]] = {}
+        for found in conn.execute('SELECT merge_id, name FROM merged_sessions ORDER BY rowid'):
+            names.setdefault(found['merge_id'], []).append(found['name'])
+    return [MergeRecord(id=row['id'], target=row['target'], at=row['at'], new_name=row['new_name'],
+                        plan_id=row['plan_id'], snapshot=row['snapshot'], counts=json.loads(row['counts'] or '{}'),
+                        sources=_sources(row['sources']), names=names.get(row['id'], [])) for row in rows]
+
+
+def conversation_of(conn: Connection, session: int) -> str | None:
+    """A sessions row's conversation id; None when no such row."""
+    with classified(conn.path):
+        row = conn.execute('SELECT conversation_id FROM sessions WHERE id = ?', (session,)).fetchone()
+    return row['conversation_id'] if row is not None else None
 
 
 def party(conn: Connection, conversation_id: str, name: str | None) -> int:
@@ -629,15 +723,22 @@ def party(conn: Connection, conversation_id: str, name: str | None) -> int:
                             (conversation_id, name or None)).lastrowid
 
 
-def _merge(conn: Connection, gone: int, into: int, stamp: str,
-           carried_asks: Mapping[int, int] | None = None) -> None:
+def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Mapping[int, int] | None = None,
+           follow_records: bool = True, set_aside_all: bool = False) -> None:
     """Row `gone` becomes row `into`: what names it names `into`; its own rows and itself go. Of two current jobs,
-    `into`'s stays current and `gone`'s is set aside at `stamp` (one current job a session). `carried_asks`: its ask
-    id -> the adopter's new id; their relayed answers move with them (review B-F8)."""
+    `into`'s stays current and `gone`'s is set aside at `stamp` (one current job a session); `set_aside_all`: `gone`'s
+    set aside even when `into` has none (merge, R29). `carried_asks`: its ask id -> the adopter's new id; their
+    relayed answers move with them (review B-F8). `follow_records`: merge records naming `gone` as target name
+    `into` (a target adopted keeps its retired names, R10)."""
     conn.executemany('UPDATE OR REPLACE ask_answers SET session = ?, id = ? WHERE session = ? AND id = ?',
                      [(into, new, gone, old) for old, new in (carried_asks or {}).items()])
+    if set_aside_all:
+        _set_current_aside(conn, gone, stamp)
     conn.execute('UPDATE jobs SET current = 0, set_aside = ? WHERE owner = ? AND current = 1 '
                  'AND EXISTS (SELECT 1 FROM jobs WHERE owner = ? AND current = 1)', (stamp, gone, into))
+    if follow_records and _has_merges(conn):
+        for table in ('merges', 'merged_sessions'):
+            conn.execute(f'UPDATE {table} SET target = ? WHERE target = ?', (into, gone))
     conn.execute('UPDATE jobs SET next_rank = next_rank + (SELECT COALESCE(MAX(next_rank) + 1, 0) FROM jobs '
                  'WHERE owner = ?) WHERE owner = ? AND next_rank IS NOT NULL', (into, gone))  # after the adopter's
     conn.execute('UPDATE jobs SET owner = ? WHERE owner = ?', (into, gone))
@@ -769,7 +870,7 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
     with classified(conn.path):
         key = _own_row(conn, conversation_id, previous_id, stamp)
         if absorbs is not None:
-            theirs = _key_of(conn, absorbs)
+            theirs = _key_of(conn, absorbs, follow_merged=False)  # never a merge's target through a source's id
             if theirs is not None and theirs != key:
                 _merge(conn, theirs, key, stamp, carried_asks)
         extra = {name: value for name, value in payload.items() if name not in _PAYLOAD_KEYS}
@@ -974,13 +1075,17 @@ def unstick_answered(conn: Connection, conversation_id: str, question: str) -> N
                      'AND stuck = ?', (key, question))
 
 
-def forget_session(conn: Connection, conversation_id: str, stamp: str) -> None:
+def forget_session(conn: Connection, conversation_id: str, stamp: str) -> list[str]:
     """`forget`: the session's open jobs closed dropped, its own rows deleted; its row stays with no record of its
-    own, so the jobs naming it keep a valid owner (ruling R5)."""
+    own, so the jobs naming it keep a valid owner (ruling R5). A merge target's retired names are freed (its
+    `merges` rows stay); returns them. A merged source's id is never followed: no-op."""
     with classified(conn.path):
-        key = _key_of(conn, conversation_id)
+        key = _key_of(conn, conversation_id, follow_merged=False)
         if key is None:
-            return
+            return []
+        freed = [row['name'] for row in conn.execute('SELECT name FROM merged_sessions WHERE target = ? '
+                                                      'ORDER BY rowid', (key,))]
+        conn.execute('DELETE FROM merged_sessions WHERE target = ?', (key,))
         for found in conn.execute('SELECT id FROM jobs WHERE owner = ? AND closed_at IS NULL', (key,)).fetchall():
             close_job(conn, found['id'], 'dropped', stamp, 'command')
         for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'former_ids', 'usage', 'agents'):
@@ -988,6 +1093,7 @@ def forget_session(conn: Connection, conversation_id: str, stamp: str) -> None:
         conn.execute('UPDATE projects SET lead = NULL WHERE lead = ?', (key,))  # D10: a forgotten lead leads nothing
         conn.execute("UPDATE sessions SET has_file = 0, note = NULL, pid = NULL, proc_start = NULL, "
                      "queue_done = '[]', extra = NULL WHERE id = ?", (key,))
+    return freed
 
 
 def write_usage(conn: Connection, conversation_id: str, reading: Mapping) -> None:

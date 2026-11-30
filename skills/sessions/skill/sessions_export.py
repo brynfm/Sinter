@@ -25,7 +25,7 @@ from sessions_directory import find_caller
 from sessions_files import _reading, _session_file, _writing, ask_stands_for, SessionFile, stuck_on_user
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
 
-EXPORT_VERSION = 1  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION
+EXPORT_VERSION = 2  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION. 2: merge tables (j219)
 # A stamp as stored and as --since takes it; [0-9], never the Unicode digit class: other scripts' digits are no stamp.
 STAMP_TEXT = re.compile('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 DATES_RULE = ("CIDE holds actual dates only: created, stage changes, closed, and a project's start and due; no "
@@ -80,7 +80,17 @@ def export_data(conn: store.Connection | None, now: datetime, project: int | Non
     return {'schema_version': EXPORT_VERSION, 'as_of': _stamp(now), 'since': since, 'project': project,
             'dates_rule': DATES_RULE,
             'projects': [shown for shown in projects if project is None or shown['id'] == project],
-            'jobs': [job for job in jobs if _selected(job, project, since)]}
+            'jobs': [job for job in jobs if _selected(job, project, since)],
+            'merges': _rows(conn, 'SELECT * FROM merges ORDER BY id'),
+            'mergedSessions': _rows(conn, 'SELECT * FROM merged_sessions ORDER BY rowid')}
+
+
+def _rows(conn: store.Connection | None, sql: str) -> list[dict]:
+    """A merge table's rows as stored (R28); no database: none."""
+    if conn is None:
+        return []
+    with store.classified(conn.path):
+        return [dict(row) for row in conn.execute(sql)]
 
 
 def _selected(job: Mapping, project: int | None, since: str | None) -> bool:
