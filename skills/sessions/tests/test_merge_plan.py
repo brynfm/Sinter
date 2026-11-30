@@ -12,6 +12,7 @@ from sessions import Space
 
 SID_E = '9c1f4e2a-7b3d-4c5e-8f6a-1b2c3d4e5f60'  # SFX's conversation before a /clear
 SID_F = '4d2b7e10-3a5c-4f8e-9b1d-6c7a8e9f0a12'  # an earlier merge's source
+SID_G = '5e3a9c71-2b4d-4f6e-8a1c-7d9e0f1a2b34'  # lights: closed, not a party
 AT = '2026-10-06T19:00:00Z'
 NOTE = 'Effects: sound and visuals.'
 ORIGINS = ('handover', 'queued', 'request', 'log', 'next', 'external')
@@ -76,11 +77,23 @@ def row_of(root, sid):
         return store.key_of(conn, sid)
 
 
-def merged_before(root, into, names, ids):
-    """An earlier merge into `into`: its source (ids) recorded under `names`, its row gone."""
+def merged_before(root, into, names, ids, new_name='effects'):
+    """An earlier merge into `into` under `new_name`: its source (ids) recorded under `names` (titled the first,
+    registered the last), its row gone."""
     with sessions._writing(project(root)) as conn:
-        store.record_merge(conn, store.key_of(conn, into), 'effects', 'plan01', 'backup/x.db', {},
+        store.record_merge(conn, store.key_of(conn, into), new_name, 'plan01', 'backup/x.db', {},
                            [{'ids': ids, 'name': names[0], 'registered': names[-1]}], names, AT)
+
+
+def rules(root, text):
+    """The board's CLAUDE.md holding exactly `text` (LF ends)."""
+    path = project(root) / 'CLAUDE.md'
+    path.write_bytes(text.encode('utf-8'))
+    return path
+
+
+def after(found, path):
+    return {change.path: change.after for change in found.files.changes}.get(path)
 
 
 # -- refusals, one per constant, exact text ---------------------------------------------------------------------------
@@ -243,6 +256,24 @@ def test_in_batch_when_the_record_cannot_be_read(tmp_path, monkeypatch):
     assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=(folder / 'engine').as_posix())]
 
 
+@pytest.mark.parametrize('marker', [b'\xff\xfe not text', b'not a pointer\n', b'gitdir: ../nowhere\n'])
+def test_in_batch_when_git_cannot_be_read(tmp_path, monkeypatch, marker):
+    """Fails closed: a `.git` the planner cannot follow to a git folder counts as an open batch there."""
+    folder = board(tmp_path, monkeypatch)
+    (folder / 'engine').mkdir()
+    (folder / 'engine' / '.git').write_bytes(marker)
+    assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=(folder / 'engine').as_posix())]
+
+
+def test_in_batch_once_per_repository(tmp_path, monkeypatch):
+    """An inner linked worktree shares the board root's git folder: one repository, one refusal."""
+    folder = board(tmp_path, monkeypatch)
+    (folder / '.git').mkdir()
+    linked_worktree(folder / 'engine', folder / '.git')
+    batch_in(folder / '.git')
+    assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=folder.as_posix())]
+
+
 def test_name_taken(tmp_path, monkeypatch):
     board(tmp_path, monkeypatch)
     assert plan(tmp_path, new_name='terrain').refusals == ['terrain is the name of another session']
@@ -289,6 +320,33 @@ def test_mixed_sources_refused(tmp_path, monkeypatch):
     assert found.refusals == ['old is already merged: run the merge again without it']
 
 
+def test_mixed_weighed_beside_a_refused_source(tmp_path, monkeypatch):
+    """One round tells both: terrain still runs, and old was merged already."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['old'], [SID_F])
+    assert plan(tmp_path, sources=['old', 'terrain']).refusals == [
+        'close terrain first', 'old is already merged: run the merge again without it']
+
+
+def test_mixed_names_each_merged_source_once(tmp_path, monkeypatch):
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['old'], [SID_F])
+    found = plan(tmp_path, sources=['old', 'OLD', 'SFX'])
+    assert found.already_merged == ['old']
+    assert found.refusals == ['old is already merged: run the merge again without it']
+
+
+def test_no_source_is_a_programming_error(tmp_path, monkeypatch):
+    """The parser requires --from (task 6): an empty list never reaches the user as a plan."""
+    board(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        plan(tmp_path, sources=[])
+
+
+def test_merged_note_without_names_is_the_base():
+    assert merge.merged_note(' Effects lead. ', []) == 'Effects lead.'
+
+
 def test_space_emptied(tmp_path, monkeypatch):
     """The file planner's refusals stand in the plan; the agreement as with_spaces writes it (CRLF on Windows)."""
     board(tmp_path, monkeypatch)
@@ -306,6 +364,36 @@ def test_already_merged_detected(tmp_path, monkeypatch):
     found = plan(tmp_path, sources=['old'])
     assert found.already_merged == ['old']
     assert found.refusals == [] and found.sources == []
+
+
+def test_rerun_names_leave_out_new(tmp_path, monkeypatch):
+    """Re-run path: NEW comes from the record; a recorded name equal to it is not a retired name."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['SFX2', 'sound2'], [SID_F], new_name='sound2')
+    found = plan(tmp_path, sources=['SFX2'])
+    assert found.refusals == [] and found.new_name == 'sound2'
+    assert found.names == ['SFX2']
+
+
+def test_rerun_names_leave_out_a_live_sessions_name(tmp_path, monkeypatch):
+    """Re-run path, I1's case: the recorded `terrain` is the running terrain's (spec R12); its lines stay."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['SFX2', 'terrain'], [SID_F])
+    path = rules(tmp_path, 'Heightmaps go to the terrain session.\nMixing goes to the SFX2 session.\n')
+    found = plan(tmp_path, sources=['SFX2'])
+    assert found.refusals == [] and found.names == ['SFX2']
+    assert after(found, path) == 'Heightmaps go to the terrain session.\nMixing goes to the effects session.\n'
+
+
+def test_rerun_by_an_id_start_records_no_name(tmp_path, monkeypatch):
+    """`--from` the start of a merged id: the record's names and ids, never the id as a name."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['SFX2'], [SID_F])
+    path = rules(tmp_path, 'Mixing goes to the SFX2 session.\n')
+    found = plan(tmp_path, sources=[SID_F[:8]])
+    assert found.already_merged == [SID_F[:8]] and found.refusals == []
+    assert found.names == ['SFX2']
+    assert after(found, path) == 'Mixing goes to the effects session.\n'
 
 
 # -- names, note, counts --------------------------------------------------------------------------------------------
@@ -327,6 +415,29 @@ def test_name_equal_to_source_not_recorded(tmp_path, monkeypatch):
     found = plan(tmp_path, new_name='SFX')
     assert found.refusals == []
     assert found.new_name == 'SFX' and found.names == ['sound', 'VFX']
+
+
+def test_new_equal_to_a_source_name_still_takes_the_targets_space(tmp_path, monkeypatch):
+    """The file planner keeps NEW among SFX's names: SFX's space comes first, yet the merged session takes the
+    target's place (spec M5: --space, else the target's space)."""
+    board(tmp_path, monkeypatch)
+    with_spaces(tmp_path, Space('Audio', 'sound.', ('SFX',)), Space('Game', 'the play.', ('effects', 'VFX')))
+    found = plan(tmp_path, new_name='SFX')
+    assert found.refusals == [] and found.names == ['sound', 'VFX']
+    change, = found.files.changes
+    spaces = sessions.parse_spaces(sessions._spaces_part(change.after.replace('\r\n', '\n'))).spaces
+    assert [(space.name, space.sessions) for space in spaces] == [('Audio', ()), ('Game', ('SFX',))]
+
+
+def test_a_name_a_live_session_carries_stays_its_own(tmp_path, monkeypatch):
+    """SFX registered as `terrain` while the running terrain carries it (spec R12): not a retired name, and the
+    routing lines naming terrain stay terrain's (review I1)."""
+    board(tmp_path, monkeypatch, registered='terrain')
+    path = rules(tmp_path, 'Heightmaps go to the terrain session.\nMixing goes to the SFX session.\n')
+    found = plan(tmp_path)
+    assert found.refusals == [] and found.names == ['SFX', 'VFX']
+    assert after(found, path) == 'Heightmaps go to the terrain session.\nMixing goes to the effects session.\n'
+    assert found.files.mentions == []
 
 
 def test_note_suffix_and_length(tmp_path, monkeypatch):
@@ -354,6 +465,15 @@ def test_reference_lines_name_waits_and_jobs(tmp_path, monkeypatch):
     assert 'wait on SFX dissolved: its work is yours' in lines
     assert "terrain's wait on SFX -> effects" in lines
     assert any(line.startswith('SFX -> effects: open jobs j') for line in lines)
+
+
+def test_reference_lines_name_a_waiter_missing_from_the_display_by_its_registered_name(tmp_path, monkeypatch):
+    """lights was merged into terrain but its row and wait were left over: the directory shows it nowhere, so the
+    line takes its registered name, never an id's start (review m5)."""
+    board(tmp_path, monkeypatch)
+    put_file(tmp_path, SID_G, 'Lights.', name='lights', waiting=wait_on(SID_B, 'SFX'))
+    merged_before(tmp_path, SID_D, ['lamp'], [SID_G])
+    assert "lights's wait on SFX -> effects" in plan(tmp_path).reference_lines
 
 
 # -- the plan id --------------------------------------------------------------------------------------------------
