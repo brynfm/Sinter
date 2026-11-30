@@ -112,6 +112,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
     sessions_advance            plan, advance
     sessions_spaces             space, survey
+    sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
     sessions_style              check: the work-style lines, split-board warnings (j226)
     sessions_raised             raise, raised: CIDE work noticed in any project (j1)
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
@@ -190,6 +191,7 @@ import sessions_digest
 import sessions_restore
 import sessions_advance
 import sessions_spaces
+import sessions_merge_files
 import sessions_style
 import sessions_busy
 import sessions_worktrees
@@ -1217,7 +1219,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_style, sessions_worktrees,
+          sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 

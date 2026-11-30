@@ -93,7 +93,7 @@ SPACES_PART = '## Spaces'
 SPACES_INTRO = ('Each session belongs to one space; the board groups them. Grouping only: a space grants no '
                 'ownership or\npermission. Change this list only with `sessions.py space`, on the user\'s word.')
 SPACE_LINE = re.compile(r'^- \*\*(?P<name>[^*]+)\*\*: (?P<purpose>.+)$')
-SPACE_SUBLINE = re.compile(r'^\s+- (?P<key>sessions|folders):\s*(?P<items>.*)$', re.IGNORECASE)
+SPACE_SUBLINE = re.compile(r'^\s+- (?P<key>sessions|folders|former):\s*(?P<items>.*)$', re.IGNORECASE)
 AGREEMENT_LOCK_FILE = '_agreement.lock'  # held across every read-modify-write of the agreement
 SPACE_NAME_MAX = 40
 SPACE_PURPOSE_MAX = 200
