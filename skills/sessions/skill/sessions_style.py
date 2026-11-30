@@ -48,20 +48,40 @@ def split_board_checks(project: Path, text: str, stop: Path | None = None) -> li
 
 
 def unset_checks(project: Path, stop: Path | None = None) -> list[tuple[bool, str]]:
-    """check's lines for a project not set up: inside a workspace, the folder to open first and no setup advice
-    (setup there would split the board, j226 review I1); else the setup advice."""
-    parent = _workspace_above(project, _home() if stop is None else stop)
+    """check's lines for a project not set up: inside a board of any style (old workspaces have no Style line,
+    j229), the folder to open first and no setup advice (setup there would split the board, j226 review I1); else
+    the setup advice."""
+    parent = board_above(project, stop)
     if parent is None:
         return [(True, f'project {project.as_posix()} is not set up (/sessions setup)')]
-    return [(False, f'this session is in {project.as_posix()}, a repository inside the workspace {parent.as_posix()}: '
+    kind = 'workspace' if _style_at(parent) == WORKSPACE else 'board'
+    return [(False, f'this session is in {project.as_posix()}, a repository inside the {kind} {parent.as_posix()}: '
                     f'open the session in {parent.as_posix()} to share its board.'),
             (True, f'project {project.as_posix()} is not set up')]
 
 
+def board_above(project: Path, stop: Path | None = None) -> Path | None:
+    """The nearest folder above `project`, below `stop` (default the home folder), holding an agreement of any style
+    whose repositories include `project`; None when there is none (setup's refusal and unset_checks, j229)."""
+    return _board_above(project, _home() if stop is None else stop, workspace_only=False)
+
+
+def _style_at(folder: Path) -> str | None:
+    try:
+        return agreement_style((folder / AGREEMENT).read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _workspace_above(project: Path, stop: Path | None) -> Path | None:
     """The nearest folder above `project`, below `stop`, holding a workspace agreement whose repositories include
-    `project`; None when there is none. No home folder known (`stop` None): the walk runs to the filesystem root,
-    reading agreements only, as project_root's does."""
+    `project`; None when there is none."""
+    return _board_above(project, stop, workspace_only=True)
+
+
+def _board_above(project: Path, stop: Path | None, workspace_only: bool) -> Path | None:
+    """The walk under board_above and _workspace_above. No home folder known (`stop` None): it runs to the
+    filesystem root, reading agreements only, as project_root's does."""
     stops = {_real(stop)} if stop is not None else set()
     here = _real(project)
     for parent in Path(os.path.abspath(project)).parents:
@@ -71,6 +91,8 @@ def _workspace_above(project: Path, stop: Path | None) -> Path | None:
             text = (parent / AGREEMENT).read_text(encoding='utf-8')
         except (OSError, UnicodeDecodeError):  # none there, or unreadable: not a workspace this check can name
             continue
-        if agreement_style(text) == WORKSPACE and any(_real(found) == here for found in find_repositories(parent)[0]):
+        if workspace_only and agreement_style(text) != WORKSPACE:
+            continue
+        if any(_real(found) == here for found in find_repositories(parent)[0]):
             return parent
     return None

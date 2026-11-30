@@ -101,3 +101,25 @@ def test_a_workspace_parent_too_deep_to_reach_the_repository_gets_no_line(tmp_pa
     agreement(space, WORKSPACE)
     inner = repo(space / 'group' / 'alpha')
     assert split_board_checks(inner, agreement(inner, PER_PROJECT), stop=tmp_path) == []
+
+
+def test_an_unset_repository_under_a_board_with_no_style_line_is_told_the_board(tmp_path):  # j229
+    outer = tmp_path / 'outer'
+    outer.mkdir()
+    agreement(outer, PER_PROJECT)
+    inner = repo(outer / 'alpha')
+    assert unset_checks(inner, stop=tmp_path) == [
+        (False, f'this session is in {inner.as_posix()}, a repository inside the board {outer.as_posix()}: '
+                f'open the session in {outer.as_posix()} to share its board.'),
+        (True, f'project {inner.as_posix()} is not set up')]
+
+
+def test_board_above_finds_any_style_and_stops_below_the_stop_folder(tmp_path):
+    from sessions_style import board_above
+    outer = tmp_path / 'outer'
+    outer.mkdir()
+    agreement(outer, PER_PROJECT)
+    inner = repo(outer / 'alpha')
+    assert board_above(inner, stop=tmp_path) == outer
+    assert board_above(inner, stop=outer) is None
+    assert board_above(repo(tmp_path / 'loose' / 'beta'), stop=tmp_path) is None

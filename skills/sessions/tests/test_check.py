@@ -12,13 +12,14 @@ from helpers import (SID_A, SID_B, STAMP, START, coordinator_file, jsonl, live_r
                      use_home, write_record, write_transcript)
 
 
-def checked_session(root, monkeypatch, name='Fresh'):
-    """This test process as a session in a new project set up by the real setup command."""
+def checked_session(root, monkeypatch, name='Fresh', own_board=False):
+    """This test process as a session in a new project set up by the real setup command (--own-board: one under a
+    board, j229)."""
     folder = project(root, name, set_up=False)
     monkeypatch.chdir(folder)
     live_record(root, cwd=str(folder))
     write_transcript(root, SID_A, jsonl(title(SID_A, 'guns')))
-    assert setup(root, 'Robin') == 0
+    assert setup(root, 'Robin', own_board=own_board) == 0
     return folder, {'CLAUDE_CONFIG_DIR': str(root), 'CLAUDE_PID': str(os.getpid()), 'CLAUDE_CODE_SESSION_ID': SID_A}
 
 
@@ -323,7 +324,7 @@ def test_check_from_a_workspaces_repository_names_the_folder_to_open(tmp_path, m
     space = project(tmp_path, 'Space')
     styled(space, 'workspace')
     git_repo(space / 'alpha')  # before setup: else setup's walk up finds the workspace's agreement
-    inner, env = checked_session(tmp_path, monkeypatch, 'Space/alpha')
+    inner, env = checked_session(tmp_path, monkeypatch, 'Space/alpha', own_board=True)
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 1
     assert (f'FAIL  this session\'s board is {inner.as_posix()}, inside the workspace {space.as_posix()}: open the '
@@ -351,6 +352,16 @@ def test_check_from_an_unset_repository_in_a_workspace_names_the_workspace_not_s
     assert (f'FAIL  this session is in {inner.as_posix()}, a repository inside the workspace {space.as_posix()}: '
             f'open the session in {space.as_posix()} to share its board.\n'
             f'ok    project {inner.as_posix()} is not set up\n') in out
+    assert '/sessions setup' not in out
+
+
+def test_check_from_an_unset_repository_under_an_old_workspace_names_the_board(tmp_path, monkeypatch, capsys):
+    space = project(tmp_path, 'Space')  # j229: set up before the Style line, so it has none
+    inner = git_repo(space / 'alpha')
+    code, out = unset_check(tmp_path, monkeypatch, capsys, inner)
+    assert code == 1
+    assert (f'FAIL  this session is in {inner.as_posix()}, a repository inside the board {space.as_posix()}: '
+            f'open the session in {space.as_posix()} to share its board.\n') in out
     assert '/sessions setup' not in out
 
 
