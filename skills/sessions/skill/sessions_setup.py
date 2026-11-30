@@ -490,6 +490,24 @@ def _first_style(top: Path, style: str | None) -> tuple[str, str]:
     return PER_PROJECT, f'style: {PER_PROJECT} ({_repositories(count)} under it)'
 
 
+def style_checks(project: Path, text: str) -> list[tuple[bool, str]]:
+    """check's lines for the agreement's work style: advisory, never a failure, but an unknown `Style:` value fails."""
+    from sessions_spaces import inner_repositories  # here, not at the top: sessions_spaces imports this module
+    style = agreement_style(text)
+    count = inner_repositories(project)
+    tail = ''
+    if style == PER_PROJECT and count >= 2:
+        tail = (f'; this folder holds {count} repositories: setup --refresh --style workspace makes it one '
+                'workspace board')
+    elif style == WORKSPACE and count < 2:
+        tail = f'; only {_repositories(count)} under it'
+    results = [(True, f'style: {style}{tail}')]
+    problem = style_problem(text)
+    if problem:
+        results.append((False, f'{problem} (setup --refresh --style workspace or per-project sets it)'))
+    return results
+
+
 def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
               refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None,
               style: str | None = None) -> int:
