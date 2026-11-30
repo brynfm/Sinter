@@ -43,14 +43,16 @@ def _script_path(root: Path) -> str:
 WORKSPACE = 'workspace'  # the one value a `Style:` line may hold (j223)
 PER_PROJECT = 'per project'  # no `Style:` line: one board per project; boards set up before j223 unchanged
 STYLE_PREFIX = 'Style:'
+WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
+                  '(go names it).')  # j225: the line under `Style: workspace`; go names the repository
 
 
 def render_agreement(template: str, user: str, script: str, project_part: str, coordinator_part: str = '',
                      spaces_part: str = '', style: str = '') -> str:
-    """A project's agreement: a line naming whose it is, `Style: workspace` for a workspace, the standard part,
-    then `## With a coordinator`, `## Spaces` and `## This project`, when the project has them."""
+    """A project's agreement: a line naming whose it is, `Style: workspace` and WORKSPACE_NOTE for a workspace, the
+    standard part, then `## With a coordinator`, `## Spaces` and `## This project`, when the project has them."""
     standard = template.replace('<user>', user).replace('<script>', script).strip()
-    style_line = f'{STYLE_PREFIX} {WORKSPACE}\n' if style == WORKSPACE else ''
+    style_line = f'{STYLE_PREFIX} {WORKSPACE}\n{WORKSPACE_NOTE}\n' if style == WORKSPACE else ''
     text = f'<!-- /sessions agreement for: {user} -->\n{style_line}{standard}\n'
     for part in (coordinator_part, spaces_part):
         if part.strip():
@@ -84,11 +86,13 @@ def style_problem(text: str) -> str | None:
 
 
 def _without_style(text: str) -> str:
-    """The text with its `Style:` line (directly after the first line) left out."""
+    """The text with its `Style:` line (directly after the first line) left out, and WORKSPACE_NOTE right under it."""
     if _style_value(text) is None:
         return text
     first, _, rest = text.partition('\n')
-    return first + '\n' + rest.partition('\n')[2]
+    rest = rest.partition('\n')[2]
+    note, _, after = rest.partition('\n')
+    return first + '\n' + (after if note.rstrip('\r') == WORKSPACE_NOTE else rest)
 
 
 def _agreement_user(text: str) -> str | None:

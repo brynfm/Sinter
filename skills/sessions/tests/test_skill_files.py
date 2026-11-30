@@ -169,6 +169,14 @@ def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator()
     assert 'a project with little work is one session in its space' in suggest
 
 
+def test_suggest_md_says_once_that_a_workspace_starter_prompt_names_the_repositories():
+    # j225 (owner 2026-11-29, work styles 3): the session is told its repo in go, the agreement and its starter prompt.
+    suggest = ' '.join(text('suggest.md').split())
+    sentence = ('In a workspace, every starter prompt names the session\'s repositories (its space\'s folders) and says '
+                'to cd there before git, tests, knowledge or backup.')
+    assert suggest.count(sentence) == 1
+
+
 def test_every_plan_task_is_its_own_go_and_a_stuck_line_says_who_can_unstick_it():
     # Board truth §1, §3 (2026-10-14): grants, the day's total and the board count plan tasks; only a stuck line
     # the user must answer is theirs.

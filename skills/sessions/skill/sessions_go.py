@@ -12,14 +12,15 @@ from pathlib import Path
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_store import Connection
-from sessions_base import _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP, _unstuck
+from sessions_base import (AGREEMENT, _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, _stamp, State, STOP,
+                           _unstuck)
 from sessions_files import load_session_files, once_saved, _own_key, _payload, _reading, SessionFile, Start, _writing
-from sessions_agreement import _agreement_owner
+from sessions_agreement import _agreement_owner, agreement_style, parse_spaces, space_of, _spaces_part, WORKSPACE
 from sessions_coordination import (
     clearance, Coordinator, Grant, holder_record, _my_queued, _named_own_job, _own_jobs, OwnJob, _pause_text,
     project_coordinator)
-from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name, _session_caller,
-                                _waits_on)
+from sessions_directory import (build_directory, Caller, Directory, _holder_name, _identity, _mine, _owner_name,
+                                _session_caller, _waits_on)
 from sessions_day import past_share
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
@@ -89,7 +90,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
         if _waits_on(directory, sender, {caller.session_id} | ({mine.session_id} if mine is not None else set())):
             decision = go_decision(dataclasses.replace(facts, sender_waits=True), line, now)
             waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
-    code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter)
+    code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter,
+                          _repository(root, env, now, caller))
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
@@ -236,16 +238,34 @@ def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Cal
                         and holder.pid == caller.own.pid, coordinator_running=holder is not None)
 
 
+def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Caller) -> tuple[str, ...] | None:
+    """j225: in a workspace, the folders of the caller's space (its name in a space's sessions list); () in no space
+    or a space naming none. None per project or with no agreement readable: go then prints no Repository line."""
+    try:
+        text = (caller.root / AGREEMENT).read_text(encoding='utf-8')
+    except OSError:
+        return None
+    if agreement_style(text) != WORKSPACE:
+        return None
+    spaces = parse_spaces(_spaces_part(text))
+    where = space_of(spaces, _identity(root, env, caller, now)['name'])
+    return next((space.folders for space in spaces.spaces if space.name == where), ())
+
+
 NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '
             'on record, and this decides: send it one line. Write your status line and stop.')
+REPOSITORY = 'Repository: {}: cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
+NO_REPOSITORY = ('Repository: none named (sessions.py space change <space> --folder ...): cd into the repository you '
+                 'work in before git, testing.py, knowledge.py or backup.py.')
 PLAIN = {'no_coordinator': 'Go (no coordinator here).', 'coordinator': 'Go (you are the coordinator).',
          'day_not_open': 'Not cleared: no day is open. Write your status line and stop.', 'no_grant': NO_GRANT}
 
 
 def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime,
-                   line: str, facts: GoFacts, decision: GoDecision, waiter: str) -> int:
+                   line: str, facts: GoFacts, decision: GoDecision, waiter: str,
+                   repository: tuple[str, ...] | None = None) -> int:
     """Claude go's words for a decision, and its writes: a resume clears the stuck line, a start is recorded (before
-    the line is printed: a refused write says no Go)."""
+    the line is printed: a refused write says no Go). `repository`: output only, after a start-allowing answer."""
     kind, number, coordinator = decision.kind, facts.number, facts.coordinator
     day = coordinator.day if coordinator is not None else None
     day_id = day.id if day is not None else ''
@@ -297,6 +317,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
     else:  # used_up
         print(f'Batch used up: send {boss()} one line (done, next, more?) and '
               'stop.')
+    if decision.code == 0 and repository is not None:  # j225: every answer that lets work start, in a workspace
+        print(REPOSITORY.format(', '.join(repository)) if repository else NO_REPOSITORY)
     return decision.code
 
 
