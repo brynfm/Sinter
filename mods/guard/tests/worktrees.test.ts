@@ -4,7 +4,9 @@ import { driveCaseHint } from '../hooks/worktrees.ts'
 
 // A project with agent worktrees: the Agent tool answers, and `sessions.py worktrees --brief` prints `brief` (a list:
 // one per run, in turn). `runs` lists each command the guard ran, `agents` each Agent call that reached the tool.
-type World = { folder?: boolean; brief?: string | string[]; exitCode?: number; runFails?: boolean; answer?: string }
+// agreement: the text of `<root>/.claude/rules/sessions.md` (none: unreadable).
+type World = { folder?: boolean; brief?: string | string[]; exitCode?: number; runFails?: boolean; answer?: string;
+  agreement?: string }
 
 // A Windows-style path is relative on a POSIX engine (the fs hook would see it under the mod's folder), so the fixtures take the
 // host's own absolute spelling: `C:/Dev/...` beside Windows, `/dev/...` elsewhere.
@@ -16,13 +18,17 @@ const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 
 const LINE = 'Agent worktrees here: 3 (2 removable now). Once ...: python sessions.py worktrees --clean'
 
-const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = false, answer }: World = {}) => {
+const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = false, answer, agreement }: World = {}) => {
   const runs: { argv: readonly string[]; cwd?: string }[] = []
   const agents: string[] = []
   const briefs = Array.isArray(brief) ? [...brief] : null
   mock.env(on, { USERPROFILE: ROBIN_HOME.split('/').join(SEP), OS: 'Windows_NT' })
   on('session.root', () => ({ value: ROOT.split('/').join(SEP) }))
   on('fs.exists', ($, e) => ({ value: folder && e.path.split(BACKSLASH).join('/') === `${ROOT}/.claude/worktrees` }))
+  on('fs.read', ($, e) =>
+    agreement !== undefined && e.path.split(BACKSLASH).join('/') === `${ROOT}/.claude/rules/sessions.md`
+      ? { value: agreement }
+      : { deny: 'ENOENT' })
   on('process.run', ($, e) => {
     runs.push({ argv: e.argv, cwd: e.init?.cwd })
     if (runFails) return { deny: 'cannot start' }
@@ -67,6 +73,25 @@ test("a subagent's own Agent call hears nothing", async ($, on) => {
 
 test('no agent folder: no command runs, nothing is added', async ($, on) => {
   const { runs } = world(on, { folder: false })
+  const result = await $.tool.call(AGENT as never)
+  expect(runs).toEqual([])
+  expect(result.context ?? []).toEqual([])
+})
+
+// j232 (design D3): a workspace's agent trees sit in its inner repositories, so the workspace root may have no
+// `.claude/worktrees`; its agreement's `Style: workspace` line sends the brief run there anyway (Python covers the repos).
+const MARK = '<!-- /sessions agreement for: Robin -->'
+test('a workspace root without an agent folder still runs the brief and tells its line', async ($, on) => {
+  const { runs } = world(on, { folder: false, agreement: `${MARK}\nStyle: workspace\n# Working\n` })
+  const result = await $.tool.call(AGENT as never)
+  expect(runs.length).toBe(1)
+  expect(runs[0].argv.slice(2)).toEqual(['worktrees', '--brief'])
+  expect(runs[0].cwd).toBe(ROOT)
+  expect(result.context).toEqual([`${LINE} (guard mod)`])
+})
+
+test('a per-project agreement and no agent folder: no command runs', async ($, on) => {
+  const { runs } = world(on, { folder: false, agreement: `${MARK}\n# Working\n` })
   const result = await $.tool.call(AGENT as never)
   expect(runs).toEqual([])
   expect(result.context ?? []).toEqual([])
