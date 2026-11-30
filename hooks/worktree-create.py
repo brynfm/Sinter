@@ -18,7 +18,8 @@ j188, disk: an asset-heavy repo's trees took ~14 GB each (LFS files smudged), a 
 - Before adding (never on resume): refused when the checkout estimate (blob bytes of the tree checked out, `git ls-tree
   -r -l`; an LFS file counts as its pointer) is over MAX_TREE_MB, or would leave the disk under MIN_FREE_GB free; also
   when a partial clone lacks blobs of that tree (sizes unknown; the estimate fetches none).
-j231: a workspace root (`is_workspace_root`) refused, resume too: its copy holds no repo's code; the hint names the cd.
+j231: a workspace root (agreement's `Style: workspace` line) refused, resume too: its copy holds no repo's code; the
+hint names the cd.
 Git calls only; a post-checkout hook may still run. Not unlocked or locked: Claude Code leaves a hook's worktree to the
 WorktreeRemove hook (worktree-remove.py)."""
 import json
@@ -43,7 +44,6 @@ LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in t
 FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
 AGREEMENT = ('.claude', 'rules', 'sessions.md')  # a board or project's sessions agreement
 WORKSPACE_STYLE = re.compile(r'^Style:\s*workspace\s*$', re.MULTILINE)
-SKIP_FOLDERS = {'.claude', '.git', 'node_modules'}  # never searched for repositories (hidden folders neither)
 WORKSPACE_REFUSAL = ('{root} is a workspace folder: a copy of it holds none of its repositories\' code. cd into the '
                      'repository the agent works in (go names it), then start the agent again.')
 
@@ -132,47 +132,14 @@ def has_lfs_paths(root: str) -> bool:
     return listed.returncode == 0 and bool(listed.stdout.strip('\0'))
 
 
-def is_repository_link(git_entry: os.DirEntry) -> bool:
-    """A `.git` folder, or a submodule's `.git` file (gitdir under `/modules/`); a worktree's `.git` file is not."""
-    if git_entry.is_dir():
-        return True
-    try:
-        with open(git_entry.path, encoding='utf-8', errors='replace') as link:
-            first = link.readline()
-    except OSError:
-        return False
-    return first.startswith('gitdir:') and '/modules/' in first.replace('\\', '/')
-
-
-def repositories_below(folder: str, depth: int, enough: int) -> int:
-    """Repositories in children (and, depth 2, grandchildren) of `folder`; stops counting at `enough`."""
-    found = 0
-    try:
-        entries = [entry for entry in os.scandir(folder)
-                   if entry.is_dir() and entry.name not in SKIP_FOLDERS and not entry.name.startswith('.')]
-    except OSError:
-        return 0
-    for entry in entries:
-        try:
-            link = next((item for item in os.scandir(entry.path) if item.name == '.git'), None)
-        except OSError:
-            continue
-        if link is not None and is_repository_link(link):
-            found += 1
-        if found < enough and depth > 1:
-            found += repositories_below(entry.path, depth - 1, enough - found)
-        if found >= enough:
-            break
-    return found
-
-
 def is_workspace_root(root: str) -> bool:
-    """A sessions agreement and either its `Style: workspace` line or 2+ repositories below (old workspaces: no line)."""
+    """Its sessions agreement holds a `Style: workspace` line (j223). No repo count: a wrong refusal blocks a real
+    project's agents (a per-project repo can hold clones), a miss only leaves today's copy."""
     try:
         text = Path(root).joinpath(*AGREEMENT).read_text(encoding='utf-8', errors='replace')
     except OSError:
         return False
-    return bool(WORKSPACE_STYLE.search(text)) or repositories_below(root, 2, 2) >= 2
+    return bool(WORKSPACE_STYLE.search(text))
 
 
 def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: float = MIN_FREE_GB,

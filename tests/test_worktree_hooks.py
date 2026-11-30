@@ -386,11 +386,20 @@ def test_create_refuses_a_workspace_root_with_a_style_line_and_makes_nothing(rep
     assert_workspace_refused(repo, 'agent-w1')
 
 
-def test_create_refuses_an_old_workspace_root_without_a_style_line_holding_two_repositories(repo):
+def test_create_makes_the_tree_at_an_old_workspace_root_without_a_style_line_as_today(repo):
+    """Controller ruling (j231): the Style line alone marks a workspace; repositories below never count."""
     agreement(repo)
     inner_repo(repo, 'app')
-    inner_repo(repo, 'group/site')  # a grandchild counts too
-    assert_workspace_refused(repo, 'agent-w2')
+    inner_repo(repo, 'group/site')
+    assert made(repo, 'agent-w2').is_dir() and 'worktree-agent-w2' in branches(repo)
+
+
+def test_create_makes_the_tree_in_a_project_holding_reference_clones_and_no_style_line(repo):
+    """A per-project repo with its agreement and 4 clones (`.git` folders) under reference/: made as today."""
+    agreement(repo)
+    for name in ('tracker-linux', 'eye-linux', 'headtrack', 'free-driver'):
+        inner_repo(repo, f'reference/{name}')
+    assert made(repo, 'agent-w5').is_dir() and 'worktree-agent-w5' in branches(repo)
 
 
 def test_create_refuses_resume_by_name_of_a_tree_left_at_a_workspace_root(repo):
@@ -427,23 +436,20 @@ def test_create_makes_the_tree_in_a_repo_holding_two_repositories_but_no_agreeme
     assert made(repo, 'agent-p4').is_dir()
 
 
-def test_workspace_count_takes_git_folders_and_submodule_links_never_worktree_links(tmp_path):
+def test_workspace_root_is_marked_by_its_agreements_style_line_alone(tmp_path):
     hook_module = create_module()
     root = tmp_path / 'board'
+    assert not hook_module.is_workspace_root(str(root))  # no folder
     agreement(root)
-    (root / 'a' / '.git').mkdir(parents=True)
-    assert not hook_module.is_workspace_root(str(root))  # one repository
-    (root / 'tree').mkdir()
-    (root / 'tree' / '.git').write_text('gitdir: C:/x/.git/worktrees/tree\n', encoding='utf-8')
-    (root / 'hidden' / '.x').mkdir(parents=True)
-    (root / '.hidden' / 'b' / '.git').mkdir(parents=True)
-    (root / 'node_modules' / 'c' / '.git').mkdir(parents=True)
-    (root / 'deep' / 'one' / 'two' / '.git').mkdir(parents=True)  # depth 3: not counted
+    for name in ('a', 'b', 'c'):
+        (root / name / '.git').mkdir(parents=True)
+    assert not hook_module.is_workspace_root(str(root))  # repositories below never count
+    agreement(root, 'Style: per project' + chr(10))
     assert not hook_module.is_workspace_root(str(root))
-    (root / 'sub').mkdir()
-    (root / 'sub' / '.git').write_text('gitdir: ../.git/modules/sub\n', encoding='utf-8')
-    assert hook_module.is_workspace_root(str(root))  # a submodule's link counts
-    assert not hook_module.is_workspace_root(str(tmp_path / 'none'))  # no agreement, no folder
+    agreement(root, chr(10).join(['Intro.', 'Style: workspace  ', 'More.', '']))
+    assert hook_module.is_workspace_root(str(root))
+    agreement(root, 'Style: workspaces' + chr(10))
+    assert not hook_module.is_workspace_root(str(root))
 
 
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
