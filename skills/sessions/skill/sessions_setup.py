@@ -478,16 +478,15 @@ def _repositories(count: int) -> str:
 
 
 def _first_style(top: Path, style: str | None) -> tuple[str, str]:
-    """A first setup's style and the line saying why: --style when given, else workspace for a folder holding 2 or
-    more repositories below it (survey's walk), else per project."""
+    """A first setup's style and the line saying why: --style when given, else per project, whatever the folder holds
+    (j233: a per-project repo can hold reference clones; a workspace is its Style line alone). 2 or more repositories
+    below it (survey's walk): the line names --style workspace."""
     if style is not None:
         return STYLE_FLAGS[style], f'style: {STYLE_FLAGS[style]} (--style {style})'
     from sessions_spaces import inner_repositories  # here, not at the top: sessions_spaces imports this module
     count = inner_repositories(top)
-    if count >= 2:
-        return WORKSPACE, (f'style: {WORKSPACE} ({_repositories(count)} under it); --style per-project for one '
-                           'board per project')
-    return PER_PROJECT, f'style: {PER_PROJECT} ({_repositories(count)} under it)'
+    line = f'style: {PER_PROJECT} ({_repositories(count)} under it)'
+    return PER_PROJECT, line + ('; --style workspace for one board over them all' if count >= 2 else '')
 
 
 def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
@@ -496,7 +495,7 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
     installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
     --state-dir: the state in a folder outside .claude, linked (sessions_state_dir), alone or with the first setup.
-    --style (STYLE_FLAGS): the agreement's work style; a first setup without it picks one (_first_style).
+    --style (STYLE_FLAGS): the agreement's work style; a first setup without it is per project (_first_style).
     A first setup in a repository under a board (sessions_style.board_above) is refused unless --own-board (j229)."""
     caller = find_caller(root, env, need_records=False)
     toplevel = _git(caller.folder, 'rev-parse', '--show-toplevel')

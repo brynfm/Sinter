@@ -385,7 +385,10 @@ def test_a_skill_folder_missing_a_template_is_refused_in_one_line(tmp_path, monk
 # -- work style: the agreement's `Style: workspace` line (j223) -----------------------------------------------------
 
 WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
-                  '(go names it).')  # j225: the line under `Style: workspace`, in the test's own words
+                  '(go names it); cd there before an isolated agent too: its worktree is made in the repository your '
+                  'shell is in.')  # j233 (design D6 post-fix): the line under `Style: workspace`, in the test's words
+OLD_WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
+                      '(go names it).')  # j225's line: on boards set up since then
 
 
 def test_render_writes_the_style_line_after_the_first_line_only_for_a_workspace():
@@ -414,15 +417,22 @@ def inner_repos(folder, *names):
         git(folder / name, 'init', '-q')
 
 
-def test_first_setup_in_a_folder_of_two_repositories_writes_a_workspace_agreement(tmp_path, monkeypatch, capsys):
-    repo = fresh_repo(tmp_path, monkeypatch)
+def test_first_setup_in_a_folder_of_two_repositories_stays_per_project_and_names_the_flag(tmp_path, monkeypatch,
+                                                                                          capsys):
+    repo = fresh_repo(tmp_path, monkeypatch)  # j233 (W19): a repository count never picks the style
     inner_repos(repo, 'alpha', 'nested/beta')
     assert setup(tmp_path, 'Robin') == 0
     text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
-    assert text.startswith('<!-- /sessions agreement for: Robin -->\nStyle: workspace\nIn a workspace: run git, '
-                           'testing.py, knowledge.py and backup.py from inside your repository (go names it).\n# Working with')
-    assert ('style: workspace (2 repositories under it); --style per-project for one board per project'
+    assert 'Style:' not in text and text.startswith('<!-- /sessions agreement for: Robin -->\n# Working with')
+    assert ('style: per project (2 repositories under it); --style workspace for one board over them all'
             in capsys.readouterr().out)
+
+
+def test_first_setup_of_a_per_project_repo_holding_four_reference_clones_stays_per_project(tmp_path, monkeypatch):
+    repo = fresh_repo(tmp_path, monkeypatch)
+    inner_repos(repo, *(f'reference/clone{number}' for number in range(4)))
+    assert setup(tmp_path, 'Robin') == 0
+    assert 'Style:' not in (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize('inner', [(), ('alpha',)])
@@ -433,7 +443,9 @@ def test_first_setup_with_fewer_than_two_inner_repositories_stays_per_project(tm
     text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
     assert 'Style:' not in text
     assert text.startswith('<!-- /sessions agreement for: Robin -->\n# Working with')
-    assert 'style: per project' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f'style: per project ({len(inner)} repositor{"y" if inner else "ies"} under it)\n' in out
+    assert '--style workspace' not in out
 
 
 def test_style_flag_overrides_the_count_both_ways(tmp_path, monkeypatch):
@@ -459,6 +471,25 @@ def test_refresh_keeps_the_style_line_and_style_adds_and_removes_it(tmp_path, mo
     assert text.endswith('## This project\n\nBuild first.\n')
     assert setup(tmp_path, refresh=True) == 0
     assert agreement.read_text(encoding='utf-8') == text
+    assert setup(tmp_path, refresh=True, style='per-project') == 0
+    assert agreement.read_text(encoding='utf-8') == plain
+
+
+@pytest.mark.parametrize('style', [None, 'workspace'])
+def test_refresh_of_a_board_holding_the_earlier_note_writes_the_new_note_alone(tmp_path, monkeypatch, style):
+    agreement = coordinated_repo(tmp_path, monkeypatch)  # j233: boards written since j225 hold j225's line
+    plain = agreement.read_text(encoding='utf-8')
+    agreement.write_text(plain.replace('-->\n', f'-->\nStyle: workspace\n{OLD_WORKSPACE_NOTE}\n', 1), encoding='utf-8')
+    assert setup(tmp_path, refresh=True, style=style) == 0
+    text = agreement.read_text(encoding='utf-8')
+    assert text == plain.replace('-->\n', f'-->\nStyle: workspace\n{WORKSPACE_NOTE}\n', 1)
+    assert text.count('In a workspace:') == 1
+
+
+def test_refresh_to_per_project_drops_the_earlier_note_too(tmp_path, monkeypatch):
+    agreement = coordinated_repo(tmp_path, monkeypatch)
+    plain = agreement.read_text(encoding='utf-8')
+    agreement.write_text(plain.replace('-->\n', f'-->\nStyle: workspace\n{OLD_WORKSPACE_NOTE}\n', 1), encoding='utf-8')
     assert setup(tmp_path, refresh=True, style='per-project') == 0
     assert agreement.read_text(encoding='utf-8') == plain
 
@@ -532,16 +563,25 @@ def test_first_setup_in_a_repository_under_a_board_is_refused_and_writes_nothing
 
 def test_own_board_sets_up_a_repository_under_a_board(tmp_path, monkeypatch):
     _, inner = board_with_inner(tmp_path, monkeypatch, '<!-- /sessions agreement for: Robin -->\n# Working with\n')
-    assert sessions.run_setup(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, 'Robin', None, False, False,
-                              own_board=True) == 0
+    assert setup(tmp_path, 'Robin', own_board=True) == 0
     assert (inner / '.claude' / 'rules' / 'sessions.md').is_file()
 
 
 def test_refresh_in_a_repository_under_a_board_keeping_its_own_agreement_runs(tmp_path, monkeypatch):
     _, inner = board_with_inner(tmp_path, monkeypatch, '<!-- /sessions agreement for: Robin -->\n# Working with\n')
-    assert sessions.run_setup(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, 'Robin', None, False, False,
-                              own_board=True) == 0
+    assert setup(tmp_path, 'Robin', own_board=True) == 0
     assert setup(tmp_path, refresh=True) == 0
+
+
+def test_setup_from_the_workspace_folder_itself_is_not_refused(tmp_path, monkeypatch):
+    space = fresh_repo(tmp_path, monkeypatch, name='Space')  # j229 W15: board_above looks above, never at it
+    inner_repos(space, 'alpha', 'beta')
+    alpha_agreement = space / 'alpha' / '.claude' / 'rules' / 'sessions.md'
+    alpha_agreement.parent.mkdir(parents=True)
+    alpha_agreement.write_text('<!-- /sessions agreement for: Robin -->\n# Working with\n', encoding='utf-8')
+    assert setup(tmp_path, 'Robin', style='workspace') == 0
+    assert (space / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8').startswith(
+        '<!-- /sessions agreement for: Robin -->\nStyle: workspace\n')
 
 
 def test_a_folder_above_that_is_no_board_leaves_first_setup_alone(tmp_path, monkeypatch):

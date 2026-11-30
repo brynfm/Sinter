@@ -671,9 +671,30 @@ def _agent_names(repo: Path) -> set[str]:
             if (path := Path(block['worktree'])).resolve().parent == folder and path.name.startswith(AGENT_PREFIX)}
 
 
+def _label(root: Path, repo: Path) -> str:
+    """A repository's label in the workspace listing: its path from the root; the root's own repository named so."""
+    relative = repo.relative_to(root).as_posix()
+    return '(workspace root)' if relative == '.' else relative
+
+
+def _holders(root: Path, repos: list[Path], held: dict[Path, set[str]], name: str) -> list[Path]:
+    """The repositories a --clean name means: a path, only the one whose agent folder holds it (j232 review M1); a bare
+    name, every one listing it, refused when that is 2 or more."""
+    folder = _folder_name(name)
+    if Path(name).name != name:
+        parent = Path(os.path.abspath(name)).parent.resolve()
+        return [repo for repo in repos if folder in held[repo] and repo.joinpath(*AGENT_FOLDER).resolve() == parent]
+    holders = [repo for repo in repos if folder in held[repo]]
+    if len(holders) > 1:
+        raise Refusal(f"{folder} is in {len(holders)} repositories of {root.as_posix()}: "
+                      f"{', '.join(sorted(_label(root, repo) for repo in holders))}. Name it by its path.")
+    return holders
+
+
 def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str | None, names: Sequence[str]) -> int:
     """Design D3: every repository at or below the workspace root holding `.claude/worktrees`, each judged against its
-    own main-tree branch; a name goes to the repositories holding it, and one none holds refuses before any work."""
+    own main-tree branch; a name goes to the repository holding it (_holders), and one none holds refuses before any
+    work. Exit 2 when a named tree's repository could not be scanned, as per project."""
     from sessions_spaces import find_repositories  # function level: sessions_spaces pulls in setup and more
     repos = [repo for repo in find_repositories(root)[0] if repo.joinpath(*AGENT_FOLDER).is_dir()]
     wanted: dict[Path, list[str]] = {}
@@ -681,7 +702,7 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
         held = {repo: _agent_names(repo) for repo in repos}
         missing = []
         for name in names:
-            holders = [repo for repo in repos if _folder_name(name) in held[repo]]
+            holders = _holders(root, repos, held, name)
             for repo in holders:
                 wanted.setdefault(repo, []).append(name)
             if not holders:
@@ -692,13 +713,15 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
         repos = [repo for repo in repos if repo in wanted]
     if not repos and not brief:
         print(f'No agent worktrees in any repository of {root.as_posix()}.')
+    skipped = False
     for repo in repos:
-        relative = repo.relative_to(root).as_posix()
+        relative = _label(root, repo)
         try:
             main, branch, trees, checked_out = scan(repo, stamp, into, wanted.get(repo, ()))
         except Refusal as refused:
             if not brief or into:
                 print(f'{relative}: skipped: {refused}')
+            skipped = True
             continue
         if brief:
             line = brief_line(trees, stamp)
@@ -707,7 +730,7 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
             continue
         print(f'{relative}:')
         _report(main, branch, trees, checked_out, stamp, clean, wanted.get(repo, ()))
-    return 0
+    return 2 if names and skipped else 0
 
 
 def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = False, into: str | None = None,

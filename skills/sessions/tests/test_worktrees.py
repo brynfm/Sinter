@@ -887,9 +887,9 @@ def test_a_per_project_agreement_keeps_the_one_repository_output(tmp_path, capsy
     agent(inner, 'agent-wk', 'not on main\n')
     path = agent(root, 'agent-wl', 'not on main\n')
     assert run(root) == 0
-    out = capsys.readouterr().out
-    assert out.startswith(f'Agent worktrees in {root.as_posix()} (work goes to main):\n  agent-wl  worktree-agent-wl')
-    assert 'agent-wk' not in out and 'vendor' not in out
+    assert capsys.readouterr().out == (f'Agent worktrees in {root.as_posix()} (work goes to main):\n'
+                                       f'  agent-wl  worktree-agent-wl  idle 0 h  0.0 MB  {UNMERGED}\n'
+                                       '  On disk: 0.0 MB in all (1 agent worktree).\n')  # j232 review M5 (W26)
     assert path.exists()
 
 
@@ -897,5 +897,51 @@ def test_run_from_inside_an_inner_repository_covers_that_repository_alone(worksp
     agent(workspace / 'repoA', 'agent-wm', 'not on main\n')
     agent(workspace / 'group' / 'repoB', 'agent-wn', 'not on main\n')
     assert run(workspace / 'group' / 'repoB') == 0
+    assert capsys.readouterr().out == (f"Agent worktrees in {(workspace / 'group' / 'repoB').as_posix()} (work goes "
+                                       'to main):\n'
+                                       f'  agent-wn  worktree-agent-wn  idle 0 h  0.0 MB  {UNMERGED}\n'
+                                       '  On disk: 0.0 MB in all (1 agent worktree).\n')
+
+
+UNMERGED = 'kept: 1 commit not on main'  # the verdict of a tree with one commit main lacks
+
+
+def merged_agent(repo: Path, name: str) -> Path:
+    path = agent(repo, name, 'done\n')
+    git(repo, 'cherry-pick', '-x', f'worktree-{name}')
+    return path
+
+
+def test_a_workspace_clean_by_path_names_only_the_repository_under_it(workspace, capsys):
+    # j232 review M1 (W22): a path names its own repository, never a same-named tree in another
+    first = merged_agent(workspace / 'repoA', 'agent-wo')
+    second = merged_agent(workspace / 'group' / 'repoB', 'agent-wo')
+    assert run(workspace, clean=True, names=[str(second)]) == 0
+    assert not second.exists() and 'worktree-agent-wo' not in branches(workspace / 'group' / 'repoB')
+    assert first.exists() and 'worktree-agent-wo' in branches(workspace / 'repoA')
+    assert 'repoA' not in capsys.readouterr().out
+
+
+def test_a_workspace_clean_of_a_bare_name_two_repositories_hold_refuses_naming_them(workspace):
+    first = merged_agent(workspace / 'repoA', 'agent-wr')
+    second = merged_agent(workspace / 'group' / 'repoB', 'agent-wr')
+    with pytest.raises(sessions.Refusal, match=r'agent-wr is in 2 repositories of .*: group/repoB, repoA'):
+        run(workspace, clean=True, names=['wr'])
+    assert first.exists() and second.exists()
+
+
+def test_a_workspace_clean_by_name_whose_repository_refuses_exits_non_zero(workspace, capsys):
+    # j232 review M3 (W24): as per project, where the same scan refusal ends the command with exit 2
+    path = merged_agent(workspace / 'repoA', 'agent-wp')
+    git(workspace / 'repoA', 'checkout', '-q', '--detach')
+    assert run(workspace, clean=True, names=['agent-wp']) == 2
+    assert 'repoA: skipped: The main tree is not on a branch' in capsys.readouterr().out
+    assert path.exists()
+
+
+def test_trees_at_the_workspace_root_itself_are_labelled_as_the_root(workspace, capsys):
+    # j232 review M4 (W25): pre-j231 trees in the workspace repository; never a bare `.:`
+    agent(workspace, 'agent-wq', 'not on main\n')
+    assert run(workspace) == 0
     out = capsys.readouterr().out
-    assert out.startswith(f"Agent worktrees in {(workspace / 'group' / 'repoB').as_posix()}") and 'agent-wm' not in out
+    assert out.startswith('(workspace root):\n') and '.:' not in out

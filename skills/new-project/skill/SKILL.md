@@ -28,7 +28,7 @@ Then the branch the survey found:
   - Per project: a session in each repo, each set up as an existing repo (or an empty one).
   - Workspace: one coordinator (also project manager until there is a lot to plan) and one tests, security and
     backup session for the whole folder; the three keep their files in each repo. Sessions set up in this folder write
-    `Style: workspace` (`sessions.py setup` does it by itself with 2+ repos; else `--style workspace`).
+    `Style: workspace` (`sessions.py setup --style workspace`; without the flag a first setup is per project).
     `git init` here; `.gitignore` lists each inner repo folder; CLAUDE.md names the repos and what each
     is. Sessions open here, and `claudeBoard.dashboardFolder` (VS Code setting) names this folder when VS Code holds
     several. Costs, said before the yes: the workspace repo tracks no code, so agent worktrees,

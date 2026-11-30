@@ -521,6 +521,28 @@ def test_the_hook_reads_the_style_with_the_sessions_code_when_it_loads_else_its_
     assert module.workspace_reader() is module.style_is_workspace
 
 
+def test_an_installed_style_reader_that_raises_falls_back_to_the_hooks_own_read(repo, tmp_path):
+    # j232 review M2 (W23): the loaded agreement_style's call is guarded too; a raise never refuses a create
+    hooks = tmp_path / 'config' / 'hooks'
+    hooks.mkdir(parents=True)
+    copied = hooks / 'worktree-create.py'
+    shutil.copyfile(CREATE, copied)
+    skill = tmp_path / 'config' / 'skills' / 'sessions'
+    skill.mkdir(parents=True)
+    (skill / 'sessions_agreement.py').write_text(
+        "WORKSPACE = 'workspace'" + NL + NL + NL + 'def agreement_style(text):' + NL
+        + "    raise RuntimeError('an older install')" + NL, encoding='utf-8')
+    agreement(repo)  # per project: the reader is called, raises, the mirror says not a workspace
+    done = hook(copied, repo.parent, PLENTY_GIB, hook_event_name='WorktreeCreate', session_id='s1',
+                cwd=lower_drive(repo), name='agent-w7')
+    assert done.returncode == 0, done.stderr.decode()
+    assert Path(done.stdout.decode('utf-8')).is_dir() and 'worktree-agent-w7' in branches(repo)
+    agreement(repo, WORKSPACE_TEXT)  # a workspace: the mirror refuses, as the sessions code would
+    refused = hook(copied, repo.parent, PLENTY_GIB, hook_event_name='WorktreeCreate', session_id='s1',
+                   cwd=lower_drive(repo), name='agent-w8')
+    assert refused.returncode == 1 and WORKSPACE_REFUSAL in refused.stderr.decode('utf-8')
+
+
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
     path = made(repo, 'agent-r1')
     done = remove(repo, path)
