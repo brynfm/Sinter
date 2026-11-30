@@ -32,11 +32,11 @@ def status(*next_lines):
     return {'doing': '', 'next': list(next_lines), 'stuck': '', 'at': AT}
 
 
-def merged(root, tab=False, leftover=False):
+def merged(root, tab=False, leftover=False, by_tab=False):
     """guns (100, the target, job j1), ships (101), terrain (102, the coordinator, a day open); SFX, registered as
     sound, merged into guns under the new name effects (conversations SID_D and, before a /clear, SID_E); its record
     gone, as the merge leaves it. `tab`: SFX's tab still open (running, titled SFX). `leftover`: its record still
-    there (a partial apply), registered as sound."""
+    there (a partial apply), registered as sound; `by_tab`: written by the tab's process (103), as after a /clear."""
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102, day=DAY)
@@ -44,7 +44,8 @@ def merged(root, tab=False, leftover=False):
     put_file(root, SID_B, 'Craft.')
     put_file(root, SID_C, 'Terrain.')
     if leftover:
-        put_file(root, SID_D, 'Sound effects.', name='sound')
+        process = {'pid': 103, 'procStart': str(START + 103)} if by_tab else {}
+        put_file(root, SID_D, 'Sound effects.', name='sound', **process)
     if tab:
         write_record(root, 103, SID_D)
         write_transcript(root, SID_D, jsonl(title(SID_D, 'SFX')))

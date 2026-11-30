@@ -9,7 +9,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, directory, jobs_of, jsonl, listing, me, project,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, directory, jobs_of, jsonl, listing, me, project,
                      put_file, read_coordinator, title, write_record, write_transcript)
 from test_board import _can_close, board
 from test_board_json import board_json, closed_session, own_job
@@ -21,6 +21,7 @@ TAB = 'merged into guns: close this tab'
 GOLDEN_REACH = Path(__file__).parent / 'fixtures' / 'no_merge_reach.txt'
 ADDRESS_A = 'acme-64'  # process 100, guns
 ADDRESS_D = 'acme-67'  # process 103, SFX's tab
+CLEARED = ('9c3e1a2b-7d4f-4e6a-8b5c-1f2e3d4c5b6a', '0e7f3c2d-5a6b-4c8d-9e1f-2a3b4c5d6e7f')  # SFX's tab, /clear twice
 
 
 def merge_into_guns(root, *ids):
@@ -79,6 +80,25 @@ def test_closed_namesake_wins_over_a_running_merged_tab(tmp_path):  # T2 review 
     merged(tmp_path, tab=True)  # SFX's tab running, titled SFX
     put_file(tmp_path, SID_F, 'Other effects.', name='SFX')  # closed, holding nothing
     assert sessions.resolve_session(directory(tmp_path), 'SFX', include_closed=True) == sessions.Who('SFX', SID_F)
+
+
+def test_a_cleared_merged_tab_stays_merged(tmp_path, capsys):  # review I1: its leftover record never revives
+    merged(tmp_path, leftover=True, by_tab=True)  # the leftover is the record the tab's process wrote
+    database = project(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME
+    for sid in CLEARED:  # a /clear in the merged tab, then another: each new conversation continues the leftover
+        write_record(tmp_path, 103, sid)
+        found = directory(tmp_path)
+        row = next(row for row in found.running if row.session_id == sid)
+        assert (row.name, row.merged_into, row.note) == (None, SID_A, TAB)
+        assert found.merged.ids[sid] == SID_A
+        assert 'sound' not in listing(tmp_path).casefold()
+        files = sessions.load_session_files(project(tmp_path))
+        assert sessions.resolve_session(found, 'sound', files=files, follow_merged=True) == sessions.Who('guns', SID_A)
+        before = database.read_bytes()
+        capsys.readouterr()
+        assert cli(tmp_path, 'status', '--doing', 'Mixing', CLAUDE_CODE_SESSION_ID=sid, CLAUDE_PID='103') == 2
+        assert capsys.readouterr().out == TAB + '\n'
+        assert database.read_bytes() == before
 
 
 # -- a merged source's closed record, restore, the reopen list -------------------------------------------------------
