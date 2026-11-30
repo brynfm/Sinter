@@ -89,7 +89,8 @@ def run_batch(folder: Path, plan: Path) -> int:
             continue
         lines.append(_pass_line(batch, tasks, test_paths))
         if not refused:
-            lines.extend(procedure(_plan_order(batch, tasks), checked.plan_path, checked.top))
+            lines.extend(procedure(_plan_order(batch, tasks), checked.plan_path, checked.top,
+                                   workspace=_in_workspace(checked.top)))
     print('\n'.join(lines))
     return 1 if refused else 0
 
@@ -168,10 +169,18 @@ def _pass_line(batch: Batch, tasks: list[PlanTask], test_paths: list[list[str]] 
             + (NO_MAP if test_paths is None else ''))
 
 
-def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[str]:
+def _in_workspace(top: Path) -> bool:
+    """A workspace board above the plan's repository (design 2026-11-30 D4): its procedure names where to dispatch."""
+    from sessions_base import _home  # function level, as sessions_style is: it pulls in setup and spaces
+    from sessions_style import _workspace_above
+    return _workspace_above(top, _home()) is not None
+
+
+def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace: bool = False) -> list[str]:
     """Spec G8 steps 1-6 for one batch, with its real task ids (in landing order: the caller passes plan order) and the
     plan's path; the only copy of this text. main_tree = the repo's top (report and output files go under its temp/);
-    omitted -> `<main tree>`. The git work is `sessions.py land`'s: no git command is printed."""
+    omitted -> `<main tree>`. workspace (the caller decides, D4): a line after the header saying to dispatch from
+    inside the repository. The git work is `sessions.py land`'s: no git command is printed."""
     names = ', '.join(f'Task {member}' for member in batch.members)
     tree = main_tree.as_posix() if main_tree is not None else '<main tree>'
     plan_argument = plan_word(plan, main_tree)
@@ -181,8 +190,11 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None) -> list[s
     files = '; '.join(f'Task {member}: {tree}/temp/batch{batch.number}-task-{member}-report.md and '
                       f'{tree}/temp/batch{batch.number}-task-{member}-run.txt' for member in batch.members)
     order = ', then '.join(f'Task {member}' for member in batch.members)
+    dispatch = [f"Dispatch from inside {tree}: cd there first (an isolated agent's worktree is made in the repository "
+                'your shell is in).'] if workspace else []
     return [
         f'Run and land {prefix} ({names}):',
+        *dispatch,
         f"1. Open the batch in the main tree: `sessions.py land --open {plan_argument} {batch.number}` prints "
         f"`{prefix}: BASE <sha>; snapshot <hex>`. Copy that line into this plan's SDD progress.md, `{ledger}` in the "
         f'main tree (kept elsewhere: that path, the same every time). It refuses (exit 1) on a batch problem or a '

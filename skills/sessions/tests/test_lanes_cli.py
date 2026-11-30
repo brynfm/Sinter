@@ -177,6 +177,48 @@ def test_procedure_is_one_function_with_the_ids():
     assert 'Batch 2' in text and 'Task 3a' in text and 'Task 3b' in text and '<main tree>/temp/batch2-task-3a' in text
 
 
+def board_above(repo, style_line=''):
+    # an agreement in the folder holding the repository: a workspace with `Style: workspace`, else a per-project board
+    rules = repo.parent / '.claude' / 'rules'
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / 'sessions.md').write_text('<!-- /sessions agreement for: Robin -->' + NL + style_line + '# Working' + NL,
+                                       encoding='utf-8')
+
+
+def test_inside_a_workspace_the_procedure_gains_the_dispatch_line_after_its_header(tmp_path, capsys, repo):
+    # j233 (design 2026-11-30 D4): an isolated agent's worktree is made in the repository the controller's shell is in
+    put_map(repo, [])
+    status, plain = run(tmp_path, capsys, repo, TWO)
+    board_above(repo, 'Style: workspace' + NL)
+    workspace_status, out = run(tmp_path, capsys, repo, TWO)
+    tree = sessions_batch._top(repo).as_posix()
+    lines = plain.splitlines()
+    assert lines[1] == 'Run and land Batch 1 (Task 1, Task 2):'
+    dispatch = (f'Dispatch from inside {tree}: cd there first (an isolated agent' + "'" + 's worktree is made in the '
+                'repository your shell is in).')
+    assert (status, workspace_status) == (0, 0)
+    assert out.splitlines() == [*lines[:2], dispatch, *lines[2:]]
+
+
+@pytest.mark.parametrize('parent', [None, ''])
+def test_per_project_the_batch_prints_the_procedure_unchanged(tmp_path, capsys, repo, parent):
+    # D5 pin: no workspace above (none, or a board with no Style line) -> procedure()'s own text, byte for byte
+    put_map(repo, [])
+    if parent is not None:
+        board_above(repo, parent)
+    status, out = run(tmp_path, capsys, repo, TWO)
+    checked = sessions_batch.check_plan(repo, Path('plan.md'))
+    steps = procedure(sessions_batch._plan_order(checked.batches[0], checked.tasks), checked.plan_path, checked.top)
+    assert status == 0 and out == NL.join([PASS_LINE, *steps]) + NL
+    assert 'Dispatch from inside' not in out
+
+
+def test_the_dispatch_line_is_procedures_own_text_given_by_its_caller():
+    plain = procedure(Batch(2, 5, ('3a', '3b')), Path('p.md'), Path('/w/app'))
+    lines = procedure(Batch(2, 5, ('3a', '3b')), Path('p.md'), Path('/w/app'), workspace=True)
+    assert lines[1].startswith('Dispatch from inside /w/app: cd there first') and [lines[0], *lines[2:]] == plain
+
+
 def test_plan_outside_the_main_tree_printed_absolute(tmp_path, capsys, repo):
     # review I4 (a), T2c-m2: a plan outside the main tree is named by its absolute path, with no exclude anywhere.
     outside = tmp_path / 'plans'

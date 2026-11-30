@@ -157,7 +157,13 @@ def workspace_reader():
                 from sessions_agreement import WORKSPACE as style, agreement_style
             except Exception:
                 return style_is_workspace
-            return lambda text: agreement_style(text) == style
+
+            def read(text: str) -> bool:  # j232 review M2: an installed reader that raises -> the local mirror
+                try:
+                    return agreement_style(text) == style
+                except Exception:
+                    return style_is_workspace(text)
+            return read
     return style_is_workspace
 
 

@@ -16,8 +16,8 @@ def style_checks(project: Path, text: str) -> list[tuple[bool, str]]:
     count = inner_repositories(project)
     tail = ''
     if style == PER_PROJECT and count >= 2:
-        tail = (f'; this folder holds {count} repositories: setup --refresh --style workspace makes it one '
-                'workspace board')
+        tail = (f'; this folder holds {count} repositories: if they are one workspace, setup --refresh --style '
+                'workspace makes it one board')
     elif style == WORKSPACE and count < 2:
         tail = f'; only {_repositories(count)} under it'
     results = [(True, f'style: {style}{tail}')]

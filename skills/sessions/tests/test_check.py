@@ -250,8 +250,8 @@ def test_check_suggests_a_workspace_for_a_per_project_folder_of_repositories(tmp
     inner_repos(folder, 'alpha', 'beta', 'gamma')
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 0
-    assert ('ok    style: per project; this folder holds 3 repositories: setup --refresh --style workspace makes '
-            'it one workspace board') in capsys.readouterr().out
+    assert ('ok    style: per project; this folder holds 3 repositories: if they are one workspace, setup --refresh '
+            '--style workspace makes it one board') in capsys.readouterr().out
 
 
 def test_check_reads_a_workspace_line_and_notes_too_few_repositories(tmp_path, monkeypatch, capsys):
@@ -323,7 +323,7 @@ def test_check_from_a_workspaces_repository_names_the_folder_to_open(tmp_path, m
     use_home(monkeypatch, tmp_path)
     space = project(tmp_path, 'Space')
     styled(space, 'workspace')
-    git_repo(space / 'alpha')  # before setup: else setup's walk up finds the workspace's agreement
+    git_repo(space / 'alpha')  # a repository of its own: setup's top level is alpha, not the workspace
     inner, env = checked_session(tmp_path, monkeypatch, 'Space/alpha', own_board=True)
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 1

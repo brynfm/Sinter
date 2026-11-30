@@ -1,9 +1,10 @@
 // Agent worktrees (CIDE #22): the Agent tool's `isolation: "worktree"` leaves `.claude/worktrees/agent-*` behind
-// once an agent committed, each with its own build folder; nothing removed them (a Rust project 2026-10-28: 22, 114 GiB).
-// After each Agent call of the main loop, in a project that has that folder or is a workspace (its trees sit in its
-// inner repositories), `sessions.py worktrees --brief` judges them (one copy of the rules, in Python); its line (nothing unmerged, removable, kept a day, too many) reaches the
-// controller on that call's result, once per change. Fails open: a failure adds nothing and the call's own result stands (probe
-// 2026-10-28: a throw after `next` returns the tool's result; the tool does not run again).
+// once an agent committed, each with its own build folder; nothing removed them (a Rust project 2026-10-28: 22,
+// 114 GiB). After each Agent call of the main loop, in a project that has that folder or is a workspace (its trees
+// sit in its inner repositories), `sessions.py worktrees --brief` judges them (one copy of the rules, in Python); its
+// line (nothing unmerged, removable, kept a day, too many) reaches the controller on that call's result, once per
+// change. Fails open: a failure adds nothing and the call's own result stands (probe 2026-10-28: a throw after
+// `next` returns the tool's result; the tool does not run again).
 
 import type { EngineInterface, On } from 'claude-code'
 

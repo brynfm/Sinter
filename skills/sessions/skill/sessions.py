@@ -16,7 +16,7 @@ Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
     sessions.py all                                   every project's sessions on this machine
-    sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--dry-run]
+    sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--own-board] [--dry-run]
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox

@@ -44,7 +44,12 @@ WORKSPACE = 'workspace'  # the one value a `Style:` line may hold (j223)
 PER_PROJECT = 'per project'  # no `Style:` line: one board per project; boards set up before j223 unchanged
 STYLE_PREFIX = 'Style:'
 WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
-                  '(go names it).')  # j225: the line under `Style: workspace`; go names the repository
+                  '(go names it); cd there before an isolated agent too: its worktree is made in the repository your '
+                  'shell is in.')  # j233 (design D6 post-fix): the line under `Style: workspace`
+# Every note a board may hold under its Style line: refresh replaces any of them, never keeps two (j233)
+KNOWN_NOTES = (WORKSPACE_NOTE,
+               'In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
+               '(go names it).')  # j225's
 
 
 def render_agreement(template: str, user: str, script: str, project_part: str, coordinator_part: str = '',
@@ -87,13 +92,13 @@ def style_problem(text: str) -> str | None:
 
 
 def _without_style(text: str) -> str:
-    """The text with its `Style:` line (directly after the first line) left out, and WORKSPACE_NOTE right under it."""
+    """The text with its `Style:` line (directly after the first line) left out, and a KNOWN_NOTES line under it."""
     if _style_value(text) is None:
         return text
     first, _, rest = text.partition('\n')
     rest = rest.partition('\n')[2]
     note, _, after = rest.partition('\n')
-    return first + '\n' + (after if note.rstrip('\r') == WORKSPACE_NOTE else rest)
+    return first + '\n' + (after if note.rstrip('\r') in KNOWN_NOTES else rest)
 
 
 def _agreement_user(text: str) -> str | None:
