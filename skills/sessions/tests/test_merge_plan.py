@@ -1,5 +1,7 @@
 """Tests for merge's planner (j219 task 5, spec 2026-11-30 M1-M4, M7, M10, Rev 2.1 rulings): each refusal by its exact
 text, the retired names, the merged note, counts per party by origin, the plan id; the planner reads only."""
+import pytest
+
 import sessions
 import sessions_land_state as land_state
 import sessions_merge as merge
@@ -25,12 +27,13 @@ def status(stuck='', stuck_job=None):
             **({'stuckJob': stuck_job} if stuck_job is not None else {})}
 
 
-def board(root, monkeypatch, coordinator=None, asks=None, titled=True, target=True, statuses=None):
+def board(root, monkeypatch, coordinator=None, asks=None, titled=True, target=True, statuses=None, registered='sound',
+          notes=('Sound effects.', 'Visual effects.')):
     """effects (SID_A, process 100, the caller: the target), terrain (SID_D, process 103, running, not a party), SFX
-    (SID_B, closed, registered `sound`, before a /clear SID_E) and VFX (SID_C, closed, waits on SFX); terrain waits on
-    SFX. Jobs: effects one of every origin, SFX two requests and a next line (and one closed), VFX a log. Asks: one
-    each unless `asks` (name -> ids). `coordinator`: the record's fields, terrain holding the role by default, written
-    before any job (a queue write closes unlisted queued jobs)."""
+    (SID_B, closed, registered `registered`, before a /clear SID_E) and VFX (SID_C, closed, waits on SFX); terrain
+    waits on SFX. Jobs: effects one of every origin, SFX two requests and a next line (and one closed), VFX a log.
+    Asks: one each unless `asks` (name -> ids). `notes`: SFX's and VFX's. `coordinator`: the record's fields, terrain
+    holding the role by default, written before any job (a queue write closes unlisted queued jobs)."""
     patch_all(monkeypatch, 'process_state', alive)
     asks = asks or {'effects': [1], 'SFX': [2], 'VFX': [3]}
     statuses = statuses or {}
@@ -45,10 +48,10 @@ def board(root, monkeypatch, coordinator=None, asks=None, titled=True, target=Tr
         coordinator_file(root, *coordinator.pop('holder', (SID_D, 103, START + 103)), **coordinator)
     if target:
         put_file(root, SID_A, 'Effects lead.', asks=[ask(n) for n in asks['effects']], status=statuses.get('effects'))
-    put_file(root, SID_B, 'Sound effects.', name='sound', formerIds=[SID_E], asks=[ask(n) for n in asks['SFX']],
+    put_file(root, SID_B, notes[0], name=registered, formerIds=[SID_E], asks=[ask(n) for n in asks['SFX']],
              status=statuses.get('SFX'))
-    put_file(root, SID_C, 'Visual effects.', name='VFX', waiting=wait_on(SID_B, 'SFX'),
-             asks=[ask(n) for n in asks['VFX']])
+    put_file(root, SID_C, notes[1], name='VFX', waiting=wait_on(SID_B, 'SFX'),
+             asks=[ask(n) for n in asks['VFX']], status=statuses.get('VFX'))
     put_file(root, SID_D, 'Terrain.', name='terrain', waiting=wait_on(SID_B, 'SFX'))
     with sessions._writing(folder) as conn:
         for sid, name in ((SID_A, 'effects'), (SID_B, 'SFX'), (SID_C, 'VFX')):
@@ -116,11 +119,46 @@ def test_parked(tmp_path, monkeypatch):
     assert plan(tmp_path).refusals == ['VFX is parked']
 
 
+def test_parked_under_former_id(tmp_path, monkeypatch):
+    park = {'by': 'coordinator', 'since': AT, 'reason': 'waits for art'}
+    board(tmp_path, monkeypatch, coordinator={'parks': {SID_E: park}})
+    assert plan(tmp_path).refusals == ['SFX is parked']
+
+
+def test_coordinator_under_former_id(tmp_path, monkeypatch):
+    board(tmp_path, monkeypatch, coordinator={'holder': (SID_E, None, None)})
+    assert plan(tmp_path).refusals == [
+        'SFX holds the coordinator role: run the merge from another window, or move the role first '
+        '(register --coordinator)']
+
+
+@pytest.mark.parametrize('held, refusal', [
+    ({'grants': {SID_F: {'count': 1, 'name': 'old', 'tasks': 'j1', 'granted': AT}}},
+     'SFX holds a grant: let it finish or ask the coordinator to drop it'),
+    ({'parks': {SID_F: {'by': 'coordinator', 'since': AT, 'reason': 'waits'}}}, 'SFX is parked'),
+    ({'holder': (SID_F, None, None)},
+     'SFX holds the coordinator role: run the merge from another window, or move the role first '
+     '(register --coordinator)')])
+def test_held_under_an_id_merged_into_a_party_earlier(tmp_path, monkeypatch, held, refusal):
+    """SID_F was merged into SFX before: a grant, park or role under it is SFX's (the records' ids)."""
+    board(tmp_path, monkeypatch, coordinator=held)
+    merged_before(tmp_path, SID_B, ['old'], [SID_F])
+    assert plan(tmp_path).refusals == [refusal]
+
+
 def test_agents(tmp_path, monkeypatch):
     folder = board(tmp_path, monkeypatch)
     with sessions._writing(folder) as conn:
         store.write_agents(conn, SID_A, 2, '2026-10-06T19:30:00Z')
     assert plan(tmp_path).refusals == ['effects has agents running']
+
+
+def test_closed_source_with_an_agents_row_has_none_running(tmp_path, monkeypatch):
+    """The board's rule: no running record, no agents (a closed session's row is left over)."""
+    folder = board(tmp_path, monkeypatch)
+    with sessions._writing(folder) as conn:
+        store.write_agents(conn, SID_B, 2, '2026-10-06T19:30:00Z')
+    assert plan(tmp_path).refusals == []
 
 
 def test_coordinator(tmp_path, monkeypatch):
@@ -153,12 +191,56 @@ def test_stuck_hold_carried_when_target_has_no_stuck_line(tmp_path, monkeypatch)
     assert found.sources[0].record['stuck_job'] == 7
 
 
+def test_second_source_stuck_hold_refused_when_the_target_has_none(tmp_path, monkeypatch):
+    """One stuck hold is carried at most: the first source's; the second refuses."""
+    board(tmp_path, monkeypatch, statuses={'SFX': status('waits on a mix', 7), 'VFX': status('waits on art', 8)})
+    assert plan(tmp_path).refusals == [
+        'VFX holds j8 as stuck: clear it, or merge into a session without a stuck line']
+
+
+def batch_in(common):
+    land_state.write_record(common, land_state.BatchRecord('plan.md', 1, 'ref', 'b', 'h', 's', []))
+
+
 def test_in_batch(tmp_path, monkeypatch):
     folder = board(tmp_path, monkeypatch)
     inner = folder / 'engine'
     (inner / '.git').mkdir(parents=True)
-    land_state.write_record(inner / '.git', land_state.BatchRecord('plan.md', 1, 'ref', 'b', 'h', 's', []))
+    batch_in(inner / '.git')
     assert plan(tmp_path).refusals == [f'{inner.as_posix()} has an open plan batch: land or close it first']
+
+
+def test_in_batch_at_the_board_root(tmp_path, monkeypatch):
+    folder = board(tmp_path, monkeypatch)
+    (folder / '.git').mkdir()
+    batch_in(folder / '.git')
+    assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=folder.as_posix())]
+
+
+def linked_worktree(folder, common):
+    """`folder` a linked worktree of the repository whose git folder is `common`: a `.git` file naming its admin
+    folder, whose commondir leads back."""
+    admin = common / 'worktrees' / folder.name
+    admin.mkdir(parents=True)
+    (admin / 'commondir').write_text('../..\n', encoding='utf-8')
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / '.git').write_text(f'gitdir: {admin.as_posix()}\n', encoding='utf-8')
+
+
+def test_in_batch_through_a_git_file(tmp_path, monkeypatch):
+    folder = board(tmp_path, monkeypatch)
+    common = tmp_path / 'elsewhere' / '.git'
+    linked_worktree(folder / 'engine', common)
+    batch_in(common)
+    assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=(folder / 'engine').as_posix())]
+
+
+def test_in_batch_when_the_record_cannot_be_read(tmp_path, monkeypatch):
+    folder = board(tmp_path, monkeypatch)
+    record = folder / 'engine' / '.git' / land_state.STATE_FOLDER / land_state.RECORD_NAME
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b'not json')
+    assert plan(tmp_path).refusals == [merge.IN_BATCH.format(repository=(folder / 'engine').as_posix())]
 
 
 def test_name_taken(tmp_path, monkeypatch):
@@ -183,6 +265,12 @@ def test_note_needed(tmp_path, monkeypatch):
     assert plan(tmp_path, note=None).refusals == ['a source has a note: --note TEXT covering every part']
 
 
+def test_no_note_needed_when_no_source_has_one(tmp_path, monkeypatch):
+    board(tmp_path, monkeypatch, notes=('', ''))
+    found = plan(tmp_path, note=None)
+    assert found.refusals == [] and found.note == 'Effects lead. (was SFX, VFX)'
+
+
 def test_source_is_target(tmp_path, monkeypatch):
     board(tmp_path, monkeypatch)
     assert plan(tmp_path, sources=['effects', 'SFX']).refusals == ['effects is this session']
@@ -202,19 +290,12 @@ def test_mixed_sources_refused(tmp_path, monkeypatch):
 
 
 def test_space_emptied(tmp_path, monkeypatch):
-    """The file planner's refusals (T4 computes SPACE_EMPTIED; tests/test_merge_files.py) stand in the plan."""
+    """The file planner's refusals stand in the plan; the agreement as with_spaces writes it (CRLF on Windows)."""
     board(tmp_path, monkeypatch)
-    emptied = 'space Audio would keep folders Audio and no session: --space NAME or merge the spaces first'
-    seen = []
-
-    def planned(project, config, target_name, sources, new_name, space):
-        seen.append((target_name, [source.names for source in sources], new_name, space))
-        return merge.FilePlan([], [], [], [emptied] if space is None else [])
-
-    monkeypatch.setattr(merge, 'plan_files', planned)
-    assert plan(tmp_path).refusals == [emptied]
+    with_spaces(tmp_path, Space('Game', 'the play.', ('effects',)), Space('Audio', 'sound.', ('SFX',), ('Audio',)))
+    assert plan(tmp_path).refusals == [
+        'space Audio would keep folders Audio and no session: --space NAME or merge the spaces first']
     assert plan(tmp_path, space='Game').refusals == []
-    assert seen[0] == ('effects', [('SFX', 'sound'), ('VFX',)], 'effects', None)
 
 
 # -- already merged -----------------------------------------------------------------------------------------------
@@ -296,9 +377,23 @@ def test_plan_id_stable_and_changes_with_each_input(tmp_path, monkeypatch):
     assert plan(tmp_path).plan_id not in seen
 
 
+def test_space_flag_changes_the_id_with_the_files_alike(tmp_path, monkeypatch):
+    """`--space` naming the target's own space leaves the files as without it: the id still differs."""
+    board(tmp_path, monkeypatch)
+    with_spaces(tmp_path, Space('Game', 'the play.', ('effects', 'SFX', 'VFX')), Space('Tools', 'tools.', ('terrain',)))
+    plain, chosen = plan(tmp_path), plan(tmp_path, space='Game')
+    assert chosen.refusals == [] and chosen.space == 'Game'
+    assert [(c.path, c.after) for c in chosen.files.changes] == [(c.path, c.after) for c in plain.files.changes]
+    assert chosen.plan_id != plain.plan_id
+
+
+def snapshot(root):
+    return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
+
+
 def test_plan_reads_only(tmp_path, monkeypatch):
     folder = board(tmp_path, monkeypatch)
-    database = folder / '.claude' / 'session-roles' / store.DB_NAME
-    before = database.read_bytes()
-    plan(tmp_path)
-    assert database.read_bytes() == before
+    (folder / 'CLAUDE.md').write_text('Mixing goes to the SFX session.\n', encoding='utf-8')
+    before = snapshot(tmp_path)
+    assert plan(tmp_path).files.changes
+    assert snapshot(tmp_path) == before  # no file written, none created (the database's included)

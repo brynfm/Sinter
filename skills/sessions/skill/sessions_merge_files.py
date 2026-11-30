@@ -23,6 +23,7 @@ SPACES_LOST = ('{path}: its ## Spaces section has lines a write would drop ({lin
                'again.')
 READ_ONLY = '{path} is read-only: make it writable, then run it again.'
 UNREADABLE = '{path} cannot be read as UTF-8 text ({error}): fix it, then run it again.'
+MIXED_ENDS = '{path} mixes CRLF and LF line ends: make them one kind, then run it again.'
 DECISION_NOTES = Path('docs') / 'knowledge' / 'decisions'  # the knowledge skill's DECISIONS (knowledge_decide.py)
 _FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 _BEFORE, _AFTER = r'(?<![\w-])', r'(?![\w-])'  # a whole name: `-` counts as part of a word; works for C++, UI/UX
@@ -32,7 +33,8 @@ CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'securit
 
 @dataclasses.dataclass(frozen=True)
 class FileChange:
-    """One file's whole text, exactly as read (line ends, a BOM) and as the merge leaves it."""
+    """One file's whole text: `before` exactly as read (line ends, a BOM), `after` as the merge leaves it, in the
+    file's own line ends."""
     path: Path
     repository: Path  # the scope root it belongs to: the board root or an inner repository
     before: str
@@ -109,18 +111,17 @@ def _lines(text: str, parties: list[str], new_name: str | None, first: int,
     out: list[str] = []
     left: list[int] = []
     fence = ''
-    for number, line in enumerate(text.split('\n'), first):
-        body = line.removesuffix('\r')  # a CRLF file keeps its line ends
-        marker = _FENCE.match(body)
+    for number, line in enumerate(text.split('\n'), first):  # LF text: callers pass `_lf`'s
+        marker = _FENCE.match(line)
         code = bool(fence or marker)
         if fence and marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
             fence = ''
         elif not fence and marker:
             fence = marker[1]
-        new = rewrite_line(body, parties, new_name) if rewrite and new_name and not code else None
+        new = rewrite_line(line, parties, new_name) if rewrite and new_name and not code else None
         if new is not None:
-            line, body = new + line[len(body):], new
-        if _named(body, parties, new_name):  # a rewritten line can still name a party in prose
+            line = new
+        if _named(line, parties, new_name):  # a rewritten line can still name a party in prose
             left.append(number)
         out.append(line)
     return '\n'.join(out), left
@@ -152,6 +153,20 @@ def _read(path: Path) -> str:
     return path.read_bytes().decode('utf-8')  # exact: apply compares the file with this text before it writes
 
 
+def _lf(text: str) -> str:
+    """The text with CRLF ends made LF: what the section finder and the line forms read (both match `\\n` only)."""
+    return text.replace('\r\n', '\n')
+
+
+def _line_end(text: str) -> str | None:
+    """The end every line break in `text` has, CRLF or LF (LF when it has none); None when it mixes them or holds a
+    lone CR: a rewrite could not keep the file's own ends."""
+    crlf = text.count('\r\n')
+    if crlf and crlf == text.count('\n') == text.count('\r'):
+        return '\r\n'
+    return '\n' if '\r' not in text else None
+
+
 def _project_start(root: Path, path: Path, text: str) -> int:
     """Where the lines a merge may touch start: an agreement's `## This project` part (its other parts are CIDE's,
     its Spaces go by the Spaces path), or the whole file."""
@@ -174,7 +189,7 @@ def scan_mentions(project: Path, names: list[str]) -> list[str]:
     found: list[str] = []
     for root, path, _ in _in_scope(project):
         try:
-            text = _read(path)
+            text = _lf(_read(path))
         except (OSError, UnicodeError):
             continue
         start = _project_start(root, path, text)
@@ -257,7 +272,7 @@ def _refusal(check: Callable[[], object]) -> str:
 def _notebook_prompt(project: Path, parties: list[str], new_name: str) -> list[str]:
     """The coordinator's notebook lines naming a party (spec M6): the coordinator updates them, the merge never."""
     try:
-        text = _read(project / NOTEBOOK)
+        text = _lf(_read(project / NOTEBOOK))
     except (OSError, UnicodeError):
         return []
     _, left = _lines(text, parties, new_name, 1, rewrite=False)
@@ -295,17 +310,22 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
             if may_rewrite:
                 plan.refusals.append(UNREADABLE.format(path=path.as_posix(), error=error))
             continue
-        start = _project_start(root, path, before)
-        head = before[:start]
+        text = _lf(before)  # planned on LF ends, written back in the file's own (a CRLF file stays CRLF)
+        start = _project_start(root, path, text)
+        head = text[:start]
         if path == agreement:
             head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals)
-        body, left = _lines(before[start:], parties, new_name, before[:start].count('\n') + 1, may_rewrite)
+        body, left = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite)
         plan.mentions += [MENTION.format(where=_shown(project, path, number)) for number in left]
-        after = head + body
-        if after != before:
-            if not os.access(path, os.W_OK):
-                plan.refusals.append(READ_ONLY.format(path=path.as_posix()))
-            plan.changes.append(FileChange(path, root, before, after))
+        after, end = head + body, _line_end(before)
+        if after == text:
+            continue
+        if end is None:
+            plan.refusals.append(MIXED_ENDS.format(path=path.as_posix()))
+            continue
+        if not os.access(path, os.W_OK):
+            plan.refusals.append(READ_ONLY.format(path=path.as_posix()))
+        plan.changes.append(FileChange(path, root, before, after.replace('\n', end)))
     if space is not None and not agreement.is_file():
         plan.refusals.append(_refusal(lambda: _find_space([], space)))
     plan.prompts += _notebook_prompt(project, parties, new_name) + _handoff_prompts(config, sources)
