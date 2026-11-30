@@ -22,22 +22,29 @@ const CRASH = Symbol('the check failed') // judgeCommand threw: the reading went
 
 const join = (dir: string, name: string) => (dir.endsWith('/') ? dir + name : `${dir}/${name}`)
 
-// Whether `dir` lies in a repository set up for /sessions: the first folder up holding `.git` also holds the
-// agreement `sessions.py setup` writes. Outside any repository: false (git refuses there anyway). A `.git` file =
-// linked worktree, one agent's own copy, not the shared tree: false (Fable review M12b).
+// Whether `dir` lies in a shared tree set up for /sessions: the first folder up holding `.git` holds the agreement
+// `sessions.py setup` writes, or (j228) a folder above that repository does: a workspace's inner repositories hold
+// none, yet its sessions share their trees. Any style counts: stricter is safe. Outside any repository: false (git
+// refuses there anyway). A `.git` file = linked worktree, one agent's own copy, not the shared tree: false (M12b).
+const AGREEMENT = '.claude/rules/sessions.md'
+const parent = (d: string) => {
+  const up = d.replace(/\/[^/]*$/, '')
+  return up === d || up === '' ? undefined : up
+}
 const sessionsProject = async ($: EngineInterface, dir: string): Promise<boolean> => {
   const hit = known.get(dir)
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value
   let value = false
-  for (let d = dir; ; ) {
+  let repo: string | undefined
+  for (let d: string | undefined = dir; d !== undefined; d = parent(d)) {
     if (await $.fs.exists(join(d, '.git'))) {
-      const git = await $.fs.stat(join(d, '.git'))
-      value = git.kind === 'dir' && (await $.fs.exists(join(d, '.claude/rules/sessions.md')))
+      repo = (await $.fs.stat(join(d, '.git'))).kind === 'dir' ? d : undefined
+      if (repo !== undefined) value = await $.fs.exists(join(d, AGREEMENT))
       break
     }
-    const up = d.replace(/\/[^/]*$/, '')
-    if (up === d || up === '') break
-    d = up
+  }
+  if (repo !== undefined && !value) {
+    for (let d = parent(repo); d !== undefined && !value; d = parent(d)) value = await $.fs.exists(join(d, AGREEMENT))
   }
   known.set(dir, { at: Date.now(), value })
   return value
