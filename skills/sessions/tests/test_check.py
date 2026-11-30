@@ -266,6 +266,15 @@ def test_check_reads_a_workspace_line_and_notes_too_few_repositories(tmp_path, m
     assert [line for line in capsys.readouterr().out.splitlines() if 'style:' in line] == ['ok    style: workspace']
 
 
+def test_check_matches_a_workspace_agreement_with_its_in_a_workspace_line(tmp_path, monkeypatch, capsys):
+    folder, env = checked_session(tmp_path, monkeypatch)  # j225: the line under `Style: workspace` is not drift
+    styled(folder, 'workspace\nIn a workspace: run git, testing.py, knowledge.py and backup.py from inside your '
+                   'repository (go names it).')
+    capsys.readouterr()
+    sessions.run_check(tmp_path, env)
+    assert 'ok    its standard part matches the installed agreement.md' in capsys.readouterr().out
+
+
 def test_check_fails_an_unknown_style_value_on_its_own_line(tmp_path, monkeypatch, capsys):
     folder, env = checked_session(tmp_path, monkeypatch)
     styled(folder, 'galaxy')

@@ -534,3 +534,57 @@ def test_go_in_a_project_without_a_library_prints_as_before(tmp_path, capsys):
     assert go(tmp_path, 'Redraw the logo') == 0
     assert capsys.readouterr().out == GO_LINE + '\n'
     assert not (project(tmp_path) / 'docs').exists()
+
+
+# -- a workspace session is told its repository (j225) --------------------------------------------------------------
+
+REPO_TAIL = ': cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
+NONE_NAMED = ('Repository: none named (sessions.py space change <space> --folder ...): cd into the repository you work '
+              'in before git, testing.py, knowledge.py or backup.py.')
+
+
+def workspace(root, *spaces):
+    """The project's agreement as it stands, made a workspace (`Style: workspace`), with these spaces."""
+    from helpers import with_spaces
+    path = project(root) / '.claude' / 'rules' / 'sessions.md'
+    path.write_text(path.read_text(encoding='utf-8').replace('-->\n', '-->\nStyle: workspace\n', 1), encoding='utf-8')
+    if spaces:
+        with_spaces(root, *spaces)
+
+
+def test_a_workspace_session_in_a_space_with_one_folder_is_told_its_repository(tmp_path, capsys):
+    crew(tmp_path)
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\nRepository: alpha' + REPO_TAIL + '\n'
+
+
+def test_a_cleared_workspace_session_in_a_space_with_two_folders_is_told_both(tmp_path, capsys):
+    paced(tmp_path, grants={SID_A: GRANT})
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha', 'nested/beta')))
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == (GO_LINE + '\nRepository: alpha, nested/beta' + REPO_TAIL + '\n')
+
+
+def test_a_workspace_session_in_no_space_or_a_space_without_folders_hears_none_named(tmp_path, capsys):
+    crew(tmp_path)
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('ships',), ('alpha',)))
+    assert go(tmp_path, 'attachments task 5') == 0
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',)))
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == ('Go (no coordinator here).\n' + NONE_NAMED + '\n') * 2
+
+
+def test_a_workspace_session_not_cleared_hears_no_repository(tmp_path, capsys):
+    paced(tmp_path, day=None, grants={SID_A: GRANT})
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
+    assert go(tmp_path, 'attachments task 5') == 3
+    assert capsys.readouterr().out == 'Not cleared: no day is open. Write your status line and stop.\n'
+
+
+def test_a_per_project_session_in_a_space_with_folders_hears_no_repository(tmp_path, capsys):
+    from helpers import with_spaces
+    crew(tmp_path)
+    with_spaces(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == 'Go (no coordinator here).\n'

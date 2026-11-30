@@ -384,13 +384,17 @@ def test_a_skill_folder_missing_a_template_is_refused_in_one_line(tmp_path, monk
 
 # -- work style: the agreement's `Style: workspace` line (j223) -----------------------------------------------------
 
+WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
+                  '(go names it).')  # j225: the line under `Style: workspace`, in the test's own words
+
+
 def test_render_writes_the_style_line_after_the_first_line_only_for_a_workspace():
     from sessions_agreement import render_agreement
     plain = render_agreement('# Rules for <user>', 'Robin', 's', '')
     assert plain == '<!-- /sessions agreement for: Robin -->\n# Rules for Robin\n'
     assert render_agreement('# Rules for <user>', 'Robin', 's', '', style='per project') == plain
     assert (render_agreement('# Rules for <user>', 'Robin', 's', '', style='workspace')
-            == '<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Rules for Robin\n')
+            == f'<!-- /sessions agreement for: Robin -->\nStyle: workspace\n{WORKSPACE_NOTE}\n# Rules for Robin\n')
 
 
 def test_the_style_is_per_project_unless_the_second_line_says_workspace_and_an_unknown_value_is_named():
@@ -415,7 +419,8 @@ def test_first_setup_in_a_folder_of_two_repositories_writes_a_workspace_agreemen
     inner_repos(repo, 'alpha', 'nested/beta')
     assert setup(tmp_path, 'Robin') == 0
     text = (repo / '.claude' / 'rules' / 'sessions.md').read_text(encoding='utf-8')
-    assert text.startswith('<!-- /sessions agreement for: Robin -->\nStyle: workspace\n# Working with')
+    assert text.startswith('<!-- /sessions agreement for: Robin -->\nStyle: workspace\nIn a workspace: run git, '
+                           'testing.py, knowledge.py and backup.py from inside your repository (go names it).\n# Working with')
     assert ('style: workspace (2 repositories under it); --style per-project for one board per project'
             in capsys.readouterr().out)
 
@@ -450,7 +455,7 @@ def test_refresh_keeps_the_style_line_and_style_adds_and_removes_it(tmp_path, mo
     assert 'Style: workspace' in capsys.readouterr().out
     assert setup(tmp_path, refresh=True, style='workspace') == 0
     text = agreement.read_text(encoding='utf-8')
-    assert text == plain.replace('-->\n', '-->\nStyle: workspace\n', 1)
+    assert text == plain.replace('-->\n', f'-->\nStyle: workspace\n{WORKSPACE_NOTE}\n', 1)
     assert text.endswith('## This project\n\nBuild first.\n')
     assert setup(tmp_path, refresh=True) == 0
     assert agreement.read_text(encoding='utf-8') == text
