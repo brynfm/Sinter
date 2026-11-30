@@ -88,7 +88,7 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
         if not numbers:
             raise Refusal('--tasks names no job: name its jobs by handle, in order ("j7, j9").')
         directory = build_directory(root, env, now, state_of, caller=caller)
-        who = resolve_session(directory, session or '', include_closed=True)
+        who = resolve_session(directory, session or '', include_closed=True, follow_merged=True)
         rows, _ = _jobs(caller.root, numbers)
         ids = _ids_of(directory, who.session_id)
         for number in numbers:

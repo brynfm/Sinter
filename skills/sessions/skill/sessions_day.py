@@ -428,9 +428,10 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         raise Refusal(SHARE_SPENT.format(share=spent_share))
     directory = build_directory(root, env, now, state_of, caller=caller)
     try:
-        who = resolve_session(directory, session or '', antigravity=True)
+        who = resolve_session(directory, session or '', antigravity=True, follow_merged=True)
     except Refusal:
-        closed = resolve_session(directory, session or '', include_closed=True, antigravity=True)  # none: refused
+        closed = resolve_session(directory, session or '', include_closed=True, antigravity=True,
+                                 follow_merged=True)  # none: refused
         if count:
             raise Refusal(f'{closed.name} is not running: grant it work when it runs.') from None
         who = closed  # a closed session's grant can still be taken back
