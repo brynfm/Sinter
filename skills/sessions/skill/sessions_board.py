@@ -33,7 +33,7 @@ from sessions_coordination import (
 from sessions_directory import (
     build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, _holder_name, _mine,
     _owner_name, Row, send_address, _session_caller, _waits_on)
-from sessions_resolve import resolve_session
+from sessions_resolve import resolve_session, _retired
 from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
@@ -645,8 +645,9 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
     an idle main loop with agents at work is working, final review I3), no other running session waits on it, not
     parked, no unanswered ask. Unverified and empty rows: never."""
     record = row.record
-    if record is None or row.empty or row.coordinator or row.status.endswith(', unverified') or work:
-        return False
+    if (record is None or row.empty or row.coordinator or row.merged_into is not None
+            or row.status.endswith(', unverified') or work):
+        return False  # a merged source's tab: its row says to close it; never a retired name in can close (R9)
     if _agents_running(record, agents.get(row.session_id)):
         return False
     if record.status != 'idle' or record.status_updated_at is None or (
@@ -1304,7 +1305,7 @@ def _plan_not_running(coordinator: Coordinator, directory: Directory, files: Map
 
     found = [(entry, current(entry['sessionId'])) for entry in items]
     return [{'item': entry['id'], 'id': sid} for entry, sid in found
-            if set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
+            if sid not in directory.merged.ids and set(_plan_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
 
 
 def _park_data(park: Park) -> dict:
@@ -1511,29 +1512,61 @@ def _hands_back(caller: Caller, directory: Directory, coordinator: Coordinator |
     return any(directory.aliases.get(sender, sender) == row.session_id for sender in senders)
 
 
+def _reach_answer(allow: bool, why: str, receiver: tuple[str, str] | None, warm: Warmth, hand_back: bool,
+                  send_to: str | None) -> dict:
+    """reach's verdict, one shape whatever answered (the mod's send hook reads every key): `receiver` (name, id)."""
+    return {'allow': allow, 'id': receiver[1] if receiver is not None else None,
+            'name': receiver[0] if receiver is not None else None, 'cold': warm.cold,
+            'idleMinutes': warm.idle_minutes, 'context': warm.context, 'why': why, 'handBack': hand_back,
+            'sendTo': send_to}
+
+
+def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator | None, row: Row | None,
+                  to: str) -> dict | None:
+    """No, naming the merge target, when `to` addresses a merged source: its running tab (address, pipe, id) or a
+    retired name or id no session with a file goes by (precedence R12). The mod files the message in the target's
+    queue (spec 2026-11-30 M7 R23). None otherwise."""
+    if row is not None:
+        target = row.merged_into
+    else:
+        retired = _retired(directory, to.strip(), None)
+        target = retired[1] if retired is not None else None
+    if target is None:
+        return None
+    current = directory.aliases.get(target, target)
+    receiver = next((running for running in directory.running if running.session_id == current), None)
+    name = (receiver.name or receiver.short_id) if receiver is not None else directory.display.get(current, target[:8])
+    return _reach_answer(False, f'merged into {name}', (name, current),
+                         receiver.warmth if receiver is not None else Warmth(),
+                         _hands_back(caller, directory, coordinator, receiver),
+                         send_address(receiver, directory.sharing(receiver)) if receiver is not None else None)
+
+
 def _reach_verdict(caller: Caller, directory: Directory, to: str,
                    state_of: Callable[[int, int | None], State]) -> dict:
-    """Whether a model's message to `to` may go (spec 2026-10-17 D5), the first rule that applies answering: no
-    coordinator in the project; `to` is no running session (an agent, a closed session, a name nobody has: the engine
-    judges); a caller the records do not show (the coordinator could not be told from a peer, and its Go and grants
-    would be filed, not sent); a message to oneself; the caller or the receiver is the coordinator; the receiver is
+    """Whether a model's message to `to` may go (spec 2026-10-17 D5), the first rule that applies answering: `to` is
+    a merged source (`_merged_reach`: no, the target named); no coordinator in the project; `to` is no running
+    session (an agent, a closed session, a name nobody has: the engine judges); a caller the records do not show
+    (the coordinator could not be told from a peer, and its Go and grants would be filed, not sent); a message to
+    oneself; the caller or the receiver is the coordinator; the receiver is
     warm; nothing would wake the receiver to take filed work (the coordinator's process has ended, or no day is open:
     only the coordinator's day schedules filed work); the receiver waits on the caller (this message may
     be the answer, or the answer's way). Otherwise the receiver is cold and the message is not to go: the mod's hook
     files it in the receiver's queue. `handBack`: the caller holds open work from the receiver, so the message answers
     it (the hook files it as a follow-up)."""
     row, missing = _reach_row(directory, to)
-    warm = row.warmth if row is not None else Warmth()
     coordinator = project_coordinator(caller.root)
+    merged = _merged_reach(caller, directory, coordinator, row, to)
+    if merged is not None:
+        return merged
+    warm = row.warmth if row is not None else Warmth()
     hand_back = _hands_back(caller, directory, coordinator, row)
     # j312: addresses change at every restart; this is the one to send to now.
     send_to = None if row is None else send_address(row, directory.sharing(row))
+    receiver = (row.name or row.short_id, row.session_id) if row is not None else None
 
     def verdict(allow: bool, why: str) -> dict:
-        return {'allow': allow, 'id': row.session_id if row is not None else None,
-                'name': (row.name or row.short_id) if row is not None else None, 'cold': warm.cold,
-                'idleMinutes': warm.idle_minutes, 'context': warm.context, 'why': why, 'handBack': hand_back,
-                'sendTo': send_to}
+        return _reach_answer(allow, why, receiver, warm, hand_back, send_to)
 
     if coordinator is None:
         return verdict(True, 'no coordinator')

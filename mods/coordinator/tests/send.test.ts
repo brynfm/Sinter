@@ -12,6 +12,13 @@ test('reach --json is read whole: a verdict to file, or one to deliver', () => {
   expect(parseReach(0, printed({ allow: true, id: null, name: null, cold: false, idleMinutes: null, context: null, why: 'not a running session' }))?.id).toBeNull()
 })
 
+test("a retired name's no names its merge target, closed or running: a verdict to file, never null (j219 R23)", () => {
+  const closed = { allow: false, id: 'fe81d7a0-f69f-4560-9c4a-c374ba821894', name: 'guns', cold: false, idleMinutes: null, context: null, why: 'merged into guns', handBack: false }
+  expect(parseReach(0, printed({ ...closed, sendTo: null }))).toEqual(closed)
+  const running = { ...closed, cold: true, idleMinutes: 120, context: 150_000 }
+  expect(parseReach(0, printed({ ...running, sendTo: 'acme-64' }))).toEqual(running)
+})
+
 test('handBack says the message answers work the receiver gave the sender; an older answer without it says no (review M5)', () => {
   expect(parseReach(0, printed(reach({ handBack: true })))?.handBack).toBe(true)
   expect(parseReach(0, printed(reach({ handBack: false })))?.handBack).toBe(false)
