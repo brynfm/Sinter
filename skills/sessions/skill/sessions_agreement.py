@@ -82,7 +82,8 @@ def agreement_style(text: str) -> str:
 def style_problem(text: str) -> str | None:
     """A `Style:` line whose value is not a known style, named; None when there is no such line."""
     value = _style_value(text)
-    return None if value in (None, WORKSPACE) else f'`{STYLE_PREFIX} {value}` unknown; known: {WORKSPACE}'
+    shown = f'{STYLE_PREFIX} {value}' if value else STYLE_PREFIX  # j223 review M4: an empty value, no trailing space
+    return None if value in (None, WORKSPACE) else f'`{shown}` unknown; known: {WORKSPACE}'
 
 
 def _without_style(text: str) -> str:

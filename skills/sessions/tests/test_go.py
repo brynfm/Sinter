@@ -539,8 +539,13 @@ def test_go_in_a_project_without_a_library_prints_as_before(tmp_path, capsys):
 # -- a workspace session is told its repository (j225) --------------------------------------------------------------
 
 REPO_TAIL = ': cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
-NONE_NAMED = ('Repository: none named (sessions.py space change <space> --folder ...): cd into the repository you work '
+NONE_NAMED = ('Repository: none named (sessions.py space change {} --folder ...): cd into the repository you work '
               'in before git, testing.py, knowledge.py or backup.py.')
+
+
+def folder_of(root, *names):
+    """The Repository line's folders: absolute, posix form (j225 review M4: a relative one fails from inside it)."""
+    return ', '.join((project(root) / name).as_posix() for name in names)
 
 
 def workspace(root, *spaces):
@@ -556,14 +561,16 @@ def test_a_workspace_session_in_a_space_with_one_folder_is_told_its_repository(t
     crew(tmp_path)
     workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
     assert go(tmp_path, 'attachments task 5') == 0
-    assert capsys.readouterr().out == 'Go (no coordinator here).\nRepository: alpha' + REPO_TAIL + '\n'
+    assert capsys.readouterr().out == ('Go (no coordinator here).\nRepository: ' + folder_of(tmp_path, 'alpha')
+                                       + REPO_TAIL + '\n')
 
 
 def test_a_cleared_workspace_session_in_a_space_with_two_folders_is_told_both(tmp_path, capsys):
     paced(tmp_path, grants={SID_A: GRANT})
     workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha', 'nested/beta')))
     assert go(tmp_path, 'attachments task 5') == 0
-    assert capsys.readouterr().out == (GO_LINE + '\nRepository: alpha, nested/beta' + REPO_TAIL + '\n')
+    assert capsys.readouterr().out == (GO_LINE + '\nRepository: ' + folder_of(tmp_path, 'alpha', 'nested/beta')
+                                       + REPO_TAIL + '\n')
 
 
 def test_a_workspace_session_in_no_space_or_a_space_without_folders_hears_none_named(tmp_path, capsys):
@@ -572,7 +579,27 @@ def test_a_workspace_session_in_no_space_or_a_space_without_folders_hears_none_n
     assert go(tmp_path, 'attachments task 5') == 0
     workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',)))
     assert go(tmp_path, 'attachments task 5') == 0
-    assert capsys.readouterr().out == ('Go (no coordinator here).\n' + NONE_NAMED + '\n') * 2
+    workspace(tmp_path, sessions.Space('Big game', 'the play.', ('guns',)))
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out == ''.join(f'Go (no coordinator here).\n{NONE_NAMED.format(name)}\n'
+                                              for name in ('<space>', 'Game', '"Big game"'))
+
+
+def test_the_workspace_coordinator_hears_no_repository_line(tmp_path, capsys):  # j225 review M1: noise per task
+    paced(tmp_path, day=None)
+    workspace(tmp_path, sessions.Space('Board', 'the board.', ('terrain',), ('alpha',)))
+    assert go(tmp_path, 'read the board', sid=SID_C, pid=102) == 0
+    assert capsys.readouterr().out == 'Go (you are the coordinator).\n'
+
+
+def test_a_stop_answer_never_reads_the_repository(tmp_path, capsys, monkeypatch):  # j225 review M3
+    import sessions_go
+    paced(tmp_path, day=None, grants={SID_A: GRANT})
+    workspace(tmp_path, sessions.Space('Game', 'the play.', ('guns',), ('alpha',)))
+    asked = []
+    monkeypatch.setattr(sessions_go, '_repository', lambda *args: asked.append(args))
+    assert go(tmp_path, 'attachments task 5') == 3
+    assert asked == []
 
 
 def test_a_workspace_session_not_cleared_hears_no_repository(tmp_path, capsys):

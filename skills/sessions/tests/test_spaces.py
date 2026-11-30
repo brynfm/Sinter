@@ -253,6 +253,18 @@ def test_space_add_dry_run_shows_the_section_and_writes_nothing(tmp_path, capsys
     assert agreement_of(tmp_path).read_text(encoding='utf-8') == before
 
 
+def test_space_writes_keep_the_style_line_and_its_in_a_workspace_line(tmp_path, capsys):  # j223 review M3
+    head = MARK.replace('-->\n', f'-->\nStyle: workspace\n{sessions.WORKSPACE_NOTE}\n', 1)
+    path = write_agreement(project(tmp_path), PROJECT)
+    path.write_text(path.read_text(encoding='utf-8').replace(MARK, head, 1), encoding='utf-8')
+    for name in ('alpha', 'beta'):
+        (project(tmp_path) / name).mkdir()
+    assert space(tmp_path, 'add', 'Game', purpose='the play itself.', sessions=['guns'], folders=['alpha']) == 0
+    assert space(tmp_path, 'change', 'Game', folders=['beta']) == 0
+    game = Space('Game', 'the play itself.', ('guns',), ('beta',))
+    assert path.read_text(encoding='utf-8') == head + f'\n{spaces_text(game)}\n\n{PROJECT}\n'
+
+
 def test_space_add_writes_and_keeps_the_other_parts_in_order(tmp_path, capsys):
     path = write_agreement(project(tmp_path), spaces_text(TOOLS), COORDINATOR, PROJECT)  # out of order
     assert space(tmp_path, 'add', 'Game', purpose='the play itself.', sessions=['guns']) == 0

@@ -175,6 +175,8 @@ def test_suggest_md_says_once_that_a_workspace_starter_prompt_names_the_reposito
     sentence = ('In a workspace, every starter prompt names the session\'s repositories (its space\'s folders) and says '
                 'to cd there before git, tests, knowledge or backup.')
     assert suggest.count(sentence) == 1
+    # j225 review M4: a space naming no folders (core sessions over every repository) gets its own wording
+    assert suggest.count('A space with no folders: it says to cd into the repository it works in.') == 1
 
 
 def test_every_plan_task_is_its_own_go_and_a_stuck_line_says_who_can_unstick_it():

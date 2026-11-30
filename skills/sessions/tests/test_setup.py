@@ -463,6 +463,26 @@ def test_refresh_keeps_the_style_line_and_style_adds_and_removes_it(tmp_path, mo
     assert agreement.read_text(encoding='utf-8') == plain
 
 
+def test_refresh_drops_an_unknown_style_line_and_says_so(tmp_path, monkeypatch, capsys):  # j223 review M2
+    agreement = coordinated_repo(tmp_path, monkeypatch)
+    plain = agreement.read_text(encoding='utf-8')
+    agreement.write_text(plain.replace('-->\n', '-->\nStyle: galaxy\n', 1), encoding='utf-8')
+    capsys.readouterr()
+    assert setup(tmp_path, refresh=True) == 0
+    assert agreement.read_text(encoding='utf-8') == plain
+    assert '`Style: galaxy` unknown; known: workspace: that line goes (no line = per project).' in (
+        capsys.readouterr().out)
+
+
+def test_an_empty_style_value_is_named_without_a_trailing_space_and_no_space_after_the_colon_counts():
+    from sessions_agreement import agreement_style, style_problem  # j223 review M4
+    head = '<!-- /sessions agreement for: Robin -->\n'
+    assert style_problem(head + 'Style:\n# Rules\n') == '`Style:` unknown; known: workspace'
+    assert style_problem(head + 'Style:   \n# Rules\n') == '`Style:` unknown; known: workspace'
+    assert agreement_style(head + 'Style:workspace\n# Rules\n') == 'workspace'
+    assert style_problem(head + 'Style:workspace\n# Rules\n') is None
+
+
 def test_style_with_state_dir_on_a_set_up_project_is_refused(tmp_path, monkeypatch, capsys):
     coordinated_repo(tmp_path, monkeypatch)
     monkeypatch.setattr('sessions_setup.refuse_windows', lambda: None)

@@ -91,7 +91,7 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
             decision = go_decision(dataclasses.replace(facts, sender_waits=True), line, now)
             waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
     code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter,
-                          _repository(root, env, now, caller))
+                          lambda: _repository(root, env, now, caller))
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
@@ -238,9 +238,9 @@ def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Cal
                         and holder.pid == caller.own.pid, coordinator_running=holder is not None)
 
 
-def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Caller) -> tuple[str, ...] | None:
-    """j225: in a workspace, the folders of the caller's space (its name in a space's sessions list); () in no space
-    or a space naming none. None per project or with no agreement readable: go then prints no Repository line."""
+def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Caller) -> str | None:
+    """j225: in a workspace, the Repository line: the caller's space's folders (its name in a space's sessions list),
+    absolute; none named in no space or a space naming none. None per project or with no agreement readable."""
     try:
         text = (caller.root / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
@@ -249,13 +249,17 @@ def _repository(root: Path, env: Mapping[str, str], now: datetime, caller: Calle
         return None
     spaces = parse_spaces(_spaces_part(text))
     where = space_of(spaces, _identity(root, env, caller, now)['name'])
-    return next((space.folders for space in spaces.spaces if space.name == where), ())
+    folders = next((space.folders for space in spaces.spaces if space.name == where), ())
+    if folders:
+        return REPOSITORY.format(', '.join((caller.root / folder).as_posix() for folder in folders))
+    named = '<space>' if where is None else f'"{where}"' if any(mark.isspace() for mark in where) else where
+    return NO_REPOSITORY.format(named)
 
 
 NO_GRANT = ('Not cleared: this waits for the coordinator, who sees it on the board. If it told you to go, no grant is '
             'on record, and this decides: send it one line. Write your status line and stop.')
 REPOSITORY = 'Repository: {}: cd there before git, testing.py, knowledge.py or backup.py; name it in agent briefs.'
-NO_REPOSITORY = ('Repository: none named (sessions.py space change <space> --folder ...): cd into the repository you '
+NO_REPOSITORY = ('Repository: none named (sessions.py space change {} --folder ...): cd into the repository you '
                  'work in before git, testing.py, knowledge.py or backup.py.')
 PLAIN = {'no_coordinator': 'Go (no coordinator here).', 'coordinator': 'Go (you are the coordinator).',
          'day_not_open': 'Not cleared: no day is open. Write your status line and stop.', 'no_grant': NO_GRANT}
@@ -263,9 +267,10 @@ PLAIN = {'no_coordinator': 'Go (no coordinator here).', 'coordinator': 'Go (you 
 
 def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previous: Path | None, now: datetime,
                    line: str, facts: GoFacts, decision: GoDecision, waiter: str,
-                   repository: tuple[str, ...] | None = None) -> int:
+                   repository: Callable[[], str | None] | None = None) -> int:
     """Claude go's words for a decision, and its writes: a resume clears the stuck line, a start is recorded (before
-    the line is printed: a refused write says no Go). `repository`: output only, after a start-allowing answer."""
+    the line is printed: a refused write says no Go). `repository`: the Repository line, asked for only after a
+    start-allowing answer to anyone but the coordinator (j225 review M1, M3)."""
     kind, number, coordinator = decision.kind, facts.number, facts.coordinator
     day = coordinator.day if coordinator is not None else None
     day_id = day.id if day is not None else ''
@@ -317,8 +322,9 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
     else:  # used_up
         print(f'Batch used up: send {boss()} one line (done, next, more?) and '
               'stop.')
-    if decision.code == 0 and repository is not None:  # j225: every answer that lets work start, in a workspace
-        print(REPOSITORY.format(', '.join(repository)) if repository else NO_REPOSITORY)
+    said = repository() if decision.code == 0 and kind != 'coordinator' and repository is not None else None
+    if said is not None:  # j225: every answer that lets work start, in a workspace
+        print(said)
     return decision.code
 
 

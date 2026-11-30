@@ -91,7 +91,7 @@ the script in this folder, as in SKILL.md.
        Register now with /sessions (a note in your own words) and write your status line. Tell <user> to name this session <name> with /rename; the listing picks the name up. Then wait: the coordinator (<name>) or <user> will give you your first task.
 
    In a workspace, every starter prompt names the session's repositories (its space's folders) and says to cd there
-   before git, tests, knowledge or backup.
+   before git, tests, knowledge or backup. A space with no folders: it says to cd into the repository it works in.
 
 6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
    Tell the user: open a new Claude Code session in the project folder itself (one opened inside a single
