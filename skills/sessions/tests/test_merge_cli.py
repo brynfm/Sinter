@@ -88,7 +88,7 @@ def test_render_order_and_last_line(tmp_path, monkeypatch, capsys):
     assert section(lines, 'role:') == ['  effects: Effects lead.', '  SFX: Sound effects.', '  VFX: Visual effects.',
                                        f'  merged note: {NOTE} (was SFX, VFX)']
     assert '  counts before: SFX: next 1, request 2, asks 1' in section(lines, 'database:')
-    assert f'backup/pre-merge-{store_row(tmp_path, SID_A)}-<stamp>.db' in lines[snapshot_at]
+    assert f'backup/pre-merge-{store_row(tmp_path, SID_A)}-<YYYYMMDDTHHMMSSZ>.db' in lines[snapshot_at]  # apply's stamp
 
 
 def store_row(root, sid):
@@ -261,7 +261,7 @@ def test_rerun_takes_no_database_snapshot(tmp_path, monkeypatch, capsys):
     assert code == 0
     shot = next(line for line in lines if line.startswith('snapshot: '))
     assert 'no new database snapshot' in shot and '.db' not in shot
-    assert f'pre-merge-{store_row(tmp_path, SID_A)}-<stamp>/' in shot
+    assert f'pre-merge-{store_row(tmp_path, SID_A)}-<YYYYMMDDTHHMMSSZ>/' in shot
 
 
 def test_one_directory_read_per_dry_run(tmp_path, monkeypatch, capsys):
@@ -304,6 +304,5 @@ def test_apply_needs_plan(tmp_path, monkeypatch, capsys):
             run(tmp_path, capsys, *words)
         assert stopped.value.code == 2
     capsys.readouterr()
-    for words in (('--from', 'SFX', '--apply', '--plan', 'abc'), ('--check',)):
-        code, lines = run(tmp_path, capsys, *words)
-        assert code == 2 and lines[-1].endswith('not built yet')
+    code, lines = run(tmp_path, capsys, '--check')
+    assert code == 2 and lines[-1].endswith('not built yet')
