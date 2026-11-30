@@ -26,6 +26,8 @@ UNREADABLE = '{path} cannot be read as UTF-8 text ({error}): fix it, then run it
 DECISION_NOTES = Path('docs') / 'knowledge' / 'decisions'  # the knowledge skill's DECISIONS (knowledge_decide.py)
 _FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 _BEFORE, _AFTER = r'(?<![\w-])', r'(?![\w-])'  # a whole name: `-` counts as part of a word; works for C++, UI/UX
+# suggest.md's core roles: common words in prose, so they route only as `<name> session(s)` and `-> <name>`.
+CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -78,10 +80,12 @@ def _named(line: str, parties: list[str], new_name: str | None) -> list[str]:
 
 def _routing_spans(line: str, name: str) -> set[tuple[int, int]]:
     """Where `name` stands in a routing form (spec M5, adjacency only): `<name> session(s)`, `session <name>`,
-    `-> <name>` at the line end, `` `<name>` ``. Each span is the name's alone."""
+    `-> <name>` at the line end, `` `<name>` ``; a core-role name the first and third only. Each span is the name's
+    alone."""
     named = '(?P<name>' + _BEFORE + re.escape(name) + _AFTER + ')'
-    forms = (named + r'\s+sessions?' + _AFTER, _BEFORE + r'session\s+' + named, r'->\s*' + named + r'[ \t]*$',
-             '`' + named + '`')
+    forms = [named + r'\s+sessions?' + _AFTER, r'->\s*' + named + r'[ \t]*$']
+    if name.casefold() not in CORE_ROLE_NAMES:  # `session tests ...`, `` `tests` `` are prose
+        forms += [_BEFORE + r'session\s+' + named, '`' + named + '`']
     return {match.span('name') for form in forms for match in re.finditer(form, line, re.IGNORECASE)}
 
 
@@ -115,8 +119,8 @@ def _lines(text: str, parties: list[str], new_name: str | None, first: int,
             fence = marker[1]
         new = rewrite_line(body, parties, new_name) if rewrite and new_name and not code else None
         if new is not None:
-            line = new + line[len(body):]
-        elif _named(body, parties, new_name):
+            line, body = new + line[len(body):], new
+        if _named(body, parties, new_name):  # a rewritten line can still name a party in prose
             left.append(number)
         out.append(line)
     return '\n'.join(out), left

@@ -72,6 +72,7 @@ def test_each_adjacency_form_is_rewritten(line, rewritten):
     'SFX handles audio.',  # prose
     '- Mixing -> SFX first',  # the arrow's name not at the line end
     'The SFX-team session.',  # a longer word
+    'Audio goes to the pre-SFX session.',  # a leading `-` joins the word too
     'Ask the effects session.',  # the new name already
     'No party here.',
 ])
@@ -95,13 +96,38 @@ def test_names_like_cpp_and_ui_ux():
 
 # -- rule files -----------------------------------------------------------------------------------
 
+@pytest.mark.parametrize('line, rewritten', [
+    ('- Plans -> Project Manager', '- Plans -> quality'),
+    ('Ask the COORDINATOR session.', 'Ask the quality session.'),
+    ('Ask session project manager.', None),
+    ('Owner: `Coordinator`.', None),
+    ('Each session tests its own change before commit.', None),
+    ('Unit tests live in `tests`.', None),
+])
+def test_core_role_names_route_only_before_session_or_after_an_arrow(line, rewritten):
+    parties = ['tests', 'project manager', 'coordinator']
+    assert merge_files.rewrite_line(line, parties, 'quality') == rewritten
+
+
 def test_core_role_word_in_prose_is_a_mention(tmp_path):
     folder = board(tmp_path)
-    put(folder / 'CLAUDE.md', 'Run the tests before a commit.\n- Test work -> tests\n')
-    result = plan(tmp_path, sources=[SourceNames(('tests',), ('sid-tests',))], new='quality')
-    assert changed(result) == {folder / 'CLAUDE.md': 'Run the tests before a commit.\n- Test work -> quality\n'}
-    assert result.mentions == ['mention, left as is: CLAUDE.md:1']
+    prose = ['Run the tests before a commit.', 'Each session tests its own change before commit.',
+             'Unit tests live in `tests`.', 'Keep session security tight: no tokens in logs.']
+    put(folder / 'CLAUDE.md', '\n'.join(prose + ['- Test work -> tests', 'Hand the run to the tests session.']) + '\n')
+    sources = [SourceNames(('tests',), ('sid-tests',)), SourceNames(('Security',), ('sid-security',))]
+    result = plan(tmp_path, sources=sources, new='quality')
+    assert changed(result) == {folder / 'CLAUDE.md': '\n'.join(
+        prose + ['- Test work -> quality', 'Hand the run to the quality session.']) + '\n'}
+    assert result.mentions == [f'mention, left as is: CLAUDE.md:{number}' for number in (1, 2, 3, 4)]
     assert result.refusals == []
+
+
+def test_rewritten_line_still_naming_a_party_is_a_mention(tmp_path):
+    folder = board(tmp_path)
+    put(folder / 'CLAUDE.md', '# Rules\nSFX session: SFX owns the mixer.\n')
+    result = plan(tmp_path)
+    assert changed(result) == {folder / 'CLAUDE.md': '# Rules\neffects session: SFX owns the mixer.\n'}
+    assert result.mentions == ['mention, left as is: CLAUDE.md:2']
 
 
 def test_two_parties_on_a_line_is_a_mention(tmp_path):
@@ -233,6 +259,26 @@ def test_former_line_round_trips_space_change_move_remove(tmp_path):
     assert sessions.run_space(tmp_path, env, NOW, 'remove', 'Tools', state_of=alive) == 0
     assert sessions.project_spaces(project(tmp_path)).spaces == (
         Space('Play', 'the game.', ('effects', 'ships'), (), ('SFX', 'VFX')),)
+
+
+def test_space_remove_names_the_former_names_it_drops(tmp_path, capsys):
+    with_spaces(tmp_path, Space('Game', 'the play itself.', ('effects',), (), ('SFX', 'VFX')),
+                Space('Tools', 'the workflow.', ('ships',)))
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    capsys.readouterr()
+    assert sessions.run_space(tmp_path, env, NOW, 'remove', 'Game', state_of=alive) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if not line.startswith('Spaces written')]
+    assert lines == ['Its sessions are in no space now: effects.', 'Its former names are dropped: SFX; VFX.']
+
+
+def test_space_flag_wins_over_the_targets_own_space(tmp_path):
+    board(tmp_path, GAME, AUDIO, VISUAL)  # the target, guns, is in Game
+    result = plan(tmp_path, space='Audio')
+    assert result.refusals == []
+    assert spaces_after(result, tmp_path) == (
+        Space('Game', GAME.purpose, ('ships',), GAME.folders),
+        Space('Audio', AUDIO.purpose, ('effects',), (), ('guns', 'SFX', 'sound', 'VFX')),
+        Space('Visual', VISUAL.purpose, ('lights',)))
 
 
 def test_space_emptied_refused_and_space_flag_resolves(tmp_path):

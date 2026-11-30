@@ -160,7 +160,10 @@ def _change_spaces(spaces: list[Space], project: Path, action: str, name: str, p
         return [f'{member} moved from {where.name} to {target.name}.' if where is not None
                 else f'{member} joins {target.name}.'], True
     gone = spaces.pop(_find_space(spaces, name))  # remove
-    return ([f'Its sessions are in no space now: {", ".join(gone.sessions)}.'] if gone.sessions else []), True
+    notes = [f'Its sessions are in no space now: {", ".join(gone.sessions)}.'] if gone.sessions else []
+    if gone.former:  # said aloud: grep no longer finds them in the agreement (db merges rows keep them)
+        notes.append(f'Its former names are dropped: {"; ".join(gone.former)}.')
+    return notes, True
 
 
 def _list_spaces(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
