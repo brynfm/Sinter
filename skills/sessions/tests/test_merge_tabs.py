@@ -18,6 +18,7 @@ from test_reach import ADDRESS_B, idle_for, paced, verdict
 from test_restore import Calls, put_list, restore, set_mode, URI
 
 TAB = 'merged into guns: close this tab'
+NEWLINE = chr(10)
 GOLDEN_REACH = Path(__file__).parent / 'fixtures' / 'no_merge_reach.txt'
 ADDRESS_A = 'acme-64'  # process 100, guns
 ADDRESS_D = 'acme-67'  # process 103, SFX's tab
@@ -57,6 +58,21 @@ def test_merged_conversation_cannot_write(tmp_path, capsys, argv):
     capsys.readouterr()
     assert cli(tmp_path, *argv, CLAUDE_CODE_SESSION_ID=SID_D, CLAUDE_PID='103') == 2
     assert capsys.readouterr().out == TAB + '\n'
+    assert database.read_bytes() == before
+
+
+def test_the_merged_tab_check_fails_closed(tmp_path, capsys, monkeypatch):  # review I2: a busy store refuses
+    merged(tmp_path, tab=True)
+    database = project(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME
+    before = database.read_bytes()
+
+    def busy(conn):
+        raise store.StoreBusy(database, 'database is locked')
+
+    monkeypatch.setattr(store, 'merge_records', busy)
+    capsys.readouterr()
+    assert cli(tmp_path, 'status', '--doing', 'Mixing', CLAUDE_CODE_SESSION_ID=SID_D, CLAUDE_PID='103') == 2
+    assert capsys.readouterr().out == sessions.BUSY + NEWLINE
     assert database.read_bytes() == before
 
 

@@ -422,10 +422,11 @@ class MergeLookup:
     new_names: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
-def merge_lookup(project: Path) -> MergeLookup:
-    """The project's MergeLookup; newest merge wins an id or a new name; a target with no sessions row skipped. Never
-    raises: no database, tables missing (old schema) or a store error -> empty, and the resolver works as before; a
-    name or new name not a non-empty text (NULL, blob: a hand edit or damage) -> that name skipped (store `_parsed`)."""
+def merge_lookup(project: Path, strict: bool = False) -> MergeLookup:
+    """The project's MergeLookup; newest merge wins an id or a new name; a target with no sessions row skipped. No
+    database, tables missing (old schema) or a store error -> empty (a listing works as before), unless `strict`: the
+    write guard raises the error (review I2: fails closed). A name or new name not a non-empty text (NULL, blob: a
+    hand edit or damage) -> that name skipped (store `_parsed`)."""
     try:
         with _reading(project) as conn:
             if conn is None:
@@ -433,6 +434,8 @@ def merge_lookup(project: Path) -> MergeLookup:
             records = store.merge_records(conn)
             targets = {record.target: store.conversation_of(conn, record.target) for record in records}
     except store.StoreError:
+        if strict:
+            raise
         return MergeLookup()
     names: dict[str, tuple[str, str]] = {}
     ids: dict[str, str] = {}
