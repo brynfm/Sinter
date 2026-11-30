@@ -305,4 +305,4 @@ def test_apply_needs_plan(tmp_path, monkeypatch, capsys):
         assert stopped.value.code == 2
     capsys.readouterr()
     code, lines = run(tmp_path, capsys, '--check')
-    assert code == 2 and lines[-1].endswith('not built yet')
+    assert (code, lines) == (0, ['no merge recorded'])  # --check alone runs (task 10)
