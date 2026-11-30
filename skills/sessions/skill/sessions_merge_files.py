@@ -53,6 +53,7 @@ class FilePlan:
     mentions: list[str]
     prompts: list[str]
     refusals: list[str]
+    emptied: list[str] = dataclasses.field(default_factory=list)  # spaces left with no session (spec M1 5)
 
 
 def _distinct(names: Iterable[str]) -> list[str]:
@@ -210,9 +211,10 @@ def _receiver(spaces: list[Space], space: str | None, target: set[str], sources:
 
 
 def _merged_spaces(spaces: list[Space], target_name: str, sources: list[SourceNames], new_name: str,
-                   space: str | None, refusals: list[str]) -> list[Space]:
+                   space: str | None, refusals: list[str], emptied: list[str]) -> list[Space]:
     """Sources out of every space; the new name in the receiving space where the target (or its first party) stood,
-    its former names extended. A space left with folders and no session is refused unless `--space` was chosen."""
+    its former names extended. A space left with no session is named in `emptied`; with folders it is refused unless
+    `--space` was chosen. No space is removed."""
     new = new_name.casefold()
     source_keys = {name.casefold() for source in sources for name in source.names}
     target_keys = {target_name.casefold()} | ({new} if new not in source_keys else set())
@@ -229,14 +231,16 @@ def _merged_spaces(spaces: list[Space], target_name: str, sources: list[SourceNa
             held = {name.casefold() for name in item.former}
             item = dataclasses.replace(item, former=item.former + tuple(
                 name for name in retired if name.casefold() not in held))
-        elif space is None and item.sessions and not kept and item.folders:
-            refusals.append(SPACE_EMPTIED.format(space=item.name, folders=', '.join(item.folders)))
+        elif item.sessions and not kept:
+            emptied.append(item.name)
+            if space is None and item.folders:
+                refusals.append(SPACE_EMPTIED.format(space=item.name, folders=', '.join(item.folders)))
         merged.append(dataclasses.replace(item, sessions=tuple(kept)))
     return merged
 
 
 def _plan_spaces(text: str, path: Path, target_name: str, sources: list[SourceNames], new_name: str,
-                 space: str | None, refusals: list[str]) -> str:
+                 space: str | None, refusals: list[str], emptied: list[str]) -> str:
     """The agreement's text with its `## Spaces` section changed for the merge; the rest byte for byte as it was."""
     starts = _part_starts(text)
     at = starts.get(SPACES_PART, -1)
@@ -251,7 +255,7 @@ def _plan_spaces(text: str, path: Path, target_name: str, sources: list[SourceNa
         refusals.append(SPACES_LOST.format(path=path.as_posix(), lines='; '.join(f'"{line}"' for line in parsed.lost)))
         return text
     try:
-        spaces = _merged_spaces(list(parsed.spaces), target_name, sources, new_name, space, refusals)
+        spaces = _merged_spaces(list(parsed.spaces), target_name, sources, new_name, space, refusals, emptied)
     except Refusal as refusal:  # --space names no space
         refusals.append(str(refusal))
         return text
@@ -314,7 +318,7 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
         start = _project_start(root, path, text)
         head = text[:start]
         if path == agreement:
-            head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals)
+            head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals, plan.emptied)
         body, left = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite)
         plan.mentions += [MENTION.format(where=_shown(project, path, number)) for number in left]
         after, end = head + body, _line_end(before)

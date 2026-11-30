@@ -7,16 +7,19 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import difflib
+import json
+import os
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import config_root, FILES_DIR, find_transcript, process_state
+from sessions_base import (config_root, FILES_DIR, find_transcript, process_state, read_last_request,
+                           RequestNotInTail, TRANSCRIPT_TAIL, _parse_moment)
 from sessions_files import load_session_files
 from sessions_agreement import _script_path
-from sessions_directory import build_directory, _mine, _session_caller
+from sessions_directory import build_directory, Directory, _mine, _session_caller
 from sessions_mode import AUTONOMOUS, read_mode
-from sessions_board import away_of
+from sessions_remote import read_remote
 from sessions_merge import _handoff, MergePlan, plan_merge
 
 READY = 'readiness: ready'
@@ -30,8 +33,13 @@ ADVICE = ("open a fresh window named {new}: it reads the merged note, the backlo
           "where a source's whole transcript is re-read every turn")
 CONTINUE = "to continue a source's transcript instead, run this merge in that source's window"
 SIZES = '{name}: transcript {transcript}, handoff note {handoff}'
+CONTEXT = ', last context {k}k'  # SIZES' tail when the transcript's last request is known (spec M8)
+EMPTIED = 'space {space} emptied'
 SNAPSHOT = ('snapshot: --apply first copies the database to {folder}/pre-merge-{target}-<stamp>.db and each file it '
             'changes to {folder}/pre-merge-{target}-<stamp>/ (the copy may be a moment older than the merged state)')
+SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply copies each file it still changes to '
+                  '{folder}/pre-merge-{target}-<stamp>/')
+CHECK_ALONE = 'merge --check takes no {flag}'
 LAST_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
 NOT_BUILT = 'merge {flag}: not built yet'
 NEEDS_FROM = 'merge needs --from NAME (repeat for more), unless --check'
@@ -48,14 +56,15 @@ class SourceFacts:
     transcript_bytes: int | None  # its newest transcript's size; None when it has none
     handoff: str | None  # its handoff note's path
     handoff_bytes: int | None
-    handoff_old: bool  # written before its transcript's last write
+    handoff_old: bool  # written before its last typed prompt: a turn after it (its own turn's writes do not count)
+    context: int | None = None  # its last request's prompt, tokens; None when not known
 
 
 @dataclasses.dataclass(frozen=True)
 class PlanFacts:
     sources: tuple[SourceFacts, ...]  # the plan's tabs (every source resolved), in close order
     target_note: str | None  # the target's note now
-    reopens: bool  # the project reopens closed sessions: autonomous, or the board's reopenAttended (away)
+    reopens: bool  # the project may reopen closed sessions: autonomous, or remote on (reopens once the user is away)
     script: str  # sessions.py's path, as the agreement names it
     backup: str  # the snapshot folder
 
@@ -91,22 +100,74 @@ def _close_order(tabs: list[tuple[str, tuple[str, ...], tuple[str, str] | None]]
     return order
 
 
+def _typed_prompt(raw: bytes) -> datetime | None | bool:
+    """A transcript line's typed prompt time; None when the line is one but its time cannot be read; False when the
+    line is no typed prompt: not a user row, a subagent's, a tool result, harness text (isMeta) or a compaction."""
+    try:
+        row = json.loads(raw)
+    except ValueError:
+        return False
+    message = row.get('message') if isinstance(row, dict) else None
+    if (not isinstance(row, dict) or row.get('type') != 'user' or not isinstance(message, dict)
+            or any(row.get(flag) is True for flag in ('isSidechain', 'isMeta', 'isCompactSummary'))
+            or 'toolUseResult' in row):
+        return False
+    content = message.get('content')
+    parts = [part.get('type') for part in content if isinstance(part, dict)] if isinstance(content, list) else []
+    typed = (bool(content.strip()) if isinstance(content, str)
+             else bool({'text', 'image'} & set(parts)) and 'tool_result' not in parts)
+    return _parse_moment(row.get('timestamp')) if typed else False
+
+
+def _last_prompt(transcript: Path) -> datetime | None:
+    """When the user last typed a prompt in this transcript, from its last TRANSCRIPT_TAIL bytes; None when not
+    known (none in the tail, its time unreadable, the file unreadable). A turn's own rows (tool results, the closing
+    reply) come after its prompt, so a note written in that turn is newer than it; file times say nothing."""
+    try:
+        with open(transcript, 'rb') as handle:
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - TRANSCRIPT_TAIL))
+            tail = handle.read()
+    except OSError:
+        return None
+    end = len(tail)
+    while end > 0:
+        hit = tail.rfind(b'"user"', 0, end)
+        if hit < 0:
+            return None
+        start = tail.rfind(b'\n', 0, hit) + 1
+        stop = tail.find(b'\n', hit)
+        found = _typed_prompt(tail[start:len(tail) if stop < 0 else stop])
+        if found is not False:
+            return found if isinstance(found, datetime) else None
+        end = start
+    return None
+
+
+def _context(transcript: Path) -> int | None:
+    try:
+        found = read_last_request(transcript)
+    except (OSError, RequestNotInTail):
+        return None
+    return found[1] if found is not None else None
+
+
 def _source_facts(config: Path, name: str, ids: tuple[str, ...], status: str | None) -> SourceFacts:
-    stats = [path.stat() for path in (find_transcript(config, sid) for sid in ids) if path is not None]
-    newest = max(stats, key=lambda stat: stat.st_mtime, default=None)
+    paths = [path for path in (find_transcript(config, sid) for sid in ids) if path is not None]
+    newest = max(paths, key=lambda path: path.stat().st_mtime, default=None)
     handoff = _handoff(config, ids)
     note = Path(handoff).stat() if handoff is not None else None
-    return SourceFacts(name, status, newest.st_size if newest is not None else None, handoff,
+    prompted = _last_prompt(newest) if newest is not None else None
+    return SourceFacts(name, status, newest.stat().st_size if newest is not None else None, handoff,
                        note.st_size if note is not None else None,
-                       note is not None and newest is not None and note.st_mtime < newest.st_mtime)
+                       note is not None and prompted is not None and note.st_mtime < prompted.timestamp(),
+                       _context(newest) if newest is not None else None)
 
 
-def read_facts(plan: MergePlan, env: Mapping[str, str], now: datetime) -> PlanFacts:
+def read_facts(plan: MergePlan, env: Mapping[str, str], directory: Directory) -> PlanFacts:
     """The facts the dry run shows beside the plan (spec M1 2, M8, M9), for every source resolved, running or
-    closed. Reads only."""
+    closed. `directory`: the one the plan was made from, so tabs and readiness agree. Reads only."""
     config = config_root(env)
     root = plan.caller.root
-    directory = build_directory(config, env, now, state_of=process_state, caller=plan.caller)
     running = {row.session_id: row.status for row in directory.running}
     files = load_session_files(root)
     tabs: list[tuple[str, tuple[str, ...], tuple[str, str] | None]] = []
@@ -120,7 +181,7 @@ def read_facts(plan: MergePlan, env: Mapping[str, str], now: datetime) -> PlanFa
         None)) for name, ids, _ in (tabs[at] for at in _close_order(tabs)))
     mine, _ = _mine(plan.caller, files)
     return PlanFacts(sources, mine.note if mine is not None else None,
-                     read_mode(root) == AUTONOMOUS or away_of(root, now).away, _script_path(config),
+                     read_mode(root) == AUTONOMOUS or read_remote(root).on, _script_path(config),
                      (root / FILES_DIR / 'backup').as_posix())
 
 
@@ -170,7 +231,7 @@ def _tabs(plan: MergePlan, facts: PlanFacts) -> list[str]:
             lines.append(NO_HANDOFF.format(name=source.name))
         elif source.handoff_old:
             lines.append(OLD_HANDOFF.format(name=source.name))
-    if facts.reopens and plan.tabs:
+    if facts.reopens and plan.tabs:  # remote on: the mod reopens them as soon as the user steps away
         lines.append(PAUSE_REOPEN.format(names=', '.join(who.name for who in plan.tabs)))
     return lines
 
@@ -183,6 +244,8 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
 
     names = _names(plan)
     lines = [REFUSED, *(f'  {refusal}' for refusal in plan.refusals)] if plan.refusals else [READY]
+    if plan.refusals and (not plan.target_id or not plan.new_name):  # no target or no name: nothing below holds one
+        return [*lines, LAST_LINE.format(plan=plan.plan_id)]
     if plan.already_merged:
         lines.append(f'  {ALREADY.format(names=", ".join(plan.already_merged))}')
     lines += block('tabs:', _tabs(plan, facts))
@@ -193,24 +256,37 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
             *(f'{source.who.name}: {source.record.get("note") or "(no note)"}' for source in plan.sources),
             f'merged note: {plan.note or "(no note)"}'] if plan.target_name else []
     lines += block('role:', role)
-    lines += block('files:', [*_diff(plan), *plan.files.mentions])
+    lines += block('files:', [*_diff(plan), *(EMPTIED.format(space=space) for space in plan.files.emptied),
+                              *plan.files.mentions])
     lines += block('prompts:', plan.files.prompts)
     window = [ADVICE.format(new=plan.new_name or plan.target_name), CONTINUE,
               *(SIZES.format(name=source.name, transcript=_kb(source.transcript_bytes),
-                             handoff=_kb(source.handoff_bytes)) for source in facts.sources)]
+                             handoff=_kb(source.handoff_bytes))
+              + (CONTEXT.format(k=round(source.context / 1000)) if source.context is not None else '')
+              for source in facts.sources)]
     lines += block('first window:', window) + ['  first prompt:', *(f'    {line}' for line in first_prompt(plan, facts))]
-    lines += [SNAPSHOT.format(folder=facts.backup, target=plan.target_id), f'plan {plan.plan_id}',
+    rerun = plan.already_merged and not plan.sources  # Rev 2.1: pre-images of files still to write, no db copy
+    lines += [(SNAPSHOT_RERUN if rerun else SNAPSHOT).format(folder=facts.backup, target=plan.target_id),
+              f'plan {plan.plan_id}',
               LAST_LINE.format(plan=plan.plan_id)]
     return lines
 
 
 def run_merge(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """`merge`: fold closed sessions into the calling one. Dry run by default: prints the plan, exit 0 when nothing
-    refuses, else 1 (the refusals printed, none raised). --apply (task 9) and --check (task 10): not built yet."""
+    refuses, else 1 (the refusals printed, none raised). --apply (task 9) and --check (task 10): not built yet.
+    --check with a merge's own words: exit 2 naming the first (the parser lets them through)."""
+    if args.check:
+        given = (('--from', args.sources), ('--name', args.name), ('--note', args.note), ('--space', args.space))
+        flag = next((flag for flag, value in given if value is not None), None)
+        if flag is not None:
+            print(CHECK_ALONE.format(flag=flag))
+            return 2
     if args.apply or args.check:
         print(NOT_BUILT.format(flag='--apply' if args.apply else '--check'))
         return 2
     caller = _session_caller(root, env, writes=False)
-    plan = plan_merge(caller, env, now, list(args.sources), args.name, args.note, args.space)
-    print('\n'.join(render_plan(plan, read_facts(plan, env, now))))
+    directory = build_directory(config_root(env), env, now, state_of=process_state, caller=caller)
+    plan = plan_merge(caller, env, now, list(args.sources), args.name, args.note, args.space, directory)
+    print('\n'.join(render_plan(plan, read_facts(plan, env, directory))))
     return 1 if plan.refusals else 0

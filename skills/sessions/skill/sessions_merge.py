@@ -399,14 +399,16 @@ def _left_names(directory: Directory, files: Mapping[str, SessionFile], skip: se
 
 
 def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: list[str], new_name: str | None,
-               note: str | None, space: str | None) -> MergePlan:
+               note: str | None, space: str | None, directory: Directory | None = None) -> MergePlan:
     """Every change merging `sources` into the caller would make, and every refusal standing against it (spec M1-M4,
     M7, M10). Reads only. Inside a claimed write transaction it reads that transaction's rows. ValueError on no
-    source: the parser requires `--from` (task 6), so none is a caller's mistake, never a user's (review m3)."""
+    source: the parser requires `--from` (task 6), so none is a caller's mistake, never a user's (review m3).
+    `directory`: one the caller read and shows beside the plan (the dry run's tabs), else read here."""
     if not sources:
         raise ValueError('plan_merge needs at least one source')
     config = config_root(env)
-    directory = build_directory(config, env, now, state_of=process_state, caller=caller)
+    if directory is None:
+        directory = build_directory(config, env, now, state_of=process_state, caller=caller)
     files = load_session_files(caller.root)
     coordinator = project_coordinator(caller.root)
     plan = MergePlan(caller=caller, target_id=0, target_name='', new_name=(new_name or '').strip(), sources=[],
