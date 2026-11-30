@@ -69,6 +69,8 @@ class MergePlan:
     files: FilePlan
     plan_id: str
     space: str | None = None  # `--space` as given: part of the plan id
+    tabs: list[Who] = dataclasses.field(default_factory=list)  # every source resolved, running or closed, as
+    # `--from` gave them: the dry run's tabs (a running one is refused CLOSE_FIRST, so never in `sources`)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -112,10 +114,11 @@ def _carried(directory: Directory, files: Mapping[str, SessionFile], skip: set[s
 
 
 def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], texts: Iterable[str],
-                     target_ids: tuple[str, ...], refusals: list[str]) -> tuple[list[Who], list[str], bool]:
+                     target_ids: tuple[str, ...], refusals: list[str],
+                     resolved: list[Who]) -> tuple[list[Who], list[str], bool]:
     """The live sources `--from` names, once each; the names already merged into the target, once each (spec M1,
     R7); and whether any `--from` was not a retired name, refused or not (MIXED weighs it). A retired name first,
-    else the structural resolver (no merged fallback)."""
+    else the structural resolver (no merged fallback). `resolved` gains each source found, running or not."""
     live: dict[str, Who] = {}
     merged: list[str] = []
     other = False
@@ -136,7 +139,10 @@ def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], tex
             continue
         if who.session_id in target_ids or directory.aliases.get(who.session_id) in target_ids:
             refusals.append(SOURCE_IS_TARGET.format(name=who.name))
-        elif directory.aliases.get(who.session_id) is not None:  # adopt's running test (adopt:74)
+            continue
+        if all(seen.session_id != who.session_id for seen in resolved):
+            resolved.append(who)
+        if directory.aliases.get(who.session_id) is not None:  # adopt's running test (adopt:74)
             refusals.append(CLOSE_FIRST.format(name=who.name))
         else:
             live.setdefault(who.session_id, who)
@@ -420,7 +426,8 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
         target = _Party(title or mine.name or caller.session_id[:8], row,
                         _ids(directory, [caller.session_id, mine.session_id, *mine.former_ids]), mine, caller.own)
         plan.target_id, plan.target_name = row, target.name
-        live, plan.already_merged, other = _resolve_sources(directory, files, sources, target.ids, plan.refusals)
+        live, plan.already_merged, other = _resolve_sources(directory, files, sources, target.ids, plan.refusals,
+                                                              plan.tabs)
         parties: list[_Party] = []
         for who in live:
             file, found = files.get(who.session_id), store.key_of(conn, who.session_id)
