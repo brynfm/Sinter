@@ -36,7 +36,7 @@ def machine_tools(monkeypatch):
 def harness_files(world):
     """The repo's guard, board hook and hooks template: a World has none, and an Antigravity install ships each."""
     plain_temp(world)
-    for name in ('guard.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
+    for name in ('guard.py', 'guard_windows.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
 
 
@@ -274,7 +274,7 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'skills/cide-inbox/SKILL.md', 'scripts/guard.py', 'scripts/ag_hook.py',
+                          'skills/cide-inbox/SKILL.md', 'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/ag_hook.py',
                           'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('cide/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
@@ -1299,3 +1299,87 @@ def test_leftover_scan_clean(tmp_path):
     assert plugin_install(world, '--apply')[0] == 0
     for path in plugin(world).rglob('*.md'):
         assert antigravity.leftover_lines(path.read_bytes()) == [], path
+
+
+# --- j215 final fix pass: guard split (F1), plugin hook line on the Claude install (I1), approval lines (N3) ---
+
+def test_plugin_ships_guard_windows_before_guard(tmp_path):
+    """F1: guard.py imports guard_windows.py; a half-written install must never hold a guard.py without it."""
+    world = World(tmp_path)
+    ag(world)
+    order = list(config.desired(ag_context(world)))
+    assert order.index('scripts/guard_windows.py') < order.index('scripts/guard.py'), order
+    assert plugin_install(world, '--apply')[0] == 0
+    assert installed(world, 'scripts/guard_windows.py') == (
+        ROOT / 'harness' / 'antigravity' / 'guard_windows.py').read_bytes()
+
+
+def test_plugin_removes_guard_before_guard_windows(tmp_path, monkeypatch):
+    """F1, reverse: a removal takes guard.py first, so no moment holds a guard.py importing a removed module."""
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    real = antigravity.desired
+    monkeypatch.setattr(antigravity, 'desired', lambda ctx: {rel: want for rel, want in real(ctx).items()
+                                                             if rel not in ('scripts/guard.py', 'scripts/guard_windows.py')})
+    removed = []
+    real_unlink = type(plugin(world)).unlink
+
+    def unlink(path, missing_ok=False):
+        removed.append(path.name)
+        return real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(plugin(world)), 'unlink', unlink)
+    code, out = plugin_install(world, '--apply')
+    assert code == 0, out
+    guards = [name for name in removed if name.startswith('guard')]
+    assert guards == ['guard.py', 'guard_windows.py'], removed
+    assert not (plugin(world) / 'scripts' / 'guard_windows.py').exists()
+
+
+def plugin_hook_due(out):
+    """Final review I1: the Claude install's line naming the Antigravity install, whose hook pins the board schema."""
+    return [line for line in out.splitlines() if 'install --machine home --harness antigravity --apply' in line]
+
+
+def test_claude_install_names_the_plugin_install_while_its_hook_differs(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    code, same = claude_install(world)
+    assert code == 0 and plugin_hook_due(same) == [], same
+    hook = plugin(world) / 'scripts' / 'ag_hook.py'
+    hook.write_bytes(hook.read_bytes() + b'# older\n')
+    due = (f"The Antigravity plugin's board hook ({hook.as_posix()}) differs from this CIDE's: run the Antigravity "
+           'install too (cide.py install --machine home --harness antigravity --apply), or its chats lose the board, '
+           'their notices and the protected-path guard at the next sessions database change.')
+    code, differs = claude_install(world)
+    assert code == 0 and plugin_hook_due(differs) == [due], differs
+    assert [line for line in differs.splitlines() if line != due] == same.splitlines()  # the plan otherwise unchanged
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and plugin_hook_due(out) == [due], out
+
+
+def test_claude_install_without_an_antigravity_record_says_nothing_of_the_plugin(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    code, out = claude_install(world)
+    assert code == 0 and plugin_hook_due(out) == [] and 'Antigravity' not in out, out
+    hook = plugin(world) / 'scripts' / 'ag_hook.py'  # a hand-built plugin, no record: not this install's business
+    hook.parent.mkdir(parents=True)
+    hook.write_bytes(b'# hand-built\n')
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and plugin_hook_due(out) == [], out
+
+
+def test_plugin_install_prints_the_prefix_and_the_read_path(tmp_path):
+    """N3: plan B Landing compares the printed prefix with the Terminal allow rule; spec Approvals names the read path."""
+    world = World(tmp_path)
+    ag(world)
+    expected = [f'Antigravity command prefix: {the_prefix(world)}',
+                f'Antigravity File access read path: {world.claude.as_posix()}/skills/sessions']
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and [line for line in out.splitlines() if line.startswith('Antigravity ')] == expected, out

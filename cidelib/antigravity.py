@@ -17,6 +17,7 @@ VALIDATE_TIMEOUT_S = 30
 PLUGIN_DESCRIPTION = "CIDE's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
+GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
 SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: every board command runs it
@@ -34,6 +35,10 @@ PREFIX_UNSAFE = ('The Antigravity command prefix {prefix} holds {character}: Ant
 CLAUDE_COPY_DUE = ('{state} ({path}): run the Claude install after this one (cide.py install --machine {name} '
                    '--harness claude --apply), which copies it there.')
 CLAUDE_COPY_MISSING = 'The Claude tree has no copy of this command prefix yet'
+PLUGIN_HOOK_DUE = ("The Antigravity plugin's board hook ({path}) differs from this CIDE's: run the Antigravity "
+                   'install too (cide.py install --machine {name} --harness antigravity --apply), or its chats lose '
+                   'the board, their notices and the protected-path guard at the next sessions database change.')
+APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File access read path: {read}')  # spec Approvals
 CLAUDE_COPY_DIFFERS = "The Claude tree's copy of this command prefix differs"
 # CIDE's own .md copied for Antigravity (spec D3): Claude paths to CIDE files -> the plugin's and its data dir's. In
 # order, literal. `$HOME/...` keeps `$HOME`: `~` does not expand inside quotes. Claude's own files (settings.json,
@@ -214,9 +219,10 @@ def with_claude_prefix_copy(ctx, wants: dict) -> dict:
     return out
 
 
-def _claude_list_name(claude_config: Path) -> str:
+def _list_name(data: Path) -> str:
+    """The machine list name the record under `data` was installed from; 'NAME' when it says none."""
     try:
-        return planning.load_record(claude_config).machine or 'NAME'
+        return planning.load_record(data).machine or 'NAME'
     except (Refusal, OSError, TypeError, ValueError):  # a damaged record: the line still prints
         return 'NAME'
 
@@ -235,7 +241,38 @@ def claude_copy_lines(ctx, items: list) -> list[str]:
     if planned is None or live == planned:
         return []
     return [CLAUDE_COPY_DUE.format(state=CLAUDE_COPY_MISSING if live is None else CLAUDE_COPY_DIFFERS,
-                                   path=posix(path), name=_claude_list_name(claude_config))]
+                                   path=posix(path), name=_list_name(claude_config))]
+
+
+def plugin_hook_lines(ctx) -> list[str]:
+    """The Claude install's plan and apply output (final review I1): one line while an installed Antigravity plugin's
+    board hook is missing or differs from this CIDE's: the installed copy pins the sessions database schema, so after a
+    schema change it falls silent. Read only; no Antigravity record (no plugin install here) -> none."""
+    data = Path(ctx.values['home']) / '.gemini'
+    if not planning.record_path(data).exists():
+        return []
+    path = config.plugin_folder(ctx) / BOARD_HOOK
+    try:
+        repo = (ctx.cide / HARNESS_SOURCE / 'ag_hook.py').read_bytes()
+    except OSError:  # a CIDE without the hook: nothing to compare
+        return []
+    try:
+        live = path.read_bytes()
+    except OSError:
+        live = None
+    return [] if live == repo else [PLUGIN_HOOK_DUE.format(path=posix(path), name=_list_name(data))]
+
+
+def approval_lines(items: list) -> list[str]:
+    """The plugin install's plan and apply output (final review N3): the command prefix and the read path the user's
+    Antigravity approvals name (spec Approvals; plan B Landing compares them). None without a planned prefix."""
+    planned = next((item.new for item in items if item.id == PREFIX_FILE), None)
+    try:
+        prefix = json.loads(planned.decode('utf-8'))['prefix']
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+    script = prefix.split(' ')[-1]
+    return [APPROVAL_LINES[0].format(prefix=prefix), APPROVAL_LINES[1].format(read=script.rsplit('/', 1)[0])]
 
 
 def board_matcher(tools) -> str:
@@ -286,7 +323,8 @@ def _plugin_json(ctx) -> bytes:
 
 
 def desired(ctx) -> dict:
-    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard, board hook and its
+    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard (guard_windows.py
+    first: guard.py imports it, F1; a removal goes by sorted path, guard.py first), board hook and its
     prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before its
     manifest changes). The Claude tree's ag-command.json is the Claude install's (claude_prefix_copy)."""
     out = {}
@@ -297,6 +335,7 @@ def desired(ctx) -> dict:
     interpreter = _interpreter(ctx)
     prefix = _prefix(ctx, interpreter)
     out[INBOX_SKILL] = _inbox_skill(ctx, prefix)  # j58 T9: every install, whatever the list; not a rule
+    out[GUARD_WINDOWS] = Want(*_harness_file(ctx, 'guard_windows.py'))
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
     board = Want(*_harness_file(ctx, 'ag_hook.py'))
     out[BOARD_HOOK] = board

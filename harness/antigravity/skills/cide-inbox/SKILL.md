@@ -29,7 +29,7 @@ The user gives a role once; run `{sessions_command} ag join --role ROLE`. It pri
 
 Lines starting `CIDE:` in your context come from the board's hook: run the command they name.
 
-Protected: never change `.claude/`, `CLAUDE.md`, `.agents/`, `.git/`, `.gemini/` (each a whole path part, at any depth). File-write tools are refused there; run_command writes are not checked, so never write those paths from a command either.
+Protected: never change `.claude/`, `CLAUDE.md`, `.agents/`, `.git/`, `.gemini/` (each a whole path part, at any depth). File-write tools are refused there; run_command writes are not checked, so never write those paths from a command either; a subagent's writes are not checked either: never have one write those paths.
 
 ## An agent not joined and not sandboxed
 

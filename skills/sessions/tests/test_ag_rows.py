@@ -11,7 +11,7 @@ import sessions_ag
 import sessions_ag_rows as ag_rows
 import sessions_board
 import sessions_day
-from helpers import (NOW, SID_A, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, live_record,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, live_record,
                      me, project, put_file, sessions, store, title, use_home, write_transcript)
 
 STAMP = '2026-10-06T20:00:00Z'
@@ -267,6 +267,7 @@ CLAUDE_VERBS = [
     ['plan', 'add', NAME, '--count', '1', '--tasks', 'j1'],
     ['wait', '--on', NAME, '--job', 'Fit the gun', '--then', 'Test it'],
     ['key', NAME, 'on'],
+    ['close-ask', NAME],  # final review: pinned (spec: the mod never closes an AG row)
 ]
 
 
@@ -304,6 +305,17 @@ def test_claude_verbs_refuse_ag_target(live, tmp_path, capsys, argv):
     assert sessions.main(argv, given, NOW) == 2
     assert capsys.readouterr().out.strip() == ag_rows.AG_TARGET.format(name=NAME)
     assert _snapshot(live) == before
+
+
+def test_status_stuck_on_ag_row(live, tmp_path, capsys):
+    """B3a-M3: a Claude session blocked by a chat's work names it, as before plan B; the status keeps the row id."""
+    given = env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_C, CLAUDE_PID=str(os.getpid()))
+    argv = ['status', '--doing', 'Fit the gun', '--stuck', 'Waits for the chart', '--on', NAME]
+    assert sessions.main(argv, given, NOW) == 0, capsys.readouterr().out
+    with sessions._reading(live) as conn:
+        row = conn.execute('SELECT stuck, stuck_on FROM statuses JOIN sessions ON sessions.id = statuses.session '
+                           'WHERE sessions.conversation_id = ?', (SID_C,)).fetchone()
+    assert (row['stuck'], row['stuck_on']) == ('Waits for the chart', ROW_A)
 
 
 # -- grants, places, queue, board (part 2) ---------------------------------------------------------------------------
@@ -402,6 +414,22 @@ def test_places_count_ag(board, tmp_path, busy, age, granted, place):
     coordinator = sessions.load_coordinator(board)
     working = [row for row in sessions_day._working(coordinator, found, None, NOW) if row.session_id == ROW_A]
     assert [sessions_day._place(coordinator, row, found, NOW) for row in working] == ([place] if place else [])
+
+
+@pytest.mark.parametrize('age, held', [(timedelta(hours=3), 180), (timedelta(minutes=45), 45),
+                                       (timedelta(minutes=10), None)])
+def test_cleared_quiet_or_idle_ag_row_holding_the_place_is_named(board, tmp_path, capsys, age, held):
+    """B3a-M4, N4: a chat cleared, idle or quiet HOLD_IDLE_MINUTES+ by its hook's last sight, holding the one place
+    ships waits for: the board's j78 line names it and the release that frees it."""
+    join(tmp_path)
+    opened(tmp_path, grants={ROW_A: ag_grant()}, atOnce=1)
+    chat_file(tmp_path, ROW_A, board, seenAt=moment(NOW - age), busy=age > timedelta(hours=1))
+    put_file(tmp_path, SID_B, 'Craft.', status={'doing': '', 'next': ['fit the guns'], 'stuck': '',
+                                                'at': '2026-10-06T19:00:00Z'})
+    capsys.readouterr()
+    assert sessions_board.run_board(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive, brief=True) == 0
+    line = (f'{NAME} cleared and idle {held} min, holding a place: grant {NAME} --count 0 frees it')
+    assert (line in capsys.readouterr().out.splitlines()) is (held is not None)
 
 
 def test_busy_ag_row_fills_the_places(board, tmp_path):

@@ -78,7 +78,8 @@ NO_PREFIX = ('No ag-command.json beside sessions.py, so the exact command line i
              'Antigravity plugin install, then the Claude install, which copies the line here.')
 BRIEFING = """You joined this project's board as {name}.
 Protected: never change {protected} (each a whole path part, at any depth). File-write tools are refused there;
-run_command writes cannot be checked, so never write those paths from a command either.
+run_command writes cannot be checked, so never write those paths from a command either; a subagent's writes are not
+checked either: never have one write those paths.
 {main_thread}
 Board commands (T = one line of text, quoted; F = a file):
 - every turn, first, before other work: {prefix} ag inbox

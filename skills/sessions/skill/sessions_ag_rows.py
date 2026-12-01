@@ -96,6 +96,12 @@ def quiet_for(state: ChatState, now: datetime) -> timedelta | None:
     return age if age is not None and age >= timedelta(seconds=AG_BUSY_STALE_S) else None
 
 
+def seen_minutes(row: AgRow, now: datetime) -> int | None:
+    """Whole minutes since the chat's hook last saw it (idle or quiet: the board's j78 line); None: never seen."""
+    moment = _parse_moment(row.seen_at)
+    return None if moment is None else int(max(now - moment, timedelta(0)).total_seconds() // 60)
+
+
 def ag_rows(project: Path, env: Mapping[str, str], now: datetime,
             files: Mapping[str, SessionFile] | None = None) -> list[AgRow]:
     """The project's bound Antigravity rows, by name; `files`: its session files, read already."""

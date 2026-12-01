@@ -31,8 +31,8 @@ from sessions_coordination import (
     _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
     plan_line, _plan_named, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_directory import (
-    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller, former_names,
-    _holder_name, _mine, _owner_name, Row, _session_caller)
+    ag_stand_ins, build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
+    former_names, _holder_name, _mine, _owner_name, Row, _session_caller)
 from sessions_resolve import resolve_session
 from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_project_commands import (
@@ -473,7 +473,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines.append(f'{empty} empty Claude tab{"s" if empty > 1 else ""} (nothing typed since opened or cleared): '
                      f'use or close {"them" if empty > 1 else "it"}.')
     if coordinator is not None:  # j78: a place held idle while another waits for one; the release that frees it
-        by_id = {row.session_id: row for row in directory.running}
+        by_id = {row.session_id: row for row in [*directory.running, *ag_stand_ins(directory)]}  # B3a-M4: chats too
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env).items():
             name = by_id[session_id].name or by_id[session_id].short_id
             lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')

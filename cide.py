@@ -287,7 +287,9 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)
             if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
-                lines += antigravity.claude_copy_lines(context, items)
+                lines += antigravity.approval_lines(items) + antigravity.claude_copy_lines(context, items)
+            else:  # final review I1: the plugin's hook pins the database schema; read only
+                lines += antigravity.plugin_hook_lines(context)
             policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)

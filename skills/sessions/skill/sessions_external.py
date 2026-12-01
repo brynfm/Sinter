@@ -318,6 +318,7 @@ def markers_here() -> set[str]:
 
 ADMIN_ONLY = ("external add, remove, show, clear, drop and release are the coordinator's: run them in the coordinator's "
               "own window; add, remove and release on the user's word.")
+REMOVE_BOUND = '{name} is bound to an Antigravity chat here: external release {name} first, then remove it.'
 NOT_BOUND = ('{name} is no Antigravity chat bound here: external release takes antigravity:<role>, as the listing '
              'shows it under Antigravity.')
 RELEASE_RUNNING = ('{name} has started j{id}: release it once that job is done, or add --force to move it to your '
@@ -402,6 +403,8 @@ def run_external(root: Path, env: Mapping[str, str], now: datetime, action: str 
             return 0
         if name not in kept:
             raise Refusal(f'{name} is not kept here (sessions.py external lists the names).')
+        if any(is_ag(each['sessionId']) and each.get('name') == name for each in store.read_sessions(conn)):
+            raise Refusal(REMOVE_BOUND.format(name=name))  # N2: else a working row that files nothing more
         store.remove_external(conn, name)
     print(f'Removed {name}: it files nothing more here.')
     return 0
