@@ -34,6 +34,8 @@ Installing CIDE on a machine (`setup-cide` skill): this file is for changing CID
 - Agent briefs: a `testing.py run` an agent backgrounds dies with it -> foreground, timeout at tool max; commit
   first near its cap. Builders' tool layer halves backslashes in written TS tests -> write via Python, repr-check.
   claude-api skill load alone overflows an 80k-capped agent -> WebFetch Anthropic pages instead.
+  Never import test helpers outside pytest: confinement lives only in conftest fixtures (2026-12-01: a probe upgraded
+  the real sessions.db).
 - `isolation: "worktree"` once targeted another repo (old window): check the worktree's repo before relying on it.
 - `skills/sessions/tests/test_day.py`, `test_here.py` show M with empty numstat: line endings, ignore. "never stage"
   text in old docs: frozen, no live rule.
