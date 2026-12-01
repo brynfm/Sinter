@@ -32,7 +32,7 @@ another conversation unless the user saves it there.
 | Path | Holds |
 |---|---|
 | `.claude/rules/knowledge.md` | the always-loaded rules; its project part names the project's other stores |
-| `CLAUDE.md` | project rules + one index line per area file (this skill never edits it) |
+| `CLAUDE.md` | project rules + one line per topic folder of `.claude/rules/areas/` (this skill never edits it) |
 | `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
 | `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
 | `docs/knowledge/glossary.md` | project words, one line each |
@@ -52,7 +52,7 @@ Script: `python <skill folder>/knowledge.py` (`python3` where `python` is absent
   or without frontmatter prints its headings instead; `STALE (...)` first when stale.
 - `python <skill folder>/knowledge.py index`: regenerate INDEX.md.
 - `python <skill folder>/knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `warn:` and
-  `budget:` lines (rule files that load too much context, an old standard part) never fail.
+  `budget:` lines (rule files or a CLAUDE.md index that load too much context, an old standard part) never fail.
 - `python <skill folder>/knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.
 
 The machine may be thrown away when the session ends: notes, rules and the index live only once committed. Commit

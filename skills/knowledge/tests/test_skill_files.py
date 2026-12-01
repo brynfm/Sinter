@@ -54,3 +54,13 @@ def test_capture_routes_an_owner_decision_to_decide_and_never_rewrites_one():
     assert 'never rewritten' in text and '--supersedes' in text and '--amends' in text
     assert '## Decision' in text and '## Why' in text and '## Options weighed' in text
     assert 'rerun `knowledge.py index`' in text
+
+
+def test_claude_md_index_is_one_line_per_topic_folder_and_capture_folds_first():
+    # j239: the index stays small (knowledge.py check flags CLAUDE_INDEX_LINES); a capture folds into an existing section
+    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    capture = (SKILL / "capture.md").read_text(encoding="utf-8")
+    assert "one line per topic folder" in skill and "one line per topic folder" in capture
+    assert "never one per area file or section" in capture
+    assert "Fold into an existing section first" in capture and "not detect" in capture
+    assert "index line per area file" not in skill + capture
