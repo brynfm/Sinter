@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -544,3 +544,127 @@ def test_broken_stdout_marks_nothing(joined, tmp_path, monkeypatch):
     assert ag_hook.main(['ag_hook.py', 'PreInvocation'], json.dumps(payload(tmp_path)), hook_env(tmp_path), Broken(),
                         tmp_path, lambda: NOW) == 0
     assert NAME in shown(call(tmp_path))  # the briefing comes again: it never reached the chat
+
+
+# -- protected paths (D7): a bound chat's file-write tool never lands on a protected name in the project --------------
+
+WIN_ROOT = 'C:/work/Acme'
+POSIX_ROOT = '/work/Acme'
+
+
+def win(text):
+    """A Windows path from a `/`-written one (no backslash literal in this file)."""
+    return text.replace('/', BACKSLASH)
+
+
+def tool_payload(tmp_path, target, tool='write_file', chat=CHAT_A, args=None):
+    """PreToolUse as Antigravity sends it (L1): toolCall name + args; write_file's args Path, Content, Overwrite."""
+    given = {'Path': target, 'Content': 'x', 'Overwrite': True} if args is None else args
+    return payload(tmp_path, 'PreToolUse', chat, toolCall={'name': tool, 'args': given})
+
+
+def tool_call(tmp_path, target, tool='write_file', chat=CHAT_A, args=None):
+    return ag_hook.reply('PreToolUse', tool_payload(tmp_path, target, tool, chat, args), hook_env(tmp_path, chat),
+                         tmp_path, NOW, own_prefix(tmp_path))
+
+
+def denied(out):
+    """The deny's reason; the output is exactly {decision: deny, reason} and the reason names the whole set."""
+    data = json.loads(out)
+    assert set(data) == {'decision', 'reason'} and data['decision'] == 'deny'
+    assert all(entry in data['reason'] for entry in ag_hook.PROTECTED)
+    return data['reason']
+
+
+def refused(root, target, platform):
+    """protected_refusal judged as on `platform`, its project root a path of that platform's kind."""
+    project = PureWindowsPath(root) if platform == 'win32' else PurePosixPath(root)
+    return ag_hook.protected_refusal(project, 'write_file', {'Path': target}, platform=platform)
+
+
+def test_protected_inside_denied(joined, tmp_path):
+    for entry in ag_hook.PROTECTED:
+        name = entry.rstrip('/')
+        if entry.endswith('/'):
+            targets = [joined / name / 'settings.json', joined / 'src' / 'deep' / name / 'x.txt']
+        else:
+            targets = [joined / name, joined / 'src' / 'deep' / name]
+        for target in targets:
+            for tool in ag_hook.WRITE_TOOLS:
+                denied(tool_call(tmp_path, str(target), tool))
+        denied(tool_call(tmp_path, f'{name}/x.txt' if entry.endswith('/') else name))  # relative to the project
+    edit = {'Path': str(joined / 'CLAUDE.md'), 'Target': 'a', 'Replacement': 'b'}  # edit_file's args (L1)
+    denied(tool_call(tmp_path, None, 'edit_file', args=edit))
+    assert not chat_file(tmp_path).exists()  # PreToolUse writes nothing
+    assert not chat_file(tmp_path).with_name(chat_file(tmp_path).name + '.lock').exists()
+
+
+def test_protected_main_prints_the_deny_or_nothing(joined, tmp_path, monkeypatch):
+    def run(target):
+        out = io.StringIO()
+        raw = json.dumps(tool_payload(tmp_path, target))
+        assert ag_hook.main(['ag_hook.py', 'PreToolUse'], raw, hook_env(tmp_path), out, tmp_path, lambda: NOW) == 0
+        return out.getvalue()
+
+    protected = str(joined / '.claude' / 'settings.json')
+    out = run(protected)
+    assert out == json.dumps({'decision': 'deny', 'reason': denied(out)})
+    assert run(str(joined / 'src' / 'main.py')) == ''
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(ag_hook, 'protected_refusal', broken)
+    assert run(protected) == ''  # a bug in the check never blocks a write
+
+
+def test_forms_denied():
+    for target in (win('./.CLAUDE/x/../settings.json'), win('c:/work/acme/.claude/settings.json'),
+                   'C:/work/Acme/.git/config', '.gemini/settings.json', win('C:/work/Acme/src/CLAUDE.md'),
+                   win('C:/work/Acme/.agents/rules.md'), 'claude.md', win('/work/Acme/.claude/x'),
+                   win('src/../CLAUDE.md'), win('C:/work/Other/../Acme/.git/HEAD'), win('.claude./settings.json'),
+                   'CLAUDE.md::$DATA', 'CLAUDE.md '):
+        assert refused(win(WIN_ROOT), target, 'win32') is not None, target
+    for target in ('./x/../.claude/settings.json', '/work/Acme/.git/config', '/work/Acme/src/CLAUDE.md',
+                   '.agents//rules.md', '/work/./Acme/.gemini/a'):
+        assert refused(POSIX_ROOT, target, 'linux') is not None, target
+
+
+def test_outside_allowed(joined, tmp_path, monkeypatch):
+    monkeypatch.setattr(ag_hook, 'binding', lambda *args: pytest.fail('an ordinary write opened the database'))
+    for target in ('docs/.claude-notes.md', 'src/claude.md.txt', 'CLAUDE.md.bak', '.claudeignore', 'notes/.git-tips.md',
+                   str(joined / 'src' / 'main.py'), str(joined.parent / 'Other' / '.claude' / 'settings.json'),
+                   str(joined.parent / 'Other' / 'CLAUDE.md')):
+        assert tool_call(tmp_path, target) == '', target
+    for tool in ('view_file', 'run_command', 'invoke_subagent'):
+        assert tool_call(tmp_path, '.claude/settings.json', tool) == ''
+    for target in ('D:/work/Acme/.claude/x', win('../Other/CLAUDE.md'), win('C:/work/Acme2/.claude/x'), 'D:CLAUDE.md',
+                   win('C:/work/.git/config'), win('docs/.claude-notes.md')):
+        assert refused(win(WIN_ROOT), target, 'win32') is None, target
+    assert refused(win('C:/u/.gemini/Acme'), win('C:/u/.gemini/Acme/src/main.py'), 'win32') is None  # root's own names
+    for target in ('/work/Acme/.CLAUDE/x', '/work/Other/.git/config', 'Claude.md'):  # posix: case counts
+        assert refused(POSIX_ROOT, target, 'linux') is None, target
+
+
+def test_unresolvable_allowed(joined, tmp_path):
+    for args in ({}, {'Content': 'x'}, {'TargetFile': '.claude/settings.json'}, {'Path': ''}, {'Path': 5},
+                 {'Path': None}, 'not a dict', None):
+        assert tool_call(tmp_path, None, args=args) == '', args
+    for other in ({}, {'toolCall': 'write_file'}, {'toolCall': {'args': {'Path': '.claude/x'}}}):
+        given = {**payload(tmp_path, 'PreToolUse'), **other}
+        assert ag_hook.reply('PreToolUse', given, hook_env(tmp_path), tmp_path, NOW, own_prefix(tmp_path)) == ''
+
+
+def test_unbound_chat_unaffected(joined, tmp_path):
+    target = str(joined / '.claude' / 'settings.json')
+    chat_b = '9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4'
+    assert tool_call(tmp_path, target, chat=chat_b) == ''  # another chat, never joined
+    assert ag(tmp_path, 'leave') == 0
+    assert tool_call(tmp_path, target) == ''  # left: unbound
+    for chat in (CHAT_A, chat_b):
+        assert not chat_file(tmp_path, chat).exists()
+        assert not chat_file(tmp_path, chat).with_name(chat_file(tmp_path, chat).name + '.lock').exists()
+
+
+def test_protected_copy_equal():
+    assert ag_hook.PROTECTED == sessions_ag.PROTECTED

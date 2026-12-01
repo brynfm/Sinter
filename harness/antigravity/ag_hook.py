@@ -1,7 +1,8 @@
 """Antigravity's board hook, pull-only (spec D5). PreInvocation (every model call): heartbeat (busy), then for a chat
 joined to the project's board each line once per key: the briefing per name, "N new for you" (unread messages, open
 unstarted jobs), "work cleared" (a grant's next job). Stop: heartbeat, busy false when fullyIdle, prints nothing.
-Other events: nothing (PreToolUse: D7, later).
+PreToolUse (D7): a bound chat's file-write tool aimed at a protected name inside the project -> deny; writes nothing.
+Other events: nothing.
 
 Reads the project's sessions database read-only (own `mode=ro` connection, one read transaction), its own
 `ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py:
@@ -14,7 +15,9 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import re
 import sqlite3
 import sys
@@ -34,7 +37,9 @@ DB_TIMEOUT_S = 0.3
 LOCK_POLL_S = 0.02
 REPLACE_PAUSE_S = 0.05
 NOTIFIED_MAX = 200  # keys a chat file keeps: every still-pending one, then the newest others
-PRE_INVOCATION, STOP = 'PreInvocation', 'Stop'
+PRE_INVOCATION, STOP, PRE_TOOL_USE = 'PreInvocation', 'Stop', 'PreToolUse'
+WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file')  # D7, L1: first two seen live, write_to_file from the docs
+PATH_KEYS = ('Path',)  # L1: write_file, edit_file's file; rename, delete went through run_command (v1: unjudged)
 
 # Copies of the sessions skill's rules (tests/test_antigravity_hook.py test_copies_equal)
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
@@ -49,6 +54,9 @@ STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
 MAIN_THREAD_ONLY = 'Run board commands in this main chat only, never from a subagent.'  # sessions_ag's
 _VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_store._VISIBLE_JOB
+PROTECTED = ('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/')  # sessions_ag.PROTECTED
+_PROTECTED_NAMES = frozenset(entry.rstrip('/') for entry in PROTECTED)
+_PROTECTED_FOLDED = frozenset(name.casefold() for name in _PROTECTED_NAMES)
 
 BRIEFING = ("CIDE: this chat is on the project's board as {name}.\n"
             'Every turn, first, before other work: {prefix} ag inbox\n'
@@ -56,6 +64,8 @@ BRIEFING = ("CIDE: this chat is on the project's board as {name}.\n"
             'The cide-inbox skill lists the other board commands.')
 NEW_LINE = 'CIDE: {count} new for you: run `{prefix} ag inbox`'
 WORK_LINE = 'CIDE: work cleared: run `{prefix} ag go --entry j{job}`'
+REFUSAL = ('CIDE: protected path, not written: {path}. A chat on the board never writes {protected} '
+           '(each a whole name, at any depth in the project).')
 
 
 class Unreadable(Exception):
@@ -264,6 +274,11 @@ def reply(event: str, payload: dict, env: Mapping[str, str], home: Path, now: da
     """The hook's stdout for one event ('' for none). `emit` (main's) writes and flushes it before the chat file
     marks its keys; without it the text is only returned. Order: lock, read state, read database, emit, write
     state, unlock; a failure anywhere before emit -> '' and nothing written."""
+    if event == PRE_TOOL_USE:
+        text = _tool_reply(payload, env, home)
+        if text and emit is not None:
+            emit(text)
+        return text
     if event not in (PRE_INVOCATION, STOP):
         return ''
     conversation = payload.get('conversationId') or env.get('ANTIGRAVITY_CONVERSATION_ID')
@@ -311,6 +326,55 @@ def _locked_reply(event: str, payload: dict, now: datetime, prefix_file: Path, e
     _write_state(chat, {'project': str(project), 'seenAt': now.astimezone(timezone.utc).strftime(STAMP_FORMAT),
                         'busy': busy, 'notified': marked})
     return text
+
+
+def _tool_reply(payload: dict, env: Mapping[str, str], home: Path) -> str:
+    """PreToolUse (D7): the deny when a bound chat's write tool lands on a protected name; '' otherwise. The path is
+    judged first: an ordinary write never opens the database. No lock, nothing written; unreadable database -> ''."""
+    call = payload.get('toolCall')
+    conversation = payload.get('conversationId') or env.get('ANTIGRAVITY_CONVERSATION_ID')
+    if not isinstance(call, dict) or not isinstance(conversation, str) or not conversation:
+        return ''
+    project = project_of(payload, home)
+    reason = protected_refusal(project, call.get('name'), call.get('args')) if project is not None else None
+    if reason is None or binding(project / DATABASE, row_id(conversation), DB_TIMEOUT_S) is None:
+        return ''
+    return json.dumps({'decision': 'deny', 'reason': reason})
+
+
+def protected_refusal(project: Path, tool: str, args: dict, *, platform: str = sys.platform) -> str | None:
+    """The deny reason when `tool` is a write tool whose path lands on a protected name (a whole component, any depth)
+    below `project`; None otherwise, an unresolvable or outside path included (spec D7). Pure string work, no file
+    system (links unresolved): ntpath and casefold on Windows, posixpath elsewhere."""
+    if tool not in WRITE_TOOLS or not isinstance(args, dict):
+        return None
+    target = next((args[key] for key in PATH_KEYS if isinstance(args.get(key), str) and args[key]), None)
+    if target is None:
+        return None
+    windows = platform == 'win32'
+    names = _PROTECTED_FOLDED if windows else _PROTECTED_NAMES
+    below = _below(str(project), target, windows)
+    if below is None or names.isdisjoint(below):
+        return None
+    return REFUSAL.format(path=target, protected=', '.join(PROTECTED))
+
+
+def _below(project: str, target: str, windows: bool) -> list[str] | None:
+    """`target`'s components below `project` (a relative target joins the project); None when outside it."""
+    flavour = ntpath if windows else posixpath
+    full = _components(flavour, flavour.normpath(flavour.join(project, target)), windows)
+    root = _components(flavour, flavour.normpath(project), windows)
+    return full[len(root):] if full[:len(root)] == root else None
+
+
+def _components(flavour, path: str, windows: bool) -> list[str]:
+    """Drive, then each name. Windows: casefolded; a `:stream` suffix and trailing dots and spaces dropped (Windows
+    writes `CLAUDE.md.`, `CLAUDE.md::$DATA` to CLAUDE.md)."""
+    drive, rest = flavour.splitdrive(path)
+    names = [name for name in rest.split(flavour.sep) if name]
+    if windows:
+        return [drive.casefold(), *(name.split(':', 1)[0].rstrip(' .').casefold() for name in names)]
+    return [drive, *names]
 
 
 def _kept(keys: list[str], pending_keys: set[str]) -> list[str]:
