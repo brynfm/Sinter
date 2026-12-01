@@ -42,6 +42,7 @@ NOTE_LONG = 'merged note is {length} characters with its suffix, over 300'
 SOURCE_IS_TARGET = '{name} is this session'
 MERGED_ELSEWHERE = '{name} was merged into {target}'
 MIXED = '{name} is already merged: run the merge again without it'
+RERUN_NAME = 'already merged under {new}: run it again without --name'
 NO_SOURCE_RECORD = '{name} has no record in this project to merge'  # unreachable while records live in the database
 DISSOLVED = 'wait on {name} dissolved: its work is yours'  # fold_source prints the same lines (task 8)
 ASKS_KEPT = '{source}: asks {ids} carried, ids kept'
@@ -92,9 +93,19 @@ def plan_id_of(plan: MergePlan) -> str:
     data = {'target': plan.target_id, 'new': plan.new_name, 'sources': sorted(s.session_id for s in plan.sources),
             'names': plan.names, 'space': plan.space, 'note': plan.note, 'reference': plan.reference_lines,
             'counts': plan.counts,
-            'files': [[change.path.as_posix(), hashlib.sha256(change.before.encode('utf-8')).hexdigest(), change.after]
+            'files': [[_board_relative(plan.caller.root, change.path),
+                       hashlib.sha256(change.before.encode('utf-8')).hexdigest(), change.after]
                       for change in plan.files.changes]}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()[:12]
+
+
+def _board_relative(root: Path, path: Path) -> str:
+    """`path` under the board root, so another spelling of the root (a drive letter's case) keeps the plan id (final
+    review Minor 6); a path outside it whole."""
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def _shown(directory: Directory, session_id: str) -> str:
@@ -236,6 +247,13 @@ def _open_batches(project: Path) -> list[str]:
         if found:
             out.append(IN_BATCH.format(repository=root.as_posix()))
     return out
+
+
+def _named_only(names: Iterable[str], ids: Iterable[str]) -> list[str]:
+    """`names` less any that is the start of one of `ids` (casefold): an untitled session shows so, and an id's start is
+    never a name (T1-M5, T8 m9, final review I1). The one filter for retired names, the files and the note."""
+    starts = {sid[:8].casefold() for sid in ids if sid}
+    return [name for name in names if name.strip().casefold() not in starts]
 
 
 def merged_note(base: str | None, names: list[str]) -> str:
@@ -458,7 +476,10 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
             plan.refusals += [MIXED.format(name=name) for name in plan.already_merged]
         if plan.already_merged and not live:  # the re-run path (Rev 2.1): files only, names from the records
             records = [record for record in store.merge_records(conn) if record.target == row]
-            plan.new_name = plan.new_name or (records[-1].new_name if records else '') or title or ''
+            recorded = records[-1].new_name if records else ''
+            if recorded and plan.new_name and plan.new_name.casefold() != recorded.casefold():
+                plan.refusals.append(RERUN_NAME.format(new=recorded))  # files only: the record's name (Minor 4)
+            plan.new_name = recorded or plan.new_name or title or ''
             source_names = [_record_names(records, text, directory.merged.names) for text in plan.already_merged]
             plan.note = mine.note or ''
         else:
@@ -470,13 +491,15 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
                             for party in parties]
             source_names = [SourceNames((party.name, party.file.name or ''), tuple(source.record['ids']))
                             for party, source in zip(parties, plan.sources)]
+        ids = [*target.ids, *(sid for source in source_names for sid in source.ids)]
+        source_names = [dataclasses.replace(source, names=tuple(_named_only(source.names, ids)))
+                        for source in source_names]
         source_names, plan.names = _left_names(directory, files, {sid for party in parties for sid in party.ids},
                                                source_names, plan.new_name)
-        starts = {sid[:8].casefold() for source in source_names for sid in source.ids}
-        plan.names = [name for name in plan.names if name.casefold() not in starts]  # an id's start: no name (m9)
+        target_name = next(iter(_named_only([target.name], ids)), '')  # the dry run still shows the id's start
     plan.refusals += _open_batches(caller.root)
     if plan.new_name:
-        plan.files = plan_files(caller.root, config, plan.target_name, source_names, plan.new_name, space)
+        plan.files = plan_files(caller.root, config, target_name, source_names, plan.new_name, space)
         plan.refusals += plan.files.refusals
     plan.plan_id = plan_id_of(plan)
     return plan
@@ -500,7 +523,8 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
     stuck_carried = _stuck_holds(target, sources, plan.refusals)
     if note is None and any(source.file.note for source in sources):
         plan.refusals.append(NOTE_NEEDED)
-    plan.note = merged_note(note if note is not None else target.file.note, [source.name for source in sources])
+    plan.note = merged_note(note if note is not None else target.file.note,
+                            _named_only([source.name for source in sources], [*target.ids, *source_ids]))
     if len(plan.note) > NOTE_MAX:
         plan.refusals.append(NOTE_LONG.format(length=len(plan.note)))
     plan.counts = _counts(conn, [target.row, *(source.row for source in sources)])

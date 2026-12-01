@@ -432,7 +432,7 @@ def merge_lookup(project: Path, strict: bool = False) -> MergeLookup:
             if conn is None:
                 return MergeLookup()
             records = store.merge_records(conn)
-            targets = {record.target: store.conversation_of(conn, record.target) for record in records}
+            targets = {record.target: store.conversation_of(conn, record.target, kept=True) for record in records}
     except store.StoreError:
         if strict:
             raise

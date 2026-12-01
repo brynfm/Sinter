@@ -107,7 +107,7 @@ def _merges(conn: store.Connection, names: Mapping[int, str], with_text: bool, s
         by_old = {item.get('old_id'): _named(item.get('name'), starts) for item in record.sources}
         counts = []
         for key, value in record.counts.items():
-            row = int(key) if isinstance(key, str) and key.isdigit() else None
+            row = int(key) if isinstance(key, str) and key.isascii() and key.isdigit() else None
             party = by_old.get(row) if row in by_old else names.get(row) if row is not None else None
             counts.append({'party': party if isinstance(party, str) else None,
                            'counts': {kind: number for kind, number in value.items()

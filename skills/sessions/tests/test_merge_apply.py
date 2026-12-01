@@ -112,11 +112,12 @@ def first_apply_misses_audio(root, monkeypatch, capsys, audio):
 
 
 def undo_files(root, target):
-    """Undo step 3 as its text says: each pre-image back only where the file's sha256 still equals the post."""
+    """Undo step 3 as its text says: each pre-image back only where the file's sha256 still equals the post or the
+    planned hash (T9-m8)."""
     folder = sessions_folder(root) / 'backup' / f'pre-merge-{target}-{STAMP}'
     for path, entry in manifest(root, target).items():
         place = project(root) / path
-        if entry['post'] is not None and sha(place.read_bytes()) == entry['post']:
+        if sha(place.read_bytes()) in {entry['post'], entry.get('planned')} - {None}:
             place.write_bytes((folder / path).read_bytes())
 
 
@@ -355,8 +356,9 @@ def test_file_write_failure_then_rerun_writes_rest(tmp_path, monkeypatch, capsys
 
 
 def test_rerun_keeps_first_snapshot_and_written_files_preimages(tmp_path, monkeypatch, capsys):
-    """Re-run (Rev 2.1, review I2): no new database snapshot; a file the first apply wrote keeps its pre-image and pre
-    hash, even when planned again; one it never wrote takes the bytes read now; the manifest gains each post hash."""
+    """Re-run (Rev 2.1, review I2): no new database snapshot; a file the first apply never wrote takes the bytes read
+    now; one it wrote and another session edited since takes them too, marked renames_kept (T9-m7 ruling); the
+    manifest gains each post hash."""
     board(tmp_path, monkeypatch)
     claude, audio = two_files(tmp_path)
     target = row_of(tmp_path, SID_A)
@@ -366,18 +368,36 @@ def test_rerun_keeps_first_snapshot_and_written_files_preimages(tmp_path, monkey
                      f'{folder}/manifest.json']
     edited = OWNER + b'More.\n'
     audio.write_bytes(edited)
-    claude.write_bytes(b'Mixing goes to the effects session.\nFoley goes to the SFX session.\n')
+    foley = b'Mixing goes to the effects session.\nFoley goes to the SFX session.\n'
+    claude.write_bytes(foley)
     code, lines = apply(tmp_path, capsys, *AGAIN)
     assert code == 0, lines
     assert claude.read_bytes() == b'Mixing goes to the effects session.\nFoley goes to the effects session.\n'
     assert backups(tmp_path) == first
     images = sessions_folder(tmp_path) / 'backup' / folder
     assert (images / '.claude' / 'rules' / 'audio.md').read_bytes() == edited
-    assert (images / 'CLAUDE.md').read_bytes() == MIXING
+    assert (images / 'CLAUDE.md').read_bytes() == foley
     entries = manifest(tmp_path, target)
     assert entries['.claude/rules/audio.md'] == {'path': '.claude/rules/audio.md', 'pre': sha(edited),
-                                                 'post': sha(audio.read_bytes())}
-    assert entries['CLAUDE.md'] == {'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(claude.read_bytes())}
+                                                 'post': sha(audio.read_bytes()), 'planned': sha(audio.read_bytes())}
+    assert entries['CLAUDE.md'] == {'path': 'CLAUDE.md', 'pre': sha(foley), 'post': sha(claude.read_bytes()),
+                                    'planned': sha(claude.read_bytes()), 'renames_kept': True}
+
+
+def test_rerun_keeps_the_preimage_of_a_file_the_first_apply_wrote_unchanged(tmp_path):
+    """Re-run planning again a file the first apply wrote and no one changed since (its bytes hash to the post): the
+    image and pre stay the text from before the merge (review I2)."""
+    root, folder = tmp_path / 'board', tmp_path / 'images'
+    folder.mkdir()
+    (folder / 'CLAUDE.md').write_bytes(MIXING)
+    first, second = 'Mixing goes to the effects session.\n', 'Mixing goes to the fx session.\n'
+    sessions_merge_apply._write_manifest(folder, {'CLAUDE.md': {
+        'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(first.encode()), 'planned': sha(first.encode())}})
+    sessions_merge_apply._save_preimages(root, [sessions_merge_apply.FileChange(root / 'CLAUDE.md', root, first,
+                                                                                second)], folder)
+    assert (folder / 'CLAUDE.md').read_bytes() == MIXING
+    assert sessions_merge_apply._manifest(folder)['CLAUDE.md'] == {
+        'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(first.encode()), 'planned': sha(second.encode())}
 
 
 def test_undo_after_a_rerun_keeps_another_sessions_edit(tmp_path, monkeypatch, capsys):
@@ -413,7 +433,8 @@ def test_rerun_saves_the_preimage_of_a_file_it_plans_first(tmp_path, monkeypatch
     folder = sessions_folder(tmp_path) / 'backup' / f'pre-merge-{target}-{STAMP}'
     assert (folder / '.claude' / 'rules' / 'stems.md').read_bytes() == text
     assert manifest(tmp_path, target)['.claude/rules/stems.md'] == {
-        'path': '.claude/rules/stems.md', 'pre': sha(text), 'post': sha(stems.read_bytes())}
+        'path': '.claude/rules/stems.md', 'pre': sha(text), 'post': sha(stems.read_bytes()),
+        'planned': sha(stems.read_bytes())}
 
 
 def test_manifest_holds_each_post_once_its_file_is_written(tmp_path, monkeypatch, capsys):
@@ -440,6 +461,149 @@ def test_manifest_holds_each_post_once_its_file_is_written(tmp_path, monkeypatch
     entries = manifest(tmp_path, target)
     assert entries[written.relative_to(project(tmp_path)).as_posix()]['post'] == sha(written.read_bytes())
     assert entries[missed.relative_to(project(tmp_path)).as_posix()]['post'] is None
+
+
+def test_undo_restores_a_file_written_before_the_manifest_write_failed(tmp_path, monkeypatch, capsys):
+    """T9-m8, final review Minor 2: the manifest never takes a written file's post (a full disk, a crash): the planned
+    hash saved with its pre-image still lets undo step 3 restore it."""
+    board(tmp_path, monkeypatch)
+    claude, audio = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    real, calls = sessions_merge_apply._write_manifest, []
+
+    def write(folder, entries):
+        calls.append(folder)
+        if len(calls) > 1:  # the snapshot's own write goes through; every post's fails
+            raise OSError(28, 'No space left on device')
+        return real(folder, entries)
+    monkeypatch.setattr(sessions_merge_apply, '_write_manifest', write)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert any(line.startswith('manifest.json not updated') for line in lines), lines
+    entries = manifest(tmp_path, target)
+    assert [entry['post'] for entry in entries.values()] == [None, None]
+    assert entries['CLAUDE.md']['planned'] == sha(claude.read_bytes())
+    undo_files(tmp_path, target)
+    assert (claude.read_bytes(), audio.read_bytes()) == (MIXING, OWNER)
+
+
+def test_rerun_keeps_the_true_preimage_of_a_file_written_before_its_post_was_saved(tmp_path):
+    """T9-m8: the first apply wrote CLAUDE.md, its post never reached the manifest; a re-run planning the file again
+    finds the planned hash: the image stays the text from before the merge, the merged text becomes the post."""
+    root, folder = tmp_path / 'board', tmp_path / 'images'
+    folder.mkdir()
+    (folder / 'CLAUDE.md').write_bytes(MIXING)
+    first, second = 'Mixing goes to the effects session.\n', 'Mixing goes to the fx session.\n'
+    sessions_merge_apply._write_manifest(folder, {'CLAUDE.md': {
+        'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': None, 'planned': sha(first.encode())}})
+    change = sessions_merge_apply.FileChange(root / 'CLAUDE.md', root, first, second)
+    sessions_merge_apply._save_preimages(root, [change], folder)
+    assert (folder / 'CLAUDE.md').read_bytes() == MIXING
+    assert sessions_merge_apply._manifest(folder) == {'CLAUDE.md': {
+        'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(first.encode()), 'planned': sha(second.encode())}}
+
+
+def test_undo_after_a_rerun_keeps_an_edit_to_a_file_the_first_apply_wrote(tmp_path, monkeypatch, capsys):
+    """T9-m7 ruling: the first apply wrote CLAUDE.md, another session added a line naming SFX, the re-run rewrites
+    it: the image becomes the edited text (the first apply's renames in it, said in the undo text), so undo keeps
+    the edit."""
+    board(tmp_path, monkeypatch)
+    claude, _ = two_files(tmp_path)
+    target = row_of(tmp_path, SID_A)
+    assert apply(tmp_path, capsys, *FROM)[0] == 0
+    edited = b'Mixing goes to the effects session.\nFoley goes to the SFX session.\n'
+    claude.write_bytes(edited)
+    code, lines = apply(tmp_path, capsys, *AGAIN)
+    assert code == 0, lines
+    assert claude.read_bytes() == b'Mixing goes to the effects session.\nFoley goes to the effects session.\n'
+    assert manifest(tmp_path, target)['CLAUDE.md']['renames_kept'] is True
+    assert any(line.strip().startswith('CLAUDE.md: taken after the first apply wrote it') for line in lines), lines
+    undo_files(tmp_path, target)
+    assert claude.read_bytes() == edited
+
+
+def test_an_error_out_of_the_transaction_removes_the_snapshot(tmp_path, monkeypatch, capsys):
+    """Final review Minor 1: an error the transaction does not turn into a failure (a full disk) rolls back and
+    propagates; the snapshot of the merge that did not happen goes with it."""
+    board(tmp_path, monkeypatch)
+    two_files(tmp_path)
+    plan = dry(tmp_path, capsys, *FROM)
+    before = files_of(tmp_path)
+
+    def full(*args, **kwargs):
+        raise OSError(28, 'No space left on device')
+    monkeypatch.setattr(sessions_merge_apply, '_fold', full)
+    with pytest.raises(OSError):
+        run(tmp_path, capsys, *FROM, '--apply', '--plan', plan)
+    assert backups(tmp_path) == []
+    assert files_of(tmp_path) == before
+
+
+def test_a_linked_rule_file_stays_a_link(tmp_path, monkeypatch, capsys):
+    """Final review Minor 3: CLAUDE.md a symbolic link to a shared rule file: the merge writes the file it points at,
+    the link stays."""
+    folder = board(tmp_path, monkeypatch)
+    shared = folder / 'shared.md'
+    shared.write_bytes(MIXING)
+    claude = folder / 'CLAUDE.md'
+    try:
+        claude.symlink_to(shared)
+    except (OSError, NotImplementedError):
+        pytest.skip('this machine makes no symbolic links')
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert claude.is_symlink()
+    assert shared.read_bytes() == b'Mixing goes to the effects session.\n'
+
+
+def test_a_write_lands_on_the_file_a_link_names(tmp_path, monkeypatch):
+    """Final review Minor 3 where a machine makes no symbolic links: the write goes to the path realpath gives."""
+    link, shared = tmp_path / 'CLAUDE.md', tmp_path / 'shared.md'
+    link.write_bytes(b'the link')
+    shared.write_bytes(MIXING)
+    resolve = os.path.realpath
+
+    def realpath(path, *args, **kwargs):
+        return str(shared) if Path(path) == link else resolve(path, *args, **kwargs)
+    monkeypatch.setattr(os.path, 'realpath', realpath)
+    sessions_merge_apply._write_bytes(link, b'merged')
+    assert (link.read_bytes(), shared.read_bytes()) == (b'the link', b'merged')
+
+
+def test_rerun_text_says_before_the_rename(tmp_path, monkeypatch, capsys):
+    """Final review Minor 5: a re-run after /rename no longer counts the old title a party: the text says when."""
+    board(tmp_path, monkeypatch)
+    _, audio = two_files(tmp_path)
+    refuse_audio(monkeypatch, audio)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 1
+    assert any(line.startswith('run the dry run again for the files left before /rename') for line in lines), lines
+
+
+def test_a_rerun_drops_the_dashboard_entries_a_crash_left(tmp_path, monkeypatch, capsys):
+    """Final review Minor 8: the first apply dies writing a file, after its commit, before the dashboard; the re-run
+    drops the sources' entries, every id of the merge record."""
+    folder = board(tmp_path, monkeypatch)
+    claude, _ = two_files(tmp_path)
+    dashboard = folder / '.claude' / 'session-roles' / 'dashboard'
+    dashboard.mkdir(parents=True)
+    stamp = '2026-10-06T19:00:00.000Z'
+    (dashboard / 'seen.json').write_text(json.dumps({SID_A: stamp, SID_B: stamp, 'e' + SID_B[1:]: stamp}),
+                                         encoding='utf-8')
+    plan = dry(tmp_path, capsys, *FROM)
+    real = os.replace
+
+    def replace(source, destination):
+        if Path(destination) == claude:
+            raise Crash()
+        return real(source, destination)
+    monkeypatch.setattr(os, 'replace', replace)
+    with pytest.raises(Crash):
+        run(tmp_path, capsys, *FROM, '--apply', '--plan', plan)
+    monkeypatch.setattr(os, 'replace', real)
+    assert SID_B in json.loads((dashboard / 'seen.json').read_text(encoding='utf-8'))
+    code, lines = apply(tmp_path, capsys, *AGAIN)
+    assert code == 0, lines
+    assert set(json.loads((dashboard / 'seen.json').read_text(encoding='utf-8'))) == {SID_A, 'e' + SID_B[1:]}
 
 
 def test_rerun_with_no_file_left_still_names_the_preimages(tmp_path, monkeypatch, capsys):
@@ -520,8 +684,10 @@ def test_manifest_and_undo_text(tmp_path, monkeypatch, capsys):
     assert code == 0, lines
     entries = manifest(tmp_path, target)
     assert entries == {
-        'CLAUDE.md': {'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(claude.read_bytes())},
-        '.claude/rules/audio.md': {'path': '.claude/rules/audio.md', 'pre': sha(OWNER), 'post': sha(audio.read_bytes())}}
+        'CLAUDE.md': {'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(claude.read_bytes()),
+                      'planned': sha(claude.read_bytes())},
+        '.claude/rules/audio.md': {'path': '.claude/rules/audio.md', 'pre': sha(OWNER), 'post': sha(audio.read_bytes()),
+                                   'planned': sha(audio.read_bytes())}}
     backup = (sessions_folder(tmp_path) / 'backup').as_posix()
     undo = lines[lines.index('undo, by hand:') + 1:]
     assert undo[0] == '  1. close every session of this project'
