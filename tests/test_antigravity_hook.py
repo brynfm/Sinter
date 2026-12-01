@@ -1,0 +1,546 @@
+"""harness/antigravity/ag_hook.py, the pull-only board hook (spec D5): briefing once per name, notify once per key, the
+cleared-work hint, busy from Stop; read-only database, one state file per chat, fail open. Databases are built by the
+real sessions code in pytest temp roots only (home, config and the chat state folder all temp)."""
+import importlib.util
+import io
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK_PATH = ROOT / 'harness' / 'antigravity' / 'ag_hook.py'
+_spec = importlib.util.spec_from_file_location('ag_hook', HOOK_PATH)
+ag_hook = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ag_hook)
+
+sys.path.insert(0, str(ROOT / 'skills' / 'sessions' / 'skill'))
+import sessions  # noqa: E402
+import sessions_ag  # noqa: E402
+import sessions_ag_rows  # noqa: E402
+import sessions_base  # noqa: E402
+import sessions_directory  # noqa: E402
+import sessions_files  # noqa: E402
+import sessions_go  # noqa: E402
+import sessions_setup  # noqa: E402
+import sessions_store as store  # noqa: E402
+
+NOW = datetime(2026, 10, 6, 20, 0, tzinfo=timezone.utc)
+STAMP = '2026-10-06T20:00:00Z'
+SID_C = '2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc'  # the coordinator's conversation
+START = 134357832219800188
+DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
+GRANTED = '2026-10-06T19:30:00Z'
+ROLE, NAME = 'orchestrator', 'antigravity:orchestrator'
+OTHER_ROLE, OTHER = 'builder', 'antigravity:builder'
+CHAT_A = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
+ROW_A = 'ag-' + CHAT_A
+PREFIX = 'python "C:/cfg/skills/sessions/sessions.py"'
+EVENTS = ('SessionStart', 'PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop')
+BACKSLASH = chr(92)
+
+
+# -- the world: a coordinated project, its database made by the sessions code --------------------------------------
+
+def folder_of(tmp_path):
+    return tmp_path / 'work' / 'Acme'
+
+
+def state_root(tmp_path):
+    return tmp_path / 'ag-state'
+
+
+def own_prefix(tmp_path):
+    return tmp_path / 'plugin' / 'scripts' / 'ag-command.json'
+
+
+def chat_file(tmp_path, chat=CHAT_A):
+    return state_root(tmp_path) / 'chats' / f'{sessions_ag.row_id(chat)}.json'
+
+
+def database(tmp_path):
+    return folder_of(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    """Acme: its agreement with the coordinator section, the coordinator's record (day open), two Antigravity names on
+    the outside list; the hook's prefix file in a temp plugin folder. Home is the temp folder: no walk leaves it."""
+    for name in ('HOME', 'USERPROFILE'):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
+    monkeypatch.setenv('CIDE_ACCOUNTS', str(tmp_path / 'accounts.json'))
+    monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'tests-record'))
+    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
+    monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())  # pytest may run under Claude Code
+    monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
+    folder = folder_of(tmp_path)
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    agreement.parent.mkdir(parents=True)
+    agreement.write_text(sessions.render_agreement(sessions._template(), 'Robin', 'sessions.py', '',
+                                                   sessions.render_coordinator_part('Robin', 'sessions.py')),
+                         encoding='utf-8')
+    monkeypatch.chdir(folder)
+    sessions.write_coordinator(folder, {'holder': SID_C, 'holderPid': 102, 'holderProcStart': str(START + 102),
+                                        'since': '2026-10-06T08:00:00Z', 'day': DAY, 'grants': {}}, STAMP)
+    with sessions._writing(folder) as conn:
+        for name in (NAME, OTHER):
+            store.add_external(conn, name, STAMP)
+    monkeypatch.setattr(sessions_ag, 'PREFIX_FILE', tmp_path / 'skill-copy' / 'ag-command.json')  # join's: absent
+    write_prefix(own_prefix(tmp_path), PREFIX)
+    return folder
+
+
+@pytest.fixture
+def joined(board, tmp_path):
+    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    return board
+
+
+def write_prefix(path, prefix):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'prefix': prefix}), encoding='utf-8')
+
+
+def ag(tmp_path, *argv, chat=CHAT_A):
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'CIDE_AG_STATE': str(state_root(tmp_path)),
+           'ANTIGRAVITY_CONVERSATION_ID': chat}
+    return sessions.main(['ag', *argv], env, NOW)
+
+
+def hook_env(tmp_path, chat=CHAT_A):
+    return {'CIDE_AG_STATE': str(state_root(tmp_path)), 'ANTIGRAVITY_CONVERSATION_ID': chat,
+            'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
+
+
+def payload(tmp_path, event='PreInvocation', chat=CHAT_A, **extra):
+    folder = str(folder_of(tmp_path))
+    return {'hookEventName': event, 'conversationId': chat, 'workspacePaths': [folder], 'cwd': folder, **extra}
+
+
+def call(tmp_path, event='PreInvocation', chat=CHAT_A, now=NOW, prefix_file=None, **extra):
+    return ag_hook.reply(event, payload(tmp_path, event, chat, **extra), hook_env(tmp_path, chat), tmp_path, now,
+                         prefix_file or own_prefix(tmp_path))
+
+
+def shown(out):
+    """The one injected message's text."""
+    return json.loads(out)['injectSteps'][0]['systemMessage']['systemMessage']
+
+
+def state(tmp_path, chat=CHAT_A):
+    return json.loads(chat_file(tmp_path, chat).read_text(encoding='utf-8'))
+
+
+def message(folder, text='Check the hull.'):
+    with sessions._writing(folder) as conn:
+        return store.post_outbox(conn, NAME, SID_C, 'terrain', text, STAMP)
+
+
+def job(folder, title, chat=CHAT_A):
+    with sessions._writing(folder) as conn:
+        return store.new_job(conn, store.key_of(conn, sessions_ag.row_id(chat)), title, 'intake', STAMP, 'command',
+                             False)
+
+
+def grant(folder, count, tasks, **day):
+    data = dict(sessions.load_coordinator(folder).data)
+    data['grants'] = {ROW_A: {'name': NAME, 'count': count, 'tasks': tasks, 'granted': GRANTED, 'pid': None,
+                              'procStart': None}}
+    data['day'] = {**DAY, **day}
+    sessions.write_coordinator(folder, data, STAMP)
+
+
+def bind(folder, conversation, name):
+    """A row holding `name`, written as join writes it (join itself takes no id the caller check refuses)."""
+    row = sessions_ag.row_id(conversation)
+    with sessions._writing(folder) as conn:
+        store.write_session(conn, {**sessions_files._payload(None, row), 'name': name, 'cwd': str(folder),
+                                   'updatedAt': STAMP}, STAMP)
+
+
+def new_line(count):
+    return f'CIDE: {count} new for you: run `{PREFIX} ag inbox`'
+
+
+def work_line(number):
+    return f'CIDE: work cleared: run `{PREFIX} ag go --entry j{number}`'
+
+
+def tree(top, skip=None):
+    """Every file under `top` (but `skip`): its bytes' size and its mtime."""
+    found = {}
+    for dirpath, _, files in os.walk(top):
+        if skip is not None and Path(dirpath).resolve().is_relative_to(skip.resolve()):
+            continue
+        for name in files:
+            path = Path(dirpath) / name
+            info = path.stat()
+            found[str(path)] = (info.st_size, info.st_mtime_ns)
+    return found
+
+
+# -- bound chats only ------------------------------------------------------------------------------------------------
+
+def test_unbound_prints_nothing_writes_nothing(board, tmp_path):
+    message(board)
+    for event in EVENTS:
+        assert call(tmp_path, event) == ''
+    assert not chat_file(tmp_path).exists()
+    assert not chat_file(tmp_path).with_name(chat_file(tmp_path).name + '.lock').exists()
+
+
+def test_left_chat_is_unbound(joined, tmp_path):
+    assert ag(tmp_path, 'leave') == 0
+    assert call(tmp_path) == ''
+    assert not chat_file(tmp_path).exists()
+
+
+def test_session_start_prints_nothing(joined, tmp_path):
+    assert call(tmp_path, 'SessionStart') == ''
+    assert not chat_file(tmp_path).exists()
+
+
+def test_briefing_once_per_name(joined, tmp_path):
+    text = shown(call(tmp_path))
+    assert NAME in text and f'{PREFIX} ag inbox' in text and sessions_ag.MAIN_THREAD_ONLY in text
+    assert call(tmp_path) == ''
+    assert ag(tmp_path, 'leave') == 0
+    assert ag(tmp_path, 'join', '--role', OTHER_ROLE) == 0
+    text = shown(call(tmp_path))
+    assert OTHER in text and f'{PREFIX} ag inbox' in text
+
+
+def test_notify_once_per_key(joined, tmp_path):
+    call(tmp_path)  # the briefing
+    message(joined)
+    job(joined, 'Map the hull')
+    assert shown(call(tmp_path)) == new_line(2)
+    assert call(tmp_path) == ''
+    message(joined, 'One more thing.')
+    assert shown(call(tmp_path)) == new_line(1)
+    assert call(tmp_path) == ''
+
+
+def test_work_cleared_per_job(joined, tmp_path):
+    call(tmp_path)
+    first, second = job(joined, 'Map the hull'), job(joined, 'Paint the hull')
+    assert 'work cleared' not in shown(call(tmp_path))  # no grant: the two jobs are new, nothing cleared
+    grant(joined, 2, f'j{first} j{second}')
+    assert shown(call(tmp_path)) == work_line(first)
+    assert call(tmp_path) == ''
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    assert shown(call(tmp_path)) == work_line(second)
+    assert call(tmp_path) == ''
+    assert ag(tmp_path, 'go', '--entry', f'j{second}') == 0
+    assert call(tmp_path) == ''
+
+
+def test_work_cleared_without_named_jobs_takes_the_oldest(joined, tmp_path):
+    call(tmp_path)
+    first, _ = job(joined, 'Map the hull'), job(joined, 'Paint the hull')
+    call(tmp_path)
+    grant(joined, 1, 'one job (jobs list empty)')
+    assert shown(call(tmp_path)) == work_line(first)
+
+
+def test_work_line_waits_out_a_pause(joined, tmp_path):
+    """Ruling (report): go stops on a paused day, so the hint waits for the pause to lapse instead of being spent."""
+    call(tmp_path)
+    first = job(joined, 'Map the hull')
+    call(tmp_path)
+    grant(joined, 1, f'j{first}', pausedUntil='2026-10-06T21:00:00Z', pauseReason='usage')
+    assert call(tmp_path) == ''
+    assert shown(call(tmp_path, now=NOW + timedelta(hours=2))) == work_line(first)
+
+
+def test_work_needs_an_open_day(joined, tmp_path):
+    call(tmp_path)
+    first = job(joined, 'Map the hull')
+    call(tmp_path)
+    grant(joined, 1, f'j{first}', closed='2026-10-06T19:00:00Z')
+    assert call(tmp_path) == ''
+
+
+def test_output_shape(joined, tmp_path):
+    data = json.loads(call(tmp_path))
+    assert list(data) == ['injectSteps'] and len(data['injectSteps']) == 1
+    step = data['injectSteps'][0]
+    assert list(step) == ['systemMessage'] and list(step['systemMessage']) == ['systemMessage']
+    assert isinstance(step['systemMessage']['systemMessage'], str)
+
+
+def test_stop_idle_clears_busy(joined, tmp_path):
+    call(tmp_path)
+    assert state(tmp_path)['busy'] is True and state(tmp_path)['seenAt'] == STAMP
+    later = NOW + timedelta(minutes=5)
+    assert call(tmp_path, 'Stop', now=later, fullyIdle=False) == ''
+    assert state(tmp_path)['busy'] is True
+    assert call(tmp_path, 'Stop', now=later, fullyIdle=True) == ''
+    assert state(tmp_path)['busy'] is False and state(tmp_path)['seenAt'] == '2026-10-06T20:05:00Z'
+    assert state(tmp_path)['project'] == str(joined)
+
+
+def test_claude_side_reader_reads_the_chat_file(joined, tmp_path):
+    call(tmp_path)
+    found = sessions_ag_rows.chat_state(state_root(tmp_path), ROW_A, joined)
+    assert (found.project, found.seen_at, found.busy) == (str(joined), STAMP, True)
+
+
+# -- fail open ---------------------------------------------------------------------------------------------------------
+
+def test_locked_database_fails_open(joined, tmp_path):
+    call(tmp_path)
+    message(joined)
+    before = state(tmp_path)['notified']
+    other = sqlite3.connect(database(tmp_path), isolation_level=None)
+    try:
+        other.execute('BEGIN EXCLUSIVE')
+        started = time.monotonic()
+        assert call(tmp_path) == ''
+        assert time.monotonic() - started < 1
+        assert state(tmp_path)['notified'] == before
+    finally:
+        other.execute('ROLLBACK')
+        other.close()
+    assert shown(call(tmp_path)) == new_line(1)
+
+
+def test_held_state_lock_fails_open(joined, tmp_path):
+    call(tmp_path)
+    message(joined)
+    before = state(tmp_path)['notified']
+    lock = chat_file(tmp_path).with_name(chat_file(tmp_path).name + '.lock')
+    lock.write_text('', encoding='utf-8')
+    started = time.monotonic()
+    assert call(tmp_path) == ''
+    assert time.monotonic() - started < ag_hook.LOCK_WAIT_S + 0.5
+    assert state(tmp_path)['notified'] == before
+    lock.unlink()
+    assert shown(call(tmp_path)) == new_line(1)
+    message(joined, 'Again.')
+    lock.write_text('', encoding='utf-8')
+    old = time.time() - ag_hook.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    assert shown(call(tmp_path)) == new_line(1)  # a lock that old was left by a killed hook: taken
+    assert not lock.exists()
+
+
+def test_two_processes_one_key(joined, tmp_path):
+    call(tmp_path)
+    message(joined)
+    scripts = tmp_path / 'plugin-copy' / 'scripts'
+    scripts.mkdir(parents=True)
+    script = scripts / 'ag_hook.py'
+    shutil.copyfile(HOOK_PATH, script)
+    write_prefix(scripts / 'ag-command.json', PREFIX)
+    env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
+           **hook_env(tmp_path)}
+    data = json.dumps(payload(tmp_path)).encode('utf-8')
+    runs = [subprocess.Popen([sys.executable, str(script), 'PreInvocation'], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(joined))
+            for _ in range(2)]
+    for run in runs:  # both fed before either is read: they run at once
+        run.stdin.write(data)
+        run.stdin.close()
+    outs = []
+    for run in runs:
+        outs.append(run.stdout.read().decode('utf-8'))
+        run.stdout.close()
+        run.stderr.close()
+        assert run.wait(timeout=60) == 0
+    assert sorted(outs, key=len)[0] == ''
+    assert shown(sorted(outs, key=len)[1]) == new_line(1)
+
+
+def test_replace_retried(joined, tmp_path, monkeypatch):
+    real, refused = os.replace, []
+
+    def once(source, target):
+        if not refused:
+            refused.append(target)
+            raise PermissionError(5, 'Access is denied')
+        return real(source, target)
+
+    monkeypatch.setattr(ag_hook.os, 'replace', once)
+    assert NAME in shown(call(tmp_path))
+    assert refused and f'briefing:{NAME}' in state(tmp_path)['notified']
+    assert not chat_file(tmp_path).with_name(chat_file(tmp_path).name + '.tmp').exists()
+
+
+def test_chat_file_other_project_reset(joined, tmp_path):
+    path = chat_file(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'project': str(tmp_path / 'work' / 'Other'), 'seenAt': STAMP, 'busy': True,
+                                'notified': [f'briefing:{NAME}']}), encoding='utf-8')
+    assert NAME in shown(call(tmp_path))
+    assert state(tmp_path)['project'] == str(joined)
+
+
+def test_reads_in_one_transaction(joined, tmp_path, monkeypatch):
+    call(tmp_path)
+    first = job(joined, 'Map the hull')
+    message(joined)
+    grant(joined, 1, f'j{first}')
+    real, statements, connections = sqlite3.connect, [], []
+
+    def traced(*args, **kwargs):
+        conn = real(*args, **kwargs)
+        conn.set_trace_callback(statements.append)
+        connections.append(args)
+        return conn
+
+    monkeypatch.setattr(ag_hook.sqlite3, 'connect', traced)
+    assert work_line(first) in shown(call(tmp_path))
+    assert len(connections) == 1 and 'mode=ro' in str(connections[0][0])
+    words = [statement.split()[0].upper() for statement in statements]
+    assert words[0] == 'BEGIN' and words.count('BEGIN') == 1
+    assert 'SELECT' in words and words.index('SELECT') > 0
+    assert words[-1] in ('ROLLBACK', 'COMMIT')
+    assert not {'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'REPLACE'} & set(words)
+
+
+def test_schema_mismatch_fails_open(joined, tmp_path):
+    other = sqlite3.connect(database(tmp_path))
+    other.execute(f'PRAGMA user_version = {ag_hook.SCHEMA_EXPECTED + 1}')
+    other.commit()
+    other.close()
+    assert call(tmp_path) == ''
+    assert not chat_file(tmp_path).exists()
+
+
+def test_no_sqlite_write(joined, tmp_path):
+    message(joined)
+    job(joined, 'Map the hull')
+    folder = database(tmp_path).parent
+    before = (database(tmp_path).read_bytes(), database(tmp_path).stat().st_mtime_ns, sorted(os.listdir(folder)))
+    for event in EVENTS:
+        call(tmp_path, event, fullyIdle=True)
+    after = (database(tmp_path).read_bytes(), database(tmp_path).stat().st_mtime_ns, sorted(os.listdir(folder)))
+    assert after == before
+
+
+def test_hook_writes_only_ag_state(joined, tmp_path):
+    message(joined)
+    (tmp_path / 'config' / 'skills' / 'sessions').mkdir(parents=True)
+    before = tree(tmp_path, skip=state_root(tmp_path))
+    for event in EVENTS:
+        call(tmp_path, event, fullyIdle=True)
+    assert tree(tmp_path, skip=state_root(tmp_path)) == before
+    assert chat_file(tmp_path).is_file()
+
+
+def test_prefix_from_own_copy(joined, tmp_path):
+    assert f'{PREFIX} ag inbox' in shown(call(tmp_path))
+    message(joined)
+    missing = tmp_path / 'no-plugin' / 'ag-command.json'
+    write_prefix(tmp_path / 'config' / 'skills' / 'sessions' / 'ag-command.json', 'python claude-tree.py')
+    assert call(tmp_path, prefix_file=missing) == ''
+    assert 'message:' not in ' '.join(state(tmp_path)['notified'])  # nothing shown: nothing marked
+    assert shown(call(tmp_path)) == new_line(1)
+
+
+def test_odd_ids_stay_in_chats(board, tmp_path):
+    odd = ['../../x', 'a' + BACKSLASH + 'b', 'x' * 300]
+    for number, chat in enumerate(odd):
+        bind(board, chat, f'antigravity:odd{number}')
+        assert f'antigravity:odd{number}' in shown(call(tmp_path, chat=chat))
+    chats = state_root(tmp_path) / 'chats'
+    files = [Path(dirpath) / name for dirpath, _, names in os.walk(state_root(tmp_path)) for name in names]
+    assert sorted(path.name for path in files) == sorted(f'{ag_hook.row_id(chat)}.json' for chat in odd)
+    assert all(path.parent == chats for path in files)
+    assert not (tmp_path / 'x').exists() and not (tmp_path / 'work' / 'x').exists()
+
+
+def test_copies_equal(tmp_path, monkeypatch):
+    for name in ('HOME', 'USERPROFILE'):
+        monkeypatch.setenv(name, str(tmp_path))
+    assert ag_hook.SCHEMA_EXPECTED == store.SCHEMA_VERSION
+    samples = [CHAT_A, '../../x', 'a' + BACKSLASH + 'b', 'x' * 300, 'x' * 61, 'x' * 62, 'ab_c', 'caf' + chr(233)]
+    assert [ag_hook.row_id(each) for each in samples] == [sessions_ag.row_id(each) for each in samples]
+    for env in ({}, {'CIDE_AG_STATE': str(tmp_path / 'moved')}):
+        assert ag_hook.state_dir(env, Path.home()) == sessions_ag_rows.ag_state_dir(env)
+    project = tmp_path / 'work' / 'Acme'
+    (project / '.claude' / 'rules').mkdir(parents=True)
+    (project / '.claude' / 'rules' / 'sessions.md').write_text('x', encoding='utf-8')
+    (project / 'src' / 'deep').mkdir(parents=True)
+    (project / 'repo' / '.git').mkdir(parents=True)
+    (project / 'repo' / 'lib').mkdir()
+    (tmp_path / 'loose' / 'inner').mkdir(parents=True)
+    for folder in (project, project / 'src' / 'deep', project / 'repo' / 'lib', tmp_path / 'loose' / 'inner',
+                   tmp_path):
+        assert ag_hook.project_walk(folder, Path.home()) == sessions_files.project_root(folder)
+    assert ag_hook.AGREEMENT == sessions_base.AGREEMENT and ag_hook.DATABASE == sessions_base.DATABASE
+    assert ag_hook.MAIN_THREAD_ONLY == sessions_ag.MAIN_THREAD_ONLY and ag_hook.HARNESS == sessions_ag.HARNESS
+    assert ag_hook.STATE_ENV == sessions_ag_rows.STATE_ENV and ag_hook.STAMP_FORMAT == sessions_base.STAMP_FORMAT
+    assert ag_hook.GRANTED_JOB.pattern == sessions_go.GRANTED_JOB.pattern
+    assert ag_hook.SESSION_ID.pattern == sessions_base.SESSION_ID.pattern
+    assert ag_hook._VISIBLE_JOB == store._VISIBLE_JOB.replace('jobs.', '')
+
+
+def test_notified_keeps_pending_then_newest(monkeypatch):
+    monkeypatch.setattr(ag_hook, 'NOTIFIED_MAX', 3)
+    assert ag_hook._kept(['a', 'b', 'c', 'd', 'e'], {'a'}) == ['a', 'd', 'e']
+    assert ag_hook._kept(['a', 'b', 'a'], set()) == ['a', 'b']
+
+
+def test_project_of_skips_a_workspace_without_the_agreement(board, tmp_path):
+    loose = tmp_path / 'loose'
+    loose.mkdir()
+    found = {'workspacePaths': [str(loose), str(board / 'src')], 'cwd': str(loose)}
+    assert ag_hook.project_of(found, tmp_path) == board
+    assert ag_hook.project_of({'workspacePaths': [str(loose)], 'cwd': str(board)}, tmp_path) == board
+    assert ag_hook.project_of({'workspacePaths': [str(loose)]}, tmp_path) is None
+    assert ag_hook.project_of({'workspacePaths': 'nonsense', 'cwd': 7}, tmp_path) is None
+
+
+def test_error_prints_nothing(joined, tmp_path, monkeypatch):
+    def run(raw, argv=('ag_hook.py', 'PreInvocation')):
+        out = io.StringIO()
+        assert ag_hook.main(list(argv), raw, hook_env(tmp_path), out, tmp_path, lambda: NOW) == 0
+        return out.getvalue()
+
+    good = json.dumps(payload(tmp_path))
+    assert run('not json{') == '' and run('[1, 2]') == '' and run('') == ''
+    monkeypatch.setattr(ag_hook, 'PREFIX_FILE', tmp_path / 'missing' / 'ag-command.json')
+    assert run(good) == ''
+    monkeypatch.setattr(ag_hook, 'PREFIX_FILE', own_prefix(tmp_path))
+    path = chat_file(tmp_path)
+    assert f'briefing:{NAME}' not in state(tmp_path)['notified']  # no prefix: heartbeat only, nothing marked
+    path.unlink()
+    path.mkdir()  # a folder where the chat file goes: unreadable
+    assert run(good) == ''
+    path.rmdir()
+    assert NAME in shown(run(good))  # the event from argv, the rest from stdin
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(ag_hook, 'reply', broken)
+    assert run(good) == ''
+
+
+def test_event_from_payload_when_argv_has_none(joined, tmp_path, monkeypatch):
+    monkeypatch.setattr(ag_hook, 'PREFIX_FILE', own_prefix(tmp_path))
+    out = io.StringIO()
+    assert ag_hook.main(['ag_hook.py'], json.dumps(payload(tmp_path)), hook_env(tmp_path), out, tmp_path,
+                        lambda: NOW) == 0
+    assert NAME in shown(out.getvalue())
+
+
+def test_broken_stdout_marks_nothing(joined, tmp_path, monkeypatch):
+    class Broken(io.StringIO):
+        def write(self, text):
+            raise OSError('pipe closed')
+
+    monkeypatch.setattr(ag_hook, 'PREFIX_FILE', own_prefix(tmp_path))
+    assert ag_hook.main(['ag_hook.py', 'PreInvocation'], json.dumps(payload(tmp_path)), hook_env(tmp_path), Broken(),
+                        tmp_path, lambda: NOW) == 0
+    assert NAME in shown(call(tmp_path))  # the briefing comes again: it never reached the chat
