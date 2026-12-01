@@ -669,12 +669,27 @@ def _writing(project: Path) -> Iterator[store.Connection]:
     _move_imported(project, imported)
 
 
+WORKING_TREE = (Path(__file__).resolve().parents[3] / 'cide.py').is_file()  # CIDE repo, not the installed skill
+
+
+def _refuse_working_tree_schema(conn: store.Connection, project: Path) -> None:
+    """j237: code run from a CIDE working tree never makes or upgrades a database outside the temp folder; the
+    installed copy would then refuse it (2026-12-01: a probe outside pytest upgraded CIDE's real db)."""
+    if not WORKING_TREE or store.version(conn) >= store.SCHEMA_VERSION:
+        return
+    if project.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        return
+    raise store.StoreError(conn.path, 'this sessions.py runs from a CIDE working tree and would change the '
+                                      'database schema; use the installed sessions.py (install the change first)')
+
+
 def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
     """A write transaction on the project's database (BEGIN IMMEDIATE): made and filled from the project's JSON
     files the first time (version 0), brought up to this script's schema when older. Returns the JSON files to
     move aside once it commits."""
     conn = store.connect(project / DATABASE)
     try:
+        _refuse_working_tree_schema(conn, project)
         if 0 < store.version(conn) < store.SCHEMA_VERSION:  # R43: the copy before the lock, never inside it
             store.backup_before_upgrade(conn, (project / DATABASE).parent,
                                         datetime.now().astimezone().date().isoformat())
