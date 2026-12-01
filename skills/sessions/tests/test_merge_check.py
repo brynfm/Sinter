@@ -6,11 +6,12 @@ from pathlib import Path
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, alive, cli, jsonl, listing, me, patch_all, project, refuse_database, title,
-                     with_spaces, write_record, write_transcript)
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, jsonl, listing, me, patch_all, project, put_file,
+                     read_coordinator, refuse_database, title, wait_on, with_spaces, write_record, write_transcript)
 from sessions import Space
 from test_merge_apply import FROM, apply, files_of
-from test_merge_plan import AT, board
+from test_merge_cli import handoff
+from test_merge_plan import AT, NOTE, SID_F, ask, board, merged_before, status
 
 GOLDEN_BOARD = Path(__file__).parent / 'fixtures' / 'no_merge_board.txt'
 
@@ -50,7 +51,8 @@ def test_board_without_merges_unchanged(tmp_path, monkeypatch):  # golden: captu
 
 # -- merge --check -----------------------------------------------------------------------------------------------------
 
-SID_TAB = '8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d'  # a later session titled with a retired name, no record of its own
+SID_TAB = '8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d'
+SID_STRAY = '3c2d1e0f-9a8b-4c7d-8e6f-5a4b3c2d1e0f'  # a plan item's id no session, row or record holds  # a later session titled with a retired name, no record of its own
 HEADER = 'merge 1 at 2026-10-06T20:00:00Z: SFX, sound, VFX into {new}'
 
 
@@ -60,13 +62,21 @@ def check(root, capsys):
     return code, capsys.readouterr().out.splitlines()
 
 
-def merged(root, monkeypatch, capsys, *more, spaces=False, sfx_current=False):
-    """test_merge_plan's board, SFX and VFX merged into effects; `more`: the merge's extra flags."""
-    folder = merge_board(root, monkeypatch) if spaces else board(root, monkeypatch, coordinator={})
-    if sfx_current:  # SFX's first request is its current job: the merge sets it aside
-        with sessions._writing(folder) as conn:
-            store.make_current(conn, row_id(conn, 'SFX request'), AT)
-    code, lines = apply(root, capsys, *FROM, *more)
+def merged(root, monkeypatch, capsys, *more, spaces=False, sfx_current=False, current=(), froms=FROM, untitled=False,
+           **board_args):
+    """test_merge_plan's board, SFX and VFX merged into effects; `more`: the merge's extra flags. `current`: job
+    titles made current before (the merge sets them aside); `untitled`: SFX and VFX with no title and no registered
+    name (merge them by id start in `froms`); `board_args`: test_merge_plan.board's."""
+    folder = (merge_board(root, monkeypatch) if spaces else
+              board(root, monkeypatch, coordinator={}, **({'registered': ''} if untitled else {}), **board_args))
+    if untitled:
+        for sid in (SID_B, SID_C):
+            write_transcript(root, sid, b'')
+        put_file(root, SID_C, 'Visual effects.', waiting=wait_on(SID_B, 'SFX'), asks=[ask(3)])
+    with sessions._writing(folder) as conn:
+        for job_title in (*current, *(('SFX request',) if sfx_current else ())):
+            store.make_current(conn, row_id(conn, job_title), AT)
+    code, lines = apply(root, capsys, *froms, *more)
     assert code == 0, lines
     return folder
 
@@ -197,3 +207,66 @@ def test_target_row_shows_former_names(tmp_path, monkeypatch, capsys):
     shown = listing(tmp_path, pid=100)
     assert any(line.lstrip().startswith('effects ') and '(was SFX, sound, VFX)' in line
                for line in shown.splitlines()), shown
+
+
+def test_check_shows_stored_wait_doing_stuck_and_handoff_note(tmp_path, monkeypatch, capsys):
+    """Each stored line of a source and the counts line (T10 review m3)."""
+    note = handoff(tmp_path, SID_B)
+    folder = merged(tmp_path, monkeypatch, capsys, statuses={'SFX': status('waits on a mix')},
+                    sfx_waiting=wait_on(SID_D, 'terrain'))
+    with sessions._writing(folder) as conn:  # a request since the merge: now 4, at the merge 3
+        store.new_job(conn, store.key_of(conn, SID_A), 'effects later', 'build', AT, 'command', False, origin='request')
+    code, lines = check(tmp_path, capsys)
+    assert code == 0, lines
+    assert '  SFX: doing: mixing' in lines
+    assert '  SFX: wait: on terrain: Fit the gun; then Test it' in lines
+    assert '  SFX: stuck: waits on a mix' in lines
+    assert f'  SFX: handoff note: {note.as_posix()}' in lines
+    assert '  VFX: wait: on SFX: Fit the gun; then Test it' in lines
+    assert not any(line.startswith('  VFX: handoff note') for line in lines), lines
+    assert ('  open now (at the merge): external jobs 1 (1), handover jobs 1 (1), log jobs 2 (2), next jobs 2 (2), '
+            'queued jobs 1 (1), request jobs 4 (3), asks 3 (3)') in lines, lines
+
+
+UNNAMED_FROM = ('--from', SID_B[:8], '--from', SID_C[:8], '--note', NOTE)
+
+
+def test_check_names_an_untitled_source_as_the_fold_did(tmp_path, monkeypatch, capsys):
+    """A source with no title and no registered name, merged by its id start: its set-aside jobs found under the
+    fold's own name for it; the id start shown nowhere (T10 review I1)."""
+    merged(tmp_path, monkeypatch, capsys, current=('SFX request',), froms=UNNAMED_FROM, untitled=True)
+    with sessions._reading(project(tmp_path)) as conn:
+        aside = row_id(conn, 'SFX request')
+        assert [source['noted'] for source in store.merge_records(conn)[0].sources] == ['an unnamed session'] * 2
+    code, lines = check(tmp_path, capsys)
+    assert code == 0, lines
+    assert f'  an unnamed session: set aside: j{aside}' in lines
+    assert not any(SID_B[:8] in line or SID_C[:8] in line for line in lines), lines
+
+
+def test_check_lists_shared_label_set_aside_jobs_once(tmp_path, monkeypatch, capsys):
+    """Two unnamed sources share the fold's name: their set-aside jobs listed once, under it (T10 review m1)."""
+    merged(tmp_path, monkeypatch, capsys, current=('SFX request', 'VFX log'), froms=UNNAMED_FROM, untitled=True)
+    with sessions._reading(project(tmp_path)) as conn:
+        jobs = sorted((row_id(conn, 'SFX request'), row_id(conn, 'VFX log')))
+    code, lines = check(tmp_path, capsys)
+    assert code == 0, lines
+    aside = [line for line in lines if ': set aside: ' in line]
+    assert aside == [f'  an unnamed session: set aside: j{jobs[0]}, j{jobs[1]}'], lines
+
+
+def test_check_counts_an_orphan_once_across_records_as_the_board(tmp_path, monkeypatch, capsys):
+    """Two merges into one NEW, one plan item naming NEW that both records find: --check counts it once, as the
+    board does (T10 review m2)."""
+    folder = merged(tmp_path, monkeypatch, capsys)
+    merged_before(tmp_path, SID_A, ['Foley'], [SID_F])  # a second record into effects
+    data = read_coordinator(tmp_path)
+    data['plan'] = [*data.get('plan', []), {'id': 'p9', 'sessionId': SID_STRAY, 'name': 'effects', 'state': 'granted',
+                                            'tasks': 'j2'}]
+    sessions.write_coordinator(folder, data, AT)
+    code, lines = check(tmp_path, capsys)
+    stray = f'  orphan: coordinator plan p9: sessionId {SID_STRAY} resolves to no session'
+    assert lines.count(stray) == 2, lines  # each record's block names it
+    assert code == 1, lines
+    assert lines[-1] == 'check: 1 orphan, 0 running merged conversations'
+    assert ORPHANS in board_outputs(tmp_path).split(chr(10) + '---' + chr(10))[0].splitlines()
