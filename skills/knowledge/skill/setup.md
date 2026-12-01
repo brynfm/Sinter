@@ -13,7 +13,9 @@
    you can (grep the store for terms the project has struggled with).
 3. Keep it under ~25 lines (it loads every session). Show the draft to the user in a few lines, then write it.
 4. Existing structure stays: a rule file with `paths:` in any folder already counts as an area file, do not move
-   it. An existing routing doc (e.g. a KNOWLEDGE.md): its table becomes the project part; the old file then points
+   it. CLAUDE.md's index of them: one line per topic folder of `.claude/rules/areas/`, never one per area file or
+   section (this skill never edits CLAUDE.md; tell the user). An existing routing doc (e.g. a KNOWLEDGE.md): its
+   table becomes the project part; the old file then points
    at `.claude/rules/knowledge.md`.
 5. `knowledge.py check`.
 

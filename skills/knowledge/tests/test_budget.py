@@ -73,3 +73,48 @@ def test_budget_lines_print_after_errors_and_never_fail_the_check(write, project
     assert capsys.readouterr().out.splitlines() == [
         'budget: .claude/rules/areas/big.md: ~576 tokens, over the 400 one rule file may hold: rules only '
         '(history to docs/evidence/), split by subsystem']
+
+
+def index_text(lines: int) -> str:
+    return '# Project\n\n## Where facts live\n' + ''.join(
+        f'- `.claude/rules/areas/topic{number}.md`: section {number}, what it guards\n' for number in range(lines))
+
+
+def test_an_over_budget_claude_md_index_is_named_with_its_limit_constant(write, project):
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', index_text(budget.CLAUDE_INDEX_LINES + 1))
+    lines = budget.report(project, rule_tokens=100_000, read_tokens=100_000, always_tokens=100_000)
+    assert lines == [f'CLAUDE.md: {budget.CLAUDE_INDEX_LINES + 1} index lines pointing into rule files, over '
+                     f'CLAUDE_INDEX_LINES ({budget.CLAUDE_INDEX_LINES}): one line per topic folder of '
+                     '.claude/rules/areas/, never one per area file or section']
+
+
+def test_a_small_claude_md_index_gives_no_budget_line(write, project):
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', index_text(budget.CLAUDE_INDEX_LINES))
+    assert budget.report(project, rule_tokens=100_000, read_tokens=100_000, always_tokens=100_000) == []
+
+
+def test_prose_lines_that_name_no_rule_file_are_not_index_lines(write, project):
+    write('CLAUDE.md', '# Project\n' + 'a rule about the build, no rule file named\n' * 200)
+    assert budget.report(project, rule_tokens=100_000, read_tokens=100_000, always_tokens=100_000) == []
+
+
+def test_a_folder_line_counts_as_one_index_line(write, project):
+    rule(write, 'doctrine/a.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', '# P\n' + '- `.claude/rules/doctrine/`: all of it\n' * (budget.CLAUDE_INDEX_LINES + 1))
+    assert len(budget.report(project, rule_tokens=100_000, read_tokens=100_000, always_tokens=100_000)) == 1
+
+
+def test_the_index_budget_warns_through_check_and_leaves_the_exit_code(write, project, capsys):
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', index_text(120))
+    write('docs/knowledge/glossary.md', '# Glossary\n')
+    knowledge.main(['index'])
+    capsys.readouterr()
+    assert knowledge.main(['check']) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and out[0].startswith('budget: CLAUDE.md: 120 index lines') and 'CLAUDE_INDEX_LINES' in out[0]
+    write('CLAUDE.md', index_text(10))
+    assert knowledge.main(['check']) == 0
+    assert 'budget:' not in capsys.readouterr().out

@@ -21,12 +21,29 @@ CHARS_PER_TOKEN = 3.5  # markdown thick with code names: shorter tokens than pro
 RULE_FILE_TOKENS = 3_000  # one rule file
 READ_TOKENS = 6_000  # every rule file one file read pulls in
 ALWAYS_TOKENS = 5_000  # CLAUDE.md + rule files without paths:, in every session
+CLAUDE_INDEX_LINES = 25  # CLAUDE.md lines pointing into rule files; one line per topic folder keeps far under it (j239)
 WORST_READS = 5
 WILD = re.compile(r'[*?{]')
 
 
 def tokens(text: str) -> int:
     return round(len(text) / CHARS_PER_TOKEN)
+
+
+def index_lines(root: Path, rules: list) -> int:
+    """CLAUDE.md's index part (j239): its lines naming a `paths:` rule file or the folder holding one. Per-section
+    indexes reached 120 lines (11.7 KB) loaded into every session; the area files load by `paths:` already."""
+    claude_md = root / 'CLAUDE.md'
+    if not claude_md.is_file():
+        return 0
+    needles: set[str] = set()
+    for rule in rules:
+        if rule.paths is not None:
+            needles.add(rule.path)
+            folder = rule.path.rsplit('/', 1)[0] + '/'
+            if folder != '.claude/rules/':
+                needles.add(folder)
+    return sum(1 for line in read_text(claude_md)[0].splitlines() if any(needle in line for needle in needles))
 
 
 def _convert(pattern: str) -> str:
@@ -113,4 +130,9 @@ def report(root: Path, rule_tokens: int | None = None, read_tokens: int | None =
         noun = 'rule file' if len(unscoped) == 1 else 'rule files'
         lines.append(f'always loaded: CLAUDE.md + {len(unscoped)} {noun} without paths:, ~{always:,} tokens, '
                      f'over {always_tokens:,}')
+    indexed = index_lines(root, rules)
+    if indexed > CLAUDE_INDEX_LINES:
+        lines.append(f'CLAUDE.md: {indexed} index lines pointing into rule files, over CLAUDE_INDEX_LINES '
+                     f'({CLAUDE_INDEX_LINES}): one line per topic folder of .claude/rules/areas/, never one per '
+                     'area file or section')
     return lines

@@ -5,13 +5,16 @@ Route by who needs it, and when:
 | What | Store |
 |---|---|
 | A mistake any session could make, whatever it works on | `CLAUDE.md` (sparingly: it loads every session) |
-| A mistake made while working in one area | `.claude/rules/areas/<area>.md` + one index line in CLAUDE.md |
+| A mistake made while working in one area | `.claude/rules/areas/<area>.md`; CLAUDE.md index = one line per topic folder, never one per area file or section |
 | Researched fact, best practice, chosen practice, analysis finding | library note `docs/knowledge/<topic>.md` |
 | An owner decision (picks, approves, rejects, sets direction; "not building X") | decision note: `python <skill folder>/knowledge.py decide` -> `docs/knowledge/decisions/<date>-<slug>.md` |
 | A project word a session could misread | `docs/knowledge/glossary.md` |
 | Proof bulk (measurements, A/B runs, captures) | `docs/evidence/<slug>.md`, linked from its rule |
 | How the agent works with the user | Claude memory; never project facts |
 | A store the project part names (status docs, queues) | there |
+
+Fold into an existing section first. A new section or file only for a mistake a session could make and not detect,
+that no existing section covers. One or two lines per mistake, not an essay.
 
 Steps:
 1. Say the store and why, in one line.

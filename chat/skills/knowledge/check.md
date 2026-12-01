@@ -1,7 +1,8 @@
 # check: is the knowledge still true?
 
 1. `python <skill folder>/knowledge.py check`. Fix structural errors you caused; report the rest. `budget:` lines = rule files costing
-   every reader too much context: trim, narrow `paths:` or split (capture.md, area rule), or report.
+   every reader too much context: trim, narrow `paths:` or split (capture.md, area rule), or report. A CLAUDE.md
+   index line (limit: `CLAUDE_INDEX_LINES`, knowledge_budget.py): merge to one line per topic folder.
 2. Semantic pass, bounded to: notes `check` lists as stale, notes the user names, notes the current work relies on.
    Never the whole library; never re-research a note nothing relies on.
 3. Per note: re-read its sources (web: fetch the page; local: what changed since `checked`).

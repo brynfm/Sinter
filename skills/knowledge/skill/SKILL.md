@@ -10,7 +10,7 @@ project's other stores):
 
 | Path | Holds |
 |---|---|
-| `CLAUDE.md` | project rules + one index line per area file (this skill never edits it) |
+| `CLAUDE.md` | project rules + one line per topic folder of `.claude/rules/areas/` (this skill never edits it) |
 | `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
 | `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
 | `docs/knowledge/glossary.md` | project words, one line each |
@@ -27,7 +27,7 @@ project:
 - `knowledge.py show PATH [--section HEADING]`: one note or one section; a file over 150 lines or without frontmatter prints its headings instead; `STALE (...)` first when stale.
 - `knowledge.py index`: regenerate INDEX.md.
 - `knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `warn:` and `budget:` lines
-  (rule files that load too much context, an old standard part) never fail.
+  (rule files or a CLAUDE.md index that load too much context, an old standard part) never fail.
 - `knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.
 
 Read the mode file for the job, only that one:
