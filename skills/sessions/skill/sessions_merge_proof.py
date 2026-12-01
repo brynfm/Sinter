@@ -145,7 +145,7 @@ def _name_orphans(conn: store.Connection, record: store.MergeRecord, reading: _R
             for where, field, name in named if _folded(name) in retired]
 
 
-def _orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading) -> list[str]:
+def _record_orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading) -> list[str]:
     """Spec M10's three orphan kinds for one record. Retired: its names no live session goes by."""
     retired = {_folded(name) for name in record.names} - reading.live
     return (_reference_orphans(conn, record) + _key_orphans(conn, record, reading, retired | {_folded(record.new_name)})
@@ -165,8 +165,8 @@ def _spaces_of(conn: store.Connection) -> tuple[Space, ...]:
         return ()
 
 
-def _read(conn: store.Connection, records: list[store.MergeRecord], data: object, spaces: tuple[Space, ...],
-          live: set[str] | None) -> _Reading:
+def _proof_reading(conn: store.Connection, records: list[store.MergeRecord], data: object, spaces: tuple[Space, ...],
+                   live: set[str] | None) -> _Reading:
     """One reading for `records`' proofs. Live: has_file 1 rows not a merged conversation, by sessions.name, plus
     `live` (the directory's names, titles included, from a caller that holds it)."""
     merged = {sid for each in records for source in each.sources for sid in source['ids']}
@@ -191,11 +191,11 @@ def db_proof(conn: store.Connection, record: store.MergeRecord, before: dict | N
     a plan item named NEW under that id is the target's, never an orphan)."""
     with store.classified(conn.path):
         lines = _count_lines(conn, record.target, before) if before is not None else []
-        reading = _read(conn, [*store.merge_records(conn), record],
+        reading = _proof_reading(conn, [*store.merge_records(conn), record],
                         data if data is not None else store.read_coordinator(conn),
                         _spaces_of(conn) if before is None else (), live)
         reading = replace(reading, known=reading.known | frozenset(known))
-        return lines + _orphans(conn, record, reading)
+        return lines + _record_orphans(conn, record, reading)
 
 
 def merge_orphan_count(conn: store.Connection, live: set[str] | None = None) -> int:
@@ -206,9 +206,9 @@ def merge_orphan_count(conn: store.Connection, live: set[str] | None = None) -> 
         if not store._has_merges(conn):
             return 0
         records = store.merge_records(conn)
-        reading = _read(conn, records, store.read_coordinator(conn), _spaces_of(conn), live)
+        reading = _proof_reading(conn, records, store.read_coordinator(conn), _spaces_of(conn), live)
         return len({line for record in records if store.conversation_of(conn, record.target, kept=True) is not None
-                    for line in _orphans(conn, record, reading)})
+                    for line in _record_orphans(conn, record, reading)})
 
 
 def live_names(directory: Directory) -> set[str]:

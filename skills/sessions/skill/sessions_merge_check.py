@@ -1,7 +1,8 @@
 """merge --check (j219, spec 2026-11-30 M8, M10): every merge record checked on the committed database: its orphans,
 the target's open counts now beside the parties' at the merge, a rename still pending, retired names left in files,
 each source's stored note, wait, doing, stuck line and set-aside jobs; then running merged conversations, spaces with
-no session, records whose target has no row (T3-M4: listed only). Reads only: no write transaction, no file written.
+no session, records whose target has no row (T3-M4) and retired names whose record is unreadable (T1-M7): listed
+only. Reads only: no write transaction, no file written.
 Exit 1 on an orphan or a running merged conversation. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ STORED = '  {source}: {what}: {text}'
 RUNNING = 'running merged conversation {short}: {note}'
 EMPTIED = 'space {space}: no session left'
 LEFTOVER = 'merge {id}: target row {target} has no session: record left over (names {names}); listed only'
+UNREADABLE = 'merge {id}: record unreadable (names {names}); listed only'
 CLEAN = 'check: clean'
 SUMMARY = 'check: {orphans}, {running}'
 
@@ -113,6 +115,18 @@ def _record_lines(config: Path, project: Path, conn: store.Connection, record: s
     return lines + _stored_lines(conn, record), orphans
 
 
+def _unreadable_lines(conn: store.Connection, records: list[store.MergeRecord]) -> list[str]:
+    """Retired names whose merge no reader takes (a damaged or hand-edited `merges` row, or none): listed only
+    (T1-M7). They still resolve to their target; the export leaves them out."""
+    readable = {record.id for record in records}
+    held: dict[int, list[str]] = {}
+    with store.classified(conn.path):
+        for row in conn.execute('SELECT merge_id, name FROM merged_sessions ORDER BY rowid'):
+            if row['merge_id'] not in readable:
+                held.setdefault(row['merge_id'], []).append(row['name'])
+    return [UNREADABLE.format(id=number, names=', '.join(names)) for number, names in held.items()]
+
+
 def _running_lines(directory: Directory) -> list[str]:
     return [RUNNING.format(short=row.session_id[:8], note=row.note) for row in directory.running if row.merged_into]
 
@@ -128,7 +142,8 @@ def run_merge_check(root: Path, env: Mapping[str, str], now: datetime) -> int:
     orphans: set[str] = set()
     with _reading(caller.root) as conn:
         records = [] if conn is None or not store._has_merges(conn) else store.merge_records(conn)
-        if conn is None or not records:
+        unreadable = [] if conn is None or not store._has_merges(conn) else _unreadable_lines(conn, records)
+        if conn is None or not (records or unreadable):
             print(NO_MERGES)
             return 0
         newest = {record.target: record.id for record in records}  # an older merge's new name may be renamed since
@@ -140,6 +155,7 @@ def run_merge_check(root: Path, env: Mapping[str, str], now: datetime) -> int:
             orphans.update(found)
         lines += [LEFTOVER.format(id=record.id, target=record.target, names=', '.join(record.names) or 'none')
                   for record in records if store.conversation_of(conn, record.target, kept=True) is None]
+        lines += unreadable
     running = _running_lines(directory)
     lines += running
     lines += [EMPTIED.format(space=space.name) + (f" (folders {', '.join(space.folders)})" if space.folders else '')

@@ -97,3 +97,12 @@ test('a refusal says only what it knows: no idle time, no prompt size, no name',
   expect(coldRefusal(reach({ name: null }), 3).startsWith('that session is cold (idle 120 min, 150k context):')).toBe(true)
   expect(coldRefusal(reach({ context: 149_600 }), 3)).toContain('150k context')
 })
+
+test("a retired name's refusal says it merged into its target, never that the target is cold (j219 P8)", () => {
+  const merged = reach({ name: 'guns', why: 'merged into guns', cold: false, idleMinutes: null, context: null })
+  expect(coldRefusal(merged, 17)).toBe(
+    'that session is merged into guns: not sent; filed as j17 in its queue. Need the result? sessions.py wait ' +
+      '--on 73239255 --job "<the job, one line>" --then "<what you will do with the answer>"; the coordinator decides when to wake it.',
+  )
+  expect(coldRefusal({ ...merged, cold: true, idleMinutes: 120 }, 17)).not.toContain('cold')
+})

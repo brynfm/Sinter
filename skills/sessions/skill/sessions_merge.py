@@ -319,9 +319,10 @@ def _row_names(conn: store.Connection, directory: Directory) -> dict[int, str]:
 
 def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], new_name: str,
                 others: Mapping[int, str]) -> tuple[list[str], int | None]:
-    """Waits and stuck lines (spec M3, R14, R15): between parties dissolved; a non-party's on a source -> NEW; a
-    source's own on a non-party carried when the target has none, else stored. Also the row of the source whose wait
-    is carried, None for none: the one decision apply folds by (`fold_source`'s carry_wait, T8 review I1)."""
+    """Waits and stuck lines (spec M3, R14, R15): between parties dissolved, the target named NEW as the fold names
+    it (T8-m12); a non-party's on a source -> NEW; a source's own on a non-party carried when the target has none,
+    else stored. Also the row of the source whose wait is carried, None for none: the one decision apply folds by
+    (`fold_source`'s carry_wait, T8 review I1)."""
     rows = {party.row: party for party in (target, *sources)}
     by_id = {sid: party for party in rows.values() for sid in party.ids}
     lines: list[str] = []
@@ -334,7 +335,7 @@ def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], n
     for wait in waits:
         waiter, on = rows.get(wait['session']), rows.get(wait['on_session']) or by_id.get(wait['on_id'])
         if waiter is not None and on is not None and waiter is not on:
-            lines.append(DISSOLVED.format(name=on.name))
+            lines.append(DISSOLVED.format(name=new_name if on is target else on.name))
         elif waiter is None and on is not None and on is not target:
             lines.append(f"{others.get(wait['session'], '?')}'s wait on {on.name} -> {new_name}")
         elif waiter is not None and waiter is not target and on is None:
@@ -345,7 +346,7 @@ def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], n
     for line in stuck:
         holder, on = rows.get(line['session']), by_id.get(line['stuck_on'])
         if holder is not None and on is not None and holder is not on:
-            lines.append(DISSOLVED.format(name=on.name))
+            lines.append(DISSOLVED.format(name=new_name if on is target else on.name))
         elif holder is None and on is not None and on is not target:
             lines.append(f"{others.get(line['session'], '?')}'s stuck line on {on.name} -> {new_name}")
     return lines, carried_row
