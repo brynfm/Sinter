@@ -13,8 +13,8 @@ Route by who needs it, and when:
 | How the agent works with the user | Claude memory; never project facts |
 | A store the project part names (status docs, queues) | there |
 
-Fold into an existing section first. A new section or file only for a mistake a session could make and not detect,
-that no existing section covers. One or two lines per mistake, not an essay.
+Fold into an existing section first. A new section only for a cross-area mistake a session could make and not
+detect. One or two lines per mistake, not an essay.
 
 Steps:
 1. Say the store and why, in one line.

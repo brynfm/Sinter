@@ -62,5 +62,5 @@ def test_claude_md_index_is_one_line_per_topic_folder_and_capture_folds_first():
     capture = (SKILL / "capture.md").read_text(encoding="utf-8")
     assert "one line per topic folder" in skill and "one line per topic folder" in capture
     assert "never one per area file or section" in capture
-    assert "Fold into an existing section first" in capture and "not detect" in capture
+    assert "Fold into an existing section first" in capture and "cross-area mistake" in capture
     assert "index line per area file" not in skill + capture
