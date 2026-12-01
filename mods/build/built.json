@@ -11,7 +11,7 @@
       }
     },
     "coordinator/dashboard/app.js": {
-      "sha256": "ae4eb3e9c6f312be9640bb572c1c57bc01622460146419ab4f574466e3b97ef6",
+      "sha256": "ba55128f9d91ca78c96f766187efda77e154a7a850a102049ef17d5c4fc891da",
       "inputs": {
         "build/build.mts": "7f87e03fa20d1f3fc1674c43f9b5f54e8e521122c79c873b06fca1d758a4bdd0",
         "build/lib.mts": "031b126bc1219d51ed26c6eb4e3e52e9fe4317107620b4e43d16b1ad44075953",
@@ -23,7 +23,7 @@
         "coordinator/dashboard/jobs.ts": "e9c3ddddede30ed0a206ec66b4f9fe1d9a5e88a7d4c1fab7146287526a10d9cd",
         "coordinator/dashboard/needs.ts": "e8ea567e5dad0858d4ac07ef9ab7466a8fc4755b1613823cdc211a05ff2bb789",
         "coordinator/dashboard/render.ts": "c662b8f5d286a4b6759ffdc8c393185b0bdf8ca201c47ad0ef595f734d1dadeb",
-        "coordinator/dashboard/sessions.ts": "b21e2536744c9a17a2a5baa08375060069fefac2d13502cab47fb6f2b54ec757",
+        "coordinator/dashboard/sessions.ts": "4a64758b8126a5f4f7061ff354eda1d7bbaa59496cae3fe2923569975d94eaf4",
         "coordinator/dashboard/tokens.ts": "8755bde539b90182f7eac0fcc39c837068446d477cb98a35b94cc0a9c4589d26",
         "coordinator/dashboard/tsconfig.json": "85c1cebf04d39cdb5691634a89b03e3d531831b05fd5fd871bde141fe9948075",
         "coordinator/dashboard/types.ts": "282602be03301af2d88d2d320df53b38345f21b5367e29a26c853edd0047c0e4",

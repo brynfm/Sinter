@@ -27,6 +27,7 @@ AG_HEADING = 'Antigravity ({count}, outside Claude Code: grant, queue, send --to
 # spec D4: no message to send it; its next model call (the user's next message, or later in a turn) reads its backlog
 GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it sees it at its next turn.'
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
+SEEN_GRACE = timedelta(minutes=1)  # a seenAt this far ahead of now is a clock a little ahead; further: never seen
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,6 +80,18 @@ def chat_state(state_dir: Path, row_id: str, project: Path) -> ChatState:
     return ChatState(data['project'], seen if isinstance(seen, str) else None, data.get('busy') is True)
 
 
+def _bounded(state: ChatState, now: datetime) -> ChatState:
+    """B3a-M2: a seenAt out of datetime's range (OverflowError) or past now + SEEN_GRACE reads as never seen: else the
+    listing crashes or the chat reads busy for good."""
+    try:
+        moment = _parse_moment(state.seen_at)
+    except OverflowError:
+        moment = None
+    if state.seen_at is not None and (moment is None or moment > now + SEEN_GRACE):
+        return dataclasses.replace(state, seen_at=None, busy=False)
+    return state
+
+
 def _seen_age(state: ChatState, now: datetime) -> timedelta | None:
     moment = _parse_moment(state.seen_at)
     return None if moment is None else max(now - moment, timedelta(0))
@@ -117,7 +130,7 @@ def ag_rows(project: Path, env: Mapping[str, str], now: datetime,
     state_dir = ag_state_dir(env)
     rows = []
     for file in bound:
-        state = chat_state(state_dir, file.session_id, project)
+        state = _bounded(chat_state(state_dir, file.session_id, project), now)
         doing = _one_line(store.sanitize(file.status.doing)) if file.status is not None else ''
         stuck = _one_line(store.sanitize(file.status.stuck)) if file.status is not None else ''
         rows.append(AgRow(name=file.name or '', session_id=file.session_id, status=doing or None,

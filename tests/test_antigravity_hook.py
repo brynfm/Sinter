@@ -175,11 +175,13 @@ def work_line(number):
 
 
 def tree(top, skip=None):
-    """Every file under `top` (but `skip`): its bytes' size and its mtime."""
+    """Every folder and file under `top` (but `skip`): a file's bytes' size and its mtime (B5-M9: folders too)."""
     found = {}
-    for dirpath, _, files in os.walk(top):
+    for dirpath, folders, files in os.walk(top):
         if skip is not None and Path(dirpath).resolve().is_relative_to(skip.resolve()):
             continue
+        found.update((str(Path(dirpath) / name), 'folder') for name in folders
+                     if skip is None or not (Path(dirpath) / name).resolve().is_relative_to(skip.resolve()))
         for name in files:
             path = Path(dirpath) / name
             info = path.stat()
@@ -706,3 +708,111 @@ def test_subagent_gap_said_in_briefing_and_skill():
     skill = (ROOT / 'harness' / 'antigravity' / 'skills' / 'cide-inbox' / 'SKILL.md').read_text(encoding='utf-8')
     for text in (sessions_ag.BRIEFING, skill):
         assert "a subagent's writes are not checked either: never have one write those paths" in ' '.join(text.split())
+
+
+def test_long_path_prefixes_judged():
+    """B6-M1: a long-path or device prefix names the same place: a protected name under it is denied."""
+    for target in (win('//?/C:/work/Acme/.claude/settings.json'), win('//./C:/work/Acme/CLAUDE.md'),
+                   '//?/c:/work/acme/.git/config', win('//?/C:/work/Acme/src/../.agents/x')):
+        assert refused(win(WIN_ROOT), target, 'win32') is not None, target
+    assert refused(win('//?/C:/work/Acme'), win('C:/work/Acme/CLAUDE.md'), 'win32') is not None  # a prefixed root
+    assert refused(win('//srv/share/Acme'), win('//?/UNC/srv/share/Acme/CLAUDE.md'), 'win32') is not None
+    for target in (win('//?/D:/work/Acme/CLAUDE.md'), win('//?/C:/work/Other/CLAUDE.md'),
+                   win('//?/C:/work/Acme/src/x.md')):
+        assert refused(win(WIN_ROOT), target, 'win32') is None, target
+
+
+def test_relative_target_joins_the_chat_cwd(joined, tmp_path):
+    """B6-M3: a relative path joins the chat's cwd (its workspace may be a subfolder of the project), else the
+    project."""
+    def relative(target, cwd):
+        given = {**tool_payload(tmp_path, target), 'cwd': cwd}
+        if cwd is None:
+            del given['cwd']
+        return ag_hook.reply('PreToolUse', given, hook_env(tmp_path), tmp_path, NOW, own_prefix(tmp_path))
+
+    sub = str(joined / 'src')
+    denied(relative('../CLAUDE.md', sub))
+    denied(relative('../.claude/settings.json', sub))
+    assert relative('notes.md', sub) == ''
+    denied(relative('.claude/settings.json', None))
+    assert refused(win(WIN_ROOT), win('../CLAUDE.md'), 'win32') is None  # no base: joins the project, outside it
+    assert ag_hook.protected_refusal(PureWindowsPath(win(WIN_ROOT)), 'write_file', {'Path': win('../CLAUDE.md')},
+                                     platform='win32', base=win('C:/work/Acme/src')) is not None
+    assert ag_hook.protected_refusal(PurePosixPath(POSIX_ROOT), 'write_file', {'Path': '../.git/config'},
+                                     platform='linux', base='/work/Acme/lib') is not None
+
+
+def test_tool_write_allowed_when_the_database_is_locked_or_another_schema(joined, tmp_path):
+    """B6-M5: PreToolUse fails open: a protected write goes through when the binding cannot be read."""
+    target = str(joined / '.claude' / 'settings.json')
+    denied(tool_call(tmp_path, target))
+    other = sqlite3.connect(database(tmp_path), isolation_level=None)
+    try:
+        other.execute('BEGIN EXCLUSIVE')
+        started = time.monotonic()
+        assert tool_call(tmp_path, target) == ''
+        assert time.monotonic() - started < 1
+    finally:
+        other.execute('ROLLBACK')
+        other.close()
+    other = sqlite3.connect(database(tmp_path))
+    other.execute(f'PRAGMA user_version = {ag_hook.SCHEMA_EXPECTED + 1}')
+    other.commit()
+    other.close()
+    assert tool_call(tmp_path, target) == ''
+
+
+def test_binding_reads_the_row_or_none(joined, tmp_path):
+    """B5-M4: binding() (the PreToolUse check's): bound, unbound, no database; the unused pending() is gone."""
+    with sessions._reading(joined) as conn:
+        key = store.key_of(conn, ROW_A)
+    assert ag_hook.binding(database(tmp_path), ROW_A, ag_hook.DB_TIMEOUT_S) == ag_hook.Binding(NAME, key)
+    assert ag_hook.binding(database(tmp_path), 'ag-other', ag_hook.DB_TIMEOUT_S) is None
+    assert ag_hook.binding(tmp_path / 'missing.db', ROW_A, ag_hook.DB_TIMEOUT_S) is None
+    assert not (tmp_path / 'missing.db').exists()
+    assert not hasattr(ag_hook, 'pending')
+
+
+def test_own_started_job_is_not_new_on_a_later_day(joined, tmp_path):
+    """B5-M3: a job made and started between two calls is the chat's current job: never '1 new' the next day."""
+    call(tmp_path)
+    first = job(joined, 'Map the hull')
+    grant(joined, 1, f'j{first}')
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    assert call(tmp_path) == ''
+    grant(joined, 1, f'j{first}', id='2026-10-07T09:00:00Z')
+    assert call(tmp_path, now=NOW + timedelta(days=1)) == ''
+
+
+def test_work_line_none_once_the_grant_is_used_up(joined, tmp_path):
+    """B5-M6: a grant of one naming two jobs: once go spends it, no work line for the second."""
+    call(tmp_path)
+    first, second = job(joined, 'Map the hull'), job(joined, 'Paint the hull')
+    call(tmp_path)
+    grant(joined, 1, f'j{first} j{second}')
+    assert shown(call(tmp_path)) == work_line(first)
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    assert call(tmp_path) == ''
+
+
+def test_command_prefix_copy_equal(tmp_path):
+    """B5-M5: the hook's command_prefix reads every sample as sessions_ag.command_prefix does."""
+    samples = [json.dumps({'prefix': PREFIX}).encode(), json.dumps({'prefix': '  python x.py  '}).encode(),
+               json.dumps({'prefix': PREFIX}).encode('utf-8-sig'), json.dumps({'prefix': 'a' + chr(7) + 'b'}).encode(),
+               json.dumps({'prefix': 'a' + chr(10) + 'b'}).encode(), json.dumps({'prefix': '   '}).encode(),
+               json.dumps({'prefix': 5}).encode(), json.dumps(['prefix']).encode(), b'not json',
+               bytes([0xFF, 0xFE]), None]
+    for number, sample in enumerate(samples):
+        path = tmp_path / f'prefix-{number}.json'
+        if sample is not None:
+            path.write_bytes(sample)
+        assert ag_hook.command_prefix(path) == sessions_ag.command_prefix(path), sample
+    assert ag_hook.command_prefix(tmp_path / 'prefix-0.json') == PREFIX
+
+
+def test_tree_sees_empty_folders(tmp_path):
+    """B5-M9: the write check's snapshot counts folders: a hook making an empty folder outside its state fails it."""
+    before = tree(tmp_path)
+    (tmp_path / 'made').mkdir()
+    assert tree(tmp_path) != before

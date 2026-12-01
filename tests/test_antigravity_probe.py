@@ -461,7 +461,7 @@ def test_sandbox_probe_name_clash_is_an_error_not_a_delete(tmp_path, monkeypatch
     checks = (sandbox_probe.Check('lock', 'lock', lambda p: roles),)
     assert by_label(sandbox_probe.run(paths, checks)) == {'lock': 'error:FileExistsError'}
     assert clash.read_text(encoding='utf-8') == 'KEEP'
-    assert sandbox_probe.run_token.__name__ == '<lambda>'  # the patched name is the one the run reads
+    assert [path.name for path in roles.iterdir()] == [clash.name]  # B1-N3: nothing else made, nothing taken
 
 
 def test_sandbox_probe_names_differ_per_run():

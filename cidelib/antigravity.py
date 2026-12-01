@@ -32,11 +32,16 @@ PREFIX_UNSAFE = ('The Antigravity command prefix {prefix} holds {character}: Ant
                  '_ . / : - and ~ past its first character. Set "python" in the machine list to an interpreter path made '
                  'of those (an 8.3 short name avoids a space), and keep the Claude config path to them too. Until then no '
                  'part of this plugin installs, its command guard included. Nothing was written.')
-CLAUDE_COPY_DUE = ('{state} ({path}): run the Claude install after this one (cide.py install --machine {name} '
-                   '--harness claude --apply), which copies it there.')
+CLAUDE_COPY_DUE = ('{state} ({path}): run the Claude install after this one (cide.py install {machine}--harness claude '
+                   '--apply), which copies it there.')
 CLAUDE_COPY_MISSING = 'The Claude tree has no copy of this command prefix yet'
+# B7-R2: a Claude install ran from a list without the sessions skill: "run the Claude install" would copy nothing
+CLAUDE_COPY_NO_SKILL = ("The Claude tree has no sessions skill ({path}): Antigravity's board commands run its sessions.py, "
+                        'and the Claude install copies this command prefix only beside it. Add sessions to the skills of '
+                        'the Claude machine list, then run the Claude install (cide.py install {machine}--harness claude '
+                        '--apply).')
 PLUGIN_HOOK_DUE = ("The Antigravity plugin's board hook ({path}) differs from this CIDE's: run the Antigravity "
-                   'install too (cide.py install --machine {name} --harness antigravity --apply), or its chats lose '
+                   'install too (cide.py install {machine}--harness antigravity --apply), or its chats lose '
                    'the board, their notices and the protected-path guard at the next sessions database change.')
 APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File access read path: {read}')  # spec Approvals
 CLAUDE_COPY_DIFFERS = "The Claude tree's copy of this command prefix differs"
@@ -219,12 +224,14 @@ def with_claude_prefix_copy(ctx, wants: dict) -> dict:
     return out
 
 
-def _list_name(data: Path) -> str:
-    """The machine list name the record under `data` was installed from; 'NAME' when it says none."""
+def _machine_flag(data: Path) -> str:
+    """`--machine <list> ` for the record under `data`; `--machine NAME ` when it names none; '' for a local list
+    (B7-R2: a recorded local list needs no flag, as cide.py's own `Write it:` line)."""
     try:
-        return planning.load_record(data).machine or 'NAME'
+        name = planning.load_record(data).machine or 'NAME'
     except (Refusal, OSError, TypeError, ValueError):  # a damaged record: the line still prints
-        return 'NAME'
+        name = 'NAME'
+    return '' if name == config.LOCAL else f'--machine {name} '
 
 
 def claude_copy_lines(ctx, items: list) -> list[str]:
@@ -240,8 +247,11 @@ def claude_copy_lines(ctx, items: list) -> list[str]:
         live = None
     if planned is None or live == planned:
         return []
+    machine, skill = _machine_flag(claude_config), claude_config / SESSIONS_SKILL_FILE
+    if planning.record_path(claude_config).exists() and not skill.is_file():
+        return [CLAUDE_COPY_NO_SKILL.format(path=posix(skill), machine=machine)]
     return [CLAUDE_COPY_DUE.format(state=CLAUDE_COPY_MISSING if live is None else CLAUDE_COPY_DIFFERS,
-                                   path=posix(path), name=_list_name(claude_config))]
+                                   path=posix(path), machine=machine)]
 
 
 def plugin_hook_lines(ctx) -> list[str]:
@@ -260,7 +270,7 @@ def plugin_hook_lines(ctx) -> list[str]:
         live = path.read_bytes()
     except OSError:
         live = None
-    return [] if live == repo else [PLUGIN_HOOK_DUE.format(path=posix(path), name=_list_name(data))]
+    return [] if live == repo else [PLUGIN_HOOK_DUE.format(path=posix(path), machine=_machine_flag(data))]
 
 
 def approval_lines(items: list) -> list[str]:

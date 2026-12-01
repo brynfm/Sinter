@@ -487,3 +487,16 @@ def test_board_json_antigravity(tmp_path, monkeypatch):
     assert data['day']['working'] == 2  # guns cleared, the AG row cleared
     row = block(text)[1][0]
     assert 'quiet 2 h' in row and 'holds a place: cleared' in row
+
+
+def test_future_or_out_of_range_seen_at_is_never_seen(board, tmp_path):
+    """B3a-M2: a seenAt ahead of now (past the clock grace) or out of datetime's range reads as never seen: neither
+    busy for good nor a crashed listing."""
+    join(tmp_path)
+    for seen in (moment(NOW + timedelta(days=1)), '0001-01-01T00:00:00+01:00', '9999-12-31T23:59:59-01:00'):
+        chat_file(tmp_path, ROW_A, board, seenAt=seen, busy=True)
+        found = built(tmp_path)
+        assert [(row.seen_at, row.busy, row.quiet) for row in found.antigravity] == [(None, False, None)], seen
+        assert 'never seen' in block(sessions.format_directory(found))[1][0]
+    chat_file(tmp_path, ROW_A, board, seenAt=moment(NOW + timedelta(seconds=30)), busy=True)
+    assert built(tmp_path).antigravity[0].busy  # within the grace: a clock a little ahead

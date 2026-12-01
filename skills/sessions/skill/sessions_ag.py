@@ -488,7 +488,7 @@ def run_done(caller: AgCaller, now: datetime, job: str, note_file: str | None) -
             shown = owner_name(conn, caller.project, owner)
             filed = store.file_external(conn, owner, name, title_of(note), note, stamp)
             lines.append(NOTE_FILED.format(id=filed, owner=shown))
-        _clear_doing(conn, caller.row_id, title, stamp)
+        _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
         store.close_job(conn, number, 'done', stamp, 'session')
         following = _next_cleared(conn, pacing, key, now) if key is not None else None
     if following is not None:

@@ -1383,3 +1383,53 @@ def test_plugin_install_prints_the_prefix_and_the_read_path(tmp_path):
     for more in ((), ('--apply',)):
         code, out = plugin_install(world, *more)
         assert code == 0 and [line for line in out.splitlines() if line.startswith('Antigravity ')] == expected, out
+
+
+# -- j215 final fix pass, part B ----------------------------------------------------------------------------------------
+
+def test_plugin_install_names_a_local_claude_list_without_machine(tmp_path, monkeypatch):
+    """B7-R2: a Claude tree installed from its own list (recorded local) needs no --machine in the line."""
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    own = tmp_path / 'own.json'
+    own.write_text(json.dumps({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']}), encoding='utf-8')
+    assert plugin_install(world, '--apply')[0] == 0
+    code, out = world.run('install', '--harness', 'claude', '--machine-file', str(own), '--apply', now=NOW)
+    assert code == 0, out
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/opt/py/python3')  # Python moved
+    due = claude_install_due(plugin_install(world)[1])
+    assert len(due) == 1 and '(cide.py install --harness claude --apply)' in due[0], due
+
+
+def test_claude_install_names_a_local_plugin_list_without_machine(tmp_path):
+    """B7-R2: the hook line for an Antigravity plugin installed from its own list names no --machine either."""
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    own = tmp_path / 'mine.json'
+    own.write_text(json.dumps({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}), encoding='utf-8')
+    code, out = world.run('install', '--machine-file', str(own), '--harness', 'antigravity', '--apply', now=NOW)
+    assert code == 0, out
+    hook = plugin(world) / 'scripts' / 'ag_hook.py'
+    hook.write_bytes(hook.read_bytes() + b'# older\n')
+    code, out = claude_install(world)
+    lines = [line for line in out.splitlines() if line.startswith("The Antigravity plugin's board hook")]
+    assert code == 0 and len(lines) == 1 and '(cide.py install --harness antigravity --apply)' in lines[0], out
+
+
+def test_plugin_install_says_the_claude_list_lacks_the_sessions_skill(tmp_path):
+    """B7-R2: a Claude install ran from a list without the sessions skill: the line says so, never 'run the Claude
+    install after this one', which would copy nothing."""
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
+    assert claude_install(world, '--apply')[0] == 0
+    skill = (world.claude / 'skills' / 'sessions' / 'SKILL.md').as_posix()
+    told = (f"The Claude tree has no sessions skill ({skill}): Antigravity's board commands run its sessions.py, and "
+            'the Claude install copies this command prefix only beside it. Add sessions to the skills of the Claude '
+            'machine list, then run the Claude install (cide.py install --machine box --harness claude --apply).')
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and claude_install_due(out) == [] and told in out.splitlines(), out
