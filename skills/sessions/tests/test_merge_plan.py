@@ -1,5 +1,7 @@
 """Tests for merge's planner (j219 task 5, spec 2026-11-30 M1-M4, M7, M10, Rev 2.1 rulings): each refusal by its exact
 text, the retired names, the merged note, counts per party by origin, the plan id; the planner reads only."""
+import dataclasses
+
 import pytest
 
 import sessions
@@ -251,6 +253,34 @@ def test_an_untitled_source_records_no_id_start_name(tmp_path, monkeypatch):
     assert found.names == ['VFX']
 
 
+def test_an_untitled_source_leaves_no_id_start_in_the_files_or_the_note(tmp_path, monkeypatch):
+    """Final review I1: an untitled source's id start reaches neither the receiving space's former line, nor a rule
+    file's routing line, nor the target's note."""
+    board(tmp_path, monkeypatch, registered=None)
+    write_transcript(tmp_path, SID_B, b'')
+    agreement = with_spaces(tmp_path, Space('Game', 'the play.', ('effects', 'VFX')))
+    path = rules(tmp_path, f'Old mixes went to the {SID_B[:8]} session.\n')
+    found = plan(tmp_path, sources=(SID_B[:8], 'VFX'))
+    assert found.refusals == []
+    text = after(found, agreement)
+    assert 'former: VFX' in text and SID_B[:8] not in text
+    assert after(found, path) is None
+    assert found.note == f'{NOTE} (was VFX)'
+
+
+def test_an_untitled_target_leaves_no_id_start_in_the_files(tmp_path, monkeypatch):
+    """Final review I1: an untitled target goes by its id's start: never a former name nor a routing party."""
+    board(tmp_path, monkeypatch, titled=False)
+    agreement = with_spaces(tmp_path, Space('Game', 'the play.', ('SFX',)))
+    path = rules(tmp_path, f'Reviews go to the {SID_A[:8]} session.\n')
+    found = plan(tmp_path, new_name='fx')
+    assert found.refusals == []
+    text = after(found, agreement)
+    assert 'former: SFX; sound; VFX' in text and SID_A[:8] not in text
+    assert after(found, path) is None
+    assert found.target_name == SID_A[:8]  # the dry run still shows it so
+
+
 def batch_in(common):
     land_state.write_record(common, land_state.BatchRecord('plan.md', 1, 'ref', 'b', 'h', 's', []))
 
@@ -413,6 +443,32 @@ def test_rerun_names_leave_out_new(tmp_path, monkeypatch):
     found = plan(tmp_path, sources=['SFX2'])
     assert found.refusals == [] and found.new_name == 'sound2'
     assert found.names == ['SFX2']
+
+
+def test_rerun_refuses_a_name_other_than_the_records(tmp_path, monkeypatch):
+    """Final review Minor 4: the re-run writes files only, under the record's new name; `--name` naming another is
+    refused, the record's name in another case is taken as the record holds it."""
+    board(tmp_path, monkeypatch)
+    merged_before(tmp_path, SID_A, ['SFX2'], [SID_F], new_name='sound2')
+    assert plan(tmp_path, sources=['SFX2'], new_name='audio').refusals == [
+        'already merged under sound2: run it again without --name']
+    found = plan(tmp_path, sources=['SFX2'], new_name='Sound2')
+    assert found.refusals == [] and found.new_name == 'sound2'
+
+
+def test_plan_id_holds_paths_relative_to_the_board(tmp_path, monkeypatch):
+    """Final review Minor 6: the same plan read under another spelling of the board's root (a drive letter's case)
+    keeps its id."""
+    board(tmp_path, monkeypatch)
+    rules(tmp_path, 'Mixing goes to the SFX session.\n')
+    found = plan(tmp_path)
+    root, other = found.caller.root, tmp_path / 'elsewhere'
+    moved = dataclasses.replace(
+        found, caller=dataclasses.replace(found.caller, root=other),
+        files=dataclasses.replace(found.files, changes=[
+            dataclasses.replace(change, path=other / change.path.relative_to(root), repository=other)
+            for change in found.files.changes]))
+    assert found.files.changes and merge.plan_id_of(moved) == merge.plan_id_of(found)
 
 
 def test_rerun_names_leave_out_a_live_sessions_name(tmp_path, monkeypatch):

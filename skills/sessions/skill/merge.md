@@ -44,7 +44,8 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
    - Order: snapshot -> one transaction (re-check, counts, fold, proof; any failure -> `merge rolled back, nothing
      written:`) -> commit -> file writes.
    - File not written (changed since plan, I/O): merge stands; run printed dry run again (`already merged into this
-     session: ... (files only)`), apply its new plan.
+     session: ... (files only)`), apply its new plan, before the rename of step 7: after it the target's old name is
+     no party.
 5. Commit what apply lists under `commit the changed files (the merge commits none):`, per repository, by pathspec.
 6. `sessions.py merge --check`: every merge record: orphans, open counts now vs at merge, rename pending, mentions
    left, each source's stored note, wait, doing, stuck line, set-aside jobs; running merged conversations; spaces
@@ -79,8 +80,9 @@ Apply prints it under `undo, by hand:`; by hand only, user's word:
 1. Close every session of this project.
 2. Copy snapshot (`pre-merge-<target id>-<UTC stamp>.db`, path printed) over sessions.db: db writes after merge lost.
 3. Copy each file in `pre-merge-<target id>-<UTC stamp>/` back to its place; `manifest.json` lists path, pre hash,
-   post hash. Only where file's sha256 still = manifest's post; changed since = another session's work: leave it,
-   tell user.
+   post hash, planned hash. Only where file's sha256 still = manifest's post or planned; changed since = another
+   session's work: leave it, tell user. Entry `renames_kept`: image taken after first apply's write and another edit:
+   copying it back keeps that apply's renames.
 Snapshots never pruned. Commit restored files.
 
 ## Never

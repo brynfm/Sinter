@@ -207,7 +207,7 @@ def merge_orphan_count(conn: store.Connection, live: set[str] | None = None) -> 
             return 0
         records = store.merge_records(conn)
         reading = _read(conn, records, store.read_coordinator(conn), _spaces_of(conn), live)
-        return len({line for record in records if store.conversation_of(conn, record.target) is not None
+        return len({line for record in records if store.conversation_of(conn, record.target, kept=True) is not None
                     for line in _orphans(conn, record, reading)})
 
 

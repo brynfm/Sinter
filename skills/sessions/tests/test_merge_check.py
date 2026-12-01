@@ -169,6 +169,20 @@ def test_check_lists_a_record_whose_target_has_no_row(tmp_path, monkeypatch, cap
     assert files_of(tmp_path) == before
 
 
+def test_a_forgotten_targets_record_is_left_over(tmp_path, monkeypatch, capsys):
+    """Final review Minor 7: forget keeps the target's row with no record (has_file 0): its merge is left over, listed
+    only, and the resolver no longer takes the sources' ids for merged tabs nor NEW for the target."""
+    folder = merged(tmp_path, monkeypatch, capsys)
+    assert SID_B in sessions.merge_lookup(folder).ids
+    with sessions._writing(folder) as conn:
+        store.forget_session(conn, SID_A, '2026-10-06T21:00:00Z')
+    code, lines = check(tmp_path, capsys)
+    assert code == 0, lines
+    assert not any(line.startswith('merge 1 at ') for line in lines), lines
+    assert any(line.startswith('merge 1: target row ') and 'record left over' in line for line in lines), lines
+    assert sessions.merge_lookup(folder) == sessions.MergeLookup()
+
+
 def test_check_names_an_orphan_and_a_title_keeps_the_name_live(tmp_path, monkeypatch, capsys):
     folder = merged(tmp_path, monkeypatch, capsys)
     retire_owner(folder, 'VFX')

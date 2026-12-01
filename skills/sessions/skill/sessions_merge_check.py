@@ -133,13 +133,13 @@ def run_merge_check(root: Path, env: Mapping[str, str], now: datetime) -> int:
             return 0
         newest = {record.target: record.id for record in records}  # an older merge's new name may be renamed since
         for record in records:
-            if store.conversation_of(conn, record.target) is None:
+            if store.conversation_of(conn, record.target, kept=True) is None:  # forgotten: left over (Minor 7)
                 continue
             block, found = _record_lines(config, caller.root, conn, record, live, newest[record.target] == record.id)
             lines += block
             orphans.update(found)
         lines += [LEFTOVER.format(id=record.id, target=record.target, names=', '.join(record.names) or 'none')
-                  for record in records if store.conversation_of(conn, record.target) is None]
+                  for record in records if store.conversation_of(conn, record.target, kept=True) is None]
     running = _running_lines(directory)
     lines += running
     lines += [EMPTIED.format(space=space.name) + (f" (folders {', '.join(space.folders)})" if space.folders else '')

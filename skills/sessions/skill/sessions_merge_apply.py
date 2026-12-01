@@ -39,8 +39,8 @@ MERGED = 'merged {sources} into {new}:'
 NOTHING_LEFT = 'no file left to write'
 CHANGED = 'not written, changed since the plan: {path}'
 NOT_WRITTEN = 'not written: {path} ({error})'
-RERUN = 'run the dry run again for the files left, then apply its plan: {command}'
-MANIFEST_FAILED = 'manifest.json not updated ({error}): its post hashes are missing'
+RERUN = 'run the dry run again for the files left before /rename, then apply its plan: {command}'
+MANIFEST_FAILED = 'manifest.json not updated ({error}): its post hashes are missing; undo goes by its planned ones'
 PROMPT = 'first prompt, for a fresh window named {new}:'
 RENAME = '/rename {new}'
 OLDER = 'the snapshot can be a moment older than the merged state'
@@ -48,7 +48,9 @@ UNDO = 'undo, by hand:'
 UNDO_STEPS = ('  1. close every session of this project',
               '  2. copy {snapshot} over {database}: database writes made after the merge are lost',
               "  3. copy each file in {folder}/ back to its place (manifest.json lists them), only where the file's "
-              "sha256 still equals the manifest's post: one changed since holds another session's work")
+              "sha256 still equals the manifest's post or planned: one changed since holds another session's work")
+RENAMES_KEPT = ("     {path}: taken after the first apply wrote it and another session edited it (renames_kept): "
+                "copying it back keeps that apply's renames")
 COMMIT = 'commit the changed files (the merge commits none):'
 MANIFEST = 'manifest.json'
 BACKUP = 'backup'
@@ -89,9 +91,7 @@ def apply_merge(root: Path, env: Mapping[str, str], now: datetime, args: argpars
         lines = [MERGED.format(sources=', '.join(source.who.name for source in plan.sources), new=plan.new_name),
                  *(f'  {line}' for line in folded)]
     written, problems = _write_files(caller.root, plan.files.changes, snapshot.folder)
-    if not rerun:
-        _quietly(lambda: _drop_dashboard(caller.root, {sid for source in plan.sources
-                                                      for sid in source.record.get('ids') or ()}))
+    _quietly(lambda: _drop_dashboard(caller.root, _merged_ids(caller.root, plan.target_id)))
     lines += problems or ([NOTHING_LEFT] if rerun and not written else [])
     if any(not line.startswith('manifest') for line in problems):
         lines.append(RERUN.format(command=_dry_run(facts.script, args)))
@@ -160,17 +160,24 @@ def _record_snapshot(plan: MergePlan) -> _Snapshot:
 
 def _save_preimages(root: Path, changes: list[FileChange], folder: Path) -> None:
     """Each file's text as the plan read it, at its path under the board root; manifest.json: path, pre hash, post
-    (None until written). Re-run (review I2): a file the first apply wrote (post set) keeps its image and pre; one it
-    never wrote takes the bytes read now, so undo never takes back an edit another session made since."""
+    (None until written), planned (the planned after's hash, saved now: a write whose post never reached the manifest
+    still has a hash undo goes by; T9-m8). Re-run: a file whose bytes hash to its entry's post or planned is the first
+    apply's write: its image and pre stay, that hash becomes the post (review I2, T9-m8). One never written takes the
+    bytes read now, so undo never takes back an edit another session made since; so does one the first apply wrote
+    and another session edited since, marked `renames_kept`: the first apply's renames stay in it (T9-m7 ruling)."""
     entries = _manifest(folder)
     for change in changes:
         relative = _relative(root, change.path)
-        if (entries.get(relative) or {}).get('post') is not None:
+        entry, data = entries.get(relative) or {}, change.before.encode('utf-8')
+        now, planned = _sha(data), _sha(change.after.encode('utf-8'))
+        if now in {entry.get('post'), entry.get('planned')} - {None}:
+            entries[relative] = {**entry, 'post': now, 'planned': planned}
             continue
-        image, data = folder / relative, change.before.encode('utf-8')
+        image = folder / relative
         image.parent.mkdir(parents=True, exist_ok=True)
         _write_bytes(image, data)
-        entries[relative] = {'path': relative, 'pre': _sha(data), 'post': None}
+        entries[relative] = {'path': relative, 'pre': now, 'post': None, 'planned': planned,
+                             **({'renames_kept': True} if entry.get('post') is not None else {})}
     _write_manifest(folder, entries)
 
 
@@ -206,23 +213,31 @@ def _sha(data: bytes) -> str:
 def _transaction(caller: Caller, env: Mapping[str, str], now: datetime, args: argparse.Namespace, plan_id: str,
                  snapshot: _Snapshot) -> tuple[list[str], list[str]]:
     """The fold's lines and the failures; committed only with none, else rolled back. A Refusal or ValueError
-    (the plan and the rows disagree) is a failure; any other error rolls back and propagates."""
-    _claim(caller.root)
-    with _writing(caller.root) as conn:
-        try:
+    (the plan and the rows disagree) is a failure; any other error rolls back and propagates, and an error before the
+    commit (busy, disk full) removes the snapshot: its merge did not happen (final review Minor 1)."""
+    committed = False
+    try:
+        _claim(caller.root)
+        with _writing(caller.root) as conn:
             try:
-                with store.classified(conn.path):
-                    folded, failures = _fold(conn, caller, env, now, args, plan_id, snapshot)
-            except (Refusal, ValueError) as error:
-                folded, failures = [], [str(error)]
-            if failures:
-                store.rollback(conn)
-            else:
-                store.commit(conn)
-        except BaseException:
-            with contextlib.suppress(store.StoreError):
-                store.rollback(conn)
-            raise
+                try:
+                    with store.classified(conn.path):
+                        folded, failures = _fold(conn, caller, env, now, args, plan_id, snapshot)
+                except (Refusal, ValueError) as error:
+                    folded, failures = [], [str(error)]
+                if failures:
+                    store.rollback(conn)
+                else:
+                    store.commit(conn)
+                    committed = True
+            except BaseException:
+                with contextlib.suppress(store.StoreError):
+                    store.rollback(conn)
+                raise
+    except BaseException:
+        if not committed:
+            _discard(snapshot.made)
+        raise
     return folded, failures
 
 
@@ -311,7 +326,9 @@ def _write_files(root: Path, changes: list[FileChange], folder: Path) -> tuple[l
 
 
 def _write_bytes(target: Path, data: bytes) -> None:
-    """`data` whole: a temporary file in the same folder, flushed, then replaced onto `target` (its mode kept)."""
+    """`data` whole: a temporary file in the same folder, flushed, then replaced onto `target` (its mode kept). A link
+    is followed first: the file it names is written, the link stays one (final review Minor 3)."""
+    target = Path(os.path.realpath(target))
     descriptor, temp = tempfile.mkstemp(prefix=target.name + '.', suffix='.tmp', dir=target.parent)
     try:
         with os.fdopen(descriptor, 'wb') as handle:
@@ -332,6 +349,15 @@ def _quietly(call: Callable[[], None]) -> None:
         call()
     except Exception:  # noqa: BLE001 - best effort after the commit: the merge's result stands
         pass
+
+
+def _merged_ids(root: Path, target: int) -> set[str]:
+    """Every source id the target's merge records hold: the fold's former ids too, and a re-run after a crash finds
+    them (final review Minor 8)."""
+    with _reading(root) as conn:
+        records = store.merge_records(conn) if conn is not None else []
+    return {sid for record in records if record.target == target for source in record.sources
+            for sid in source.get('ids') or () if isinstance(sid, str)}
 
 
 def _drop_dashboard(root: Path, ids: set[str]) -> None:
@@ -373,7 +399,9 @@ def _undo(root: Path, snapshot: _Snapshot) -> list[str]:
     steps = [UNDO_STEPS[0], UNDO_STEPS[1].format(snapshot=snapshot.database.as_posix(),
                                                  database=(root / DATABASE).as_posix())]
     files = (snapshot.folder / MANIFEST).is_file()
-    return [UNDO, *steps, *([UNDO_STEPS[2].format(folder=snapshot.folder.as_posix())] if files else [])]
+    kept = sorted(path for path, entry in _manifest(snapshot.folder).items() if entry.get('renames_kept'))
+    return [UNDO, *steps, *([UNDO_STEPS[2].format(folder=snapshot.folder.as_posix())] if files else []),
+            *(RENAMES_KEPT.format(path=path) for path in kept)]
 
 
 def _commits(written: list[FileChange]) -> list[str]:

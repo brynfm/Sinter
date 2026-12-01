@@ -216,6 +216,18 @@ def test_export_merge_objects_hold_names_never_ids(tmp_path):
     assert (empty['merges'], empty['merged_sessions']) == ([], [])
 
 
+def test_export_reads_a_hand_edited_counts_key_as_no_party(tmp_path):
+    """T1-M6: a counts key of digits outside ASCII ('²' passes isdigit, int() raises): no party, the export runs."""
+    put_file(tmp_path, SID_A, 'Effects.', name='effects')
+    with sessions._writing(project(tmp_path)) as conn:
+        store.record_merge(conn, store.key_of(conn, SID_A), 'effects', 'plan01', 'snap.db',
+                           {'²': {'asks': 1}, '٣': {'asks': 2}}, [source((SID_D,))], ['SFX'], STAMP)
+    with sessions._reading(project(tmp_path)) as conn:
+        found = sessions.export_data(conn, NOW, None, None, False)
+    assert found['merges'][0]['counts'] == [{'party': None, 'counts': {'asks': 1}},
+                                            {'party': None, 'counts': {'asks': 2}}]
+
+
 def test_snapshot_holds_no_merge_ids_or_text(tmp_path):
     export_setting(tmp_path)
     assert cli(tmp_path, 'snapshot', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0

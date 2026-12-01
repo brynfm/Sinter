@@ -724,10 +724,11 @@ def merge_records(conn: Connection) -> list[MergeRecord]:
                         names=names.get(row['id'], [])) for row in rows if (parsed := _parsed(row)) is not None]
 
 
-def conversation_of(conn: Connection, session: int) -> str | None:
-    """A sessions row's conversation id; None when no such row."""
+def conversation_of(conn: Connection, session: int, kept: bool = False) -> str | None:
+    """A sessions row's conversation id; None when no such row, or with `kept` a row with no record (forget)."""
     with classified(conn.path):
-        row = conn.execute('SELECT conversation_id FROM sessions WHERE id = ?', (session,)).fetchone()
+        row = conn.execute('SELECT conversation_id FROM sessions WHERE id = ?' + (' AND has_file = 1' if kept else ''),
+                           (session,)).fetchone()
     return row['conversation_id'] if row is not None else None
 
 
