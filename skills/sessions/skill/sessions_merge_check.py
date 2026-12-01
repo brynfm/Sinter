@@ -16,7 +16,7 @@ from sessions_files import _reading
 from sessions_agreement import project_spaces
 from sessions_directory import build_directory, Directory, _session_caller
 from sessions_merge_proof import db_proof, live_names, _open_counts
-from sessions_merge_fold import MOVED, UNNAMED
+from sessions_merge_fold import MOVED, noted_name
 from sessions_merge_files import scan_mentions
 
 NO_MERGES = 'no merge recorded'
@@ -39,9 +39,9 @@ def _plural(count: int, word: str) -> str:
 
 
 def _source_name(source: Mapping) -> str:
-    """The source as the fold's history notes name it (sessions_merge_fold._noted, its row gone)."""
-    return next((name for name in (source.get('name'), source.get('registered')) if isinstance(name, str) and name),
-                UNNAMED)
+    """The source as the fold's history notes name it: the name the fold stored, else the fold's rule on the record's
+    names (a record from before `noted`; its row gone)."""
+    return noted_name((source.get('noted'), source.get('name'), source.get('registered')), source.get('ids') or ())
 
 
 def _counts_line(conn: store.Connection, record: store.MergeRecord) -> str:
@@ -66,8 +66,10 @@ def _set_aside(conn: store.Connection, record: store.MergeRecord, name: str) -> 
 
 
 def _stored_lines(conn: store.Connection, record: store.MergeRecord) -> list[str]:
-    """Each source's state the target did not take (spec M3, M8: the first prompt reads them here)."""
+    """Each source's state the target did not take (spec M3, M8: the first prompt reads them here). Set-aside jobs
+    once per name: sources sharing one (two unnamed) share its history notes (T10 review m1)."""
     lines: list[str] = []
+    seen: set[str] = set()
     for source in record.sources:
         name = _source_name(source)
         wait = source.get('wait')
@@ -77,7 +79,8 @@ def _stored_lines(conn: store.Connection, record: store.MergeRecord) -> list[str
         stuck_job = source.get('stuck_job')
         found.append(('stuck', f"{source.get('stuck')}{f' (j{stuck_job})' if stuck_job else ''}"
                       if source.get('stuck') else None))
-        aside = _set_aside(conn, record, name)
+        aside = [] if name in seen else _set_aside(conn, record, name)
+        seen.add(name)
         found += [('set aside', ', '.join(f'j{number}' for number in aside) if aside else None),
                   ('handoff note', source.get('handoff'))]
         lines += [STORED.format(source=name, what=what, text=text) for what, text in found
@@ -96,8 +99,8 @@ def _rename_line(config: Path, conn: store.Connection, record: store.MergeRecord
 
 
 def _record_lines(config: Path, project: Path, conn: store.Connection, record: store.MergeRecord, live: set[str],
-                  newest: bool) -> tuple[list[str], int]:
-    """One record's block and its orphan count."""
+                  newest: bool) -> tuple[list[str], list[str]]:
+    """One record's block and its orphan lines."""
     names = record.names or [_source_name(source) for source in record.sources]
     orphans = db_proof(conn, record, None, live=live)
     lines = [HEADER.format(id=record.id, at=record.at, names=', '.join(names), new=record.new_name)]
@@ -107,7 +110,7 @@ def _record_lines(config: Path, project: Path, conn: store.Connection, record: s
     held = {name.strip().casefold() for name in live}
     left = [name for name in record.names if name.strip().casefold() not in held]  # a live session's name is no leftover
     lines += [f'  {line}' for line in scan_mentions(project, left, record.new_name)] if left else []
-    return lines + _stored_lines(conn, record), len(orphans)
+    return lines + _stored_lines(conn, record), orphans
 
 
 def _running_lines(directory: Directory) -> list[str]:
@@ -115,13 +118,14 @@ def _running_lines(directory: Directory) -> list[str]:
 
 
 def run_merge_check(root: Path, env: Mapping[str, str], now: datetime) -> int:
-    """`merge --check`: every merge record, oldest first. Exit 1 on an orphan or a running merged conversation."""
+    """`merge --check`: every merge record, oldest first. Exit 1 on an orphan or a running merged conversation. Each
+    orphan line counted once over the records, as the board's (merge_orphan_count; T10 review m2)."""
     caller = _session_caller(root, env, writes=False)
     config = config_root(env)
     directory = build_directory(config, env, now, state_of=process_state, caller=caller)
     live = live_names(directory)
     lines: list[str] = []
-    orphans = 0
+    orphans: set[str] = set()
     with _reading(caller.root) as conn:
         records = [] if conn is None or not store._has_merges(conn) else store.merge_records(conn)
         if conn is None or not records:
@@ -133,14 +137,14 @@ def run_merge_check(root: Path, env: Mapping[str, str], now: datetime) -> int:
                 continue
             block, found = _record_lines(config, caller.root, conn, record, live, newest[record.target] == record.id)
             lines += block
-            orphans += found
+            orphans.update(found)
         lines += [LEFTOVER.format(id=record.id, target=record.target, names=', '.join(record.names) or 'none')
                   for record in records if store.conversation_of(conn, record.target) is None]
     running = _running_lines(directory)
     lines += running
     lines += [EMPTIED.format(space=space.name) + (f" (folders {', '.join(space.folders)})" if space.folders else '')
               for space in project_spaces(caller.root).spaces if not space.sessions]
-    lines.append(SUMMARY.format(orphans=_plural(orphans, 'orphan'),
+    lines.append(SUMMARY.format(orphans=_plural(len(orphans), 'orphan'),
                                 running=_plural(len(running), 'running merged conversation'))
                  if orphans or running else CLEAN)
     print('\n'.join(lines))

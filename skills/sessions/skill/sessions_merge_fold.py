@@ -63,7 +63,7 @@ def fold_source(conn: store.Connection, gone: int, target: int, stamp: str, new_
                 record: dict, carried_asks: dict[int, int], *, party_ids: set[int], carry_wait: bool) -> list[str]:
     """Row `gone` (a source) folded into row `target`, every M3 row the database holds; `_merge` does its part.
     `record`: the source's merge record entry (store `sources[*]`), filled here: every id its rows held, wait, doing,
-    stuck, stuck_job, extra as the rows held them, `ask_map` (str old id -> new) for asks renumbered on a clash, and
+    stuck, stuck_job, extra as the rows held them, `noted` (its history-note name), `ask_map` (str old id -> new) for asks renumbered on a clash, and
     '' for a name that is only an id's start (T1-M5). `carried_asks`: gains this fold's carried asks, old id -> its id
     now. `party_ids`: every party's sessions row, the target's included; `carry_wait`: the planner carries this
     source's wait onto the target (`SourcePlan.carry_wait`, T8 review I1). Fold the sources in the planner's order
@@ -83,6 +83,7 @@ def fold_source(conn: store.Connection, gone: int, target: int, stamp: str, new_
                      _ids(conn, target, (target_conversation,)), _shown(conn, gone, record),
                      _noted(conn, gone, record, source_ids))
         _store_state(conn, gone, record)
+        record['noted'] = fold.noted  # merge --check finds the set-aside jobs by it (its row gone, T10 review I1)
         for key in ('name', 'registered'):
             if isinstance(record.get(key), str) and record[key] in {sid[:8] for sid in source_ids}:
                 record[key] = ''  # an untitled session's shown name: an id's start, never a name (T1-M5)
@@ -115,13 +116,17 @@ def _shown(conn: store.Connection, row: int, record: dict) -> str:
     return found['name'] or found['conversation_id'][:8]
 
 
-def _noted(conn: store.Connection, row: int, record: dict, ids: tuple[str, ...]) -> str:
-    """The source's name in history notes (the export prints them, D6): its shown name, else its registered one, else
-    the row's, else UNNAMED; an id's start never."""
+def noted_name(names: Iterable[object], ids: Iterable[str]) -> str:
+    """A source's name in history notes (MOVED; the export prints them, D6), the one rule the fold and merge --check
+    share: the first of `names` that is a name and no start of `ids`, else UNNAMED; an id's start never."""
     starts = {sid[:8] for sid in ids}
-    found = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
-    names = (record.get('name'), record.get('registered'), found['name'] if found is not None else None)
     return next((name for name in names if isinstance(name, str) and name and name not in starts), UNNAMED)
+
+
+def _noted(conn: store.Connection, row: int, record: dict, ids: tuple[str, ...]) -> str:
+    """The fold's history-note name: its shown name, else its registered one, else the row's (noted_name)."""
+    found = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
+    return noted_name((record.get('name'), record.get('registered'), found['name'] if found is not None else None), ids)
 
 
 def _named(conn: store.Connection, row: int) -> str:
