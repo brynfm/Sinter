@@ -2,7 +2,9 @@
 routing lines rewritten on adjacency only, everything else naming a party a mention left as is, prompts for the
 notebook and the sources' handoff notes. The planner writes nothing."""
 import os
+import re
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -280,6 +282,36 @@ def test_handoff_paths_by_id(tmp_path):
     assert plan(tmp_path).prompts == [f'handoff note of SFX: {note.as_posix()}']
 
 
+def test_handoff_of_a_source_with_no_name_left_reads_a_neutral_label(tmp_path):
+    """T5-m8: an untitled source keeps no name after the id-start filter: its prompt names it neutrally, never by an
+    empty name nor its id's start."""
+    board(tmp_path)
+    note = put(tmp_path / 'config' / 'cide' / 'handoffs' / 'sid-vfx' / 'handoff.md', 'Handoff.\n')
+    assert plan(tmp_path, sources=[SourceNames((), ('sid-vfx',))]).prompts == [
+        f'handoff note of an unnamed session: {note.as_posix()}']
+
+
+def test_lone_cr_is_no_line_end(tmp_path):
+    """T5-m7: only CRLF counts as a CRLF end; a lone CR inside a line is text: the file is rewritten, the CR kept."""
+    folder = board(tmp_path)
+    lf = put(folder / 'CLAUDE.md', '# Rules\nprogress\rbar\n- Mixing -> SFX\n')
+    crlf_file = put(folder / '.claude' / 'rules' / 'style.md', 'Odd\r mark.\r\n- Mixing -> VFX\r\n')
+    result = plan(tmp_path)
+    assert result.refusals == []
+    assert changed(result) == {lf: '# Rules\nprogress\rbar\n- Mixing -> effects\n',
+                               crlf_file: 'Odd\r mark.\r\n- Mixing -> effects\r\n'}
+
+
+def test_core_role_names_are_suggest_mds_core_list():
+    """T4-m2: CORE_ROLE_NAMES = suggest.md's `Core roles by style (...)` list plus the coordinator and the project
+    manager: a core role added there fails here until the set takes it."""
+    text = (Path(merge_files.__file__).parent / 'suggest.md').read_text(encoding='utf-8')
+    listed = re.search(r'\*\*Core roles by style \(([^)]*) below\):\*\*', text)
+    assert listed is not None
+    assert merge_files.CORE_ROLE_NAMES == {*(name.strip() for name in listed[1].split(',')), 'coordinator',
+                                           'project manager'}
+
+
 # -- spaces ---------------------------------------------------------------------------------------
 
 def test_former_line_round_trips_space_change_move_remove(tmp_path):
@@ -304,6 +336,18 @@ def test_space_remove_names_the_former_names_it_drops(tmp_path, capsys):
     assert sessions.run_space(tmp_path, env, NOW, 'remove', 'Game', state_of=alive) == 0
     lines = [line for line in capsys.readouterr().out.splitlines() if not line.startswith('Spaces written')]
     assert lines == ['Its sessions are in no space now: effects.', 'Its former names are dropped: SFX; VFX.']
+
+
+def test_space_remove_with_former_names_and_no_sessions_names_only_them(tmp_path, capsys):
+    """T4-m1: a space holding former names and no session: the removal's only line drops them."""
+    with_spaces(tmp_path, Space('Game', 'the play itself.', (), (), ('SFX', 'VFX')),
+                Space('Tools', 'the workflow.', ('ships',)))
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
+    capsys.readouterr()
+    assert sessions.run_space(tmp_path, env, NOW, 'remove', 'Game', state_of=alive) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if not line.startswith('Spaces written')]
+    assert lines == ['Its former names are dropped: SFX; VFX.']
+    assert sessions.project_spaces(project(tmp_path)).spaces == (Space('Tools', 'the workflow.', ('ships',)),)
 
 
 def test_space_flag_wins_over_the_targets_own_space(tmp_path):

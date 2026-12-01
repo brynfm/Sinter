@@ -9,6 +9,7 @@ import pytest
 
 import sessions
 import sessions_directory
+import sessions_merge_text
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, cli, jsonl, model_request, patch_all, project, with_spaces, write_record
 from sessions import Space
@@ -188,6 +189,26 @@ def test_handoff_flag_reads_the_last_prompt(tmp_path, monkeypatch, capsys):
     path.write_bytes(path.read_bytes() + jsonl(prompt_row(written + timedelta(minutes=5), 'One more thing.')))
     _, lines = run(tmp_path, capsys, *FROM)
     assert old in section(lines, 'tabs:')
+
+
+def test_an_interrupt_row_is_no_typed_prompt(tmp_path):
+    """T6-m9: Claude Code's `[Request interrupted by user]` row (Esc), as text or a text part: no prompt typed; the
+    one before it counts."""
+    earlier = NOW - timedelta(minutes=10)
+    parts = {**prompt_row(NOW + timedelta(seconds=1)), 'message': {'role': 'user', 'content': [
+        {'type': 'text', 'text': '[Request interrupted by user for tool use]'}]}}
+    path = tmp_path / 'transcript.jsonl'
+    path.write_bytes(jsonl(prompt_row(earlier), prompt_row(NOW, '[Request interrupted by user]'), parts))
+    assert sessions_merge_text._last_prompt(path) == earlier
+
+
+def test_a_typed_row_with_an_unreadable_time_gives_the_prompt_before(tmp_path):
+    """T6-m10: a typed row whose time cannot be read is skipped, never the end of the search: the prompt before it
+    is earlier than the true last one, so a note older than it is older than the last prompt too."""
+    earlier = NOW - timedelta(minutes=10)
+    path = tmp_path / 'transcript.jsonl'
+    path.write_bytes(jsonl(prompt_row(earlier), {**prompt_row(NOW), 'timestamp': 'later'}))
+    assert sessions_merge_text._last_prompt(path) == earlier
 
 
 def test_transcript_advice_sizes(tmp_path, monkeypatch, capsys):

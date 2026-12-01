@@ -44,6 +44,7 @@ SNAPSHOT = ('snapshot: --apply first copies the database to {folder}/pre-merge-{
 SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply copies each file it still changes into '
                   "the first apply's folder, {folder}/pre-merge-{target}-" + STAMP_SHOWN + '/ (UTC)')
 CHECK_ALONE = 'merge --check takes no {flag}'
+INTERRUPTED = '[Request interrupted by user'  # Claude Code's user row on Esc (also `... for tool use]`): no prompt
 LAST_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
 NEEDS_FROM = 'merge needs --from NAME (repeat for more), unless --check'
 NEEDS_PLAN = '--apply needs --plan ID, the id the dry run printed'
@@ -103,9 +104,20 @@ def _close_order(tabs: list[tuple[str, tuple[str, ...], tuple[str, str] | None]]
     return order
 
 
+def _interrupted(content: object) -> bool:
+    """Claude Code's user row for an Esc: every text it holds starts INTERRUPTED, and no image (T6-m9)."""
+    if isinstance(content, str):
+        return content.startswith(INTERRUPTED)
+    parts = [part for part in content if isinstance(part, dict)] if isinstance(content, list) else []
+    texts = [part.get('text') for part in parts if part.get('type') == 'text']
+    return (bool(texts) and all(isinstance(text, str) and text.startswith(INTERRUPTED) for text in texts)
+            and not any(part.get('type') == 'image' for part in parts))
+
+
 def _typed_prompt(raw: bytes) -> datetime | None | bool:
     """A transcript line's typed prompt time; None when the line is one but its time cannot be read; False when the
-    line is no typed prompt: not a user row, a subagent's, a tool result, harness text (isMeta) or a compaction."""
+    line is no typed prompt: not a user row, a subagent's, a tool result, harness text (isMeta, an Esc's INTERRUPTED
+    row: T6-m9) or a compaction."""
     try:
         row = json.loads(raw)
     except ValueError:
@@ -117,6 +129,8 @@ def _typed_prompt(raw: bytes) -> datetime | None | bool:
         return False
     content = message.get('content')
     parts = [part.get('type') for part in content if isinstance(part, dict)] if isinstance(content, list) else []
+    if _interrupted(content):
+        return False
     typed = (bool(content.strip()) if isinstance(content, str)
              else bool({'text', 'image'} & set(parts)) and 'tool_result' not in parts)
     return _parse_moment(row.get('timestamp')) if typed else False
@@ -124,8 +138,10 @@ def _typed_prompt(raw: bytes) -> datetime | None | bool:
 
 def _last_prompt(transcript: Path) -> datetime | None:
     """When the user last typed a prompt in this transcript, from its last TRANSCRIPT_TAIL bytes; None when not
-    known (none in the tail, its time unreadable, the file unreadable). A turn's own rows (tool results, the closing
-    reply) come after its prompt, so a note written in that turn is newer than it; file times say nothing."""
+    known (none in the tail with a readable time, the file unreadable). A turn's own rows (tool results, the closing
+    reply) come after its prompt, so a note written in that turn is newer than it; file times say nothing. A typed row
+    whose time cannot be read is passed over (T6-m10): the prompt before it is earlier still, so a note older than
+    that one is older than the last prompt too."""
     try:
         with open(transcript, 'rb') as handle:
             handle.seek(max(0, os.fstat(handle.fileno()).st_size - TRANSCRIPT_TAIL))
@@ -140,8 +156,8 @@ def _last_prompt(transcript: Path) -> datetime | None:
         start = tail.rfind(b'\n', 0, hit) + 1
         stop = tail.find(b'\n', hit)
         found = _typed_prompt(tail[start:len(tail) if stop < 0 else stop])
-        if found is not False:
-            return found if isinstance(found, datetime) else None
+        if isinstance(found, datetime):
+            return found
         end = start
     return None
 

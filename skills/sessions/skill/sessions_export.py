@@ -134,11 +134,13 @@ def _cleaned(text: object) -> str | None:
 
 
 def _merged_sessions(conn: store.Connection, names: Mapping[int, str], starts: set[str]) -> list[dict]:
-    """Each retired name: its target's stored name and the merge that retired it; an id's start left out."""
+    """Each retired name: its target's stored name and the merge that retired it; an id's start left out, and a name
+    whose merge `merges` does not hold (a damaged row every reader skips; merge --check lists it, T1-M7)."""
+    readable = {record.id for record in store.merge_records(conn)}
     with store.classified(conn.path):
         rows = conn.execute('SELECT name, target, merge_id FROM merged_sessions ORDER BY rowid').fetchall()
     return [{'name': row['name'], 'target': names.get(row['target']), 'merge_id': row['merge_id']} for row in rows
-            if _named(row['name'], starts)]
+            if _named(row['name'], starts) and row['merge_id'] in readable]
 
 
 def _selected(job: Mapping, project: int | None, since: str | None) -> bool:

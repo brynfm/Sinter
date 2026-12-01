@@ -13,10 +13,10 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import QUEUE_DONE_MAX
 from sessions_coordination import _coordinator_from
 from sessions_merge import ASKS_KEPT, DISSOLVED, RENUMBERED
+from sessions_merge_files import UNNAMED  # a history note's name for a source with none (T8 review m8)
 
 MOVED = 'moved from {source} (merge)'  # job_history, by 'command'
 LEAD_MOVED = 'lead moved from {source} (merge)'  # project_history, by 'command'
-UNNAMED = 'an unnamed session'  # a history note's name for a source with none: never an id's start (T8 review m8)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,12 +63,13 @@ def fold_source(conn: store.Connection, gone: int, target: int, stamp: str, new_
                 record: dict, carried_asks: dict[int, int], *, party_ids: set[int], carry_wait: bool) -> list[str]:
     """Row `gone` (a source) folded into row `target`, every M3 row the database holds; `_merge` does its part.
     `record`: the source's merge record entry (store `sources[*]`), filled here: every id its rows held, wait, doing,
-    stuck, stuck_job, extra as the rows held them, `noted` (its history-note name), `ask_map` (str old id -> new) for asks renumbered on a clash, and
-    '' for a name that is only an id's start (T1-M5). `carried_asks`: gains this fold's carried asks, old id -> its id
-    now. `party_ids`: every party's sessions row, the target's included; `carry_wait`: the planner carries this
-    source's wait onto the target (`SourcePlan.carry_wait`, T8 review I1). Fold the sources in the planner's order
-    (`MergePlan.sources`): its ask renumbering counts in that order. ValueError for a pair that is one row, names a
-    missing one or is not among `party_ids`, and for a carry the rows cannot take."""
+    stuck, stuck_job, extra as the rows held them, `noted` (its history-note name), `ask_map` (str old id -> new)
+    for asks renumbered on a clash, and '' for a name that is only an id's start (T1-M5). `carried_asks`: gains this
+    fold's carried asks, old id -> its id now. `party_ids`: every party's sessions row, the target's included;
+    `carry_wait`: the planner carries this source's wait onto the target (`SourcePlan.carry_wait`, T8 review I1).
+    Fold the sources in the planner's order (`MergePlan.sources`): its ask renumbering counts in that order.
+    ValueError for a pair that is one row, names a missing one or is not among `party_ids`, and for a carry the
+    rows cannot take."""
     if gone == target:
         raise ValueError(f'fold_source: source and target are one row ({gone})')
     if not {gone, target} <= party_ids:

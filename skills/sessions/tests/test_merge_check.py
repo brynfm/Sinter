@@ -169,6 +169,16 @@ def test_check_lists_a_record_whose_target_has_no_row(tmp_path, monkeypatch, cap
     assert files_of(tmp_path) == before
 
 
+def test_check_lists_retired_names_whose_merge_is_unreadable(tmp_path, monkeypatch, capsys):
+    """T1-M7: every reader skips a damaged merges row; --check still names the retired names pointing at it."""
+    folder = merged(tmp_path, monkeypatch, capsys)
+    with sessions._writing(folder) as conn:
+        conn.execute("UPDATE merges SET sources = 'not json'")
+    code, lines = check(tmp_path, capsys)
+    assert code == 0, lines
+    assert lines == ['merge 1: record unreadable (names SFX, sound, VFX); listed only', 'check: clean']
+
+
 def test_a_forgotten_targets_record_is_left_over(tmp_path, monkeypatch, capsys):
     """Final review Minor 7: forget keeps the target's row with no record (has_file 0): its merge is left over, listed
     only, and the resolver no longer takes the sources' ids for merged tabs nor NEW for the target."""

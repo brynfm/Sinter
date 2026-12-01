@@ -228,6 +228,17 @@ def test_export_reads_a_hand_edited_counts_key_as_no_party(tmp_path):
                                             {'party': None, 'counts': {'asks': 2}}]
 
 
+def test_export_leaves_out_retired_names_whose_merge_is_unreadable(tmp_path):
+    """T1-M7: a damaged merges row is skipped by every reader; a retired name pointing at it names no merge the
+    export holds, so it is left out too."""
+    number = export_setting(tmp_path)
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute("UPDATE merges SET counts = 'not json' WHERE id = ?", (number,))
+    with sessions._reading(project(tmp_path)) as conn:
+        found = sessions.export_data(conn, NOW, None, None, False)
+    assert (found['merges'], found['merged_sessions']) == ([], [])
+
+
 def test_snapshot_holds_no_merge_ids_or_text(tmp_path):
     export_setting(tmp_path)
     assert cli(tmp_path, 'snapshot', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0

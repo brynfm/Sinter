@@ -324,3 +324,14 @@ def test_count_reads_the_agreement_and_the_records_once(conn, root, monkeypatch)
     monkeypatch.setattr(proof, 'project_spaces', counted(proof.project_spaces, 'spaces'))
     assert proof.merge_orphan_count(conn) == 0
     assert reads == {'records': 1, 'spaces': 1}
+
+
+def test_merge_helpers_take_no_name_another_part_holds():
+    """T3-m1, T7-m7: sessions.<name> answers with the first part holding the name (sessions._PARTS order), so a merge
+    helper named as another part's would take its place there (sessions._orphans was the worktrees one)."""
+    import sessions
+    import sessions_worktrees
+    for name in ('_orphans', '_read', '_merged_target'):
+        holders = [part.__name__ for part in sessions._PARTS if name in vars(part)]
+        assert len(holders) == 1, (name, holders)
+    assert sessions._orphans is sessions_worktrees._orphans

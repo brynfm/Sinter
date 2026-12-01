@@ -65,7 +65,7 @@ def _reach_answer(allow: bool, why: str, receiver: tuple[str, str] | None, warm:
             'sendTo': send_to}
 
 
-def _merged_target(directory: Directory, row: Row | None, to: str) -> tuple[str, Row | None] | None:
+def _merge_target_of(directory: Directory, row: Row | None, to: str) -> tuple[str, Row | None] | None:
     """(the target's id now, its running row) when `to` addresses a merged source: its running tab (address, pipe,
     id) or a retired name or id no session with a file goes by (precedence R12). None otherwise."""
     if row is not None:
@@ -105,7 +105,7 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
     it (the hook files it as a follow-up)."""
     row, missing = _reach_row(directory, to)
     coordinator = project_coordinator(caller.root)
-    merged = None if row is not None and row.is_you else _merged_target(directory, row, to)
+    merged = None if row is not None and row.is_you else _merge_target_of(directory, row, to)
     if merged is not None:
         current, target_row = merged
         if target_row is None or not target_row.is_you:

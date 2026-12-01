@@ -19,6 +19,7 @@ SPACE_EMPTIED = 'space {space} would keep folders {folders} and no session: --sp
 MENTION = 'mention, left as is: {where}'
 NOTEBOOK_PROMPT = 'coordinator: update these lines: {path} lines {lines}'
 HANDOFF_PROMPT = 'handoff note of {name}: {path}'
+UNNAMED = 'an unnamed session'  # a source with no name left (handoff prompt, history notes): never an id's start
 SPACES_LOST = ('{path}: its ## Spaces section has lines a write would drop ({lines}): fix them by hand, then run it '
                'again.')
 READ_ONLY = '{path} is read-only: make it writable, then run it again.'
@@ -160,12 +161,13 @@ def _lf(text: str) -> str:
 
 
 def _line_end(text: str) -> str | None:
-    """The end every line break in `text` has, CRLF or LF (LF when it has none); None when it mixes them or holds a
-    lone CR: a rewrite could not keep the file's own ends."""
+    """The end every line break in `text` has, CRLF or LF (LF when it has none); None when it mixes them: a rewrite
+    could not keep the file's own ends. A lone CR is no line break (the line forms split on `\\n` only): text,
+    kept as is (T5-m7)."""
     crlf = text.count('\r\n')
-    if crlf and crlf == text.count('\n') == text.count('\r'):
-        return '\r\n'
-    return '\n' if '\r' not in text else None
+    if crlf and text.count('\n') != crlf:
+        return None
+    return '\r\n' if crlf else '\n'
 
 
 def _project_start(root: Path, path: Path, text: str) -> int:
@@ -285,10 +287,11 @@ def _notebook_prompt(project: Path, parties: list[str], new_name: str) -> list[s
 
 
 def _handoff_prompts(config: Path, sources: list[SourceNames]) -> list[str]:
-    """Each source's handoff note, by any of its conversation ids (spec M6, M8): the fresh window reads them."""
+    """Each source's handoff note, by any of its conversation ids (spec M6, M8): the fresh window reads them. A
+    source with no name left (untitled: the id-start filter took it) reads UNNAMED (T5-m8)."""
     prompts = []
     for source in sources:
-        name = next(iter(_distinct(source.names)), '')
+        name = next(iter(_distinct(source.names)), UNNAMED)
         for conversation in source.ids:
             path = config.joinpath(*HANDOFFS, conversation, 'handoff.md')
             if conversation.strip() and path.is_file():

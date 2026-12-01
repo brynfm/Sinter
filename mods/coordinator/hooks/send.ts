@@ -69,15 +69,21 @@ export const filedNumber = (exitCode: number, stdout: string): number | null => 
 
 export const FILED_TEXT_MAX = 8000 // sessions.py TEXT_MAX: a queued job keeps this much of a message
 
+export const MERGED = 'merged into ' // reach's `why` for a merged source's tab or retired name (j219 R23): sessions_reach.py
+
 // What the model reads as the send's result: nothing was sent, where the message is, how to wait for the answer, and
-// when the queue kept only the start of a long message (`textLength`).
+// when the queue kept only the start of a long message (`textLength`). A retired name's no says the merge, not cold
+// (j219 P8): the target may be warm, the name is what refused.
 export const coldRefusal = (reach: Reach, job: number, textLength = 0): string => {
   const facts = [
     reach.idleMinutes === null ? '' : `idle ${reach.idleMinutes} min`,
     reach.context === null ? '' : `${Math.round(reach.context / 1000)}k context`,
   ].filter(fact => fact !== '')
+  const why = reach.why.startsWith(MERGED)
+    ? `that session is ${reach.why}`
+    : `${reach.name ?? 'that session'} is cold${facts.length > 0 ? ` (${facts.join(', ')})` : ''}`
   return (
-    `${reach.name ?? 'that session'} is cold${facts.length > 0 ? ` (${facts.join(', ')})` : ''}: not sent; filed as j${job} in its queue. ` +
+    `${why}: not sent; filed as j${job} in its queue. ` +
     `Need the result? sessions.py wait --on ${(reach.id ?? '').slice(0, 8)} --job "<the job, one line>" ` +
     `--then "<what you will do with the answer>"; the coordinator decides when to wake it.` +
     (textLength > FILED_TEXT_MAX ? ` Only its first ${FILED_TEXT_MAX} characters were filed: file the rest with sessions.py queue.` : '')

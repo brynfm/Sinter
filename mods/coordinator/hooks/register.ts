@@ -34,7 +34,7 @@ import { AGENT_ANSWER_DENY, answersByAgent } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
 import { EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
-import { coldRefusal, filedNumber, jobLine, parseReach } from './send.ts'
+import { coldRefusal, filedNumber, jobLine, MERGED, parseReach } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, sessionsCall, sessionsText } from './sessionstool.ts'
 import { askTerminal, pollScreenShare, refreshStatusLine, SCREEN_SHARE_HIDDEN } from './sessionview.ts'
 import { refreshesStatusLine } from './statusline.ts'
@@ -344,7 +344,7 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
     await note($, `send not filed (exit ${filed.exitCode}): ${(filed.stdout + filed.stderr).trim().slice(0, 120)}`)
     return null
   }
-  await note($, `filed a message for ${reach.name ?? reach.id.slice(0, 8)} as j${number}: it is cold`)
+  await note($, `filed a message for ${reach.name ?? reach.id.slice(0, 8)} as j${number}: ${reach.why.startsWith(MERGED) ? reach.why : 'it is cold'}`)
   return coldRefusal(reach, number, e.text.length)
 }
 

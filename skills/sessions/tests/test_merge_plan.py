@@ -224,6 +224,14 @@ def test_stuck_hold_on_a_party_dissolved_and_uses_no_carry_slot(tmp_path, monkey
     assert f'wait on {name} dissolved: its work is yours' in found.reference_lines
 
 
+def test_a_line_dissolved_on_the_target_names_it_new_as_the_fold(tmp_path, monkeypatch):
+    """T8-m12: a party's wait or stuck line on the target is dissolved under NEW, the name the fold's line uses."""
+    board(tmp_path, monkeypatch, statuses={'SFX': status('waits on the mix', 7, on=SID_A), 'VFX': status('waits on art', 8)})
+    lines = plan(tmp_path, new_name='sound design').reference_lines
+    assert 'wait on sound design dissolved: its work is yours' in lines
+    assert 'wait on effects dissolved: its work is yours' not in lines
+
+
 def test_the_carried_wait_is_marked_on_its_source(tmp_path, monkeypatch):
     """The planner's wait decision is the one apply folds by (T8 review I1): SFX's wait on terrain, a non-party, is
     carried; VFX's on SFX is dissolved."""
