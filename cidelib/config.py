@@ -92,10 +92,15 @@ class Refusal(Exception):
     """A plain-English reason a command will not go on: printed, exit 1."""
 
 
+GENERATED = 'generated'  # Want.source of a file install makes from no CIDE file: adopt refuses it
+AG_PREFIX_COPY = 'skills/sessions/ag-command.json'  # Antigravity's command prefix beside sessions.py (spec D1 m3)
+SESSIONS_SKILL_FILE = 'skills/sessions/SKILL.md'
+
+
 @dataclass(frozen=True)
 class Want:
     data: bytes
-    source: str  # CIDE-relative source path; 'rules' for CLAUDE.md
+    source: str  # CIDE-relative source path; 'rules' for CLAUDE.md; GENERATED
 
 
 @dataclass(frozen=True)
@@ -196,10 +201,15 @@ def refuse_links(ctx, paths: Iterable[str]) -> None:
                           'aside, then install.')
 
 
+def plugin_folder(ctx) -> Path:
+    """The Antigravity plugin's folder, whichever harness `ctx` installs."""
+    return Path(ctx.values['home']) / '.gemini' / 'config' / 'plugins' / 'cide'
+
+
 def refuse_into_plugin(ctx, paths: Iterable[str]) -> None:
     """Claude: no write a link (a hand-built ~/.claude/skills -> the plugin's skills) carries into the Antigravity
     plugin: the two installs would overwrite each other. Each path's nearest existing folder, resolved."""
-    plugin = Path(ctx.values['home']) / '.gemini' / 'config' / 'plugins' / 'cide'
+    plugin = plugin_folder(ctx)
     if not plugin.exists():
         return
     plugin = plugin.resolve()
@@ -629,6 +639,8 @@ def load(cide: Path, env, machine_name: str, record=None, machine_file=None, roo
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
               'cide': posix(cide)}
+    if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
+        values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)
     return Context(cide, claude, machine_name, machine, shared,
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
@@ -907,12 +919,33 @@ def skills_wanted(ctx: Context) -> dict:
     return out
 
 
+def ag_prefix_copy(ctx: Context) -> Want | None:
+    """Claude: the plugin's scripts/ag-command.json, to sit beside sessions.py (spec D1 m3). j215 T7 pick: this install
+    writes and records it, so its uninstall removes it (uninstall is Claude-only) and the plugin install writes only its
+    plugin; a plugin install takes effect here at the next Claude install. Only a one-line prefix naming this tree's
+    sessions.py; else None, and a recorded copy goes."""
+    try:
+        data = (plugin_folder(ctx) / 'scripts' / 'ag-command.json').read_bytes()
+        loaded = json.loads(data.decode('utf-8'))
+    except (OSError, ValueError):
+        return None
+    prefix = loaded.get('prefix') if isinstance(loaded, dict) else None
+    script = f" {ctx.values['claude']}/skills/sessions/sessions.py"
+    if not isinstance(prefix, str) or not prefix.isprintable() or '"' in prefix or not prefix.endswith(script):
+        return None
+    return Want(data, GENERATED)
+
+
 def desired(ctx: Context) -> dict:
     """Installed path (relative to {claude}, `/`) -> Want, in write order."""
     if ctx.harness == ANTIGRAVITY:
         from cidelib import antigravity  # here: antigravity imports config (a cycle at the top)
         return antigravity.desired(ctx)
     out = skills_wanted(ctx)
+    copy = ag_prefix_copy(ctx) if SESSIONS_SKILL_FILE in out else None
+    if copy is not None:  # before the skill's SKILL.md, which goes live last
+        out = {key: want for rel, value in out.items()
+               for key, want in ([(AG_PREFIX_COPY, copy)] if rel == SESSIONS_SKILL_FILE else []) + [(rel, value)]}
     # Before the hooks: cide-notice.py runs this copy, never <cide>'s (sandboxed Bash may write <cide>; hooks run
     # outside the sandbox). A files-only install has neither.
     for module in [] if files_only(ctx) else sorted((ctx.cide / 'cidelib').glob('*.py')):

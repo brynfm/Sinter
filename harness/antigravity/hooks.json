@@ -9,5 +9,22 @@
         ]
       }
     ]
+  },
+  "cide-board": {
+    "enabled": true,
+    "PreInvocation": [
+      {"type": "command", "command": "{board_command} PreInvocation", "timeout": 5}
+    ],
+    "Stop": [
+      {"type": "command", "command": "{board_command} Stop", "timeout": 5}
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "{board_matcher}",
+        "hooks": [
+          {"type": "command", "command": "{board_command} PreToolUse", "timeout": 5}
+        ]
+      }
+    ]
   }
 }

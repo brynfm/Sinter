@@ -38,8 +38,12 @@ LOCK_POLL_S = 0.02
 REPLACE_PAUSE_S = 0.05
 NOTIFIED_MAX = 200  # keys a chat file keeps: every still-pending one, then the newest others
 PRE_INVOCATION, STOP, PRE_TOOL_USE = 'PreInvocation', 'Stop', 'PreToolUse'
-WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file')  # D7, L1: first two seen live, write_to_file from the docs
-PATH_KEYS = ('Path',)  # L1: write_file, edit_file's file; rename, delete went through run_command (v1: unjudged)
+# D7: L1 saw write_file, edit_file live; the docs name the rest (ruling B6-M2). hooks.json's PreToolUse matcher is
+# built from this list at install (cidelib/antigravity.board_matcher).
+WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content')
+# Path: write_file, edit_file (L1); TargetFile: write_to_file (probe) and the replace tools. Rename, delete go through
+# run_command (v1: unjudged).
+PATH_KEYS = ('Path', 'TargetFile')
 
 # Copies of the sessions skill's rules (tests/test_antigravity_hook.py test_copies_equal)
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT

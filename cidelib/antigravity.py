@@ -1,4 +1,6 @@
-"""CIDE as a Google Antigravity plugin: the files ~/.gemini/config/plugins/cide gets (spec D2, D3)."""
+"""CIDE as a Google Antigravity plugin: the files ~/.gemini/config/plugins/cide gets (spec D2, D3; j215 D1: the board
+hook and the one command prefix)."""
+import ast
 import json
 import re
 import shutil
@@ -14,7 +16,16 @@ VALIDATE_TIMEOUT_S = 30
 PLUGIN_DESCRIPTION = "CIDE's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
+BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
+SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: every board command runs it
+PREFIX_PLACEHOLDER = b'{sessions_command}'  # the inbox skill's command lines, expanded after _rewritten (spec D1, m10)
+TOOL_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# m4: hook_command quotes a path with whitespace; fine for `cmd /c`, a parse error as a PowerShell line without `&`
+PREFIX_QUOTED = ('The Antigravity command prefix {prefix} holds a quote (a path in it has a space): Antigravity runs '
+                 'board commands as PowerShell lines, where a quoted program path is a parse error. Set "python" in the '
+                 'machine list to an interpreter path without spaces, and keep the Claude config path free of them. '
+                 'Nothing was written.')
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
 STORE_STUB_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe
@@ -88,21 +99,72 @@ def _rules(ctx) -> bytes:
     return data
 
 
-def _hooks(ctx) -> Want:
+def _interpreter(ctx) -> str:
     python = ctx.values['python']
     interpreter = find_interpreter(python)
     if interpreter is None:
         raise Refusal(f'Python "{python}" is not on PATH here, and the guard hook runs it: set "python" in '
                       f'{context_list_label(ctx)}. Nothing was written.')
-    raw, source = _harness_file(ctx, 'hooks.json')
+    return interpreter
+
+
+def _prefix(ctx, interpreter: str) -> str:
+    prefix = hook_command(interpreter, f"{ctx.values['claude_config']}/{SESSIONS_SCRIPT}")
+    if '"' in prefix:
+        raise Refusal(PREFIX_QUOTED.format(prefix=prefix))
+    return prefix
+
+
+def sessions_command(ctx) -> str:
+    """The one command prefix (spec D1): this machine's interpreter, then the Claude tree's sessions.py, never `~`. The
+    inbox skill, both ag-command.json copies and the hook's lines carry it; one holding a quote refuses (m4)."""
+    return _prefix(ctx, _interpreter(ctx))
+
+
+def prefix_json(prefix: str) -> bytes:
+    """ag-command.json: {"prefix": <prefix>} and a newline; the Claude install copies these bytes as they are."""
+    return (json.dumps({'prefix': prefix}) + '\n').encode('utf-8')
+
+
+def board_matcher(tools) -> str:
+    """cide-board's PreToolUse matcher: exactly the hook's WRITE_TOOLS (D7)."""
+    return '^(' + '|'.join(re.escape(tool) for tool in tools) + ')$'
+
+
+def _write_tools(data: bytes, source: str) -> tuple:
+    """WRITE_TOOLS as the shipped hook names them: read from its text, never imported (no CIDE code runs to plan)."""
+    try:
+        value = next((ast.literal_eval(node.value) for node in ast.parse(data).body if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == 'WRITE_TOOLS' for target in node.targets)),
+                     None)
+    except (SyntaxError, ValueError, TypeError):
+        value = None
+    if not isinstance(value, tuple) or not value or not all(isinstance(tool, str) and TOOL_NAME.fullmatch(tool)
+                                                            for tool in value):
+        raise Refusal(f'{source} names no WRITE_TOOLS tuple of tool names, and the board hook matcher is built from '
+                      'it. Nothing was written.')
+    return value
+
+
+def _hooks(ctx, interpreter: str, write_tools: tuple) -> Want:
+    raw, source = _harness_file(ctx, HOOKS)
     try:
         template = json.loads(raw.decode('utf-8-sig'))
     except ValueError as error:
         raise Refusal(f'{source} is not valid JSON ({error}). Nothing was written.') from None
-    # The guard by absolute path: a workspace cwd must never run a repo's own scripts/guard.py (plan deviation).
-    command = hook_command(interpreter, f"{ctx.values['claude']}/{GUARD}")
-    hooks = config.expand(template, {'command': command})
+    # Scripts by absolute path: a workspace cwd must never run a repo's own scripts/guard.py (plan deviation).
+    plugin = ctx.values['claude']  # the plugin folder (config.harness_dirs)
+    hooks = config.expand(template, {'command': hook_command(interpreter, f'{plugin}/{GUARD}'),
+                                     'board_command': hook_command(interpreter, f'{plugin}/{BOARD_HOOK}'),
+                                     'board_matcher': board_matcher(write_tools)})
     return Want((json.dumps(hooks, indent=2) + '\n').encode('utf-8'), source)
+
+
+def _inbox_skill(ctx, prefix: str) -> Want:
+    """Rewritten and scanned as CIDE's skill text, then {sessions_command} expanded: the scan passes the absolute Claude
+    path (m10), and the rewrite never touches it."""
+    raw, source = _harness_file(ctx, INBOX_SKILL)
+    return Want(_rewritten(raw, source).replace(PREFIX_PLACEHOLDER, prefix.encode('utf-8')), source)
 
 
 def _plugin_json(ctx) -> bytes:
@@ -112,16 +174,22 @@ def _plugin_json(ctx) -> bytes:
 
 
 def desired(ctx) -> dict:
-    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard, hooks.json, rules, plugin.json
-    last (the plugin is complete before its manifest changes)."""
+    """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard, board hook and its
+    prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before its
+    manifest changes). The Claude tree's ag-command.json is the Claude install's (config.ag_prefix_copy)."""
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if CIDE_SKILL_TEXT.fullmatch(want.source):
             want = Want(_rewritten(want.data, want.source), want.source)
         out[rel] = want
-    out[INBOX_SKILL] = Want(*_harness_file(ctx, INBOX_SKILL))  # j58 T9: every install, whatever the list; not a rule
+    interpreter = _interpreter(ctx)
+    prefix = _prefix(ctx, interpreter)
+    out[INBOX_SKILL] = _inbox_skill(ctx, prefix)  # j58 T9: every install, whatever the list; not a rule
     out[GUARD] = Want(*_harness_file(ctx, 'guard.py'))
-    out[HOOKS] = _hooks(ctx)
+    board = Want(*_harness_file(ctx, 'ag_hook.py'))
+    out[BOARD_HOOK] = board
+    out[PREFIX_FILE] = Want(prefix_json(prefix), config.GENERATED)
+    out[HOOKS] = _hooks(ctx, interpreter, _write_tools(board.data, board.source))
     out[RULES] = Want(_rules(ctx), 'rules')
     out[PLUGIN] = Want(_plugin_json(ctx), 'plugin.json')
     return out

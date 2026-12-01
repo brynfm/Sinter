@@ -647,8 +647,8 @@ def test_outside_allowed(joined, tmp_path, monkeypatch):
 
 
 def test_unresolvable_allowed(joined, tmp_path):
-    for args in ({}, {'Content': 'x'}, {'TargetFile': '.claude/settings.json'}, {'Path': ''}, {'Path': 5},
-                 {'Path': None}, 'not a dict', None):
+    for args in ({}, {'Content': 'x'}, {'Target': '.claude/settings.json'}, {'Path': ''}, {'Path': 5},
+                 {'Path': None}, {'TargetFile': ''}, 'not a dict', None):
         assert tool_call(tmp_path, None, args=args) == '', args
     for other in ({}, {'toolCall': 'write_file'}, {'toolCall': {'args': {'Path': '.claude/x'}}}):
         given = {**payload(tmp_path, 'PreToolUse'), **other}
@@ -668,3 +668,13 @@ def test_unbound_chat_unaffected(joined, tmp_path):
 
 def test_protected_copy_equal():
     assert ag_hook.PROTECTED == sessions_ag.PROTECTED
+
+
+@pytest.mark.parametrize('tool', ['replace_file_content', 'multi_replace_file_content', 'write_to_file'])
+def test_replace_tools_judged_by_target_file(joined, tmp_path, tool):
+    # ruling B6-M2: Antigravity's replace tools and write_to_file name their file TargetFile (probe: write_to_file)
+    assert tool in ag_hook.WRITE_TOOLS and 'TargetFile' in ag_hook.PATH_KEYS
+    args = {'TargetFile': str(joined / '.claude' / 'settings.json'), 'ReplacementChunks': []}
+    denied(tool_call(tmp_path, None, tool, args=args))
+    for target in (str(joined / 'src' / 'main.py'), str(joined.parent / 'Other' / '.claude' / 'x')):
+        assert tool_call(tmp_path, None, tool, args={'TargetFile': target}) == '', target
