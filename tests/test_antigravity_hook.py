@@ -670,6 +670,14 @@ def test_protected_copy_equal():
     assert ag_hook.PROTECTED == sessions_ag.PROTECTED
 
 
+def test_inbox_skill_protected_line_equal():
+    # review M5: the cide-inbox skill's Protected line is a third copy of the list
+    text = (ROOT / 'harness' / 'antigravity' / 'skills' / 'cide-inbox' / 'SKILL.md').read_text(encoding='utf-8')
+    line = next(line for line in text.splitlines() if line.startswith('Protected: '))
+    named = line.split('(')[0]  # the list ends where its explanation starts
+    assert tuple(part for part in named.split('`')[1::2]) == sessions_ag.PROTECTED
+
+
 @pytest.mark.parametrize('tool', ['replace_file_content', 'multi_replace_file_content', 'write_to_file'])
 def test_replace_tools_judged_by_target_file(joined, tmp_path, tool):
     # ruling B6-M2: Antigravity's replace tools and write_to_file name their file TargetFile (probe: write_to_file)

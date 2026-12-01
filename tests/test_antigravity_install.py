@@ -35,6 +35,7 @@ def machine_tools(monkeypatch):
 
 def harness_files(world):
     """The repo's guard, board hook and hooks template: a World has none, and an Antigravity install ships each."""
+    plain_temp(world)
     for name in ('guard.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
 
@@ -51,6 +52,14 @@ def skills_list(world, **extra):
     """A skills-only list: skill `s`, rule `one`; `extra` adds keys (harness, vscode_extensions)."""
     world.cide_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], **extra})
+
+
+def plain_temp(world):
+    """The command prefix holds the Claude config path unquoted, and a path a pasted PowerShell line breaks on (a space)
+    refuses the whole plugin install (spec D1 m4): a test needing it to pass skips on such a temp path (review M4)."""
+    character = antigravity.unsafe_character(world.claude.as_posix())
+    if character is not None:
+        pytest.skip(f'the temp path {world.claude.as_posix()} holds {character!r}: the command prefix refuses it')
 
 
 def ag(world, **extra):
@@ -288,9 +297,7 @@ def test_plugin_json_fields(tmp_path):
 def test_hooks_json_shape(tmp_path):
     world = World(tmp_path)
     ag(world)
-    guard = f'{plugin(world).as_posix()}/scripts/guard.py'
-    if ' ' in guard:
-        pytest.skip('the temp folder has a space: the quoting tests below cover it')
+    guard = f'{plugin(world).as_posix()}/scripts/guard.py'  # ag() skipped a temp path with a space: no quote
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     board = f'{INTERPRETER} {plugin(world).as_posix()}/scripts/ag_hook.py'
 
@@ -328,19 +335,59 @@ def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, com
     assert antigravity.hook_command(interpreter, guard) == command
 
 
-def test_prefix_with_quote_refused(tmp_path, monkeypatch):
-    # m4: hook_command quotes a path with whitespace; as a PowerShell line a quoted program is a parse error
+BREAKERS = [' ', '"', "'", '$', '&', ';', '(', ')', '`', '@', '{', '}', '%', ',', '|', '<', '>', '^', '!', '[']
+
+
+def prefix_refusals(out):
+    return [line for line in out.splitlines() if line.startswith('The Antigravity command prefix ')]
+
+
+def shown(character):
+    return 'a space' if character == ' ' else f'`{character}`'
+
+
+@pytest.mark.parametrize('character', BREAKERS)
+def test_prefix_with_a_breaking_character_refused(tmp_path, monkeypatch, character):
+    # m4, review M3: the prefix is pasted unquoted into PowerShell and cmd lines; a character either breaks on refuses
     world = World(tmp_path)
     ag(world)
-    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: 'C:/Program Files/Py/python.exe')
-    prefix = f'"C:/Program Files/Py/python.exe" {world.claude.as_posix()}/skills/sessions/sessions.py'
-    refusal = antigravity.PREFIX_QUOTED.format(prefix=prefix)
-    assert '\n' not in refusal and refusal.endswith('Nothing was written.')  # one line
+    interpreter = f'C:/Py{character}3/python.exe'
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
     for apply in ((), ('--apply',)):
         code, out = world.run('install', '--machine', 'home', *apply, now=NOW)
-        assert code == 1 and refusal in out.splitlines(), out
+        refusals = prefix_refusals(out)
+        assert code == 1 and len(refusals) == 1, out  # one line
+        assert f'{interpreter} {world.claude.as_posix()}/skills/sessions/sessions.py' in refusals[0], out
+        assert shown(character) in refusals[0] and 'command guard' in refusals[0], out  # review M4: the guard waits too
+        assert refusals[0].endswith('Nothing was written.'), out
     assert not plugin(world).exists() and not (gemini(world) / 'cide').exists()
     assert not (world.claude / CLAUDE_COPY).exists()
+
+
+def test_claude_config_path_with_a_space_refused(tmp_path):
+    world = World(tmp_path)  # review M6: the Claude side of the prefix, not only the interpreter
+    ag(world)
+    spaced = tmp_path / 'my claude'
+    world.env['CLAUDE_CONFIG_DIR'] = str(spaced)
+    for apply in ((), ('--apply',)):
+        code, out = plugin_install(world, *apply)
+        refusals = prefix_refusals(out)
+        assert code == 1 and len(refusals) == 1 and 'a space' in refusals[0], out
+        assert f'{INTERPRETER} {spaced.as_posix()}/skills/sessions/sessions.py' in refusals[0], out
+    assert not plugin(world).exists()
+
+
+def test_prefix_takes_a_short_name_and_any_letter(tmp_path, monkeypatch):
+    world = World(tmp_path)  # an 8.3 name avoids a space; a home may hold letters past ASCII
+    ag(world)
+    claude_list(world)
+    interpreter = 'C:/PROGRA~1/Pythön/python.exe'
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: interpreter)
+    assert plugin_install(world, '--apply')[0] == 0
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and json.loads(world.live_bytes(CLAUDE_COPY))['prefix'].startswith(f'{interpreter} '), out
+    assert antigravity.unsafe_character('~/x/python3') == '~'  # home shorthand: a native program never expands it
+    assert antigravity.unsafe_character('C:/PROGRA~1/x') is None
 
 
 def test_missing_interpreter_refuses(tmp_path, monkeypatch):
@@ -431,12 +478,12 @@ def test_a_snapshot_from_before_the_profile_renders_the_generic_profile_first(tm
 
 
 def test_every_rewrite_target_is_an_antigravity_path():
-    for old, new in config.ANTIGRAVITY_REWRITES:
-        assert not config.CLAUDE_PATH_LEFTOVER.search(new) and '.claude' not in new and 'CLAUDE' not in new, new
+    for old, new in antigravity.ANTIGRAVITY_REWRITES:
+        assert not antigravity.CLAUDE_PATH_LEFTOVER.search(new) and '.claude' not in new and 'CLAUDE' not in new, new
         assert new == '(' or '.gemini/' in new, new
 
 
-@pytest.mark.parametrize('old,new', config.ANTIGRAVITY_REWRITES)
+@pytest.mark.parametrize('old,new', antigravity.ANTIGRAVITY_REWRITES)
 def test_each_rewrite_form(tmp_path, old, new):
     world = World(tmp_path)
     ag(world)
@@ -444,17 +491,17 @@ def test_each_rewrite_form(tmp_path, old, new):
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
     assert installed(world, 'skills/s/SKILL.md') == f'x {new}y\n'.encode()
-    assert config.leftover_lines(installed(world, 'skills/s/SKILL.md')) == []
+    assert antigravity.leftover_lines(installed(world, 'skills/s/SKILL.md')) == []
 
 
 def test_every_rewrite_form_on_one_line_installs_clean(tmp_path):
     world = World(tmp_path)
     ag(world)
-    world.cide_file('skills/s/skill/SKILL.md', ' '.join(f'{old}x' for old, _ in config.ANTIGRAVITY_REWRITES) + '\n')
+    world.cide_file('skills/s/skill/SKILL.md', ' '.join(f'{old}x' for old, _ in antigravity.ANTIGRAVITY_REWRITES) + '\n')
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
     data = installed(world, 'skills/s/SKILL.md')
-    assert config.leftover_lines(data) == [] and b'.claude' not in data and b'CLAUDE_CONFIG_DIR' not in data
+    assert antigravity.leftover_lines(data) == [] and b'.claude' not in data and b'CLAUDE_CONFIG_DIR' not in data
 
 
 def test_planted_leftover_refused_with_file_and_line(tmp_path):
@@ -483,7 +530,7 @@ def test_third_party_copy_untouched(tmp_path):
 def test_rewrite_never_called_for_claude(tmp_path, monkeypatch):
     def refuse(data):
         raise AssertionError('rewrite called for a Claude install')
-    monkeypatch.setattr(config, 'rewrite_for_antigravity', refuse)
+    monkeypatch.setattr(antigravity, 'rewrite_for_antigravity', refuse)
     world = World(tmp_path)
     skills_list(world)
     world.cide_file('skills/s/skill/SKILL.md', 'S ~/.claude/skills/x\n')
@@ -740,6 +787,7 @@ def test_status_header_names_a_recorded_commit(tmp_path):
 
 def test_example_list_plans_clean_against_the_real_repo(tmp_path):
     world = World(tmp_path)
+    plain_temp(world)
     example = ROOT / 'harness' / 'antigravity' / 'machine-example.json'
     context = config.load(ROOT, world.env, 'local', machine_file=example,
                           harness=config.HarnessChoice(config.ANTIGRAVITY, False))
@@ -995,6 +1043,7 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
 
 def claude_list(world):
     """A Claude list `box` installing the sessions skill, beside the Antigravity list `home`."""
+    plain_temp(world)  # the prefix copies these tests expect name the Claude config path
     world.cide_file('skills/sessions/skill/SKILL.md', 'S')
     world.cide_file('skills/sessions/skill/sessions.py', 'print(1)\n')
     world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']}, name='box')
@@ -1031,7 +1080,7 @@ def test_plugin_plans_hook_and_prefix(tmp_path):
     assert set(hooks['cide-board']) == {'enabled', 'PreInvocation', 'Stop', 'PreToolUse'}  # no SessionStart
     code, out = plugin_install(world)
     assert code == 0 and 'add      scripts/ag_hook.py' in out and 'add      scripts/ag-command.json' in out, out
-    assert CLAUDE_COPY not in out  # the plugin install writes only under its plugin
+    assert f' {CLAUDE_COPY}\n' not in out  # the plugin install writes only under its plugin (no plan line for it)
     assert plugin_install(world, '--apply')[0] == 0
     code, out = claude_install(world)  # the Claude install plans the Claude tree's copy (writer pick, T7 Step 1)
     assert code == 0 and f'  add      {CLAUDE_COPY}\n' in out, out
@@ -1094,6 +1143,29 @@ def test_claude_copy_only_of_a_prefix_naming_this_tree(tmp_path, text):
     assert code == 0 and CLAUDE_COPY not in out, out
 
 
+@pytest.mark.parametrize('character', BREAKERS)
+def test_claude_copy_never_of_a_breaking_prefix(tmp_path, character):
+    world = World(tmp_path)  # review M3: the same check as the plugin side; `"` = a hand-quoted path (review M6)
+    claude_list(world)
+    copy = plugin(world) / 'scripts' / 'ag-command.json'
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(prefix_bytes(f'C:/Py{character}3/python.exe {world.claude.as_posix()}/skills/sessions/sessions.py'))
+    code, out = claude_install(world)
+    assert code == 0 and CLAUDE_COPY not in out, out
+
+
+def test_claude_copy_only_with_the_sessions_skill(tmp_path):
+    world = World(tmp_path)  # review M6: the plugin copy is there, the Claude list installs no sessions.py
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']}, name='box')
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and CLAUDE_COPY not in out and not (world.claude / CLAUDE_COPY).exists(), out
+
+
+GENERATED_SKIPPED = f'Not adopted (generated by install, from no CIDE file): {CLAUDE_COPY}.'
+
+
 def test_claude_copy_never_adopted(tmp_path):
     world = World(tmp_path)
     ag(world)
@@ -1101,10 +1173,73 @@ def test_claude_copy_never_adopted(tmp_path):
     assert plugin_install(world, '--apply')[0] == 0
     assert claude_install(world, '--apply')[0] == 0
     (world.claude / CLAUDE_COPY).write_bytes(b'{"prefix": "mine"}\n')
-    for item in (CLAUDE_COPY, 'skills/sessions'):
-        code, out = world.run('adopt', item, '--harness', 'claude')
-        assert code == 1 and 'generated' in out, out
+    code, out = world.run('adopt', CLAUDE_COPY, '--harness', 'claude')
+    assert code == 1 and 'generated' in out and 'Nothing was written.' in out, out
+    world.live_file('skills/sessions/sessions.py', 'print(3)\n')  # an edit beside it
+    code, out = world.run('adopt', 'skills/sessions', '--harness', 'claude')  # review M7: a folder adopt skips it
+    assert code == 0 and GENERATED_SKIPPED in out.splitlines(), out
+    assert (world.cide / 'skills' / 'sessions' / 'skill' / 'sessions.py').read_bytes() == b'print(3)\n'
     assert not (world.cide / 'skills' / 'sessions' / 'skill' / 'ag-command.json').exists()
+
+
+def test_claude_copy_never_adopted_once_its_plugin_copy_went(tmp_path):
+    world = World(tmp_path)  # review M7: the record holds the copy, no install wants it any more
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    (plugin(world) / 'scripts' / 'ag-command.json').unlink()
+    code, out = world.run('adopt', CLAUDE_COPY, '--harness', 'claude')
+    assert code == 1 and 'generated' in out and '--discard' not in out, out  # no install writes it again
+    code, out = world.run('adopt', 'skills/sessions', '--harness', 'claude')
+    assert code == 0 and GENERATED_SKIPPED in out.splitlines(), out
+    assert not (world.cide / 'skills' / 'sessions' / 'skill' / 'ag-command.json').exists()
+
+
+def claude_install_due(out):
+    """Review I1: the plugin install's line naming the Claude install, which copies the prefix beside sessions.py."""
+    return [line for line in out.splitlines() if 'run the Claude install after this one' in line]
+
+
+def test_plugin_install_names_the_claude_install_while_its_copy_is_missing(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    copy = (world.claude / CLAUDE_COPY).as_posix()
+    due = (f'The Claude tree has no copy of this command prefix yet ({copy}): run the Claude install after this one '
+           '(cide.py install --machine NAME --harness claude --apply), which copies it there.')
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and claude_install_due(out) == [due], out
+    lines = out.splitlines()
+    assert lines.index(due) < next(at for at, line in enumerate(lines) if line.startswith('Check:')), out
+
+
+def test_plugin_install_names_the_claude_install_while_its_copy_differs(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/opt/py/python3')  # Python moved
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        due = claude_install_due(out)
+        assert code == 0 and len(due) == 1, out
+        assert due[0].startswith("The Claude tree's copy of this command prefix differs (") and \
+            '(cide.py install --machine box --harness claude --apply)' in due[0], out  # the recorded Claude list
+    assert claude_install(world, '--apply')[0] == 0  # copies the new prefix
+    assert claude_install_due(plugin_install(world)[1]) == []
+
+
+def test_plugin_install_quiet_while_the_copies_equal(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    for more in ((), ('--apply',)):
+        code, out = plugin_install(world, *more)
+        assert code == 0 and claude_install_due(out) == [], out
 
 
 def test_one_prefix_everywhere(tmp_path, monkeypatch):
@@ -1135,7 +1270,7 @@ def test_one_prefix_everywhere(tmp_path, monkeypatch):
     assert skill.count('sessions.py') == skill.count(prefix) and '{sessions_command}' not in skill and '~' not in skill
     inbox = [data for source, data in seen if source == f'harness/antigravity/{INBOX_SKILL}']
     assert inbox and b'{sessions_command}' in inbox[0]  # expanded after _rewritten
-    assert config.leftover_lines(installed(world, INBOX_SKILL)) == []  # the absolute Claude path passes (m10)
+    assert antigravity.leftover_lines(installed(world, INBOX_SKILL)) == []  # the absolute Claude path passes (m10)
 
 
 def test_lock_stale_over_hook_timeout(tmp_path):
@@ -1153,7 +1288,7 @@ def test_extension_kept(tmp_path):
          {'identifier': {'id': 'other.thing'}, 'version': '1.0.0'}]))
     code, out = claude_install(world)
     assert code == 0 and 'extra    VS Code other.thing' in out, out
-    assert 'antigravity' not in out.casefold().replace('--harness', ''), out  # never offered for removal
+    assert 'antigravity' not in out.casefold(), out  # never offered for removal
     code, out = claude_install(world, '--apply', '--remove-extension', 'google.google-antigravity')
     assert code == 1 and 'Nothing was written.' in out, out
 
@@ -1163,4 +1298,4 @@ def test_leftover_scan_clean(tmp_path):
     ag(world)
     assert plugin_install(world, '--apply')[0] == 0
     for path in plugin(world).rglob('*.md'):
-        assert config.leftover_lines(path.read_bytes()) == [], path
+        assert antigravity.leftover_lines(path.read_bytes()) == [], path

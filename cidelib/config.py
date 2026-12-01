@@ -68,33 +68,14 @@ NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit
 CLAUDE, ANTIGRAVITY = 'claude', 'antigravity'  # harness: what CIDE installs into (j56)
 HARNESSES = (CLAUDE, ANTIGRAVITY)
 CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
-# CIDE's own .md copied for Antigravity (spec D3): Claude paths to CIDE files -> the plugin's and its data dir's. In
-# order, literal. `$HOME/...` keeps `$HOME`: `~` does not expand inside quotes. Claude's own files (settings.json,
-# hooks, CLAUDE.md) stay: the text describes Claude there.
-ANTIGRAVITY_REWRITES: tuple[tuple[str, str], ...] = (
-    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
-    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
-    ('~/.claude/cide/', '~/.gemini/cide/'),
-    ('{claude}/cide/', '~/.gemini/cide/'),
-    ('<claude>/cide/', '~/.gemini/cide/'),  # skills/stacks/skill/contribute.md
-    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
-    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
-)
-# After the rewrite: a pointer at a CIDE file under a Claude path left -> the install refuses (a form the table lacks).
-CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/cide/|\$HOME/\.claude/|<home>/\.claude/|\{claude\}/|'
-                                  r'<claude>/|\$CLAUDE_CONFIG_DIR/skills')
 
 
 class Refusal(Exception):
     """A plain-English reason a command will not go on: printed, exit 1."""
 
 
-GENERATED = 'generated'  # Want.source of a file install makes from no CIDE file: adopt refuses it
+GENERATED = 'generated'  # Want.source of a file install makes from no CIDE file: adopt never takes it
 AG_PREFIX_COPY = 'skills/sessions/ag-command.json'  # Antigravity's command prefix beside sessions.py (spec D1 m3)
-SESSIONS_SKILL_FILE = 'skills/sessions/SKILL.md'
 
 
 @dataclass(frozen=True)
@@ -837,20 +818,6 @@ def assemble_rules(ctx: Context) -> bytes:
     return b''.join(data for _, data in rule_parts(ctx))
 
 
-def rewrite_for_antigravity(data: bytes) -> bytes:
-    """ANTIGRAVITY_REWRITES on bytes: no decode, so any encoding passes through."""
-    for old, new in ANTIGRAVITY_REWRITES:
-        data = data.replace(old.encode('utf-8'), new.encode('utf-8'))
-    return data
-
-
-def leftover_lines(data: bytes) -> list[tuple[int, str]]:
-    """(1-based line, matched text) for each CLAUDE_PATH_LEFTOVER hit."""
-    return [(number, match.group(0))
-            for number, line in enumerate(data.decode('utf-8', 'replace').splitlines(), start=1)
-            for match in CLAUDE_PATH_LEFTOVER.finditer(line)]
-
-
 def ignored(relative: Path) -> bool:
     return any(part in IGNORED_DIRS for part in relative.parts) or relative.suffix in IGNORED_SUFFIXES
 
@@ -919,33 +886,12 @@ def skills_wanted(ctx: Context) -> dict:
     return out
 
 
-def ag_prefix_copy(ctx: Context) -> Want | None:
-    """Claude: the plugin's scripts/ag-command.json, to sit beside sessions.py (spec D1 m3). j215 T7 pick: this install
-    writes and records it, so its uninstall removes it (uninstall is Claude-only) and the plugin install writes only its
-    plugin; a plugin install takes effect here at the next Claude install. Only a one-line prefix naming this tree's
-    sessions.py; else None, and a recorded copy goes."""
-    try:
-        data = (plugin_folder(ctx) / 'scripts' / 'ag-command.json').read_bytes()
-        loaded = json.loads(data.decode('utf-8'))
-    except (OSError, ValueError):
-        return None
-    prefix = loaded.get('prefix') if isinstance(loaded, dict) else None
-    script = f" {ctx.values['claude']}/skills/sessions/sessions.py"
-    if not isinstance(prefix, str) or not prefix.isprintable() or '"' in prefix or not prefix.endswith(script):
-        return None
-    return Want(data, GENERATED)
-
-
 def desired(ctx: Context) -> dict:
     """Installed path (relative to {claude}, `/`) -> Want, in write order."""
+    from cidelib import antigravity  # here: antigravity imports config (a cycle at the top)
     if ctx.harness == ANTIGRAVITY:
-        from cidelib import antigravity  # here: antigravity imports config (a cycle at the top)
         return antigravity.desired(ctx)
-    out = skills_wanted(ctx)
-    copy = ag_prefix_copy(ctx) if SESSIONS_SKILL_FILE in out else None
-    if copy is not None:  # before the skill's SKILL.md, which goes live last
-        out = {key: want for rel, value in out.items()
-               for key, want in ([(AG_PREFIX_COPY, copy)] if rel == SESSIONS_SKILL_FILE else []) + [(rel, value)]}
+    out = antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx))
     # Before the hooks: cide-notice.py runs this copy, never <cide>'s (sandboxed Bash may write <cide>; hooks run
     # outside the sandbox). A files-only install has neither.
     for module in [] if files_only(ctx) else sorted((ctx.cide / 'cidelib').glob('*.py')):
