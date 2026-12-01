@@ -473,3 +473,21 @@ def test_owner_decisions_go_to_notes_and_a_handover_quotes_the_printed_hits():  
     remote = ' '.join(text('remote.md').split())
     assert 'Mod-reopened sessions record no memories; decisions live in notes.' in remote
     assert len(remote.split()) <= 350
+
+
+def test_skill_points_at_merge_md():  # j219 task 11: SKILL.md at its cap; the merge procedure lives in merge.md
+    assert '**Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`' in text('SKILL.md')
+    raw = text('merge.md')
+    merge = ' '.join(raw.split())
+    for note in ('2026-11-29-project-session-default-five-core-roles-plus-stack-roles.md',
+                 '2026-11-29-one-folder-style-one-core-session-set-per-folder-new-project.md',
+                 '2026-11-29-session-default-depends-on-work-style-per-project-vs-one.md'):
+        assert note in merge  # the session-count decisions, cited by path
+    for words in ('digest', 'never applies', '--suggest', 'not listed', '`sessions.py list`', 'former:',
+                  'manifest.json', 'relay', "user's own word"):
+        assert words in merge
+    steps = ' '.join(raw.split('## Steps')[1].split('\n## ')[0].split())
+    order = ['register', 'handoff', 'close', 'pause reopen', "user's own word", '--apply --plan', 'commit',
+             'merge --check', '/rename']
+    places = [steps.find(words) for words in order]
+    assert -1 not in places and places == sorted(places), dict(zip(order, places))

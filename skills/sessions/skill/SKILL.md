@@ -5,7 +5,7 @@ description: Find and message this project's other Claude sessions, each owning 
 
 # sessions: find the session that owns the work, and work with it
 
-The user runs one Claude session per part of a project, so each keeps its context; they hand each other work. Also: suggest sessions to start (§8), and the coordinator.
+The user runs one Claude session per part of a project, each keeping its context; they hand each other work. Also: suggest sessions to start (§8), and the coordinator.
 
 - Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
@@ -37,11 +37,11 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 - Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
 - **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
-- Hand over real work in another session's part, where the owner holds the context. Do small things yourself. Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
+- Hand over real work in another session's part: its owner holds the context. Do small things yourself. Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
   2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
-  3. Tell the user in one line, and end your turn. The hand-back wakes you. Meanwhile only small work on the same job, never an unrelated one.
+  3. Tell the user in one line; end your turn: the hand-back wakes you. Meanwhile only small work on the same job.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
 - **When the idle notice comes:** nothing to do if the hand-back came. If the receiver holds your request (`(N open)`), keep waiting while it waits on another session; else send it one line, once, to take its requests up. Nothing from you: the request was lost; send it once more; if the next notice finds nothing, tell the user and stop.
 - `SESSION`: a name from the listing, or its id's first eight characters; never an address.
@@ -61,13 +61,13 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
 - **No acknowledgements:** reply only with an answer, a hand-back or a redirect.
 - **Not your part:** redirect it once, naming the right session. Already on its `Redirected from:` line: ask the user.
-- **Hand back by name:** look the requester up in the listing. If the id under that name differs from its `Reply to:` line's, its conversation changed or closed: tell the user.
+- **Hand back by name:** find the requester in the listing. Its id there differs from its `Reply to:` line's -> its conversation changed or closed: tell the user.
 - **Commits:** commit your own files by pathspec and name them in the hand-back. A file holding uncommitted edits of yours: commit yours first, or follow the project's rule for shared files.
 - Tell the user in one line when you take a handover on or a message is held for approval.
 
 ## 4. Messages
 
-The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (your row shows both). A handover fits a page; files hold the rest.
+The first line must stand alone: the preview shows only it. Carry everything the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
 
 **Ask:**
 
@@ -117,7 +117,7 @@ When the listing says this project is not set up:
 2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and README; none applies: omit it. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style` overrides.
 4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project, whatever the shell's folder.
-5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session coordinator and to suggest others (§8).
+5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session coordinator and suggest others (§8).
 
 When `sessions.py check` flags the agreement or conversation retention: `sessions.py setup --refresh --dry-run`, show the user; on their yes, without `--dry-run`.
 
@@ -139,4 +139,4 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator** (user asks): `sessions.py setup --coordinator --dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>" --coordinator`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`.
