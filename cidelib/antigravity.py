@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cidelib import apply as applying
 from cidelib import config, process
+from cidelib import plan as planning
 from cidelib.config import Refusal, Want, context_list_label, posix
 
 RULES_LIMIT_BYTES = 23000  # Antigravity cuts an always-on file at 24,000 bytes: headroom
@@ -19,13 +20,39 @@ GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
 SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: every board command runs it
+SESSIONS_SKILL_FILE = 'skills/sessions/SKILL.md'  # Claude: the prefix copy lands before it (it goes live last)
 PREFIX_PLACEHOLDER = b'{sessions_command}'  # the inbox skill's command lines, expanded after _rewritten (spec D1, m10)
 TOOL_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
-# m4: hook_command quotes a path with whitespace; fine for `cmd /c`, a parse error as a PowerShell line without `&`
-PREFIX_QUOTED = ('The Antigravity command prefix {prefix} holds a quote (a path in it has a space): Antigravity runs '
-                 'board commands as PowerShell lines, where a quoted program path is a parse error. Set "python" in the '
-                 'machine list to an interpreter path without spaces, and keep the Claude config path free of them. '
-                 'Nothing was written.')
+# m4, review M3: the prefix is pasted unquoted into PowerShell lines (a quoted program is a parse error there) and cmd
+# lines; each path keeps to characters both take as they are
+PATH_CHARACTER = re.compile(r'[\w.:/~-]')
+PREFIX_UNSAFE = ('The Antigravity command prefix {prefix} holds {character}: Antigravity runs board commands as '
+                 'PowerShell lines with the prefix unquoted, so each of its two paths may hold only letters, digits, '
+                 '_ . / : - and ~ past its first character. Set "python" in the machine list to an interpreter path made '
+                 'of those (an 8.3 short name avoids a space), and keep the Claude config path to them too. Until then no '
+                 'part of this plugin installs, its command guard included. Nothing was written.')
+CLAUDE_COPY_DUE = ('{state} ({path}): run the Claude install after this one (cide.py install --machine {name} '
+                   '--harness claude --apply), which copies it there.')
+CLAUDE_COPY_MISSING = 'The Claude tree has no copy of this command prefix yet'
+CLAUDE_COPY_DIFFERS = "The Claude tree's copy of this command prefix differs"
+# CIDE's own .md copied for Antigravity (spec D3): Claude paths to CIDE files -> the plugin's and its data dir's. In
+# order, literal. `$HOME/...` keeps `$HOME`: `~` does not expand inside quotes. Claude's own files (settings.json,
+# hooks, CLAUDE.md) stay: the text describes Claude there.
+ANTIGRAVITY_REWRITES: tuple[tuple[str, str], ...] = (
+    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
+    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
+    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
+    ('~/.claude/cide/', '~/.gemini/cide/'),
+    ('{claude}/cide/', '~/.gemini/cide/'),
+    ('<claude>/cide/', '~/.gemini/cide/'),  # skills/stacks/skill/contribute.md
+    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
+    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
+)
+# After the rewrite: a pointer at a CIDE file under a Claude path left -> the install refuses (a form the table lacks).
+CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/cide/|\$HOME/\.claude/|<home>/\.claude/|\{claude\}/|'
+                                  r'<claude>/|\$CLAUDE_CONFIG_DIR/skills')
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
 STORE_STUB_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe
@@ -69,12 +96,26 @@ def plugin_version(version: str) -> str:
     return '0.0.0-unknown' if commit == 'unknown' else f'0.0.0-g{commit}'
 
 
+def rewrite_for_antigravity(data: bytes) -> bytes:
+    """ANTIGRAVITY_REWRITES on bytes: no decode, so any encoding passes through."""
+    for old, new in ANTIGRAVITY_REWRITES:
+        data = data.replace(old.encode('utf-8'), new.encode('utf-8'))
+    return data
+
+
+def leftover_lines(data: bytes) -> list[tuple[int, str]]:
+    """(1-based line, matched text) for each CLAUDE_PATH_LEFTOVER hit."""
+    return [(number, match.group(0))
+            for number, line in enumerate(data.decode('utf-8', 'replace').splitlines(), start=1)
+            for match in CLAUDE_PATH_LEFTOVER.finditer(line)]
+
+
 def _rewritten(data: bytes, source: str) -> bytes:
     """Rewrite, then refuse on any Claude path left (`source`: CIDE-relative, named in the refusal)."""
-    data = config.rewrite_for_antigravity(data)
-    for line, text in config.leftover_lines(data):
+    data = rewrite_for_antigravity(data)
+    for line, text in leftover_lines(data):
         raise Refusal(f'{source} line {line} still points at a Claude path ({text}): add its form to '
-                      'config.ANTIGRAVITY_REWRITES. Nothing was written.')
+                      'antigravity.ANTIGRAVITY_REWRITES. Nothing was written.')
     return data
 
 
@@ -108,22 +149,93 @@ def _interpreter(ctx) -> str:
     return interpreter
 
 
+def unsafe_character(path: str) -> str | None:
+    """The first character of `path` that a PowerShell or cmd line breaks on with the path pasted unquoted; a leading
+    `~` too (home shorthand: a native program never sees it expanded). None when the path is clean."""
+    if path.startswith('~'):
+        return '~'
+    return next((character for character in path if not PATH_CHARACTER.fullmatch(character)), None)
+
+
+def _shown(character: str) -> str:
+    return 'a space' if character == ' ' else f'`{character}`' if character.isprintable() else repr(character)
+
+
 def _prefix(ctx, interpreter: str) -> str:
-    prefix = hook_command(interpreter, f"{ctx.values['claude_config']}/{SESSIONS_SCRIPT}")
-    if '"' in prefix:
-        raise Refusal(PREFIX_QUOTED.format(prefix=prefix))
+    script = f"{ctx.values['claude_config']}/{SESSIONS_SCRIPT}"
+    prefix = f'{interpreter} {script}'  # = hook_command's line: a clean path is never quoted
+    for path in (interpreter, script):
+        character = unsafe_character(path)
+        if character is not None:
+            raise Refusal(PREFIX_UNSAFE.format(prefix=prefix, character=_shown(character)))
     return prefix
 
 
 def sessions_command(ctx) -> str:
     """The one command prefix (spec D1): this machine's interpreter, then the Claude tree's sessions.py, never `~`. The
-    inbox skill, both ag-command.json copies and the hook's lines carry it; one holding a quote refuses (m4)."""
+    inbox skill, both ag-command.json copies and the hook's lines carry it; a path a pasted line breaks on refuses."""
     return _prefix(ctx, _interpreter(ctx))
 
 
 def prefix_json(prefix: str) -> bytes:
     """ag-command.json: {"prefix": <prefix>} and a newline; the Claude install copies these bytes as they are."""
     return (json.dumps({'prefix': prefix}) + '\n').encode('utf-8')
+
+
+def claude_prefix_copy(ctx) -> Want | None:
+    """Claude: the plugin's scripts/ag-command.json, to sit beside sessions.py (spec D1 m3). j215 T7 pick: the Claude
+    install writes and records it, so its uninstall removes it (uninstall is Claude-only) and the plugin install writes
+    only its plugin (claude_copy_lines says when this copy is due). Only a prefix the plugin side would make: two clean
+    paths, the second this tree's sessions.py; else None, and a recorded copy goes."""
+    try:
+        data = (config.plugin_folder(ctx) / PREFIX_FILE).read_bytes()
+        loaded = json.loads(data.decode('utf-8'))
+    except (OSError, ValueError):
+        return None
+    prefix = loaded.get('prefix') if isinstance(loaded, dict) else None
+    paths = prefix.split(' ') if isinstance(prefix, str) else []
+    if len(paths) != 2 or paths[1] != f"{ctx.values['claude']}/{SESSIONS_SCRIPT}" or not paths[0] or \
+            any(unsafe_character(path) for path in paths):
+        return None
+    return Want(data, config.GENERATED)
+
+
+def with_claude_prefix_copy(ctx, wants: dict) -> dict:
+    """Claude: `wants` with the prefix copy just before the sessions skill's SKILL.md (it goes live last); as given
+    without the sessions skill or a copy to make."""
+    copy = claude_prefix_copy(ctx) if SESSIONS_SKILL_FILE in wants else None
+    if copy is None:
+        return wants
+    out = {}
+    for rel, want in wants.items():
+        if rel == SESSIONS_SKILL_FILE:
+            out[config.AG_PREFIX_COPY] = copy
+        out[rel] = want
+    return out
+
+
+def _claude_list_name(claude_config: Path) -> str:
+    try:
+        return planning.load_record(claude_config).machine or 'NAME'
+    except (Refusal, OSError, TypeError, ValueError):  # a damaged record: the line still prints
+        return 'NAME'
+
+
+def claude_copy_lines(ctx, items: list) -> list[str]:
+    """The plugin install's plan and apply output (review I1): one line while the Claude tree's ag-command.json is
+    missing or differs from this plugin's; read only. The Claude install makes it (claude_prefix_copy); until then
+    sandboxed `ag` verbs print no prefix, or an old one."""
+    planned = next((item.new for item in items if item.id == PREFIX_FILE), None)
+    claude_config = Path(ctx.values['claude_config'])
+    path = claude_config / config.AG_PREFIX_COPY
+    try:
+        live = path.read_bytes()
+    except OSError:
+        live = None
+    if planned is None or live == planned:
+        return []
+    return [CLAUDE_COPY_DUE.format(state=CLAUDE_COPY_MISSING if live is None else CLAUDE_COPY_DIFFERS,
+                                   path=posix(path), name=_claude_list_name(claude_config))]
 
 
 def board_matcher(tools) -> str:
@@ -176,7 +288,7 @@ def _plugin_json(ctx) -> bytes:
 def desired(ctx) -> dict:
     """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard, board hook and its
     prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the plugin is complete before its
-    manifest changes). The Claude tree's ag-command.json is the Claude install's (config.ag_prefix_copy)."""
+    manifest changes). The Claude tree's ag-command.json is the Claude install's (claude_prefix_copy)."""
     out = {}
     for rel, want in config.skills_wanted(ctx).items():
         if CIDE_SKILL_TEXT.fullmatch(want.source):

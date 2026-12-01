@@ -286,6 +286,8 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)
+            if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
+                lines += antigravity.claude_copy_lines(context, items)
             policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)
