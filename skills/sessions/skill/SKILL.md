@@ -61,7 +61,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
 - **No acknowledgements:** reply only with an answer, a hand-back or a redirect.
 - **Not your part:** redirect it once, naming the right session. Already on its `Redirected from:` line: ask the user.
-- **Hand back by name:** find the requester in the listing. Its id there differs from its `Reply to:` line's -> its conversation changed or closed: tell the user.
+- **Hand back by name:** find the requester in the listing. If its id there differs from its `Reply to:` line's, its conversation changed or closed: tell the user.
 - **Commits:** commit your own files by pathspec and name them in the hand-back. A file holding uncommitted edits of yours: commit yours first, or follow the project's rule for shared files.
 - Tell the user in one line when you take a handover on or a message is held for approval.
 
