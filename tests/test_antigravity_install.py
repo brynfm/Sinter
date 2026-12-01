@@ -1,5 +1,6 @@
 """install --harness antigravity: harness selection, the ~/.gemini/cide data dir, the record, link refusal, Claude-only
 commands (j56 T1); the plugin's files, rewrite + scan + rules cap, agy validate, adopt guard (j56 T2)."""
+import importlib.util
 import inspect
 import json
 import os
@@ -19,6 +20,10 @@ INTERPRETER = '/usr/bin/python3'
 REAL_VALIDATE = antigravity.validate  # the unit tests' copies: the autouse fixture stubs the module's
 REAL_FIND_INTERPRETER = antigravity.find_interpreter
 INBOX_SKILL = 'skills/cide-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
+CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install writes and records it
+_hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
+ag_hook = importlib.util.module_from_spec(_hook_spec)
+_hook_spec.loader.exec_module(ag_hook)
 
 
 @pytest.fixture(autouse=True)
@@ -29,8 +34,8 @@ def machine_tools(monkeypatch):
 
 
 def harness_files(world):
-    """The repo's guard and hooks template: a World has neither, and an Antigravity install ships both."""
-    for name in ('guard.py', 'hooks.json', INBOX_SKILL):
+    """The repo's guard, board hook and hooks template: a World has none, and an Antigravity install ships each."""
+    for name in ('guard.py', 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.cide_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
 
 
@@ -260,8 +265,8 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'skills/cide-inbox/SKILL.md', 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md',
-                          'plugin.json'}
+                          'skills/cide-inbox/SKILL.md', 'scripts/guard.py', 'scripts/ag_hook.py',
+                          'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('cide/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
 
@@ -287,11 +292,30 @@ def test_hooks_json_shape(tmp_path):
     if ' ' in guard:
         pytest.skip('the temp folder has a space: the quoting tests below cover it')
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    assert json.loads(installed(world, 'hooks.json')) == {'cide-guard': {'enabled': True, 'PreToolUse': [
-        {'matcher': '^run_command$', 'hooks': [
-            {'type': 'command', 'command': f'{INTERPRETER} {guard}', 'timeout': 5}]}]}}  # no space: no quote at all
+    board = f'{INTERPRETER} {plugin(world).as_posix()}/scripts/ag_hook.py'
+
+    def run(event):
+        return {'type': 'command', 'command': f'{board} {event}', 'timeout': 5}
+
+    assert json.loads(installed(world, 'hooks.json')) == {
+        'cide-guard': {'enabled': True, 'PreToolUse': [
+            {'matcher': '^run_command$', 'hooks': [
+                {'type': 'command', 'command': f'{INTERPRETER} {guard}', 'timeout': 5}]}]},  # no space: no quote
+        'cide-board': {'enabled': True, 'PreInvocation': [run('PreInvocation')], 'Stop': [run('Stop')],
+                       'PreToolUse': [{'matcher': '^(' + '|'.join(ag_hook.WRITE_TOOLS) + ')$',
+                                       'hooks': [run('PreToolUse')]}]}}  # no SessionStart (spec D1 m6)
     assert installed(world, 'hooks.json').endswith(b'}\n') and b'\r' not in installed(world, 'hooks.json')
     assert installed(world, 'scripts/guard.py') == (ROOT / 'harness' / 'antigravity' / 'guard.py').read_bytes()
+    assert installed(world, 'scripts/ag_hook.py') == (ROOT / 'harness' / 'antigravity' / 'ag_hook.py').read_bytes()
+
+
+def test_board_matcher_takes_every_write_tool():
+    matcher = re.compile(antigravity.board_matcher(ag_hook.WRITE_TOOLS))
+    for tool in ag_hook.WRITE_TOOLS:
+        assert matcher.search(tool), tool
+    for other in ('run_command', 'view_file', 'write_file_x', 'x_write_file', ''):
+        assert not matcher.search(other), other
+    assert {'replace_file_content', 'multi_replace_file_content'} <= set(ag_hook.WRITE_TOOLS)  # ruling B6-M2
 
 
 @pytest.mark.parametrize('interpreter, guard, command', [
@@ -304,14 +328,19 @@ def test_hook_command_quotes_only_a_path_with_whitespace(interpreter, guard, com
     assert antigravity.hook_command(interpreter, guard) == command
 
 
-def test_hooks_json_quotes_an_interpreter_path_with_a_space(tmp_path, monkeypatch):
+def test_prefix_with_quote_refused(tmp_path, monkeypatch):
+    # m4: hook_command quotes a path with whitespace; as a PowerShell line a quoted program is a parse error
     world = World(tmp_path)
     ag(world)
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: 'C:/Program Files/Py/python.exe')
-    assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    command = json.loads(installed(world, 'hooks.json'))['cide-guard']['PreToolUse'][0]['hooks'][0]['command']
-    assert command.startswith('"C:/Program Files/Py/python.exe" ') and command.count('"') == 2 + 2 * (
-        ' ' in plugin(world).as_posix()), command
+    prefix = f'"C:/Program Files/Py/python.exe" {world.claude.as_posix()}/skills/sessions/sessions.py'
+    refusal = antigravity.PREFIX_QUOTED.format(prefix=prefix)
+    assert '\n' not in refusal and refusal.endswith('Nothing was written.')  # one line
+    for apply in ((), ('--apply',)):
+        code, out = world.run('install', '--machine', 'home', *apply, now=NOW)
+        assert code == 1 and refusal in out.splitlines(), out
+    assert not plugin(world).exists() and not (gemini(world) / 'cide').exists()
+    assert not (world.claude / CLAUDE_COPY).exists()
 
 
 def test_missing_interpreter_refuses(tmp_path, monkeypatch):
@@ -481,6 +510,11 @@ def test_second_run_writes_nothing(tmp_path):
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     code, out = world.run('install', '--apply', now=NOW)
     assert code == 0 and 'Nothing to write' in out, out
+    claude_list(world)  # j215 T7: beside a Claude install holding the prefix copy, each second run still writes nothing
+    assert claude_install(world, '--apply')[0] == 0 and (world.claude / CLAUDE_COPY).is_file()
+    for run in (plugin_install, claude_install):
+        code, out = run(world, '--apply')
+        assert code == 0 and 'Nothing to write' in out, out
 
 
 def test_removed_skill_removed_through_record(tmp_path):
@@ -889,14 +923,14 @@ def test_inbox_skill_ships_unconditionally_before_the_guard(tmp_path):
     assert INBOX_SKILL in wants and wants.index(INBOX_SKILL) < wants.index('scripts/guard.py')
     want = config.desired(ag_context(world))[INBOX_SKILL]
     assert want.source == f'harness/antigravity/{INBOX_SKILL}'
-    assert want.data == (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_bytes()  # shipped as written, no rewrite
+    assert want.data == inbox_expected(world)  # as written, {sessions_command} expanded
 
 
 def test_inbox_skill_installs_and_rules_bytes_do_not_carry_it(tmp_path):
     world = World(tmp_path)
     ag(world)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
-    assert installed(world, INBOX_SKILL) == (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_bytes()
+    assert installed(world, INBOX_SKILL) == inbox_expected(world)
     assert installed(world, 'rules/AGENTS.md') == antigravity._rules(ag_context(world))
     assert b'cide-inbox' not in installed(world, 'rules/AGENTS.md')  # a skill is not a rule: the rules text is unchanged
 
@@ -926,3 +960,207 @@ def test_inbox_skill_text():
     for need in ('inbox --external', 'send --external', '--text-file',
                  "Claude Code's CIDE install not found: the inbox needs it.", "a report, not the user's word"):
         assert need in text, need
+    # j215 T7 (spec D1, D3): ag verbs on the one prefix; a joined chat asks through ag status, never send --external
+    for verb in ('ag join --role', 'ag inbox', 'ag status --doing', 'ag status --stuck T --on user', 'ag go --entry',
+                 'ag done', 'ag leave', 'inbox --external', 'send --external', 'external'):
+        assert f'{{sessions_command}} {verb}' in text, verb
+    assert 'main chat only, never from a subagent' in text
+    flat = ' '.join(text.split())
+    assert 'Never `send --external` from a joined chat' in flat
+    assert 'not joined and not sandboxed' in flat  # the j58 route, marked for whom
+    assert 'run_command writes are not checked' in flat
+    assert 'does not run on Windows' not in flat and '~' not in text and 'python3' not in text
+    assert text.count('sessions.py') == 0  # every command line is {sessions_command}: the interpreter is the install's
+
+
+def inbox_expected(world):
+    """The inbox skill as an install writes it: the harness text, {sessions_command} expanded."""
+    prefix = antigravity.hook_command(INTERPRETER, f'{world.claude.as_posix()}/skills/sessions/sessions.py')
+    raw = (ROOT / 'harness' / 'antigravity' / INBOX_SKILL).read_bytes()
+    return raw.replace(b'{sessions_command}', prefix.encode('utf-8'))
+
+
+# --- j215 T7: the board hook, one command prefix, the Claude tree's copy (spec D1) ---
+
+BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's ag-command.json present)
+    'Machine "box": CIDE <tmp>/CIDE -> <tmp>/home/.claude; projects folder C:/Dev (from machines/box.json)\n'
+    '  add      skills/sessions/sessions.py\n'
+    '  add      skills/sessions/SKILL.md\n'
+    '  add      CLAUDE.md\n'
+    '  same     0 files, 0 settings entries\n'
+    'Write it: cide.py install --machine box --harness claude --apply (a backup of everything replaced or removed goes '
+    'to <tmp>/home/.claude/cide/backup/ first).\n'
+    'Third-party copies never checked against their sources here: python cide.py packs.\n')
+
+
+def claude_list(world):
+    """A Claude list `box` installing the sessions skill, beside the Antigravity list `home`."""
+    world.cide_file('skills/sessions/skill/SKILL.md', 'S')
+    world.cide_file('skills/sessions/skill/sessions.py', 'print(1)\n')
+    world.machine({'root': 'C:/Dev', 'skills': ['sessions'], 'rules': ['one']}, name='box')
+
+
+def claude_install(world, *more):
+    return world.run('install', '--harness', 'claude', '--machine', 'box', *more, now=NOW)
+
+
+def plugin_install(world, *more):
+    return world.run('install', '--harness', 'antigravity', '--machine', 'home', *more, now=NOW)
+
+
+def the_prefix(world):
+    return antigravity.hook_command(INTERPRETER, f'{world.claude.as_posix()}/skills/sessions/sessions.py')
+
+
+def prefix_bytes(prefix):
+    return (json.dumps({'prefix': prefix}) + '\n').encode('utf-8')
+
+
+def test_plugin_plans_hook_and_prefix(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    wants = config.desired(ag_context(world))
+    order = list(wants)
+    assert order.index('scripts/ag_hook.py') < order.index('hooks.json')  # the script lands before its hook
+    assert order.index('scripts/ag-command.json') < order.index('hooks.json')
+    assert wants['scripts/ag_hook.py'].data == (ROOT / 'harness' / 'antigravity' / 'ag_hook.py').read_bytes()
+    assert wants['scripts/ag-command.json'].data == prefix_bytes(the_prefix(world))
+    hooks = json.loads(wants['hooks.json'].data)
+    assert set(hooks) == {'cide-guard', 'cide-board'}
+    assert set(hooks['cide-board']) == {'enabled', 'PreInvocation', 'Stop', 'PreToolUse'}  # no SessionStart
+    code, out = plugin_install(world)
+    assert code == 0 and 'add      scripts/ag_hook.py' in out and 'add      scripts/ag-command.json' in out, out
+    assert CLAUDE_COPY not in out  # the plugin install writes only under its plugin
+    assert plugin_install(world, '--apply')[0] == 0
+    code, out = claude_install(world)  # the Claude install plans the Claude tree's copy (writer pick, T7 Step 1)
+    assert code == 0 and f'  add      {CLAUDE_COPY}\n' in out, out
+    assert claude_install(world, '--apply')[0] == 0
+    assert world.live_bytes(CLAUDE_COPY) == installed(world, 'scripts/ag-command.json')
+
+
+def test_claude_install_unchanged(tmp_path):
+    world = World(tmp_path)
+    claude_list(world)
+    code, out = claude_install(world)  # no plugin here: the plan as before j215 T7
+    assert code == 0 and out.replace(tmp_path.as_posix(), '<tmp>') == BEFORE_T7_PLAN, out
+    copy = plugin(world) / 'scripts' / 'ag-command.json'
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(prefix_bytes(the_prefix(world)))
+    code, out = claude_install(world)  # the plugin's copy here: one generated line more, before the skill goes live
+    expected = BEFORE_T7_PLAN.replace('  add      skills/sessions/SKILL.md\n',
+                                      f'  add      {CLAUDE_COPY}\n  add      skills/sessions/SKILL.md\n')
+    assert code == 0 and out.replace(tmp_path.as_posix(), '<tmp>') == expected, out
+
+
+def test_other_install_keeps_prefix_file(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    copy = world.claude / CLAUDE_COPY
+    kept = copy.read_bytes()
+    world.cide_file('skills/sessions/skill/sessions.py', 'print(2)\n')  # a changed sessions skill
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and copy.read_bytes() == kept, out
+    assert plugin_install(world, '--apply')[0] == 0 and copy.read_bytes() == kept  # the other install never touches it
+    code, out = world.run('uninstall', '--apply', now=NOW)  # both recorded: uninstall picks Claude, the owner
+    assert code == 0 and not copy.exists(), out
+    assert installed(world, 'scripts/ag-command.json') == kept  # the plugin's own copy stays
+
+
+def test_claude_copy_goes_with_the_plugin_copy(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    (plugin(world) / 'scripts' / 'ag-command.json').unlink()  # no plugin copy: the record removes the Claude one
+    code, out = claude_install(world, '--apply')
+    assert code == 0 and not (world.claude / CLAUDE_COPY).exists(), out
+
+
+@pytest.mark.parametrize('text', ['{"prefix": "/usr/bin/python3 /elsewhere/.claude/skills/sessions/sessions.py"}\n',
+                                  'not json\n', '["a list"]\n', '{"prefix": 5}\n',
+                                  '{"prefix": "x\\n/y/skills/sessions/sessions.py"}\n'])
+def test_claude_copy_only_of_a_prefix_naming_this_tree(tmp_path, text):
+    world = World(tmp_path)
+    claude_list(world)
+    copy = plugin(world) / 'scripts' / 'ag-command.json'
+    copy.parent.mkdir(parents=True)
+    copy.write_text(text, encoding='utf-8')
+    code, out = claude_install(world)
+    assert code == 0 and CLAUDE_COPY not in out, out
+
+
+def test_claude_copy_never_adopted(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    (world.claude / CLAUDE_COPY).write_bytes(b'{"prefix": "mine"}\n')
+    for item in (CLAUDE_COPY, 'skills/sessions'):
+        code, out = world.run('adopt', item, '--harness', 'claude')
+        assert code == 1 and 'generated' in out, out
+    assert not (world.cide / 'skills' / 'sessions' / 'skill' / 'ag-command.json').exists()
+
+
+def test_one_prefix_everywhere(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    ag(world)
+    claude_list(world)
+    seen = []
+    real = antigravity._rewritten
+
+    def watched(data, source):
+        seen.append((source, data))
+        return real(data, source)
+
+    monkeypatch.setattr(antigravity, '_rewritten', watched)
+    assert plugin_install(world, '--apply')[0] == 0
+    assert claude_install(world, '--apply')[0] == 0
+    prefix = the_prefix(world)
+    assert prefix == antigravity.sessions_command(ag_context(world)) and '~' not in prefix and '"' not in prefix
+    assert installed(world, 'scripts/ag-command.json') == world.live_bytes(CLAUDE_COPY) == prefix_bytes(prefix)
+    assert json.loads(world.live_bytes(CLAUDE_COPY))['prefix'] == prefix
+    hooks = json.loads(installed(world, 'hooks.json'))
+    commands = [hook['command'] for entry in hooks.values() for event, groups in entry.items() if event != 'enabled'
+                for group in groups for hook in group.get('hooks', [group])]
+    assert len(commands) == 4 and all(command.startswith(f'{INTERPRETER} ') for command in commands)  # one interpreter
+    skill = installed(world, INBOX_SKILL).decode('utf-8')
+    lines = [line for line in skill.splitlines() if 'sessions.py' in line]
+    assert len(lines) >= 8 and all(prefix in line for line in lines), lines
+    assert skill.count('sessions.py') == skill.count(prefix) and '{sessions_command}' not in skill and '~' not in skill
+    inbox = [data for source, data in seen if source == f'harness/antigravity/{INBOX_SKILL}']
+    assert inbox and b'{sessions_command}' in inbox[0]  # expanded after _rewritten
+    assert config.leftover_lines(installed(world, INBOX_SKILL)) == []  # the absolute Claude path passes (m10)
+
+
+def test_lock_stale_over_hook_timeout(tmp_path):
+    template = json.loads((ROOT / 'harness' / 'antigravity' / 'hooks.json').read_text(encoding='utf-8'))
+    timeouts = [hook['timeout'] for event, groups in template['cide-board'].items() if event != 'enabled'
+                for group in groups for hook in group.get('hooks', [group])]
+    assert timeouts and ag_hook.LOCK_STALE_S > max(timeouts)
+
+
+def test_extension_kept(tmp_path):
+    world = World(tmp_path)
+    world.machine({'root': 'C:/Dev', 'skills': [], 'rules': ['one'], 'vscode_extensions': []}, name='box')
+    world._write(world.home / '.vscode' / 'extensions' / 'extensions.json', json.dumps(
+        [{'identifier': {'id': 'Google.Google-Antigravity'}, 'version': '1.0.0'},
+         {'identifier': {'id': 'other.thing'}, 'version': '1.0.0'}]))
+    code, out = claude_install(world)
+    assert code == 0 and 'extra    VS Code other.thing' in out, out
+    assert 'antigravity' not in out.casefold().replace('--harness', ''), out  # never offered for removal
+    code, out = claude_install(world, '--apply', '--remove-extension', 'google.google-antigravity')
+    assert code == 1 and 'Nothing was written.' in out, out
+
+
+def test_leftover_scan_clean(tmp_path):
+    world = World(tmp_path)
+    ag(world)
+    assert plugin_install(world, '--apply')[0] == 0
+    for path in plugin(world).rglob('*.md'):
+        assert config.leftover_lines(path.read_bytes()) == [], path

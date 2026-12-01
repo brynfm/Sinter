@@ -21,6 +21,7 @@ from cidelib.process import run_bounded, which_outside_start
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
 INSTALLER = 'mods/vscode-board/install.py'
 OWN = {'cide.claude-board': ('mods/vscode-board', 'board'), 'cide.cide-look': ('mods/cide-look', 'look')}
+KEPT = ('google.google-antigravity',)  # j215 spec D1 [22]: never offered for removal, never removed (casefold)
 INSTALL_TIMEOUT_SECONDS = 600  # CIDE's own: builds its .vsix, then installs it
 MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
 # Open VSX (code-server's marketplace): exact id, verified Anthropic namespace, pinned (j48 spec 3, security I4).
@@ -158,7 +159,8 @@ def _editor_plan(ctx, editor: Editor, live: dict, needed: list, cli: str | None)
         elif key in OWN and (cide := _own_version(ctx, key)) and _version(cide) > _version(here[key]):
             missing.append(Step(name, UPDATE, f'{here[key]} here; CIDE has {cide}'))
     wanted = {name.lower() for name in needed}
-    extras = [name for name in sorted(live, key=str.lower) if name.lower() not in wanted]
+    extras = [name for name in sorted(live, key=str.lower)
+              if name.lower() not in wanted and name.casefold() not in KEPT]
     return EditorPlan(editor, live, missing, extras, cli)
 
 

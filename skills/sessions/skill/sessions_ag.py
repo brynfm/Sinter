@@ -37,7 +37,7 @@ HARNESS = 'antigravity:'  # an Antigravity name on the externals list: antigravi
 CONVERSATION_MAX = 256  # ANTIGRAVITY_CONVERSATION_ID's cap (measured: a 36-character UUID)
 ROW_ID_MAX = 61  # 'ag-' + 61 = 64, the longest id sessions_base.SESSION_ID takes
 _ROW_ID_PART = re.compile(rf'[0-9A-Za-z-]{{1,{ROW_ID_MAX}}}')
-PREFIX_FILE = Path(__file__).with_name('ag-command.json')  # the Antigravity install writes {"prefix": "<command>"}
+PREFIX_FILE = Path(__file__).with_name('ag-command.json')  # {"prefix": "<command>"}: the Claude install copies the plugin's
 BARE_PREFIX = 'sessions.py'  # the command lines' start when no prefix file says the real one
 PROTECTED = ('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/')  # spec D7: a bound chat never writes these
 
@@ -74,8 +74,8 @@ CLOSED = 'Closed j{id}: {title}.'
 NOTE_FILED = "Your note is j{id}, for {owner}: it waits for the coordinator's clear."
 NEXT_CLEARED = 'Next, cleared ({left} left): {prefix} ag go --entry j{id}'
 MAIN_THREAD_ONLY = 'Run board commands in this main chat only, never from a subagent.'
-NO_PREFIX = ('No ag-command.json beside sessions.py: the Antigravity plugin install is missing, so the exact command '
-             'line is unknown; ask the user to run that install.')
+NO_PREFIX = ('No ag-command.json beside sessions.py, so the exact command line is unknown: ask the user to run the '
+             'Antigravity plugin install, then the Claude install, which copies the line here.')
 BRIEFING = """You joined this project's board as {name}.
 Protected: never change {protected} (each a whole path part, at any depth). File-write tools are refused there;
 run_command writes cannot be checked, so never write those paths from a command either.
