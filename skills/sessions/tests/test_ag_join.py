@@ -85,9 +85,12 @@ def test_join_refused_for_claude(board, tmp_path, capsys, monkeypatch):
     assert ag(tmp_path, 'join', '--role', ROLE) == 2
     assert sessions_ag.AG_ONLY in capsys.readouterr().out
     assert row(board, 'ag-' + CHAT_A) is None
-    sessions.main(['status', '--doing', 'x'], {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'),
-                                               'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}, NOW)
-    assert sessions_ag.AG_ONLY not in capsys.readouterr().out
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'ANTIGRAVITY_CONVERSATION_ID': CHAT_A}
+    sessions.main(['status', '--doing', 'x'], env, NOW)
+    assert sessions_directory.OUTSIDE_VERBS not in capsys.readouterr().out  # B2-M2: a Claude process is no AG chat
+    monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
+    sessions.main(['status', '--doing', 'x'], env, NOW)
+    assert sessions_directory.OUTSIDE_VERBS in capsys.readouterr().out  # the same call from the chat: refused
 
 
 def test_join_unknown_role(board, tmp_path, capsys):
@@ -214,6 +217,8 @@ def test_two_processes_join_one_name(board, tmp_path):
             for chat in (CHAT_A, CHAT_B)]
     results = [(*run.communicate(timeout=120), run.returncode) for run in runs]
     assert sorted(code for _, _, code in results) == [0, 2], results
+    loser = next(out for out, _, code in results if code == 2)  # B2-M3: refused as bound, no other exit 2
+    assert sessions_ag.BOUND.split('{name}')[1].split('.')[0] in loser, results
     named = [found['name'] for found in (row(board, 'ag-' + chat) for chat in (CHAT_A, CHAT_B)) if found]
     assert named == [NAME]
 

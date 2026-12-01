@@ -60,17 +60,22 @@ const placeHolders = (board: Board): string => [
 ].join('\n')
 
 // One row per chat the filter keeps. state: quiet <age> (set by quietSeconds) over never seen over busy or idle; the
-// status is the board's own quoted text, shown as it came.
+// status is the board's own quoted text, shown as it came. A missing quietSeconds or a missing or bad seenAt reads
+// as not quiet / never seen, never NaN (j215 B4-M3).
 type AgEntry = { name: string; id: string; state: { text: string; tone: string }; status: string; open: number; place: string; title: string }
 const agEntries = (board: Board | null | undefined, query: string): AgEntry[] => {
   const q = String(query || '').trim().toLowerCase()
   return ((board && board.antigravity) || [])
     .filter(r => !q || r.name.toLowerCase().includes(q) || (r.status || '').toLowerCase().includes(q))
-    .map(r => ({ name: r.name, id: r.id,
-      state: r.quietSeconds !== null ? { text: `quiet ${span(r.quietSeconds / 60)}`, tone: 'warn' }
-        : r.seenAt === null ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
-      status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
-      title: r.seenAt === null ? 'Never seen' : `Seen ${clockOf(ms(r.seenAt))}` }))
+    .map(r => {
+      const seen = ms(r.seenAt)
+      const quiet = Number.isFinite(r.quietSeconds) ? r.quietSeconds as number : null
+      return { name: r.name, id: r.id,
+        state: quiet !== null ? { text: `quiet ${span(quiet / 60)}`, tone: 'warn' }
+          : !Number.isFinite(seen) ? { text: 'never seen', tone: '' } : { text: r.busy ? 'busy' : 'idle', tone: r.busy ? 'on' : '' },
+        status: r.status || 'No status.', open: r.open, place: r.place ? `holds a place: ${r.place}` : '',
+        title: Number.isFinite(seen) ? `Seen ${clockOf(seen)}` : 'Never seen' }
+    })
 }
 // The Antigravity group: names are plain text, no open, term or other control; null when the board has none.
 const agBlock = (board: Board | null | undefined, query: string): HTMLElement | null => {

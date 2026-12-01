@@ -1,7 +1,9 @@
 """A joined Antigravity chat's working verbs (spec D3, D9): `ag status`, `ag inbox`, `ag go`, `ag done`. Go answers by
 Claude go's own decision (sessions_go.go_decision) on database facts; nothing here reads Claude's records."""
+import importlib.util
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -536,3 +538,60 @@ def test_claude_held_stop_builds_the_directory_once(joined, tmp_path, capsys, mo
     monkeypatch.setattr(sessions_go, 'build_directory', counted)
     assert sessions.run_go(tmp_path, me(tmp_path), NOW, None, f'j{claude}', state_of=alive) == 3
     assert len(targets) == 2 and len(built) == 1
+
+
+# -- j215 final fix pass ----------------------------------------------------------------------------------------------
+
+def test_inbox_refusal_in_its_loop_leaves_messages_unread(joined, tmp_path, capsys, monkeypatch):
+    """B3b-N1: inbox marks messages read last: a refusal while it lists the jobs marks nothing read."""
+    with sessions._writing(joined) as conn:
+        store.post_outbox(conn, NAME, SID_A, 'guns', 'Use the blue palette.', STAMP)
+    ag_job(joined, 'Map the hull')
+    real = sessions_go.go_decision
+
+    def refused(*args, **kwargs):
+        raise sessions_ag.Refusal('boom')
+
+    monkeypatch.setattr(sessions_go, 'go_decision', refused)
+    assert ag(tmp_path, 'inbox') != 0
+    monkeypatch.setattr(sessions_go, 'go_decision', real)
+    capsys.readouterr()
+    assert ag(tmp_path, 'inbox') == 0
+    assert 'Use the blue palette.' in capsys.readouterr().out
+
+
+def test_done_clears_a_blank_title_jobs_doing_line(joined, tmp_path, capsys):
+    """B3b-N2: a job with no title: go's doing line is its handle, and done clears it."""
+    number = ag_job(joined, '')
+    opened(tmp_path, grants={ROW_A: ag_grant(1)})
+    assert ag(tmp_path, 'go', '--entry', f'j{number}') == 0
+    assert payload(joined)['status']['doing'] == f'j{number}'
+    assert ag(tmp_path, 'done', f'j{number}') == 0
+    assert (payload(joined)['status'] or {}).get('doing', '') == ''
+
+
+def _hook():
+    """The board hook as the plugin ships it, loaded by path (it never imports sessions.py)."""
+    source = Path(__file__).resolve().parents[3] / 'harness' / 'antigravity' / 'ag_hook.py'
+    spec = importlib.util.spec_from_file_location('ag_hook_for_verbs', source)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+def test_hook_reads_the_real_grant_and_go(joined, tmp_path, capsys):
+    """B5-M7: the hook's work line from a grant the real grant verb wrote; none once the real ag go spends it."""
+    hook = _hook()
+
+    def told():
+        given = {'conversationId': CHAT_A, 'workspacePaths': [str(joined)], 'cwd': str(joined)}
+        out = hook.reply('PreInvocation', given, ag_env(tmp_path), tmp_path / 'home', NOW, sessions_ag.PREFIX_FILE)
+        return json.loads(out)['injectSteps'][0]['systemMessage']['systemMessage'] if out else ''
+
+    first, second = ag_job(joined, 'Map the hull'), ag_job(joined, 'Paint the hull')
+    assert NAME in told()
+    assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, f'j{first} j{second}',
+                              state_of=alive) == 0
+    assert told() == f'CIDE: work cleared: run `{PREFIX} ag go --entry j{first}`'
+    assert ag(tmp_path, 'go', '--entry', f'j{first}') == 0
+    assert told() == ''

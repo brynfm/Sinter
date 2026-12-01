@@ -61,6 +61,8 @@ _VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_st
 PROTECTED = ('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/')  # sessions_ag.PROTECTED
 _PROTECTED_NAMES = frozenset(entry.rstrip('/') for entry in PROTECTED)
 _PROTECTED_FOLDED = frozenset(name.casefold() for name in _PROTECTED_NAMES)
+_LONG_PREFIXES = tuple(ntpath.sep * 2 + mark + ntpath.sep for mark in '?.')  # long-path, device (`_plain`)
+_LONG_UNC = _LONG_PREFIXES[0] + 'UNC' + ntpath.sep
 
 BRIEFING = ("CIDE: this chat is on the project's board as {name}.\n"
             'Every turn, first, before other work: {prefix} ag inbox\n'
@@ -160,15 +162,6 @@ def binding(db: Path, row_id: str, timeout_s: float) -> Binding | None:
         return None
 
 
-def pending(db: Path, binding: Binding, row_id: str, now: datetime) -> list[tuple[str, str]]:
-    """What waits for a bound chat, as (key, line kind); [] when the database is unreadable."""
-    try:
-        with _snapshot(db, DB_TIMEOUT_S) as conn:
-            return _pending_in(conn, binding, row_id, now)
-    except (sqlite3.Error, OSError, Unreadable):
-        return []
-
-
 def _binding_in(conn: sqlite3.Connection, row: str) -> Binding | None:
     found = conn.execute('SELECT id, name FROM sessions WHERE conversation_id = ?', (row,)).fetchone()
     if found is None or not isinstance(found[1], str) or not found[1].startswith(HARNESS):
@@ -180,7 +173,7 @@ def _pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetim
     """Keys: `briefing:<name>`; `message:<outbox id>` per unread message; `job:<id>` per open unstarted job; at most
     one `grant:<stamp>:j<id>`: the row's grant with clearance left on an open day not paused, for the first open
     unstarted job it clears (its named jobs in order, else the row's oldest). Started = a start today under the job's
-    line, as go judges it."""
+    line, as go judges it, or the row's current job (ag go makes it so; B5-M3, as sessions_external._started)."""
     keys = [(f'briefing:{bound.name}', 'briefing')]
     keys += [(f'message:{found[0]}', 'new') for found in conn.execute(
         'SELECT id FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id', (bound.name,))]
@@ -189,10 +182,10 @@ def _pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetim
     day_id = day.get('id') if _parse_stamp(day.get('id')) is not None else None
     started = {found[0] for found in conn.execute('SELECT task FROM starts WHERE session = ? AND day = ?',
                                                   (bound.row, day_id or ''))}
-    jobs = {found[0]: found[1] or f'j{found[0]}' for found in conn.execute(
-        f'SELECT id, title FROM jobs WHERE owner = ? AND closed_at IS NULL AND {_VISIBLE_JOB} ORDER BY id',
+    jobs = {found[0]: (found[1] or f'j{found[0]}', found[2]) for found in conn.execute(
+        f'SELECT id, title, current FROM jobs WHERE owner = ? AND closed_at IS NULL AND {_VISIBLE_JOB} ORDER BY id',
         (bound.row,))}
-    unstarted = [number for number, line in jobs.items() if line not in started]
+    unstarted = [number for number, (line, current) in jobs.items() if not current and line not in started]
     keys += [(f'job:{number}', 'new') for number in unstarted]
     if day_id is None or _text(day.get('closed')) or _paused(day, now):
         return keys
@@ -340,16 +333,20 @@ def _tool_reply(payload: dict, env: Mapping[str, str], home: Path) -> str:
     if not isinstance(call, dict) or not isinstance(conversation, str) or not conversation:
         return ''
     project = project_of(payload, home)
-    reason = protected_refusal(project, call.get('name'), call.get('args')) if project is not None else None
+    cwd = payload.get('cwd')
+    base = cwd if isinstance(cwd, str) else ''
+    reason = protected_refusal(project, call.get('name'), call.get('args'), base=base) if project is not None else None
     if reason is None or binding(project / DATABASE, row_id(conversation), DB_TIMEOUT_S) is None:
         return ''
     return json.dumps({'decision': 'deny', 'reason': reason})
 
 
-def protected_refusal(project: Path, tool: str, args: dict, *, platform: str = sys.platform) -> str | None:
+def protected_refusal(project: Path, tool: str, args: dict, *, platform: str = sys.platform,
+                      base: str = '') -> str | None:
     """The deny reason when `tool` is a write tool whose path lands on a protected name (a whole component, any depth)
-    below `project`; None otherwise, an unresolvable or outside path included (spec D7). Pure string work, no file
-    system (links unresolved): ntpath and casefold on Windows, posixpath elsewhere."""
+    below `project`; None otherwise, an unresolvable or outside path included (spec D7). A relative path joins `base`
+    (the chat's cwd), itself joined to the project. Pure string work, no file system (links unresolved): ntpath and
+    casefold on Windows, posixpath elsewhere."""
     if tool not in WRITE_TOOLS or not isinstance(args, dict):
         return None
     target = next((args[key] for key in PATH_KEYS if isinstance(args.get(key), str) and args[key]), None)
@@ -357,28 +354,39 @@ def protected_refusal(project: Path, tool: str, args: dict, *, platform: str = s
         return None
     windows = platform == 'win32'
     names = _PROTECTED_FOLDED if windows else _PROTECTED_NAMES
-    below = _below(str(project), target, windows)
+    below = _below(str(project), target, windows, base)
     if below is None or names.isdisjoint(below):
         return None
     return REFUSAL.format(path=target, protected=', '.join(PROTECTED))
 
 
-def _below(project: str, target: str, windows: bool) -> list[str] | None:
-    """`target`'s components below `project` (a relative target joins the project); None when outside it."""
+def _below(project: str, target: str, windows: bool, base: str = '') -> list[str] | None:
+    """`target`'s components below `project`; None when outside it. A relative target joins `base` (B6-M3: the chat's
+    workspace may be a subfolder), a relative or empty base joins the project."""
     flavour = ntpath if windows else posixpath
-    full = _components(flavour, flavour.normpath(flavour.join(project, target)), windows)
+    full = _components(flavour, flavour.normpath(flavour.join(project, base, target)), windows)
     root = _components(flavour, flavour.normpath(project), windows)
     return full[len(root):] if full[:len(root)] == root else None
 
 
 def _components(flavour, path: str, windows: bool) -> list[str]:
     """Drive, then each name. Windows: casefolded; a `:stream` suffix and trailing dots and spaces dropped (Windows
-    writes `CLAUDE.md.`, `CLAUDE.md::$DATA` to CLAUDE.md)."""
-    drive, rest = flavour.splitdrive(path)
+    writes `CLAUDE.md.`, `CLAUDE.md::$DATA` to CLAUDE.md) and a long-path or device prefix (`_plain`)."""
+    drive, rest = flavour.splitdrive(_plain(path) if windows else path)
     names = [name for name in rest.split(flavour.sep) if name]
     if windows:
         return [drive.casefold(), *(name.split(':', 1)[0].rstrip(' .').casefold() for name in names)]
     return [drive, *names]
+
+
+def _plain(path: str) -> str:
+    """B6-M1: the path without a long-path or device prefix, else its drive differs from the project's and a protected
+    write reads as outside. Written with `/` here: `//?/UNC/srv/share/x` -> `//srv/share/x`; `//?/C:/x`, `//./C:/x` ->
+    `C:/x` (normpath has made every separator `ntpath.sep`)."""
+    if path.casefold().startswith(_LONG_UNC.casefold()):
+        return ntpath.sep * 2 + path[len(_LONG_UNC):]
+    prefix = next((prefix for prefix in _LONG_PREFIXES if path.startswith(prefix)), '')
+    return path[len(prefix):]
 
 
 def _kept(keys: list[str], pending_keys: set[str]) -> list[str]:
