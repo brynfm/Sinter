@@ -21,7 +21,7 @@ CHARS_PER_TOKEN = 3.5  # markdown thick with code names: shorter tokens than pro
 RULE_FILE_TOKENS = 3_000  # one rule file
 READ_TOKENS = 6_000  # every rule file one file read pulls in
 ALWAYS_TOKENS = 5_000  # CLAUDE.md + rule files without paths:, in every session
-CLAUDE_INDEX_LINES = 25  # CLAUDE.md lines pointing into rule files; one line per topic folder keeps far under it (j239)
+CLAUDE_INDEX_LINES = 25  # CLAUDE.md lines pointing into rule files; one line per topic folder keeps far under it
 WORST_READS = 5
 WILD = re.compile(r'[*?{]')
 
@@ -31,7 +31,7 @@ def tokens(text: str) -> int:
 
 
 def index_lines(root: Path, rules: list) -> int:
-    """CLAUDE.md's index part (j239): its lines naming a `paths:` rule file or the folder holding one. Per-section
+    """CLAUDE.md's index part: its lines naming a `paths:` rule file or the folder holding one. Per-section
     indexes reached 120 lines (11.7 KB) loaded into every session; the area files load by `paths:` already."""
     claude_md = root / 'CLAUDE.md'
     if not claude_md.is_file():
