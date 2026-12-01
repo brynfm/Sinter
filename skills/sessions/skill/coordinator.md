@@ -1,6 +1,6 @@
 # The coordinator
 
-Read this when you hold the project's coordinator role (`register --coordinator`). `sessions.py`
+Read this when holding the project's coordinator role (`register --coordinator`). `sessions.py`
 is the script, run as SKILL.md says.
 
 ## 1. Your job
@@ -96,7 +96,7 @@ no `notify_when_idle`.
 
 ## 5. Inline or subagent-driven
 
-Take the plan's recommendation; on a tight day, inline when tasks share little.
+Plan's recommendation; tight day: inline when tasks share little.
 
 ## 6. Winding down (on the user's word)
 
@@ -146,24 +146,26 @@ Each tick or mod wake: `advance` (send its `Send` lines), `board --brief`, then:
 
 ## 8. Suggesting sessions
 
-Right after setup, when the user asks (`/sessions suggest`), and when commits, plans or requests land
+After setup, on the user's ask (`/sessions suggest`), and when commits, plans or requests land
 where no session's note covers them: follow `suggest.md`.
+
+**Merge proposal:** sessions trading much work, or idle for days: propose merging (`merge.md`); never apply.
 
 ## 9. Bugs, issues and test-run notes
 
 Find a report's owner, cheapest first; stop once clear:
 
 1. Hosting (server, DNS, cloud, registrar, CI): `platform` session; none: the project's own,
-   with stacks piece `hosting-checklist`. The listing's notes and board: who owns that part, who worked near
+   with stacks piece `hosting-checklist`. Listing notes and board: who owns that part, who worked near
    it today. A report naming a folder: `space` shows which space holds it; ask its sessions first.
-2. `git log --oneline -- <the files or folders it points at>`: whose recent commits touched them.
-3. A Sonnet subagent reading code and recent commits names the likely owner.
-4. A question to the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
+2. `git log --oneline -- <files or folders it points at>`: whose commits touched them.
+3. A Sonnet subagent reading code and commits names the likely owner.
+4. Ask the likeliest owner only, one at a time: `Question from <you> (<id>): is this yours? <the issue,
    in a paragraph>. Why I think so: <one line>.` No, naming another: ask that one.
 
-Then queue it for each owner (§4): the user's words, how to reproduce, why
+Queue it for each owner (§4): the user's words, how to reproduce, why
 theirs. A bug that stops use goes first: day open, grant its owner
-now; else first in the next day's plan. No owner:
+now; else first in tomorrow's plan. No owner:
 tell the user, suggest a session (§8). Never ask the user defect-check questions.
 
 ## 10. Milestones

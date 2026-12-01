@@ -1,19 +1,17 @@
 # Merging sessions
 
-Read when a merge comes up: user asks to fold sessions into one, or coordinator's digest proposes one. `sessions.py` =
+Read when a merge comes up: user asks to fold sessions into one, or coordinator proposes one. `sessions.py` =
 script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 
 ## When
 
 - Project grew too many narrow sessions: much handover traffic between a pair; sessions idle for days. Each idle one
   costs memory; work stalls on handovers between narrow pairs.
-- How many sessions a project keeps: owner decisions, cited, never reopened here:
-  - `docs/knowledge/decisions/2026-11-29-project-session-default-five-core-roles-plus-stack-roles.md`
-  - `docs/knowledge/decisions/2026-11-29-one-folder-style-one-core-session-set-per-folder-new-project.md`
-  - `docs/knowledge/decisions/2026-11-29-session-default-depends-on-work-style-per-project-vs-one.md` (amended by
-    `2026-11-29-cide-supports-both-work-styles-pin-down-how.md`)
-- Coordinator proposes merges in its digest, from evidence (handovers between a pair, sessions idle long); it never
-  applies one. `merge --suggest` (read-only helper): deferred to a later job, not built.
+- How many sessions a project keeps: `${CLAUDE_SKILL_DIR}/suggest.md`, step 3: sessions per space sized by steady
+  work, no cap; `Core roles by style`. Owner decisions, never reopened here.
+- Coordinator proposes merges to the user, from evidence (handovers between a pair, sessions idle for
+  days): coordinator.md §8 `Merge proposal`; it never applies one.
+  `merge --suggest` (read-only helper): deferred to a later job, not built.
 - Target = session that runs `merge`; sources = closed sessions folded in. Same board only; both work styles (board
   root, inner repositories). To continue a source's transcript: run the merge in that source's window (it is then
   the target).
@@ -26,18 +24,20 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
    no record yet`).
 2. Dry run, target's window: `sessions.py merge --from SFX --from VFX --name effects --note "<covers both parts>"`.
    - `--name`: name after merge; needed when target has no title. `--note`: needed when a source has a note; merged
-     note gains suffix `(was SFX, VFX)`; length cap = `NOTE_LONG` in `sessions_merge.py`.
+     note gains suffix `(was SFX, VFX)`; length cap = `NOTE_MAX` in `sessions_base.py`.
    - `--space NAME`: space that receives merged session; wins over target's own space. Needed when a space with
      folders would be left with no session (refused otherwise).
-   - Reads only. Exit 1 when refused; each refusal names party and fix (source still running, grant, parked, agents
+   - Reads only. Exit 1 when refused; each refusal names party and fix (source running, grant, parked, agents
      running, asks over cap, stuck hold, open plan batch, name taken). Fix -> dry run again.
    - Output order: `readiness:`, `tabs:`, `database:`, `role:`, `files:` (unified diffs, mentions left as is, spaces
-     emptied), `prompts:` (never acted on: coordinator notebook lines, decision notes naming a party), `first window:`,
-     `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below).
+     emptied), `prompts:` (never acted on: coordinator notebook lines to update, each source's handoff note path),
+     `first window:`, `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below).
 3. Show user the plan. Then `tabs:` lines, in printed order (waiter first):
    - `have SFX rewrite its handoff note, then close it (<status>)`: user asks SFX in its tab, then closes it.
    - `(SFX has no handoff note)` / `(SFX's handoff note is older than its last activity)`: have it write one first.
-   - `pause reopen for SFX, VFX until the merge is applied` (autonomous or remote on): keep them closed till applied.
+   - `pause reopen for SFX, VFX until the merge is applied` (autonomous or remote on): advice only, nothing pauses;
+     tell the user to leave them closed till applied.
+   - After the closes: dry run again; apply only a plan whose readiness is `readiness: ready`.
 4. On the user's own word, typed in this window, for that plan -> same flags plus `--apply --plan <ID>`:
    `sessions.py merge --from SFX --from VFX --name effects --note "<same>" --apply --plan <ID>`.
    - `plan changed since the dry run: run the dry run again`: nothing written; new dry run, new word.
@@ -67,9 +67,9 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
   naming new address.
 - Without coordinator mod (or Claude Code's own ListAgents lookup): send to retired name -> harness `not listed`,
   not delivered. Look up `sessions.py list` former names; send to target.
-- Routing commands (grant, queue, wait, `status --on <who>`, `backlog --from <id>`, `send --external`, reach,
+- Routing commands (grant, queue, wait, `status --on <who>`, backlog add --from, `send --external`, reach,
   `plan add`) follow a retired name to target, saying so. Structural ones (adopt, forget, recover-prompt, close-ask,
-  key, seen, `--lead`, park) refuse: `SFX was merged into effects: name effects`.
+  key, seen, `--lead`, park, `ask --for <name>`) refuse: `SFX was merged into effects: name effects`.
 - Agreement's `## Spaces`: receiving space gains `- former: SFX; VFX` (grep finds old names). Machine on older CIDE
   refuses `space` writes on an agreement with a `former:` line until its CIDE is updated.
 
@@ -89,3 +89,9 @@ Snapshots never pruned. Commit restored files.
   queued item, `ask --answer`. Code cannot tell who typed; this line holds it.
 - No live merge: sources closed first.
 - Never on another project's sessions.
+
+Evidence, owner machine only (gitignored `docs/`; `knowledge.py find --decisions session count`):
+`docs/knowledge/decisions/2026-11-29-project-session-default-five-core-roles-plus-stack-roles.md`,
+`2026-11-29-one-folder-style-one-core-session-set-per-folder-new-project.md`,
+`2026-11-29-session-default-depends-on-work-style-per-project-vs-one.md` (amended by
+`2026-11-29-cide-supports-both-work-styles-pin-down-how.md`).

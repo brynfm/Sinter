@@ -479,13 +479,14 @@ def test_skill_points_at_merge_md():  # j219 task 11: SKILL.md at its cap; the m
     assert '**Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`' in text('SKILL.md')
     raw = text('merge.md')
     merge = ' '.join(raw.split())
-    for note in ('2026-11-29-project-session-default-five-core-roles-plus-stack-roles.md',
-                 '2026-11-29-one-folder-style-one-core-session-set-per-folder-new-project.md',
-                 '2026-11-29-session-default-depends-on-work-style-per-project-vs-one.md'):
-        assert note in merge  # the session-count decisions, cited by path
-    for words in ('digest', 'never applies', '--suggest', 'not listed', '`sessions.py list`', 'former:',
+    # the session-count rule by the shipped text (review I1: docs/ is owner-only); the notes only as evidence
+    assert 'How many sessions a project keeps: `${CLAUDE_SKILL_DIR}/suggest.md`' in merge
+    assert '`Core roles by style`' in merge and 'Core roles by style' in text('suggest.md')
+    assert 'Evidence, owner machine only' in merge
+    for words in ('`Merge proposal`', 'never applies', '--suggest', 'not listed', '`sessions.py list`', 'former:',
                   'manifest.json', 'relay', "user's own word"):
         assert words in merge
+    assert 'Merge proposal' in ' '.join(text('coordinator.md').split())  # review I2: the coordinator's own rule
     steps = ' '.join(raw.split('## Steps')[1].split('\n## ')[0].split())
     order = ['register', 'handoff', 'close', 'pause reopen', "user's own word", '--apply --plan', 'commit',
              'merge --check', '/rename']
