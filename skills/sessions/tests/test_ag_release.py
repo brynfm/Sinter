@@ -219,3 +219,23 @@ def test_release_not_bound(board, tmp_path, name):
     text = str(refused.value)
     assert text == external.NOT_BOUND.format(name=name or 'Nothing') and '\n' not in text
     assert snapshot(board) == before
+
+
+def remove(tmp_path, name=NAME):
+    return sessions_files._in_scope(lambda: external.run_external(
+        tmp_path, coordinator_env(tmp_path), NOW, 'remove', name, state_of=alive, in_chain=lambda pid: pid == 102))
+
+
+def test_remove_refuses_a_bound_name(board, tmp_path, capsys):
+    """N2 (final review): removing a bound name left a working row that files nothing; refused until released."""
+    before = snapshot(board)
+    with pytest.raises(sessions.Refusal) as refused:
+        remove(tmp_path)
+    assert str(refused.value) == external.REMOVE_BOUND.format(name=NAME)
+    assert snapshot(board) == before
+    with sessions._reading(board) as conn:
+        assert NAME in store.externals(conn)
+    assert release(tmp_path) == 0
+    capsys.readouterr()
+    assert remove(tmp_path) == 0 and capsys.readouterr().out.startswith(f'Removed {NAME}')
+    assert remove(tmp_path, OTHER) == 0  # a name no chat holds: removed as before

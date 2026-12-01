@@ -14,9 +14,9 @@ from cidelib import plan as planning
 from cidelib import proven
 from cidelib import settings as owned_settings
 from cidelib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, NO_GIT, PROFILE_HEADING, PROFILE_RULE,
-                            Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored, list_holding, list_path, local_list,
-                            machine_source, only_caches, own_rules, posix, read_json, render_profile, split_parts,
-                            unexpand, worktree_text)
+                            Refusal, SANDBOX_RULE, check_own_rules, context_list_label, desired, desired_settings,
+                            harness_flag, ignored, list_holding, local_list, machine_source, only_caches, own_rules,
+                            posix, read_json, render_profile, split_parts, unexpand, worktree_text)
 
 VERSION_FILE = 'VERSION'
 REPLACE_TRIES = 10

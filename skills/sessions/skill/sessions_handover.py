@@ -319,7 +319,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
             fields['stuckOn'] = word
         else:
             who = resolve_session(build_directory(root, env, now, state_of, caller=caller), on, include_closed=True,
-                                  follow_merged=True)
+                                  follow_merged=True, antigravity=True)  # stuck on a chat's work (B3a-M3)
             if who.session_id == caller.session_id:
                 raise Refusal('A session cannot be stuck on itself: --on user, blocked, or the session you wait on.')
             fields['stuckOn'] = who.session_id

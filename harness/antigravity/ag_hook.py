@@ -391,16 +391,17 @@ def _kept(keys: list[str], pending_keys: set[str]) -> list[str]:
 
 
 def _read_state(chat: Path, project: Path) -> _State | None:
-    """The chat file: missing, damaged or another project's -> fresh (spec m1: reset); unreadable -> None."""
+    """The chat file: missing, damaged (not UTF-8, not JSON, too deep: B5-M1) or another project's -> fresh (spec m1:
+    reset); unreadable -> None."""
     try:
         text = chat.read_text(encoding='utf-8')
-    except FileNotFoundError:
+    except (FileNotFoundError, UnicodeDecodeError):
         return _FRESH
-    except (OSError, ValueError):
+    except OSError:
         return None
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return _FRESH
     if not isinstance(data, dict) or not isinstance(data.get('project'), str) \
             or os.path.normcase(data['project']) != os.path.normcase(str(project)):

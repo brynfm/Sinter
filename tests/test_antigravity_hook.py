@@ -686,3 +686,23 @@ def test_replace_tools_judged_by_target_file(joined, tmp_path, tool):
     denied(tool_call(tmp_path, None, tool, args=args))
     for target in (str(joined / 'src' / 'main.py'), str(joined.parent / 'Other' / '.claude' / 'x')):
         assert tool_call(tmp_path, None, tool, args={'TargetFile': target}) == '', target
+
+
+# -- j215 final fix pass --------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('damage', [b'{"project": "' + bytes([0xFF, 0xFE]) + b'"}', b'[' * 200000],
+                         ids=['not-utf8', 'deep'])
+def test_chat_file_undecodable_or_deep_reset(joined, tmp_path, damage):
+    """B5-M1: a non-UTF-8 or too-deep chat file is damaged (reset), never unreadable (silent for good)."""
+    path = chat_file(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(damage)
+    assert NAME in shown(call(tmp_path))
+    assert state(tmp_path)['project'] == str(joined)
+
+
+def test_subagent_gap_said_in_briefing_and_skill():
+    """N1: D7 cannot check a bound chat's subagent (its own conversation id, unbound): the briefing and skill say so."""
+    skill = (ROOT / 'harness' / 'antigravity' / 'skills' / 'cide-inbox' / 'SKILL.md').read_text(encoding='utf-8')
+    for text in (sessions_ag.BRIEFING, skill):
+        assert "a subagent's writes are not checked either: never have one write those paths" in ' '.join(text.split())
