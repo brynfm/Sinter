@@ -28,6 +28,7 @@ from sessions_directory import _mine, _session_caller, _terminal_only
 from sessions_files import _reading, load_session_files
 from sessions_handover import _tied_job
 from sessions_pi_clone import make_clone, preflight, repo_head
+from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict
 from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
@@ -59,6 +60,9 @@ NOT_DISPATCHER = '{run} was started by another session: only its dispatcher or t
 RUNNER_NOT_STARTED = 'the runner wrote no pid within {seconds} s of its launch'
 NOT_STARTED = 'Pi run {run} did not start: {reason}'
 STOP_FORCED = 'pi stop --force'
+TEST_ALIAS = ("--test starts {program}, a Windows app execution alias: its processes leave the run's job (no caps, no "
+              "kill at the end). Name the interpreter's real path, e.g. the python.exe that "
+              "`{program} -c \"import sys; print(sys.executable)\"` prints.")
 
 
 def add_pi_parser(commands: argparse._SubParsersAction) -> None:
@@ -178,6 +182,9 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     if (entry.projects or entry.provider != HOME_PROVIDER) and not any(_within(repo, Path(p)) for p in entry.projects):
         raise Refusal(PROJECT_NOT_ALLOWED.format(name=entry.name, provider=entry.provider, repo=repo,
                                                  projects=', '.join(entry.projects) or 'none'))
+    program = alias_program(args.test, os.environ.get('PATH'))  # the PATH the runner inherits
+    if program is not None:
+        raise Refusal(TEST_ALIAS.format(program=program))
     live = _live_runs(state)
     holding = [view.run for view in live if view.record.get('job') == job]
     if holding:
