@@ -62,6 +62,8 @@ LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: sto
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
 UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
             '(pi clean {run} --force).')
+UNJUDGED = ('UNJUDGED {runs}: done, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
+            "user's terminal drops it otherwise (pi clean {run} --force).")
 CLEANED = 'Cleaned {run}: {removed}.'
 BRANCH_KEPT = 'kept branch {branch} in {repo}: {detail}'
 CLONE_KEPT = 'kept {clone}: not under {work}, so not a Pi clone'
@@ -164,18 +166,21 @@ def _tip(folder: Path, ref: str) -> str | None:
 def run_verdict(state: Path, caller: Collection[str], run: str, verdict: str, note: str | None, now: datetime) -> int:
     """`pi verdict RUN accepted|rejected` (spec D6): the dispatcher only (`caller` = its session ids, caller_ids), on
     an ended run; accepted on a done run only. A ledger line {kind verdict, run, model (the list entry's name), tier,
-    verdict, costUsd, rounds} plus the branch tip judged (`commit`: land refuses a branch moved since)."""
+    verdict, costUsd, rounds} plus the commit judged (`commit`: land refuses a branch moved since): the run's own
+    commit (the runner's), never a later resume's on the shared branch; the branch tip only for a run that made none."""
     view = _settled(state, _dispatched(state, caller, run), now)
     record = view.record
     if verdict not in VERDICTS:
         raise Refusal(f'A verdict is one of {", ".join(VERDICTS)}, not {_one_line(verdict)}.')
     if verdict == 'accepted' and record.get('state') != 'done':
         raise Refusal(ACCEPT_NEEDS_DONE.format(run=run, state=record.get('state')))
+    commit = record.get('commit') if isinstance(record.get('commit'), str) and record.get('commit') else None
     where = _where(state, run, record)
-    try:
-        commit = _tip(where[0], 'refs/heads/' + where[1]) if where is not None else None
-    except LandError:
-        commit = None
+    if commit is None and where is not None:
+        try:
+            commit = _tip(where[0], 'refs/heads/' + where[1])
+        except LandError:
+            commit = None
     rounds = record.get('rounds')
     line: dict[str, Any] = {'kind': 'verdict', 'run': run, 'job': record.get('job'), 'model': record.get('model'),
                             'provider': record.get('provider'), 'tier': record.get('tier'), 'verdict': verdict,
@@ -324,11 +329,14 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         print(DIRTY.format(repo=main, why=why))
         return REFUSED
     before = _tip(main, 'HEAD')
+    if before is None:  # an unborn branch: nothing to merge into
+        print(LAND_FAILED.format(branch=branch, target=target, detail=f'{target} has no commit yet'))
+        return REFUSED
     fetched = run_git(main, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', str(clone),
                       'refs/heads/' + branch)
     tip = _tip(main, 'FETCH_HEAD') if fetched.returncode == 0 else None
-    if before is None or tip is None:
-        raise LandError(2, f'git fetch of {branch} from {clone} failed: {_err(fetched)}')
+    if tip is None:
+        raise LandError(2, f'git fetch of {branch} from {clone} failed: {_err(fetched) or "no commit fetched"}')
     if tip != verdict.get('commit'):
         print(BRANCH_MOVED.format(branch=branch, tip=tip, reviewed=verdict.get('commit') or 'none'))
         return REFUSED
@@ -389,7 +397,14 @@ def _landed(state: Path, run: str, record: Mapping[str, Any], branch: str, targe
 
 
 def _link(path: str) -> bool:
-    return os.path.islink(path) or bool(getattr(os.path, 'isjunction', lambda _path: False)(path))
+    """A symlink, or on Windows any reparse point (a junction too) by its own attributes: every Python 3.10+
+    (os.path.isjunction is 3.12+; without it a junction looks like a plain folder and would be entered)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0)
+                                              & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _remove_link(path: str) -> None:
@@ -455,21 +470,22 @@ def _transcripts(state: Path, record: Mapping[str, Any], run: str) -> list[Path]
     return [path for path in Path(folder).glob(f'*_{glob.escape(session)}.jsonl') if path.is_file()]
 
 
-def run_clean(state: Path, env: Mapping[str, str], run: str, force: bool) -> int:
+def run_clean(state: Path, env: Mapping[str, str], run: str, force: bool, caller: Collection[str] = frozenset()) -> int:
     """`pi clean RUN`: the clone (shared by its resumes: so theirs too), its branch in the project, the Pi transcript and
-    each run's `runs/<run>.tests`. Refused while a run on the clone runs; refused for accepted work not landed unless
-    `force`, which only the user's terminal passes. Records stay, marked `cleaned`. Under the start lock: no resume
-    starts on the clone while it goes."""
+    each run's `runs/<run>.tests`. Refused while a run on the clone runs. Unless `force` (the user's terminal only):
+    refused for accepted work not landed, and for a done run with no verdict yet unless `caller` (the calling
+    session's ids, caller_ids) is its dispatcher: paid work is dropped by its reviewer or the user only. Records stay,
+    marked `cleaned`. Under the start lock: no resume starts on the clone while it goes."""
     if read_run(state, run) is None:
         raise Refusal(NO_SUCH_RUN.format(run=run))
     if force:
         _terminal_only(env)
     now = datetime.now(timezone.utc)
     with start_lock(state, now):
-        return _clean(state, run, force, now)
+        return _clean(state, run, force, caller, now)
 
 
-def _clean(state: Path, run: str, force: bool, now: datetime) -> int:
+def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: datetime) -> int:
     view = read_run(state, run)
     if view is None:
         raise Refusal(NO_SUCH_RUN.format(run=run))
@@ -482,6 +498,11 @@ def _clean(state: Path, run: str, force: bool, now: datetime) -> int:
                 and not other.record.get('landed')]
     if unlanded and not force:
         print(UNLANDED.format(runs=', '.join(unlanded), run=run))
+        return REFUSED
+    unjudged = [other.run for other in group if other.record.get('state') == 'done' and other.run not in verdicts
+                and other.record.get('dispatcher') not in caller]
+    if unjudged and not force:
+        print(UNJUDGED.format(runs=', '.join(unjudged), run=run))
         return REFUSED
     removed: list[str] = []
     clone, branch = view.record.get('clone'), view.record.get('branch')
