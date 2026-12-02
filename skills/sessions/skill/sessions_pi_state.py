@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import sys
@@ -28,7 +29,9 @@ from sessions_land_state import pid_view
 STATE_ENV = 'CIDE_PI_STATE'
 TIERS = ('mechanical', 'bounded', 'hard')
 NAME = re.compile(r'[a-z0-9-]{1,32}')
-MODEL = re.compile(r'[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:/@-]*')  # Pi's provider/id
+PROVIDER_PATTERN = r'[a-z0-9][a-z0-9._-]*'  # one pattern for a model id's provider and a budget's (M2.4)
+PROVIDER = re.compile(PROVIDER_PATTERN)
+MODEL = re.compile(PROVIDER_PATTERN + r'/[A-Za-z0-9][A-Za-z0-9._:/@-]*')  # Pi's provider/id
 THINKING = re.compile(r'[a-z]{1,16}')
 JOB = re.compile(r'j[1-9][0-9]*')
 RUN = re.compile(r'(j[1-9][0-9]*)-([1-9][0-9]*)')
@@ -44,6 +47,7 @@ START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long,
 LOCK_PAUSE_SECONDS = 0.05
 LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
 BINARY = getattr(os, 'O_BINARY', 0)  # Windows: no newline translation on os.write
+LEDGER_LOCK_AT = 1 << 40  # Windows: the appenders' byte-range lock, past any real data, so readers never meet it
 
 MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
 START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
@@ -152,14 +156,15 @@ def entry_data(entry: ModelEntry) -> dict[str, Any]:
 
 def budget_from(provider: object, data: object) -> Budget:
     """One provider's budget; a missing cap is none, fixRounds is required. ValueError names the bad field."""
-    if not isinstance(provider, str) or not NAME.fullmatch(provider):
+    if not isinstance(provider, str) or not PROVIDER.fullmatch(provider):
         raise ValueError(f'budget {provider!r}: a provider name, lowercase')
     if not isinstance(data, dict):
         raise ValueError(f'budget {provider}: not an object')
     values: dict[str, Any] = {}
     for key, field in USD_KEYS:
         value = data.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                  or not math.isfinite(value) or value < 0):  # NaN passes every comparison (M2.2)
             raise ValueError(f'budget {provider}: {key} {value!r}: a number of USD, 0 or more, or none')
         values[field] = None if value is None else float(value)
     for key, field in COUNT_KEYS:
@@ -239,18 +244,28 @@ def _stamp(moment: datetime) -> str:
 
 def append_ledger(state: Path, line: dict[str, Any]) -> None:
     """One JSON line onto ledger.jsonl, `at` (now, UTC) added unless given. A line a killed writer left torn is closed
-    first, so this one starts on its own line. One write call, append mode."""
+    first, so this one starts on its own line. One write call, append mode. Windows emulates append by seek + write:
+    appenders take a byte-range lock at LEDGER_LOCK_AT first (M2.1; msvcrt retries it 10 s, then OSError)."""
     entry = {**line, 'at': line.get('at') or _stamp(datetime.now(timezone.utc))}
     data = (json.dumps(entry) + '\n').encode('utf-8')
     state.mkdir(parents=True, exist_ok=True)
     handle = os.open(state / LEDGER_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND | BINARY)
     try:
-        size = os.fstat(handle).st_size
-        if size:
-            os.lseek(handle, size - 1, os.SEEK_SET)
-            if os.read(handle, 1) != b'\n':
-                data = b'\n' + data
-        os.write(handle, data)
+        if sys.platform == 'win32':
+            import msvcrt
+            os.lseek(handle, LEDGER_LOCK_AT, os.SEEK_SET)
+            msvcrt.locking(handle, msvcrt.LK_LOCK, 1)
+        try:
+            size = os.fstat(handle).st_size
+            if size:
+                os.lseek(handle, size - 1, os.SEEK_SET)
+                if os.read(handle, 1) != b'\n':
+                    data = b'\n' + data
+            os.write(handle, data)
+        finally:
+            if sys.platform == 'win32':
+                os.lseek(handle, LEDGER_LOCK_AT, os.SEEK_SET)
+                msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
     finally:
         os.close(handle)
 
@@ -542,6 +557,17 @@ def _ended(lines: list[dict[str, Any]]) -> set[object]:
     return {line.get('run') for line in lines if line.get('kind') == 'end'}
 
 
+def _first_ends(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each run's first end line: a second one (the runner's fallback past the lock wait, N1) is never counted."""
+    seen: set[object] = set()
+    firsts = []
+    for line in lines:
+        if line.get('kind') == 'end' and line.get('run') not in seen:
+            seen.add(line.get('run'))
+            firsts.append(line)
+    return firsts
+
+
 def provider_spend(state: Path, provider: str, now: datetime, views: list[RunView] | None = None,
                    lines: list[dict[str, Any]] | None = None) -> float:
     """USD spent on a provider's credential this local calendar month (spec D2 p-I3): its ledger end lines dated in
@@ -551,7 +577,7 @@ def provider_spend(state: Path, provider: str, now: datetime, views: list[RunVie
     lines = read_ledger(state) if lines is None else lines
     views = runs(state) if views is None else views
     month = _month(now)
-    total = sum(_cost(line) for line in lines if line.get('kind') == 'end' and line.get('provider') == provider
+    total = sum(_cost(line) for line in _first_ends(lines) if line.get('provider') == provider
                 and _month_of(line.get('at')) == month)
     ended = _ended(lines)
     return total + sum(_cost(view.record) for view in views
@@ -573,10 +599,11 @@ def reconcile(state: Path, now: datetime) -> list[str]:
             unstarted = record.get('state') == 'starting'  # its runner never wrote its pid
             status = record['state'] if finished else 'failed' if unstarted else 'stopped'
             reason = record.get('reason', '') if finished else RUNNER_NEVER_STARTED if unstarted else RUNNER_GONE
+            at = record['ended'] if finished and _month_of(record.get('ended')) is not None else _stamp(now)  # M2.3
             append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
                                   'project': record.get('project'), 'model': record.get('model'),
                                   'provider': record.get('provider'), 'tier': record.get('tier'),
-                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': _stamp(now)})
+                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': at})
             if not finished and record.get('state') != 'unreadable':
                 write_record(state, view.run, {**record, 'state': status, 'reason': reason, 'ended': _stamp(now)})
             done.append(view.run)
