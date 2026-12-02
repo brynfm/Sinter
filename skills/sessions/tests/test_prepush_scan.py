@@ -239,6 +239,19 @@ def test_prepush_names_scanned_when_no_shared_url(repo, monkeypatch, capsys):
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
 
 
+def test_prepush_names_scanned_when_shared_url_is_blank(repo, monkeypatch, capsys):
+    """A blank or whitespace-only value is no URL: treated as unset, names count on every push (fail closed)."""
+    _, folder = repo
+    base, head = named_commit(folder)
+    git(folder, 'config', '--local', 'cide.sharedUrl', '')
+    git(folder, 'config', '--local', '--add', 'cide.sharedUrl', '   ')
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    assert run_main(monkeypatch, entry, url='https://x.test/any') == 1
+    assert 'notes.md: private name at line 1' in capsys.readouterr().err
+    git(folder, 'config', '--local', '--add', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    assert run_main(monkeypatch, entry, url='https://x.test/any') == 0  # a real value alongside blanks still narrows
+
+
 def test_prepush_keys_always(repo, monkeypatch, capsys):
     """A key is refused on any push, the shared URL or not; with the shared URL set a name alone passes elsewhere."""
     _, folder = repo

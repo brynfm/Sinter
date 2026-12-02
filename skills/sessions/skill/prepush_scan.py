@@ -1,9 +1,9 @@
 """Pre-push secret scan (j68 T3, spec 2026-11-10 D11): git runs this as the body of the pre-push hook `mode autonomous`
 installs, so a session's push is scanned when the user is not looking. Scans the lines a push adds for common keys and
 the owner's private names (`private-names.local.txt` at the worktree root or the main checkout's root; names count
-only on a push to `cide.sharedUrl` when that key is set, keys always). Every pushed
-commit is scanned on its own (a key added then removed in one push is caught), its message and the names of the files
-it adds or renames too, plus tag messages and a ref that points at a blob or tree. A pattern scan catches common keys, not every secret.
+only on a push to `cide.sharedUrl` when that key is set, keys always). Every pushed commit is scanned on its own (a key
+added then removed in one push is caught), its message and the names of the files it adds or renames too, plus tag
+messages and a ref that points at a blob or tree. A pattern scan catches common keys, not every secret.
 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
@@ -213,18 +213,22 @@ def _names_roots() -> list[Path]:
 
 
 def names_apply(push_url: str) -> bool:
-    """Names count only on a push to the shared repo (j205 D7; the private repo may hold them). Key `cide.sharedUrl`
-    unset -> every push, as before; set -> the push URL must normalise to one of its values. Any other git failure
-    raises: the push is refused, never waved through."""
+    """Names count only on a push to the shared repo (the private repo may hold them). Key `cide.sharedUrl`
+    unset, or only blank values -> every push, as before; set -> the push URL must normalise to one of its values.
+    Match is by normalised URL spelling only: an ssh host alias, an `ssh://host:port` form or a local path to the
+    shared repo counts as not shared. Any other git failure raises: the push is refused, never waved through."""
     done = subprocess.run(['git', 'config', '--get-all', SHARED_URL_KEY], capture_output=True)
     if done.returncode == 1:  # key not set
         return True
     if done.returncode != 0:
         raise GitFailed(f'git config {SHARED_URL_KEY} failed: {done.stderr.decode("utf-8", "replace").strip()}')
+    values = [value for value in done.stdout.decode('utf-8', 'replace').splitlines() if value.strip()]
+    if not values:  # blank value = misconfigured = unset: fail closed
+        return True
     target = normalise_url(push_url)
     if not target:  # no URL to compare: cannot clear it
         return True
-    return any(normalise_url(value) == target for value in done.stdout.decode('utf-8', 'replace').splitlines())
+    return any(normalise_url(value) == target for value in values)
 
 
 def _shown(path: str) -> str:

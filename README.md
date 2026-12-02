@@ -71,8 +71,8 @@ session board and the sessions the project needs.
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
 2. Get CIDE. Either clone the shared repository (the owner first adds you as a collaborator on it):
-   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any folder works, a
-   path with a space too. Keep the folder: Claude Code reads the mods from it every time.
+   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any
+   folder works, a path with a space too. Keep the folder: Claude Code reads the mods from it every time.
 3. Open Claude Code in the folder that holds `cide.py`: in a terminal, `cd` into that folder and run `claude`; or open
    the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `cide.py pack` zip unpacks
    to `CIDE-2026-10-30-abc1234/CIDE/`, so open the inner `CIDE` folder. GitHub's Download ZIP, unpacked with Windows'

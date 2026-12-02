@@ -58,8 +58,8 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    after step 5. `install` then `--apply` again after a fix, or
    `cide.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
    machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
-   so. Once the canary has installed it and published it (`python cide.py publish`), `git fetch origin good` lets it through; `--unproven`
-   installs it anyway, only when you mean to.
+   so. Once the canary has installed it and published it (`python cide.py publish`), `git fetch origin good` lets it
+   through; `--unproven` installs it anyway, only when you mean to.
 5. `claude plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may not know it yet;
    harmless when added already); `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
    `claude plugin install coordinator@cide-mods`; `claude plugin install <each third-party plugin>` the machine
@@ -236,8 +236,8 @@ git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE
 
 `CIDE_REF` pins a commit, so a new CIDE reaches the workspaces only when that value changes. Take the commit from
 the shared repository's main history, never from a pull request: a commit id from the owner's private repository does
-not exist there. The pin is your own choice, so the workspace installs it even when the
-canary machine has not installed that commit yet. Setting `CIDE_FOLLOW=main` instead takes, on every start, the newest
+not exist there. The pin is your own choice, so the workspace installs it even when the canary machine has not
+installed that commit yet. Setting `CIDE_FOLLOW=main` instead takes, on every start, the newest
 commit the canary machine installed cleanly (the `good` branch), or the newest main when the repository has no `good`
 branch. Whatever reaches that branch then runs in every workspace at its next start, with that workspace's access, and
 following main needs an https or ssh `CIDE_URL`. Two more settings: `CIDE_DIR`, an absolute path (default `~/cide`),
