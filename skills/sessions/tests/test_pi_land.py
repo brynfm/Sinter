@@ -255,6 +255,43 @@ def test_land_refuses_a_branch_moved_since_the_verdict(rig, capsys):
     rig.unchanged(head)
 
 
+def test_verdict_pins_the_runs_own_commit_not_a_later_resume(rig, capsys):
+    first = rig.work({'app.txt': 'new\n'})
+    write(rig.clone, {'app.txt': 'resumed\n'})
+    git(rig.clone, *WORKER, 'commit', '-q', '-am', 'pi j7-2: work')
+    later = git(rig.clone, 'rev-parse', 'HEAD')
+    pi_state.write_record(rig.state, 'j7-2', {**rig.record, 'run': 'j7-2', 'resumeOf': 'j7-1', 'commit': later})
+    head = rig.head()
+    assert rig.verdict() == 0  # on j7-1, after its resume j7-2 committed (review I1)
+    assert [line['commit'] for line in rig.verdicts()] == [first]
+    capsys.readouterr()
+    assert rig.land() == 1 and capsys.readouterr().out.startswith('BRANCH_MOVED')
+    rig.unchanged(head)
+
+
+def test_land_into_a_branch_with_no_commit_says_so(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    git(rig.project, 'checkout', '-q', '--orphan', 'fresh')
+    git(rig.project, 'rm', '-r', '-q', '--cached', '.')
+    capsys.readouterr()
+    assert rig.land() == 1  # review M2: never "git fetch failed"
+    out = capsys.readouterr().out
+    assert out.startswith('LAND_FAILED') and 'no commit yet' in out and 'fetch' not in out
+    assert subprocess.run(['git', '-C', str(rig.project), 'rev-parse', '--verify', '-q', 'HEAD'],
+                          capture_output=True).returncode != 0
+    assert 'landed' not in pi_state.read_run(rig.state, 'j7-1').record
+
+
+def test_clean_refuses_a_done_run_without_verdict_but_for_its_dispatcher(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    capsys.readouterr()
+    assert rig.clean(who=SHIPS) == 1 and capsys.readouterr().out.startswith('UNJUDGED j7-1')  # review M1
+    assert cli(rig.root, 'pi', 'clean', 'j7-1') == 1 and capsys.readouterr().out.startswith('UNJUDGED j7-1')
+    assert rig.clone.is_dir()
+    assert rig.clean() == 0 and not rig.clone.exists()
+
+
 def test_clean_refuses_unlanded_accepted(rig, capsys):
     rig.work({'app.txt': 'new\n'})
     assert rig.verdict() == 0
@@ -297,7 +334,10 @@ def test_clean_removes_tests_dir(rig, capsys):
     assert record['cleaned'] and record['commit']  # the record stays: its cost and verdict are history
 
 
-def test_clean_never_follows_a_link_out_of_the_clone(rig, tmp_path):
+@pytest.mark.parametrize('before_3_12', [False, True])
+def test_clean_never_follows_a_link_out_of_the_clone(rig, tmp_path, monkeypatch, before_3_12):
+    if before_3_12:  # Python 3.10, 3.11: no os.path.isjunction (review C1)
+        monkeypatch.delattr(os.path, 'isjunction', raising=False)
     outside = tmp_path / 'outside'
     write(outside, {'keep.txt': 'keep\n'})
     link = rig.clone / 'linked'

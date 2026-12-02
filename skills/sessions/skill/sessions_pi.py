@@ -111,7 +111,11 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
         return run_verdict(state, caller_ids(root, env), args.run, args.verdict, args.note, now)
     if args.pi_verb == 'land':
         return run_land(state, caller_ids(root, env), args.run, args.protected_ok, now)
-    return run_clean(state, env, args.run, args.force)
+    try:
+        caller: frozenset[str] = caller_ids(root, env)
+    except Refusal:  # the user's terminal, or no set-up project: no dispatcher
+        caller = frozenset()
+    return run_clean(state, env, args.run, args.force, caller)
 
 
 def after_command(args: argparse.Namespace, code: int) -> int:
