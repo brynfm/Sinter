@@ -21,6 +21,7 @@ import sessions_pi_state as pi_state
 from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, git_project, me
 from sessions_base import State, process_creation_time, process_state
 from sessions_land_state import pid_view
+from sessions_pace import places_now
 from sessions_pi_state import Budget, ModelEntry, Models
 from test_pi_runner import CHECK, DRIVER, FAKE, SAMPLE_COST, SKILL, assistant, edit, git
 
@@ -162,9 +163,26 @@ def chain(pi, count):
                                                          **({'resumeOf': f'j7-{number - 1}'} if number > 1 else {})})
 
 
-def no_launch(pi, state, run):
+def no_launch(pi, state, run, ended='done'):
     view = pi_state.read_run(state, run)
-    pi_state.write_record(state, run, {**view.record, 'runnerPid': 1, 'runnerStart': 1, 'state': 'failed', 'reason': 't'})
+    pi_state.write_record(state, run, {**view.record, 'runnerPid': 1, 'runnerStart': 1, 'state': ended, 'reason': 't'})
+
+
+def stand_in(state, run):
+    """A launch whose runner is this test process: the run is live and running until the test ends (finish skips it)."""
+    view, pid = pi_state.read_run(state, run), os.getpid()
+    pi_state.write_record(state, run, {**view.record, 'state': 'running', 'runnerPid': pid,
+                                       'runnerStart': process_creation_time(pid), 'view': pid_view()})
+
+
+def other_repo(pi, monkeypatch):
+    other = pi.root / 'other'
+    other.mkdir()
+    git(other, 'init', '-q')
+    (other / 'x.txt').write_text('x', encoding='utf-8')
+    git(other, 'add', '-A')
+    git(other, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'x')
+    monkeypatch.chdir(other)
 
 
 CASES = {
@@ -172,7 +190,11 @@ CASES = {
     'unknown-model': ('is not on the Pi model list', {'model': 'nope'}),
     'tier': ('is not trusted at tier', {'tier': 'hard'}),
     'project': ('is not among its projects', {'model': 'gem'}),
-    'job-not-yours': ('pi run takes an open job of yours', {'job': 'j8'}),
+    'job-not-yours': ('j8 is not an open job of yours', {'job': 'j8'}),
+    'not-this-project': ('is not in your project', {}),
+    'brief-unreadable': ('cannot be read', {}),
+    'resume-other-job': ('cannot be resumed: it is a run of j6, not j7', {'extra': ('--resume', 'j6-1')}),
+    'resume-clone-gone': ('cannot be resumed: its clone is gone', {'extra': ('--resume', 'j7-1')}),
     'job-running': ('has a live Pi run already', {}),
     'at-once': ('at once already', {}),
     'budget': ('has reached its cap', {}),
@@ -205,6 +227,15 @@ def test_run_refusals_each(pi, monkeypatch, capsys, case):
         agent = pi.root / '.pi' / 'agent'
         agent.mkdir(parents=True)
         (agent / 'settings.json').write_text('{"shellPath": "bash"}', encoding='utf-8')
+    elif case == 'not-this-project':
+        other_repo(pi, monkeypatch)
+    elif case == 'brief-unreadable':
+        pi.brief = pi.root / 'missing.md'
+    elif case == 'resume-other-job':
+        (pi.state / 'work' / 'j6-1').mkdir(parents=True)
+        pi_state.write_record(pi.state, 'j6-1', {'job': 'j6', 'state': 'failed', 'clone': str(pi.state / 'work' / 'j6-1')})
+    elif case == 'resume-clone-gone':
+        pi_state.write_record(pi.state, 'j7-1', {'job': 'j7', 'state': 'failed', 'clone': str(pi.state / 'work' / 'j7-1')})
     elif case == 'resume-limit':
         chain(pi, 3)
     elif case == 'context-above':
@@ -218,8 +249,8 @@ def test_run_refusals_each(pi, monkeypatch, capsys, case):
     capsys.readouterr()
     assert pi.run(**kwargs) == 2
     out = capsys.readouterr().out
-    assert phrase in out and out.count('\n') == 1, out
-    after = sorted(path.name for path in (pi.state / 'runs').glob('*.json')) if (pi.state / 'runs').exists() else []
+    assert phrase in out and out.count('\n') == 1 and '--job' not in out, out  # pi run has no --job flag
+    after =sorted(path.name for path in (pi.state / 'runs').glob('*.json')) if (pi.state / 'runs').exists() else []
     assert launched == [] and after == before and not (pi.state / 'work' / 'j7-2').exists()
     assert not (pi.state / 'start.lock').exists()
 
@@ -241,9 +272,21 @@ def test_run_not_counted_against_day_or_pace(pi, monkeypatch, capsys):
     coordinated(pi.root)
     coordinator_file(pi.root, SID_C, 102, START + 102)  # running, no day open: go says stop
     assert sessions.run_go(pi.root, me(pi.root), NOW, 'Other task', None, state_of=alive) == sessions.STOP
-    monkeypatch.setattr(runner, 'launch', lambda state, run: no_launch(pi, state, run))
-    assert pi.run() == 0
-    assert pi.record()['dispatcher'] == SID_A
+    boss = me(pi.root, sid=SID_C, pid=102)
+    assert sessions.run_usage(pi.root, me(pi.root), NOW, seven_day=20, seven_day_resets='2026-10-10T08:00:00Z') == 0
+    assert sessions.run_day(pi.root, boss, NOW, 'open', at_once=1, unlimited=True, pace=True, state_of=alive) == 0
+
+    def places():
+        coordinator = sessions.load_coordinator(pi.project)
+        return places_now(coordinator.day, coordinator, pi.project, NOW, boss)
+    paced = places()
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    assert pi.run() == 0 and pi_state.read_run(pi.state, 'j7-1').live
+    assert pi.record()['dispatcher'] == SID_A and places() == paced  # the pace never sees Pi spend
+    assert sessions.run_day(pi.root, boss, NOW, 'set', at_once=1, pace=False, state_of=alive) == 0
+    capsys.readouterr()
+    assert sessions.run_grant(pi.root, boss, NOW, 'ships', 1, 'task 1', state_of=alive) == 0, capsys.readouterr().out
+    # one place at once, a Pi run live: the grant still finds the place free
 
 
 def test_run_id_printed_before_wait(pi, monkeypatch, capsys):
@@ -419,6 +462,7 @@ def test_stop_force_terminal_only(pi, capsys):
     assert cli(pi.root, 'pi', 'stop', 'j7-1', '--force', **ME) == 2
     assert 'own terminal' in capsys.readouterr().out
     assert cli(pi.root, 'pi', 'stop', 'j7-1', '--force') == 0
+    assert not (pi.state / 'runs' / 'j7-1.stop').exists()  # killed first: the runner never ends it as `pi stop`
     record = pi.record()
     assert (record['state'], record['reason']) == ('stopped', sessions_pi.STOP_FORCED)
     assert [line['status'] for line in pi.ends()] == ['stopped'] and not pi_state.read_run(pi.state, 'j7-1').live
@@ -463,3 +507,93 @@ def test_starting_record_past_the_bound_counts_dead(pi, monkeypatch):
     assert not pi_state.read_run(pi.state, run).live
     assert pi_state.reconcile(pi.state, NOW) == [run]
     assert (pi.record(run)['state'], pi.ends(run)[0]['reason']) == ('failed', pi_state.RUNNER_NEVER_STARTED)
+
+
+def test_run_outlives_its_killed_waiter(pi):
+    """Focus 4: the dispatcher's shell stopped mid-run: the runner goes on, ends done, a fresh session sees it."""
+    pi.rounds([[{'sleep': 3}, edit('good'), {'sample': True}]])
+    process = pi.spawn(*pi.argv(wait=True))
+    try:
+        assert process.stdout.readline().startswith('j7-1: Pi run started') and process.poll() is None
+    finally:
+        process.kill()
+        process.wait(timeout=WAIT)
+    assert pi_state.read_run(pi.state, 'j7-1').live
+    assert pi.ended()['state'] == 'done'
+    status = pi.spawn('pi', 'status', 'j7-1', who=SHIPS)
+    assert status.wait(timeout=WAIT) == 0 and 'Pi run j7-1: done.' in status.stdout.read()
+
+
+def _timeout(state, run):
+    raise subprocess.TimeoutExpired(['launcher'], runner.LAUNCH_SECONDS)
+
+
+def _clone_fails(project, clone, rev, env, **_options):
+    raise OSError('git clone failed for the Pi clone')
+
+
+def _launch_fails(state, run):
+    raise OSError('the launcher exited 1')
+
+
+@pytest.mark.parametrize('where, fake, says', [('clone', _clone_fails, 'git clone failed'),
+                                               ('launch', _launch_fails, 'launcher exited 1'),
+                                               ('launch-timeout', _timeout, 'timed out')])
+def test_failure_after_claim_ends_the_run(pi, monkeypatch, capsys, where, fake, says):
+    monkeypatch.setattr(*((sessions_pi, 'make_clone') if where == 'clone' else (runner, 'launch')), fake)
+    capsys.readouterr()
+    assert pi.run() == 1
+    assert 'Pi run j7-1 did not start' in capsys.readouterr().out
+    record = pi.record()
+    assert record['state'] == 'failed' and says in record['reason']
+    assert [line['status'] for line in pi.ends()] == ['failed'] and not (pi.state / 'start.lock').exists()
+
+
+def test_runner_pid_written_at_the_bound_counts_started(pi, monkeypatch, capsys):
+    """The runner writes its pid just after pi run's wait for it ran out: started, not failed."""
+    monkeypatch.setattr(runner, 'launch', lambda state, run: None)
+    monkeypatch.setattr(sessions_pi, '_await_runner', lambda state, run: stand_in(state, run) or False)
+    capsys.readouterr()
+    assert pi.run() == 0 and capsys.readouterr().out.startswith('j7-1: Pi run started')
+    assert pi.record()['state'] == 'running' and pi.ends() == []
+
+
+def test_runner_failing_at_once_is_not_started(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: no_launch(pi, state, run, ended='failed'))
+    capsys.readouterr()
+    assert pi.run() == 1
+    out = capsys.readouterr().out
+    assert 'Pi run started' not in out and out.startswith('Pi run j7-1: failed (t).')
+
+
+def test_resume_still_refuses_a_context_file_above(pi, monkeypatch, capsys):
+    chain(pi, 1)
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    (pi.state / 'AGENTS.md').write_text('x', encoding='utf-8')
+    capsys.readouterr()
+    assert pi.run(extra=('--resume', 'j7-1')) == 2
+    assert 'Pi would load it into every worker' in capsys.readouterr().out and pi_state.read_run(pi.state, 'j7-2') is None
+
+
+def test_room_checked_once(pi, monkeypatch):
+    checked = []
+    real = pi_clone.check_room
+    monkeypatch.setattr(pi_clone, 'check_room', lambda *args: checked.append(args[0]) or real(*args))
+    monkeypatch.setattr(runner, 'launch', lambda state, run: no_launch(pi, state, run))
+    assert pi.run() == 0 and len(checked) == 1
+    checked.clear()
+    assert pi.run(extra=('--resume', 'j7-1')) == 0 and checked == []  # a resume reuses its clone: no room needed
+
+
+def test_waiter_without_reconcile_says_runner_gone(pi, monkeypatch, capsys):
+    pid = os.getpid()
+    pi_state.write_record(pi.state, 'j7-1', {'job': 'j7', 'model': 'haiku', 'provider': 'anthropic', 'state': 'running',
+                                             'runnerPid': pid, 'runnerStart': process_creation_time(pid) + 10 ** 9,
+                                             'view': pid_view()})
+
+    def busy(state, now):
+        raise sessions.Refusal('Another pi command is starting a run')
+    monkeypatch.setattr(sessions_pi, 'reconcile', busy)
+    capsys.readouterr()
+    assert sessions_pi.wait_run(pi.state, 'j7-1', 0.01) == 1
+    assert capsys.readouterr().out.startswith('Pi run j7-1: runner gone.')

@@ -110,23 +110,27 @@ def _disk(state: Path) -> Callable[[str], Any]:
     return lambda _root: shutil.disk_usage(state)
 
 
-def preflight(repo: Path, rev: str, state: Path) -> None:
-    """Refusals before a run is claimed: workspace root, a Pi context file above the clones, no room."""
-    if is_workspace_root(str(repo)):
-        raise Refusal(WORKSPACE_ROOT.format(root=repo))
+def preflight(repo: Path, rev: str, state: Path, resume: bool = False) -> None:
+    """Refusals before a run is claimed: a Pi context file above the clones; for a new clone also a workspace root
+    and no room (a resume reuses its clone: neither applies)."""
     work = Path(os.path.abspath(state)) / 'work'
     for folder in (work, *work.parents):
         for name in CONTEXT_FILES:
             if (folder / name).is_file():
                 raise Refusal(CONTEXT_ABOVE.format(path=folder / name))
+    if resume:
+        return
+    if is_workspace_root(str(repo)):
+        raise Refusal(WORKSPACE_ROOT.format(root=repo))
     check_room(str(repo), rev, MAX_TREE_MB, MIN_FREE_GB, _disk(state))
 
 
-def make_clone(project: Path, clone: Path, rev: str, env: dict[str, str]) -> None:
-    """{pi_state}/work/<run> (spec D2): room checked on {pi_state}'s disk, `git clone --shared --no-checkout`, branch
-    pi/<run> at `rev` with LFS files as pointers, origin's push URL dead, .git/ and .pi/ excluded from search."""
-    state = clone.parent.parent
-    check_room(str(project), rev, MAX_TREE_MB, MIN_FREE_GB, _disk(state))
+def make_clone(project: Path, clone: Path, rev: str, env: dict[str, str], room: bool = True) -> None:
+    """{pi_state}/work/<run> (spec D2): room checked on {pi_state}'s disk (room=False: the caller's preflight did,
+    under the same start lock), `git clone --shared --no-checkout`, branch pi/<run> at `rev` with LFS files as
+    pointers, origin's push URL dead, .git/ and .pi/ excluded from search."""
+    if room:
+        check_room(str(project), rev, MAX_TREE_MB, MIN_FREE_GB, _disk(clone.parent.parent))
     clone.parent.mkdir(parents=True, exist_ok=True)
     quiet = {**env, **SKIP_LFS, 'GIT_TERMINAL_PROMPT': '0'}
     steps = ((str(clone.parent), ('clone', '-q', '--shared', '--no-checkout', '--', str(project), str(clone))),

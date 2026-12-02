@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Mapping
@@ -29,8 +30,8 @@ from sessions_handover import _tied_job
 from sessions_pi_clone import make_clone, preflight, repo_head
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_models import HOME_PROVIDER, add_models_parser, run_models
-from sessions_pi_state import (ENDED_STATES, RUNS_FOLDER, TIERS, RunView, claim_run, load_models, provider_spend,
-                               read_run, reconcile, runs, start_lock, state_dir, write_record)
+from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, load_models,
+                               provider_spend, read_run, reconcile, runs, start_lock, state_dir, write_record)
 from sessions_store import sanitize
 
 STUB_VERBS = ('verdict', 'land', 'clean')
@@ -44,7 +45,7 @@ AGENT_FILES = ('SYSTEM.md', 'APPEND_SYSTEM.md', 'AGENTS.override.md', 'AGENTS.md
 UNKNOWN_MODEL = '{name} is not on the Pi model list (pi models shows it).'
 TIER_NOT_TRUSTED = '{name} is not trusted at tier {tier} (its tiers: {tiers}): give this task to a Claude agent.'
 PROJECT_NOT_ALLOWED = '{name} sends code to {provider}, and {repo} is not among its projects ({projects}).'
-JOB_NOT_YOURS = 'pi run takes an open job of yours: {detail}'
+JOB_NOT_YOURS = '{job} is not an open job of yours: pi run takes one (sessions.py jobs lists yours).'
 NOT_THIS_PROJECT = '{repo} is not in your project {project}: run pi run from the repository of the job.'
 JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
 AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
@@ -123,7 +124,7 @@ def _within(inner: Path, outer: Path) -> bool:
 
 
 def _agent_dir_problems(agent: Path) -> list[str]:
-    """What The user's Pi agent folder holds that a worker would load (spec D2 M3): settings keys, prompt files, context
+    """What the user's Pi agent folder holds that a worker would load (spec D2 M3): settings keys, prompt files, context
     files. auth.json is never read."""
     found: list[str] = []
     settings = agent / 'settings.json'
@@ -198,12 +199,16 @@ def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
             'base': record.get('base'), 'resume': True, 'resumeOf': raw}
 
 
-def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> None:
-    """A claimed run that never got its runner: failed, with its end line (start lock held by the caller)."""
+def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> bool:
+    """A claimed run that never got its runner: failed, with its end line (start lock held by the caller). Re-read
+    first: a runner that wrote its pid meanwhile started the run (False, nothing changed)."""
     view = read_run(state, run)
+    if view is not None and 'runnerPid' in view.record:
+        return False
     record = view.record if view is not None else {'run': run}
     write_record(state, run, {**record, 'state': 'failed', 'reason': reason, 'ended': _stamp(now)})
     reconcile(state, now)
+    return True
 
 
 def _await_runner(state: Path, run: str) -> bool:
@@ -222,8 +227,8 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
     mine, _ = _mine(caller, load_session_files(caller.root))
     try:
         number = _tied_job(caller.root, args.job, caller, mine)
-    except Refusal as refusal:
-        raise Refusal(JOB_NOT_YOURS.format(detail=refusal)) from None
+    except Refusal:  # its text names ask's --job flag: pi run says its own
+        raise Refusal(JOB_NOT_YOURS.format(job=_one_line(args.job))) from None
     with _reading(caller.root) as conn:
         row = store.job(conn, number) if conn is not None else None
     job, title = f'j{number}', (row['title'] if row is not None else f'j{number}')
@@ -237,8 +242,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
     with start_lock(state, now):
         fields = _refusals(state, now, args, job, repo)
         resumed = _resumed(state, job, args.resume) if args.resume else None
-        if resumed is None:
-            preflight(repo, rev, state)
+        preflight(repo, rev, state, resume=resumed is not None)
         record = {**fields, 'title': title, 'project': str(caller.root), 'repo': str(repo), 'base': rev,
                   'dispatcher': mine.session_id if mine is not None else caller.session_id,
                   'dispatcherName': (mine.name if mine is not None else None) or (caller.own.address if caller.own else None) or '',
@@ -248,23 +252,26 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
         clone = Path(os.path.abspath(state)) / 'work' / run
         where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'cide-{run}'}
+        failure = None
         try:
             brief_copy.write_bytes(brief)
             if resumed is None:
-                make_clone(repo, clone, rev, dict(os.environ))
+                make_clone(repo, clone, rev, dict(os.environ), room=False)  # preflight checked it under this lock
             claimed = read_run(state, run)
             write_record(state, run, {**(claimed.record if claimed else record), **where, 'brief': str(brief_copy),
                                       'launchedAt': time.time()})
             sessions_pi_runner.launch(state, run)
-        except (OSError, Refusal) as error:
-            _end_unstarted(state, run, sanitize(str(error))[:TEXT_MAX], now)
-            print(NOT_STARTED.format(run=run, reason=error))
+        except (OSError, subprocess.SubprocessError, Refusal) as error:  # launch: TimeoutExpired past LAUNCH_SECONDS
+            failure = _one_line(error)
+        if failure is None and not _await_runner(state, run):
+            failure = RUNNER_NOT_STARTED.format(seconds=sessions_pi_state.RUNNER_START_SECONDS)
+        if failure is not None and _end_unstarted(state, run, failure, now):
+            print(NOT_STARTED.format(run=run, reason=failure))
             return 1
-        if not _await_runner(state, run):
-            reason = RUNNER_NOT_STARTED.format(seconds=sessions_pi_state.RUNNER_START_SECONDS)
-            _end_unstarted(state, run, reason, now)
-            print(NOT_STARTED.format(run=run, reason=reason))
-            return 1
+        view = read_run(state, run)
+    if view is not None and view.record.get('state') in ENDED_STATES:  # its runner ended it already
+        print(summary(view))
+        return 0 if view.record.get('state') == 'done' else 1
     print(f'{run}: Pi run started ({fields["model"]}, {args.tier}) on {where["branch"]} in {where["clone"]}.')
     if not args.no_wait:
         args.pi_wait = (state, run)
@@ -286,8 +293,8 @@ def summary(view: RunView) -> str:
     """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report."""
     record = view.record
     status = record.get('state') or 'unknown'
-    if status not in ENDED_STATES and view.live:
-        status = 'running' if 'runnerPid' in record else 'starting'
+    if status not in ENDED_STATES:  # live: its stage; else not yet reconciled (lock busy): never its stored state
+        status = ('running' if 'runnerPid' in record else 'starting') if view.live else RUNNER_GONE
     reason = record.get('reason')
     lines = [f'Pi run {view.run}: {status}' + (f' ({_one_line(reason)})' if reason else '') + '.',
              f'Cost ${float(record.get("costUsd") or 0):.4f} ({record.get("model")}, {record.get("provider")}, '
@@ -355,18 +362,20 @@ def _stop(root: Path, env: Mapping[str, str], now: datetime, state: Path, run: s
     if view.record.get('state') in ENDED_STATES or not view.live:
         print(f'Pi run {run} is not running ({view.record.get("state")}).')
         return 0
-    (state / RUNS_FOLDER / f'{run}.stop').write_text('', encoding='utf-8')
+    stop_file = state / RUNS_FOLDER / f'{run}.stop'
     if not force:
+        stop_file.write_text('', encoding='utf-8')
         print(f'Asked Pi run {run} to stop: its runner ends it within seconds (pi status {run}).')
         return 0
-    pid = view.record.get('runnerPid')
+    pid = view.record.get('runnerPid')  # killed first: a stop file now could let the runner end it as `pi stop`
     if isinstance(pid, int) and pid > 0:
         kill_tree(pid)
     deadline = time.monotonic() + KILL_SECONDS
     while (current := read_run(state, run)) is not None and current.live and time.monotonic() < deadline:
         time.sleep(START_POLL_SECONDS)
     if current is not None and current.live:
-        print(f'Pi run {run} is still running after the kill: pi status {run}.')
+        stop_file.write_text('', encoding='utf-8')  # the kill failed: the runner's own poll is left
+        print(f'Pi run {run} is still running after the kill: asked its runner to stop (pi status {run}).')
         return 1
     with start_lock(state, now):
         if current is not None and current.record.get('state') not in ENDED_STATES:
