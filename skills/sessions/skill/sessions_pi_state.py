@@ -442,6 +442,17 @@ def claim_run(state: Path, job: str, record: dict[str, Any]) -> str:
         return run
 
 
+def claim_start(state: Path, run: str) -> bool:
+    """Exclusive create of runs/<run>.started (M6.1): the runner before its first `running` write, pi run's failure
+    path before it writes `failed`. True for the one that made it; the other leaves the record alone."""
+    marker = _record_path(state, run).with_suffix('.started')
+    try:
+        os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | BINARY))
+    except FileExistsError:
+        return False
+    return True
+
+
 def write_record(state: Path, run: str, record: dict[str, Any]) -> None:
     """The whole record, atomically (temp + replace)."""
     _write_atomic(_record_path(state, run), json.dumps(record, indent=2) + '\n')

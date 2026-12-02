@@ -25,6 +25,7 @@ import math
 import os
 import queue
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -32,15 +33,16 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Callable, NoReturn
 
 import sessions_pi_models
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
 from sessions_land_state import pid_view
-from sessions_pi_identity import hold_runner_mark, worker_env
-from sessions_pi_job import BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, assign_self_to_new_job, breakaway_allowed, end_own_job
-from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, load_models, provider_spend,
-                               read_ledger, read_run, start_lock, write_record)
+from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
+from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
+                             end_own_job, job_stance)
+from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start, load_models,
+                               provider_spend, read_ledger, read_run, runs, start_lock, write_record)
 from sessions_store import sanitize, title_of
 
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
@@ -72,6 +74,11 @@ _NO_WINDOW = NO_WINDOW if sys.platform == 'win32' else 0
 PI_MISSING = ('Pi {least} or a later {major}.x is needed for Pi workers ({detail}): npm install -g '
               '@earendil-works/pi-coding-agent.')
 LAUNCH_FAILED = 'The Pi runner did not start (launcher exit {code}): {detail}'
+LAUNCH_REFUSED = 3  # the launcher's exit when it will not start the runner (NO_BREAKAWAY)
+NO_BREAKAWAY = ('this shell sits in a Job Object that keeps its children ({why}): a runner inside it would mark this '
+                'session a Pi worker for the whole run. Run pi run from a shell outside that job.')
+PI_FILES_MISSING = 'the runner cannot find {paths}: the CIDE install is incomplete'
+PR_SET_PDEATHSIG = 1  # Linux prctl option: a signal for the child when its parent thread ends
 STOP_ASKED = 'pi stop'
 GUARD_DOWN = 'the CIDE guard was unavailable {count} times in a row'
 PI_ABORTED = 'Pi aborted the round (agent_settled.aborted)'
@@ -121,6 +128,22 @@ def pi_cli() -> Path:
     """Pi's entry script (package.json bin.pi: dist/bundle/cli.js), never pi.cmd; Refusal(PI_MISSING) when pi or node
     is not on PATH or the version is not >= PI_LEAST with the same major."""
     return _pi_found()[1]
+
+
+def die_with_runner(platform: str = sys.platform) -> Callable[[], None] | None:
+    """Linux: a preexec for Pi and the test command that has the kernel SIGKILL the child when the runner dies (N6:
+    POSIX has no kill-on-close job). Else None: Windows has the job; macOS has no such call (a killed runner leaves
+    Pi running, uncapped, until it ends)."""
+    if not platform.startswith('linux'):
+        return None
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)  # loaded before the fork: the preexec only calls it
+    kill = int(getattr(signal, 'SIGKILL'))  # absent from Windows' signal module, where mypy also reads this
+
+    def preexec() -> None:
+        libc.prctl(PR_SET_PDEATHSIG, kill)
+    return preexec
 
 
 def _pi_entry() -> list[str]:
@@ -227,7 +250,7 @@ def feed(tally: Tally, event: dict[str, Any], now: float) -> None:
         reason = message.get('stopReason')
         tally.stop_reason = reason if isinstance(reason, str) else None
     elif message.get('role') == 'toolResult':
-        for usage in _subagent_usages(message):
+        for usage in [message.get('usage'), *_subagent_usages(message)]:  # its own usage too: overstated, never hidden
             _add_usage(tally, usage)
         texts = _texts(message)
         failed = bool(texts) and texts[0].startswith(GUARD_UNAVAILABLE)
@@ -295,7 +318,8 @@ def session_total(session_file: Path) -> float:
             usage = message.get('usage')
             total += _usd(usage.get('cost')) if isinstance(usage, dict) else 0.0
         elif message.get('role') == 'toolResult':
-            total += sum(_usd(usage.get('cost')) for usage in _subagent_usages(message) if isinstance(usage, dict))
+            total += sum(_usd(usage.get('cost')) for usage in [message.get('usage'), *_subagent_usages(message)]
+                         if isinstance(usage, dict))
     return total
 
 
@@ -361,6 +385,7 @@ class _Runner:
         self.session_base = 0.0
         self.report_text = ''
         self.env = worker_env(os.environ, run, state)
+        self.preexec = die_with_runner()
 
     def file(self, suffix: str) -> Path:
         return self.runs / f'{self.run}.{suffix}'
@@ -369,6 +394,8 @@ class _Runner:
         view = read_run(self.state, self.run)
         if view is None or view.record.get('state') != 'starting' or 'runnerPid' in view.record:
             return 2  # not a run waiting for its runner: leave its record alone
+        if not claim_start(self.state, self.run):
+            return 2  # pi run's failure path ended it first (M6.1)
         self.record = dict(view.record)
         try:
             self.start()
@@ -418,9 +445,14 @@ class _Runner:
     # -- caps and the stop file
 
     def refresh_spend(self) -> None:
-        """The provider's month spend without this run: provider_spend counts this run's record at its cost."""
-        spend = provider_spend(self.state, str(self.record.get('provider')), datetime.now(timezone.utc))
-        self.provider_other = max(0.0, spend - float(self.record.get('costUsd') or 0.0))
+        """The provider's month spend without this run (its record left out as read: M5.5). A read that fails (another
+        run's record locked past the retries: N4) keeps the last value."""
+        try:
+            others = [view for view in runs(self.state) if view.run != self.run]
+            self.provider_other = provider_spend(self.state, str(self.record.get('provider')),
+                                                 datetime.now(timezone.utc), views=others)
+        except OSError:
+            pass
 
     def check(self, now: float, idle: bool = True) -> None:
         """Raises _Ended at the stop file, a broken guard or a cap. `idle` off while the tests run: no Pi events
@@ -445,6 +477,9 @@ class _Runner:
             write_record(self.state, self.run, self.record)
 
     def pi_round(self, resume: bool, prompt: Path) -> None:
+        missing = [str(path) for path in (WORKER_MD, GUARD_TS, GUARD_PY) if not path.is_file()]
+        if missing:
+            raise _Ended('failed', PI_FILES_MISSING.format(paths=', '.join(missing)))
         clone = Path(self.record['clone'])
         write_guard_config(self.state, self.run, sys.executable, clone, Path(self.record['brief']))
         self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
@@ -455,7 +490,7 @@ class _Runner:
         argv = [*_pi_entry(), *pi_argv(self.record, resume, prompt)]
         with open(self.file('pi.txt'), 'ab') as errors:
             process = subprocess.Popen(argv, cwd=clone, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=errors, creationflags=_NO_WINDOW)
+                                       stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
         try:
             self.read_events(process)
         except BaseException:
@@ -508,7 +543,7 @@ class _Runner:
         with open(output, 'wb') as sink:
             process = subprocess.Popen(self.record['test'], shell=True, cwd=self.record['clone'], env=self.env,
                                        stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
-                                       creationflags=_NO_WINDOW)
+                                       creationflags=_NO_WINDOW, preexec_fn=self.preexec)
             try:
                 while True:
                     try:
@@ -579,16 +614,34 @@ class _Runner:
                     return
 
 
-def run(state: Path, run: str) -> int:
+def run(state: Path, run: str) -> NoReturn:
     """The runner (spec D2): the worker mark, its own Job Object, then the run loop; ends by ending the job (Pi's
-    leftovers and itself). Returns only where the job cannot end it: 0 done, 1 otherwise, 2 not a run to start."""
+    leftovers and itself), exit 0 done, 1 otherwise, 2 not a run to start. A mark or job that cannot be made fails the
+    run with its reason (M5.2). The mark stays referenced in this frame to the end: the kernel drops it with the
+    runner (M5.7)."""
     state = Path(os.path.abspath(state))
-    mark = hold_runner_mark()  # kept for this process's life: the kernel drops it when the runner ends
-    job = assign_self_to_new_job()
-    code = _Runner(state, run).go()
-    end_own_job(job, code)
-    del mark
-    return code
+    job: object = None
+    code = 1
+    marks: list[object] = []
+    try:
+        marks.append(hold_runner_mark())
+        job = assign_self_to_new_job()
+        code = _Runner(state, run).go()
+    except Exception as error:  # noqa: BLE001 - setup failed before the loop: the record says so
+        with contextlib.suppress(Exception):
+            _setup_failed(state, run, RUNNER_ERROR.format(detail=_cut(f'{type(error).__name__}: {error}')))
+    finally:
+        end_own_job(job, code)
+
+
+def _setup_failed(state: Path, run: str, reason: str) -> None:
+    """A run still waiting for this runner, failed with `reason` (reconcile writes its end line), when this runner
+    takes the start marker; else pi run's failure path has it."""
+    view = read_run(state, run)
+    if view is None or view.record.get('state') != 'starting' or 'runnerPid' in view.record:
+        return
+    if claim_start(state, run):
+        write_record(state, run, {**view.record, 'state': 'failed', 'reason': reason, 'ended': _stamp()})
 
 
 # -- start ------------------------------------------------------------------------------------------
@@ -605,21 +658,26 @@ def runner_flags(breakaway: bool) -> int:
 
 
 def _start_runner(state: Path, run: str) -> int:
-    """The launcher: starts the runner detached, stdio closed, and returns at once."""
+    """The launcher: starts the runner detached, stdio closed, env = runner_env (I1), and returns at once. Inside a
+    Job Object that keeps its children (or whose breakaway fails): no runner, exit LAUNCH_REFUSED, reason on stderr
+    (I2)."""
     argv = _runner_argv('--run', state, run)
+    quiet: dict[str, Any] = {'cwd': state, 'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL,
+                             'stderr': subprocess.DEVNULL, 'env': runner_env(os.environ, state)}
     if sys.platform != 'win32':
-        subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(argv, start_new_session=True, **quiet)
         return 0
-    if breakaway_allowed():
-        try:
-            subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=runner_flags(True))
-            return 0
-        except OSError:
-            pass  # a job further up refuses breakaway: start inside it
-    subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=runner_flags(False))
+    stance = job_stance()
+    if stance == TRAPPED:
+        print(NO_BREAKAWAY.format(why='no breakaway allowed, or its limits cannot be read'), file=sys.stderr)
+        return LAUNCH_REFUSED
+    try:
+        subprocess.Popen(argv, creationflags=runner_flags(stance == BREAKAWAY), **quiet)
+    except OSError as error:
+        if stance != BREAKAWAY:
+            raise
+        print(NO_BREAKAWAY.format(why=f'breakaway refused: {error}'), file=sys.stderr)  # a job further up keeps them
+        return LAUNCH_REFUSED
     return 0
 
 

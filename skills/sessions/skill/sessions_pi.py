@@ -212,8 +212,11 @@ def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
 
 
 def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> bool:
-    """A claimed run that never got its runner: failed, with its end line (start lock held by the caller). Re-read
-    first: a runner that wrote its pid meanwhile started the run (False, nothing changed)."""
+    """A claimed run that never got its runner: failed, with its end line (start lock held by the caller). The start
+    marker first (M6.1): a runner that took it started the run (False, nothing changed), and one that comes later finds
+    it taken and leaves the run."""
+    if not sessions_pi_state.claim_start(state, run):
+        return False
     view = read_run(state, run)
     if view is not None and 'runnerPid' in view.record:
         return False
