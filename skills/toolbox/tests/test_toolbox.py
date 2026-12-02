@@ -18,7 +18,8 @@ def split_front(path: Path) -> tuple[dict[str, str], str]:
     fields = {}
     for line in head.strip().splitlines():
         key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
+        value = value.strip()
+        fields[key.strip()] = json.loads(value) if value.startswith('"') else value  # quoted for strict YAML
     return fields, body
 
 

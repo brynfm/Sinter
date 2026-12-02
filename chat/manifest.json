@@ -667,7 +667,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "1e84f155b293e54b36e4be4e86be7d96a107775b5a22f9101c0f9398ac144233",
+        "skills/testing/skill/SKILL.md": "b1a9b88887d0dad12de9982ad94e56664be0329273a99ef19e998f3c4f528c51",
         "skills/testing/skill/adopt.md": "aee7d20445bfd59f57acc794d56a28671b885afbf65ff2d754b34a9c51205813"
       },
       "files": [
@@ -711,7 +711,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "743c2edea747a1625142cbcf18995264a0c8f4567bba20c4599155de1a986dcd",
+        "skills/new-project/skill/SKILL.md": "80cb9e8d22cae59bf7c200ab032c4e720b7fff1d6cef901f8a17333d7bbff6fd",
         "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },

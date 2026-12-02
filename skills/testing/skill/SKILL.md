@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, or as a project's testing role: adopt mode writes .claude/tests.json, check mode is the routine that keeps tests cheap and the map whole.
+description: "Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, or as a project's testing role: adopt mode writes .claude/tests.json, check mode is the routine that keeps tests cheap and the map whole."
 ---
 
 # testing: run what a change can affect; reuse a passed run on identical content

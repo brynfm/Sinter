@@ -1,4 +1,5 @@
 """The new-project skill: its steps, a paragraph per project type, and templates that hold no person or machine."""
+import json
 import re
 from pathlib import Path
 
@@ -12,7 +13,8 @@ def skill_text() -> str:
 
 def test_skill_frontmatter():
     head = skill_text().split('---\n')[1]
-    fields = dict(line.split(': ', 1) for line in head.strip().splitlines())
+    fields = {key: json.loads(value) if value.startswith('"') else value  # quoted for strict YAML readers
+              for key, value in (line.split(': ', 1) for line in head.strip().splitlines())}
     assert fields['name'] == 'new-project' and 0 < len(fields['description']) <= 300
     # j786 D5: it fires in an existing repo and in a folder of repos too, not only an empty folder
     assert all(case in fields['description'] for case in ('empty', 'an existing repo', 'a folder of repos'))

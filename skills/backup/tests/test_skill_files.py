@@ -1,6 +1,7 @@
 """The backup skill's text: SKILL.md short (its description sits in every session), safety first, a file per mode,
 every command the text names exists, and nothing names the user."""
 import argparse
+import json
 import re
 from pathlib import Path
 
@@ -9,9 +10,14 @@ MODES = ('machine', 'project', 'plan', 'check')
 TEXTS = ['SKILL.md', *(f'{mode}.md' for mode in MODES)]
 
 
+def unquoted(value: str) -> str:
+    """A double-quoted frontmatter value as the text it holds (quoted so a strict YAML reader keeps the skill)."""
+    return json.loads(value) if value.startswith('"') else value
+
+
 def frontmatter(text: str) -> dict:
     head = text.split('---\n')[1]
-    return dict(line.split(': ', 1) for line in head.strip().splitlines())
+    return {key: unquoted(value) for key, value in (line.split(': ', 1) for line in head.strip().splitlines())}
 
 
 def test_skill_frontmatter():
