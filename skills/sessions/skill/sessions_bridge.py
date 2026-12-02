@@ -28,14 +28,17 @@ CLAUDE_RULES = Path('.claude') / 'rules'
 RULES_DIR = Path('.agents') / 'rules'  # Antigravity scans it one level deep: every output sits flat in it
 OWNED_PREFIX = 'cide-'  # the bridge's files; only those carrying MARKER are its to rewrite or remove
 ALWAYS_ON_NAME = 'cide-claude-md.md'
-EXCLUDE_LINE = '.agents/rules/cide-*.md'  # <git common dir>/info/exclude: generated, never tracked
+EXCLUDE_LINE = '.agents/rules/cide-*'  # <git common dir>/info/exclude: the outputs and their temp files, never tracked
+TEMPORARY_SUFFIX = '.bridge-tmp'  # `_replace`'s temp file; a leftover one (a crash mid-write) goes on the next --apply
 TOKEN_BUDGET = 20000  # Antigravity's always-on budget, global rules included
 BYTES_PER_TOKEN = 4  # the plan's estimate, labelled as one
 MARKER = '<!-- cide bridge: generated; source sha256 {sha} -->'
-MARKER_FOUND = re.compile(r'^<!-- cide bridge: generated; source sha256 ([0-9a-f]{64}) -->$', re.MULTILINE)
-# A line holding one of these (case-insensitive) is dropped with its whole bullet: Claude's work, never Antigravity's.
+MARKER_FOUND = re.compile(r'<!-- cide bridge: generated; source sha256 ([0-9a-f]{64}) -->')  # fullmatch on its line
+# A block (bullet or paragraph) whose text, whitespace collapsed, holds one of these (case-insensitive) is dropped
+# whole: Claude's work, never Antigravity's. Collapsed: a hard wrap inside `git push` still matches.
 DROP_PATTERNS = ('git push', 'cide.py install', 'cide.py publish', 'settings.json', 'settings.local.json',
                  'sessions.py', '--apply', '/compact', 'hooks/')
+DROP_REGEXES = (re.compile(r'\bgit\b[^\n]*\bpush\b', re.IGNORECASE),)  # `git -C . push`: words between
 LEFTOVER_WORD = 'sessions.py'  # after the drop and rewrite, with CLAUDE_PATH_LEFTOVER: any hit refuses
 HEADER = (
     '# Project rules for Antigravity',
@@ -45,7 +48,7 @@ HEADER = (
     'Never push, install, publish, or edit settings, CLAUDE.md, `.claude/` or `.agents/`: the user or a Claude '
     'session does that.',
 )
-FORMAT = 1  # with HEADER, DROP_PATTERNS and the rewrite table in every hash: a generator change makes outputs stale
+FORMAT = 2  # with HEADER, DROP_PATTERNS and the rewrite table in every hash: a generator change makes outputs stale
 BULLET = re.compile(r'^(\s*)(?:[-*+]|\d+[.)])\s')
 HEADING = re.compile(r'^ {0,3}#')
 PATHS_KEY = re.compile(r'^paths\s*:(.*)$')
@@ -62,6 +65,9 @@ TOO_BIG = ('{name} would be {size:,} bytes, {over:,} over the {limit:,}-byte lim
            '`paths:` so it loads only for its files. Nothing was written.')
 UNMARKED = ('{folder} holds cide-* files the bridge did not write (no marker line): {names}. The cide- prefix is the '
             "bridge's: rename or remove them, then run bridge again. Nothing was written.")
+BAD_GLOB = ('{source}: its `paths:` pattern {pattern} holds a character the `globs:` line cannot carry (`"`, a '
+            'backslash, or a `,` or `{{` left by unbalanced braces): use `/` and balanced braces. Nothing was written.')
+GLOB_UNSAFE = re.compile(r'["\\,{]')
 NAME_CLASH = ('{first} and {second} would both write {folder}/{name}: rename one of the rule files. Nothing was '
               'written.')
 CURRENT = 'bridge current: nothing written.'
@@ -107,6 +113,9 @@ def read_sources(root: Path) -> list[Source]:
 
 
 def _source(relative: str, raw: bytes) -> Source:
+    """Globs only for a .claude/rules file: a root CLAUDE.md always loads, its `paths:` ignored."""
+    if not relative.startswith(CLAUDE_RULES.as_posix() + '/'):
+        return Source(relative, raw, ())
     front, _ = _frontmatter(_lines(raw))
     return Source(relative, raw, tuple(dict.fromkeys(pattern for path in _paths_of(front)
                                                      for pattern in expand_braces(path))))
@@ -195,33 +204,42 @@ def expand_braces(pattern: str) -> list[str]:
 # -- the text ---------------------------------------------------------------------------------------------------------
 
 def body_of(source: Source) -> Body:
-    """Frontmatter off; each block holding a DROP_PATTERNS word off (a bullet with its continuation and deeper
-    lines); then the install's rewrite table, line by line."""
+    """Frontmatter off; each block (bullet or paragraph) whose collapsed text holds a DROP_PATTERNS word or a
+    DROP_REGEXES match off; then the install's rewrite table, line by line."""
     lines = _lines(source.raw)
     _, start = _frontmatter(lines)
     kept: list[tuple[int, str]] = []
     dropped = 0
     for block in _blocks([(number, lines[number - 1]) for number in range(start + 1, len(lines) + 1)]):
-        if any(word.casefold() in line.casefold() for _, line in block for word in DROP_PATTERNS):
+        if _drops(block):
             dropped += len(block)
         else:
             kept += [(number, rewrite_for_antigravity(line.encode('utf-8')).decode('utf-8')) for number, line in block]
     return Body(tuple(kept), dropped)
 
 
+def _drops(block: list[tuple[int, str]]) -> bool:
+    text = ' '.join(' '.join(line for _, line in block).split()).casefold()
+    return any(word.casefold() in text for word in DROP_PATTERNS) or any(
+        pattern.search(text) for pattern in DROP_REGEXES)
+
+
 def _blocks(numbered: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
-    """A bullet with the lines indented under it, up to a blank line, a heading or a line at its indent or less;
-    every other line its own block."""
+    """A bullet: it, its lazy continuation lines and the lines indented under it (sub-bullets too), up to a blank
+    line, a heading or a bullet at its indent or less. A paragraph: consecutive lines up to a blank line, a heading or
+    a bullet. A blank line or a heading: its own block."""
     blocks, index = [], 0
     while index < len(numbered):
+        first = numbered[index][1]
         block = [numbered[index]]
-        bullet = BULLET.match(numbered[index][1])
         index += 1
-        if bullet is not None:
-            indent = len(bullet.group(1))
+        bullet = BULLET.match(first)
+        if first.strip() and not HEADING.match(first):
             while index < len(numbered):
                 line = numbered[index][1]
-                if not line.strip() or HEADING.match(line) or len(line) - len(line.lstrip()) <= indent:
+                starts = BULLET.match(line)
+                if not line.strip() or HEADING.match(line) or (starts is not None and (
+                        bullet is None or len(starts.group(1)) <= len(bullet.group(1)))):
                     break
                 block.append(numbered[index])
                 index += 1
@@ -242,7 +260,8 @@ def _section(source: Source, body: Body) -> str:
 def _digest(sources: list[Source]) -> str:
     """The sha the marker carries: the generator and each source's path and bytes (raw: the check needs no text
     step)."""
-    digest = hashlib.sha256(repr((FORMAT, HEADER, DROP_PATTERNS, ANTIGRAVITY_REWRITES)).encode('utf-8'))
+    digest = hashlib.sha256(repr((FORMAT, HEADER, DROP_PATTERNS, tuple(pattern.pattern for pattern in DROP_REGEXES),
+                                  ANTIGRAVITY_REWRITES)).encode('utf-8'))
     for source in sources:
         digest.update(f'\0{source.relative}\0{len(source.raw)}\0'.encode('utf-8') + source.raw)
     return digest.hexdigest()
@@ -263,7 +282,8 @@ def _groups(sources: list[Source]) -> dict[str, list[Source]]:
 
 
 def _marked(root: Path) -> tuple[dict[str, str], list[str]]:
-    """The cide-* files in .agents/rules: (marked name -> its sha, unmarked names)."""
+    """The cide-* files in .agents/rules: (marked name -> its sha, unmarked names). Marked = the marker is the first
+    line after the frontmatter, where the bridge writes it; quoted anywhere else, the file is not the bridge's."""
     folder = root / RULES_DIR
     marked: dict[str, str] = {}
     unmarked: list[str] = []
@@ -272,7 +292,9 @@ def _marked(root: Path) -> tuple[dict[str, str], list[str]]:
     for path in sorted(folder.glob(OWNED_PREFIX + '*.md')):
         if not path.is_file():
             continue
-        found = MARKER_FOUND.search(path.read_bytes().decode('utf-8', 'replace'))
+        lines = _lines(path.read_bytes())
+        _, start = _frontmatter(lines)
+        found = MARKER_FOUND.fullmatch(lines[start]) if 0 < start < len(lines) else None
         if found is None:
             unmarked.append(path.name)
         else:
@@ -309,12 +331,16 @@ def _outputs(sources: list[Source]) -> tuple[list[Output], dict[str, int]]:
     hits = [hit for source in sources for hit in _leftovers(source, bodies[source.relative])]
     if hits:
         raise Refusal('\n'.join([LEFTOVERS, *hits]))
+    for source in sources:
+        for pattern in source.globs:
+            if GLOB_UNSAFE.search(pattern):
+                raise Refusal(BAD_GLOB.format(source=source.relative, pattern=pattern))
     outputs = []
     for name, group in _groups(sources).items():
         sections = [_section(source, bodies[source.relative]) for source in group]
         marker = MARKER.format(sha=_digest(group))
         if name == ALWAYS_ON_NAME:
-            front = ['---', 'trigger: always_on', '---', *HEADER, marker]
+            front = ['---', 'trigger: always_on', '---', marker, *HEADER]
         else:
             front = ['---', 'trigger: glob', 'globs: "' + ','.join(group[0].globs) + '"', '---', marker]
         text = '\n'.join(front) + '\n' + ''.join('\n' + section for section in sections)
@@ -364,7 +390,7 @@ def _excluded(exclude: Path) -> bool:
 def _replace(path: Path, data: bytes) -> None:
     """Whole new bytes to a temp file beside it, then one rename: a reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.bridge-tmp')
+    temporary = path.with_name(path.name + TEMPORARY_SUFFIX)
     temporary.write_bytes(data)
     os.replace(temporary, path)
 
@@ -390,6 +416,8 @@ def run_bridge(folder: Path, apply: bool) -> int:
         actions.append((action, output.name, f'{kind}, {len(output.data):,} bytes', output.data))
     wanted = {output.name for output in outputs}
     actions += [('remove', name, 'its source is gone', b'') for name in sorted(marked) if name not in wanted]
+    actions += [('remove', path.name, 'a temp file left by an interrupted write', b'')
+                for path in sorted(rules.glob(OWNED_PREFIX + '*' + TEMPORARY_SUFFIX)) if path.is_file()]
     excluded = _excluded(exclude)
     print(f'Rules bridge for {root.as_posix()}' + ('' if apply else ' (plan: nothing written; --apply writes)') + ':')
     for action, name, detail, _ in actions:
