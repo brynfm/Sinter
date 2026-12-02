@@ -64,7 +64,7 @@ def _number(value: Any) -> float | None:
 
 
 def _who() -> dict[str, str | None]:
-    """The record's `who`; a Pi worker's test command (CIDE_PI_RUN set, j240 I7) adds `pi`: its run id."""
+    """The record's `who`; a Pi worker's test command (CIDE_PI_RUN set) adds `pi`: its run id."""
     who = {'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or None, 'pid': os.environ.get('CLAUDE_PID') or None}
     run = os.environ.get('CIDE_PI_RUN')
     if run:
