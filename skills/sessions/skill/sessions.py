@@ -144,6 +144,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
     sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
+    sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
+                                claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,
+                                apply from the user's terminal; the PI_PROBE seam (j240)
+    sessions_pi                 pi: the command's parser and verbs; verbs not built yet print NOT_BUILT (j240)
 """
 
 from __future__ import annotations
@@ -222,6 +227,9 @@ import sessions_merge_fold
 import sessions_merge_check
 import sessions_merge_text
 import sessions_merge_apply
+import sessions_pi_state
+import sessions_pi_models
+import sessions_pi
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
@@ -591,6 +599,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_inbox(root, env, now, args.external, args.peek)
     if args.command == 'ag':
         return sessions_ag.run_ag(root, env, now, args)
+    if args.command == 'pi':
+        return sessions_pi.run_pi(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -917,6 +927,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                                          'lists')
     reading.add_argument('--peek', action='store_true', help='leave them unread')
     sessions_ag.add_ag_parser(commands)
+    sessions_pi.add_pi_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
@@ -1258,7 +1269,8 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
-          sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply)
+          sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
+          sessions_pi_state, sessions_pi_models, sessions_pi)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

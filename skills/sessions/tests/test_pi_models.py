@@ -1,0 +1,178 @@
+"""`pi models` (j240 Task 2, spec D1): the list with budgets, month spend and track record, TIER_UP; the admin verbs
+add, set, remove, budget, apply from the user's terminal only; add's checks through the PI_PROBE seam (never real Pi);
+the other pi verbs not built yet."""
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+import sessions
+import sessions_directory
+import sessions_pi_models
+from sessions_pi_state import (Budget, ModelEntry, Models, append_ledger, load_models, save_models, state_dir,
+                               write_record)
+
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+TABLE = ('provider   model             context  max-out  thinking  images\n'
+         'anthropic  claude-haiku-4-5  200K     64K      yes       yes\n'
+         'anthropic  claude-sonnet-4-5 200K     64K      yes       yes\n'
+         'google     gemini-flash      1M       64K      yes       yes\n')
+HAIKU = ['add', 'haiku', '--model', 'anthropic/claude-haiku-4-5', '--thinking', 'off']
+
+
+@pytest.fixture
+def state():
+    return state_dir({})
+
+
+@pytest.fixture
+def probe(monkeypatch):
+    """A fake Pi: --list-models prints TABLE; auth check answers ready with an API key unless told otherwise."""
+    fake = {'listed': TABLE, 'auth': {}, 'calls': []}
+
+    def answer(argv):
+        fake['calls'].append(list(argv))
+        if argv[0] == '--list-models':
+            return 0, fake['listed']
+        provider = argv[argv.index('--provider') + 1]
+        said = fake['auth'].get(provider, {'status': 'ready', 'provider': provider, 'authType': 'api_key'})
+        return (0 if said['status'] == 'ready' else 1), json.dumps(said)
+
+    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', answer)
+    return fake
+
+
+def pi(*argv, **env):
+    return sessions.main(['pi', 'models', *argv], env, NOW)
+
+
+def test_models_add_checks_listed_ready_apikey(state, probe, capsys):
+    probe['listed'] = TABLE.replace('claude-haiku-4-5', 'claude-haiku-9')
+    assert pi(*HAIKU) == 2
+    assert 'is not in `pi --list-models claude-haiku-4-5`' in capsys.readouterr().out
+    probe['listed'] = TABLE
+    probe['auth'] = {'anthropic': {'status': 'not_ready', 'provider': 'anthropic',
+                                   'reason': 'credentials_not_configured'}}
+    assert pi(*HAIKU) == 2
+    assert 'anthropic is not ready in Pi' in capsys.readouterr().out
+    probe['auth'] = {'anthropic': {'status': 'ready', 'provider': 'anthropic', 'authType': 'oauth'}}
+    assert pi(*HAIKU) == 2
+    assert 'not an API key' in capsys.readouterr().out
+    assert not (state / 'models.json').exists()
+    probe['auth'], probe['calls'] = {}, []
+    assert pi(*HAIKU, '--notes', 'cheap one') == 0
+    assert load_models(state).entries == {
+        'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-4-5', 'off', (), 1, (), 'cheap one')}  # new: no tiers
+    assert probe['calls'] == [['--list-models', 'claude-haiku-4-5'],
+                              ['auth', 'check', '--provider', 'anthropic', '--json']]
+    assert pi(*HAIKU) == 2
+    assert 'on the list already' in capsys.readouterr().out
+    assert pi('add', 'Bad', '--model', 'anthropic/claude-haiku-4-5', '--thinking', 'off') == 2
+    assert 'lowercase letters, digits and hyphens' in capsys.readouterr().out
+
+
+def test_models_add_refuses_env_key(state, probe, capsys):
+    assert pi(*HAIKU, ANTHROPIC_API_KEY='sk-test') == 2
+    assert 'ANTHROPIC_API_KEY' in capsys.readouterr().out
+    flash = ['add', 'flash', '--model', 'google/gemini-flash', '--thinking', 'low']
+    assert pi(*flash, '--project', 'C:/Dev/Acme', GOOGLE_API_KEY='g') == 2
+    assert 'GOOGLE_API_KEY' in capsys.readouterr().out
+    assert pi(*flash) == 2  # not anthropic: code leaves the machine, so the projects are named
+    assert 'name each project' in capsys.readouterr().out
+    assert probe['calls'] == [] and not (state / 'models.json').exists()
+    assert pi(*flash, '--project', 'C:/Dev/Acme', ANTHROPIC_API_KEY='sk-test') == 0  # another provider's key
+    assert load_models(state).entries['flash'].projects == (str(sessions_pi_models.project_path('C:/Dev/Acme')),)
+
+
+def test_models_admin_verbs_terminal_only(state, probe, capsys, tmp_path):
+    save_models(state, Models({'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-4-5', 'off', (), 1, (), '')}, {}))
+    before = (state / 'models.json').read_bytes()
+    applied = tmp_path / 'apply.json'
+    applied.write_text(json.dumps({'entries': [], 'budgets': {}}), encoding='utf-8')
+    for argv in (HAIKU, ['set', 'haiku', '--notes', 'x'], ['remove', 'haiku'], ['budget', 'anthropic',
+                 '--fix-rounds', '2'], ['apply', str(applied)]):
+        assert pi(*argv, CLAUDE_CODE_SESSION_ID='a-session') == 2, argv
+        assert capsys.readouterr().out.strip() == sessions_directory.TERMINAL_ONLY
+    assert probe['calls'] == [] and (state / 'models.json').read_bytes() == before
+    assert pi(CLAUDE_CODE_SESSION_ID='a-session') == 0  # the list reads only: a session may
+    assert 'haiku' in capsys.readouterr().out
+
+
+def test_models_set_remove_budget(state, probe, capsys):
+    assert pi(*HAIKU) == 0
+    assert pi('set', 'haiku', '--tiers', 'mechanical,bounded', '--at-once', '2') == 0
+    assert load_models(state).entries['haiku'].tiers == ('mechanical', 'bounded')
+    assert pi('set', 'haiku', '--tiers', 'easy') == 2
+    assert pi('set', 'nobody', '--notes', 'x') == 2
+    assert pi('budget', 'anthropic', '--monthly-usd', '5') == 2  # a new budget names its fix rounds
+    assert 'needs --fix-rounds' in capsys.readouterr().out
+    assert pi('budget', 'anthropic', '--monthly-usd', '5', '--fix-rounds', '2') == 0
+    assert pi('budget', 'anthropic', '--max-turns', '40', '--monthly-usd', 'none') == 0
+    assert load_models(state).budgets == {'anthropic': Budget(None, None, 40, None, None, 2)}
+    assert pi('budget', 'anthropic', '--max-turns', '-1') == 2
+    assert pi('remove', 'haiku') == 0
+    assert load_models(state).entries == {}
+
+
+def _apply_file(tmp_path, entries, budgets):
+    path = tmp_path / 'apply.json'
+    path.write_text(json.dumps({'entries': entries, 'budgets': budgets}), encoding='utf-8')
+    return path
+
+
+def test_models_apply_file(state, probe, capsys, tmp_path):
+    haiku = {'name': 'haiku', 'model': 'anthropic/claude-haiku-4-5', 'thinking': 'off', 'tiers': ['mechanical'],
+             'atOnce': 1, 'projects': [], 'notes': 'L1'}
+    flash = {'name': 'flash', 'model': 'google/gemini-flash', 'thinking': 'low', 'tiers': [], 'atOnce': 1,
+             'projects': [], 'notes': ''}
+    budget = {'monthlyUsd': 1, 'maxRunUsd': 0.5, 'maxTurns': 20, 'maxMinutes': 10, 'idleMinutes': 3, 'fixRounds': 1}
+    bad = _apply_file(tmp_path, [haiku, flash], {'anthropic': budget})  # flash: google with no projects
+    assert pi('apply', str(bad)) == 2
+    assert 'name each project' in capsys.readouterr().out
+    assert not (state / 'models.json').exists()  # all or nothing
+    good = _apply_file(tmp_path, [haiku, {**flash, 'projects': ['C:/Dev/Acme']}], {'anthropic': budget})
+    assert pi('apply', str(good)) == 0
+    loaded = load_models(state)
+    assert sorted(loaded.entries) == ['flash', 'haiku'] and loaded.entries['haiku'].tiers == ('mechanical',)
+    assert loaded.budgets == {'anthropic': Budget(1.0, 0.5, 20, 10, 3, 1)}
+    assert [call[0] for call in probe['calls']].count('--list-models') == 3  # each entry probed (2 + 1 refused run)
+    (tmp_path / 'apply.json').write_text('{', encoding='utf-8')
+    assert pi('apply', str(tmp_path / 'apply.json')) == 2
+    assert 'cannot be applied' in capsys.readouterr().out
+
+
+def test_models_list_spend_record_tier_up(state, capsys):
+    save_models(state, Models(
+        entries={'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-4-5', 'off', ('mechanical',), 1, (), 'cheap'),
+                 'sonnet': ModelEntry('sonnet', 'anthropic/claude-sonnet-4-5', 'medium', ('mechanical', 'bounded'),
+                                      1, (), ''),
+                 'flash': ModelEntry('flash', 'google/gemini-flash', 'low', (), 1, ('C:/Dev/Acme',), '')},
+        budgets={'anthropic': Budget(5.0, 1.0, 40, 30, 5, 2)}))
+    append_ledger(state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': 1.5, 'status': 'done',
+                          'at': NOW.isoformat()})
+    write_record(state, 'j9-1', {'provider': 'anthropic', 'costUsd': 0.5, 'state': 'running'})
+    for number in range(1, 6):
+        append_ledger(state, {'kind': 'verdict', 'run': f'j{number}-1', 'model': 'haiku', 'tier': 'mechanical',
+                              'verdict': 'accepted'})
+        append_ledger(state, {'kind': 'verdict', 'run': f'j{number}-2', 'model': 'sonnet', 'tier': 'bounded',
+                              'verdict': 'accepted'})
+    append_ledger(state, {'kind': 'verdict', 'run': 'j6-2', 'model': 'sonnet', 'tier': 'bounded',
+                          'verdict': 'rejected'})
+    append_ledger(state, {'kind': 'verdict', 'run': 'j7-2', 'model': 'sonnet', 'tier': 'mechanical',
+                          'verdict': 'rejected'})
+    append_ledger(state, {'kind': 'verdict', 'run': 'j7-2', 'model': 'sonnet', 'tier': 'mechanical',
+                          'verdict': 'accepted'})  # a run's latest verdict counts, once
+    assert pi() == 0
+    out = capsys.readouterr().out
+    assert 'TIER_UP haiku' in out and 'TIER_UP sonnet' not in out  # sonnet: one rejected at its top tier
+    assert 'haiku: mechanical 5 accepted, 0 rejected' in out
+    assert 'sonnet: mechanical 1 accepted, 0 rejected; bounded 5 accepted, 1 rejected' in out
+    assert 'anthropic: spent 2.00 USD this month of 5.00' in out
+    assert 'google: spent 0.00 USD this month, no budget' in out
+
+
+def test_models_empty_list_and_other_verbs_not_built(capsys):
+    assert pi() == 0
+    assert 'No Pi models yet' in capsys.readouterr().out
+    assert sessions.main(['pi', 'status'], {}, NOW) == 1
+    assert 'not built yet' in capsys.readouterr().out

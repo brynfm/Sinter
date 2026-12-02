@@ -1,0 +1,367 @@
+"""pi models (spec D1, j240): the model list with budgets, month spend per provider and track record per tier, and
+the TIER_UP suggestion; add, set, remove, budget and apply from the user's terminal only (v1: the autonomous
+coordinator's path is not built). add checks that Pi lists the id and holds an API-key login for the provider, and
+refuses a key from the environment. Pi is asked through the PI_PROBE seam (tests always replace it).
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import sessions_directory
+from sessions_base import NO_WINDOW, Refusal
+from sessions_pi_state import (TIERS, Budget, ModelEntry, Models, budget_data, budget_from, entry_data,
+                               entry_from, load_models, models_from, provider_spend, read_ledger, save_models)
+from sessions_store import sanitize
+
+PROVIDER_ENV = {'anthropic': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN'),
+                'google': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'), 'openai': ('OPENAI_API_KEY',)}
+HOME_PROVIDER = 'anthropic'  # code stays with the provider the user already works with: no projects list needed
+TIER_UP_ACCEPTED = 5  # spec D6: tier-up suggested at this many accepted, none rejected, at the model's top tier
+PROBE_SECONDS = 60
+PI_PACKAGE = ('node_modules', '@earendil-works', 'pi-coding-agent')
+DETAIL_MOST = 200
+
+NOT_LISTED = '{model} is not in `pi --list-models {id}`{detail}: name it as provider/id, as that list prints it.'
+NOT_READY = ('{provider} is not ready in Pi (`pi auth check --provider {provider}`: {status}): log in with an API key '
+             'first (pi, then /login).')
+NOT_API_KEY = ('{provider} logs in to Pi by {kind}, not an API key: Pi workers bill an API key only, never a '
+               'subscription login.')
+ENV_KEY = ("{provider}'s key is in the environment ({names}): a Pi worker's key comes from Pi's own login only. Unset "
+           'it, then log in to Pi with the key (pi, then /login).')
+PROJECTS_NEEDED = ('{model} sends code to {provider}, outside Anthropic: name each project it may work on '
+                   '(--project PATH, once each).')
+ENTRY_REFUSED = 'Model entry refused: {detail}.'
+MODEL_EXISTS = '{name} is on the list already: change it with pi models set {name}.'
+NO_SUCH_MODEL = '{name} is not on the list (pi models shows it).'
+FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many test-fix rounds a run gets).'
+BUDGET_REFUSED = 'Budget refused: {detail}.'
+APPLY_DAMAGED = ('{path} cannot be applied ({detail}): it takes {{"entries": [...], "budgets": {{...}}}}, as '
+                 'models.json holds them.')
+NO_MODELS = 'No Pi models yet: add one from your terminal, pi models add NAME --model PROVIDER/ID --thinking LEVEL.'
+BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('max_turns', 'maxTurns'),
+                ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))
+
+
+def pi_command(which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
+    """Pi's entry as Pi workers start it: node + the package's bin.pi script, never pi.cmd. None when pi or node is
+    not on PATH or the package cannot be read."""
+    found, node = which('pi'), which('node')
+    if found is None or node is None:
+        return None
+    target = Path(found).resolve()
+    if target.suffix == '.js':  # POSIX: bin/pi links to the script itself
+        return [node, str(target)]
+    package = target.parent.joinpath(*PI_PACKAGE)
+    try:
+        data = json.loads((package / 'package.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    entry = data.get('bin') if isinstance(data, dict) else None
+    script = entry.get('pi') if isinstance(entry, dict) else entry
+    if not isinstance(script, str) or not (package / script).is_file():
+        return None
+    return [node, str(package / script)]
+
+
+def _probe_pi(argv: list[str]) -> tuple[int, str]:
+    """Pi run once with argv: (exit code, stdout, or stderr when stdout is empty). stdin closed (Pi's print mode hangs
+    on an inherited one); never `--credentials`."""
+    command = pi_command()
+    if command is None:
+        return 127, 'pi or node is not on PATH'
+    try:
+        done = subprocess.run([*command, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding='utf-8', errors='replace', timeout=PROBE_SECONDS,
+                              env={**os.environ, 'PI_SKIP_VERSION_CHECK': '1'},
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except (OSError, subprocess.SubprocessError) as error:
+        return 127, str(error)
+    return done.returncode, done.stdout if done.stdout.strip() else done.stderr
+
+
+PI_PROBE: Callable[[list[str]], tuple[int, str]] = _probe_pi
+
+
+def project_path(text: str) -> str:
+    """A project root as models.json keeps it: absolute, resolved."""
+    return str(Path(text).expanduser().resolve())
+
+
+def _short(text: str) -> str:
+    lines = [line.strip() for line in sanitize(text).split('\n') if line.strip()]
+    return lines[-1][:DETAIL_MOST] if lines else 'no output'
+
+
+def _listed(out: str, provider: str, model_id: str) -> bool:
+    """Whether `pi --list-models` printed the model: a table row `<provider> <id> ...`, or provider/id itself."""
+    for line in out.splitlines():
+        words = line.split()
+        if words[:2] == [provider, model_id] or f'{provider}/{model_id}' in words:
+            return True
+    return False
+
+
+def _auth_answer(out: str) -> dict[str, Any]:
+    """`pi auth check --json`: {status, provider, authType | reason}; {} when it printed no such object."""
+    for text in [out, *reversed(out.splitlines())]:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def check_entry(entry: ModelEntry, env: Mapping[str, str]) -> None:
+    """Spec D1: projects named for a provider outside Anthropic; no key for the provider in the environment; Pi lists
+    the id; Pi's login for the provider is ready and an API key. Refusal on the first that fails."""
+    if entry.provider != HOME_PROVIDER and not entry.projects:
+        raise Refusal(PROJECTS_NEEDED.format(model=entry.model, provider=entry.provider))
+    names = [name for name in PROVIDER_ENV.get(entry.provider, ()) if env.get(name)]
+    if names:
+        raise Refusal(ENV_KEY.format(provider=entry.provider, names=', '.join(names)))
+    model_id = entry.model.split('/', 1)[1]
+    code, out = PI_PROBE(['--list-models', model_id])
+    if code != 0 or not _listed(out, entry.provider, model_id):
+        detail = '' if code == 0 else f' (exit {code}: {_short(out)})'
+        raise Refusal(NOT_LISTED.format(model=entry.model, id=model_id, detail=detail))
+    code, out = PI_PROBE(['auth', 'check', '--provider', entry.provider, '--json'])
+    answer = _auth_answer(out)
+    if answer.get('status') != 'ready':
+        status = answer.get('reason') or answer.get('status') or f'exit {code}: {_short(out)}'
+        raise Refusal(NOT_READY.format(provider=entry.provider, status=sanitize(str(status))))
+    if answer.get('authType') != 'api_key':
+        kind = answer.get('authType') or 'an unnamed login'
+        raise Refusal(NOT_API_KEY.format(provider=entry.provider, kind=sanitize(str(kind))))
+
+
+def _entry(data: dict[str, Any]) -> ModelEntry:
+    try:
+        return entry_from(data)
+    except ValueError as error:
+        raise Refusal(ENTRY_REFUSED.format(detail=error)) from None
+
+
+def run_models(state: Path, env: Mapping[str, str], args: argparse.Namespace, now: datetime | None = None) -> int:
+    """`pi models [add|set|remove|budget|apply]`. The list reads only, from anywhere; every change from the user's
+    terminal only (`_terminal_only`, first: a session is refused before anything is read or probed)."""
+    verb = getattr(args, 'models_verb', None)
+    if verb is None:
+        return _list(state, now or datetime.now(timezone.utc))
+    sessions_directory._terminal_only(env)
+    models = load_models(state)
+    if verb == 'add':
+        return _add(state, env, models, args)
+    if verb == 'set':
+        return _set(state, env, models, args)
+    if verb == 'remove':
+        if args.name not in models.entries:
+            raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+        save_models(state, replace(models, entries={name: entry for name, entry in models.entries.items()
+                                                    if name != args.name}))
+        print(f'Removed {args.name}.')
+        return 0
+    if verb == 'budget':
+        return _budget(state, models, args)
+    return _apply(state, env, models, Path(args.file))
+
+
+def _add(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+    entry = _entry({'name': args.name, 'model': args.model, 'thinking': args.thinking, 'tiers': [],
+                    'atOnce': args.at_once, 'projects': [project_path(path) for path in args.project or []],
+                    'notes': args.notes or ''})
+    if entry.name in models.entries:
+        raise Refusal(MODEL_EXISTS.format(name=entry.name))
+    check_entry(entry, env)
+    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    print(f'Added {entry.name}: {entry.model}, no tiers yet (pi models set {entry.name} --tiers TIER,...).')
+    return 0
+
+
+def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Namespace) -> int:
+    current = models.entries.get(args.name)
+    if current is None:
+        raise Refusal(NO_SUCH_MODEL.format(name=sanitize(args.name)))
+    data = entry_data(current)
+    for option, key in (('model', 'model'), ('thinking', 'thinking'), ('at_once', 'atOnce'), ('notes', 'notes')):
+        if getattr(args, option) is not None:
+            data[key] = getattr(args, option)
+    if args.tiers is not None:
+        data['tiers'] = [tier.strip() for tier in args.tiers.split(',') if tier.strip()]
+    if args.project:
+        data['projects'] = [project_path(path) for path in args.project]
+    if args.no_projects:
+        data['projects'] = []
+    entry = _entry(data)
+    check_entry(entry, env)
+    save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+    print(f'Set {entry.name}: {_entry_line(entry)}')
+    return 0
+
+
+def _budget(state: Path, models: Models, args: argparse.Namespace) -> int:
+    provider = args.provider
+    current = models.budgets.get(provider)
+    data = budget_data(current) if current is not None else {}
+    for option, key in BUDGET_FLAGS:
+        if hasattr(args, option):  # SUPPRESS default: absent unless given; `none` clears
+            data[key] = getattr(args, option)
+    if data.get('fixRounds') is None:
+        raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
+    try:
+        budget = budget_from(provider, data)
+    except ValueError as error:
+        raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
+    save_models(state, replace(models, budgets={**models.budgets, provider: budget}))
+    print(f'Budget {provider}: {_budget_text(budget)}')
+    return 0
+
+
+def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> int:
+    """A file of entries + budgets, all checked as add checks them, then saved at once: one refusal changes nothing."""
+    try:
+        given = models_from(json.loads(path.read_text(encoding='utf-8')))
+    except (OSError, ValueError) as error:
+        raise Refusal(APPLY_DAMAGED.format(path=path, detail=error)) from None
+    entries = {name: replace(entry, projects=tuple(project_path(root) for root in entry.projects))
+               for name, entry in given.entries.items()}
+    for entry in entries.values():
+        check_entry(entry, env)
+    save_models(state, Models({**models.entries, **entries}, {**models.budgets, **given.budgets}))
+    print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
+          + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
+    return 0
+
+
+# -- the list ---------------------------------------------------------------------------------------
+
+
+def _usd(value: float | None) -> str:
+    return 'none' if value is None else f'{value:.2f}'
+
+
+def _budget_text(budget: Budget) -> str:
+    return (f'monthly {_usd(budget.monthly_usd)} USD, per run {_usd(budget.max_run_usd)}, turns {budget.max_turns}, '
+            f'minutes {budget.max_minutes}, idle {budget.idle_minutes}, fix rounds {budget.fix_rounds}')
+
+
+def _entry_line(entry: ModelEntry) -> str:
+    return (f'{entry.model}, thinking {entry.thinking}, tiers {",".join(entry.tiers) or "none"}, at once '
+            f'{entry.at_once}, projects {"; ".join(entry.projects) or "any"}')
+
+
+def track_record(lines: list[dict[str, Any]]) -> Counter[tuple[str, str, str]]:
+    """(model, tier, verdict) -> runs, from ledger verdict lines; a run's latest verdict counts, once."""
+    latest: dict[object, tuple[str, str, str]] = {}
+    for index, line in enumerate(lines):
+        model, tier, verdict = line.get('model'), line.get('tier'), line.get('verdict')
+        if line.get('kind') == 'verdict' and isinstance(model, str) and tier in TIERS \
+                and verdict in ('accepted', 'rejected'):
+            latest[line.get('run') or index] = (model, str(tier), str(verdict))
+    return Counter(latest.values())
+
+
+def _tier_up(entry: ModelEntry, record: Counter[tuple[str, str, str]]) -> str | None:
+    """The TIER_UP line (spec D6): enough accepted and none rejected at the model's top tier, a tier above it."""
+    if not entry.tiers or entry.tiers[-1] == TIERS[-1]:
+        return None
+    top = entry.tiers[-1]
+    accepted, rejected = record[(entry.name, top, 'accepted')], record[(entry.name, top, 'rejected')]
+    if accepted < TIER_UP_ACCEPTED or rejected:
+        return None
+    upper = TIERS[TIERS.index(top) + 1]
+    return (f'TIER_UP {entry.name}: {accepted} accepted, 0 rejected at {top}: trust it with {upper}? '
+            f'pi models set {entry.name} --tiers {",".join(entry.tiers + (upper,))}')
+
+
+def _list(state: Path, now: datetime) -> int:
+    models = load_models(state)
+    record = track_record(read_ledger(state))
+    print(f'Pi models ({state}):' if models.entries else NO_MODELS)
+    for entry in models.entries.values():
+        print(f'  {entry.name}: {_entry_line(entry)}')
+        if entry.notes:
+            print(f'    {sanitize(entry.notes)}')
+    providers = sorted({entry.provider for entry in models.entries.values()} | set(models.budgets))
+    if providers:
+        print('Spend this local calendar month, by provider:')
+    for provider in providers:
+        spent, budget = provider_spend(state, provider, now), models.budgets.get(provider)
+        if budget is None:
+            print(f'  {provider}: spent {spent:.2f} USD this month, no budget')
+        else:
+            cap = f' of {_usd(budget.monthly_usd)}' if budget.monthly_usd is not None else ', no monthly cap'
+            print(f'  {provider}: spent {spent:.2f} USD this month{cap}; {_budget_text(budget)}')
+    judged = sorted({model for model, _, _ in record})
+    if judged:
+        print('Track record (latest verdict per run):')
+    for model in judged:
+        tiers = [f'{tier} {record[(model, tier, "accepted")]} accepted, {record[(model, tier, "rejected")]} rejected'
+                 for tier in TIERS if record[(model, tier, 'accepted')] or record[(model, tier, 'rejected')]]
+        print(f'  {model}: ' + '; '.join(tiers))
+    for entry in models.entries.values():
+        line = _tier_up(entry, record)
+        if line is not None:
+            print(line)
+    return 0
+
+
+# -- the parser -------------------------------------------------------------------------------------
+
+
+def _usd_or_none(text: str) -> float | None:
+    return None if text.strip().lower() == 'none' else float(text)
+
+
+def _count_or_none(text: str) -> int | None:
+    return None if text.strip().lower() == 'none' else int(text)
+
+
+def add_models_parser(verbs: argparse._SubParsersAction) -> None:
+    """`pi models` and its verbs, on the pi parser's verbs."""
+    models = verbs.add_parser('models', help='the model list, budgets, month spend, track record; changes from your '
+                                             'terminal only')
+    changes = models.add_subparsers(dest='models_verb')
+    adding = changes.add_parser('add', help='a model: Pi must list it and hold an API-key login for its provider')
+    adding.add_argument('name', help='lowercase letters, digits and hyphens, 1 to 32')
+    adding.add_argument('--model', required=True, help='provider/id, as pi --list-models prints it')
+    adding.add_argument('--thinking', required=True, help="Pi's thinking level for it")
+    adding.add_argument('--at-once', type=int, default=1, help='its runs at once (default 1)')
+    adding.add_argument('--project', action='append', help='a project root it may work on; required outside '
+                                                           'Anthropic; once each')
+    adding.add_argument('--notes', help='a line for the list')
+    setting = changes.add_parser('set', help="change a model's fields; checked as add checks them")
+    setting.add_argument('name')
+    setting.add_argument('--model')
+    setting.add_argument('--thinking')
+    setting.add_argument('--tiers', help=f'the tiers it is trusted with, comma list of {", ".join(TIERS)}; '
+                                         '"" for none')
+    setting.add_argument('--at-once', type=int)
+    setting.add_argument('--project', action='append', help='replaces its projects; once each')
+    setting.add_argument('--no-projects', action='store_true', help='clears its projects')
+    setting.add_argument('--notes')
+    removing = changes.add_parser('remove', help='a model off the list')
+    removing.add_argument('name')
+    budget = changes.add_parser('budget', help="a provider credential's caps; none clears a cap")
+    budget.add_argument('provider', help='the provider, as before the / in a model id')
+    for option, _ in BUDGET_FLAGS:
+        flag = '--' + option.replace('_', '-')
+        kind = _usd_or_none if option.endswith('usd') else _count_or_none
+        budget.add_argument(flag, dest=option, type=kind, default=argparse.SUPPRESS, metavar='N|none')
+    applying = changes.add_parser('apply', help='a JSON file of entries + budgets, as models.json holds them, all '
+                                                'checked, then saved at once')
+    applying.add_argument('file')
+

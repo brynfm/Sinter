@@ -49,6 +49,14 @@ def tests_record(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
+    """No test reads or writes the machine's Pi state (j240 I1): {pi_state} = a temp folder, and no run mark is
+    inherited from a Pi worker that runs the tests."""
+    monkeypatch.setenv('CIDE_PI_STATE', str(tmp_path / 'pi-state'))
+    monkeypatch.delenv('CIDE_PI_RUN', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
     would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
