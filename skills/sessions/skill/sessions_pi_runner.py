@@ -1,0 +1,647 @@
+"""Pi runner (j240 spec D2 spawn + run loop, D3 flags): a detached process that drives headless Pi rounds in a run's
+clone, counts cost live from Pi's JSON events, stops at the caps, runs the run's tests, commits on a pass, resumes Pi
+on a failure, and ends by ending its own Job Object. No model, no sessions.py verb.
+
+Start: `pi run` calls `launch` -> `python sessions_pi_runner.py --launch STATE RUN` (no window) starts `--run STATE RUN`
+detached and exits, so no Claude, Bash or sessions.py waiter is in the runner's chain. The runner holds the worker
+mark (sessions_pi_identity), then assigns itself to a kill-on-close Job Object (sessions_pi_job): Pi, its tools and the
+test command inherit both.
+Record keys it reads (pi run writes them before launch): `job`, `project`, `title` (job title), `model` (model-list
+name), `piModel` (Pi's provider/id), `provider`, `thinking`, `tier`, `clone`, `brief` (copy outside the clone),
+`test` (command), `readOnly`; optional `session` (Pi session id, else `cide-<run>`), `sessionDir` (else
+STATE/sessions), `resume` (first round resumes that session). It adds: `runnerPid`, `runnerStart`, `view`, `state`,
+`started`, `ended`, `reason`, `rounds`, `turns`, `tokens`, `costUsd` (every message_end), `costCheck`, `testExit`,
+`testOutput`, `piExit`, `commit`, `report`. Files beside the record: `<run>.guard.json`, `.stop` (pi stop), `.pi.txt`
+(Pi's stderr), `.test.txt`, `.fix-<n>.md`, `.report.md`.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import glob
+import json
+import math
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import IO, Any
+
+import sessions_pi_models
+from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
+from sessions_land_state import pid_view
+from sessions_pi_identity import hold_runner_mark, worker_env
+from sessions_pi_job import BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, assign_self_to_new_job, breakaway_allowed, end_own_job
+from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, load_models, provider_spend,
+                               read_ledger, read_run, start_lock, write_record)
+from sessions_store import sanitize, title_of
+
+PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
+RUNNER_SCRIPT = Path(__file__).resolve()  # test seam: a driver that sets PI_COMMAND, then calls main
+PI_DIR = Path(__file__).resolve().parent / 'pi'
+GUARD_TS = PI_DIR / 'cide-guard.ts'
+GUARD_PY = PI_DIR / 'guard_pi.py'
+WORKER_MD = PI_DIR / 'worker.md'
+PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent'
+PI_LEAST = (1, 7, 0)  # spec: Pi >= 1.7.0, major 1
+WORKER_TOOLS = 'read,grep,find,ls,edit,write'
+READ_ONLY_TOOLS = 'read,grep,find,ls'
+TOKEN_KEYS = ('input', 'output', 'cacheRead', 'cacheWrite')
+FAILED_STOPS = ('error', 'aborted', 'length')  # last assistant stopReason that fails a round (D2 I6)
+GUARD_UNAVAILABLE = 'CIDE guard unavailable'  # = pi/guard_pi.py UNAVAILABLE; Pi passes a block reason through as the
+#   tool result's whole text (pi-agent-core agent-loop.js createErrorToolResult)
+GUARD_FAILURES_MOST = 3
+API_BILLED = True  # pi models add takes API-key providers only (D1): a zero cost with tokens = catalog miss
+CAP_STATUS = {'max-run-usd': 'over-budget', 'monthly-usd': 'over-budget', 'max-turns': 'over-budget',
+              'max-minutes': 'over-budget', 'idle': 'stopped', 'catalog-miss': 'stopped'}
+POLL_SECONDS = 2.0
+TAIL_LINES = 60
+LAUNCH_SECONDS = 60
+GIT_SECONDS = 120
+END_LOCK_SECONDS = 600  # the end line waits this long for the start lock (a pi run cloning), then goes in anyway
+DETAIL_MOST = 300
+_NO_WINDOW = NO_WINDOW if sys.platform == 'win32' else 0
+
+PI_MISSING = ('Pi {least} or a later {major}.x is needed for Pi workers ({detail}): npm install -g '
+              '@earendil-works/pi-coding-agent.')
+LAUNCH_FAILED = 'The Pi runner did not start (launcher exit {code}): {detail}'
+STOP_ASKED = 'pi stop'
+GUARD_DOWN = 'the CIDE guard was unavailable {count} times in a row'
+PI_ABORTED = 'Pi aborted the round (agent_settled.aborted)'
+PI_STOP_REASON = 'Pi ended the round with stopReason {reason}'
+PI_UNSETTLED = "Pi's event stream ended without agent_settled"
+NO_BUDGET = 'models.json has no budget for {provider}'
+TESTS_FAILED = 'tests failed after {rounds} round(s) (exit {code}): {path}'
+NO_CHANGES = 'tests passed; nothing changed to commit'
+GIT_FAILED = 'git {verb} failed: {detail}'
+RUNNER_ERROR = 'runner error: {detail}'
+FIX_PROMPT = '''The runner ran the tests after your last round: they failed (exit {code}). Their last {lines} lines:
+
+```text
+{tail}
+```
+
+Fix the code so the tests pass, then report as before: what changed, why, what is unverified.
+'''
+
+
+# -- Pi: entry and flags ----------------------------------------------------------------------------
+
+
+def _pi_found() -> tuple[str, Path]:
+    """(node, Pi's cli.js), from `pi` on PATH, with the package's version checked."""
+    command = sessions_pi_models.pi_command()
+    least = '.'.join(map(str, PI_LEAST))
+    if command is None:
+        raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail='pi or node is not on PATH'))
+    cli = Path(command[1])
+    for folder in cli.parents:
+        try:
+            data = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get('name') == PI_PACKAGE_NAME:
+            version = str(data.get('version'))
+            found = re.match(r'(\d+)\.(\d+)\.(\d+)', version)
+            parts = tuple(int(part) for part in found.groups()) if found else ()
+            if not parts or parts[0] != PI_LEAST[0] or parts < PI_LEAST:
+                raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'found {version}'))
+            return command[0], cli
+    raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'no {PI_PACKAGE_NAME} package.json'))
+
+
+def pi_cli() -> Path:
+    """Pi's entry script (package.json bin.pi: dist/bundle/cli.js), never pi.cmd; Refusal(PI_MISSING) when pi or node
+    is not on PATH or the version is not >= PI_LEAST with the same major."""
+    return _pi_found()[1]
+
+
+def _pi_entry() -> list[str]:
+    if PI_COMMAND is not None:
+        return list(PI_COMMAND)
+    node, cli = _pi_found()
+    return [node, str(cli)]
+
+
+def pi_argv(record: dict[str, Any], resume: bool, prompt_file: Path) -> list[str]:
+    """Pi's flags (spec D3), all explicit: only the CIDE guard extension (-ne -e), no skills, prompts, themes, MCP or
+    approvals; the six file tools (read-only: four); the prompt as an @file."""
+    session = record.get('session') or f'cide-{record["run"]}'
+    tools = READ_ONLY_TOOLS if record.get('readOnly') else WORKER_TOOLS
+    return ['--mode', 'json', '-p', '--model', record['piModel'], '--thinking', record['thinking'],
+            '--session-dir', str(record['sessionDir']), *(['--session', session] if resume else ['--session-id', session]),
+            '-ne', '-e', str(GUARD_TS), '-ns', '-np', '--no-themes', '--no-mcp', '-na',
+            '--append-system-prompt', str(WORKER_MD), '--tools', tools, f'@{prompt_file}']
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep)
+
+
+def write_guard_config(state: Path, run: str, python: str, clone: Path, brief: Path) -> Path:
+    """runs/<run>.guard.json for pi/cide-guard.ts (spec D5): {python, guard, clone, brief}, absolute, none inside the
+    clone (Pi's tools reach only the clone). Rewritten before every Pi round [m6]."""
+    path = state / RUNS_FOLDER / f'{run}.guard.json'
+    data = {'python': os.path.abspath(python), 'guard': str(GUARD_PY), 'clone': os.path.abspath(clone),
+            'brief': os.path.abspath(brief)}
+    for named in (path, Path(data['brief']), GUARD_PY, Path(data['python'])):
+        if _inside(named, clone):
+            raise ValueError(f'{named} is inside the clone {clone}')
+    _write_atomic(path, json.dumps(data, indent=2) + '\n')
+    return path
+
+
+# -- events -----------------------------------------------------------------------------------------
+
+
+@dataclass
+class Tally:
+    """A run's live count from Pi's events: cost and tokens over every round; the rest per round."""
+    cost: float = 0.0
+    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_KEYS, 0))
+    turns: int = 0
+    settled: bool = False
+    aborted: bool = False
+    stop_reason: str | None = None
+    last_event_at: float = 0.0
+    guard_failures_in_row: int = 0
+
+
+def _usd(value: object) -> float:
+    """A cost: Pi's {total, ...} or a subagent's plain number; anything else, negative or not finite -> 0."""
+    if isinstance(value, dict):
+        value = value.get('total')
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        return 0.0
+    return float(value)
+
+
+def _add_usage(tally: Tally, usage: object) -> None:
+    if not isinstance(usage, dict):
+        return
+    tally.cost += _usd(usage.get('cost'))
+    for key in TOKEN_KEYS:
+        count = usage.get(key)
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            tally.tokens[key] = tally.tokens.get(key, 0) + count
+
+
+def _subagent_usages(message: dict[str, Any]) -> list[object]:
+    """Usage of each subagent result a tool reports (Pi's subagent example: details.results[].usage)."""
+    details = message.get('details')
+    results = details.get('results') if isinstance(details, dict) else None
+    return [result.get('usage') for result in results if isinstance(result, dict)] if isinstance(results, list) else []
+
+
+def _texts(message: dict[str, Any]) -> list[str]:
+    content = message.get('content')
+    if isinstance(content, str):
+        return [content]
+    return [part['text'] for part in content if isinstance(part, dict) and part.get('type') == 'text'
+            and isinstance(part.get('text'), str)] if isinstance(content, list) else []
+
+
+def feed(tally: Tally, event: dict[str, Any], now: float) -> None:
+    """One Pi event into the tally (spec D2): an assistant message_end adds its usage and cost, a turn, its
+    stopReason; a tool result adds any subagent usage and counts guard failures in a row (text starting
+    GUARD_UNAVAILABLE: +1, any other: back to 0); agent_settled marks the round settled or aborted."""
+    tally.last_event_at = now
+    kind = event.get('type')
+    if kind == 'agent_settled':
+        tally.settled = True
+        tally.aborted = event.get('aborted') is not False
+        return
+    message = event.get('message')
+    if kind != 'message_end' or not isinstance(message, dict):
+        return
+    if message.get('role') == 'assistant':
+        tally.turns += 1
+        _add_usage(tally, message.get('usage'))
+        reason = message.get('stopReason')
+        tally.stop_reason = reason if isinstance(reason, str) else None
+    elif message.get('role') == 'toolResult':
+        for usage in _subagent_usages(message):
+            _add_usage(tally, usage)
+        texts = _texts(message)
+        failed = bool(texts) and texts[0].startswith(GUARD_UNAVAILABLE)
+        tally.guard_failures_in_row = tally.guard_failures_in_row + 1 if failed else 0
+
+
+def assistant_text(event: dict[str, Any]) -> str | None:
+    """The text of an assistant message_end (the run's report is the last one); None for any other event."""
+    message = event.get('message')
+    if event.get('type') != 'message_end' or not isinstance(message, dict) or message.get('role') != 'assistant':
+        return None
+    text = '\n'.join(_texts(message)).strip()
+    return text or None
+
+
+def round_status(tally: Tally) -> tuple[str, str]:
+    """A Pi round's outcome from its events, never Pi's exit code (spec D2 I6): ('ok', '') or ('failed', reason)."""
+    if tally.guard_failures_in_row >= GUARD_FAILURES_MOST:
+        return 'failed', GUARD_DOWN.format(count=tally.guard_failures_in_row)
+    if tally.aborted:
+        return 'failed', PI_ABORTED
+    if tally.stop_reason in FAILED_STOPS:
+        return 'failed', PI_STOP_REASON.format(reason=tally.stop_reason)
+    if not tally.settled:
+        return 'failed', PI_UNSETTLED
+    return 'ok', ''
+
+
+def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float, now: float,
+            api: bool) -> str | None:
+    """The first cap reached (spec D2 C4), else None. `provider_other` = the provider's month spend without this run;
+    `started`, `now` and the tally's last event on one clock, in seconds. A budget value left out caps nothing."""
+    if api and tally.cost <= 0 and any(tally.tokens.values()):
+        return 'catalog-miss'  # Pi has no price for the model: the cost caps would never fire
+    if budget.max_run_usd is not None and tally.cost >= budget.max_run_usd:
+        return 'max-run-usd'
+    if budget.monthly_usd is not None and provider_other + tally.cost >= budget.monthly_usd:
+        return 'monthly-usd'
+    if budget.max_turns is not None and tally.turns >= budget.max_turns:
+        return 'max-turns'
+    if budget.max_minutes is not None and now - started >= budget.max_minutes * 60:
+        return 'max-minutes'
+    if budget.idle_minutes is not None and now - tally.last_event_at >= budget.idle_minutes * 60:
+        return 'idle'
+    return None
+
+
+def session_total(session_file: Path) -> float:
+    """USD in a Pi session JSONL: every assistant message's usage cost, plus subagent usage in tool results (as `feed`
+    counts). Missing file -> 0; torn or foreign lines skipped."""
+    try:
+        raw = session_file.read_bytes()
+    except FileNotFoundError:
+        return 0.0
+    total = 0.0
+    for chunk in raw.split(b'\n'):
+        try:
+            entry = json.loads(chunk.decode('utf-8'))
+        except ValueError:
+            continue
+        message = entry.get('message') if isinstance(entry, dict) and entry.get('type') == 'message' else None
+        if not isinstance(message, dict):
+            continue
+        if message.get('role') == 'assistant':
+            usage = message.get('usage')
+            total += _usd(usage.get('cost')) if isinstance(usage, dict) else 0.0
+        elif message.get('role') == 'toolResult':
+            total += sum(_usd(usage.get('cost')) for usage in _subagent_usages(message) if isinstance(usage, dict))
+    return total
+
+
+# -- the run ----------------------------------------------------------------------------------------
+
+
+class _Ended(Exception):
+    def __init__(self, status: str, reason: str):
+        super().__init__(reason)
+        self.status, self.reason = status, reason
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def _cut(text: str) -> str:
+    line = ' '.join(sanitize(text).split())
+    return line if len(line) <= DETAIL_MOST else line[:DETAIL_MOST - 3] + '...'
+
+
+def _pump(stream: IO[bytes], lines: queue.Queue[bytes | None]) -> None:
+    try:
+        for line in iter(stream.readline, b''):
+            lines.put(line)
+    except (OSError, ValueError):
+        pass
+    finally:
+        lines.put(None)
+
+
+def _event(line: bytes) -> dict[str, Any] | None:
+    try:
+        event = json.loads(line.decode('utf-8', errors='replace'))
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def _kill(process: subprocess.Popen[Any]) -> None:
+    """The process itself; whatever it started dies with the runner's job at the end."""
+    with contextlib.suppress(OSError):
+        process.kill()
+
+
+def _tail(path: Path, lines: int) -> str:
+    try:
+        text = path.read_bytes().decode('utf-8', errors='replace')
+    except OSError:
+        return ''
+    return '\n'.join(text.splitlines()[-lines:])
+
+
+class _Runner:
+    def __init__(self, state: Path, run: str):
+        self.state, self.run = state, run
+        self.runs = state / RUNS_FOLDER
+        self.record: dict[str, Any] = {}
+        self.tally = Tally()
+        self.budget: Budget | None = None
+        self.provider_other = 0.0
+        self.started = time.monotonic()
+        self.session_base = 0.0
+        self.report_text = ''
+        self.env = worker_env(os.environ, run, state)
+
+    def file(self, suffix: str) -> Path:
+        return self.runs / f'{self.run}.{suffix}'
+
+    def go(self) -> int:
+        view = read_run(self.state, self.run)
+        if view is None or view.record.get('state') != 'starting' or 'runnerPid' in view.record:
+            return 2  # not a run waiting for its runner: leave its record alone
+        self.record = dict(view.record)
+        try:
+            self.start()
+            status, reason = self.loop()
+        except _Ended as ended:
+            status, reason = ended.status, ended.reason
+        except Exception as error:  # noqa: BLE001 - any failure still ends the run with a record and an end line
+            status, reason = 'failed', RUNNER_ERROR.format(detail=_cut(f'{type(error).__name__}: {error}'))
+        self.finish(status, reason)
+        return 0 if status == 'done' else 1
+
+    def start(self) -> None:
+        self.record.update({'state': 'running', 'runnerPid': os.getpid(), 'runnerStart': process_creation_time(os.getpid()),
+                            'view': pid_view(), 'started': _stamp(), 'rounds': 0, 'turns': 0,
+                            'tokens': dict(self.tally.tokens), 'costUsd': 0.0})
+        self.record.setdefault('session', f'cide-{self.run}')
+        self.record.setdefault('sessionDir', str(self.state / 'sessions'))
+        write_record(self.state, self.run, self.record)
+        append_ledger(self.state, {'kind': 'start', 'run': self.run, **self.ledger_fields()})
+
+    def ledger_fields(self) -> dict[str, Any]:
+        return {key: self.record.get(key) for key in ('job', 'project', 'model', 'provider', 'tier')}
+
+    def loop(self) -> tuple[str, str]:
+        provider = str(self.record.get('provider'))
+        self.budget = load_models(self.state).budgets.get(provider)
+        if self.budget is None:
+            return 'failed', NO_BUDGET.format(provider=provider)
+        self.started = time.monotonic()
+        self.session_base = self.session_cost()
+        self.refresh_spend()
+        self.check(time.monotonic(), idle=False)
+        resume, prompt, fixes = bool(self.record.get('resume')), Path(self.record['brief']), 0
+        while True:
+            self.pi_round(resume, prompt)
+            code = self.tests()
+            if code == 0:
+                return self.commit()
+            if fixes >= self.budget.fix_rounds:
+                return 'failed', TESTS_FAILED.format(rounds=self.record['rounds'], code=code, path=self.file('test.txt'))
+            fixes += 1
+            prompt = self.file(f'fix-{fixes}.md')
+            _write_atomic(prompt, FIX_PROMPT.format(code=code, lines=TAIL_LINES,
+                                                    tail=_tail(self.file('test.txt'), TAIL_LINES)))
+            resume = True
+
+    # -- caps and the stop file
+
+    def refresh_spend(self) -> None:
+        """The provider's month spend without this run: provider_spend counts this run's record at its cost."""
+        spend = provider_spend(self.state, str(self.record.get('provider')), datetime.now(timezone.utc))
+        self.provider_other = max(0.0, spend - float(self.record.get('costUsd') or 0.0))
+
+    def check(self, now: float, idle: bool = True) -> None:
+        """Raises _Ended at the stop file, a broken guard or a cap. `idle` off while the tests run: no Pi events
+        then."""
+        if self.file('stop').exists():
+            raise _Ended('stopped', STOP_ASKED)
+        if self.tally.guard_failures_in_row >= GUARD_FAILURES_MOST:
+            raise _Ended(*round_status(self.tally))
+        assert self.budget is not None
+        tally = self.tally if idle else dataclasses.replace(self.tally, last_event_at=now)
+        cap = cap_hit(tally, self.budget, self.provider_other, self.started, now, API_BILLED)
+        if cap is not None:
+            raise _Ended(CAP_STATUS[cap], cap)
+
+    # -- one Pi round
+
+    def write_live(self) -> None:
+        """Cost, turns, tokens into the record (spec D2 p-I3). A write that fails (a reader holding the file this
+        moment) is caught up at the next event."""
+        self.record.update({'turns': self.tally.turns, 'tokens': dict(self.tally.tokens), 'costUsd': self.tally.cost})
+        with contextlib.suppress(PermissionError):
+            write_record(self.state, self.run, self.record)
+
+    def pi_round(self, resume: bool, prompt: Path) -> None:
+        clone = Path(self.record['clone'])
+        write_guard_config(self.state, self.run, sys.executable, clone, Path(self.record['brief']))
+        self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
+        self.write_live()
+        tally = self.tally
+        tally.settled, tally.aborted, tally.stop_reason, tally.guard_failures_in_row = False, False, None, 0
+        tally.last_event_at = time.monotonic()
+        argv = [*_pi_entry(), *pi_argv(self.record, resume, prompt)]
+        with open(self.file('pi.txt'), 'ab') as errors:
+            process = subprocess.Popen(argv, cwd=clone, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=errors, creationflags=_NO_WINDOW)
+        try:
+            self.read_events(process)
+        except BaseException:
+            _kill(process)
+            raise
+        finally:
+            self.save_report()
+        self.record['piExit'] = process.returncode
+        status, reason = round_status(tally)
+        if status != 'ok':
+            raise _Ended(status, reason)
+
+    def read_events(self, process: subprocess.Popen[bytes]) -> None:
+        assert process.stdout is not None
+        lines: queue.Queue[bytes | None] = queue.Queue()
+        threading.Thread(target=_pump, args=(process.stdout, lines), daemon=True).start()
+        while True:
+            try:
+                line = lines.get(timeout=POLL_SECONDS)
+            except queue.Empty:
+                line = b''  # a poll: no event
+            if line is None:
+                break
+            now = time.monotonic()
+            event = _event(line) if line.strip() else None
+            if event is not None:
+                feed(self.tally, event, now)
+                self.report_text = assistant_text(event) or self.report_text
+                if event.get('type') == 'message_end':
+                    self.write_live()
+                    self.refresh_spend()
+            self.check(now)
+        while True:
+            try:
+                process.wait(timeout=POLL_SECONDS)
+                return
+            except subprocess.TimeoutExpired:
+                self.check(time.monotonic())
+
+    def save_report(self) -> None:
+        if self.report_text:
+            path = self.file('report.md')
+            _write_atomic(path, sanitize(self.report_text)[:TEXT_MAX])
+            self.record['report'] = str(path)
+
+    # -- tests and commit
+
+    def tests(self) -> int:
+        output = self.file('test.txt')
+        with open(output, 'wb') as sink:
+            process = subprocess.Popen(self.record['test'], shell=True, cwd=self.record['clone'], env=self.env,
+                                       stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                                       creationflags=_NO_WINDOW)
+            try:
+                while True:
+                    try:
+                        code = process.wait(timeout=POLL_SECONDS)
+                        break
+                    except subprocess.TimeoutExpired:
+                        self.check(time.monotonic(), idle=False)
+            except BaseException:
+                _kill(process)
+                raise
+        self.record.update({'testExit': code, 'testOutput': str(output)})
+        self.write_live()
+        return code
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        done = subprocess.run(['git', *args], cwd=self.record['clone'], env=self.env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=GIT_SECONDS,
+                              creationflags=_NO_WINDOW)
+        if done.returncode != 0:
+            raise _Ended('failed', GIT_FAILED.format(verb=args[0], detail=_cut(done.stderr or done.stdout)))
+        return done
+
+    def commit(self) -> tuple[str, str]:
+        self.git('add', '-A')
+        if not self.git('status', '--porcelain').stdout.strip():
+            return 'done', NO_CHANGES
+        self.git('commit', '-q', '-m', f'pi {self.run}: {title_of(str(self.record.get("title") or self.record.get("job")))}')
+        self.record['commit'] = self.git('rev-parse', 'HEAD').stdout.strip()
+        return 'done', ''
+
+    # -- the end
+
+    def session_cost(self) -> float:
+        folder = Path(str(self.record.get('sessionDir')))
+        pattern = f'*_{glob.escape(str(self.record.get("session")))}.jsonl'
+        return sum(session_total(path) for path in folder.glob(pattern))
+
+    def finish(self, status: str, reason: str) -> None:
+        """Record first, then the ledger's end line: a runner killed between them leaves a record that says how it
+        ended, and reconcile writes that line."""
+        with contextlib.suppress(Exception):
+            self.save_report()
+        try:
+            session = max(0.0, self.session_cost() - self.session_base)
+        except OSError:
+            session = 0.0
+        cost = max(self.tally.cost, session)
+        self.record.update({'state': status, 'reason': reason, 'ended': _stamp(), 'turns': self.tally.turns,
+                            'tokens': dict(self.tally.tokens), 'costUsd': cost,
+                            'costCheck': {'events': self.tally.cost, 'session': session}})
+        write_record(self.state, self.run, self.record)
+        self.end_line({'kind': 'end', 'run': self.run, **self.ledger_fields(), 'costUsd': cost, 'status': status,
+                       'reason': reason})
+
+    def end_line(self, line: dict[str, Any]) -> None:
+        """Under the start lock, as reconcile writes them: one end line per run, never two."""
+        deadline = time.monotonic() + END_LOCK_SECONDS
+        while True:
+            try:
+                with start_lock(self.state, datetime.now(timezone.utc)):
+                    if not any(item.get('kind') == 'end' and item.get('run') == self.run
+                               for item in read_ledger(self.state)):
+                        append_ledger(self.state, line)
+                return
+            except Refusal:
+                if time.monotonic() >= deadline:
+                    append_ledger(self.state, line)  # spend must count: a second line overstates, never hides it
+                    return
+
+
+def run(state: Path, run: str) -> int:
+    """The runner (spec D2): the worker mark, its own Job Object, then the run loop; ends by ending the job (Pi's
+    leftovers and itself). Returns only where the job cannot end it: 0 done, 1 otherwise, 2 not a run to start."""
+    state = Path(os.path.abspath(state))
+    mark = hold_runner_mark()  # kept for this process's life: the kernel drops it when the runner ends
+    job = assign_self_to_new_job()
+    code = _Runner(state, run).go()
+    end_own_job(job, code)
+    del mark
+    return code
+
+
+# -- start ------------------------------------------------------------------------------------------
+
+
+def _runner_argv(mode: str, state: Path, run: str) -> list[str]:
+    return [sys.executable, str(RUNNER_SCRIPT), mode, str(state), run]
+
+
+def runner_flags(breakaway: bool) -> int:
+    """Windows creation flags for the runner: detached (no console; NO_WINDOW would be ignored beside it [I5]), its
+    own process group, and out of the launcher's job when that job allows it."""
+    return DETACHED_PROCESS | NEW_PROCESS_GROUP | (BREAKAWAY_FROM_JOB if breakaway else 0)
+
+
+def _start_runner(state: Path, run: str) -> int:
+    """The launcher: starts the runner detached, stdio closed, and returns at once."""
+    argv = _runner_argv('--run', state, run)
+    if sys.platform != 'win32':
+        subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return 0
+    if breakaway_allowed():
+        try:
+            subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=runner_flags(True))
+            return 0
+        except OSError:
+            pass  # a job further up refuses breakaway: start inside it
+    subprocess.Popen(argv, cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=runner_flags(False))
+    return 0
+
+
+def launch(state: Path, run: str) -> None:
+    """Starts run `run`'s runner (spec D2 spawn) through a launcher that exits at once: the runner's parent is gone
+    before this returns. Raises OSError when the launcher fails."""
+    state = Path(os.path.abspath(state))
+    state.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run(_runner_argv('--launch', state, run), cwd=state, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=LAUNCH_SECONDS,
+                          creationflags=_NO_WINDOW)
+    if done.returncode != 0:
+        raise OSError(LAUNCH_FAILED.format(code=done.returncode, detail=_cut(done.stderr or done.stdout)))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[0] in ('--launch', '--run'):
+        state, name = Path(argv[1]), argv[2]
+        return _start_runner(state, name) if argv[0] == '--launch' else run(state, name)
+    print('usage: sessions_pi_runner.py --launch|--run STATE RUN', file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
