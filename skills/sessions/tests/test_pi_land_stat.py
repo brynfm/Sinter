@@ -52,3 +52,30 @@ def test_land_refuses_a_staged_change_undone_in_the_working_copy(rig, capsys):
     capsys.readouterr()
     assert rig.land() == 1 and capsys.readouterr().out.startswith('DIRTY')
     assert rig.head() == head
+
+
+def refused_untouched(rig, capsys, head):
+    """DIRTY naming eol.txt; main's HEAD, eol.txt's CRLF bytes and the run record as they were."""
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('DIRTY') and 'eol.txt' in out, out
+    assert rig.head() == head and (rig.project / 'eol.txt').read_bytes() == b'line\r\n'
+    assert not (rig.project / '.git' / 'MERGE_HEAD').exists()
+    assert 'landed' not in pi_state.read_run(rig.state, 'j7-1').record
+
+
+def test_land_refuses_a_stat_only_file_a_merge_commit_would_change(rig, capsys):
+    rig.work({'eol.txt': 'from the worker\n'})  # branch from base; main moves on below: a merge commit
+    assert rig.verdict() == 0
+    stat_only_change(rig.project)
+    refused_untouched(rig, capsys, rig.head())
+
+
+def test_land_refuses_a_stat_only_file_a_fast_forward_would_change(rig, capsys):
+    stat_only_change(rig.project)
+    git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')
+    git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')  # branch on main's HEAD: a fast-forward
+    rig.work({'eol.txt': 'from the worker\n'})
+    assert rig.verdict() == 0
+    refused_untouched(rig, capsys, rig.head())

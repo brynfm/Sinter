@@ -320,9 +320,13 @@ def _main_state(main: Path) -> tuple[str | None, str]:
             return f'{name} is there: an operation is under way', target
     changed = _status(main)
     if changed:
-        more = f' and {len(changed) - DIRTY_SHOWN} more' if len(changed) > DIRTY_SHOWN else ''
-        return 'uncommitted changes: ' + ', '.join(changed[:DIRTY_SHOWN]) + more, target
+        return _uncommitted(changed), target
     return None, target
+
+
+def _uncommitted(changed: list[str]) -> str:
+    more = f' and {len(changed) - DIRTY_SHOWN} more' if len(changed) > DIRTY_SHOWN else ''
+    return 'uncommitted changes: ' + ', '.join(changed[:DIRTY_SHOWN]) + more
 
 
 def _status(main: Path) -> list[str]:
@@ -335,6 +339,24 @@ def _status(main: Path) -> list[str]:
     if changed and _tip(main, 'HEAD') is not None and not _content_changed(main):
         return []
     return changed
+
+
+def _status_paths(main: Path) -> set[bytes]:
+    """Every tracked path git status lists, raw (a rename or copy as both its paths). Past _main_state these are the
+    stat-only ones."""
+    ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=no')
+    if ran.returncode != 0:
+        raise LandError(2, f'git status failed in {main}: {_err(ran)}')
+    found: set[bytes] = set()
+    entries = iter(bytes(ran.stdout).split(b'\0'))
+    for entry in entries:
+        if len(entry) < 4:
+            continue
+        found.add(entry[3:])
+        if b'R' in entry[:2] or b'C' in entry[:2]:  # -z: the source path follows as its own entry
+            found.add(next(entries, b''))
+    found.discard(b'')
+    return found
 
 
 def _content_changed(main: Path) -> bool:
@@ -444,6 +466,10 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         print(LAND_FAILED.format(branch=branch, target=target, detail='no history in common'))
         return REFUSED
     paths = _changed(main, _out(found), tip)
+    stat_only = sorted(set(paths) & _status_paths(main))
+    if stat_only:  # git's failed merge can rewrite such a file through its filters: refuse before trying
+        print(DIRTY.format(repo=main, why=_uncommitted([_name(path) for path in stat_only])))
+        return REFUSED
     touched = protected_paths(_name(path) for path in paths)
     if touched and not protected_ok:
         return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
