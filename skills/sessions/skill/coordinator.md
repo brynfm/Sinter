@@ -149,7 +149,7 @@ Each tick or mod wake: `advance` (send its `Send` lines), `board --brief`, then:
 After setup, on the user's ask (`/sessions suggest`), and when commits, plans or requests land
 where no session's note covers them: follow `suggest.md`.
 
-**Merge proposal:** sessions trading much work, or idle for days: propose merging (`merge.md`); never apply.
+**Merge proposal:** brief's `Merge candidates: N` -> run `merge --suggest`; propose merging (`merge.md`); never apply.
 
 ## 9. Bugs, issues and test-run notes
 

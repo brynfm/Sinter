@@ -37,6 +37,9 @@ ROADMAP_DATA_FILE = 'roadmap-data.js'
 EXCLUDES = ('/.claude/rules/sessions.md', '/.claude/session-roles/')
 COORDINATOR_FILE = '_coordinator.json'  # before the database: imported by its first write
 DATABASE = FILES_DIR / store.DB_NAME
+# suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner and merge
+# --suggest both read it.
+CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
 IMPORTED_PREFIX = 'imported-'  # the JSON records moved aside once imported: the rollback's copy (spec 1a)
 EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J27, R30)
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"
