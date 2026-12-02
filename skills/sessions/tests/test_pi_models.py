@@ -175,3 +175,26 @@ def test_models_empty_list(capsys):
     assert 'No Pi models yet' in capsys.readouterr().out
     assert sessions.main(['pi', 'verdict', 'j7-1', 'accepted'], {}, NOW) == 2  # the dispatcher's: a session only
     assert 'not built yet' not in capsys.readouterr().out
+
+
+def test_models_add_refuses_unknown_provider(state, probe, capsys):
+    """M2.5: a provider outside PROVIDER_ENV: its key variables are unknown, so a key in the env could not be refused."""
+    assert pi('add', 'big', '--model', 'mistral/large', '--thinking', 'off', '--project', 'C:/Dev/Acme') == 2
+    assert 'mistral is not a provider Pi workers know' in capsys.readouterr().out
+    assert probe['calls'] == [] and not (state / 'models.json').exists()
+
+
+def test_models_set_projects_and_no_projects_exclusive(state, probe, capsys):
+    """M2.6: --project with --no-projects is a contradiction, refused by the parser."""
+    assert pi(*HAIKU) == 0
+    try:
+        code = pi('set', 'haiku', '--project', 'C:/Dev/Acme', '--no-projects')
+    except SystemExit as raised:
+        code = raised.code
+    assert code == 2 and 'not allowed with' in capsys.readouterr().err
+
+
+def test_models_budget_nan_refused(state, probe, capsys):
+    """M2.2: `--monthly-usd nan` would never stop a run."""
+    assert pi('budget', 'anthropic', '--monthly-usd', 'nan', '--fix-rounds', '2') == 2
+    assert not (state / 'models.json').exists() or load_models(state).budgets == {}

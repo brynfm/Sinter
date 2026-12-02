@@ -43,6 +43,8 @@ ENV_KEY = ("{provider}'s key is in the environment ({names}): a Pi worker's key 
 PROJECTS_NEEDED = ('{model} sends code to {provider}, outside Anthropic: name each project it may work on '
                    '(--project PATH, once each).')
 ENTRY_REFUSED = 'Model entry refused: {detail}.'
+UNKNOWN_PROVIDER = ('{provider} is not a provider Pi workers know ({known}): its key variables are unknown, so a key '
+                    'in the environment could not be refused. Its line in PROVIDER_ENV comes first.')
 MODEL_EXISTS = '{name} is on the list already: change it with pi models set {name}.'
 NO_SUCH_MODEL = '{name} is not on the list (pi models shows it).'
 FIX_ROUNDS_NEEDED = 'A new budget for {provider} needs --fix-rounds (how many test-fix rounds a run gets).'
@@ -128,6 +130,8 @@ def _auth_answer(out: str) -> dict[str, Any]:
 def check_entry(entry: ModelEntry, env: Mapping[str, str]) -> None:
     """Spec D1: projects named for a provider outside Anthropic; no key for the provider in the environment; Pi lists
     the id; Pi's login for the provider is ready and an API key. Refusal on the first that fails."""
+    if entry.provider not in PROVIDER_ENV:  # fail closed (M2.5)
+        raise Refusal(UNKNOWN_PROVIDER.format(provider=entry.provider, known=', '.join(sorted(PROVIDER_ENV))))
     if entry.provider != HOME_PROVIDER and not entry.projects:
         raise Refusal(PROJECTS_NEEDED.format(model=entry.model, provider=entry.provider))
     names = [name for name in PROVIDER_ENV.get(entry.provider, ()) if env.get(name)]
@@ -138,14 +142,20 @@ def check_entry(entry: ModelEntry, env: Mapping[str, str]) -> None:
     if code != 0 or not _listed(out, entry.provider, model_id):
         detail = '' if code == 0 else f' (exit {code}: {_short(out)})'
         raise Refusal(NOT_LISTED.format(model=entry.model, id=model_id, detail=detail))
-    code, out = PI_PROBE(['auth', 'check', '--provider', entry.provider, '--json'])
+    auth_check(entry.provider)
+
+
+def auth_check(provider: str) -> None:
+    """Pi's login for `provider` is ready and an API key (spec D1), else Refusal: at `add` and `set`, and again at
+    every `pi run` (N8: a subscription login made in Pi later would bill the subscription)."""
+    code, out = PI_PROBE(['auth', 'check', '--provider', provider, '--json'])
     answer = _auth_answer(out)
     if answer.get('status') != 'ready':
         status = answer.get('reason') or answer.get('status') or f'exit {code}: {_short(out)}'
-        raise Refusal(NOT_READY.format(provider=entry.provider, status=sanitize(str(status))))
+        raise Refusal(NOT_READY.format(provider=provider, status=sanitize(str(status))))
     if answer.get('authType') != 'api_key':
         kind = answer.get('authType') or 'an unnamed login'
-        raise Refusal(NOT_API_KEY.format(provider=entry.provider, kind=sanitize(str(kind))))
+        raise Refusal(NOT_API_KEY.format(provider=provider, kind=sanitize(str(kind))))
 
 
 def _entry(data: dict[str, Any]) -> ModelEntry:
@@ -350,8 +360,9 @@ def add_models_parser(verbs: argparse._SubParsersAction) -> None:
     setting.add_argument('--tiers', help=f'the tiers it is trusted with, comma list of {", ".join(TIERS)}; '
                                          '"" for none')
     setting.add_argument('--at-once', type=int)
-    setting.add_argument('--project', action='append', help='replaces its projects; once each')
-    setting.add_argument('--no-projects', action='store_true', help='clears its projects')
+    projects = setting.add_mutually_exclusive_group()  # M2.6
+    projects.add_argument('--project', action='append', help='replaces its projects; once each')
+    projects.add_argument('--no-projects', action='store_true', help='clears its projects')
     setting.add_argument('--notes')
     removing = changes.add_parser('remove', help='a model off the list')
     removing.add_argument('name')

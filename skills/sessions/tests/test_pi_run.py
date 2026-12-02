@@ -40,6 +40,8 @@ import sessions_pi_runner as runner
 runner.PI_COMMAND = seams['pi']
 runner.RUNNER_SCRIPT = Path(seams['runner'])
 sessions_pi.WAIT_POLL = 0.1
+import sessions_pi_models
+sessions_pi_models.PI_PROBE = lambda argv: (0, json.dumps({'status': 'ready', 'authType': 'api_key'}))
 sessions_pi_identity._ancestor_pids = lambda: []
 sessions_pi_identity._job_member_pids = lambda: []
 sessions_pi_identity._runner_mark_at = lambda pid: False
@@ -203,6 +205,7 @@ CASES = {
     'resume-limit': ('times already (limit 2)', {'extra': ('--resume', 'j7-3')}),
     'context-above': ('Pi would load it into every worker', {}),
     'workspace': ('is a workspace folder', {}),
+    'not-api-key': ('not an API key', {}),
 }
 
 
@@ -241,6 +244,9 @@ def test_run_refusals_each(pi, monkeypatch, capsys, case):
     elif case == 'context-above':
         pi.state.mkdir(parents=True, exist_ok=True)
         (pi.state / 'AGENTS.md').write_text('x', encoding='utf-8')
+    elif case == 'not-api-key':  # N8: a subscription login made in Pi after `pi models add`
+        monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', lambda argv: (0, json.dumps(
+            {'status': 'ready', 'provider': 'anthropic', 'authType': 'oauth'})))
     elif case == 'workspace':
         agreement = pi.project / '.claude' / 'rules' / 'sessions.md'
         agreement.write_text(agreement.read_text(encoding='utf-8').replace('-->\n', '-->\nStyle: workspace\n', 1),
@@ -250,7 +256,7 @@ def test_run_refusals_each(pi, monkeypatch, capsys, case):
     assert pi.run(**kwargs) == 2
     out = capsys.readouterr().out
     assert phrase in out and out.count('\n') == 1 and '--job' not in out, out  # pi run has no --job flag
-    after =sorted(path.name for path in (pi.state / 'runs').glob('*.json')) if (pi.state / 'runs').exists() else []
+    after = sorted(path.name for path in (pi.state / 'runs').glob('*.json')) if (pi.state / 'runs').exists() else []
     assert launched == [] and after == before and not (pi.state / 'work' / 'j7-2').exists()
     assert not (pi.state / 'start.lock').exists()
 
