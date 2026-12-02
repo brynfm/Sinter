@@ -368,6 +368,13 @@ def test_windows_g7(home):
     assert 'ag <verb>' in verdict('python3 sessions.py status', home)
 
 
+def test_g7_refuses_the_rules_bridge(home):
+    """An Antigravity chat never writes .agents/: `bridge` (plan or --apply) belongs to a Claude session."""
+    for tail in ('bridge', 'bridge --apply'):
+        assert 'guard G7' in verdict(f'python3 {SESSIONS} {tail}', home), tail
+        assert 'guard G7' in winverdict(f'python {WIN_SESSIONS} {tail}', home), tail
+
+
 WIN_ENV_DENIED = [
     "$env:CLAUDE_CODE_SESSION_ID = 'x'", "$env:ANTIGRAVITY_CONVERSATION_ID='x'", 'set CLAUDE_PID=1',
     'Remove-Item Env:CLAUDE_PID', 'Set-Item Env:CLAUDE_PID 1',

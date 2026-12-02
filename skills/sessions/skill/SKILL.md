@@ -116,12 +116,14 @@ When the listing says this project is not set up:
 1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask, nor in a turn without the user; tell them in one line and carry on.
 2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and README; none applies: omit it. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style` overrides.
-4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project, whatever the shell's folder.
-5. Register (§5). Running sessions read it at their next `/sessions`. Then offer to make this session coordinator and suggest others (§8).
+4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project.
+5. Register (§5). Then offer to make this session coordinator and suggest others (§8).
 
 When `sessions.py check` flags the agreement or conversation retention: `sessions.py setup --refresh --dry-run`, show the user; on their yes, without `--dry-run`.
 
 Folder renamed: `sessions.py rename-project -h`.
+
+Antigravity chats need the rules: `sessions.py bridge` (plan), then `--apply`.
 
 ## 7. When the plumbing fails
 
