@@ -50,7 +50,7 @@ NOT_THIS_PROJECT = '{repo} is not in your project {project}: run pi run from the
 UNCLEAN_IDENTITY = ("The project's git {key} {value!r} is one git would change in a commit (an angle bracket, newline, "
                     'or leading or trailing space or punctuation), so pi land could never match it: fix it, then run '
                     'pi run again.')
-GIT_CRUD = ' .,:;<>"\\\''  # git's ident.c crud(): stripped from both ends of a name or email (with any control char)
+GIT_CRUD = ' ,:;<>"\\\''  # git's ident.c crud() (git keeps '.', 'J. Smith Jr.'): stripped from both ends of a name or email (with any control char)
 JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
 AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
 BUDGET_SPENT = "{provider}'s month spend ${spent:.2f} has reached its cap ${cap:.2f}: no Pi run on it this month."

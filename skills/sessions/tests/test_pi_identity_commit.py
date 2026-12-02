@@ -93,13 +93,23 @@ def test_resume_keeps_the_resumed_runs_identity(tmp_path, monkeypatch):
         pi.finish()
 
 
-@pytest.mark.parametrize('name', ['"Quoted"', 'Trailing,', 'Angle <x>', 'Two\nLines', 'Dotted.'])
+@pytest.mark.parametrize('name', ['"Quoted"', 'Trailing,', 'Angle <x>', 'Two\nLines'])
 def test_run_refuses_an_identity_git_would_clean(pi, capsys, name):
     git(pi.project, 'config', 'user.name', name)
     git(pi.project, 'config', 'user.email', PROJECT[1])
     capsys.readouterr()
     assert pi.run() == 2
     assert 'git would change' in capsys.readouterr().out and pi_state.read_run(pi.state, 'j7-1') is None
+
+
+def test_run_keeps_a_name_ending_in_a_dot(pi):
+    """git keeps '.' at a name's ends (initials, Jr.): such a name runs and is recorded as is."""
+    git(pi.project, 'config', 'user.name', 'J. Smith Jr.')
+    git(pi.project, 'config', 'user.email', PROJECT[1])
+    assert pi.run(wait=True) == 0
+    record = pi.record()
+    assert (record['commitName'], record['commitEmail']) == ('J. Smith Jr.', PROJECT[1])
+    assert authors(Path(record['clone'])) == ('J. Smith Jr.', PROJECT[1]) * 2
 
 
 # -- the runner forces it ---------------------------------------------------------------------------------------------
