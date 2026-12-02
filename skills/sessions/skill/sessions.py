@@ -34,6 +34,7 @@ Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id>              land one lane on main: rebase, test, merge (j208)
+    sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
@@ -105,6 +106,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
+    sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
     sessions_board              board, here, state, close-ask (j169)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -188,6 +190,7 @@ import sessions_external
 import sessions_ag
 import sessions_seen
 import sessions_merge_proof
+import sessions_merge_suggest
 import sessions_board
 import sessions_reach
 import sessions_publish
@@ -263,6 +266,7 @@ from sessions_board import run_board, run_close_ask, run_here, run_state
 from sessions_reach import run_reach
 from sessions_merge_text import merge_usage, run_merge
 from sessions_merge_apply import apply_merge
+from sessions_merge_suggest import run_merge_suggest
 from sessions_publish import run_publish
 from sessions_roadmap import run_roadmap
 from sessions_go import run_go
@@ -486,6 +490,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_state(root, env, args.session)
     if args.command == 'reach':
         return run_reach(root, env, now, args.to, as_json=args.json)
+    if args.command == 'merge' and args.suggest:
+        return run_merge_suggest(root, env, now)
     if args.command == 'merge':
         return apply_merge(root, env, now, args, args.plan) if args.apply else run_merge(root, env, now, args)
     if args.command == 'here':
@@ -1055,6 +1061,8 @@ def build_parser() -> argparse.ArgumentParser:
     merge_step = merging.add_mutually_exclusive_group()
     merge_step.add_argument('--apply', action='store_true', help="do it, with --plan (only on the user's word)")
     merge_step.add_argument('--check', action='store_true', help='check every merge record: orphans, mentions left')
+    merge_step.add_argument('--suggest', action='store_true', help='merge candidates for the coordinator: pairs '
+                                                                   'trading handovers, idle sessions; reads only')
     merging.add_argument('--plan', help='the plan id the dry run printed')
     adopting = commands.add_parser('adopt', help="take over a closed session's role in this conversation (only on the "
                                                  "user's word)")
@@ -1248,7 +1256,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_claude_md, sessions_autonomous, sessions_restore, sessions_park, sessions_workload, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.

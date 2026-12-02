@@ -11,7 +11,7 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
   work, no cap; `Core roles by style`. Owner decisions, never reopened here.
 - Coordinator proposes merges to the user, from evidence (handovers between a pair, sessions idle for
   days): coordinator.md §8 `Merge proposal`; it never applies one.
-  `merge --suggest` (read-only helper): deferred to a later job, not built.
+  `sessions.py merge --suggest`: the candidates, evidence per line (handovers per pair, idle days); reads only.
 - Target = session that runs `merge`; sources = closed sessions folded in. Same board only; both work styles (board
   root, inner repositories). To continue a source's transcript: run the merge in that source's window (it is then
   the target).

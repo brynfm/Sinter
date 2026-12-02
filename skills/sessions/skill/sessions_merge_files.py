@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
-from sessions_base import AGREEMENT, NOTEBOOK, PROJECT_PART, Refusal, SPACES_PART, _real
+from sessions_base import AGREEMENT, CORE_ROLE_NAMES, NOTEBOOK, PROJECT_PART, Refusal, SPACES_PART, _real
 from sessions_agreement import _part_starts, parse_spaces, render_spaces, Space
 from sessions_adopt import HANDOFFS
 from sessions_land_state import LandError, run_git
@@ -31,8 +31,7 @@ MIXED_ENDS = '{path} mixes CRLF and LF line ends: make them one kind, then run i
 DECISION_NOTES = Path('docs') / 'knowledge' / 'decisions'  # the knowledge skill's DECISIONS (knowledge_decide.py)
 _FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 _BEFORE, _AFTER = r'(?<![\w-])', r'(?![\w-])'  # a whole name: `-` counts as part of a word; works for C++, UI/UX
-# suggest.md's core roles: common words in prose, so they route only as `<name> session(s)` and `-> <name>`.
-CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
+# CORE_ROLE_NAMES (sessions_base): common words in prose, so they route only as `<name> session(s)` and `-> <name>`.
 # j238 fix 3: forms in which a hit refers to the session (per-line mention); any other whole-word hit is a plain word
 # (VFX = visual effects), counted per name. `{name}` = the name's group; case-insensitive. A core-role name: the
 # first two only (as its routing forms).

@@ -45,6 +45,7 @@ SNAPSHOT = ('snapshot: --apply first copies the database to {folder}/pre-merge-{
 SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply copies each file it still changes into '
                   "the first apply's folder, {folder}/pre-merge-{target}-" + STAMP_SHOWN + '/ (UTC)')
 CHECK_ALONE = 'merge --check takes no {flag}'
+SUGGEST_ALONE = 'merge --suggest takes no {flag}'
 INTERRUPTED = '[Request interrupted by user'  # Claude Code's user row on Esc (also `... for tool use]`): no prompt
 LAST_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
 NO_PLAN = 'plan id: none until {reason}'  # a refused dry run's last line, in place of `plan ID` and LAST_LINE
@@ -80,7 +81,12 @@ class PlanFacts:
 
 def merge_usage(args: argparse.Namespace) -> str | None:
     """The argument rule argparse cannot say (spec M1): --apply with --plan, --plan only with it, --from unless
-    --check. The parser's error, else None."""
+    --check; --suggest alone. The parser's error, else None."""
+    if getattr(args, 'suggest', False):
+        given = (('--from', args.sources), ('--name', args.name), ('--note', args.note), ('--space', args.space),
+                 ('--plan', args.plan))
+        flag = next((flag for flag, value in given if value is not None), None)
+        return SUGGEST_ALONE.format(flag=flag) if flag is not None else None
     if args.apply and not args.plan:
         return NEEDS_PLAN
     if args.plan and not args.apply:
