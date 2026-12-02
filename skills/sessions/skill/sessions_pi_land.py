@@ -1,0 +1,512 @@
+"""pi verdict, land, clean (spec D6, j240). verdict: the dispatcher's word on an ended run, a ledger line (the track
+record, sessions_pi_models) pinning the branch tip it judged. land: an accepted run's branch merged into the project
+it was cloned from, under the landing lock (sessions_land_state, j208); every refusal comes before any merge, a
+conflict is aborted: main is never left changed. clean: a run's clone, branch, transcript and tests folder; the
+record stays (its cost and verdict are history). Worker-chosen text (paths) = data: sanitised, after OUTSIDE.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import contextlib
+import glob
+import os
+import re
+import stat
+from collections.abc import Collection, Iterable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sessions_ag_rows import OUTSIDE
+from sessions_base import TEXT_MAX, Refusal
+from sessions_directory import _mine, _session_caller, _terminal_only
+from sessions_files import load_session_files
+from sessions_land_state import LandError, common_dir, land_lock, run_git
+from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, read_ledger, read_run,
+                               reconcile, runs, start_lock, write_record)
+from sessions_store import sanitize
+
+VERDICTS = ('accepted', 'rejected')
+PROTECTED_LAND = ('.claude/', 'CLAUDE.md', 'hooks/')  # spec D6; a folder (/) at the top, a file name anywhere
+GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
+TEST_MAP = '.claude/tests.json'  # the project's test map (testing skill)
+BRANCH = re.compile(r'pi/' + RUN.pattern)
+SESSION = re.compile(r'cide-' + RUN.pattern)
+LAND_COMMAND = 'pi land'  # the landing lock's holder text
+NO_AUTOSTASH = ('-c', 'merge.autoStash=false')  # a user's autoStash would stash, reset and re-apply main's tree
+MERGE_IDENTITY = ('-c', 'user.name=CIDE pi land', '-c', 'user.email=pi-land@cide.invalid')  # only a repo with none
+IN_PROGRESS = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')  # in the git dir
+DIRTY_SHOWN = 5  # main's changed paths named in DIRTY
+REFUSED = 1
+
+NO_SUCH_RUN = 'No Pi run {run} on this machine (pi status lists them).'
+NOT_DISPATCHER = '{run} was started by another session: only its dispatcher gives its verdict and lands it.'
+STILL_RUNNING = '{run} is still running: pi status {run} shows it; wait for its end, or pi stop {run}.'
+ACCEPT_NEEDS_DONE = '{run} ended {state}: only a done run can be accepted (rejected is recorded on any ended run).'
+VERDICT_SAVED = 'Verdict on {run}: {verdict} ({model}, {tier}){pinned}; pi models shows the track record.'
+CLONE_GONE = "{run}'s clone {clone} is gone or is not under {work}: nothing to land."
+REPO_GONE = "{run}'s project {repo} is not a folder: nothing to land into."
+NO_VERDICT = 'NO_VERDICT {run}: no verdict yet. Review it, then pi verdict {run} accepted.'
+REJECTED = 'REJECTED {run}: its latest verdict is rejected: nothing to land.'
+DIRTY = 'DIRTY {repo}: {why}. Commit or stash it, then land again.'
+BRANCH_MOVED = ('BRANCH_MOVED {branch} is at {tip}, not at {reviewed}, the commit the verdict judged: review it again '
+                'and give a new verdict.')
+PROTECTED_TOUCHED = ('PROTECTED_TOUCHED {branch} changes protected paths: review each, then pi land {run} '
+                     '--protected-ok (paths ' + OUTSIDE + '):')
+LFS_PATHS = ('LFS_PATHS {branch} changes paths Git LFS stores, which the clone holds as pointers: land them by hand '
+             '(paths ' + OUTSIDE + '):')
+LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: merge aborted, {target} unchanged. '
+                 'Merge by hand, or take the work back to a Claude agent (paths ' + OUTSIDE + '):')
+LAND_FAILED = 'LAND_FAILED {branch} into {target}: {detail}; {target} unchanged.'
+LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
+LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
+UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
+            '(pi clean {run} --force).')
+CLEANED = 'Cleaned {run}: {removed}.'
+BRANCH_KEPT = 'kept branch {branch} in {repo}: {detail}'
+CLONE_KEPT = 'kept {clone}: not under {work}, so not a Pi clone'
+
+
+# -- shared ---------------------------------------------------------------------------------------------------------
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec='seconds')
+
+
+def _one_line(value: object) -> str:
+    return ' '.join(sanitize(str(value)).split())[:TEXT_MAX]
+
+
+def _out(ran: Any) -> str:
+    return bytes(ran.stdout or b'').decode('utf-8', errors='replace').strip()
+
+
+def _err(ran: Any) -> str:
+    return _one_line(bytes(ran.stderr or ran.stdout or b'').decode('utf-8', errors='replace'))
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    """`path` strictly below `folder`, by absolute path (links not resolved: a link is judged where it sits)."""
+    inner, outer = (os.path.normcase(os.path.abspath(item)) for item in (path, folder))
+    return inner.startswith(outer.rstrip(os.sep) + os.sep)
+
+
+def _cost(record: Mapping[str, Any]) -> float:
+    value = record.get('costUsd')
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def caller_ids(root: Path, env: Mapping[str, str]) -> frozenset[str]:
+    """The calling session's ids: its own and those its session file carried over (/clear). Refusal outside a session:
+    verdict and land are the dispatcher's."""
+    caller = _session_caller(root, env, writes=False)
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    ids = {caller.session_id, *((mine.session_id, *mine.former_ids) if mine is not None else ())}
+    return frozenset(ids - {''})
+
+
+def _dispatched(state: Path, caller: Collection[str], run: str) -> RunView:
+    view = read_run(state, run)
+    if view is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    if view.record.get('dispatcher') not in caller:
+        raise Refusal(NOT_DISPATCHER.format(run=run))
+    return view
+
+
+def _settled(state: Path, view: RunView, now: datetime) -> RunView:
+    """The run once ended: a runner gone without saying how it ended is reconciled first. Refusal while it runs."""
+    if not view.live and view.record.get('state') not in ENDED_STATES:
+        with contextlib.suppress(Refusal):  # the start lock busy: judged as it stands
+            reconcile(state, now)
+        view = read_run(state, view.run) or view
+    if view.live or view.record.get('state') not in ENDED_STATES:
+        raise Refusal(STILL_RUNNING.format(run=view.run))
+    return view
+
+
+def _sharing(state: Path, view: RunView) -> list[RunView]:
+    """The run and every run on its clone (a resume shares its clone, branch and Pi session)."""
+    clone = view.record.get('clone')
+    if not isinstance(clone, str):
+        return [view]
+    return [other for other in runs(state) if other.run == view.run or other.record.get('clone') == clone]
+
+
+def _verdicts(state: Path) -> dict[str, dict[str, Any]]:
+    """Each run's latest verdict line: a later verdict replaces an earlier one (as the track record counts)."""
+    latest: dict[str, dict[str, Any]] = {}
+    for line in read_ledger(state):
+        if line.get('kind') == 'verdict' and isinstance(line.get('run'), str) and line.get('verdict') in VERDICTS:
+            latest[line['run']] = line
+    return latest
+
+
+def _where(state: Path, run: str, record: Mapping[str, Any]) -> tuple[Path, str] | None:
+    """The run's clone and branch as pi run made them: a folder under {pi_state}/work, a pi/<run> name. None else."""
+    clone, branch = record.get('clone'), record.get('branch')
+    if not isinstance(clone, str) or not isinstance(branch, str) or not BRANCH.fullmatch(branch):
+        return None
+    path = Path(clone)
+    return (path, branch) if path.is_absolute() and _inside(path, state / 'work') and path.is_dir() else None
+
+
+def _tip(folder: Path, ref: str) -> str | None:
+    ran = run_git(folder, 'rev-parse', '--verify', '--quiet', ref + '^{commit}')
+    tip = _out(ran)
+    return tip if ran.returncode == 0 and tip else None
+
+
+# -- pi verdict -----------------------------------------------------------------------------------------------------
+
+
+def run_verdict(state: Path, caller: Collection[str], run: str, verdict: str, note: str | None, now: datetime) -> int:
+    """`pi verdict RUN accepted|rejected` (spec D6): the dispatcher only (`caller` = its session ids, caller_ids), on
+    an ended run; accepted on a done run only. A ledger line {kind verdict, run, model (the list entry's name), tier,
+    verdict, costUsd, rounds} plus the branch tip judged (`commit`: land refuses a branch moved since)."""
+    view = _settled(state, _dispatched(state, caller, run), now)
+    record = view.record
+    if verdict not in VERDICTS:
+        raise Refusal(f'A verdict is one of {", ".join(VERDICTS)}, not {_one_line(verdict)}.')
+    if verdict == 'accepted' and record.get('state') != 'done':
+        raise Refusal(ACCEPT_NEEDS_DONE.format(run=run, state=record.get('state')))
+    where = _where(state, run, record)
+    try:
+        commit = _tip(where[0], 'refs/heads/' + where[1]) if where is not None else None
+    except LandError:
+        commit = None
+    rounds = record.get('rounds')
+    line: dict[str, Any] = {'kind': 'verdict', 'run': run, 'job': record.get('job'), 'model': record.get('model'),
+                            'provider': record.get('provider'), 'tier': record.get('tier'), 'verdict': verdict,
+                            'costUsd': _cost(record), 'rounds': rounds if isinstance(rounds, int) else 0,
+                            'commit': commit, 'at': _stamp(now)}
+    if note:
+        line['note'] = _one_line(note)
+    append_ledger(state, line)
+    print(VERDICT_SAVED.format(run=run, verdict=verdict, model=record.get('model'), tier=record.get('tier'),
+                               pinned=f' at {commit}' if commit else ''))
+    return 0
+
+
+# -- pi land --------------------------------------------------------------------------------------------------------
+
+
+def _folded(part: str) -> str:
+    """A path part as a Windows checkout writes it: case folded, trailing dots and spaces dropped."""
+    return part.rstrip(' .').casefold()
+
+
+def protected_paths(paths: Iterable[str]) -> list[str]:
+    """The paths land refuses without --protected-ok (spec D6), in order: under a PROTECTED_LAND folder at the top
+    (or a .claude folder anywhere), a PROTECTED_LAND file name anywhere, any part starting .git, the test map."""
+    folders = tuple(_folded(item.rstrip('/')) for item in PROTECTED_LAND if item.endswith('/'))
+    names = {_folded(item) for item in PROTECTED_LAND if not item.endswith('/')}
+    found = []
+    for path in paths:
+        parts = [_folded(part) for part in path.replace('\\', '/').split('/')]
+        if ((len(parts) > 1 and parts[0] in folders) or '.claude' in parts[:-1] or parts[-1] in names
+                or any(part.startswith(GIT_PREFIX) for part in parts)
+                or '/'.join(parts) == '/'.join(_folded(part) for part in TEST_MAP.split('/'))):
+            found.append(path)
+    return found
+
+
+def _main_state(main: Path) -> tuple[str | None, str]:
+    """(why main cannot take a merge, or None; its branch): a branch checked out, no merge, rebase, cherry-pick or
+    revert under way, no uncommitted change to tracked files (git itself refuses to overwrite untracked ones)."""
+    branch = run_git(main, 'symbolic-ref', '-q', '--short', 'HEAD')
+    target = _out(branch)
+    if branch.returncode != 0 or not target:
+        return 'no branch is checked out', ''
+    git_dir = run_git(main, 'rev-parse', '--absolute-git-dir')
+    if git_dir.returncode != 0 or not _out(git_dir):
+        raise LandError(2, f'git rev-parse failed in {main}: {_err(git_dir)}')
+    for name in IN_PROGRESS:
+        if (Path(_out(git_dir)) / name).exists():
+            return f'{name} is there: an operation is under way', target
+    changed = _status(main)
+    if changed:
+        more = f' and {len(changed) - DIRTY_SHOWN} more' if len(changed) > DIRTY_SHOWN else ''
+        return 'uncommitted changes: ' + ', '.join(changed[:DIRTY_SHOWN]) + more, target
+    return None, target
+
+
+def _status(main: Path) -> list[str]:
+    ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=no')
+    if ran.returncode != 0:
+        raise LandError(2, f'git status failed in {main}: {_err(ran)}')
+    return [_one_line(line) for line in _out(ran).splitlines() if line.strip()]
+
+
+def _changed(main: Path, base: str, tip: str) -> list[bytes]:
+    """The paths the branch changes since the merge base, raw; a rename as its two paths."""
+    ran = run_git(main, 'diff', '--name-only', '-z', '--no-renames', base, tip, '--')
+    if ran.returncode != 0:
+        raise LandError(2, f'git diff failed in {main}: {_err(ran)}')
+    return [path for path in bytes(ran.stdout).split(b'\0') if path]
+
+
+def _name(path: bytes) -> str:
+    return path.decode('utf-8', errors='replace')
+
+
+def _lfs_paths(main: Path, tip: str, paths: list[bytes]) -> list[bytes]:
+    """The paths with the filter=lfs attribute, by main's attributes and by the branch tip's (`--source`, git 2.40+;
+    an older git: main's only, and a changed .gitattributes is protected anyway)."""
+    if not paths:
+        return []
+    data = b''.join(path + b'\0' for path in paths)
+    found: set[bytes] = set()
+    for source in ((), ('--source', tip)):
+        ran = run_git(main, 'check-attr', '--stdin', '-z', *source, 'filter', data=data)
+        if ran.returncode != 0:
+            if source:
+                continue
+            raise LandError(2, f'git check-attr failed in {main}: {_err(ran)}')
+        fields = bytes(ran.stdout).split(b'\0')
+        found.update(fields[index] for index in range(0, len(fields) - 2, 3) if fields[index + 2] == b'lfs')
+    return [path for path in paths if path in found]
+
+
+def _listed(heading: str, paths: Iterable[str]) -> int:
+    print(heading)
+    for path in paths:
+        print('  ' + sanitize(path))
+    return REFUSED
+
+
+def _identity(main: Path) -> tuple[str, ...]:
+    """MERGE_IDENTITY when git has no committer or author identity for this repo (a merge commit needs one)."""
+    for name in ('GIT_COMMITTER_IDENT', 'GIT_AUTHOR_IDENT'):
+        if run_git(main, 'var', name).returncode != 0:
+            return MERGE_IDENTITY
+    return ()
+
+
+def run_land(state: Path, caller: Collection[str], run: str, protected_ok: bool, now: datetime) -> int:
+    """`pi land RUN` (spec D6, plan I6), in order: the dispatcher; no run on its clone running; its latest verdict
+    accepted (else NO_VERDICT, REJECTED); the landing lock on the project (held: exit 75); main on a branch and clean
+    (DIRTY); the branch fetched from the clone, at the commit the verdict judged (BRANCH_MOVED); protected paths
+    (PROTECTED_TOUCHED unless `protected_ok`); LFS paths (LFS_PATHS); then the merge: fast-forward when main's HEAD
+    is an ancestor, else a merge commit; a conflict aborted (LAND_CONFLICT). The record gets `landed`."""
+    view = _settled(state, _dispatched(state, caller, run), now)
+    for other in _sharing(state, view):
+        if other.live:
+            raise Refusal(STILL_RUNNING.format(run=other.run))
+    verdict = _verdicts(state).get(run)
+    if verdict is None:
+        print(NO_VERDICT.format(run=run))
+        return REFUSED
+    if verdict.get('verdict') != 'accepted':
+        print(REJECTED.format(run=run))
+        return REFUSED
+    where = _where(state, run, view.record)
+    if where is None:
+        raise Refusal(CLONE_GONE.format(run=run, clone=view.record.get('clone'), work=state / 'work'))
+    main = Path(str(view.record.get('repo') or ''))
+    if not main.is_absolute() or not main.is_dir():
+        raise Refusal(REPO_GONE.format(run=run, repo=main))
+    try:
+        with land_lock(common_dir(main), LAND_COMMAND, now):
+            return _land(state, run, view.record, main, where, verdict, protected_ok, now)
+    except LandError as error:
+        print(error)
+        return error.code
+
+
+def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: tuple[Path, str],
+          verdict: Mapping[str, Any], protected_ok: bool, now: datetime) -> int:
+    """run_land's steps under the landing lock."""
+    clone, branch = where
+    why, target = _main_state(main)
+    if why is not None:
+        print(DIRTY.format(repo=main, why=why))
+        return REFUSED
+    before = _tip(main, 'HEAD')
+    fetched = run_git(main, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', str(clone),
+                      'refs/heads/' + branch)
+    tip = _tip(main, 'FETCH_HEAD') if fetched.returncode == 0 else None
+    if before is None or tip is None:
+        raise LandError(2, f'git fetch of {branch} from {clone} failed: {_err(fetched)}')
+    if tip != verdict.get('commit'):
+        print(BRANCH_MOVED.format(branch=branch, tip=tip, reviewed=verdict.get('commit') or 'none'))
+        return REFUSED
+    found = run_git(main, 'merge-base', before, tip)
+    if found.returncode != 0 or not _out(found):
+        print(LAND_FAILED.format(branch=branch, target=target, detail='no history in common'))
+        return REFUSED
+    paths = _changed(main, _out(found), tip)
+    touched = protected_paths(_name(path) for path in paths)
+    if touched and not protected_ok:
+        return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
+    lfs = _lfs_paths(main, tip, paths)
+    if lfs:
+        return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
+    if run_git(main, 'merge-base', '--is-ancestor', tip, before).returncode == 0:
+        return _landed(state, run, record, branch, target, 'already in', before, tip, now)
+    if run_git(main, 'merge-base', '--is-ancestor', before, tip).returncode == 0:
+        how, merged = 'fast-forward', run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', '--quiet', tip, mutating=True)
+    else:
+        message = f'Merge {branch} (pi land)'
+        how, merged = 'merge commit', run_git(main, *_identity(main), *NO_AUTOSTASH, 'merge', '--no-ff', '--no-edit',
+                                              '--quiet', '-m', message, tip, mutating=True)
+    if merged.returncode != 0:
+        return _failed(main, branch, target, before, merged)
+    after = _tip(main, 'HEAD')
+    parents = _out(run_git(main, 'rev-list', '--parents', '-n', '1', 'HEAD')).split()[1:]
+    if after is None or (after != tip if how == 'fast-forward' else parents != [before, tip]):
+        raise LandError(2, f'Main moved during the merge of {branch} (HEAD {after}): stop for the user.')
+    return _landed(state, run, record, branch, target, how, after, tip, now)
+
+
+def _failed(main: Path, branch: str, target: str, before: str, merged: Any) -> int:
+    """A merge git refused or stopped: conflicts listed, the merge aborted, main checked back at `before`, clean."""
+    listed = run_git(main, 'diff', '--name-only', '-z', '--diff-filter=U')
+    conflicted = [_name(path) for path in bytes(listed.stdout or b'').split(b'\0') if path]
+    if _tip(main, 'MERGE_HEAD') is not None:
+        run_git(main, 'merge', '--abort', mutating=True)
+    left = _status(main)
+    if _tip(main, 'HEAD') != before or left or _tip(main, 'MERGE_HEAD') is not None:
+        raise LandError(2, '\n'.join([LEFT_CHANGED.format(repo=main, branch=branch), *left]))
+    if conflicted:
+        return _listed(LAND_CONFLICT.format(branch=branch, target=target), conflicted)
+    print(LAND_FAILED.format(branch=branch, target=target, detail=_err(merged) or 'git merge failed'))
+    return REFUSED
+
+
+def _landed(state: Path, run: str, record: Mapping[str, Any], branch: str, target: str, how: str, commit: str,
+            tip: str, now: datetime) -> int:
+    """The landed commit on the run's record (an ended run: no runner or reconcile writes it now)."""
+    current = read_run(state, run)
+    write_record(state, run, {**(current.record if current is not None else record), 'landed': commit,
+                              'landedTip': tip, 'landedInto': target, 'landedAt': _stamp(now)})
+    print(LANDED.format(run=run, branch=branch, target=target, how=how, commit=commit))
+    return 0
+
+
+# -- pi clean -------------------------------------------------------------------------------------------------------
+
+
+def _link(path: str) -> bool:
+    return os.path.islink(path) or bool(getattr(os.path, 'isjunction', lambda _path: False)(path))
+
+
+def _remove_link(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:  # Windows: a directory link or junction is removed as a folder, never entered
+        os.rmdir(path)
+
+
+def _remove_file(path: str) -> None:
+    try:
+        os.unlink(path)
+    except PermissionError:  # git's read-only object files
+        os.chmod(path, stat.S_IWRITE)
+        os.unlink(path)
+
+
+def remove_tree(path: str) -> None:
+    """`path` and all below it. A link or junction is removed as a link, never followed: one in a clone could point at
+    the main tree."""
+    if _link(path):
+        _remove_link(path)
+        return
+    if not os.path.isdir(path):
+        _remove_file(path)
+        return
+    with os.scandir(path) as listing:
+        entries = list(listing)
+    for entry in entries:
+        if _link(entry.path):
+            _remove_link(entry.path)
+        elif entry.is_dir(follow_symlinks=False):
+            remove_tree(entry.path)
+        else:
+            _remove_file(entry.path)
+    os.rmdir(path)
+
+
+def _drop_branch(record: Mapping[str, Any], branch: str, force: bool) -> str | None:
+    """The run's branch in its project, when one was made there: `git branch -d` (merged only), -D under --force.
+    Returns what was done, or None when there is none."""
+    repo = Path(str(record.get('repo') or ''))
+    if not repo.is_absolute() or not repo.is_dir():
+        return None
+    try:
+        if _tip(repo, 'refs/heads/' + branch) is None:
+            return None
+        ran = run_git(repo, 'branch', '-D' if force else '-d', branch)
+    except LandError as error:
+        return BRANCH_KEPT.format(branch=branch, repo=repo, detail=_one_line(error))
+    if ran.returncode != 0:
+        return BRANCH_KEPT.format(branch=branch, repo=repo, detail=_err(ran))
+    return f'branch {branch} in {repo}'
+
+
+def _transcripts(state: Path, record: Mapping[str, Any], run: str) -> list[Path]:
+    """The run's Pi session files: `*_<session>.jsonl` in its session folder, when that lies under {pi_state}."""
+    folder, session = record.get('sessionDir'), record.get('session') or f'cide-{run}'
+    if not isinstance(folder, str) or not isinstance(session, str) or not SESSION.fullmatch(session):
+        return []
+    if not _inside(Path(folder), state):
+        return []
+    return [path for path in Path(folder).glob(f'*_{glob.escape(session)}.jsonl') if path.is_file()]
+
+
+def run_clean(state: Path, env: Mapping[str, str], run: str, force: bool) -> int:
+    """`pi clean RUN`: the clone (shared by its resumes: so theirs too), its branch in the project, the Pi transcript and
+    each run's `runs/<run>.tests`. Refused while a run on the clone runs; refused for accepted work not landed unless
+    `force`, which only the user's terminal passes. Records stay, marked `cleaned`. Under the start lock: no resume
+    starts on the clone while it goes."""
+    if read_run(state, run) is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    if force:
+        _terminal_only(env)
+    now = datetime.now(timezone.utc)
+    with start_lock(state, now):
+        return _clean(state, run, force, now)
+
+
+def _clean(state: Path, run: str, force: bool, now: datetime) -> int:
+    view = read_run(state, run)
+    if view is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    group = _sharing(state, view)
+    for other in group:
+        if other.live:
+            raise Refusal(STILL_RUNNING.format(run=other.run))
+    verdicts = _verdicts(state)
+    unlanded = [other.run for other in group if verdicts.get(other.run, {}).get('verdict') == 'accepted'
+                and not other.record.get('landed')]
+    if unlanded and not force:
+        print(UNLANDED.format(runs=', '.join(unlanded), run=run))
+        return REFUSED
+    removed: list[str] = []
+    clone, branch = view.record.get('clone'), view.record.get('branch')
+    if isinstance(clone, str) and os.path.lexists(clone):
+        if Path(clone).is_absolute() and _inside(Path(clone), state / 'work'):
+            remove_tree(clone)
+            removed.append(f'clone {clone}')
+        else:
+            removed.append(CLONE_KEPT.format(clone=clone, work=state / 'work'))
+    if isinstance(branch, str) and BRANCH.fullmatch(branch):
+        dropped = _drop_branch(view.record, branch, force)
+        if dropped is not None:
+            removed.append(dropped)
+    for path in _transcripts(state, view.record, run):
+        path.unlink()
+        removed.append(f'transcript {path.name}')
+    for other in group:
+        tests = state / RUNS_FOLDER / f'{other.run}.tests'
+        if os.path.lexists(tests):
+            remove_tree(str(tests))
+            removed.append(f'tests folder {tests.name}')
+    stamp = _stamp(now)
+    for other in group:
+        current = read_run(state, other.run)
+        if current is not None:
+            write_record(state, other.run, {**current.record, 'cleaned': stamp})
+    print(CLEANED.format(run=run, removed='; '.join(removed) or 'nothing left to remove'))
+    return 0

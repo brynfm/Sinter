@@ -1,6 +1,5 @@
 """`pi models` (j240 Task 2, spec D1): the list with budgets, month spend and track record, TIER_UP; the admin verbs
-add, set, remove, budget, apply from the user's terminal only; add's checks through the PI_PROBE seam (never real Pi);
-the other pi verbs not built yet."""
+add, set, remove, budget, apply from the user's terminal only; add's checks through the PI_PROBE seam (never real Pi)."""
 import json
 from datetime import datetime, timezone
 
@@ -171,8 +170,8 @@ def test_models_list_spend_record_tier_up(state, capsys):
     assert 'google: spent 0.00 USD this month, no budget' in out
 
 
-def test_models_empty_list_and_other_verbs_not_built(capsys):
+def test_models_empty_list(capsys):
     assert pi() == 0
     assert 'No Pi models yet' in capsys.readouterr().out
-    assert sessions.main(['pi', 'verdict', 'j7-1', 'accepted'], {}, NOW) == 1  # Task 7a builds it
-    assert 'not built yet' in capsys.readouterr().out
+    assert sessions.main(['pi', 'verdict', 'j7-1', 'accepted'], {}, NOW) == 2  # the dispatcher's: a session only
+    assert 'not built yet' not in capsys.readouterr().out

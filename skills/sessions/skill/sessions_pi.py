@@ -2,8 +2,8 @@
 report (D2, D3): `pi run` checks the caller and job, then under the start lock the refusals, claims a run id, copies
 the brief beside the record, clones the project (sessions_pi_clone), launches the detached runner
 (sessions_pi_runner) and keeps the lock until the runner wrote its pid (a run is live from pi run's exit on); the
-wait runs in after_command, once sessions.py's command scope has closed and printed the run id. verdict, land, clean:
-NOT_BUILT until Task 7a. Part of sessions.py, one module per area (j207)."""
+wait runs in after_command, once sessions.py's command scope has closed and printed the run id. verdict, land, clean
+(D6): sessions_pi_land. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -29,13 +29,12 @@ from sessions_files import _reading, load_session_files
 from sessions_handover import _tied_job
 from sessions_pi_clone import make_clone, preflight, repo_head
 from sessions_pi_job import KILL_SECONDS, kill_tree
+from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_land, run_verdict
 from sessions_pi_models import HOME_PROVIDER, add_models_parser, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, load_models,
                                provider_spend, read_run, reconcile, runs, start_lock, state_dir, write_record)
 from sessions_store import sanitize
 
-STUB_VERBS = ('verdict', 'land', 'clean')
-NOT_BUILT = 'pi {verb} is not built yet (j240): pi run, status, stop, report and models work so far.'
 RESUME_LIMIT_COUNT = 2  # spec D6: after 2 resumes the dispatcher takes the work back to a Claude agent
 WAIT_POLL = 2.0  # spec D2: the waiter polls the record this often (seconds)
 START_POLL_SECONDS = 0.1
@@ -64,8 +63,7 @@ STOP_FORCED = 'pi stop --force'
 
 def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     """`pi` and its verbs, on sessions.py's command parser."""
-    pi = commands.add_parser('pi', help='Pi workers: run, status, stop, report, models (verdict, land, clean: not '
-                                        'built yet)')
+    pi = commands.add_parser('pi', help='Pi workers: run, status, stop, report, verdict, land, clean, models')
     verbs = pi.add_subparsers(dest='pi_verb', required=True)
     run = verbs.add_parser('run', help='start a Pi worker on a job of yours, then wait for its end')
     run.add_argument('job', help='j<id>: an open job of yours')
@@ -83,9 +81,16 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     stop.add_argument('--force', action='store_true')
     report = verbs.add_parser('report', help="a run's report, quoted as outside text")
     report.add_argument('run')
-    for verb in STUB_VERBS:
-        stub = verbs.add_parser(verb, help='not built yet')
-        stub.add_argument('rest', nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    verdict = verbs.add_parser('verdict', help="the dispatcher's review verdict on an ended run (the track record)")
+    verdict.add_argument('run')
+    verdict.add_argument('verdict', choices=VERDICTS)
+    verdict.add_argument('--note', help='one line kept with the verdict')
+    land = verbs.add_parser('land', help="merge an accepted run's branch into the project (the dispatcher)")
+    land.add_argument('run')
+    land.add_argument('--protected-ok', action='store_true', help='land changes to protected paths, each reviewed')
+    clean = verbs.add_parser('clean', help="remove a run's clone, branch, transcript and tests folder")
+    clean.add_argument('run')
+    clean.add_argument('--force', action='store_true', help="the user's terminal: drop accepted work not landed")
     add_models_parser(verbs)
 
 
@@ -102,8 +107,11 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
         return _stop(root, env, now, state, args.run, args.force)
     if args.pi_verb == 'report':
         return _report(state, args.run)
-    print(NOT_BUILT.format(verb=args.pi_verb))
-    return 1
+    if args.pi_verb == 'verdict':
+        return run_verdict(state, caller_ids(root, env), args.run, args.verdict, args.note, now)
+    if args.pi_verb == 'land':
+        return run_land(state, caller_ids(root, env), args.run, args.protected_ok, now)
+    return run_clean(state, env, args.run, args.force)
 
 
 def after_command(args: argparse.Namespace, code: int) -> int:
