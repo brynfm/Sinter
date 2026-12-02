@@ -65,12 +65,41 @@ def test_run_records_the_projects_identity_over_the_global_one(pi, tmp_path, mon
     assert authors(Path(record['clone'])) == PROJECT * 2
 
 
-def test_run_falls_back_when_the_project_has_no_identity(pi):
-    assert git(pi.project, 'config', '--list', '--show-origin').find('user.') == -1  # empty temp global, none local
+def test_run_falls_back_when_the_project_has_no_identity(pi, tmp_path, monkeypatch):
+    empty = tmp_path / 'empty-global.gitconfig'
+    empty.write_text('', encoding='utf-8')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))  # pinned: no global identity, whatever the rig set
+    assert git(pi.project, 'config', '--list', '--show-origin').find('user.') == -1
     assert pi.run(wait=True) == 0
     record = pi.record()
     assert (record['commitName'], record['commitEmail']) == FALLBACK
     assert authors(Path(record['clone'])) == FALLBACK * 2
+
+
+def test_resume_keeps_the_resumed_runs_identity(tmp_path, monkeypatch):
+    pi = Pi(tmp_path, monkeypatch, fix_rounds=0)
+    try:
+        git(pi.project, 'config', 'user.name', PROJECT[0])
+        git(pi.project, 'config', 'user.email', PROJECT[1])
+        pi.rounds([[edit('bad'), {'sample': True}], [edit('good'), {'sample': True}]])
+        assert pi.run(wait=True) == 1 and pi.record()['state'] == 'failed'
+        git(pi.project, 'config', 'user.name', OTHER[0])  # the project's identity changes between the runs
+        git(pi.project, 'config', 'user.email', OTHER[1])
+        assert pi.run(wait=True, extra=('--resume', 'j7-1')) == 0
+        second = pi.record('j7-2')
+        assert (second['commitName'], second['commitEmail']) == PROJECT
+        assert authors(Path(second['clone'])) == PROJECT * 2
+    finally:
+        pi.finish()
+
+
+@pytest.mark.parametrize('name', ['"Quoted"', 'Trailing,', 'Angle <x>', 'Two\nLines', 'Dotted.'])
+def test_run_refuses_an_identity_git_would_clean(pi, capsys, name):
+    git(pi.project, 'config', 'user.name', name)
+    git(pi.project, 'config', 'user.email', PROJECT[1])
+    capsys.readouterr()
+    assert pi.run() == 2
+    assert 'git would change' in capsys.readouterr().out and pi_state.read_run(pi.state, 'j7-1') is None
 
 
 # -- the runner forces it ---------------------------------------------------------------------------------------------
@@ -90,6 +119,16 @@ def test_runner_commits_as_the_record_not_the_clones_config(tmp_path):
     record = rig.run()
     assert record['state'] == 'done' and record['commit'] == git(rig.clone, 'rev-parse', 'HEAD')
     assert authors(rig.clone) == PROJECT * 2
+
+
+def test_runner_commits_as_the_record_over_author_and_committer_keys(tmp_path):
+    rig = RunnerRig(tmp_path, [[edit('good'), {'sample': True}]])
+    for key, value in (('author.name', OTHER[0]), ('author.email', OTHER[1]), ('committer.name', GLOBAL[0]),
+                       ('committer.email', GLOBAL[1])):
+        git(rig.clone, 'config', key, value)  # git ranks these over user.*
+    with_identity(rig, PROJECT)
+    record = rig.run()
+    assert record['state'] == 'done' and authors(rig.clone) == PROJECT * 2
 
 
 def test_runner_falls_back_for_an_old_record(tmp_path):

@@ -47,6 +47,10 @@ TIER_NOT_TRUSTED = '{name} is not trusted at tier {tier} (its tiers: {tiers}): g
 PROJECT_NOT_ALLOWED = '{name} sends code to {provider}, and {repo} is not among its projects ({projects}).'
 JOB_NOT_YOURS = '{job} is not an open job of yours: pi run takes one (sessions.py jobs lists yours).'
 NOT_THIS_PROJECT = '{repo} is not in your project {project}: run pi run from the repository of the job.'
+UNCLEAN_IDENTITY = ("The project's git {key} {value!r} is one git would change in a commit (an angle bracket, newline, "
+                    'or leading or trailing space or punctuation), so pi land could never match it: fix it, then run '
+                    'pi run again.')
+GIT_CRUD = ' .,:;<>"\\\''  # git's ident.c crud(): stripped from both ends of a name or email (with any control char)
 JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
 AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
 BUDGET_SPENT = "{provider}'s month spend ${spent:.2f} has reached its cap ${cap:.2f}: no Pi run on it this month."
@@ -250,6 +254,12 @@ def _await_runner(state: Path, run: str) -> bool:
         time.sleep(START_POLL_SECONDS)
 
 
+def _git_cleans(value: str) -> bool:
+    """True when git would store `value` changed in a commit (land compares the stored text with the record)."""
+    ends = value[:1] + value[-1:]
+    return any(mark in '<>' or ord(mark) < 32 for mark in value) or any(mark in GIT_CRUD for mark in ends)
+
+
 def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: argparse.Namespace) -> int:
     caller = _session_caller(root, env, writes=False)
     mine, _ = _mine(caller, load_session_files(caller.root))
@@ -266,6 +276,9 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
     name, email = project_identity(repo)
     if name is None or email is None:
         name, email = sessions_pi_state.FALLBACK_COMMIT_NAME, sessions_pi_state.FALLBACK_COMMIT_EMAIL
+    for key, value in (('user.name', name), ('user.email', email)):
+        if _git_cleans(value):
+            raise Refusal(UNCLEAN_IDENTITY.format(key=key, value=value))
     try:
         brief = Path(args.brief).read_bytes()
     except OSError as error:

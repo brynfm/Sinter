@@ -572,7 +572,9 @@ class _Runner:
         if not self.git('status', '--porcelain').stdout.strip():
             return 'done', NO_CHANGES
         name, email = commit_identity(self.record)  # forced: never the clone's (worker-writable) or global config
-        self.git('-c', f'user.name={name}', '-c', f'user.email={email}', 'commit', '-q', '-m',
+        forced = [('-c', f'{key}.{part}={value}') for key in ('user', 'author', 'committer')
+                  for part, value in (('name', name), ('email', email))]  # author.* / committer.* outrank user.*
+        self.git(*(word for pair in forced for word in pair), 'commit', '-q', '-m',
                  f'pi {self.run}: {title_of(str(self.record.get("title") or self.record.get("job")))}')
         self.record['commit'] = self.git('rev-parse', 'HEAD').stdout.strip()
         return 'done', ''
