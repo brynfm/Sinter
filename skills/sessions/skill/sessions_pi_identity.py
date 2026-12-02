@@ -9,7 +9,10 @@ second signal. No process lister: `_dispatch` asks on every call."""
 
 from __future__ import annotations
 
+import ntpath
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -37,6 +40,12 @@ JOB_LIST_ROOM = 64  # first buffer, in pids; grows on ERROR_MORE_DATA
 JOB_LIST_TRIES = 8
 PS = '/bin/ps'  # full path, fixed env: a worker's PATH or locale never changes the answer
 PS_SECONDS = 2
+# App execution aliases start their process outside the runner's Job Object (docs/evidence/j240-pi-live.md, case 6)
+ALIAS_FOLDER = '\\microsoft\\windowsapps'  # normalized PATH entry or file folder ends so
+APPEXECLINK = 0x8000001B  # stat.IO_REPARSE_TAG_APPEXECLINK; stat defines it on Windows only
+
+which: Callable[..., str | None] = shutil.which  # seams: tests fake an alias on any OS
+lstat: Callable[[str], Any] = os.lstat
 
 
 def _kept(source: Mapping[str, str]) -> dict[str, str]:
@@ -60,11 +69,53 @@ def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, st
     """The env of Pi and of the run's test command: ENV_KEEP from `source` (names case-insensitive on Windows), then
     the run's own keys. Nothing else: no provider keys, tokens, CLAUDE_*, ANTIGRAVITY_* or other CIDE_* (spec D4)."""
     env = _kept(source)
+    if sys.platform == 'win32' and 'PATH' in env:  # Windows: no alias folder, no empty entry
+        env['PATH'] = ';'.join(entry for entry in env['PATH'].split(';')
+                               if entry.strip().strip('"') and not alias_folder(entry))
     runs = state / RUNS_FOLDER
     env.update({RUN_ENV: run, 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
                 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper', 'GIT_CONFIG_VALUE_0': '',
                 'CIDE_PI_GUARD_CONFIG': str(runs / f'{run}.guard.json'), 'CIDE_TESTS_DIR': str(runs / f'{run}.tests')})
     return env
+
+
+def alias_folder(entry: str) -> bool:
+    """`entry`, a PATH entry or a file's folder, is the WindowsApps app execution alias folder (Windows path rules on
+    any OS)."""
+    cleaned = entry.strip().strip('"')
+    return bool(cleaned) and ntpath.normcase(ntpath.normpath(ntpath.expandvars(cleaned))).endswith(ALIAS_FOLDER)
+
+
+def _is_alias(path: str) -> bool:
+    try:
+        tag = getattr(lstat(path), 'st_reparse_tag', 0)
+    except OSError:
+        return False
+    return tag == APPEXECLINK or alias_folder(ntpath.dirname(path))
+
+
+def alias_program(command: str, path: str | None) -> str | None:
+    """Windows: the first program of `command` (as written, outer quotes off) when it is an app execution alias,
+    typed as a path or found on `path` (the dispatcher's PATH); else None. Unparsable, unresolvable, a shell builtin or
+    unreadable: None (the worker PATH drops the alias folder, so such a command fails visibly in the run)."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        tokens = shlex.split(command, posix=False)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    program = tokens[0]
+    if len(program) >= 2 and program[0] == program[-1] and program[0] in '"\'':
+        program = program[1:-1]
+    if not program:
+        return None
+    target = ntpath.expandvars(program)
+    if ('\\' in target or '/' in target or ntpath.splitdrive(target)[0]) and _is_alias(target):
+        return program
+    found = which(target, path=path)
+    return program if found is not None and _is_alias(found) else None
 
 
 @dataclass(frozen=True)
