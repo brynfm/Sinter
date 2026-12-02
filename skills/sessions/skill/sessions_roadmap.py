@@ -16,6 +16,7 @@ import sessions_projects
 import sessions_store as store
 from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
 from sessions_board import _agents_running, _stuck_job_view, _stuck_on_name, _stuck_work
+from sessions_pi_board import live_for
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
@@ -62,7 +63,7 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
                        'next': next_of.get(session, ''),
                        'stuck': status['stuck'] if status is not None else '',
                        'stuckOn': status['stuck_on'] if status is not None else None,
-                       'agents': _agents_running(running.get(session), saved.get(session))}))
+                       'agents': _agents_running(running.get(session), saved.get(session)) + live_for(session)}))
     found.sort(key=lambda item: item[2])
     found.sort(key=lambda item: item[1], reverse=True)
     found.sort(key=lambda item: item[0])
