@@ -1,8 +1,10 @@
-"""pi verdict, land, clean (spec D6, j240). verdict: the dispatcher's word on an ended run, a ledger line (the track
-record, sessions_pi_models) pinning the branch tip it judged. land: an accepted run's branch merged into the project
-it was cloned from, under the landing lock (sessions_land_state, j208); every refusal comes before any merge, a
-conflict is aborted: main is never left changed. clean: a run's clone, branch, transcript and tests folder; the
-record stays (its cost and verdict are history). Worker-chosen text (paths) = data: sanitised, after OUTSIDE.
+"""pi diff, verdict, land, clean (spec D6, j240). diff: an ended run's commit fetched into the project, diffed there
+(git never runs in the clone but as the fetch's upload-pack). verdict: the dispatcher's word on an ended run, a ledger
+line (the track record, sessions_pi_models) pinning the branch tip it judged. land: an accepted run's branch merged
+into the project it was cloned from, under the landing lock (sessions_land_state, j208); every refusal comes before any
+merge, a conflict is aborted: main is never left changed. clean: a run's clone, branch, diff refs, transcript and tests
+folder; the record stays (its cost and verdict are history). Worker-chosen text (paths, diffs) = data: sanitised,
+after OUTSIDE.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -38,6 +40,11 @@ NO_AUTOSTASH = ('-c', 'merge.autoStash=false')  # a user's autoStash would stash
 MERGE_IDENTITY = ('-c', 'user.name=CIDE pi land', '-c', 'user.email=pi-land@cide.invalid')  # only a repo with none
 IN_PROGRESS = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')  # in the git dir
 DIRTY_SHOWN = 5  # main's changed paths named in DIRTY
+FETCH = ('fetch', '--quiet', '--no-tags', '--no-recurse-submodules')
+HEX_COMMIT = re.compile('[0-9a-f]{40}([0-9a-f]{24})?')  # a full sha-1 or sha-256: never an option or a rev expression
+DIFF_REF = 'refs/pi/{run}'  # pi diff's copy of the run's commit in the project
+DIFF_FLAGS = ('--no-ext-diff', '--no-textconv', '--no-color')  # the project's own config; no diff driver runs
+NEWLINE = chr(10)
 REFUSED = 1
 
 NO_SUCH_RUN = 'No Pi run {run} on this machine (pi status lists them).'
@@ -45,8 +52,11 @@ NOT_DISPATCHER = '{run} was started by another session: only its dispatcher give
 STILL_RUNNING = '{run} is still running: pi status {run} shows it; wait for its end, or pi stop {run}.'
 ACCEPT_NEEDS_DONE = '{run} ended {state}: only a done run can be accepted (rejected is recorded on any ended run).'
 VERDICT_SAVED = 'Verdict on {run}: {verdict} ({model}, {tier}){pinned}; pi models shows the track record.'
-CLONE_GONE = "{run}'s clone {clone} is gone or is not under {work}: nothing to land."
-REPO_GONE = "{run}'s project {repo} is not a folder: nothing to land into."
+CLONE_GONE = "{run}'s clone {clone} is gone or is not under {work}: nothing to {what}."
+REPO_GONE = "{run}'s project {repo} is not a folder: nothing to {what}."
+DIFF_HEAD = ("Pi run {run}: {ref} = {commit} ({pinned}), no checkout. git diff {base} {commit} in {repo}, the worker's "
+             'code ' + OUTSIDE + ':')
+PIN_GONE = '{run}: {commit} ({pinned}) is not on {branch} in its clone any more: nothing to show.'
 NO_VERDICT = 'NO_VERDICT {run}: no verdict yet. Review it, then pi verdict {run} accepted.'
 REJECTED = 'REJECTED {run}: its latest verdict is rejected: nothing to land.'
 DIRTY = 'DIRTY {repo}: {why}. Commit or stash it, then land again.'
@@ -161,6 +171,81 @@ def _tip(folder: Path, ref: str) -> str | None:
     ran = run_git(folder, 'rev-parse', '--verify', '--quiet', ref + '^{commit}')
     tip = _out(ran)
     return tip if ran.returncode == 0 and tip else None
+
+
+def _places(state: Path, run: str, record: Mapping[str, Any], what: str) -> tuple[Path, tuple[Path, str]]:
+    """(the project, (the clone, the branch)) of a run; Refusal when either is gone."""
+    where = _where(state, run, record)
+    if where is None:
+        raise Refusal(CLONE_GONE.format(run=run, clone=record.get('clone'), work=state / 'work', what=what))
+    main = Path(str(record.get('repo') or ''))
+    if not main.is_absolute() or not main.is_dir():
+        raise Refusal(REPO_GONE.format(run=run, repo=main, what=what))
+    return main, where
+
+
+# -- pi diff --------------------------------------------------------------------------------------------------------
+
+
+def run_diff(state: Path, run: str, now: datetime) -> int:
+    """`pi diff RUN` (N7): the commit a review judges (the latest verdict's pin, else the run's own commit, else its
+    branch tip) fetched from the clone into the project as refs/pi/<run>, no checkout; then `git diff --stat` and the
+    diff base..commit in the project, no external diff or textconv. Git runs in the clone only as the fetch's
+    upload-pack: the clone's config is the worker's to write, and diff, log or status there would run its commands."""
+    view = read_run(state, run)
+    if view is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    view = _settled(state, view, now)
+    main, (clone, branch) = _places(state, run, view.record, 'show')
+    try:
+        return _diff(state, run, view.record, main, clone, branch)
+    except LandError as error:
+        print(error)
+        return error.code
+
+
+def _diff(state: Path, run: str, record: Mapping[str, Any], main: Path, clone: Path, branch: str) -> int:
+    ref = DIFF_REF.format(run=run)
+    fetched = run_git(main, *FETCH, '--no-write-fetch-head', str(clone), f'+refs/heads/{branch}:{ref}')
+    tip = _tip(main, ref) if fetched.returncode == 0 else None
+    if tip is None:
+        raise LandError(2, f'git fetch of {branch} from {clone} failed: {_err(fetched) or "no commit fetched"}')
+    commit, pinned = _pinned(state, run, record, tip)
+    if _tip(main, commit) != commit:  # not fetched: the branch no longer holds it
+        print(PIN_GONE.format(run=run, commit=commit, pinned=pinned, branch=branch))
+        return REFUSED
+    if commit != tip and run_git(main, 'update-ref', ref, commit).returncode != 0:
+        raise LandError(2, f'git update-ref {ref} in {main} failed')
+    base = _diff_base(main, record, commit)
+    shown = [run_git(main, 'diff', *DIFF_FLAGS, *extra, base, commit, '--') for extra in (('--stat',), ())]
+    for ran in shown:
+        if ran.returncode != 0:
+            raise LandError(2, f'git diff {base} {commit} in {main} failed: {_err(ran)}')
+    print(DIFF_HEAD.format(run=run, ref=ref, commit=commit, pinned=pinned, base=base, repo=main))
+    text = NEWLINE.join(bytes(ran.stdout or b'').decode('utf-8', errors='replace').rstrip(NEWLINE) for ran in shown)
+    for line in sanitize(text).split(NEWLINE):
+        print('> ' + line)
+    return 0
+
+
+def _pinned(state: Path, run: str, record: Mapping[str, Any], tip: str) -> tuple[str, str]:
+    """(the commit to show, where it comes from). A value that is no full hex id is passed over: never git's."""
+    verdict = _verdicts(state).get(run) or {}
+    for value, pinned in ((verdict.get('commit'), 'the verdict pin'), (record.get('commit'), "the run's commit")):
+        if isinstance(value, str) and HEX_COMMIT.fullmatch(value):
+            return value, pinned
+    return tip, 'the branch tip'
+
+
+def _diff_base(main: Path, record: Mapping[str, Any], commit: str) -> str:
+    """The run's base (the project's HEAD it was cloned at), else the merge base with the project's HEAD."""
+    base = record.get('base')
+    if isinstance(base, str) and HEX_COMMIT.fullmatch(base) and _tip(main, base) == base:
+        return base
+    found = run_git(main, 'merge-base', 'HEAD', commit)
+    if found.returncode != 0 or not _out(found):
+        raise LandError(2, f'{commit} has no history in common with {main}: nothing to diff against')
+    return _out(found)
 
 
 # -- pi verdict -----------------------------------------------------------------------------------------------------
@@ -309,12 +394,7 @@ def run_land(state: Path, caller: Collection[str], run: str, protected_ok: bool,
     if verdict.get('verdict') != 'accepted':
         print(REJECTED.format(run=run))
         return REFUSED
-    where = _where(state, run, view.record)
-    if where is None:
-        raise Refusal(CLONE_GONE.format(run=run, clone=view.record.get('clone'), work=state / 'work'))
-    main = Path(str(view.record.get('repo') or ''))
-    if not main.is_absolute() or not main.is_dir():
-        raise Refusal(REPO_GONE.format(run=run, repo=main))
+    main, where = _places(state, run, view.record, 'land into')
     try:
         with land_lock(common_dir(main), LAND_COMMAND, now):
             return _land(state, run, view.record, main, where, verdict, protected_ok, now)
@@ -335,8 +415,7 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if before is None:  # an unborn branch: nothing to merge into
         print(LAND_FAILED.format(branch=branch, target=target, detail=f'{target} has no commit yet'))
         return REFUSED
-    fetched = run_git(main, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', str(clone),
-                      'refs/heads/' + branch)
+    fetched = run_git(main, *FETCH, str(clone), 'refs/heads/' + branch)
     tip = _tip(main, 'FETCH_HEAD') if fetched.returncode == 0 else None
     if tip is None:
         raise LandError(2, f'git fetch of {branch} from {clone} failed: {_err(fetched) or "no commit fetched"}')
@@ -485,6 +564,20 @@ def _drop_branch(record: Mapping[str, Any], branch: str, force: bool) -> str | N
     return f'branch {branch} in {repo}'
 
 
+def _drop_diff_ref(record: Mapping[str, Any], run: str) -> str | None:
+    """pi diff's refs/pi/<run> in the project, when there. Returns what was done, or None when there is none."""
+    repo, ref = Path(str(record.get('repo') or '')), DIFF_REF.format(run=run)
+    if not repo.is_absolute() or not repo.is_dir():
+        return None
+    try:
+        if _tip(repo, ref) is None:
+            return None
+        ran = run_git(repo, 'update-ref', '-d', ref)
+    except LandError as error:
+        return f'kept {ref} in {repo}: {_one_line(error)}'
+    return f'{ref} in {repo}' if ran.returncode == 0 else f'kept {ref} in {repo}: {_err(ran)}'
+
+
 def _transcripts(state: Path, record: Mapping[str, Any], run: str) -> list[Path]:
     """The run's Pi session files: `*_<session>.jsonl` in its session folder, when that lies under {pi_state}."""
     folder, session = record.get('sessionDir'), record.get('session') or f'cide-{run}'
@@ -540,6 +633,10 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
             removed.append(CLONE_KEPT.format(clone=clone, work=state / 'work'))
     if isinstance(branch, str) and BRANCH.fullmatch(branch):
         dropped = _drop_branch(view.record, branch, force)
+        if dropped is not None:
+            removed.append(dropped)
+    for other in group:
+        dropped = _drop_diff_ref(view.record, other.run)
         if dropped is not None:
             removed.append(dropped)
     for path in _transcripts(state, view.record, run):
