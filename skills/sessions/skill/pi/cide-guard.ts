@@ -5,6 +5,7 @@
 // which the runner counts (D2). Must be the only tool_call handler (run Pi with -ne): a later one could change the path.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const UNAVAILABLE = "CIDE guard unavailable";
@@ -21,7 +22,11 @@ function readConfig(): GuardConfig | undefined {
     const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (typeof parsed !== "object" || parsed === null) return undefined;
     const record = parsed as Record<string, unknown>;
-    const complete = CONFIG_KEYS.every((key) => typeof record[key] === "string" && record[key] !== "");
+    // absolute only: a relative python or guard would resolve against PATH or the clone (cwd), which the worker writes
+    const complete = CONFIG_KEYS.every((key) => {
+      const value = record[key];
+      return typeof value === "string" && isAbsolute(value);
+    });
     return complete ? (record as GuardConfig) : undefined;
   } catch {
     return undefined;

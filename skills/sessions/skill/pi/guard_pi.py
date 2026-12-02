@@ -11,6 +11,7 @@ Fail closed: doubt -> deny; any exception -> block, reason starting UNAVAILABLE 
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -35,6 +36,8 @@ WRITE_TOOLS = frozenset({'write', 'edit'})
 # Globs fd/rg match as paths (P0). grep `pattern` is a content regex passed after `--` (grep.js): not a path.
 PATH_PATTERN_KEYS = {'find': ('pattern',), 'grep': ('glob',)}
 HIDDEN_NAMES = frozenset({'.git', '.pi'})
+BRACES = re.compile('[{]([^{}]*)[}]')  # innermost {a,b}: rg expands it, fnmatch does not
+BRACE_FORMS_MAX = 64
 HIDDEN_SHORT_STEMS = ('git~', 'pi~')  # 8.3 aliases: GIT~1, PI~1
 DEVICE_NAMES = frozenset({'con', 'prn', 'aux', 'nul', 'conin$', 'conout$'})
 DEVICE_DIGITS = '0123456789' + chr(0xB9) + chr(0xB2) + chr(0xB3)  # COM1, COM superscript one..three
@@ -76,6 +79,8 @@ def _allowed_path(payload: Any, clone: str, brief: str, windows: bool) -> str:
     _check_raw(raw)
     joined = os.path.join(root, raw)
     _check_drive(joined, root, windows)
+    if windows:
+        _check_drive_names(raw)
     resolved = _settle(joined, windows)
     names = _names_inside(resolved, root, windows)
     for name in names:
@@ -113,6 +118,34 @@ def _check_pattern(key: str, value: Any) -> None:
         raise Denied(f'{key} holds a control, format or non-ASCII space character')
     if '..' in value or DRIVE.search(value) or value[:1] in ('/', BACKSLASH):
         raise Denied(f'{key} must stay inside the search folder: no "..", drive or leading separator')
+    if any(_may_name_hidden(form.lstrip('!')) for form in _brace_forms(value)):
+        raise Denied(f'{key} could match .git or .pi: name files (e.g. "*.py") and give the folder as path')
+
+
+def _may_name_hidden(glob: str) -> bool:
+    """rg --glob overrides ignore rules and Pi passes --hidden: a glob that matches the .git or .pi folder makes rg
+    search it. A folder is entered only when its own path matches, so a middle `**` never names one; a last `**`
+    (`src/**`) or any other name that fnmatch-matches .git or .pi (casefold; rg's `[^` = fnmatch's `[!`) does."""
+    names = [name for name in glob.replace(BACKSLASH, '/').split('/') if name]
+    if names and names[-1] == '**':
+        return True
+    return any(fnmatch.fnmatchcase(hidden, name.casefold().replace('[^', '[!'))
+               for name in names if name != '**' for hidden in HIDDEN_NAMES)
+
+
+def _brace_forms(glob: str) -> list[str]:
+    """Every alternative of rg's {a,b} groups, nested ones too."""
+    pending, forms = [glob], []
+    while pending:
+        form = pending.pop()
+        group = BRACES.search(form)
+        if group is None:
+            forms.append(form)
+        else:
+            pending.extend(form[:group.start()] + choice + form[group.end():] for choice in group.group(1).split(','))
+        if len(pending) + len(forms) > BRACE_FORMS_MAX:
+            raise Denied('glob has too many {a,b} alternatives')
+    return forms
 
 
 def _check_raw(raw: str) -> None:
@@ -149,6 +182,13 @@ def _check_drive(joined: str, root: str, windows: bool) -> None:
     drive = os.path.splitdrive(_strip_verbatim(joined))[0]
     if _fold(drive, True) != _fold(os.path.splitdrive(root)[0], True):
         raise Denied('path is on another drive or share')
+
+
+def _check_drive_names(raw: str) -> None:
+    """ntpath reads `x:` at the start of a later name as a drive (`src/x:stream` resolves outside): say so."""
+    for name in os.path.splitdrive(_strip_verbatim(raw))[1].replace('/', BACKSLASH).split(BACKSLASH):
+        if DRIVE.match(name):
+            raise Denied(f'{name!r}: a one-letter name before ":" reads as a drive on Windows; name the file plainly')
 
 
 def _settle(path: str, windows: bool) -> str:
