@@ -76,7 +76,8 @@ def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, st
     runs = state / RUNS_FOLDER
     env.update({RUN_ENV: run, 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
                 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper', 'GIT_CONFIG_VALUE_0': '',
-                'CIDE_PI_GUARD_CONFIG': str(runs / f'{run}.guard.json'), 'CIDE_TESTS_DIR': str(runs / f'{run}.tests')})
+                'CIDE_PI_GUARD_CONFIG': str(runs / f'{run}.guard.json'), 'CIDE_TESTS_DIR': str(runs / f'{run}.tests'),
+                'PYTHONDONTWRITEBYTECODE': '1'})  # test runs leave no __pycache__ in the clone for the runner to commit
     return env
 
 
