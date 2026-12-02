@@ -29,9 +29,11 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
      folders would be left with no session (refused otherwise).
    - Reads only. Exit 1 when refused; each refusal names party and fix (source running, grant, parked, agents
      running, asks over cap, stuck hold, open plan batch, name taken). Fix -> dry run again.
-   - Output order: `readiness:`, `tabs:`, `database:`, `role:`, `files:` (unified diffs, mentions left as is, spaces
-     emptied), `prompts:` (never acted on: coordinator notebook lines to update, each source's handoff note path),
-     `first window:`, `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below).
+   - Output order: `readiness:`, `tabs:`, `database:`, `role:`, `files:` (unified diffs, spaces emptied, mentions
+     left as is: session references per line, plain-word uses one count line per name; `<path>: not tracked, ...` for
+     a file git does not track), `prompts:` (never acted on: coordinator notebook lines to update, each source's
+     handoff note path), `first window:`, `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below). Refused:
+     no id, last line `plan id: none until <reason>`.
 3. Show user the plan. Then `tabs:` lines, in printed order (waiter first):
    - `have SFX rewrite its handoff note, then close it (<status>)`: user asks SFX in its tab, then closes it.
    - `(SFX has no handoff note)` / `(SFX's handoff note is older than its last activity)`: have it write one first.
@@ -46,7 +48,8 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
    - File not written (changed since plan, I/O): merge stands; run printed dry run again (`already merged into this
      session: ... (files only)`), apply its new plan, before the rename of step 7: after it the target's old name is
      no party.
-5. Commit what apply lists under `commit the changed files (the merge commits none):`, per repository, by pathspec.
+5. Commit what apply lists under `commit the changed files (the merge commits none):`, per repository, by pathspec;
+   `not tracked, nothing to commit` lines: nothing to do.
 6. `sessions.py merge --check`: every merge record: orphans, open counts now vs at merge, rename pending, mentions
    left, each source's stored note, wait, doing, stuck line, set-aside jobs; running merged conversations; spaces
    with no session. Exit 1 (orphan, running merged conversation) -> fix first. Board shows

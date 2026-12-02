@@ -313,7 +313,19 @@ def test_asks_carried_ids_kept(conn):
     lines, record, carried = run_fold(conn, target, source)
     assert [r['id'] for r in conn.execute('SELECT id FROM asks WHERE session = ? ORDER BY id', (target,))] == [1, 2, 3]
     assert record['ask_map'] == {} and carried == {2: 2, 3: 3}
-    assert 'SFX: asks 2, 3 carried, ids kept' in lines
+    assert 'SFX: asks 2 carried (2 open), ids kept: 2, 3' in lines
+
+
+def test_asks_line_counts_the_open_ones(conn):
+    """j238 fix 4: an ask with the user's answer recorded is carried but no longer open."""
+    target, source = parties(conn)
+    for number in (268, 269, 270):
+        ask(conn, source, number)
+    for number in (268, 270):
+        conn.execute('INSERT INTO ask_answers (session, id, text, at, by) VALUES (?, ?, ?, ?, ?)',
+                     (source, number, 'Yes.', STAMP, 'coordinator'))
+    lines, _, _ = run_fold(conn, target, source)
+    assert 'SFX: asks 3 carried (1 open), ids kept: 268, 269, 270' in lines
 
 
 def test_ask_renumbered_only_on_clash(conn):

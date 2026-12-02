@@ -152,7 +152,7 @@ def test_check_lists_mentions_and_emptied_space(tmp_path, monkeypatch, capsys):
     merged(tmp_path, monkeypatch, capsys, '--name', 'sound design', spaces=True)
     code, lines = check(tmp_path, capsys)
     assert code == 0, lines
-    assert '  mention, left as is: CLAUDE.md:1' in lines  # the retired name sound
+    assert '  sound: 1 plain-word use in 1 file left as is' in lines  # the retired name sound, CLAUDE.md:1 (j238)
     assert not any('CLAUDE.md:2' in line for line in lines), lines  # part of the new name: no leftover
     assert 'space Audio: no session left' in lines
 

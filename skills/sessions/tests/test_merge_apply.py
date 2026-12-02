@@ -5,6 +5,7 @@ real transaction scope runs; every path sits in the test's temp folder."""
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -696,7 +697,50 @@ def test_manifest_and_undo_text(tmp_path, monkeypatch, capsys):
     assert undo[2].startswith(f'  3. copy each file in {backup}/pre-merge-{target}-{STAMP}/ back')
     assert 'manifest' in undo[2] and 'post' in undo[2]
     commit = lines[lines.index('commit the changed files (the merge commits none):') + 1]
-    assert commit == f'  {project(tmp_path).as_posix()}: .claude/rules/audio.md, CLAUDE.md'
+    assert commit == f'  {project(tmp_path).as_posix()}: .claude/rules/audio.md, CLAUDE.md'  # no repository
+
+
+def git_board(root):
+    """The board a git repository: CLAUDE.md tracked (in the index), audio.md excluded by .git/info/exclude, the
+    agreement untracked. Git runs in the test's temp root only."""
+    folder = project(root)
+    claude, audio = two_files(root)
+    for words in (('init', '-q'), ('add', 'CLAUDE.md')):
+        subprocess.run(['git', *words], cwd=folder, check=True, capture_output=True)
+    (folder / '.git' / 'info' / 'exclude').write_bytes(b'.claude/rules/audio.md' + bytes([10]))
+    return claude, audio
+
+
+def test_commit_advice_names_only_tracked_files(tmp_path, monkeypatch, capsys):
+    """j238 fix 2: a changed file git does not track (untracked or ignored) has nothing to commit."""
+    board(tmp_path, monkeypatch)
+    git_board(tmp_path)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    at = lines.index('commit the changed files (the merge commits none):')
+    assert lines[at + 1:] == [f'  {project(tmp_path).as_posix()}: CLAUDE.md',
+                              '.claude/rules/audio.md: not tracked, nothing to commit']
+
+
+def test_dry_run_names_files_with_nothing_to_commit(tmp_path, monkeypatch, capsys):
+    board(tmp_path, monkeypatch)
+    git_board(tmp_path)
+    code, lines = run(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert '  .claude/rules/audio.md: not tracked, nothing to commit' in lines
+    assert not any(line.endswith('CLAUDE.md: not tracked, nothing to commit') for line in lines)
+
+
+def test_wrapped_bullet_applied_as_planned(tmp_path, monkeypatch, capsys):
+    """j238 fix 1: apply writes the continuation lines' rename the dry run showed (the plan id covers it)."""
+    folder = board(tmp_path, monkeypatch)
+    claude = folder / 'CLAUDE.md'
+    lf = bytes([10])
+    claude.write_bytes(b'- Audible events -> SFX session:' + lf + b'  send SFX one line per event.' + lf)
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    assert claude.read_bytes() == (b'- Audible events -> effects session:' + lf
+                                   + b'  send effects one line per event.' + lf)
 
 
 # -- the coordinator, names, the dashboard --------------------------------------------------------------------------

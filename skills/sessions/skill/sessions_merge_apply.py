@@ -27,7 +27,7 @@ from sessions_files import _claim, _reading, _writing, write_atomic
 from sessions_coordination import agreement_lock
 from sessions_directory import build_directory, Caller, _session_caller
 from sessions_merge import _counts, MergePlan, plan_merge, _record_names
-from sessions_merge_files import FileChange
+from sessions_merge_files import FileChange, not_tracked, not_tracked_lines
 from sessions_merge_fold import fold_source
 from sessions_merge_proof import db_proof
 from sessions_merge_text import ALREADY, first_prompt, read_facts, SNAPSHOT_STAMP
@@ -99,7 +99,7 @@ def apply_merge(root: Path, env: Mapping[str, str], now: datetime, args: argpars
     transcript = find_transcript(config_root(env), caller.session_id)
     if (read_title(transcript, caller.session_id) if transcript else None) != plan.new_name:
         lines.append(RENAME.format(new=plan.new_name))
-    lines += ([] if rerun else [OLDER]) + _undo(caller.root, snapshot) + _commits(written)
+    lines += ([] if rerun else [OLDER]) + _undo(caller.root, snapshot) + _commits(caller.root, written)
     print('\n'.join(lines))
     return 1 if any(not line.startswith('manifest') for line in problems) else 0
 
@@ -404,9 +404,13 @@ def _undo(root: Path, snapshot: _Snapshot) -> list[str]:
             *(RENAMES_KEPT.format(path=path) for path in kept)]
 
 
-def _commits(written: list[FileChange]) -> list[str]:
+def _commits(root: Path, written: list[FileChange]) -> list[str]:
+    """COMMIT per repository for the written files git tracks; NOT_TRACKED for the rest (j238 fix 2)."""
+    untracked = not_tracked(written)
     by_repository: dict[str, list[str]] = {}
     for change in written:
-        by_repository.setdefault(change.repository.as_posix(), []).append(_relative(change.repository, change.path))
-    return [COMMIT, *(f'  {repository}: {", ".join(sorted(paths))}' for repository, paths in by_repository.items())] \
-        if written else []
+        if change not in untracked:
+            by_repository.setdefault(change.repository.as_posix(), []).append(
+                _relative(change.repository, change.path))
+    advice = [COMMIT, *(f'  {repository}: {", ".join(sorted(paths))}' for repository, paths in by_repository.items())]
+    return (advice if by_repository else []) + not_tracked_lines(root, untracked)

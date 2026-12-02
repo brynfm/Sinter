@@ -246,9 +246,17 @@ def test_a_clashing_ask_is_shown_renumbered(tmp_path, monkeypatch):
     project's last id, as the fold does (T8 review m5)."""
     board(tmp_path, monkeypatch, asks={'effects': [2], 'SFX': [2, 3], 'VFX': [4]})
     lines = plan(tmp_path).reference_lines
-    assert 'SFX: asks 3 carried, ids kept' in lines
+    assert 'SFX: asks 1 carried (1 open), ids kept: 3' in lines
     assert 'SFX: ask 2 renumbered 5 (the target holds an ask 2)' in lines
-    assert 'VFX: asks 4 carried, ids kept' in lines
+    assert 'VFX: asks 1 carried (1 open), ids kept: 4' in lines
+
+
+def test_asks_line_counts_the_open_ones(tmp_path, monkeypatch):
+    """j238 fix 4: ids are no count; an answered ask is carried, not open."""
+    folder = board(tmp_path, monkeypatch, asks={'effects': [1], 'SFX': [268, 269], 'VFX': [4]})
+    with sessions._writing(folder) as conn:
+        store.put_answer(conn, SID_B, 268, 'Yes.', AT, 'coordinator')
+    assert 'SFX: asks 2 carried (1 open), ids kept: 268, 269' in plan(tmp_path).reference_lines
 
 
 def test_an_untitled_source_records_no_id_start_name(tmp_path, monkeypatch):
