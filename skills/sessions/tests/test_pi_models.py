@@ -198,3 +198,13 @@ def test_models_budget_nan_refused(state, probe, capsys):
     """M2.2: `--monthly-usd nan` would never stop a run."""
     assert pi('budget', 'anthropic', '--monthly-usd', 'nan', '--fix-rounds', '2') == 2
     assert not (state / 'models.json').exists() or load_models(state).budgets == {}
+
+
+def test_usd_shows_small_values_exactly():
+    usd = sessions_pi_models._usd
+    assert usd(None) == 'none'
+    assert usd(3) == '3.00'
+    assert usd(0) == '0.00'
+    assert usd(100) == '100.00'
+    assert usd(0.001) == '0.001'
+    assert usd(0.00194598) == '0.001946'
