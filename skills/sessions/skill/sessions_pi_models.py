@@ -260,7 +260,9 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path) -> i
 
 
 def _usd(value: float | None) -> str:
-    return 'none' if value is None else f'{value:.2f}'
+    if value is None:
+        return 'none'
+    return f'{value:.4g}' if 0 < value < 0.01 else f'{value:.2f}'
 
 
 def _budget_text(budget: Budget) -> str:
