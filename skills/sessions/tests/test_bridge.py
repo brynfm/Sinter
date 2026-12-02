@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 RULES = Path('.agents') / 'rules'
 ALWAYS = RULES / 'cide-claude-md.md'
 MARK = re.compile(r'^<!-- cide bridge: generated; source sha256 [0-9a-f]{64} -->$', re.MULTILINE)
+BACKSLASH = chr(92)
 
 
 def git(folder, *args):
@@ -120,8 +121,8 @@ def test_outside_a_git_repository_refuses(tmp_path, capsys):
 @pytest.mark.parametrize('pattern', sessions_bridge.DROP_PATTERNS)
 def test_each_drop_pattern_drops_its_wrapped_bullet(tmp_path, capsys, pattern):
     folder = repo()
-    put(folder, 'CLAUDE.md', f'- keep me\n- then run {pattern} for it\n  WrappedTail of that bullet\n- also keep\n'
-                             f'A line with {pattern} alone.\nPlain kept line.\n')
+    put(folder, 'CLAUDE.md', f'- keep me\n- then run {pattern} for it\n  WrappedTail of that bullet\n- also keep\n\n'
+                             f'A line with {pattern} alone.\n\nPlain kept line.\n')
     assert bridge(tmp_path) == 0
     assert 'CLAUDE.md: 3 lines dropped' in capsys.readouterr().out
     assert bridge(tmp_path, '--apply') == 0
@@ -138,6 +139,33 @@ def test_a_match_on_a_continuation_line_drops_the_whole_bullet_and_its_sub_bulle
     body = read(folder, ALWAYS).split('# From CLAUDE.md', 1)[1]
     assert 'HeadWord' not in body and 'SubBullet' not in body and 'git push' not in body
     assert 'next kept' in body
+
+
+@pytest.mark.parametrize('text, gone', [
+    ('- After each job, commit by pathspec, then git\n  push origin main so the work PC pulls.\n', 'pathspec'),
+    ('- Then `python cide.py\n  install --machine home` on this machine.\n', 'on this machine'),
+    ('Before you finish, always push your work with\n`git push`.\n', 'always push your work'),
+    ('- run git -C . push origin main\n  when done\n', 'when done'),
+])
+def test_a_pattern_split_by_a_wrap_drops_its_whole_block(tmp_path, capsys, text, gone):
+    folder = repo()
+    put(folder, 'CLAUDE.md', f'{text}\nKeptTail paragraph.\n')
+    assert bridge(tmp_path) == 0
+    assert 'CLAUDE.md: 2 lines dropped' in capsys.readouterr().out
+    assert bridge(tmp_path, '--apply') == 0
+    body = read(folder, ALWAYS).split('# From CLAUDE.md', 1)[1]
+    assert gone not in body and 'push' not in body and 'install' not in body
+    assert 'KeptTail paragraph.' in body
+
+
+def test_a_generator_change_makes_an_existing_output_stale(tmp_path, capsys, monkeypatch):
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    current = sessions_bridge.FORMAT
+    monkeypatch.setattr(sessions_bridge, 'FORMAT', current - 1)
+    assert bridge(tmp_path, '--apply') == 0
+    monkeypatch.setattr(sessions_bridge, 'FORMAT', current)
+    assert sessions_bridge.bridge_state(folder) == 'stale'
 
 
 def test_frontmatter_is_dropped_from_the_body(tmp_path, capsys):
@@ -199,6 +227,26 @@ def test_each_paths_form_is_read(tmp_path, capsys, front):
     assert 'globs: "a/**,*.py"\n' in read(folder, RULES / 'cide-p.md')
 
 
+@pytest.mark.parametrize('pattern', ['src' + BACKSLASH + '*.ts', 'a{b,c', 'a"b'])
+def test_a_glob_a_globs_line_cannot_carry_refuses_naming_its_rule_file(tmp_path, capsys, pattern):
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    put(folder, '.claude/rules/web.md', f'---\npaths:\n  - {pattern}\n---\nWeb.\n')
+    before = tree(folder)
+    assert bridge(tmp_path, '--apply') == 2
+    assert '.claude/rules/web.md' in capsys.readouterr().out
+    assert tree(folder) == before
+
+
+def test_a_root_claude_md_with_paths_stays_in_the_always_on_file(tmp_path, capsys):
+    folder = repo()
+    put(folder, 'CLAUDE.md', '---\npaths:\n  - src/**\n---\nRootRule.\n')
+    assert bridge(tmp_path, '--apply') == 0
+    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['cide-claude-md.md']
+    body = read(folder, ALWAYS).split('# From CLAUDE.md', 1)[1]
+    assert 'RootRule.' in body and 'paths' not in body
+
+
 def test_nested_braces_expand():
     assert sessions_bridge.expand_braces('a/{b,c/{d,e}}.md') == ['a/b.md', 'a/c/d.md', 'a/c/e.md']
     assert sessions_bridge.expand_braces('plain/*.py') == ['plain/*.py']
@@ -215,6 +263,27 @@ def test_an_unmarked_cide_file_refuses_and_nothing_is_written(tmp_path, capsys):
     assert bridge(tmp_path, '--apply') == 2
     assert 'cide-mine.md' in capsys.readouterr().out
     assert tree(folder) == before
+
+
+def test_a_marker_quoted_off_its_line_does_not_make_a_file_owned(tmp_path, capsys):
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    quoted = sessions_bridge.MARKER.format(sha='0' * 64)
+    put(folder, '.agents/rules/cide-notes.md', f'# My notes\nThe bridge marks its files so:\n{quoted}\n')
+    before = tree(folder)
+    assert bridge(tmp_path, '--apply') == 2
+    assert 'cide-notes.md' in capsys.readouterr().out
+    assert tree(folder) == before
+
+
+def test_the_marker_is_the_first_line_after_the_frontmatter(tmp_path, capsys):
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    put(folder, '.claude/rules/web.md', '---\npaths: src/**\n---\nWeb.\n')
+    assert bridge(tmp_path, '--apply') == 0
+    for name in ('cide-claude-md.md', 'cide-web.md'):
+        lines = read(folder, RULES / name).splitlines()
+        assert MARK.fullmatch(lines[lines.index('---', 1) + 1]), name
 
 
 def test_a_marked_file_whose_source_is_gone_is_removed_and_other_files_stay(tmp_path, capsys):
@@ -249,6 +318,19 @@ def test_apply_adds_the_exclude_line_once_and_stages_nothing(tmp_path, capsys):
     assert lines.count(sessions_bridge.EXCLUDE_LINE) == 1 and '*.log' in lines
     assert git(folder, 'status', '--porcelain', '--', '.agents') == ''
     assert git(folder, 'diff', '--cached', '--name-only') == ''
+
+
+def test_a_leftover_temp_file_is_excluded_and_removed_by_the_next_apply(tmp_path, capsys):
+    folder = repo()
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    assert bridge(tmp_path, '--apply') == 0
+    put(folder, '.agents/rules/cide-claude-md.md.bridge-tmp', 'half written\n')
+    assert git(folder, 'status', '--porcelain', '--untracked-files=all', '--', '.agents') == ''
+    capsys.readouterr()
+    assert bridge(tmp_path) == 0
+    assert re.search(r'remove\s+\.agents/rules/cide-claude-md\.md\.bridge-tmp', capsys.readouterr().out)
+    assert bridge(tmp_path, '--apply') == 0
+    assert sorted(path.name for path in (folder / RULES).iterdir()) == ['cide-claude-md.md']
 
 
 def test_in_a_worktree_the_exclude_line_goes_to_the_common_git_dir(tmp_path, capsys, monkeypatch):
@@ -316,6 +398,14 @@ def test_join_prints_the_missing_then_stale_line(board, tmp_path, capsys):
     assert ag(tmp_path, 'join', '--role', ROLE) == 0
     out = capsys.readouterr().out
     assert (f'rules bridge missing: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
+            in out.splitlines())
+    git(board, 'init', '-q')
+    assert bridge(tmp_path, '--apply') == 0
+    put(board, 'CLAUDE.md', 'Acme rules, edited.\n')
+    capsys.readouterr()
+    assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    out = capsys.readouterr().out
+    assert (f'rules bridge stale: a Claude session runs sessions.py bridge --apply in {board.as_posix()}'
             in out.splitlines())
 
 
