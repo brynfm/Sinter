@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import sessions_pi_identity
 import sessions_pi_job
 import sessions_pi_models
 import sessions_pi_runner as runner
@@ -225,7 +226,7 @@ def test_runner_flags():
     assert runner.runner_flags(False) == DETACHED_PROCESS | sessions_pi_job.NEW_PROCESS_GROUP
     assert runner.runner_flags(True) == runner.runner_flags(False) | sessions_pi_job.BREAKAWAY_FROM_JOB
     assert not runner.runner_flags(True) & NO_WINDOW  # Win32 ignores it beside DETACHED_PROCESS [I5]
-    assert isinstance(sessions_pi_job.breakaway_allowed(), bool)
+    assert sessions_pi_job.job_stance() in (sessions_pi_job.FREE, sessions_pi_job.BREAKAWAY, sessions_pi_job.TRAPPED)
 
 
 def test_pi_cli_version_gate(tmp_path, monkeypatch):
@@ -539,19 +540,26 @@ time.sleep(120)
 '''
 
 
+def launch_from_parent(rig, tmp_path, env=None):
+    """A parent process calls launch() on the rig's run, then sleeps; returns it and the file it writes on return."""
+    parent_script, launched = tmp_path / 'parent.py', tmp_path / 'launched'
+    parent_script.write_text(PARENT, encoding='utf-8')
+    parent = subprocess.Popen([sys.executable, str(parent_script), str(rig.driver.parent / 'seams.json'),
+                               str(rig.driver), str(rig.state), RUN, str(launched)], env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=QUIET)
+    return parent, launched
+
+
 def test_runner_survives_launcher_parent_kill(tmp_path):
     """Parent-id kill only: the process that called launch() is killed by pid; the runner, started detached by the
     launcher (which has exited), runs on to done. Claude Code's own stop of its background Bash call is proved by P0
     and L1 [m9]."""
     rig = Rig(tmp_path, [[{'sleep': 2}, edit('good'), {'sample': True}]])
-    parent_script, launched = tmp_path / 'parent.py', tmp_path / 'launched'
-    parent_script.write_text(PARENT, encoding='utf-8')
-    parent = subprocess.Popen([sys.executable, str(parent_script), str(rig.driver.parent / 'seams.json'),
-                               str(rig.driver), str(rig.state), RUN, str(launched)],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              creationflags=QUIET)
+    parent, launched = launch_from_parent(rig, tmp_path)
     try:
         rig.wait_for(launched.exists, 'launch() returned')
+        assert rig.record().get('state') not in pi_state.ENDED_STATES, 'launch() returns before the run ends'
         parent.kill()
         parent.wait(timeout=WAIT)
         rig.wait_for(lambda: rig.record().get('state') in pi_state.ENDED_STATES, 'the run ended')
@@ -561,6 +569,182 @@ def test_runner_survives_launcher_parent_kill(tmp_path):
     finally:
         if parent.poll() is None:
             parent.kill()
+
+
+ENV_DUMP = ("import os\n(here / ('env' + sys.argv[1] + '.json')).write_text(json.dumps(sorted(os.environ)), "
+            "encoding='utf-8')\n")
+DISPATCHER_ENV = {'CLAUDE_CODE_SESSION_ID': '0b6c5c1e-1111-4222-8333-444455556666', 'CLAUDE_PID': '100',
+                  'CLAUDE_CONFIG_DIR': 'c:/x', 'ANTHROPIC_API_KEY': 'k', 'GEMINI_API_KEY': 'k', 'GH_TOKEN': 't',
+                  'CIDE_OTHER': 'x'}
+
+
+def with_driver_lines(rig, lines):
+    """The rig's driver with `lines` run before main (the runner process's own seams)."""
+    rig.driver.write_text(DRIVER.replace('sys.exit(', lines + 'sys.exit('), encoding='utf-8')
+
+
+def test_runner_env_holds_no_dispatcher_identity(tmp_path):
+    """I1: the runner, parent of worker test code, gets the allowlist and its state folder; never the dispatcher's
+    session identity, CLAUDE_*, provider keys or other CIDE_* (worker code can read a parent's environment)."""
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    with_driver_lines(rig, ENV_DUMP)
+    parent, launched = launch_from_parent(rig, tmp_path, env={**os.environ, **DISPATCHER_ENV})
+    try:
+        rig.wait_for(lambda: rig.record().get('state') in pi_state.ENDED_STATES, 'the run ended')
+        kept = {key.upper() for key in (*sessions_pi_identity.ENV_KEEP, 'CIDE_PI_STATE')}
+        runner_env = json.loads((rig.driver.parent / 'env--run.json').read_text(encoding='utf-8'))
+        assert {key.upper() for key in runner_env} <= kept, runner_env
+        assert rig.record()['state'] == 'done'
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Job Objects are Windows')
+@pytest.mark.parametrize('stance, breakaway_fails', [('trapped', False), ('breakaway', True)])
+def test_launcher_in_a_job_that_keeps_children_refuses(tmp_path, monkeypatch, capsys, stance, breakaway_fails):
+    """I2: a runner inside the launcher's job would mark the dispatcher a worker: the launcher refuses, named."""
+    started = []
+
+    def popen(argv, **options):
+        if breakaway_fails and options['creationflags'] & sessions_pi_job.BREAKAWAY_FROM_JOB:
+            raise OSError('access denied')
+        started.append(options)
+    monkeypatch.setattr(runner.subprocess, 'Popen', popen)
+    monkeypatch.setattr(runner, 'job_stance', lambda: stance, raising=False)
+    assert runner._start_runner(tmp_path, RUN) != 0
+    assert started == [] and 'Job Object' in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Job Objects are Windows')
+@pytest.mark.parametrize('stance, flags', [('free', 0), ('breakaway', sessions_pi_job.BREAKAWAY_FROM_JOB)])
+def test_launcher_outside_or_breaking_away_starts(tmp_path, monkeypatch, stance, flags):
+    started = []
+    monkeypatch.setattr(runner.subprocess, 'Popen', lambda argv, **options: started.append(options))
+    monkeypatch.setattr(runner, 'job_stance', lambda: stance, raising=False)
+    assert runner._start_runner(tmp_path, RUN) == 0
+    [options] = started
+    assert options['creationflags'] == runner.runner_flags(bool(flags)) and options['env']['CIDE_PI_STATE'] == str(tmp_path)
+
+
+def test_runner_that_lost_the_start_marker_leaves_the_run(tmp_path):
+    """M6.1: pi run's failure path took runs/<run>.started first: a runner that read `starting` exits 2, record kept."""
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    assert pi_state.claim_start(rig.state, RUN)
+    before = rig.record()
+    process = rig.start()
+    assert process.wait(timeout=WAIT) == 2
+    assert rig.record() == before and rig.calls() == [] and pi_state.read_ledger(rig.state) == []
+
+
+def test_runner_setup_failure_fails_the_run_with_its_reason(tmp_path):
+    """M5.2: a mark or job that cannot be made ends the run failed, reason named; never a silent `starting`."""
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    with_driver_lines(rig, "def refuse():\n    raise OSError('no mutex here')\nrunner.hold_runner_mark = refuse\n")
+    process = rig.start()
+    assert process.wait(timeout=WAIT) == 1
+    record = rig.record()
+    assert record['state'] == 'failed' and 'no mutex here' in record['reason'] and rig.calls() == []
+
+
+def test_missing_pi_files_fail_the_round(tmp_path, monkeypatch):
+    """M5.1: worker.md or the guard missing: the round fails closed before Pi starts."""
+    monkeypatch.setattr(runner, 'PI_COMMAND', [sys.executable, '-c', 'pass'])
+    monkeypatch.setattr(runner, 'WORKER_MD', tmp_path / 'gone.md')
+    worker = runner._Runner(tmp_path / 'state', RUN)
+    (tmp_path / 'clone').mkdir()
+    worker.record = {'clone': str(tmp_path / 'clone'), 'brief': str(tmp_path / 'brief.md'), 'piModel': 'a/b', 'thinking': 'off'}
+    with pytest.raises(runner._Ended) as ended:
+        worker.pi_round(False, tmp_path / 'brief.md')
+    assert ended.value.status == 'failed' and 'gone.md' in ended.value.reason
+
+
+def test_spend_read_failure_keeps_the_last_value(tmp_path, monkeypatch):
+    """N4: another run's record locked past the retries: the last spend stands, the run goes on."""
+    worker = runner._Runner(tmp_path, RUN)
+    worker.record, worker.provider_other = {'provider': 'anthropic', 'costUsd': 0.5}, 1.25
+
+    def locked(*args, **kwargs):
+        raise PermissionError('locked')
+    monkeypatch.setattr(runner, 'provider_spend', locked)
+    monkeypatch.setattr(runner, 'runs', locked, raising=False)
+    worker.refresh_spend()
+    assert worker.provider_other == 1.25
+
+
+def test_spend_of_others_leaves_out_this_run_as_read(tmp_path):
+    """M5.5: this run's record on disk (any cost) is left out, never its in-memory cost subtracted from it."""
+    state = tmp_path
+    pi_state.write_record(state, RUN, {'run': RUN, 'provider': 'anthropic', 'state': 'running', 'costUsd': 2.0})
+    pi_state.write_record(state, 'j8-1', {'run': 'j8-1', 'provider': 'anthropic', 'state': 'running', 'costUsd': 1.0})
+    worker = runner._Runner(state, RUN)
+    worker.record = {'provider': 'anthropic', 'costUsd': 0.5}
+    worker.refresh_spend()
+    assert worker.provider_other == pytest.approx(1.0)
+
+
+def test_children_die_with_the_runner_on_linux():
+    """N6(a): Linux only, a preexec asks the kernel to kill Pi and the tests when the runner dies; elsewhere none."""
+    assert runner.die_with_runner('win32') is None and runner.die_with_runner('darwin') is None
+    if sys.platform.startswith('linux'):
+        assert callable(runner.die_with_runner('linux'))
+
+
+def test_feed_counts_a_tool_result_own_usage():
+    """M5.6: a tool result's own usage counts (spend overstated, never hidden), as session_total counts it."""
+    tally = runner.Tally()
+    event = tool_result('ok')
+    event['message']['usage'] = {'input': 3, 'cost': {'total': 0.02}}
+    runner.feed(tally, event, 1.0)
+    assert tally.cost == pytest.approx(0.02) and tally.tokens.get('input') == 3
+
+
+def test_session_total_counts_a_tool_result_own_usage(tmp_path):
+    path = tmp_path / 's.jsonl'
+    path.write_text(json.dumps(session_entry(0.03, role='toolResult')) + '\n', encoding='utf-8')
+    assert runner.session_total(path) == pytest.approx(0.03)
+
+
+def test_loop_guard_down_mid_round_ends_it(tmp_path):
+    """M5.3: three guard-unavailable results in a row end the round while Pi still runs; nothing committed."""
+    down = tool_result(f'{runner.GUARD_UNAVAILABLE}: timeout')
+    rig = Rig(tmp_path, [[edit('good'), {'events': [down, down, down]}, {'sleep': 60}]])
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('failed', runner.GUARD_DOWN.format(count=3)) and rig.commits() == []
+
+
+def test_loop_no_budget_fails_before_pi(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    pi_state.save_models(rig.state, Models(pi_state.load_models(rig.state).entries, {}))
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('failed', runner.NO_BUDGET.format(provider='anthropic'))
+    assert rig.calls() == []
+
+
+def test_loop_no_changes_is_done_without_commit(tmp_path):
+    rig = Rig(tmp_path, [[{'sample': True}]], want='old')
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('done', runner.NO_CHANGES) and rig.commits() == []
+
+
+def test_loop_git_failure_fails_the_run(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    (rig.clone / '.git' / 'hooks' / 'pre-commit').write_text('#!/bin/sh\nexit 1\n', encoding='utf-8', newline='\n')
+    record = rig.run()
+    assert record['state'] == 'failed' and record['reason'].startswith('git commit failed') and rig.commits() == []
+
+
+def test_loop_end_line_never_twice(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    pi_state.append_ledger(rig.state, {'kind': 'end', 'run': RUN, 'provider': 'anthropic', 'costUsd': 0.0})
+    assert rig.run()['state'] == 'done' and len(rig.ended()) == 1
+
+
+def test_loop_monthly_cap_before_the_first_round(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), {'sample': True}]])
+    pi_state.append_ledger(rig.state, {'kind': 'end', 'run': 'j1-1', 'provider': 'anthropic', 'costUsd': 10.0})
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('over-budget', 'monthly-usd') and rig.calls() == []
 
 
 def test_not_starting_record_left_alone(tmp_path):

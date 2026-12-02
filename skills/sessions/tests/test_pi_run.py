@@ -500,6 +500,23 @@ def test_runner_that_never_starts_fails_the_run(pi, monkeypatch, capsys):
     assert not (pi.state / 'start.lock').exists()
 
 
+def test_failure_path_defers_to_a_runner_that_took_the_start_marker(pi):
+    """M6.1: the runner created runs/<run>.started first (it read `starting`, has not written yet): pi run's failure
+    path leaves the record alone, and says the run started."""
+    run = pi_state.claim_run(pi.state, 'j7', {'model': 'haiku', 'provider': 'anthropic'})
+    before = pi.record(run)
+    assert pi_state.claim_start(pi.state, run)
+    assert not sessions_pi._end_unstarted(pi.state, run, 'too slow', NOW)
+    assert pi.record(run) == before and pi.ends(run) == []
+
+
+def test_failure_path_takes_the_start_marker_first(pi):
+    """M6.1, the other order: the failure path won; a runner after it finds the marker taken."""
+    run = pi_state.claim_run(pi.state, 'j7', {'model': 'haiku', 'provider': 'anthropic'})
+    assert sessions_pi._end_unstarted(pi.state, run, 'too slow', NOW)
+    assert pi.record(run)['state'] == 'failed' and not pi_state.claim_start(pi.state, run)
+
+
 def test_starting_record_past_the_bound_counts_dead(pi, monkeypatch):
     run = pi_state.claim_run(pi.state, 'j7', {'model': 'haiku', 'provider': 'anthropic'})
     assert pi_state.read_run(pi.state, run).live  # the claimer (this process) lives

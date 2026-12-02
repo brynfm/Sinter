@@ -3,9 +3,9 @@
 Windows: the runner puts itself into a new unnamed Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and no breakaway
 limit; every child (Pi, its tools, the test command) inherits it. The handle is not inheritable, so the runner's death
 closes the job and kills what is left. POSIX: the runner leads its own session (sessions_pi_identity.hold_runner_mark)
-and its process group stands in for the job. Before the runner exists, the launcher asks `breakaway_allowed`: a
-launcher inside a job that allows breakaway starts the runner outside it, else a parent job would list the runner and
-the worker mark (D4) would refuse the dispatching session's own verbs.
+and its process group stands in for the job. Before the runner exists, the launcher asks `job_stance`: a launcher
+inside a job that allows breakaway starts the runner outside it; one inside a job that keeps its children refuses
+(I2), else that job would list the runner and the worker mark (D4) would refuse the dispatching session's own verbs.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import os
 import signal
 import subprocess
 import sys
-from typing import Any
+from typing import Any, NoReturn
 
 from sessions_base import NO_WINDOW
 
@@ -26,6 +26,7 @@ LIMIT_SILENT_BREAKAWAY_OK = 0x00001000  # children start outside the job unasked
 LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 EXTENDED_LIMIT_INFORMATION = 9  # JobObjectExtendedLimitInformation
 KILL_SECONDS = 30
+FREE, BREAKAWAY, TRAPPED = 'free', 'breakaway', 'trapped'  # job_stance's answers
 
 
 def _structures() -> tuple[Any, Any]:
@@ -92,7 +93,7 @@ def assign_self_to_new_job() -> object:
     return int(job)
 
 
-def end_own_job(handle: object, exit_code: int = 0) -> None:
+def end_own_job(handle: object, exit_code: int = 0) -> NoReturn:
     """Ends every process of the runner's job, the runner too (spec D2: stop, caps, end of run). Windows:
     TerminateJobObject; POSIX: SIGTERM to its own process group. Never returns: should the end fail, the runner exits
     anyway and kill-on-close (Windows) ends the rest."""
@@ -120,26 +121,30 @@ def kill_tree(pid: int) -> None:
         os.killpg(pid, signal.SIGKILL)
 
 
-def breakaway_allowed() -> bool:
-    """True when this process sits in a Job Object whose limits allow a child to break away on request
-    (JOB_OBJECT_LIMIT_BREAKAWAY_OK). Not in a job, silent breakaway (children leave unasked), POSIX, or a query
-    that fails -> False: the launcher then starts the runner without asking."""
+def job_stance() -> str:
+    """Where the launcher's children start (I2). FREE: outside any job (POSIX, no job, or a job whose children leave
+    unasked). BREAKAWAY: in a job that lets a child leave on request (JOB_OBJECT_LIMIT_BREAKAWAY_OK). TRAPPED: in a job
+    that keeps its children, or a query that failed (fail closed: the launcher refuses)."""
     if sys.platform != 'win32':
-        return False
+        return FREE
     import ctypes
     from ctypes import wintypes
 
     try:
         kernel32 = _kernel32()
         in_job = wintypes.BOOL()
-        if not kernel32.IsProcessInJob(kernel32.GetCurrentProcess(), None, ctypes.byref(in_job)) or not in_job.value:
-            return False
+        if not kernel32.IsProcessInJob(kernel32.GetCurrentProcess(), None, ctypes.byref(in_job)):
+            return TRAPPED
+        if not in_job.value:
+            return FREE
         _, extended = _structures()
         limits = extended()
         if not kernel32.QueryInformationJobObject(None, EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits),
                                                   ctypes.sizeof(limits), None):
-            return False
+            return TRAPPED
         flags = int(limits.BasicLimitInformation.LimitFlags)
     except OSError:
-        return False
-    return bool(flags & LIMIT_BREAKAWAY_OK) and not flags & LIMIT_SILENT_BREAKAWAY_OK
+        return TRAPPED
+    if flags & LIMIT_SILENT_BREAKAWAY_OK:
+        return FREE
+    return BREAKAWAY if flags & LIMIT_BREAKAWAY_OK else TRAPPED

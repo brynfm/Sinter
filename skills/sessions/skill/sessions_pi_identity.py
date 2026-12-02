@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_external
-from sessions_pi_state import RUNS_FOLDER
+from sessions_pi_state import RUNS_FOLDER, STATE_ENV
 
 ENV_KEEP: tuple[str, ...] = (
     'PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA',
@@ -38,15 +38,27 @@ PS = '/bin/ps'  # full path, fixed env: a worker's PATH or locale never changes 
 PS_SECONDS = 2
 
 
-def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, str]:
-    """The env of Pi and of the run's test command: ENV_KEEP from `source` (names case-insensitive on Windows), then
-    the run's own keys. Nothing else: no provider keys, tokens, CLAUDE_*, ANTIGRAVITY_* or other CIDE_* (spec D4)."""
+def _kept(source: Mapping[str, str]) -> dict[str, str]:
+    """ENV_KEEP from `source`, names case-insensitive on Windows."""
     folded = {key.upper(): value for key, value in source.items()} if sys.platform == 'win32' else {}
     env: dict[str, str] = {}
     for key in ENV_KEEP:
         value = source.get(key, folded.get(key.upper()))
         if value is not None:
             env[key] = value
+    return env
+
+
+def runner_env(source: Mapping[str, str], state: Path) -> dict[str, str]:
+    """The runner's own env (I1): ENV_KEEP and its state folder. It is the parent of worker test code, which can read
+    a parent's environment: never the dispatcher's session identity, CLAUDE_*, provider keys or other CIDE_*."""
+    return {**_kept(source), STATE_ENV: str(state)}
+
+
+def worker_env(source: Mapping[str, str], run: str, state: Path) -> dict[str, str]:
+    """The env of Pi and of the run's test command: ENV_KEEP from `source` (names case-insensitive on Windows), then
+    the run's own keys. Nothing else: no provider keys, tokens, CLAUDE_*, ANTIGRAVITY_* or other CIDE_* (spec D4)."""
+    env = _kept(source)
     runs = state / RUNS_FOLDER
     env.update({RUN_ENV: run, 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
                 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper', 'GIT_CONFIG_VALUE_0': '',
