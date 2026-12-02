@@ -4,6 +4,7 @@ codes and the argument rules. Driven through the command line (`helpers.cli`) so
 import json
 import os
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -262,6 +263,16 @@ def test_identity_refusal_prints_refusals_and_no_plan_id(tmp_path, monkeypatch, 
     assert lines[:2] == ['readiness: refused', f'  {refusal}']
     assert lines[2:] == ['plan id: none until the refusals above are resolved']
     assert not any('pre-merge-0' in line or 'You are ,' in line for line in lines)
+
+
+@pytest.mark.parametrize('refusals, reason', [
+    (['close SFX first', 'name taken'], 'sources close and the other refusals are resolved'),
+    (['name taken'], 'the refusals above are resolved'),
+    (['close SFX first'], 'sources close')])
+def test_no_plan_reason_by_refusal_mix(refusals, reason):
+    """j238 review M5: closing first and other refusals each get their own words."""
+    refused = SimpleNamespace(tabs=[SimpleNamespace(name='SFX')], refusals=refusals)
+    assert sessions_merge_text._no_plan(refused) == f'plan id: none until {reason}'
 
 
 def test_emptied_space_has_its_own_line(tmp_path, monkeypatch, capsys):

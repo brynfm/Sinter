@@ -38,9 +38,12 @@ CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'securit
 # first two only (as its routing forms).
 SESSION_REFERENCES = (r'->\s*{name}', r'{name}\s+sessions?' + _AFTER, _BEFORE + r'session\s+{name}',
                       _BEFORE + r'from\s+{name}', _BEFORE + r'to\s+{name}', r"{name}['’]s" + _AFTER, '`{name}`',
-                      r'^\s*(?:[-*+]|\d+[.)])\s+{name}\s*$')
+                      r'^\s*(?:[-*+]|\d+[.)])\s+{name}\s*$',
+                      _BEFORE + r'(?:ask|tell|ping|hand\s+(?:it\s+)?to)\s+{name}')  # j238 review M7
 _BULLET = re.compile(r'^(?P<indent>[ \t]*)(?:[-*+]|\d+[.)])[ \t]+')
-_HEADING = re.compile(r'^[ \t]*#')
+# A stand in a path or file name (j238 review M2): a separator or `.`+word on either side, or a backticked path.
+_PATH_BEFORE, _PATH_AFTER = re.compile(r'(?:[/\\]|\w\.)$'), re.compile(r'^(?:[/\\]|\.\w)')
+_CODE_PATH = re.compile(r'`[^`]*[/\\][^`]*`')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -127,14 +130,22 @@ def rewrite_line(line: str, parties: list[str], new_name: str) -> str | None:
     return found[0] if found is not None else None
 
 
+def _in_path(line: str, span: tuple[int, int]) -> bool:
+    return (bool(_PATH_BEFORE.search(line[:span[0]]) or _PATH_AFTER.match(line[span[1]:]))
+            or _inside(span, [match.span() for match in _CODE_PATH.finditer(line)]))
+
+
 def _continued(line: str, party: str, parties: list[str], new_name: str) -> str | None:
-    """A rewritten bullet's continuation line with every stand of its party made `new_name`, prose too (j238 fix 1).
-    None when it names no party, or another party: never half renamed silently."""
+    """A rewritten bullet's continuation line with every stand of its party made `new_name`, prose too (j238 fix 1);
+    a core-role party its routing forms only (a common word). Paths and file names stay. None when nothing is
+    renamed, or the line names another party: never half renamed silently."""
     named = _named(line, _distinct(parties), new_name)
     if [name.casefold() for name in named] != [party.casefold()]:
         return None
+    stands = _routing_spans(line, party) if party.casefold() in CORE_ROLE_NAMES else _spans(line, party)
     covers = _spans(line, new_name)
-    return _replaced(line, [span for span in _spans(line, party) if not _inside(span, covers)], new_name)
+    spans = [span for span in stands if not _inside(span, covers) and not _in_path(line, span)]
+    return _replaced(line, spans, new_name) if spans else None
 
 
 def _refers(line: str, party: str, new_name: str | None) -> bool:
@@ -159,10 +170,11 @@ class _Scan:
 
 
 def _continues(line: str, bullet: tuple[str, int] | None, code: bool) -> bool:
-    """Whether `line` continues `bullet` (its party, its indent): indented under it, before the next bullet, heading,
-    blank line or fence."""
+    """Whether `line` continues `bullet` (its party, its indent): indented deeper, before the next bullet, blank line
+    or fence. A heading stands at the bullet's indent or less, so the indent ends it; `#123` deeper goes on (j238
+    review M3)."""
     return (bullet is not None and not code and bool(line.strip()) and not _BULLET.match(line)
-            and not _HEADING.match(line) and len(line) - len(line.lstrip(' \t')) > bullet[1])
+            and len(line) - len(line.lstrip(' \t')) > bullet[1])
 
 
 def _lines(text: str, parties: list[str], new_name: str | None, first: int, rewrite: bool) -> _Scan:
@@ -440,7 +452,7 @@ def not_tracked(changes: Iterable[FileChange]) -> list[FileChange]:
     found = []
     for change in changes:
         try:
-            ran = run_git(change.repository, 'ls-files', '--error-unmatch', '--',
+            ran = run_git(change.repository, '--literal-pathspecs', 'ls-files', '--error-unmatch', '--',
                           _under(change.repository, change.path))
         except LandError:
             continue

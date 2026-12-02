@@ -34,6 +34,8 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
      a file git does not track), `prompts:` (never acted on: coordinator notebook lines to update, each source's
      handoff note path), `first window:`, `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below). Refused:
      no id, last line `plan id: none until <reason>`.
+   - Wrapped bullet: indented lines under a renamed routing line take its rename (core-role name: routing forms
+     only; paths, file names stay). Head already renamed (re-run, owner edit): those lines stay mentions, by hand.
 3. Show user the plan. Then `tabs:` lines, in printed order (waiter first):
    - `have SFX rewrite its handoff note, then close it (<status>)`: user asks SFX in its tab, then closes it.
    - `(SFX has no handoff note)` / `(SFX's handoff note is older than its last activity)`: have it write one first.
