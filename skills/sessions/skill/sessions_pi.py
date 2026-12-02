@@ -30,7 +30,7 @@ from sessions_handover import _tied_job
 from sessions_pi_clone import make_clone, preflight, repo_head
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_land, run_verdict
-from sessions_pi_models import HOME_PROVIDER, add_models_parser, run_models
+from sessions_pi_models import HOME_PROVIDER, add_models_parser, auth_check, run_models
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, load_models,
                                provider_spend, read_run, reconcile, runs, start_lock, state_dir, write_record)
 from sessions_store import sanitize
@@ -190,6 +190,7 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
     if problems:
         raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
+    auth_check(entry.provider)  # last: one Pi start (N8)
     return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking}
 
 

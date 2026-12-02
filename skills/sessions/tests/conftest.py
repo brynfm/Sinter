@@ -11,6 +11,7 @@ import board_contract  # noqa: E402
 import sessions  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_pi_identity  # noqa: E402
+import sessions_pi_models  # noqa: E402
 import sessions_setup  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
@@ -59,6 +60,15 @@ def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions_pi_identity, '_ancestor_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_job_member_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_runner_mark_at', lambda pid: False)
+    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', _pi_probe)
+
+
+def _pi_probe(argv):
+    """Never real Pi (j240): `pi auth check` answers ready with an API key; anything else fails. A test that needs
+    other answers sets its own."""
+    if argv[:2] == ['auth', 'check']:
+        return 0, '{"status": "ready", "authType": "api_key"}'
+    return 1, 'no real Pi in tests'
 
 
 @pytest.fixture(autouse=True)
