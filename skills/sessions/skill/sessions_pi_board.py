@@ -1,17 +1,20 @@
 """Pi runs on the board and in agent counts (spec D2 ownership, D7 board, j240). A live run counts as a running agent of
 the session that dispatched it: merge and retire refuse that session while it lives. The board's one `pi` line, the
-`pi` key of the board JSON, the dispatcher's unreviewed runs. Reads only, never raises: a board without Pi state, or
-with an unreadable one, shows nothing. Part of sessions.py, one module per area (j207)."""
+`pi` key of the board JSON, the dispatcher's unreviewed runs. Reads only, never raises. One PiSnapshot per board,
+merge plan or roadmap build: the run records are read once, however many sessions ask. Part of sessions.py, one module
+per area (j207)."""
 
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from sessions_pi_state import ENDED_STATES, MODELS_FILE, load_models, provider_spend, read_ledger, runs, state_dir
+from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, RunView, _run_order, load_models,
+                               provider_spend, read_ledger, read_run, state_dir)
 
 MONEY = '${usd:.2f}'
 UNREVIEWED = 'pi: {runs} done, not reviewed: pi verdict RUN accepted|rejected, then pi land RUN or pi clean RUN.'
@@ -29,32 +32,106 @@ def _today(stamp: object, now: datetime) -> bool:
     return moment.astimezone().date() == now.astimezone().date()
 
 
-def pi_summary(state: Path, now: datetime) -> dict[str, Any] | None:
-    """The board's Pi facts; None when there is no models.json, or the state cannot be read."""
-    try:
-        if not (state / MODELS_FILE).is_file():
+def _run_names(folder: Path) -> list[str]:
+    """Run ids with a record in the runs folder, in run order; none when the folder is missing."""
+    return sorted((path.stem for path in folder.glob('*.json') if RUN.fullmatch(path.stem)), key=_run_order)
+
+
+class PiSnapshot:
+    """The Pi run records as they stood once. `broken`: the state could not be named or a record could not be read:
+    the board shows what it read, merge counts it as an agent running (fails closed, never open). A record that cannot
+    be read is skipped, never the whole count zeroed."""
+
+    def __init__(self, state: Path | None) -> None:
+        self.state = state
+        self.views: list[RunView] = []
+        self.broken = state is None
+        self._ledger: list[dict[str, Any]] | None = None
+        self.live_counts: Counter[Any] = Counter()
+        self.ownerless = False
+        if state is None:
+            return
+        try:
+            names = _run_names(state / RUNS_FOLDER)
+        except Exception:
+            self.broken = True
+            return
+        for run in names:
+            try:
+                view = read_run(state, run)
+            except Exception:  # a record locked or damaged this moment
+                self.broken = True
+                continue
+            if view is not None:
+                self.views.append(view)
+        self.live_counts = Counter(view.record.get('dispatcher') for view in self.views if view.live)
+        self.ownerless = any(view.live and not isinstance(view.record.get('dispatcher'), str) for view in self.views)
+
+    def live(self, session_id: str, strict: bool = False) -> int:
+        """Live runs this session dispatched: each an agent of it. `strict` (merge): unreadable state, or a live run
+        with no dispatcher on record, counts as one more."""
+        extra = 1 if strict and (self.broken or self.ownerless) else 0
+        return self.live_counts.get(session_id, 0) + extra
+
+    def ledger(self) -> list[dict[str, Any]]:
+        if self._ledger is None:
+            try:
+                self._ledger = read_ledger(self.state) if self.state is not None else []
+            except Exception:
+                self._ledger = []
+        return self._ledger
+
+    def unreviewed(self, session_id: str) -> list[str]:
+        """Run ids this session dispatched that ended `done` with no verdict line in the ledger (not failed ones)."""
+        judged = {line.get('run') for line in self.ledger() if line.get('kind') == 'verdict'}
+        return [view.run for view in self.views if not view.live and view.record.get('state') == 'done'
+                and view.record.get('dispatcher') == session_id and view.run not in judged]
+
+    def summary(self, now: datetime) -> dict[str, Any] | None:
+        """The board's Pi facts (`pi` of the board JSON); None without a models.json, or when it cannot be read."""
+        state = self.state
+        if state is None:
             return None
-        models = load_models(state)
-        views = runs(state)
-        providers = sorted({*models.budgets, *(entry.provider for entry in models.entries.values())})
-        spend = [{'provider': provider, 'usd': round(provider_spend(state, provider, now), 6),
-                  'budget': budget.monthly_usd if (budget := models.budgets.get(provider)) is not None else None}
-                 for provider in providers]
-    except Exception:  # the board always answers
-        return None
-    ended = [view for view in views if not view.live and view.record.get('state') in ENDED_STATES
-             and _today(view.record.get('ended'), now)]
-    return {'running': [{'run': view.run, 'model': view.record.get('model'), 'job': view.record.get('job')}
-                        for view in views if view.live],
-            'doneToday': sum(1 for view in ended if view.record.get('state') == 'done'),
-            'failedToday': sum(1 for view in ended if view.record.get('state') != 'done'),
-            'spend': spend}
+        try:
+            if not (state / MODELS_FILE).is_file():
+                return None
+            models = load_models(state)
+            providers = sorted({*models.budgets, *(entry.provider for entry in models.entries.values())})
+            lines = self.ledger()
+            spend = [{'provider': provider, 'usd': round(provider_spend(state, provider, now, self.views, lines), 6),
+                      'budget': budget.monthly_usd if (budget := models.budgets.get(provider)) is not None else None}
+                     for provider in providers]
+        except Exception:  # the board always answers
+            return None
+        ended = [view for view in self.views if not view.live and view.record.get('state') in ENDED_STATES
+                 and _today(view.record.get('ended'), now)]
+        return {'running': [{'run': view.run, 'model': view.record.get('model'), 'job': view.record.get('job')}
+                            for view in self.views if view.live],
+                'doneToday': sum(1 for view in ended if view.record.get('state') == 'done'),
+                'failedToday': sum(1 for view in ended if view.record.get('state') != 'done'),
+                'spend': spend}
+
+    def board_lines(self, session_id: str, now: datetime) -> list[str]:
+        """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models.json."""
+        summary = self.summary(now)
+        if summary is None:
+            return []
+        waiting = self.unreviewed(session_id) if session_id else []
+        return [pi_line(summary)] + ([UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
+
+
+def pi_snapshot(env: Mapping[str, str] | None = None, state: Path | None = None) -> PiSnapshot:
+    """The runs now: `state` ({pi_state}), else the one `env` (default: this process's) names."""
+    try:
+        return PiSnapshot(state if state is not None else state_dir(os.environ if env is None else env))
+    except Exception:  # the folder cannot even be named
+        return PiSnapshot(None)
 
 
 def pi_line(summary: Mapping[str, Any]) -> str:
     """`pi: 1 running (j7-1 haiku), 2 done, 0 failed today; anthropic $1.20 of $20.00`."""
     running = summary['running']
-    names = ', '.join(f"{item['run']} {item['model']}" for item in running)
+    names = ', '.join(f"{item['run']} {item['model'] or '?'}" for item in running)
     money = '; '.join(f"{item['provider']} " + MONEY.format(usd=item['usd'])
                       + (' of ' + MONEY.format(usd=item['budget']) if item['budget'] is not None else '')
                       for item in summary['spend'])
@@ -62,38 +139,14 @@ def pi_line(summary: Mapping[str, Any]) -> str:
             + f", {summary['doneToday']} done, {summary['failedToday']} failed today" + (f'; {money}' if money else ''))
 
 
-def _state(state: Path | None) -> Path:
-    return state if state is not None else state_dir(os.environ)
+def pi_summary(state: Path, now: datetime) -> dict[str, Any] | None:
+    return pi_snapshot(state=state).summary(now)
 
 
 def live_for(session_id: str, state: Path | None = None) -> int:
-    """How many live Pi runs this session dispatched: each counts as a running agent of it. 0 on any error."""
-    try:
-        return sum(1 for view in runs(_state(state)) if view.live and view.record.get('dispatcher') == session_id)
-    except Exception:
-        return 0
+    """Live Pi runs a session dispatched (one read of the runs: a caller asking for many sessions takes a snapshot)."""
+    return pi_snapshot(state=state).live(session_id)
 
 
 def unreviewed_for(session_id: str, state: Path | None = None) -> list[str]:
-    """Run ids this session dispatched that ended `done` with no verdict line in the ledger (not failed ones)."""
-    try:
-        where = _state(state)
-        judged = {line.get('run') for line in read_ledger(where) if line.get('kind') == 'verdict'}
-        return [view.run for view in runs(where) if not view.live and view.record.get('state') == 'done'
-                and view.record.get('dispatcher') == session_id and view.run not in judged]
-    except Exception:
-        return []
-
-
-def board_lines(session_id: str, now: datetime, env: Mapping[str, str] | None = None) -> list[str]:
-    """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models.json."""
-    where = state_dir(os.environ if env is None else env)
-    summary = pi_summary(where, now)
-    if summary is None:
-        return []
-    waiting = unreviewed_for(session_id, where) if session_id else []
-    return [pi_line(summary)] + ([UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
-
-
-def board_summary(now: datetime, env: Mapping[str, str] | None = None) -> dict[str, Any] | None:
-    return pi_summary(state_dir(os.environ if env is None else env), now)
+    return pi_snapshot(state=state).unreviewed(session_id)

@@ -22,7 +22,7 @@ from sessions_resolve import resolve_session, _retired
 from sessions_park import parks
 from sessions_adopt import HANDOFFS
 from sessions_board import _agents_running
-from sessions_pi_board import live_for
+from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_land_state import LandError, read_record
 from sessions_merge_files import _distinct, FilePlan, plan_files, _scope, SourceNames
 
@@ -165,7 +165,7 @@ def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], tex
 
 
 def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapping[str, tuple[int, str]],
-                    now: datetime) -> list[str]:
+                    now: datetime, pi: PiSnapshot) -> list[str]:
     """Grant, park, coordinator role (each on every id of the party, spec R17, R24), agents running."""
     out: list[str] = []
     record = party.record
@@ -177,7 +177,7 @@ def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapp
             out.append(PARKED.format(name=party.name))
         if coordinator.holder in party.ids or (record is not None and holder_record(coordinator, (record,))):
             out.append(COORDINATOR.format(name=party.name))
-    if any(_agents_running(record, agents.get(sid)) or live_for(sid) for sid in party.ids):  # a live Pi run too
+    if any(_agents_running(record, agents.get(sid)) or pi.live(sid, strict=True) for sid in party.ids):  # Pi run too
         out.append(AGENTS.format(name=party.name))
     return out
 
@@ -488,7 +488,7 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
             plan.note = mine.note or ''
         else:
             plan.new_name = plan.new_name or title or ''
-            carried = _check(plan, conn, directory, files, coordinator, target, parties, note, now)
+            carried = _check(plan, conn, directory, files, coordinator, target, parties, note, now, env)
             plan.sources = [SourcePlan(Who(party.name, party.file.session_id), party.row,
                                        _source_record(config, party, _extra(conn, party.row)[0]),
                                        party.row == carried)
@@ -511,7 +511,7 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
 
 def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files: Mapping[str, SessionFile],
            coordinator: Coordinator | None, target: _Party, sources: list[_Party], note: str | None,
-           now: datetime) -> int | None:
+           now: datetime, env: Mapping[str, str]) -> int | None:
     """The live path: NEW, every party's refusals, the note, counts and reference lines. Returns the row of the
     source whose wait is carried, None for none."""
     source_ids = {sid for source in sources for sid in source.ids}
@@ -521,8 +521,9 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
         plan.refusals.append(NAME_TAKEN.format(new=plan.new_name))
     with store.classified(conn.path):
         agents = store.agents_counts(conn)
+    pi = pi_snapshot(env)  # j240: the Pi runs, read once for the plan
     for party in (target, *sources):
-        plan.refusals += _party_refusals(party, coordinator, agents, now)
+        plan.refusals += _party_refusals(party, coordinator, agents, now, pi)
     plan.refusals += _asks_over([target, *sources])
     stuck_carried = _stuck_holds(target, sources, plan.refusals)
     if note is None and any(source.file.note for source in sources):

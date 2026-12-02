@@ -531,16 +531,19 @@ def _ended(lines: list[dict[str, Any]]) -> set[object]:
     return {line.get('run') for line in lines if line.get('kind') == 'end'}
 
 
-def provider_spend(state: Path, provider: str, now: datetime) -> float:
+def provider_spend(state: Path, provider: str, now: datetime, views: list[RunView] | None = None,
+                   lines: list[dict[str, Any]] | None = None) -> float:
     """USD spent on a provider's credential this local calendar month (spec D2 p-I3): its ledger end lines dated in
     the month, plus every record of that provider without an end line at its recorded cost: a run killed mid-round
-    still counts, and a run spanning the month books at its end."""
-    lines = read_ledger(state)
+    still counts, and a run spanning the month books at its end. `views` and `lines` (runs(state), read_ledger(state)):
+    a caller totalling many providers reads them once."""
+    lines = read_ledger(state) if lines is None else lines
+    views = runs(state) if views is None else views
     month = _month(now)
     total = sum(_cost(line) for line in lines if line.get('kind') == 'end' and line.get('provider') == provider
                 and _month_of(line.get('at')) == month)
     ended = _ended(lines)
-    return total + sum(_cost(view.record) for view in runs(state)
+    return total + sum(_cost(view.record) for view in views
                        if view.run not in ended and view.record.get('provider') == provider)
 
 
