@@ -13,7 +13,7 @@ Script: `python "${CLAUDE_SKILL_DIR}/audit.py"` (`python3` where `python` is abs
 2. `audit.py report --project <project folder>`: seven sections + draft table.
 3. Fill UNKNOWNs only a session sees:
    - Tool deferral: `ToolSearch` in your tool list = ACTIVE, else NOT. Say loudly when `report` names a proxy variable: docs for the current version decide whether it turns deferral off (`claude-code-guide` agent; unverified claim from one video).
-   - Connectors and cloud routines: your deferred tool names (`mcp__...`); `RemoteTrigger` list when available, else UNKNOWN.
+   - Connectors and cloud scheduled tasks: your deferred tool names (`mcp__...`); `RemoteTrigger` list when available, else UNKNOWN.
    - `/context`, `/usage`: a session cannot run them. Ask the user to paste them only when asked for this audit in person; a routine run writes UNKNOWN.
 4. Output, in the reply, nothing else written: one table sorted by cost, highest first, UNKNOWN last:
 
