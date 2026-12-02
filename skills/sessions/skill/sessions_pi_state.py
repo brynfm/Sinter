@@ -1,0 +1,563 @@
+"""Pi workers' machine state (spec D1-D2, j240): the {pi_state} folder, models.json, the ledger, the start lock, run
+records under runs/ and their liveness, provider spend, reconcile. Machine-wide (one key, one PC), whichever Claude
+config runs. Every function takes the state folder it reads or writes.
+
+Run record keys this module reads: `run`, `job`, `state` (`starting` from claim_run; the runner writes `running`, then
+`done|failed|stopped|over-budget`), `claimerPid`, `claimerStart`, `runnerPid`, `runnerStart` (the runner writes its
+own), `view` (pid view of the claimer and its runner), `provider`, `model`, `project`, `tier`, `costUsd`.
+Ledger lines: `kind` = `start|end|verdict`; end lines carry run, project, model, provider, costUsd, status, reason.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone, tzinfo
+from pathlib import Path
+from typing import Any
+
+from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, State, process_creation_time, process_state
+from sessions_land_state import pid_view
+
+STATE_ENV = 'CIDE_PI_STATE'
+TIERS = ('mechanical', 'bounded', 'hard')
+NAME = re.compile(r'[a-z0-9-]{1,32}')
+MODEL = re.compile(r'[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:/@-]*')  # Pi's provider/id
+THINKING = re.compile(r'[a-z]{1,16}')
+JOB = re.compile(r'j[1-9][0-9]*')
+RUN = re.compile(r'(j[1-9][0-9]*)-([1-9][0-9]*)')
+MODELS_FILE = 'models.json'
+LEDGER_FILE = 'ledger.jsonl'
+LOCK_FILE = 'start.lock'
+RUNS_FOLDER = 'runs'
+ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')
+RUNNER_GONE = 'runner gone'
+START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
+LOCK_PAUSE_SECONDS = 0.05
+LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
+BINARY = getattr(os, 'O_BINARY', 0)  # Windows: no newline translation on os.write
+
+MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
+START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
+
+_HELD: dict[str, int] = {}  # start locks this process holds, by path: a nested start_lock does not wait on itself
+
+
+def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
+    """{pi_state} (spec D1): env's CIDE_PI_STATE, else this process's, else %LOCALAPPDATA%/cide/pi on Windows, else
+    ~/.local/state/cide/pi. An empty value counts as unset."""
+    for source in (env, os.environ):
+        value = source.get(STATE_ENV)
+        if value:
+            return Path(value)
+    local = env.get('LOCALAPPDATA') or os.environ.get('LOCALAPPDATA')
+    if platform == 'win32' and local:
+        return Path(local) / 'cide' / 'pi'
+    return Path.home() / '.local' / 'state' / 'cide' / 'pi'
+
+
+# -- models.json ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ModelEntry:
+    name: str
+    model: str
+    thinking: str
+    tiers: tuple[str, ...]
+    at_once: int
+    projects: tuple[str, ...]
+    notes: str
+
+    @property
+    def provider(self) -> str:
+        return self.model.split('/', 1)[0]
+
+
+@dataclass(frozen=True)
+class Budget:
+    """One provider credential's caps (spec D1 Q7); values only from models.json, never a default in code."""
+    monthly_usd: float | None
+    max_run_usd: float | None
+    max_turns: int | None
+    max_minutes: int | None
+    idle_minutes: int | None
+    fix_rounds: int
+
+
+@dataclass(frozen=True)
+class Models:
+    entries: dict[str, ModelEntry]
+    budgets: dict[str, Budget]
+
+
+USD_KEYS = (('monthlyUsd', 'monthly_usd'), ('maxRunUsd', 'max_run_usd'))
+COUNT_KEYS = (('maxTurns', 'max_turns'), ('maxMinutes', 'max_minutes'), ('idleMinutes', 'idle_minutes'))
+
+
+def _whole(value: object) -> int | None:
+    """The value when it is a whole number (a JSON true is not), else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _count(value: object, least: int, what: str) -> int:
+    whole = _whole(value)
+    if whole is None or whole < least:
+        raise ValueError(f'{what} {value!r}: a whole number, {least} or more')
+    return whole
+
+
+def _strings(value: object, what: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise ValueError(f'{what}: a list of names')
+    return tuple(value)
+
+
+def entry_from(data: object) -> ModelEntry:
+    """One models.json entry; ValueError names the first bad field. Tiers come back in TIERS order."""
+    if not isinstance(data, dict):
+        raise ValueError('an entry is not an object')
+    name = data.get('name')
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ValueError(f'name {name!r}: lowercase letters, digits and hyphens, 1 to 32')
+    model = data.get('model')
+    if not isinstance(model, str) or not MODEL.fullmatch(model):
+        raise ValueError(f'{name}: model {model!r}: provider/id, as `pi --list-models` prints it')
+    thinking = data.get('thinking')
+    if not isinstance(thinking, str) or not THINKING.fullmatch(thinking):
+        raise ValueError(f'{name}: thinking {thinking!r}: a Pi thinking level (off, low, medium, high ...)')
+    tiers = _strings(data.get('tiers', []), f'{name}: tiers')
+    if any(tier not in TIERS for tier in tiers) or len(set(tiers)) != len(tiers):
+        raise ValueError(f'{name}: tiers {list(tiers)}: each once, of {", ".join(TIERS)}')
+    at_once = _count(data.get('atOnce'), 1, f'{name}: atOnce')
+    projects = _strings(data.get('projects', []), f'{name}: projects')
+    notes = data.get('notes', '')
+    if not isinstance(notes, str):
+        raise ValueError(f'{name}: notes: text')
+    return ModelEntry(name, model, thinking, tuple(tier for tier in TIERS if tier in tiers), at_once, projects, notes)
+
+
+def entry_data(entry: ModelEntry) -> dict[str, Any]:
+    return {'name': entry.name, 'model': entry.model, 'thinking': entry.thinking, 'tiers': list(entry.tiers),
+            'atOnce': entry.at_once, 'projects': list(entry.projects), 'notes': entry.notes}
+
+
+def budget_from(provider: object, data: object) -> Budget:
+    """One provider's budget; a missing cap is none, fixRounds is required. ValueError names the bad field."""
+    if not isinstance(provider, str) or not NAME.fullmatch(provider):
+        raise ValueError(f'budget {provider!r}: a provider name, lowercase')
+    if not isinstance(data, dict):
+        raise ValueError(f'budget {provider}: not an object')
+    values: dict[str, Any] = {}
+    for key, field in USD_KEYS:
+        value = data.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+            raise ValueError(f'budget {provider}: {key} {value!r}: a number of USD, 0 or more, or none')
+        values[field] = None if value is None else float(value)
+    for key, field in COUNT_KEYS:
+        value = data.get(key)
+        values[field] = None if value is None else _count(value, 1, f'budget {provider}: {key}')
+    return Budget(fix_rounds=_count(data.get('fixRounds'), 0, f'budget {provider}: fixRounds'), **values)
+
+
+def budget_data(budget: Budget) -> dict[str, Any]:
+    data = {key: getattr(budget, field) for key, field in USD_KEYS + COUNT_KEYS}
+    return {**data, 'fixRounds': budget.fix_rounds}
+
+
+def models_from(data: object) -> Models:
+    """A whole models file: {"entries": [...], "budgets": {provider: {...}}}; ValueError on the first bad part."""
+    if not isinstance(data, dict):
+        raise ValueError('not an object')
+    listed, budgets = data.get('entries', []), data.get('budgets', {})
+    if not isinstance(listed, list):
+        raise ValueError('entries: not a list')
+    if not isinstance(budgets, dict):
+        raise ValueError('budgets: not an object')
+    entries: dict[str, ModelEntry] = {}
+    for item in listed:
+        entry = entry_from(item)
+        if entry.name in entries:
+            raise ValueError(f'{entry.name}: listed twice')
+        entries[entry.name] = entry
+    return Models(entries, {provider: budget_from(provider, value) for provider, value in budgets.items()})
+
+
+def load_models(state: Path) -> Models:
+    """models.json; none yet -> an empty list. Unreadable or wrong in any field -> Refusal(MODELS_DAMAGED): a
+    budget never silently drops to none."""
+    path = state / MODELS_FILE
+    try:
+        text = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return Models({}, {})
+    try:
+        return models_from(json.loads(text))
+    except ValueError as error:  # JSON's too
+        raise Refusal(MODELS_DAMAGED.format(path=path, detail=error)) from None
+
+
+def save_models(state: Path, models: Models) -> None:
+    data = {'entries': [entry_data(models.entries[name]) for name in sorted(models.entries)],
+            'budgets': {provider: budget_data(models.budgets[provider]) for provider in sorted(models.budgets)}}
+    _write_atomic(state / MODELS_FILE, json.dumps(data, indent=2) + '\n')
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Whole file by temp + os.replace: a reader sees the old text or the new, never half. Windows: a reader holding
+    the file makes the replace fail for a moment: retried."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    with open(temp, 'w', encoding='utf-8', newline='\n') as handle:
+        handle.write(text)
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt + 1 == REPLACE_TRIES:
+                with contextlib.suppress(OSError):
+                    temp.unlink()
+                raise
+            time.sleep(REPLACE_PAUSE_SECONDS)
+
+
+# -- the ledger -------------------------------------------------------------------------------------
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.isoformat(timespec='seconds')
+
+
+def append_ledger(state: Path, line: dict[str, Any]) -> None:
+    """One JSON line onto ledger.jsonl, `at` (now, UTC) added unless given. A line a killed writer left torn is closed
+    first, so this one starts on its own line. One write call, append mode."""
+    entry = {**line, 'at': line.get('at') or _stamp(datetime.now(timezone.utc))}
+    data = (json.dumps(entry) + '\n').encode('utf-8')
+    state.mkdir(parents=True, exist_ok=True)
+    handle = os.open(state / LEDGER_FILE, os.O_RDWR | os.O_CREAT | os.O_APPEND | BINARY)
+    try:
+        size = os.fstat(handle).st_size
+        if size:
+            os.lseek(handle, size - 1, os.SEEK_SET)
+            if os.read(handle, 1) != b'\n':
+                data = b'\n' + data
+        os.write(handle, data)
+    finally:
+        os.close(handle)
+
+
+def read_ledger(state: Path) -> list[dict[str, Any]]:
+    """Every whole ledger line that is a JSON object, in order; torn or foreign lines skipped."""
+    try:
+        raw = (state / LEDGER_FILE).read_bytes()
+    except FileNotFoundError:
+        return []
+    lines = []
+    for chunk in raw.split(b'\n'):
+        try:
+            item = json.loads(chunk.decode('utf-8'))
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            lines.append(item)
+    return lines
+
+
+# -- the start lock ---------------------------------------------------------------------------------
+
+
+def _alive(pid: object, start: object, view: object) -> bool:
+    """Whether a stored pid + start still names a running process. Only a sure end counts as ended: a pid from another
+    pid view (the Bash sandbox's own namespace) or one this process may not open counts as running."""
+    number = _whole(pid)
+    if number is None or number <= 0:
+        return False
+    if isinstance(view, str) and view != pid_view():
+        return True
+    try:
+        return process_state(number, _whole(start)) is not State.GONE
+    except OSError:  # ctypes or the OS could not answer
+        return True
+
+
+def _seen(path: Path) -> tuple[bytes, tuple[int, int, int], float] | None:
+    """The file's bytes, identity (device, file id, mtime ns) and mtime; None when it is gone."""
+    try:
+        info = path.stat()
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    return raw, (info.st_dev, info.st_ino, info.st_mtime_ns), info.st_mtime
+
+
+def _remove_if_same(path: Path, seen: tuple[bytes, tuple[int, int, int], float]) -> None:
+    """Remove the lock if it is still the file judged: one another process took over meanwhile is its own."""
+    with contextlib.suppress(OSError):
+        now = _seen(path)
+        if now is not None and now[:2] == seen[:2]:
+            os.remove(path)
+
+
+def _holder(raw: bytes) -> dict[str, Any] | None:
+    try:
+        data = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or _whole(data.get('pid')) is None or not isinstance(data.get('view'), str):
+        return None
+    return data
+
+
+def _busy(path: Path) -> str | None:
+    """Who holds the lock, as START_BUSY says it; None after removing a lock its holder left (ended, or empty past
+    LOCK_EMPTY_SECONDS) or when it went meanwhile: then the caller tries again at once."""
+    try:
+        seen = _seen(path)
+    except OSError:  # Windows: its holder deleting it this moment
+        return 'its lock cannot be read now'
+    if seen is None:
+        return None
+    holder = _holder(seen[0])
+    if holder is None:
+        if time.time() - seen[2] <= LOCK_EMPTY_SECONDS:
+            return 'its lock is being written'
+    elif _alive(holder['pid'], holder.get('start'), holder['view']):
+        return f'pid {holder["pid"]}, since {holder.get("time")}'
+    _remove_if_same(path, seen)
+    return None
+
+
+def _take(path: Path, mine: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + START_WAIT_SECONDS
+    while True:
+        try:
+            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | BINARY)
+            break
+        except FileExistsError:
+            holder = _busy(path)
+        except PermissionError:  # Windows: the last holder's lock still being deleted
+            if not os.path.lexists(path):
+                raise
+            holder = 'its lock is being removed'
+        if holder is None:
+            continue
+        if time.monotonic() >= deadline:
+            raise Refusal(START_BUSY.format(holder=holder, path=path)) from None
+        time.sleep(LOCK_PAUSE_SECONDS)
+    try:
+        os.write(handle, json.dumps(mine).encode('utf-8'))
+    except OSError:
+        os.close(handle)
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
+    os.close(handle)
+
+
+def _holds(path: Path, mine: dict[str, Any]) -> bool:
+    seen = _seen(path)
+    holder = _holder(seen[0]) if seen is not None else None
+    return holder is not None and all(holder.get(key) == mine[key] for key in ('pid', 'start', 'view'))
+
+
+@contextlib.contextmanager
+def start_lock(state: Path, now: datetime) -> Iterator[None]:
+    """{pi_state}/start.lock held for the body (spec D2 p-I2): created exclusive, holding pid, process start, pid view
+    and time. Held by a live process -> waited START_WAIT_SECONDS, then Refusal(START_BUSY); left by one that ended (a
+    reused pid has another start) -> taken over. Nested in this process -> no second take. Released only while the
+    file still holds this process."""
+    path = state / LOCK_FILE
+    key = os.path.normcase(os.path.abspath(path))
+    if _HELD.get(key):
+        _HELD[key] += 1
+        try:
+            yield
+        finally:
+            _HELD[key] -= 1
+        return
+    mine = {'pid': os.getpid(), 'start': process_creation_time(os.getpid()), 'view': pid_view(),
+            'time': _stamp(now)}
+    _take(path, mine)
+    _HELD[key] = 1
+    try:
+        yield
+    finally:
+        _HELD.pop(key, None)
+        with contextlib.suppress(OSError):
+            if _holds(path, mine):
+                os.remove(path)
+
+
+# -- run records ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunView:
+    run: str
+    record: dict[str, Any]
+    live: bool
+
+
+def _record_path(state: Path, run: str) -> Path:
+    if not RUN.fullmatch(run):
+        raise ValueError(f'not a run id: {run!r}')
+    return state / RUNS_FOLDER / f'{run}.json'
+
+
+def claim_run(state: Path, job: str, record: dict[str, Any]) -> str:
+    """The next free run id `<job>-<n>` (spec D2 I4), claimed by exclusive create of runs/<run>.json: two processes
+    never get one id. The record starts `starting` with the claimer's pid + start. An id the ledger already names (a
+    cleaned run) is never reused: its end line would hide the new run's spend."""
+    if not JOB.fullmatch(job):
+        raise ValueError(f'not a job: {job!r}')
+    folder = state / RUNS_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    used = {line.get('run') for line in read_ledger(state)}
+    number = 0
+    while True:
+        number += 1
+        run = f'{job}-{number}'
+        if run in used:
+            continue
+        try:
+            handle = os.open(folder / f'{run}.json', os.O_CREAT | os.O_EXCL | os.O_WRONLY | BINARY)
+        except FileExistsError:
+            continue
+        claimed = {**record, 'run': run, 'job': job, 'state': 'starting', 'claimerPid': os.getpid(),
+                   'claimerStart': process_creation_time(os.getpid()), 'view': pid_view()}
+        try:
+            os.write(handle, json.dumps(claimed, indent=2).encode('utf-8'))
+        finally:
+            os.close(handle)
+        return run
+
+
+def write_record(state: Path, run: str, record: dict[str, Any]) -> None:
+    """The whole record, atomically (temp + replace)."""
+    _write_atomic(_record_path(state, run), json.dumps(record, indent=2) + '\n')
+
+
+def _live(record: dict[str, Any]) -> bool:
+    """Liveness from pid + start, never from the record's state (spec D2 I4): the runner's once it wrote its pid;
+    before that, while `starting`, the claimer's."""
+    if 'runnerPid' in record:
+        return _alive(record.get('runnerPid'), record.get('runnerStart'), record.get('view'))
+    if record.get('state') == 'starting':
+        return _alive(record.get('claimerPid'), record.get('claimerStart'), record.get('view'))
+    return False
+
+
+def read_run(state: Path, run: str) -> RunView | None:
+    """One run's record and liveness; None when there is none. A record still empty or broken counts live while
+    young (a claimer writing it), then as an ended run with state `unreadable`."""
+    try:
+        path = _record_path(state, run)
+    except ValueError:
+        return None
+    for attempt in range(REPLACE_TRIES):
+        try:
+            raw, modified = path.read_bytes(), path.stat().st_mtime
+            break
+        except FileNotFoundError:
+            return None
+        except PermissionError:  # Windows: the runner replacing it this moment
+            if attempt + 1 == REPLACE_TRIES:
+                raise
+            time.sleep(REPLACE_PAUSE_SECONDS)
+    try:
+        record = json.loads(raw.decode('utf-8'))
+    except ValueError:
+        record = None
+    if not isinstance(record, dict):
+        return RunView(run, {'run': run, 'state': 'unreadable'}, time.time() - modified <= LOCK_EMPTY_SECONDS)
+    return RunView(run, record, _live(record))
+
+
+def _run_order(run: str) -> tuple[int, int]:
+    found = RUN.fullmatch(run)
+    return (int(found.group(1)[1:]), int(found.group(2))) if found else (0, 0)
+
+
+def runs(state: Path) -> list[RunView]:
+    """Every run record, by job number then run number."""
+    names = [path.stem for path in (state / RUNS_FOLDER).glob('*.json') if RUN.fullmatch(path.stem)]
+    views = (read_run(state, run) for run in sorted(names, key=_run_order))
+    return [view for view in views if view is not None]
+
+
+# -- spend ------------------------------------------------------------------------------------------
+
+
+def _local_zone() -> tzinfo | None:
+    """The zone months are counted in: None = this machine's local time (spec D1 M6). Tests fix one."""
+    return None
+
+
+def _month(moment: datetime) -> tuple[int, int]:
+    local = moment.astimezone(_local_zone())
+    return local.year, local.month
+
+
+def _month_of(stamp: object) -> tuple[int, int] | None:
+    """The local calendar month of a ledger `at`; None when it is not a time (the line is not counted)."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return _month(moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc))
+
+
+def _cost(data: Mapping[str, Any]) -> float:
+    value = data.get('costUsd')
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
+
+
+def _ended(lines: list[dict[str, Any]]) -> set[object]:
+    return {line.get('run') for line in lines if line.get('kind') == 'end'}
+
+
+def provider_spend(state: Path, provider: str, now: datetime) -> float:
+    """USD spent on a provider's credential this local calendar month (spec D2 p-I3): its ledger end lines dated in
+    the month, plus every record of that provider without an end line at its recorded cost: a run killed mid-round
+    still counts, and a run spanning the month books at its end."""
+    lines = read_ledger(state)
+    month = _month(now)
+    total = sum(_cost(line) for line in lines if line.get('kind') == 'end' and line.get('provider') == provider
+                and _month_of(line.get('at')) == month)
+    ended = _ended(lines)
+    return total + sum(_cost(view.record) for view in runs(state)
+                       if view.run not in ended and view.record.get('provider') == provider)
+
+
+def reconcile(state: Path, now: datetime) -> list[str]:
+    """End lines for runs whose process is gone and that have none (spec D2 p-I3), under the start lock: status
+    `stopped`, reason `runner gone`, at the recorded cost; a record that already says how it ended keeps that. The
+    record is marked too. Returns the runs ended here."""
+    done: list[str] = []
+    with start_lock(state, now):
+        ended = _ended(read_ledger(state))
+        for view in runs(state):
+            if view.run in ended or view.live:
+                continue
+            record = view.record
+            finished = record.get('state') in ENDED_STATES
+            status = record['state'] if finished else 'stopped'
+            reason = record.get('reason', '') if finished else RUNNER_GONE
+            append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
+                                  'project': record.get('project'), 'model': record.get('model'),
+                                  'provider': record.get('provider'), 'tier': record.get('tier'),
+                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': _stamp(now)})
+            if not finished and record.get('state') != 'unreadable':
+                write_record(state, view.run, {**record, 'state': status, 'reason': reason, 'ended': _stamp(now)})
+            done.append(view.run)
+    return done

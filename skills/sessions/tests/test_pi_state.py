@@ -1,0 +1,302 @@
+"""sessions_pi_state (j240 Task 2, spec D1-D2): {pi_state}, models.json, the ledger, the start lock, run claims,
+liveness from pid + start, provider spend, reconcile. Two-process tests spawn `python -c` children that import the
+module from the skill folder; the state folder is always the test's temp folder."""
+import json
+import os
+import subprocess
+import sys
+import textwrap
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import sessions_pi_state as pi_state
+from sessions_base import NO_WINDOW, Refusal, process_creation_time
+from sessions_pi_state import (STATE_ENV, Budget, ModelEntry, Models, append_ledger, claim_run, load_models,
+                               provider_spend, read_ledger, read_run, reconcile, runs, save_models, start_lock,
+                               state_dir, write_record)
+
+SKILL = Path(__file__).resolve().parent.parent / 'skill'
+FLAGS = NO_WINDOW if sys.platform == 'win32' else 0
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+
+CLAIM = textwrap.dedent('''
+    import sys, time
+    from pathlib import Path
+    sys.path.insert(0, sys.argv[1])
+    import sessions_pi_state
+    go = Path(sys.argv[3])
+    while not go.exists():
+        time.sleep(0.01)
+    print(sessions_pi_state.claim_run(Path(sys.argv[2]), 'j7', {'provider': 'anthropic'}), flush=True)
+    if len(sys.argv) > 4:
+        sys.stdin.read()
+''')
+
+HOLD = textwrap.dedent('''
+    import sys
+    from datetime import datetime, timezone
+    from pathlib import Path
+    sys.path.insert(0, sys.argv[1])
+    import sessions_pi_state
+    with sessions_pi_state.start_lock(Path(sys.argv[2]), datetime.now(timezone.utc)):
+        print('held', flush=True)
+        sys.stdin.read()
+''')
+
+
+def _spawn(script, *args):
+    return subprocess.Popen([sys.executable, '-c', script, str(SKILL), *map(str, args)], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=FLAGS)
+
+
+def _end(child):
+    child.kill()
+    child.communicate(timeout=60)
+
+
+def _dead():
+    """A pid and start of a process that has ended."""
+    child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE,
+                             creationflags=FLAGS)
+    start = process_creation_time(child.pid)
+    _end(child)
+    return child.pid, start
+
+
+def _me():
+    return os.getpid(), process_creation_time(os.getpid())
+
+
+@pytest.fixture
+def state(tmp_path):
+    return tmp_path / 'pi-state'
+
+
+def test_state_dir_order(tmp_path, monkeypatch):
+    mine, machine = tmp_path / 'mine', tmp_path / 'machine'
+    monkeypatch.setenv(STATE_ENV, str(machine))
+    assert state_dir({STATE_ENV: str(mine)}) == mine
+    assert state_dir({}) == machine
+    assert state_dir({STATE_ENV: ''}) == machine
+    monkeypatch.delenv(STATE_ENV)
+    local = tmp_path / 'local'
+    assert state_dir({'LOCALAPPDATA': str(local)}, platform='win32') == local / 'cide' / 'pi'
+    monkeypatch.setenv('LOCALAPPDATA', str(local))
+    assert state_dir({}, platform='win32') == local / 'cide' / 'pi'
+    assert state_dir({}, platform='linux') == tmp_path / '.local' / 'state' / 'cide' / 'pi'
+    monkeypatch.delenv('LOCALAPPDATA')
+    assert state_dir({}, platform='win32') == tmp_path / '.local' / 'state' / 'cide' / 'pi'
+
+
+def test_no_default_under_real_folder(tmp_path):
+    assert state_dir(os.environ).is_relative_to(tmp_path)
+    assert state_dir({}).is_relative_to(tmp_path)
+    assert 'CIDE_PI_RUN' not in os.environ
+
+
+def _models():
+    return Models(
+        entries={'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-4-5', 'off', ('mechanical',), 1, (), 'cheap'),
+                 'flash': ModelEntry('flash', 'google/gemini-flash', 'low', (), 2, ('C:/Dev/Acme',), '')},
+        budgets={'anthropic': Budget(5.0, 1.0, 40, 30, 5, 2), 'google': Budget(None, None, None, None, None, 1)})
+
+
+def test_models_round_trip(state, tmp_path):
+    assert load_models(tmp_path / 'nowhere') == Models({}, {})
+    models = _models()
+    save_models(state, models)
+    assert load_models(state) == models
+    assert models.entries['flash'].provider == 'google'
+    assert [path.name for path in state.iterdir()] == ['models.json']
+    data = json.loads((state / 'models.json').read_text(encoding='utf-8'))
+    assert [entry['name'] for entry in data['entries']] == ['flash', 'haiku']  # by name
+    assert data['entries'][1]['atOnce'] == 1 and data['budgets']['anthropic']['fixRounds'] == 2
+
+
+def _entry(**changes):
+    entry = {'name': 'haiku', 'model': 'anthropic/claude-haiku-4-5', 'thinking': 'off', 'tiers': [], 'atOnce': 1,
+             'projects': [], 'notes': ''}
+    return {**entry, **changes}
+
+
+BUDGET = {'monthlyUsd': 5, 'maxRunUsd': 1, 'maxTurns': 40, 'maxMinutes': 30, 'idleMinutes': 5, 'fixRounds': 2}
+
+
+@pytest.mark.parametrize('text', [
+    '{', '[]', '{"entries": {}, "budgets": {}}',
+    json.dumps({'entries': [_entry(name='Bad Name')], 'budgets': {}}),
+    json.dumps({'entries': [_entry(), _entry()], 'budgets': {}}),
+    json.dumps({'entries': [_entry(tiers=['easy'])], 'budgets': {}}),
+    json.dumps({'entries': [_entry(atOnce=0)], 'budgets': {}}),
+    json.dumps({'entries': [_entry(model='no-slash')], 'budgets': {}}),
+    json.dumps({'entries': [], 'budgets': {'anthropic': {**BUDGET, 'fixRounds': None}}}),
+    json.dumps({'entries': [], 'budgets': {'anthropic': {**BUDGET, 'monthlyUsd': '5'}}}),
+    json.dumps({'entries': [], 'budgets': {'anthropic': {**BUDGET, 'maxTurns': True}}}),
+])
+def test_models_damaged_refused(state, text):
+    state.mkdir()
+    (state / 'models.json').write_text(text, encoding='utf-8')
+    with pytest.raises(Refusal, match='cannot be read'):
+        load_models(state)
+
+
+def test_claim_run_two_processes(state, tmp_path):
+    go = tmp_path / 'go'
+    children = [_spawn(CLAIM, state, go) for _ in range(2)]
+    go.write_text('', encoding='utf-8')
+    found = {}
+    for child in children:
+        out, err = child.communicate(timeout=60)
+        assert child.returncode == 0, err
+        found[out.strip()] = child.pid
+    assert sorted(found) == ['j7-1', 'j7-2']
+    for run, pid in found.items():
+        record = read_run(state, run).record
+        assert (record['state'], record['claimerPid'], record['run'], record['job']) == ('starting', pid, run, 'j7')
+        assert record['provider'] == 'anthropic'
+
+
+def test_starting_counts_live_until_claimer_dies(state, tmp_path):
+    go = tmp_path / 'go'
+    go.write_text('', encoding='utf-8')
+    child = _spawn(CLAIM, state, go, 'hold')
+    try:
+        run = child.stdout.readline().strip()
+        assert read_run(state, run).live
+    finally:
+        _end(child)
+    assert not read_run(state, run).live
+    mine = claim_run(state, 'j8', {})
+    assert mine == 'j8-1' and read_run(state, mine).live
+    pid, start = _dead()
+    record = read_run(state, mine).record
+    write_record(state, mine, {**record, 'state': 'running', 'runnerPid': pid, 'runnerStart': start})
+    assert not read_run(state, mine).live  # the runner's pid written: the claimer no longer counts
+
+
+def test_start_lock_two_processes(state, monkeypatch):
+    monkeypatch.setattr(pi_state, 'START_WAIT_SECONDS', 0.3)
+    holder = _spawn(HOLD, state)
+    try:
+        assert holder.stdout.readline().strip() == 'held'
+        began = time.monotonic()
+        with pytest.raises(Refusal, match=f'pid {holder.pid}'):
+            with start_lock(state, NOW):
+                pytest.fail('the lock was held')
+        assert time.monotonic() - began >= 0.3
+    finally:
+        _end(holder)
+    assert (state / 'start.lock').exists()  # killed: its lock stays, stale
+    with start_lock(state, NOW):
+        held = json.loads((state / 'start.lock').read_text(encoding='utf-8'))
+        assert held['pid'] == os.getpid()
+        with start_lock(state, NOW):  # this process again: no wait on itself
+            pass
+        assert (state / 'start.lock').exists()
+    assert not (state / 'start.lock').exists()
+
+
+def test_start_lock_unreadable_lock_waits_then_busy(state, monkeypatch):
+    """Windows: a lock its holder is deleting cannot be read for a moment: busy, waited, never a traceback."""
+    monkeypatch.setattr(pi_state, 'START_WAIT_SECONDS', 0.2)
+    state.mkdir()
+    (state / 'start.lock').write_text('{}', encoding='utf-8')
+
+    def in_use(path):
+        raise PermissionError(13, 'in use', str(path))
+
+    monkeypatch.setattr(pi_state, '_seen', in_use)
+    with pytest.raises(Refusal, match='its lock cannot be read'):
+        with start_lock(state, NOW):
+            pytest.fail('taken while unreadable')
+
+
+def test_read_run_liveness_from_pid_not_status(state):
+    pid, start = _me()
+    write_record(state, 'j1-1', {'job': 'j1', 'state': 'done', 'runnerPid': pid, 'runnerStart': start})
+    assert read_run(state, 'j1-1').live
+    dead_pid, dead_start = _dead()
+    write_record(state, 'j2-1', {'job': 'j2', 'state': 'running', 'runnerPid': dead_pid, 'runnerStart': dead_start})
+    assert not read_run(state, 'j2-1').live
+    if start is not None:  # a reused pid: same number, another start
+        write_record(state, 'j3-1', {'job': 'j3', 'state': 'running', 'runnerPid': pid, 'runnerStart': start + 10 ** 9})
+        assert not read_run(state, 'j3-1').live
+    assert read_run(state, 'j9-9') is None
+    assert read_run(state, '../models') is None
+    write_record(state, 'j10-1', {'job': 'j10', 'state': 'done'})
+    assert [view.run for view in runs(state)][:2] == ['j1-1', 'j2-1'] and runs(state)[-1].run == 'j10-1'
+    assert not read_run(state, 'j10-1').live
+    assert not [path for path in (state / 'runs').iterdir() if path.suffix != '.json']
+
+
+def _end_line(run, provider, cost, at=NOW):
+    return {'kind': 'end', 'run': run, 'provider': provider, 'costUsd': cost, 'status': 'done', 'at': at.isoformat()}
+
+
+def test_provider_spend_counts_open_records(state):
+    pid, start = _me()
+    dead_pid, dead_start = _dead()
+    append_ledger(state, _end_line('j1-1', 'anthropic', 1.25))
+    write_record(state, 'j1-1', {'provider': 'anthropic', 'costUsd': 1.25, 'state': 'done'})  # ended: ledger only
+    write_record(state, 'j2-1', {'provider': 'anthropic', 'costUsd': 0.5, 'state': 'running', 'runnerPid': pid,
+                                 'runnerStart': start})
+    write_record(state, 'j3-1', {'provider': 'anthropic', 'costUsd': 0.25, 'state': 'running', 'runnerPid': dead_pid,
+                                 'runnerStart': dead_start})  # killed mid-round, not reconciled yet: still counted
+    write_record(state, 'j4-1', {'provider': 'google', 'costUsd': 9.0, 'state': 'running'})
+    append_ledger(state, _end_line('j5-1', 'google', 3.0))
+    assert provider_spend(state, 'anthropic', NOW) == pytest.approx(2.0)
+    assert provider_spend(state, 'google', NOW) == pytest.approx(12.0)
+    assert provider_spend(state, 'openai', NOW) == 0
+
+
+def test_reconcile_dead_run_once(state):
+    pid, start = _me()
+    dead_pid, dead_start = _dead()
+    write_record(state, 'j1-1', {'provider': 'anthropic', 'costUsd': 1.0, 'state': 'done', 'runnerPid': dead_pid,
+                                 'runnerStart': dead_start})
+    append_ledger(state, _end_line('j1-1', 'anthropic', 1.0))
+    write_record(state, 'j2-1', {'provider': 'anthropic', 'costUsd': 0.5, 'state': 'running', 'runnerPid': pid,
+                                 'runnerStart': start})
+    write_record(state, 'j3-1', {'job': 'j3', 'project': 'C:/Dev/Acme', 'model': 'haiku', 'provider': 'anthropic',
+                                 'costUsd': 0.25, 'state': 'running', 'runnerPid': dead_pid, 'runnerStart': dead_start})
+    assert reconcile(state, NOW) == ['j3-1']
+    ends = [line for line in read_ledger(state) if line.get('kind') == 'end' and line.get('run') == 'j3-1']
+    assert len(ends) == 1
+    assert {key: ends[0][key] for key in ('status', 'reason', 'costUsd', 'provider', 'model', 'project', 'at')} == {
+        'status': 'stopped', 'reason': 'runner gone', 'costUsd': 0.25, 'provider': 'anthropic', 'model': 'haiku',
+        'project': 'C:/Dev/Acme', 'at': NOW.isoformat()}
+    assert read_run(state, 'j3-1').record['state'] == 'stopped'
+    assert reconcile(state, NOW) == []
+    assert provider_spend(state, 'anthropic', NOW) == pytest.approx(1.75)
+    assert not (state / 'start.lock').exists()
+
+
+def test_month_edges_local(state, monkeypatch):
+    first = datetime(2026, 12, 1).astimezone()  # local midnight, 1 December
+    append_ledger(state, _end_line('j1-1', 'anthropic', 1.0, (first - timedelta(seconds=1)).astimezone(timezone.utc)))
+    append_ledger(state, _end_line('j2-1', 'anthropic', 2.0, first.astimezone(timezone.utc)))
+    assert provider_spend(state, 'anthropic', datetime(2026, 12, 20, 12).astimezone()) == pytest.approx(2.0)
+    assert provider_spend(state, 'anthropic', datetime(2026, 11, 20, 12).astimezone()) == pytest.approx(1.0)
+    assert provider_spend(state, 'anthropic', datetime(2027, 1, 2, 12).astimezone()) == 0
+    west = timezone(timedelta(hours=-5))
+    monkeypatch.setattr(pi_state, '_local_zone', lambda: west)
+    late = datetime(2026, 12, 1, 3, 0, tzinfo=timezone.utc)  # 30 November, 22:00 at -5
+    append_ledger(state, _end_line('j3-1', 'openai', 4.0, late))
+    assert provider_spend(state, 'openai', datetime(2026, 11, 30, 23, tzinfo=west)) == pytest.approx(4.0)
+    assert provider_spend(state, 'openai', datetime(2026, 12, 1, 12, tzinfo=timezone.utc)) == 0
+
+
+def test_ledger_torn_line_skipped(state):
+    assert read_ledger(state) == []
+    append_ledger(state, {'kind': 'start', 'run': 'j1-1'})
+    with open(state / 'ledger.jsonl', 'ab') as ledger:
+        ledger.write(b'[1, 2]\n{"kind": "end", "ru')  # a list line, then a writer killed mid-line
+    append_ledger(state, {'kind': 'end', 'run': 'j1-1', 'costUsd': 1.0})
+    lines = read_ledger(state)
+    assert [line['kind'] for line in lines] == ['start', 'end']
+    assert all(isinstance(line['at'], str) for line in lines)
+    append_ledger(state, {'kind': 'verdict', 'run': 'j1-1', 'at': NOW.isoformat()})
+    assert read_ledger(state)[-1]['at'] == NOW.isoformat()  # a given `at` is kept
