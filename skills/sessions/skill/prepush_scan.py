@@ -1,6 +1,7 @@
 """Pre-push secret scan (j68 T3, spec 2026-11-10 D11): git runs this as the body of the pre-push hook `mode autonomous`
 installs, so a session's push is scanned when the user is not looking. Scans the lines a push adds for common keys and
-the owner's private names (`private-names.local.txt` at the worktree root or the main checkout's root). Every pushed
+the owner's private names (`private-names.local.txt` at the worktree root or the main checkout's root; names count
+only on a push to `cide.sharedUrl` when that key is set, keys always). Every pushed
 commit is scanned on its own (a key added then removed in one push is caught), its message and the names of the files
 it adds or renames too, plus tag messages and a ref that points at a blob or tree. A pattern scan catches common keys, not every secret.
 
@@ -211,6 +212,21 @@ def _names_roots() -> list[Path]:
     return list(dict.fromkeys([top, common.parent]))
 
 
+def names_apply(push_url: str) -> bool:
+    """Names count only on a push to the shared repo (j205 D7; the private repo may hold them). Key `cide.sharedUrl`
+    unset -> every push, as before; set -> the push URL must normalise to one of its values. Any other git failure
+    raises: the push is refused, never waved through."""
+    done = subprocess.run(['git', 'config', '--get-all', SHARED_URL_KEY], capture_output=True)
+    if done.returncode == 1:  # key not set
+        return True
+    if done.returncode != 0:
+        raise GitFailed(f'git config {SHARED_URL_KEY} failed: {done.stderr.decode("utf-8", "replace").strip()}')
+    target = normalise_url(push_url)
+    if not target:  # no URL to compare: cannot clear it
+        return True
+    return any(normalise_url(value) == target for value in done.stdout.decode('utf-8', 'replace').splitlines())
+
+
 def _shown(path: str) -> str:
     return path.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
 
@@ -222,7 +238,8 @@ def main(argv: list[str]) -> int:
         reconfigure(encoding='utf-8', errors='replace')
     try:
         remote = argv[1] if len(argv) > 1 else ''
-        names = [name for root in _names_roots() for name in read_names(root)]
+        counted = names_apply(argv[2] if len(argv) > 2 else '')
+        names = [name for root in _names_roots() for name in read_names(root)] if counted else []
         pattern = private_pattern(list(dict.fromkeys(names)))
         findings = []
         for entry in sys.stdin.read().splitlines():

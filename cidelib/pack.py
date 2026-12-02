@@ -59,15 +59,20 @@ def _changed(cide: Path) -> list[str]:
     return paths
 
 
-def _shipped(cide: Path, paths: list[str]) -> list[str]:
-    """The paths export-ignore does not leave out of the archive."""
+def _set_paths(cide: Path, paths: list[str], attribute: str) -> set[str]:
+    """The paths whose `attribute` is set."""
     if not paths:
-        return []
-    done = _git(cide, 'check-attr', '--stdin', '-z', 'export-ignore', stdin='\0'.join(paths) + '\0')
+        return set()
+    done = _git(cide, 'check-attr', '--stdin', '-z', attribute, stdin='\0'.join(paths) + '\0')
     if done.returncode != 0:
         raise Refusal(f'git check-attr failed in {posix(cide)}: {done.stderr.strip()}')
     fields = done.stdout.split('\0')
-    ignored = {fields[index] for index in range(0, len(fields) - 2, 3) if fields[index + 2] == 'set'}
+    return {fields[index] for index in range(0, len(fields) - 2, 3) if fields[index + 2] == 'set'}
+
+
+def _shipped(cide: Path, paths: list[str]) -> list[str]:
+    """The paths export-ignore does not leave out of the archive."""
+    ignored = _set_paths(cide, paths, 'export-ignore')
     return [path for path in paths if path not in ignored]
 
 
@@ -130,7 +135,8 @@ def unchecked_note(cide: Path) -> list[str]:
 
 def private_hits(cide: Path) -> list[str]:
     """`path: name` for each tracked file holding a listed name (j7): a clone holds them all, so export-ignore is no
-    shelter. Binaries skipped."""
+    shelter. Binaries skipped. Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private
+    repo may name names there."""
     names = _names(cide)
     if not names:
         return []
@@ -138,8 +144,10 @@ def private_hits(cide: Path) -> list[str]:
     if listed.returncode != 0:
         raise Refusal(f'git ls-files failed in {posix(cide)}: {listed.stderr.strip()}')
     pattern = private_pattern(names)
+    tracked = [path for path in listed.stdout.split('\0') if path]
+    unpublished = _set_paths(cide, tracked, 'publish-ignore')
     hits = []
-    for path in sorted(path for path in listed.stdout.split('\0') if path):
+    for path in sorted(path for path in tracked if path not in unpublished):
         try:
             raw = (cide / path).read_bytes()
         except OSError:

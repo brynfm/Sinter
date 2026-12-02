@@ -142,9 +142,9 @@ def test_no_names_file_means_no_names(tmp_path):
 # -- main, as git runs it --------------------------------------------------------------------------------------------
 
 
-def run_main(monkeypatch, stdin, remote='origin'):
+def run_main(monkeypatch, stdin, remote='origin', url='url'):
     monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
-    return prepush_scan.main(['prepush_scan.py', remote, 'url'])
+    return prepush_scan.main(['prepush_scan.py', remote, url])
 
 
 def test_main_exit_codes(repo, monkeypatch, capsys):
@@ -208,6 +208,48 @@ def test_a_private_name_is_refused(repo):
     commit(folder, 'notes.md', 'Ask QUILLON about it.\n')
     pushed = git(folder, 'push', 'origin', 'main')
     assert pushed.returncode != 0 and 'notes.md: private name at line 1' in pushed.stderr
+
+
+def named_commit(folder):
+    """A pending commit whose file holds a listed name and a key; returns (base, head)."""
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    commit(folder, 'notes.md', 'Ask QUILLON about it.\n')
+    return base, git(folder, 'rev-parse', 'HEAD').stdout.strip()
+
+
+def test_prepush_names_only_to_shared(repo, monkeypatch, capsys):
+    """j205 D7: a private repo may hold names; the shared one may not. Names count only when the push URL is cide.sharedUrl."""
+    _, folder = repo
+    base, head = named_commit(folder)
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    git(folder, 'config', '--local', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    assert run_main(monkeypatch, entry, url='git@github.com:Org/other-repo.git') == 0  # the private repo
+    assert run_main(monkeypatch, entry, url='https://token@GitHub.com/org/shared-repo/') == 1  # same repo, other spelling
+    assert 'notes.md: private name at line 1' in capsys.readouterr().err
+    assert run_main(monkeypatch, entry, url='git@github.com:org/shared-repo.git') == 1
+
+
+def test_prepush_names_scanned_when_no_shared_url(repo, monkeypatch, capsys):
+    """Key unset: as before, names count on every push."""
+    _, folder = repo
+    base, head = named_commit(folder)
+    assert git(folder, 'config', '--local', '--get', 'cide.sharedUrl').returncode == 1
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 1
+    assert 'notes.md: private name at line 1' in capsys.readouterr().err
+
+
+def test_prepush_keys_always(repo, monkeypatch, capsys):
+    """A key is refused on any push, the shared URL or not; with the shared URL set a name alone passes elsewhere."""
+    _, folder = repo
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    commit(folder, 'keys.txt', f'aws = {AWS}\n')
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    git(folder, 'config', '--local', 'cide.sharedUrl', 'https://github.com/org/shared-repo.git')
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    assert run_main(monkeypatch, entry, url='https://github.com/org/other.git') == 1
+    assert 'keys.txt: AWS access key at line 1' in capsys.readouterr().err
+    assert run_main(monkeypatch, entry, url='https://github.com/org/shared-repo.git') == 1
 
 
 def test_core_hooks_path_is_honoured(repo):

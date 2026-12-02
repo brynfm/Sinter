@@ -1,5 +1,4 @@
 import json
-import subprocess
 
 import pytest
 
@@ -87,13 +86,3 @@ def test_every_change_runs_the_private_name_check():
     targets = json.loads((ROOT / '.claude/tests.json').read_text(encoding='utf-8'))['targets']
     check = [target for target in targets if 'private_name' in ' '.join(target['command'])]
     assert check and check[0]['paths'] == ['**']
-
-
-def test_no_commit_holds_a_private_name():
-    """A clone holds every message and author too; the commit-msg hook is one machine's and can be skipped."""
-    names = pack._names(ROOT)
-    if not names:
-        pytest.skip('no private names list on this machine')
-    log = subprocess.run(['git', '-C', str(ROOT), 'log', '--format=%an%n%ae%n%cn%n%ce%n%B'], capture_output=True,
-                         text=True, encoding='utf-8', check=True).stdout
-    assert pack.private_pattern(names).findall(log) == []

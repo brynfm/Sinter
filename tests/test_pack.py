@@ -298,10 +298,23 @@ def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_pa
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, 'rustapp\n')
     assert pack.private_hits(folder) == []
-    (folder / 'docs/2026-10-01-notes.md').write_text('rustapp in a doc the zip leaves out, a clone does not.\n', encoding='utf-8')
+    (folder / 'tests/test_cide.py').write_text('rustapp in a test the zip leaves out, a clone does not.\n', encoding='utf-8')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'three')
-    assert pack.private_hits(folder) == ['docs/2026-10-01-notes.md: rustapp']
+    assert pack.private_hits(folder) == ['tests/test_cide.py: rustapp']
+
+
+def test_private_hits_skip_publish_ignored(tmp_path):
+    """D7: docs/ is tracked in the private repo and never published: a name there is no leak. The two colleague docs
+    publish, so they are scanned; a path nobody marks publish-ignore stays scanned."""
+    folder = repo(tmp_path)
+    for rel in ('docs/2026-10-01-notes.md', 'skills/alpha/docs/design.md', 'mods/docs/guide.md',
+                'docs/macos-clone.md', 'rules/one.md'):
+        (folder / rel).write_text('rustapp here.\n', encoding='utf-8')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, 'rustapp\n')
+    assert pack.private_hits(folder) == ['docs/macos-clone.md: rustapp', 'rules/one.md: rustapp']
 
 
 def test_a_name_marked_exact_matches_only_in_that_case(tmp_path):

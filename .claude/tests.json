@@ -1,6 +1,7 @@
 {
   "version": 1,
   "full": {"budget_minutes": 12},
+  "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**"]},
   "targets": [
     {
       "name": "testing",
