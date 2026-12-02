@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Use when starting or setting up a project in a folder: empty, an existing repo, or a folder of repos (web app, desktop app, game, tool, work deployment, documents, media), to set it up with gates first.
+description: "Use when starting or setting up a project in a folder: empty, an existing repo, or a folder of repos (web app, desktop app, game, tool, work deployment, documents, media), to set it up with gates first."
 ---
 
 # new-project: start a project on the right foot

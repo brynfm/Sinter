@@ -1,6 +1,6 @@
 ---
 name: backup
-description: Use when setting up a project, when asked to back up or protect work, or as a project's backup role: find this machine's backup resources and what the project could lose, then plan, prove and check its backup.
+description: "Use when setting up a project, when asked to back up or protect work, or as a project's backup role: find this machine's backup resources and what the project could lose, then plan, prove and check its backup."
 ---
 
 # backup: never lose the project's work

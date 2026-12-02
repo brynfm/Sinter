@@ -1,6 +1,6 @@
 ---
 name: security-test
-description: Use ONLY when the user asks for a security test or scan of their running web app (Nuclei, ZAP, sslyze, TLS or header graders): attack scans on a local copy only; live = read-only graders with the owner's OK. A code or design review is security-audit.
+description: "Use ONLY when the user asks for a security test or scan of their running web app (Nuclei, ZAP, sslyze, TLS or header graders): attack scans on a local copy only; live = read-only graders with the owner's OK. A code or design review is security-audit."
 ---
 
 # security-test: free scanners against a local copy of the app

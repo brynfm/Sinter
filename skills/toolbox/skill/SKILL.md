@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: Per-project outside tools: software without source (binary, APK, firmware) -> REA; working a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; an isometric explainer figure -> anatomy; a page that must not look AI-made -> Hallmark.
+description: "Per-project outside tools: software without source (binary, APK, firmware) -> REA; working a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; an isometric explainer figure -> anatomy; a page that must not look AI-made -> Hallmark."
 ---
 
 # toolbox: outside tools, proposed when the work needs one

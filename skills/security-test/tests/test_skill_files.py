@@ -1,13 +1,19 @@
 """The security-test skill's text (j196): opt-in description, safety gates in order, tools left to the stacks piece."""
+import json
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 PIECE = SKILL.parent.parent / 'stacks' / 'skill' / 'pieces' / 'security-scanners.md'
 
 
+def unquoted(value: str) -> str:
+    """A double-quoted frontmatter value as the text it holds (quoted so a strict YAML reader keeps the skill)."""
+    return json.loads(value) if value.startswith('"') else value
+
+
 def frontmatter(text: str) -> dict:
     head = text.split('---\n')[1]
-    return dict(line.split(': ', 1) for line in head.strip().splitlines())
+    return {key: unquoted(value) for key, value in (line.split(': ', 1) for line in head.strip().splitlines())}
 
 
 def flat(path: Path) -> str:
