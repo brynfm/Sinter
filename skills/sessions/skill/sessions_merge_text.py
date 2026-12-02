@@ -20,8 +20,9 @@ from sessions_agreement import _script_path
 from sessions_directory import build_directory, Directory, _mine, _session_caller
 from sessions_mode import AUTONOMOUS, read_mode
 from sessions_remote import read_remote
-from sessions_merge import _handoff, MergePlan, plan_merge
+from sessions_merge import CLOSE_FIRST, _handoff, MergePlan, plan_merge
 from sessions_merge_check import run_merge_check
+from sessions_merge_files import not_tracked, not_tracked_lines
 
 READY = 'readiness: ready'
 REFUSED = 'readiness: refused'
@@ -46,6 +47,10 @@ SNAPSHOT_RERUN = ('snapshot: a re-run takes no new database snapshot; --apply co
 CHECK_ALONE = 'merge --check takes no {flag}'
 INTERRUPTED = '[Request interrupted by user'  # Claude Code's user row on Esc (also `... for tool use]`): no prompt
 LAST_LINE = "--apply --plan {plan} only on the user's own word typed in this window."
+NO_PLAN = 'plan id: none until {reason}'  # a refused dry run's last line, in place of `plan ID` and LAST_LINE
+CLOSE_REASON = 'sources close'
+REFUSED_REASON = 'the refusals above are resolved'
+OTHER_REASON = 'the other refusals are resolved'
 NEEDS_FROM = 'merge needs --from NAME (repeat for more), unless --check'
 NEEDS_PLAN = '--apply needs --plan ID, the id the dry run printed'
 PLAN_ALONE = '--plan goes with --apply'
@@ -257,14 +262,14 @@ def _tabs(plan: MergePlan, facts: PlanFacts) -> list[str]:
 
 def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
     """The dry run (spec M1 1-8): readiness, tabs, database, role, files, prompts, first window, snapshot and plan
-    id; its last line LAST_LINE."""
+    id; its last line LAST_LINE, or NO_PLAN when refused."""
     def block(header: str, body: list[str]) -> list[str]:
         return [header, *(f'  {line}' for line in body)] if body else [header, NONE]
 
     names = _names(plan)
     lines = [REFUSED, *(f'  {refusal}' for refusal in plan.refusals)] if plan.refusals else [READY]
     if plan.refusals and (not plan.target_id or not plan.new_name):  # no target or no name: nothing below holds one
-        return [*lines, LAST_LINE.format(plan=plan.plan_id)]
+        return [*lines, _no_plan(plan)]
     if plan.already_merged:
         lines.append(f'  {ALREADY.format(names=", ".join(plan.already_merged))}')
     lines += block('tabs:', _tabs(plan, facts))
@@ -276,7 +281,8 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
             f'merged note: {plan.note or "(no note)"}'] if plan.target_name else []
     lines += block('role:', role)
     lines += block('files:', [*_diff(plan), *(EMPTIED.format(space=space) for space in plan.files.emptied),
-                              *plan.files.mentions])
+                              *plan.files.mentions,
+                              *not_tracked_lines(plan.caller.root, not_tracked(plan.files.changes))])
     lines += block('prompts:', plan.files.prompts)
     window = [ADVICE.format(new=plan.new_name or plan.target_name), CONTINUE,
               *(SIZES.format(name=source.name, transcript=_kb(source.transcript_bytes),
@@ -285,10 +291,18 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
               for source in facts.sources)]
     lines += block('first window:', window) + ['  first prompt:', *(f'    {line}' for line in first_prompt(plan, facts))]
     rerun = plan.already_merged and not plan.sources  # Rev 2.1: pre-images of files still to write, no db copy
-    lines += [(SNAPSHOT_RERUN if rerun else SNAPSHOT).format(folder=facts.backup, target=plan.target_id),
-              f'plan {plan.plan_id}',
-              LAST_LINE.format(plan=plan.plan_id)]
-    return lines
+    lines.append((SNAPSHOT_RERUN if rerun else SNAPSHOT).format(folder=facts.backup, target=plan.target_id))
+    if plan.refusals:
+        return [*lines, _no_plan(plan)]
+    return [*lines, f'plan {plan.plan_id}', LAST_LINE.format(plan=plan.plan_id)]
+
+
+def _no_plan(plan: MergePlan) -> str:
+    """A refused plan's last line (j238 fix 5): no id apply would refuse, so none leaks into a summary."""
+    closing = {CLOSE_FIRST.format(name=who.name) for who in plan.tabs}
+    reasons = ([CLOSE_REASON] if closing & set(plan.refusals) else []) + (
+        [OTHER_REASON if closing & set(plan.refusals) else REFUSED_REASON] if set(plan.refusals) - closing else [])
+    return NO_PLAN.format(reason=' and '.join(reasons))
 
 
 def run_merge(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:

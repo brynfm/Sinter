@@ -252,6 +252,7 @@ def _asks(fold: _Fold, record: dict, carried: dict[int, int]) -> list[str]:
     the project's last (R16). Their ask_log rows follow; the target's ask_last holds the source's (no id reused)."""
     conn, gone, target = fold.conn, fold.gone, fold.target
     theirs = [found['id'] for found in conn.execute('SELECT id FROM asks WHERE session = ? ORDER BY id', (gone,))]
+    answered = {found['id'] for found in conn.execute('SELECT id FROM ask_answers WHERE session = ?', (gone,))}
     taken = {found['id'] for found in conn.execute('SELECT id FROM asks WHERE session = ?', (target,))}
     last = store.last_ask_id(conn)
     renumbered: dict[int, int] = {}
@@ -268,7 +269,8 @@ def _asks(fold: _Fold, record: dict, carried: dict[int, int]) -> list[str]:
                  'WHERE id = ?', (gone, max(renumbered.values(), default=0), target))
     record['ask_map'] = {**(record.get('ask_map') or {}), **{str(old): new for old, new in renumbered.items()}}
     kept = [number for number in theirs if number not in renumbered]
-    lines = [ASKS_KEPT.format(source=fold.source, ids=', '.join(map(str, kept)))] if kept else []
+    lines = [ASKS_KEPT.format(source=fold.source, count=len(kept), open=sum(number not in answered for number in kept),
+                              ids=', '.join(map(str, kept)))] if kept else []  # open: no answer (store.open_asks)
     return lines + [RENUMBERED.format(source=fold.source, old=old, new=new) for old, new in renumbered.items()]
 
 

@@ -13,10 +13,13 @@ from pathlib import Path
 from sessions_base import AGREEMENT, NOTEBOOK, PROJECT_PART, Refusal, SPACES_PART, _real
 from sessions_agreement import _part_starts, parse_spaces, render_spaces, Space
 from sessions_adopt import HANDOFFS
+from sessions_land_state import LandError, run_git
 from sessions_spaces import _find_space, _space_member, find_repositories
 
 SPACE_EMPTIED = 'space {space} would keep folders {folders} and no session: --space NAME or merge the spaces first'
 MENTION = 'mention, left as is: {where}'
+PLAIN_USES = '{name}: {count} plain-word {uses} in {files} {file_word} left as is'  # j238 fix 3: one line per name
+NOT_TRACKED = '{path}: not tracked, nothing to commit'  # j238 fix 2
 NOTEBOOK_PROMPT = 'coordinator: update these lines: {path} lines {lines}'
 HANDOFF_PROMPT = 'handoff note of {name}: {path}'
 UNNAMED = 'an unnamed session'  # a source with no name left (handoff prompt, history notes): never an id's start
@@ -30,6 +33,14 @@ _FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 _BEFORE, _AFTER = r'(?<![\w-])', r'(?![\w-])'  # a whole name: `-` counts as part of a word; works for C++, UI/UX
 # suggest.md's core roles: common words in prose, so they route only as `<name> session(s)` and `-> <name>`.
 CORE_ROLE_NAMES = frozenset({'coordinator', 'project manager', 'tests', 'security', 'backup'})
+# j238 fix 3: forms in which a hit refers to the session (per-line mention); any other whole-word hit is a plain word
+# (VFX = visual effects), counted per name. `{name}` = the name's group; case-insensitive. A core-role name: the
+# first two only (as its routing forms).
+SESSION_REFERENCES = (r'->\s*{name}', r'{name}\s+sessions?' + _AFTER, _BEFORE + r'session\s+{name}',
+                      _BEFORE + r'from\s+{name}', _BEFORE + r'to\s+{name}', r"{name}['’]s" + _AFTER, '`{name}`',
+                      r'^\s*(?:[-*+]|\d+[.)])\s+{name}\s*$')
+_BULLET = re.compile(r'^(?P<indent>[ \t]*)(?:[-*+]|\d+[.)])[ \t]+')
+_HEADING = re.compile(r'^[ \t]*#')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,26 +104,75 @@ def _routing_spans(line: str, name: str) -> set[tuple[int, int]]:
     return {match.span('name') for form in forms for match in re.finditer(form, line, re.IGNORECASE)}
 
 
-def rewrite_line(line: str, parties: list[str], new_name: str) -> str | None:
-    """The line with its one party's routing stands made `new_name`. None when it names no party or two or more,
-    names its party in prose only, or holds the new name there already (a second pass changes nothing)."""
+def _replaced(line: str, spans: list[tuple[int, int]], new_name: str) -> str:
+    for start, end in sorted(spans, reverse=True):
+        line = line[:start] + new_name + line[end:]
+    return line
+
+
+def _rewritten(line: str, parties: list[str], new_name: str) -> tuple[str, str] | None:
+    """`rewrite_line`'s result and the one party it renamed."""
     named = _named(line, _distinct(parties), new_name)
     if len(named) != 1:
         return None
     covers = _spans(line, new_name)
-    spans = sorted(span for span in _routing_spans(line, named[0]) if not _inside(span, covers))
-    for start, end in reversed(spans):
-        line = line[:start] + new_name + line[end:]
-    return line if spans else None
+    spans = [span for span in _routing_spans(line, named[0]) if not _inside(span, covers)]
+    return (_replaced(line, spans, new_name), named[0]) if spans else None
 
 
-def _lines(text: str, parties: list[str], new_name: str | None, first: int,
-           rewrite: bool) -> tuple[str, list[int]]:
-    """The text with its routing lines rewritten (when `rewrite`), and the numbers of the lines still naming a
-    party: the mentions. Fenced code is never rewritten. `first`: the text's first line's number."""
+def rewrite_line(line: str, parties: list[str], new_name: str) -> str | None:
+    """The line with its one party's routing stands made `new_name`. None when it names no party or two or more,
+    names its party in prose only, or holds the new name there already (a second pass changes nothing)."""
+    found = _rewritten(line, parties, new_name)
+    return found[0] if found is not None else None
+
+
+def _continued(line: str, party: str, parties: list[str], new_name: str) -> str | None:
+    """A rewritten bullet's continuation line with every stand of its party made `new_name`, prose too (j238 fix 1).
+    None when it names no party, or another party: never half renamed silently."""
+    named = _named(line, _distinct(parties), new_name)
+    if [name.casefold() for name in named] != [party.casefold()]:
+        return None
+    covers = _spans(line, new_name)
+    return _replaced(line, [span for span in _spans(line, party) if not _inside(span, covers)], new_name)
+
+
+def _refers(line: str, party: str, new_name: str | None) -> bool:
+    """Whether `party` stands in a SESSION_REFERENCES form, outside the new name's own stands."""
+    named = '(?P<name>' + _BEFORE + re.escape(party) + _AFTER + ')'
+    forms = SESSION_REFERENCES[:2] if party.casefold() in CORE_ROLE_NAMES else SESSION_REFERENCES
+    covers = _spans(line, new_name) if new_name else []
+    return any(not _inside(match.span('name'), covers) for form in forms
+               for match in re.finditer(form.replace('{name}', named), line, re.IGNORECASE))
+
+
+@dataclasses.dataclass
+class _Scan:
+    """One text's lines after `_lines`: the per-line mentions, and the plain-word lines (j238 fix 3) by name."""
+    text: str
+    mentions: list[int]
+    plain: list[tuple[int, list[str]]]
+
+    def numbers(self) -> list[int]:
+        """Every line still naming a party."""
+        return sorted([*self.mentions, *(number for number, _ in self.plain)])
+
+
+def _continues(line: str, bullet: tuple[str, int] | None, code: bool) -> bool:
+    """Whether `line` continues `bullet` (its party, its indent): indented under it, before the next bullet, heading,
+    blank line or fence."""
+    return (bullet is not None and not code and bool(line.strip()) and not _BULLET.match(line)
+            and not _HEADING.match(line) and len(line) - len(line.lstrip(' \t')) > bullet[1])
+
+
+def _lines(text: str, parties: list[str], new_name: str | None, first: int, rewrite: bool) -> _Scan:
+    """The text with its routing lines rewritten (when `rewrite`), a rewritten bullet's continuation lines with it,
+    and the lines still naming a party: a session reference, fenced code or a rewritten bullet's line -> a per-line
+    mention; else a plain word. Fenced code is never rewritten. `first`: the text's first line's number."""
+    scan = _Scan('', [], [])
     out: list[str] = []
-    left: list[int] = []
     fence = ''
+    bullet: tuple[str, int] | None = None  # the rewritten bullet being continued: its party, its indent
     for number, line in enumerate(text.split('\n'), first):  # LF text: callers pass `_lf`'s
         marker = _FENCE.match(line)
         code = bool(fence or marker)
@@ -120,13 +180,36 @@ def _lines(text: str, parties: list[str], new_name: str | None, first: int,
             fence = ''
         elif not fence and marker:
             fence = marker[1]
-        new = rewrite_line(line, parties, new_name) if rewrite and new_name and not code else None
-        if new is not None:
-            line = new
-        if _named(line, parties, new_name):  # a rewritten line can still name a party in prose
-            left.append(number)
+        bullet = bullet if _continues(line, bullet, code) else None
+        renamed = False
+        if rewrite and new_name and not code:
+            new = _continued(line, bullet[0], parties, new_name) if bullet is not None else None
+            found = _rewritten(line, parties, new_name) if new is None else None
+            if found is not None:
+                new = found[0]
+                head = _BULLET.match(line)
+                bullet = (found[1], len(head['indent'])) if head and bullet is None else bullet
+            renamed = new is not None
+            line = new if new is not None else line
+        named = _named(line, parties, new_name)  # a rewritten line can still name a party in prose
+        if named and (code or renamed or bullet is not None or any(_refers(line, party, new_name) for party in named)):
+            scan.mentions.append(number)
+        elif named:
+            scan.plain.append((number, named))
         out.append(line)
-    return '\n'.join(out), left
+    scan.text = '\n'.join(out)
+    return scan
+
+
+def _plain_lines(found: list[tuple[str, list[str]]]) -> list[str]:
+    """PLAIN_USES per name, in first-seen order, from (file shown, names) per plain-word line."""
+    uses: dict[str, list[str]] = {}
+    for shown, names in found:
+        for name in names:
+            uses.setdefault(name, []).append(shown)
+    return [PLAIN_USES.format(name=name, count=len(where), uses='use' if len(where) == 1 else 'uses',
+                              files=len(set(where)), file_word='file' if len(set(where)) == 1 else 'files')
+            for name, where in uses.items()]
 
 
 def _scope(project: Path) -> list[Path]:
@@ -179,11 +262,16 @@ def _project_start(root: Path, path: Path, text: str) -> int:
     return at + 1 if at >= 0 else len(text)
 
 
-def _shown(project: Path, path: Path, number: int) -> str:
+def _under(root: Path, path: Path) -> str:
+    """`path` under `root`, else whole."""
     try:
-        return f'{path.relative_to(project).as_posix()}:{number}'
+        return path.relative_to(root).as_posix()
     except ValueError:
-        return f'{path.as_posix()}:{number}'
+        return path.as_posix()
+
+
+def _shown(project: Path, path: Path, number: int) -> str:
+    return f'{_under(project, path)}:{number}'
 
 
 def scan_mentions(project: Path, names: list[str], new_name: str | None = None) -> list[str]:
@@ -191,15 +279,17 @@ def scan_mentions(project: Path, names: list[str], new_name: str | None = None) 
     inside `new_name` is the new name, no leftover (`sound` in `sound design`)."""
     names = _distinct(names)
     found: list[str] = []
+    plain: list[tuple[str, list[str]]] = []
     for root, path, _ in _in_scope(project):
         try:
             text = _lf(_read(path))
         except (OSError, UnicodeError):
             continue
         start = _project_start(root, path, text)
-        _, left = _lines(text[start:], names, new_name, text[:start].count('\n') + 1, rewrite=False)
-        found += [MENTION.format(where=_shown(project, path, number)) for number in left]
-    return found
+        scan = _lines(text[start:], names, new_name, text[:start].count('\n') + 1, rewrite=False)
+        found += [MENTION.format(where=_shown(project, path, number)) for number in scan.mentions]
+        plain += [(path.as_posix(), named) for _, named in scan.plain]
+    return found + _plain_lines(plain)
 
 
 def _receiver(spaces: list[Space], space: str | None, target: set[str], sources: list[SourceNames]) -> int | None:
@@ -282,7 +372,7 @@ def _notebook_prompt(project: Path, parties: list[str], new_name: str) -> list[s
         text = _lf(_read(project / NOTEBOOK))
     except (OSError, UnicodeError):
         return []
-    _, left = _lines(text, parties, new_name, 1, rewrite=False)
+    left = _lines(text, parties, new_name, 1, rewrite=False).numbers()  # every line, plain words too
     return [NOTEBOOK_PROMPT.format(path=NOTEBOOK.as_posix(), lines=', '.join(map(str, left)))] if left else []
 
 
@@ -311,6 +401,7 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
     retiring = [target_name] if target_name.strip().casefold() != new_name.strip().casefold() else []
     parties = _distinct(retiring + [name for source in sources for name in source.names])
     agreement = project / AGREEMENT
+    plain: list[tuple[str, list[str]]] = []
     for root, path, may_rewrite in _in_scope(project):
         try:
             before = _read(path)
@@ -323,9 +414,10 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
         head = text[:start]
         if path == agreement:
             head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals, plan.emptied)
-        body, left = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite)
-        plan.mentions += [MENTION.format(where=_shown(project, path, number)) for number in left]
-        after, end = head + body, _line_end(before)
+        scan = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite)
+        plan.mentions += [MENTION.format(where=_shown(project, path, number)) for number in scan.mentions]
+        plain += [(path.as_posix(), named) for _, named in scan.plain]
+        after, end = head + scan.text, _line_end(before)
         if after == text:
             continue
         if end is None:
@@ -336,5 +428,27 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
         plan.changes.append(FileChange(path, root, before, after.replace('\n', end)))
     if space is not None and not agreement.is_file():
         plan.refusals.append(_refusal(lambda: _find_space([], space)))
+    plan.mentions += _plain_lines(plain)
     plan.prompts += _notebook_prompt(project, parties, new_name) + _handoff_prompts(config, sources)
     return plan
+
+
+def not_tracked(changes: Iterable[FileChange]) -> list[FileChange]:
+    """The changes git does not track, untracked or ignored: nothing to commit (j238 fix 2). Reads only: `git
+    ls-files --error-unmatch` in each change's repository, exit 1 = not in the index. No git, not a repository or
+    any other answer: counted tracked, the commit advice as before."""
+    found = []
+    for change in changes:
+        try:
+            ran = run_git(change.repository, 'ls-files', '--error-unmatch', '--',
+                          _under(change.repository, change.path))
+        except LandError:
+            continue
+        if ran.returncode == 1:
+            found.append(change)
+    return found
+
+
+def not_tracked_lines(root: Path, untracked: Iterable[FileChange]) -> list[str]:
+    """NOT_TRACKED per change of `not_tracked`'s, its path under the board `root`."""
+    return [NOT_TRACKED.format(path=_under(root, change.path)) for change in untracked]

@@ -15,7 +15,7 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ASKS_MAX, config_root, find_transcript, NOTE_MAX, process_state, read_title, _real, Record, Refusal, Who)
-from sessions_files import _reading, load_session_files, SessionFile
+from sessions_files import asks_on_user, _reading, load_session_files, SessionFile
 from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
 from sessions_resolve import resolve_session, _retired
@@ -45,7 +45,7 @@ MIXED = '{name} is already merged: run the merge again without it'
 RERUN_NAME = 'already merged under {new}: run it again without --name'
 NO_SOURCE_RECORD = '{name} has no record in this project to merge'  # unreachable while records live in the database
 DISSOLVED = 'wait on {name} dissolved: its work is yours'  # fold_source prints the same lines (task 8)
-ASKS_KEPT = '{source}: asks {ids} carried, ids kept'
+ASKS_KEPT = '{source}: asks {count} carried ({open} open), ids kept: {ids}'  # open: no answer recorded (j238 fix 4)
 RENUMBERED = '{source}: ask {old} renumbered {new} (the target holds an ask {old})'
 
 
@@ -377,7 +377,9 @@ def _reference_lines(conn: store.Connection, directory: Directory, coordinator: 
             last += len(renumbered)
             taken.update(kept, (new for _, new in renumbered))
             if kept:
-                lines.append(ASKS_KEPT.format(source=source.name, ids=', '.join(map(str, kept))))
+                waiting = {item.id for item in asks_on_user(source.file.asks)}
+                lines.append(ASKS_KEPT.format(source=source.name, count=len(kept), ids=', '.join(map(str, kept)),
+                                              open=sum(number in waiting for number in kept)))
             lines += [RENUMBERED.format(source=source.name, old=old, new=new) for old, new in renumbered]
             status = source.file.status
             if status is not None and (status.doing or status.stuck):

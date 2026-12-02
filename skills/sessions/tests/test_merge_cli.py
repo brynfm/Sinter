@@ -253,13 +253,14 @@ def test_first_prompt_without_handoff_notes(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize('setup, refusal', [
     ({'titled': False}, 'the target has no title: --name NEW'),
     ({'target': False}, 'this session has no record yet: register first (register --note ...)')])
-def test_identity_refusal_prints_refusals_and_last_line(tmp_path, monkeypatch, capsys, setup, refusal):
-    """No target or no name: nothing below readiness would hold a real name, so only the refusals and the last line."""
+def test_identity_refusal_prints_refusals_and_no_plan_id(tmp_path, monkeypatch, capsys, setup, refusal):
+    """No target or no name: nothing below readiness would hold a real name, so only the refusals and a line saying
+    no plan id stands (j238 fix 5)."""
     board(tmp_path, monkeypatch, **setup)
     code, lines = run(tmp_path, capsys, *FROM)
     assert code == 1
     assert lines[:2] == ['readiness: refused', f'  {refusal}']
-    assert len(lines) == 3 and lines[-1].startswith('--apply --plan ')
+    assert lines[2:] == ['plan id: none until the refusals above are resolved']
     assert not any('pre-merge-0' in line or 'You are ,' in line for line in lines)
 
 
@@ -314,7 +315,9 @@ def test_refusal_exit_1(tmp_path, monkeypatch, capsys):
     code, lines = run(tmp_path, capsys, *FROM)
     assert code == 1
     assert lines[:2] == ['readiness: refused', '  close SFX first']
-    assert lines[-1].startswith('--apply --plan ')
+    assert lines[-1] == 'plan id: none until sources close'  # j238 fix 5: no id leaks into a summary
+    assert not any(line.startswith('plan ') and not line.startswith('plan id: none') for line in lines)
+    assert not any('--apply --plan' in line for line in lines)
 
 
 def test_apply_needs_plan(tmp_path, monkeypatch, capsys):

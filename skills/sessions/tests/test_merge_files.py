@@ -120,7 +120,8 @@ def test_core_role_word_in_prose_is_a_mention(tmp_path):
     result = plan(tmp_path, sources=sources, new='quality')
     assert changed(result) == {folder / 'CLAUDE.md': '\n'.join(
         prose + ['- Test work -> quality', 'Hand the run to the quality session.']) + '\n'}
-    assert result.mentions == [f'mention, left as is: CLAUDE.md:{number}' for number in (1, 2, 3, 4)]
+    assert result.mentions == ['tests: 3 plain-word uses in 1 file left as is',  # j238 fix 3: no reference form
+                               'Security: 1 plain-word use in 1 file left as is']
     assert result.refusals == []
 
 
@@ -196,7 +197,7 @@ def test_agreement_rewrites_only_its_project_part(tmp_path):
     board(tmp_path, head=head, part='## This project\n\n- Mixing -> SFX\n- SFX is loud.\n')
     result = plan(tmp_path)
     assert changed(result) == {agreement(tmp_path): head + '\n## This project\n\n- Mixing -> effects\n- SFX is loud.\n'}
-    assert result.mentions == ['mention, left as is: .claude/rules/sessions.md:10']
+    assert result.mentions == ['SFX: 1 plain-word use in 1 file left as is']  # line 10, prose
 
 
 def test_idempotent_second_pass(tmp_path):
@@ -211,7 +212,7 @@ def test_idempotent_second_pass(tmp_path):
         agreement(tmp_path): MARK + f'\n{spaces}\n' + '\n## This project\n\n- Mixing -> effects\n'
                                                        '- Particles -> effects\n- Ask the effects session about aim.\n',
         folder / 'CLAUDE.md': 'Audio goes to the effects session.\nSFX keeps the mixer warm.\n'}
-    assert first.mentions == ['mention, left as is: CLAUDE.md:2']
+    assert first.mentions == ['SFX: 1 plain-word use in 1 file left as is']  # CLAUDE.md:2, prose
     assert all(change.repository == folder for change in first.changes)
     assert all(change.path.read_bytes().decode('utf-8') == change.before for change in first.changes)  # wrote nothing
     for change in first.changes:
@@ -234,7 +235,54 @@ def test_workspace_inner_repo_rules_included(tmp_path):
     assert [(change.path, change.repository) for change in result.changes] == [
         (folder / 'CLAUDE.md', folder), (engine / 'CLAUDE.md', engine),
         (engine / '.claude' / 'rules' / 'deep' / 'audio.md', engine)]
-    assert result.mentions == ['mention, left as is: Work/tools/CLAUDE.md:1']
+    assert result.mentions == ['SFX: 1 plain-word use in 1 file left as is']  # Work/tools/CLAUDE.md:1, prose
+
+
+def test_wrapped_bullet_continuation_lines_get_the_same_rewrite(tmp_path):
+    """j238 fix 1: a rewritten bullet's indented continuation lines take the same rename (prose included), up to the
+    next bullet, heading or blank line; a continuation naming a second party stays a mention."""
+    folder = board(tmp_path)
+    text = ('# Rules\n- Audible events -> SFX session, which designs each cue:\n'
+            '  send SFX one line per event; SFX designs the mix.\n'
+            '  SFX and VFX share the bus.\n'
+            '- SFX is loud.\n'
+            '  SFX stays.\n'
+            '- Hits -> SFX\n'
+            '\n'
+            '  SFX after a blank line.\n')
+    path = put(folder / 'CLAUDE.md', text)
+    result = plan(tmp_path)
+    assert changed(result) == {path: (
+        '# Rules\n- Audible events -> effects session, which designs each cue:\n'
+        '  send effects one line per event; effects designs the mix.\n'
+        '  SFX and VFX share the bus.\n'
+        '- SFX is loud.\n'
+        '  SFX stays.\n'
+        '- Hits -> effects\n'
+        '\n'
+        '  SFX after a blank line.\n')}
+    assert 'mention, left as is: CLAUDE.md:3' not in result.mentions
+    assert 'mention, left as is: CLAUDE.md:4' in result.mentions  # two parties: never half renamed silently
+
+
+def test_session_references_listed_and_plain_word_uses_counted(tmp_path):
+    """j238 fix 3: a hit in a session-reference form stays a per-line mention; any other whole-word hit is counted on
+    one line per name (visual effects, not the session)."""
+    folder = board(tmp_path)
+    put(folder / 'CLAUDE.md', 'VFX budget is tight.\nVFX and VFX again.\n')
+    notes = folder / 'docs' / 'knowledge' / 'decisions' / 'look.md'
+    put(notes, "Work from VFX goes here.\nVFX's queue is long.\n- VFX\nHand it to VFX now.\n`VFX` owns it.\n"
+               '- Mixing -> VFX first\nAsk the vfx session.\nMore VFX on hits.\nHand it to session VFX.\n')
+    listed = [f'mention, left as is: docs/knowledge/decisions/look.md:{number}' for number in (1, 2, 3, 4, 5, 6, 7, 9)]
+    counted = 'VFX: 3 plain-word uses in 2 files left as is'
+    assert plan(tmp_path, sources=[VFX]).mentions == [*listed, counted]
+    assert merge_files.scan_mentions(folder, ['VFX']) == [*listed, counted]
+
+
+def test_one_plain_word_use_reads_singular(tmp_path):
+    folder = board(tmp_path)
+    put(folder / 'CLAUDE.md', 'VFX budget is tight.\n')
+    assert plan(tmp_path, sources=[VFX]).mentions == ['VFX: 1 plain-word use in 1 file left as is']
 
 
 def test_decision_notes_mentions_only(tmp_path):
@@ -401,4 +449,5 @@ def test_scan_mentions(tmp_path):
     line = agreement(tmp_path).read_bytes().decode('utf-8').split('\n').index('- Mixing -> SFX') + 1
     assert merge_files.scan_mentions(folder, ['SFX', 'VFX']) == [
         'mention, left as is: CLAUDE.md:1', 'mention, left as is: CLAUDE.md:3',
-        f'mention, left as is: .claude/rules/sessions.md:{line}', 'mention, left as is: docs/knowledge/decisions/a.md:1']
+        f'mention, left as is: .claude/rules/sessions.md:{line}',
+        'SFX: 1 plain-word use in 1 file left as is']  # decisions/a.md:1, prose; CLAUDE.md:3, fenced code: listed
