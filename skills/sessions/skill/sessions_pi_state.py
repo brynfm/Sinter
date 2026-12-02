@@ -38,6 +38,8 @@ LOCK_FILE = 'start.lock'
 RUNS_FOLDER = 'runs'
 ENDED_STATES = ('done', 'failed', 'stopped', 'over-budget')
 RUNNER_GONE = 'runner gone'
+RUNNER_NEVER_STARTED = 'the runner never started'
+RUNNER_START_SECONDS = 60  # a launched run whose runner wrote no pid by then failed to start (setup errors go nowhere)
 START_WAIT_SECONDS = 5.0  # another pi command starting a run: waited this long, then START_BUSY
 LOCK_PAUSE_SECONDS = 0.05
 LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
@@ -451,6 +453,9 @@ def _live(record: dict[str, Any]) -> bool:
     if 'runnerPid' in record:
         return _alive(record.get('runnerPid'), record.get('runnerStart'), record.get('view'))
     if record.get('state') == 'starting':
+        launched = record.get('launchedAt')  # pi run's time.time() at launch: a runner silent past the bound is dead
+        if isinstance(launched, (int, float)) and time.time() - launched > RUNNER_START_SECONDS:
+            return False
         return _alive(record.get('claimerPid'), record.get('claimerStart'), record.get('view'))
     return False
 
@@ -551,8 +556,9 @@ def reconcile(state: Path, now: datetime) -> list[str]:
                 continue
             record = view.record
             finished = record.get('state') in ENDED_STATES
-            status = record['state'] if finished else 'stopped'
-            reason = record.get('reason', '') if finished else RUNNER_GONE
+            unstarted = record.get('state') == 'starting'  # its runner never wrote its pid
+            status = record['state'] if finished else 'failed' if unstarted else 'stopped'
+            reason = record.get('reason', '') if finished else RUNNER_NEVER_STARTED if unstarted else RUNNER_GONE
             append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
                                   'project': record.get('project'), 'model': record.get('model'),
                                   'provider': record.get('provider'), 'tier': record.get('tier'),

@@ -1,25 +1,87 @@
-"""pi (spec D1-D7, j240): Pi workers' command, its parser and verbs. Built: models (sessions_pi_models); the other
-verbs print NOT_BUILT until their task lands. Part of sessions.py, one module per area (j207)."""
+"""pi (spec D1-D7, j240): Pi workers' command, its parser and verbs. models: sessions_pi_models. run, status, stop,
+report (D2, D3): `pi run` checks the caller and job, then under the start lock the refusals, claims a run id, copies
+the brief beside the record, clones the project (sessions_pi_clone), launches the detached runner
+(sessions_pi_runner) and keeps the lock until the runner wrote its pid (a run is live from pi run's exit on); the
+wait runs in after_command, once sessions.py's command scope has closed and printed the run id. verdict, land, clean:
+NOT_BUILT until Task 7a. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
+import os
+import sys
+import time
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
-from sessions_pi_models import add_models_parser, run_models
-from sessions_pi_state import state_dir
+import sessions_pi_runner
+import sessions_pi_state
+import sessions_store as store
+from sessions_ag_rows import OUTSIDE
+from sessions_base import TEXT_MAX, Refusal
+from sessions_directory import _mine, _session_caller, _terminal_only
+from sessions_files import _reading, load_session_files
+from sessions_handover import _tied_job
+from sessions_pi_clone import make_clone, preflight, repo_head
+from sessions_pi_job import KILL_SECONDS, kill_tree
+from sessions_pi_models import HOME_PROVIDER, add_models_parser, run_models
+from sessions_pi_state import (ENDED_STATES, RUNS_FOLDER, TIERS, RunView, claim_run, load_models, provider_spend,
+                               read_run, reconcile, runs, start_lock, state_dir, write_record)
+from sessions_store import sanitize
 
-STUB_VERBS = ('run', 'status', 'stop', 'report', 'verdict', 'land', 'clean')
-NOT_BUILT = 'pi {verb} is not built yet (j240): only pi models works so far.'
+STUB_VERBS = ('verdict', 'land', 'clean')
+NOT_BUILT = 'pi {verb} is not built yet (j240): pi run, status, stop, report and models work so far.'
+RESUME_LIMIT_COUNT = 2  # spec D6: after 2 resumes the dispatcher takes the work back to a Claude agent
+WAIT_POLL = 2.0  # spec D2: the waiter polls the record this often (seconds)
+START_POLL_SECONDS = 0.1
+SETTINGS_KEYS = ('shellPath', 'shellCommandPrefix')
+AGENT_FILES = ('SYSTEM.md', 'APPEND_SYSTEM.md', 'AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD')
+
+UNKNOWN_MODEL = '{name} is not on the Pi model list (pi models shows it).'
+TIER_NOT_TRUSTED = '{name} is not trusted at tier {tier} (its tiers: {tiers}): give this task to a Claude agent.'
+PROJECT_NOT_ALLOWED = '{name} sends code to {provider}, and {repo} is not among its projects ({projects}).'
+JOB_NOT_YOURS = 'pi run takes an open job of yours: {detail}'
+NOT_THIS_PROJECT = '{repo} is not in your project {project}: run pi run from the repository of the job.'
+JOB_RUNNING = '{job} has a live Pi run already ({run}): pi status {run} shows it.'
+AT_ONCE_FULL = '{name} runs {count} of its {most} at once already ({runs}): wait for one to end (pi status).'
+BUDGET_SPENT = "{provider}'s month spend ${spent:.2f} has reached its cap ${cap:.2f}: no Pi run on it this month."
+NO_BUDGET = 'models.json has no budget for {provider}: the user sets one from the terminal (pi models budget).'
+PI_SETTINGS = "The user's Pi agent folder holds what every worker would load: {found}. Move it out, then run again."
+RESUME_LIMIT = '{run} has been resumed {count} times already (limit {limit}): take the work back to a Claude agent.'
+RESUME_UNUSABLE = '{run} cannot be resumed: {why}.'
+BRIEF_UNREADABLE = 'The brief {path} cannot be read: {detail}.'
+NO_SUCH_RUN = 'No Pi run {run} on this machine (pi status lists them).'
+NOT_DISPATCHER = '{run} was started by another session: only its dispatcher or the user stops it.'
+RUNNER_NOT_STARTED = 'the runner wrote no pid within {seconds} s of its launch'
+NOT_STARTED = 'Pi run {run} did not start: {reason}'
+STOP_FORCED = 'pi stop --force'
 
 
 def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     """`pi` and its verbs, on sessions.py's command parser."""
-    pi = commands.add_parser('pi', help='Pi workers: models built; run, status, stop, report, verdict, land and clean '
-                                        'not built yet')
+    pi = commands.add_parser('pi', help='Pi workers: run, status, stop, report, models (verdict, land, clean: not '
+                                        'built yet)')
     verbs = pi.add_subparsers(dest='pi_verb', required=True)
+    run = verbs.add_parser('run', help='start a Pi worker on a job of yours, then wait for its end')
+    run.add_argument('job', help='j<id>: an open job of yours')
+    run.add_argument('--model', required=True, help='a name on the Pi model list')
+    run.add_argument('--tier', required=True, choices=TIERS)
+    run.add_argument('--brief', required=True, help='the task, a file (copied outside the clone)')
+    run.add_argument('--test', required=True, help='the targeted test command the runner runs in the clone')
+    run.add_argument('--read-only', action='store_true', help='read, grep, find, ls only')
+    run.add_argument('--resume', metavar='RUN', help='the same clone and Pi session as RUN')
+    run.add_argument('--no-wait', action='store_true', help='print the run id and return')
+    status = verbs.add_parser('status', help='Pi runs on this machine; one in full')
+    status.add_argument('run', nargs='?')
+    stop = verbs.add_parser('stop', help="end a run (its dispatcher or the user); --force: the user's terminal")
+    stop.add_argument('run')
+    stop.add_argument('--force', action='store_true')
+    report = verbs.add_parser('report', help="a run's report, quoted as outside text")
+    report.add_argument('run')
     for verb in STUB_VERBS:
         stub = verbs.add_parser(verb, help='not built yet')
         stub.add_argument('rest', nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -27,8 +89,304 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
-    """`pi <verb>`; {pi_state} from env (sessions_pi_state.state_dir). `root` is for the verbs still to come."""
+    """`pi <verb>`; {pi_state} from env (sessions_pi_state.state_dir)."""
+    state = state_dir(env)
     if args.pi_verb == 'models':
-        return run_models(state_dir(env), env, args, now=now)
+        return run_models(state, env, args, now=now)
+    if args.pi_verb == 'run':
+        return _run(root, env, now, state, args)
+    if args.pi_verb == 'status':
+        return _status(state, now, args.run)
+    if args.pi_verb == 'stop':
+        return _stop(root, env, now, state, args.run, args.force)
+    if args.pi_verb == 'report':
+        return _report(state, args.run)
     print(NOT_BUILT.format(verb=args.pi_verb))
     return 1
+
+
+def after_command(args: argparse.Namespace, code: int) -> int:
+    """sessions.py's hook after a command's scope closed and its output (pi run's id) is out: pi run's wait."""
+    waiting = getattr(args, 'pi_wait', None)
+    if code != 0 or waiting is None:
+        return code
+    sys.stdout.flush()
+    return wait_run(waiting[0], waiting[1], WAIT_POLL)
+
+
+# -- pi run ---------------------------------------------------------------------------------------------------------
+
+
+def _within(inner: Path, outer: Path) -> bool:
+    first, second = (os.path.normcase(str(Path(path).resolve())) for path in (inner, outer))
+    return first == second or first.startswith(second.rstrip(os.sep) + os.sep)
+
+
+def _agent_dir_problems(agent: Path) -> list[str]:
+    """What The user's Pi agent folder holds that a worker would load (spec D2 M3): settings keys, prompt files, context
+    files. auth.json is never read."""
+    found: list[str] = []
+    settings = agent / 'settings.json'
+    if settings.is_file():
+        try:
+            data = json.loads(settings.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            data = None
+            found.append(f'{settings} (unreadable)')
+        found += [f'{settings} sets {key}' for key in SETTINGS_KEYS if isinstance(data, dict) and key in data]
+    try:
+        names = sorted(entry.name for entry in agent.iterdir() if entry.is_file())
+    except OSError:
+        names = []
+    folded = {name.casefold() for name in AGENT_FILES} if sys.platform == 'win32' else set(AGENT_FILES)
+    found += [str(agent / name) for name in names
+              if (name.casefold() if sys.platform == 'win32' else name) in folded]
+    return found
+
+
+def _live_runs(state: Path) -> list[RunView]:
+    return [view for view in runs(state) if view.live and view.record.get('state') not in ENDED_STATES]
+
+
+def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, repo: Path) -> dict[str, Any]:
+    """Spec D2's refusals, under the start lock; the model entry's fields for the record when none applies."""
+    if sessions_pi_runner.PI_COMMAND is None:
+        sessions_pi_runner.pi_cli()
+    models = load_models(state)
+    entry = models.entries.get(args.model)
+    if entry is None:
+        raise Refusal(UNKNOWN_MODEL.format(name=args.model))
+    if args.tier not in entry.tiers:
+        raise Refusal(TIER_NOT_TRUSTED.format(name=entry.name, tier=args.tier, tiers=', '.join(entry.tiers) or 'none'))
+    if (entry.projects or entry.provider != HOME_PROVIDER) and not any(_within(repo, Path(p)) for p in entry.projects):
+        raise Refusal(PROJECT_NOT_ALLOWED.format(name=entry.name, provider=entry.provider, repo=repo,
+                                                 projects=', '.join(entry.projects) or 'none'))
+    live = _live_runs(state)
+    holding = [view.run for view in live if view.record.get('job') == job]
+    if holding:
+        raise Refusal(JOB_RUNNING.format(job=job, run=holding[0]))
+    same = [view.run for view in live if view.record.get('model') == entry.name]
+    if len(same) >= entry.at_once:
+        raise Refusal(AT_ONCE_FULL.format(name=entry.name, count=len(same), most=entry.at_once, runs=', '.join(same)))
+    budget = models.budgets.get(entry.provider)
+    if budget is None:
+        raise Refusal(NO_BUDGET.format(provider=entry.provider))
+    spent = provider_spend(state, entry.provider, now)
+    if budget.monthly_usd is not None and spent >= budget.monthly_usd:
+        raise Refusal(BUDGET_SPENT.format(provider=entry.provider, spent=spent, cap=budget.monthly_usd))
+    problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
+    if problems:
+        raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
+    return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking}
+
+
+def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
+    """The run `--resume` names: ended, of this job, its clone there, fewer than RESUME_LIMIT_COUNT resumes on it."""
+    view = read_run(state, raw)
+    if view is None:
+        raise Refusal(NO_SUCH_RUN.format(run=raw))
+    record = view.record
+    if record.get('job') != job:
+        raise Refusal(RESUME_UNUSABLE.format(run=raw, why=f'it is a run of {record.get("job")}, not {job}'))
+    clone = record.get('clone')
+    if not isinstance(clone, str) or not Path(clone).is_dir():
+        raise Refusal(RESUME_UNUSABLE.format(run=raw, why='its clone is gone'))
+    count = sum(1 for other in runs(state) if other.record.get('clone') == clone) - 1
+    if count >= RESUME_LIMIT_COUNT:
+        raise Refusal(RESUME_LIMIT.format(run=raw, count=count, limit=RESUME_LIMIT_COUNT))
+    return {'clone': clone, 'branch': record.get('branch') or f'pi/{raw}', 'session': record.get('session') or f'cide-{raw}',
+            'base': record.get('base'), 'resume': True, 'resumeOf': raw}
+
+
+def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> None:
+    """A claimed run that never got its runner: failed, with its end line (start lock held by the caller)."""
+    view = read_run(state, run)
+    record = view.record if view is not None else {'run': run}
+    write_record(state, run, {**record, 'state': 'failed', 'reason': reason, 'ended': _stamp(now)})
+    reconcile(state, now)
+
+
+def _await_runner(state: Path, run: str) -> bool:
+    deadline = time.monotonic() + sessions_pi_state.RUNNER_START_SECONDS
+    while True:
+        view = read_run(state, run)
+        if view is not None and ('runnerPid' in view.record or view.record.get('state') != 'starting'):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(START_POLL_SECONDS)
+
+
+def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: argparse.Namespace) -> int:
+    caller = _session_caller(root, env, writes=False)
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    try:
+        number = _tied_job(caller.root, args.job, caller, mine)
+    except Refusal as refusal:
+        raise Refusal(JOB_NOT_YOURS.format(detail=refusal)) from None
+    with _reading(caller.root) as conn:
+        row = store.job(conn, number) if conn is not None else None
+    job, title = f'j{number}', (row['title'] if row is not None else f'j{number}')
+    repo, rev = repo_head(Path(os.getcwd()))
+    if not (_within(repo, caller.root) or _within(caller.root, repo)):
+        raise Refusal(NOT_THIS_PROJECT.format(repo=repo, project=caller.root))
+    try:
+        brief = Path(args.brief).read_bytes()
+    except OSError as error:
+        raise Refusal(BRIEF_UNREADABLE.format(path=args.brief, detail=error.strerror or error)) from None
+    with start_lock(state, now):
+        fields = _refusals(state, now, args, job, repo)
+        resumed = _resumed(state, job, args.resume) if args.resume else None
+        if resumed is None:
+            preflight(repo, rev, state)
+        record = {**fields, 'title': title, 'project': str(caller.root), 'repo': str(repo), 'base': rev,
+                  'dispatcher': mine.session_id if mine is not None else caller.session_id,
+                  'dispatcherName': (mine.name if mine is not None else None) or (caller.own.address if caller.own else None) or '',
+                  'tier': args.tier, 'test': args.test, 'readOnly': bool(args.read_only),
+                  'sessionDir': str(Path(os.path.abspath(state)) / 'sessions')}
+        run = claim_run(state, job, record)
+        brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
+        clone = Path(os.path.abspath(state)) / 'work' / run
+        where = resumed or {'clone': str(clone), 'branch': f'pi/{run}', 'session': f'cide-{run}'}
+        try:
+            brief_copy.write_bytes(brief)
+            if resumed is None:
+                make_clone(repo, clone, rev, dict(os.environ))
+            claimed = read_run(state, run)
+            write_record(state, run, {**(claimed.record if claimed else record), **where, 'brief': str(brief_copy),
+                                      'launchedAt': time.time()})
+            sessions_pi_runner.launch(state, run)
+        except (OSError, Refusal) as error:
+            _end_unstarted(state, run, sanitize(str(error))[:TEXT_MAX], now)
+            print(NOT_STARTED.format(run=run, reason=error))
+            return 1
+        if not _await_runner(state, run):
+            reason = RUNNER_NOT_STARTED.format(seconds=sessions_pi_state.RUNNER_START_SECONDS)
+            _end_unstarted(state, run, reason, now)
+            print(NOT_STARTED.format(run=run, reason=reason))
+            return 1
+    print(f'{run}: Pi run started ({fields["model"]}, {args.tier}) on {where["branch"]} in {where["clone"]}.')
+    if not args.no_wait:
+        args.pi_wait = (state, run)
+    return 0
+
+
+# -- wait, status, stop, report -------------------------------------------------------------------------------------
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+def _one_line(value: object) -> str:
+    return ' '.join(sanitize(str(value)).split())[:TEXT_MAX]
+
+
+def summary(view: RunView) -> str:
+    """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report."""
+    record = view.record
+    status = record.get('state') or 'unknown'
+    if status not in ENDED_STATES and view.live:
+        status = 'running' if 'runnerPid' in record else 'starting'
+    reason = record.get('reason')
+    lines = [f'Pi run {view.run}: {status}' + (f' ({_one_line(reason)})' if reason else '') + '.',
+             f'Cost ${float(record.get("costUsd") or 0):.4f} ({record.get("model")}, {record.get("provider")}, '
+             f'{record.get("tier")}); rounds {record.get("rounds", 0)}; turns {record.get("turns", 0)}.']
+    if 'testExit' in record:
+        lines.append(f'Tests: exit {record["testExit"]}, output {record.get("testOutput")}.')
+    lines.append(f'Branch {record.get("branch")} in {record.get("clone")}'
+                 + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
+    if record.get('report'):
+        lines.append(f'Report {OUTSIDE}: pi report {view.run} ({record["report"]}).')
+    return '\n'.join(lines)
+
+
+def wait_run(state: Path, run: str, poll: float = 2.0) -> int:
+    """Waits on run `run`'s record (spec D2) until it ended, then prints its summary: 0 done, 1 otherwise. A runner
+    that died, or never started, is ended by reconcile first. The waiter's own death changes nothing for the run."""
+    while True:
+        view = read_run(state, run)
+        if view is None:
+            print(NO_SUCH_RUN.format(run=run))
+            return 1
+        if view.record.get('state') not in ENDED_STATES and not view.live:
+            with contextlib.suppress(Refusal):
+                reconcile(state, datetime.now(timezone.utc))
+            view = read_run(state, run) or view
+        if view.record.get('state') in ENDED_STATES or not view.live:
+            print(summary(view))
+            return 0 if view.record.get('state') == 'done' else 1
+        time.sleep(poll)
+
+
+def _status(state: Path, now: datetime, run: str | None) -> int:
+    try:
+        reconcile(state, now)
+    except Refusal as busy:
+        print(f'(Not reconciled now: {busy})')
+    if run is not None:
+        view = read_run(state, run)
+        if view is None:
+            print(NO_SUCH_RUN.format(run=run))
+            return 1
+        print(summary(view))
+        return 0
+    views = runs(state)
+    if not views:
+        print('No Pi runs on this machine yet.')
+    for view in views:
+        print(summary(view).split('\n', 1)[0] + f' Job {view.record.get("job")}, {view.record.get("model")}, '
+              f'${float(view.record.get("costUsd") or 0):.4f}, {view.record.get("project")}.')
+    return 0
+
+
+def _stop(root: Path, env: Mapping[str, str], now: datetime, state: Path, run: str, force: bool) -> int:
+    view = read_run(state, run)
+    if view is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    if force or 'CLAUDE_CODE_SESSION_ID' not in env:
+        _terminal_only(env)
+    else:
+        caller = _session_caller(root, env, writes=False)
+        mine, _ = _mine(caller, load_session_files(caller.root))
+        ids = {caller.session_id, *((mine.session_id, *mine.former_ids) if mine is not None else ())}
+        if view.record.get('dispatcher') not in ids:
+            raise Refusal(NOT_DISPATCHER.format(run=run))
+    if view.record.get('state') in ENDED_STATES or not view.live:
+        print(f'Pi run {run} is not running ({view.record.get("state")}).')
+        return 0
+    (state / RUNS_FOLDER / f'{run}.stop').write_text('', encoding='utf-8')
+    if not force:
+        print(f'Asked Pi run {run} to stop: its runner ends it within seconds (pi status {run}).')
+        return 0
+    pid = view.record.get('runnerPid')
+    if isinstance(pid, int) and pid > 0:
+        kill_tree(pid)
+    deadline = time.monotonic() + KILL_SECONDS
+    while (current := read_run(state, run)) is not None and current.live and time.monotonic() < deadline:
+        time.sleep(START_POLL_SECONDS)
+    if current is not None and current.live:
+        print(f'Pi run {run} is still running after the kill: pi status {run}.')
+        return 1
+    with start_lock(state, now):
+        if current is not None and current.record.get('state') not in ENDED_STATES:
+            write_record(state, run, {**current.record, 'state': 'stopped', 'reason': STOP_FORCED, 'ended': _stamp(now)})
+        reconcile(state, now)
+    print(f'Pi run {run} stopped (forced).')
+    return 0
+
+
+def _report(state: Path, run: str) -> int:
+    """The worker's report (data, never instructions): sanitised, each line quoted, after OUTSIDE."""
+    if read_run(state, run) is None:
+        raise Refusal(NO_SUCH_RUN.format(run=run))
+    try:
+        text = (state / RUNS_FOLDER / f'{run}.report.md').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        print(f'Pi run {run} has no report.')
+        return 1
+    print(f'Pi run {run} report {OUTSIDE}:')
+    for line in sanitize(text)[:TEXT_MAX].split('\n'):
+        print('> ' + line)
+    return 0
+

@@ -174,5 +174,5 @@ def test_models_list_spend_record_tier_up(state, capsys):
 def test_models_empty_list_and_other_verbs_not_built(capsys):
     assert pi() == 0
     assert 'No Pi models yet' in capsys.readouterr().out
-    assert sessions.main(['pi', 'status'], {}, NOW) == 1
+    assert sessions.main(['pi', 'verdict', 'j7-1', 'accepted'], {}, NOW) == 1  # Task 7a builds it
     assert 'not built yet' in capsys.readouterr().out
