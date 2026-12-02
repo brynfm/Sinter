@@ -362,3 +362,39 @@ def test_protected_paths():
     touched = pi_land.protected_paths(['src/a.py', '.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules',
                                        'hooks/h.py', 'src/hooks/h.py', 'claude.md'])
     assert touched == ['.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules', 'hooks/h.py', 'claude.md']
+
+
+REFUSING_HOOK = '#!/bin/sh\nif grep -q SECRETNAME "$1"; then echo "commit-msg: private name" >&2; exit 1; fi\nexit 0\n'
+
+
+def test_land_runs_the_projects_commit_msg_hook_on_each_commit(rig, capsys):
+    """I3: a clone has none of the project's hooks: land runs main's commit-msg on each incoming message first."""
+    (rig.project / '.git' / 'hooks' / 'commit-msg').write_text(REFUSING_HOOK, encoding='utf-8', newline='\n')
+    rig.work({'app.txt': 'new\n'}, message='pi j7-1: Fix SECRETNAME parser')
+    head = rig.head()
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('HOOK_REFUSED') and 'private name' in out
+    rig.unchanged(head)
+
+
+def test_land_passes_a_commit_the_hook_accepts(rig, capsys):
+    (rig.project / '.git' / 'hooks' / 'commit-msg').write_text(REFUSING_HOOK, encoding='utf-8', newline='\n')
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0 and rig.land() == 0 and rig.head() == commit
+
+
+@pytest.mark.parametrize('ended', ['failed', 'stopped', 'over-budget'])
+def test_clean_protects_any_ended_run_without_verdict(rig, capsys, ended):
+    """N2: a failed, stopped or over-budget run is paid work too: only its dispatcher or the user drops it."""
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'state': ended})
+    assert rig.clean(who=SHIPS) == 1 and 'UNJUDGED' in capsys.readouterr().out and rig.clone.exists()
+    assert rig.clean() == 0 and not rig.clone.exists()
+
+
+def test_clean_again_after_clean_is_no_refusal(rig, capsys):
+    """M7a.1: a run already cleaned has nothing left to lose: another session's second clean goes ahead."""
+    assert rig.clean() == 0
+    assert rig.clean(who=SHIPS) == 0
