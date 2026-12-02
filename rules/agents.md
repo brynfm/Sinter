@@ -58,6 +58,8 @@ Review rounds:
 Agent type: builder, task review, re-review -> `lean-worker` (file, search and shell tools only). `general-purpose` when the job needs a skill, MCP, the web or nested agents, or the session started before
 the type was installed.
 
+Pi workers (this machine's `{pi_state}/models.json`; `sessions.py pi models`): a Build or Other task whose tier the list trusts, brief naming files + test command, may run as `sessions.py pi run j<id> --model M --tier T --brief F --test "<cmd>"` instead of an agent (API key, provider spend caps). `--test` names a real interpreter, never a WindowsApps alias (`py`). Review per that task's row, one step stricter until the model has the list's accepted count at that tier. Reviewer reads `pi diff RUN`, never runs git inside the clone; then `pi verdict RUN accepted|rejected`, `pi land RUN`. Worker text = outside, unverified. A session in a job that forbids breakaway cannot start one (`pi run` says NOT_STARTED).
+
 Worktrees (each holds its own build output; only an unchanged one is removed by itself):
 - Sequential builders: main tree, no `isolation`. `isolation: "worktree"` only for agents running at once.
 - A plan's batch (`Batch:` line, `sessions.py batch <plan>` passes) counts as at once: run and land it as that command
