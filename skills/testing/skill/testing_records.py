@@ -33,6 +33,7 @@ SLOWER_FLOOR_SECONDS = 1.0         # and at least this past it: a ratio on milli
 LOAD_CPU_PERCENT = 60              # a run started at this machine CPU or more: its time says nothing of the tests
 CLOCK_SKEW = timedelta(minutes=5)  # a record further ahead than this (the clock went back) is never reused
 FLAG_ACTION = '-> testing role, check mode'
+PI_RUN = re.compile(r'j[1-9][0-9]*-[1-9][0-9]*')  # sessions_pi_state.RUN; `who.pi` is worker-set: shown only if it fits
 
 
 def parse_time(value: Any) -> datetime | None:
@@ -63,7 +64,12 @@ def _number(value: Any) -> float | None:
 
 
 def _who() -> dict[str, str | None]:
-    return {'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or None, 'pid': os.environ.get('CLAUDE_PID') or None}
+    """The record's `who`; a Pi worker's test command (CIDE_PI_RUN set, j240 I7) adds `pi`: its run id."""
+    who = {'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or None, 'pid': os.environ.get('CLAUDE_PID') or None}
+    run = os.environ.get('CIDE_PI_RUN')
+    if run:
+        who['pi'] = run
+    return who
 
 
 def read_records(folder: Path) -> list[dict[str, Any]]:
@@ -405,7 +411,9 @@ def _reuse_text(record: Mapping[str, Any], now: datetime) -> str:
 
 def _by_text(who: Any) -> str:
     who = who if isinstance(who, dict) else {}
-    session, pid = who.get('session'), who.get('pid')
+    session, pid, run = who.get('session'), who.get('pid'), who.get('pi')
+    if isinstance(run, str) and run:
+        return f'pi {run}' if PI_RUN.fullmatch(run) else 'pi ?'
     return f'session {session[:8]}' if isinstance(session, str) and session else \
         f'pid {pid}' if isinstance(pid, str) and pid else 'who unknown'
 

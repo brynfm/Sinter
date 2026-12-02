@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import board_contract  # noqa: E402
 import sessions  # noqa: E402
 import sessions_directory  # noqa: E402
+import sessions_pi_identity  # noqa: E402
 import sessions_setup  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
@@ -51,9 +52,13 @@ def tests_record(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
     """No test reads or writes the machine's Pi state (j240 I1): {pi_state} = a temp folder, and no run mark is
-    inherited from a Pi worker that runs the tests."""
+    inherited from a Pi worker that runs the tests: neither its env nor its kernel mark (j240 D4: the seams answer
+    "not a worker"; a test that proves the mark sets its own)."""
     monkeypatch.setenv('CIDE_PI_STATE', str(tmp_path / 'pi-state'))
     monkeypatch.delenv('CIDE_PI_RUN', raising=False)
+    monkeypatch.setattr(sessions_pi_identity, '_ancestor_pids', lambda: [])
+    monkeypatch.setattr(sessions_pi_identity, '_job_member_pids', lambda: [])
+    monkeypatch.setattr(sessions_pi_identity, '_runner_mark_at', lambda pid: False)
 
 
 @pytest.fixture(autouse=True)

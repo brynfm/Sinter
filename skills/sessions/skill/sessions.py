@@ -146,6 +146,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
     sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
                                 claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark (runner mutex, ancestors,
+                                own Job Object; POSIX session leader) every verb but busy refuses (j240)
     sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,
                                 apply from the user's terminal; the PI_PROBE seam (j240)
     sessions_pi                 pi: the command's parser and verbs; verbs not built yet print NOT_BUILT (j240)
@@ -228,6 +230,7 @@ import sessions_merge_check
 import sessions_merge_text
 import sessions_merge_apply
 import sessions_pi_state
+import sessions_pi_identity
 import sessions_pi_models
 import sessions_pi
 from sessions_busy import run_busy
@@ -471,6 +474,8 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
     """One command, as the command line named it."""
+    if args.command != 'busy' and sessions_pi_identity.pi_worker_caller(env):  # j240 D4: a Pi worker's code
+        raise Refusal(sessions_pi_identity.PI_WORKER_ONLY)
     if not outside_allowed(args) and antigravity_caller(env):  # j215 D3: before every command branch
         raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):
@@ -1270,7 +1275,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_models, sessions_pi)
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 
