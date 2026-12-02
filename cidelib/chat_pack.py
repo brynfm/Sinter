@@ -74,6 +74,7 @@ SLASH = re.compile(r'(?<![\w./:~<>-])/([a-z][a-z0-9-]*)(?![\w/-])(?!\.\w)')
 PLUGIN_SKILL = re.compile(r'^([a-z0-9-]+):([a-z0-9-]+)$')
 NOT_A_SKILL = {'same', 'other', 'own', 'new', 'next', 'one', 'first', 'last', 'this', 'that', 'chat', 'right'}
 YAML_INDICATOR = tuple('-?:,[]{}#&*!|>\'"%@`')
+YAML_BLANKS = (' ', chr(9))  # space, tab: either makes `:` a key mark and `#` a comment
 YAML_TYPED = re.compile(r'(?i)(true|false|yes|no|on|off|y|n|null|~|[-+]?\.?\d[\d_.e+-]*)')  # read as no string
 ARGV_CHUNK_CHARS = 8000  # Windows caps a command line at 32,767 chars
 
@@ -457,7 +458,7 @@ def frontmatter(text: str, strict: bool = True) -> dict[str, str] | None:
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
             try:
-                value = json.loads(value) if value[0] == '"' else value[1:-1].replace("''", "'")
+                value = json.loads(value) if value[0] == '"' else _single_quoted(value, strict)
             except ValueError:
                 return None
         elif strict and value and not _plain(value):
@@ -466,11 +467,20 @@ def frontmatter(text: str, strict: bool = True) -> dict[str, str] | None:
     return fields
 
 
+def _single_quoted(value: str, strict: bool) -> str:
+    """A YAML single-quoted scalar: `''` is one quote. strict: a lone `'` inside ends it early -> ValueError."""
+    inner = value[1:-1]
+    if strict and "'" in inner.replace("''", ''):
+        raise ValueError('a lone quote inside a single-quoted value')
+    return inner.replace("''", "'")
+
+
 def _plain(value: str) -> bool:
-    """Whether YAML reads the bare text as this string: no indicator first, no `: `, ` #` or closing `:`, and no
-    boolean, null or number."""
-    return (bool(value) and not value.startswith(YAML_INDICATOR) and ': ' not in value and ' #' not in value
-            and not value.endswith(':') and not YAML_TYPED.fullmatch(value))
+    """Whether YAML reads the bare text as this string: no indicator first, no `: `, ` #` or closing `:` (a tab
+    counts as the space), and no boolean, null or number."""
+    return (bool(value) and not value.startswith(YAML_INDICATOR) and not value.endswith(':')
+            and not any(':' + blank in value or blank + '#' in value for blank in YAML_BLANKS)
+            and not YAML_TYPED.fullmatch(value))
 
 
 def _yaml_value(value: str) -> str:
