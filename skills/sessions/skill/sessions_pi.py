@@ -27,7 +27,7 @@ from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller, _terminal_only
 from sessions_files import _reading, load_session_files
 from sessions_handover import _tied_job
-from sessions_pi_clone import make_clone, preflight, repo_head
+from sessions_pi_clone import make_clone, preflight, project_identity, repo_head
 from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict
@@ -219,8 +219,9 @@ def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
     count = sum(1 for other in runs(state) if other.record.get('clone') == clone) - 1
     if count >= RESUME_LIMIT_COUNT:
         raise Refusal(RESUME_LIMIT.format(run=raw, count=count, limit=RESUME_LIMIT_COUNT))
+    name, email = sessions_pi_state.commit_identity(record)  # its branch holds commits by that identity already
     return {'clone': clone, 'branch': record.get('branch') or f'pi/{raw}', 'session': record.get('session') or f'cide-{raw}',
-            'base': record.get('base'), 'resume': True, 'resumeOf': raw}
+            'base': record.get('base'), 'resume': True, 'resumeOf': raw, 'commitName': name, 'commitEmail': email}
 
 
 def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> bool:
@@ -262,6 +263,9 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
     repo, rev = repo_head(Path(os.getcwd()))
     if not (_within(repo, caller.root) or _within(caller.root, repo)):
         raise Refusal(NOT_THIS_PROJECT.format(repo=repo, project=caller.root))
+    name, email = project_identity(repo)
+    if name is None or email is None:
+        name, email = sessions_pi_state.FALLBACK_COMMIT_NAME, sessions_pi_state.FALLBACK_COMMIT_EMAIL
     try:
         brief = Path(args.brief).read_bytes()
     except OSError as error:
@@ -274,6 +278,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
                   'dispatcher': mine.session_id if mine is not None else caller.session_id,
                   'dispatcherName': (mine.name if mine is not None else None) or (caller.own.address if caller.own else None) or '',
                   'tier': args.tier, 'test': args.test, 'readOnly': bool(args.read_only),
+                  'commitName': name, 'commitEmail': email,
                   'sessionDir': str(Path(os.path.abspath(state)) / 'sessions')}
         run = claim_run(state, job, record)
         brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
