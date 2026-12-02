@@ -22,6 +22,7 @@ from sessions_resolve import resolve_session, _retired
 from sessions_park import parks
 from sessions_adopt import HANDOFFS
 from sessions_board import _agents_running
+from sessions_pi_board import live_for
 from sessions_land_state import LandError, read_record
 from sessions_merge_files import _distinct, FilePlan, plan_files, _scope, SourceNames
 
@@ -176,7 +177,7 @@ def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapp
             out.append(PARKED.format(name=party.name))
         if coordinator.holder in party.ids or (record is not None and holder_record(coordinator, (record,))):
             out.append(COORDINATOR.format(name=party.name))
-    if any(_agents_running(record, agents.get(sid)) for sid in party.ids):
+    if any(_agents_running(record, agents.get(sid)) or live_for(sid) for sid in party.ids):  # a live Pi run too
         out.append(AGENTS.format(name=party.name))
     return out
 

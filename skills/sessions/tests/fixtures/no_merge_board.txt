@@ -526,6 +526,7 @@ VFX: closed, 1 held
  ],
  "outside": [],
  "outsideMore": 0,
+ "pi": null,
  "planNotRunning": [],
  "present": false,
  "project": "<root>\\work\\Acme",

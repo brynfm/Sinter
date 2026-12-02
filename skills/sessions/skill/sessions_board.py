@@ -54,6 +54,7 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
+from sessions_pi_board import board_lines as pi_board_lines, board_summary as pi_board_summary, live_for
 from sessions_ag_rows import AG_HEADING, ag_cells, ag_item
 from sessions_day import (ag_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
@@ -487,6 +488,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
     lines += _triage_lines(coordinator, directory, rows, works, now)
+    lines += pi_board_lines(caller.session_id, now, env)  # j240: the pi line, the caller's unreviewed runs
     stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
     if stale:
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
@@ -656,7 +658,7 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
     if (record is None or row.empty or row.coordinator or row.merged_into is not None
             or row.status.endswith(', unverified') or work):
         return False  # a merged source's tab: its row says to close it; never a retired name in can close (R9)
-    if _agents_running(record, agents.get(row.session_id)):
+    if _agents_running(record, agents.get(row.session_id)) or live_for(row.session_id):  # a live Pi run is an agent
         return False
     if record.status != 'idle' or record.status_updated_at is None or (
             now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
@@ -996,7 +998,8 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
             'warmUntil': _stamp(deadline) if deadline is not None else None,
             'context': row.warmth.context if row is not None else None,
             'idleMinutes': None if busy or record is None else _minutes_since(record.status_updated_at, now),
-            'agents': _agents_running(record, (agents or {}).get(row.session_id) if row is not None else None)}
+            'agents': _agents_running(record, (agents or {}).get(row.session_id) if row is not None else None)
+            + (live_for(row.session_id) if row is not None else 0)}
 
 
 def _agents_running(record: Record | None, saved: tuple[int, str] | None) -> int:
@@ -1132,6 +1135,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
+    data['pi'] = pi_board_summary(now, env)  # j240: None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar

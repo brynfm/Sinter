@@ -309,6 +309,8 @@ export type Board = {
   // When `sessions.py roadmap` last wrote its page (its data file's mtime, UTC stamp); null with no page yet. Absent in
   // older data.
   roadmapAt?: string | null
+  // Pi worker runs (sessions.py pi, j240 D7): null without models.json or on any read error. Absent in older data.
+  pi?: PiSummary | null
   // j161 Part 2 (reopen on grant): sessions.py REOPEN_WAIT_MINUTES; whether an attended project reopens too (j169: while
   // the user is away); the fresh reopen.json ask holding a place (its session not running yet);
   // pending plan items whose session is not running, in plan order. Absent in older data.
@@ -320,6 +322,14 @@ export type Board = {
   // sessions.py PRESENT_MINUTES (presence.json). reopenAttended = away. Absent in older data.
   away?: boolean
   present?: boolean
+}
+
+// sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (budget null = none set).
+export type PiSummary = {
+  running: { run: string; model: string | null; job: string | null }[]
+  doneToday: number
+  failedToday: number
+  spend: { provider: string; usd: number; budget: number | null }[]
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for
