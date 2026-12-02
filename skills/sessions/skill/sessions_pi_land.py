@@ -25,8 +25,8 @@ from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller, _terminal_only
 from sessions_files import load_session_files
 from sessions_land_state import LandError, common_dir, land_lock, run_git
-from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, read_ledger, read_run,
-                               reconcile, runs, start_lock, write_record)
+from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
+                               read_run, reconcile, runs, start_lock, write_record)
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
@@ -77,6 +77,7 @@ UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the u
             '(pi clean {run} --force).')
 UNJUDGED = ('UNJUDGED {runs}: ended, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
             "user's terminal drops it otherwise (pi clean {run} --force).")
+IDENTITY = 'IDENTITY {run}: commit {sha} is by {who}, not the run identity {expected}. Rejected.'
 CLEANED = 'Cleaned {run}: {removed}.'
 BRANCH_KEPT = 'kept branch {branch} in {repo}: {detail}'
 CLONE_KEPT = 'kept {clone}: not under {work}, so not a Pi clone'
@@ -478,6 +479,10 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
     if run_git(main, 'merge-base', '--is-ancestor', tip, before).returncode == 0:
         return _landed(state, run, record, branch, target, 'already in', before, tip, now)
+    stranger = _identity_refusal(main, before, tip, commit_identity(record))
+    if stranger is not None:
+        print(IDENTITY.format(run=run, sha=stranger[0], who=stranger[1], expected=_who(*commit_identity(record))))
+        return REFUSED
     refused = _hook_refusal(main, before, tip)
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
@@ -495,6 +500,26 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if after is None or (after != tip if how == 'fast-forward' else parents != [before, tip]):
         raise LandError(2, f'Main moved during the merge of {branch} (HEAD {after}): stop for the user.')
     return _landed(state, run, record, branch, target, how, after, tip, now)
+
+
+def _who(name: str, email: str) -> str:
+    return _one_line(f'{name} <{email}>')
+
+
+def _identity_refusal(main: Path, before: str, tip: str, expected: tuple[str, str]) -> tuple[str, str] | None:
+    """(commit, its identity) for the first incoming commit whose author or committer is not the run's identity (the
+    runner forces it, so any other came from elsewhere); None when all match."""
+    listed = run_git(main, 'log', '--format=%H%x00%an%x00%ae%x00%cn%x00%ce', f'{before}..{tip}')
+    if listed.returncode != 0:
+        raise LandError(2, f'git log failed in {main}: {_err(listed)}')
+    for line in bytes(listed.stdout or b'').decode('utf-8', errors='replace').splitlines():
+        fields = line.split(chr(0))
+        if len(fields) != 5:
+            raise LandError(2, f'git log in {main} gave an unexpected line for {before}..{tip}')
+        for name, email in ((fields[1], fields[2]), (fields[3], fields[4])):
+            if (name, email) != expected:
+                return fields[0], _who(name, email)
+    return None
 
 
 def _hook_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | None:

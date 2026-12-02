@@ -48,9 +48,19 @@ LOCK_PAUSE_SECONDS = 0.05
 LOCK_EMPTY_SECONDS = 30  # an empty or broken lock or record older than this was left by a process killed writing it
 BINARY = getattr(os, 'O_BINARY', 0)  # Windows: no newline translation on os.write
 LEDGER_LOCK_AT = 1 << 40  # Windows: the appenders' byte-range lock, past any real data, so readers never meet it
+FALLBACK_COMMIT_NAME = 'Pi worker'  # a run's commit identity when its project has no user.name / user.email
+FALLBACK_COMMIT_EMAIL = 'pi-worker@localhost'
 
 MODELS_DAMAGED = '{path} cannot be read ({detail}): fix it, or move it aside to start an empty model list.'
 START_BUSY = 'Another pi command is starting a run ({holder}): run again when it ends. Its lock: {path}.'
+
+def commit_identity(record: Mapping[str, Any]) -> tuple[str, str]:
+    """(name, email) a run's commits carry: its record's commitName / commitEmail, the fallback for a record without."""
+    name, email = record.get('commitName'), record.get('commitEmail')
+    if isinstance(name, str) and name and isinstance(email, str) and email:
+        return name, email
+    return FALLBACK_COMMIT_NAME, FALLBACK_COMMIT_EMAIL
+
 
 _HELD: dict[str, int] = {}  # start locks this process holds, by path: a nested start_lock does not wait on itself
 

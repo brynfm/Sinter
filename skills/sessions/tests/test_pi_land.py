@@ -52,7 +52,8 @@ class Rig:
                        'state': 'done', 'reason': '', 'costUsd': 0.12, 'rounds': 1, 'dispatcher': SID_A,
                        'project': str(self.project), 'repo': str(self.project), 'base': self.base,
                        'clone': str(self.clone), 'branch': 'pi/j7-1', 'session': 'cide-j7-1',
-                       'sessionDir': str(self.state / 'sessions')}
+                       'sessionDir': str(self.state / 'sessions'),
+                       'commitName': 'Worker', 'commitEmail': 'worker@example.invalid'}  # = WORKER
         pi_state.write_record(self.state, 'j7-1', self.record)
 
     def work(self, files, message='pi j7-1: work'):

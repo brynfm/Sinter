@@ -41,8 +41,8 @@ from sessions_land_state import pid_view
 from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
-from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start, load_models,
-                               provider_spend, read_ledger, read_run, runs, start_lock, write_record)
+from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start, commit_identity,
+                               load_models, provider_spend, read_ledger, read_run, runs, start_lock, write_record)
 from sessions_store import sanitize, title_of
 
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
@@ -563,14 +563,17 @@ class _Runner:
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=GIT_SECONDS,
                               creationflags=_NO_WINDOW)
         if done.returncode != 0:
-            raise _Ended('failed', GIT_FAILED.format(verb=args[0], detail=_cut(done.stderr or done.stdout)))
+            verb = next(arg for index, arg in enumerate(args) if arg != '-c' and args[index - 1:index] != ('-c',))
+            raise _Ended('failed', GIT_FAILED.format(verb=verb, detail=_cut(done.stderr or done.stdout)))
         return done
 
     def commit(self) -> tuple[str, str]:
         self.git('add', '-A')
         if not self.git('status', '--porcelain').stdout.strip():
             return 'done', NO_CHANGES
-        self.git('commit', '-q', '-m', f'pi {self.run}: {title_of(str(self.record.get("title") or self.record.get("job")))}')
+        name, email = commit_identity(self.record)  # forced: never the clone's (worker-writable) or global config
+        self.git('-c', f'user.name={name}', '-c', f'user.email={email}', 'commit', '-q', '-m',
+                 f'pi {self.run}: {title_of(str(self.record.get("title") or self.record.get("job")))}')
         self.record['commit'] = self.git('rev-parse', 'HEAD').stdout.strip()
         return 'done', ''
 

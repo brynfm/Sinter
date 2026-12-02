@@ -105,6 +105,16 @@ def repo_head(folder: Path) -> tuple[Path, str]:
     return Path(top.stdout.strip()), head.stdout.strip()
 
 
+def project_identity(repo: Path) -> tuple[str | None, str | None]:
+    """The project's effective user.name and user.email (local over global, as a commit made there would use); None
+    for one unset. A clone does not inherit the project's .git/config, so the run records these."""
+    values = []
+    for key in ('user.name', 'user.email'):
+        read = _git(str(repo), 'config', key)
+        values.append(read.stdout.strip() or None if read.returncode == 0 else None)
+    return values[0], values[1]
+
+
 def _disk(state: Path) -> Callable[[str], Any]:
     state.mkdir(parents=True, exist_ok=True)
     return lambda _root: shutil.disk_usage(state)
