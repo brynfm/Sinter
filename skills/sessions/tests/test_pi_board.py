@@ -238,3 +238,29 @@ def test_an_unreadable_runs_folder_leaves_the_board_standing(tmp_path, monkeypat
     assert 'Traceback' not in text and 'guns' in text
     assert board_json(tmp_path)['pi'] == {'running': [], 'doneToday': 0, 'failedToday': 0,
                                           'spend': [{'provider': 'anthropic', 'usd': 0.0, 'budget': 20.0}]}
+
+
+def _done_run(state, run, **extra):
+    pi_state.write_record(state, run, {'run': run, 'job': run.split('-')[0], 'state': 'done', 'dispatcher': SID_A,
+                                       'provider': 'anthropic', 'costUsd': 0.1, **extra})
+
+
+def test_unreviewed_skips_a_cleaned_run(tmp_path):
+    """N3: a done run cleaned without a verdict has nothing left to review."""
+    state = tmp_path / 'pi'
+    _done_run(state, 'j7-1', cleaned='2026-12-02T00:00:00+00:00')
+    _done_run(state, 'j8-1')
+    assert pi_board.PiSnapshot(state).unreviewed(SID_A) == ['j8-1']
+
+
+def test_ledger_unreadable_shows_no_unreviewed_and_no_summary(tmp_path, monkeypatch):
+    """M7b.1: a ledger that cannot be read is never read as empty (every done run unreviewed, spend understated)."""
+    state = tmp_path / 'pi'
+    pi_state.save_models(state, pi_state.Models({}, {}))
+    _done_run(state, 'j7-1')
+
+    def locked(state):
+        raise PermissionError('locked')
+    monkeypatch.setattr(pi_board, 'read_ledger', locked)
+    snapshot = pi_board.PiSnapshot(state)
+    assert snapshot.unreviewed(SID_A) == [] and snapshot.summary(NOW) is None
