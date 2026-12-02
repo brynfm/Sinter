@@ -153,7 +153,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_job             pi: the runner's kill-on-close Job Object, its end, kill_tree, breakaway check (j240)
     sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
     sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
-    sessions_pi                 pi: the parser; run, status, stop, report, the wait; NOT_BUILT for the rest (j240)
+    sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
+    sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
 """
 
 from __future__ import annotations
@@ -238,6 +239,7 @@ import sessions_pi_models
 import sessions_pi_job
 import sessions_pi_runner
 import sessions_pi_clone
+import sessions_pi_land
 import sessions_pi
 from sessions_busy import run_busy
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -1281,7 +1283,7 @@ _PARTS = (sessions_base, sessions_decisions, sessions_files, sessions_agreement,
           sessions_merge_proof, sessions_merge_suggest, sessions_board, sessions_reach, sessions_publish, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
           sessions_rename, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_pi)
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_pi_land, sessions_pi)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
 

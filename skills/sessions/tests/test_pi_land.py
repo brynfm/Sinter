@@ -1,0 +1,324 @@
+"""pi verdict, land, clean (spec D6, j240 Task 7a): temp git repos only (a project and its Pi clone made by the real
+make_clone); every refusal leaves the temp main's HEAD and tree as they were."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import sessions_pi_land as pi_land
+import sessions_pi_state as pi_state
+from helpers import NOW, SID_A, SID_B, cli, crew, git_project
+from sessions_base import process_creation_time
+from sessions_land_state import common_dir, land_lock, pid_view
+from sessions_pi_clone import make_clone
+from sessions_pi_models import track_record
+
+ME = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+SHIPS = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
+WORKER = ('-c', 'user.name=Worker', '-c', 'user.email=worker@example.invalid')
+OWNER = ('-c', 'user.name=Owner', '-c', 'user.email=owner@example.invalid')
+
+
+def git(folder, *args):
+    done = subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def write(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+
+class Rig:
+    """A project with app.txt and other.txt at its base commit, run j7-1's clone of it, and j7-1's record (done,
+    dispatched by guns = SID_A). Only app.txt and other.txt are tracked in the project: the sessions files are not."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.root, self.state = tmp_path, Path(os.environ['CIDE_PI_STATE'])
+        self.project = git_project(tmp_path, monkeypatch)
+        crew(tmp_path)
+        write(self.project, {'app.txt': 'old\n', 'other.txt': 'other\n'})
+        git(self.project, 'add', 'app.txt', 'other.txt')
+        git(self.project, *OWNER, 'commit', '-q', '-m', 'base')
+        self.base = git(self.project, 'rev-parse', 'HEAD')
+        self.clone = self.state / 'work' / 'j7-1'
+        make_clone(self.project, self.clone, self.base, dict(os.environ), room=False)
+        self.record = {'run': 'j7-1', 'job': 'j7', 'model': 'haiku', 'provider': 'anthropic', 'tier': 'mechanical',
+                       'state': 'done', 'reason': '', 'costUsd': 0.12, 'rounds': 1, 'dispatcher': SID_A,
+                       'project': str(self.project), 'repo': str(self.project), 'base': self.base,
+                       'clone': str(self.clone), 'branch': 'pi/j7-1', 'session': 'cide-j7-1',
+                       'sessionDir': str(self.state / 'sessions')}
+        pi_state.write_record(self.state, 'j7-1', self.record)
+
+    def work(self, files, message='pi j7-1: work'):
+        """The worker's commit on pi/j7-1 in the clone; the record's commit, as the runner writes it."""
+        write(self.clone, files)
+        git(self.clone, 'add', '-A')
+        git(self.clone, *WORKER, 'commit', '-q', '-m', message)
+        commit = git(self.clone, 'rev-parse', 'HEAD')
+        self.record = {**self.record, 'commit': commit}
+        pi_state.write_record(self.state, 'j7-1', self.record)
+        return commit
+
+    def main_commit(self, files):
+        write(self.project, files)
+        git(self.project, 'add', *files)
+        git(self.project, *OWNER, 'commit', '-q', '-m', 'main moves on')
+        return self.head()
+
+    def head(self):
+        return git(self.project, 'rev-parse', 'HEAD')
+
+    def status(self):
+        return git(self.project, 'status', '--porcelain', '--untracked-files=no')
+
+    def unchanged(self, head):
+        """Refused before any merge: main's HEAD, tree and merge state as they were."""
+        assert self.head() == head and self.status() == ''
+        assert not (self.project / '.git' / 'MERGE_HEAD').exists()
+        assert 'landed' not in pi_state.read_run(self.state, 'j7-1').record
+
+    def verdict(self, verdict='accepted', who=ME, run='j7-1'):
+        return cli(self.root, 'pi', 'verdict', run, verdict, **who)
+
+    def land(self, *extra, who=ME):
+        return cli(self.root, 'pi', 'land', 'j7-1', *extra, **who)
+
+    def clean(self, *extra, who=ME):
+        return cli(self.root, 'pi', 'clean', 'j7-1', *extra, **who)
+
+    def verdicts(self):
+        return [line for line in pi_state.read_ledger(self.state) if line.get('kind') == 'verdict']
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    return Rig(tmp_path, monkeypatch)
+
+
+def test_verdict_dispatcher_only(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict(who=SHIPS) == 2 and 'another session' in capsys.readouterr().out
+    assert rig.verdicts() == []
+    assert rig.verdict() == 0
+    [line] = rig.verdicts()
+    assert {key: line[key] for key in ('kind', 'run', 'model', 'tier', 'verdict', 'costUsd', 'rounds')} == {
+        'kind': 'verdict', 'run': 'j7-1', 'model': 'haiku', 'tier': 'mechanical', 'verdict': 'accepted',
+        'costUsd': 0.12, 'rounds': 1}
+    assert track_record(pi_state.read_ledger(rig.state)) == {('haiku', 'mechanical', 'accepted'): 1}
+
+
+def test_verdict_accepted_needs_a_done_run(rig, capsys):
+    pid = os.getpid()
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'state': 'running', 'runnerPid': pid,
+                                              'runnerStart': process_creation_time(pid), 'view': pid_view()})
+    assert rig.verdict() == 2 and 'still running' in capsys.readouterr().out
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'state': 'failed'})
+    assert rig.verdict() == 2 and 'done' in capsys.readouterr().out
+    assert rig.verdict('rejected') == 0 and [line['verdict'] for line in rig.verdicts()] == ['rejected']
+
+
+def test_land_refused_without_accept(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    head = rig.head()
+    assert rig.land(who=SHIPS) == 2 and 'another session' in capsys.readouterr().out
+    assert rig.land() == 1 and capsys.readouterr().out.startswith('NO_VERDICT')
+    rig.unchanged(head)
+    assert rig.verdict('rejected') == 0
+    capsys.readouterr()
+    assert rig.land() == 1 and capsys.readouterr().out.startswith('REJECTED')
+    rig.unchanged(head)
+
+
+def test_land_lock_held_exit_75(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    with land_lock(common_dir(rig.project), 'another landing', NOW):
+        capsys.readouterr()
+        assert rig.land() == 75
+        assert 'another landing' in capsys.readouterr().out
+    rig.unchanged(head)
+
+
+def test_land_dirty_refused(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    (rig.project / 'other.txt').write_text('edited, not committed\n', encoding='utf-8')
+    capsys.readouterr()
+    assert rig.land() == 1 and capsys.readouterr().out.startswith('DIRTY')
+    assert rig.head() == head and (rig.project / 'app.txt').read_text(encoding='utf-8') == 'old\n'
+    assert (rig.project / 'other.txt').read_text(encoding='utf-8') == 'edited, not committed\n'
+    assert 'landed' not in pi_state.read_run(rig.state, 'j7-1').record
+
+
+PROTECTED = {'.claude/pi-test.md': 'x\n', '.claude/tests.json': '{}\n', 'CLAUDE.md': 'x\n', 'hooks/pi.py': 'x\n'}
+
+
+def test_land_protected_refused_before_merge(rig, capsys):
+    rig.work({'app.txt': 'new\n', **PROTECTED})
+    assert rig.verdict() == 0
+    head = rig.head()
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('PROTECTED_TOUCHED') and '--protected-ok' in out
+    assert all(f'  {name}' in out.splitlines() for name in PROTECTED) and '  app.txt' not in out.splitlines()
+    rig.unchanged(head)
+    assert not (rig.project / 'hooks').exists()
+
+
+def test_land_protected_ok(rig, capsys):
+    commit = rig.work({'app.txt': 'new\n', 'hooks/pi.py': 'x\n'})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land('--protected-ok') == 0 and capsys.readouterr().out.startswith('LANDED')
+    assert rig.head() == commit and (rig.project / 'hooks' / 'pi.py').read_text(encoding='utf-8') == 'x\n'
+
+
+@pytest.mark.parametrize('name', ['.gitattributes', 'sub/.gitignore', '.github/workflows/x.yml'])
+def test_land_gitattributes_is_protected(rig, capsys, name):
+    rig.work({name: '* text\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('PROTECTED_TOUCHED') and f'  {name}' in out.splitlines()
+    rig.unchanged(head)
+
+
+def test_land_lfs_refused(rig, capsys):
+    rig.main_commit({'.gitattributes': '*.bin filter=lfs diff=lfs merge=lfs -text\n'})
+    head = rig.head()
+    git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')  # the worker's base has main's attributes
+    git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
+    rig.work({'data.bin': 'not a pointer\n', 'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('LFS_PATHS') and '  data.bin' in out.splitlines() and '  app.txt' not in out.splitlines()
+    rig.unchanged(head)
+
+
+def test_land_ff_only(rig, capsys):
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land() == 0
+    out = capsys.readouterr().out
+    assert out.startswith('LANDED') and 'fast-forward' in out
+    assert rig.head() == commit and (rig.project / 'app.txt').read_text(encoding='utf-8') == 'new\n'
+    assert pi_state.read_run(rig.state, 'j7-1').record['landed'] == commit and rig.status() == ''
+
+
+def test_land_merge_commit_when_diverged(rig, capsys):
+    commit = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    before = rig.main_commit({'other.txt': 'main moved\n'})
+    capsys.readouterr()
+    assert rig.land() == 0 and 'merge commit' in capsys.readouterr().out
+    head = rig.head()
+    assert git(rig.project, 'rev-parse', 'HEAD^1', 'HEAD^2').split() == [before, commit]
+    assert (rig.project / 'app.txt').read_text(encoding='utf-8') == 'new\n'
+    assert (rig.project / 'other.txt').read_text(encoding='utf-8') == 'main moved\n'
+    assert pi_state.read_run(rig.state, 'j7-1').record['landed'] == head and rig.status() == ''
+
+
+def test_land_conflict_aborts_clean(rig, capsys):
+    rig.work({'app.txt': 'worker\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'app.txt': 'main\n'})
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('LAND_CONFLICT') and '  app.txt' in out.splitlines()
+    rig.unchanged(head)
+    assert (rig.project / 'app.txt').read_text(encoding='utf-8') == 'main\n'
+
+
+def test_land_refuses_a_branch_moved_since_the_verdict(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.head()
+    write(rig.clone, {'app.txt': 'unreviewed\n'})
+    git(rig.clone, *WORKER, 'commit', '-q', '-am', 'later')
+    capsys.readouterr()
+    assert rig.land() == 1 and capsys.readouterr().out.startswith('BRANCH_MOVED')
+    rig.unchanged(head)
+
+
+def test_clean_refuses_unlanded_accepted(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.clean() == 1 and capsys.readouterr().out.startswith('UNLANDED')
+    assert rig.clone.is_dir()
+    assert rig.clean('--force') == 2 and 'own terminal' in capsys.readouterr().out
+    assert rig.clone.is_dir()
+    assert cli(rig.root, 'pi', 'clean', 'j7-1', '--force') == 0
+    assert not rig.clone.exists()
+
+
+def test_clean_counts_the_resumes_on_its_clone(rig, capsys):
+    pi_state.write_record(rig.state, 'j7-2', {**rig.record, 'run': 'j7-2', 'resumeOf': 'j7-1'})
+    pi_state.append_ledger(rig.state, {'kind': 'verdict', 'run': 'j7-2', 'model': 'haiku', 'tier': 'mechanical',
+                                       'verdict': 'accepted'})
+    assert rig.clean() == 1 and capsys.readouterr().out.startswith('UNLANDED j7-2')
+    assert rig.clone.is_dir()
+
+
+def test_clean_after_land(rig):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0 and rig.land() == 0
+    assert rig.clean() == 0 and not rig.clone.exists()
+
+
+def test_clean_removes_tests_dir(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    tests = rig.state / 'runs' / 'j7-1.tests'
+    write(tests, {'record.json': '{}'})
+    sessions = rig.state / 'sessions'
+    write(sessions, {'2026-12-02T10-00-00_cide-j7-1.jsonl': '{}\n', '2026-12-02T10-00-00_cide-j7-10.jsonl': '{}\n'})
+    git(rig.project, 'branch', 'pi/j7-1', rig.base)
+    capsys.readouterr()
+    assert rig.clean() == 0
+    assert not tests.exists() and not rig.clone.exists()
+    assert sorted(path.name for path in sessions.iterdir()) == ['2026-12-02T10-00-00_cide-j7-10.jsonl']
+    assert git(rig.project, 'branch', '--list', 'pi/j7-1') == ''
+    record = pi_state.read_run(rig.state, 'j7-1').record
+    assert record['cleaned'] and record['commit']  # the record stays: its cost and verdict are history
+
+
+def test_clean_never_follows_a_link_out_of_the_clone(rig, tmp_path):
+    outside = tmp_path / 'outside'
+    write(outside, {'keep.txt': 'keep\n'})
+    link = rig.clone / 'linked'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        os.symlink(outside, link, target_is_directory=True)
+    assert rig.clean() == 0
+    assert not rig.clone.exists() and (outside / 'keep.txt').read_text(encoding='utf-8') == 'keep\n'
+
+
+def test_clean_refuses_a_live_run(rig, capsys):
+    pid = os.getpid()
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'state': 'running', 'runnerPid': pid,
+                                              'runnerStart': process_creation_time(pid), 'view': pid_view()})
+    assert rig.clean() == 2 and 'still running' in capsys.readouterr().out
+    assert rig.clone.is_dir()
+
+
+def test_protected_paths():
+    touched = pi_land.protected_paths(['src/a.py', '.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules',
+                                       'hooks/h.py', 'src/hooks/h.py', 'claude.md'])
+    assert touched == ['.CLAUDE/x', 'docs/CLAUDE.md', '.git.', '.gitmodules', 'hooks/h.py', 'claude.md']
