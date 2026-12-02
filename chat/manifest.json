@@ -2047,6 +2047,15 @@
     "claude-automation-recommender": {
       "why": "recommends hooks, MCP servers and plugins for a local Claude Code setup"
     },
+    "blender-core": {
+      "why": "runs Blender on the user's machine; a toolbox tool copied into one project"
+    },
+    "blender-asset-qa": {
+      "why": "runs Blender on the user's machine; a toolbox tool copied into one project"
+    },
+    "blender-export-pipelines": {
+      "why": "runs Blender on the user's machine; a toolbox tool copied into one project"
+    },
     "diagnosing-superpowers": {
       "why": "diagnoses the superpowers plugin's own runs from local logs"
     },
