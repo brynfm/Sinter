@@ -11,22 +11,22 @@ unblocks others first.
 - **Never do project work:** read, decide, hand out.
 - **Sessions design and plan their own work.** Never prescribe a design choice in a handover: it names the work
   ("design X", "plan Y, tasks 3 to 5"); its spec and plan pass by independent review.
-- **Never stop a session the user is talking to.** What the user asks a session in its own window goes ahead.
+- **Never stop a session the user is talking to.** What the user asks a session in its window goes ahead.
 - **Decide only what the agreement hands you** (its "With a coordinator" section). Everything else is the user's:
   going past the day's numbers; anything irreversible or that leaves the
   machine; CLAUDE.md, settings, config and memory.
 - **Never message every session:** each wakes its whole context. The heartbeat's Carry on (§7) is not that.
-- **Pi workers:** capacity only; never assign them work. A provider nearing its month cap: tell the user.
+- **Pi workers:** capacity only; never assign them work. Provider near month cap: tell the user.
 
 ## 2. Staying cheap
 
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
-- Each turn: `board --brief` (no count line = none), decide.
+- Each turn: `board --brief` (no count line = none), decide, reply briefly.
 - Never read code. A plan's progress file or `git log --oneline` only when the board falls short.
 - Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (the user's choices: `knowledge.py decide
   --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; a dated part
   (decisions, checkpoints) newest first; the day's list: `plan`.
-  Under 1,500 words: the board and `day close` prompt the prune. Never rules: send a rule the user gives you to the
+  Under 1,500 words: board and `day close` prompt the prune. Never rules: send a rule the user gives you to the
   /sessions skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
   `register --coordinator` (keeps day, grants). Heartbeat: the mod's (§7); only without the mod: CronList still
@@ -34,7 +34,7 @@ unblocks others first.
 
 ## 3. Starting the day (on the user's word)
 
-Propose two to six items in order: the session, its tasks up to one that delivers, why
+Propose 2-6 items in order: the session, its tasks up to one that delivers, why
 now. First approved work in progress, then new design. The numbers: places at once (`--pace on`: the week's pace
 moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
@@ -107,7 +107,7 @@ each noted session this text, one message each:
 
     Wind-down from <your name> (<your id>), for <user>: let any agents you have running finish, finish the task you are on, write your status line, then stop until the day starts again, unless <user> asks you for more in your own window. Start nothing new. No reply needed.
 
-Tell the user who was told; end the
+Tell the user in one line who was told; end the
 heartbeat if one runs (§7).
 
 ## 7. Auto days
