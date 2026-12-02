@@ -326,10 +326,27 @@ def _main_state(main: Path) -> tuple[str | None, str]:
 
 
 def _status(main: Path) -> list[str]:
+    """Main's uncommitted changes to tracked files, as git status lists them; none when git diff sees no content
+    change: status also lists a path whose stat differs but whose content after git's filters (eol) equals HEAD."""
     ran = run_git(main, '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=no')
     if ran.returncode != 0:
         raise LandError(2, f'git status failed in {main}: {_err(ran)}')
-    return [_one_line(line) for line in _out(ran).splitlines() if line.strip()]
+    changed = [_one_line(line) for line in _out(ran).splitlines() if line.strip()]
+    if changed and _tip(main, 'HEAD') is not None and not _content_changed(main):
+        return []
+    return changed
+
+
+def _content_changed(main: Path) -> bool:
+    """Working copy or index differs from HEAD in content: git diff, both views (a staged change the working copy
+    undoes shows only in --cached)."""
+    for view in (('HEAD',), ('--cached', 'HEAD')):
+        ran = run_git(main, '--no-optional-locks', 'diff', '--quiet', '--no-ext-diff', '--no-textconv', *view, '--')
+        if ran.returncode not in (0, 1):
+            raise LandError(2, f'git diff failed in {main}: {_err(ran)}')
+        if ran.returncode == 1:
+            return True
+    return False
 
 
 def _changed(main: Path, base: str, tip: str) -> list[bytes]:

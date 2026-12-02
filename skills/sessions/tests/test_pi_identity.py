@@ -55,7 +55,7 @@ def test_worker_env_exact_keys(tmp_path):
     added = {'CIDE_PI_RUN': 'j7-1', 'PI_SKIP_VERSION_CHECK': '1', 'GIT_TERMINAL_PROMPT': '0',
              'GCM_INTERACTIVE': 'never', 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'credential.helper',
              'GIT_CONFIG_VALUE_0': '', 'CIDE_PI_GUARD_CONFIG': str(runs / 'j7-1.guard.json'),
-             'CIDE_TESTS_DIR': str(runs / 'j7-1.tests')}
+             'CIDE_TESTS_DIR': str(runs / 'j7-1.tests'), 'PYTHONDONTWRITEBYTECODE': '1'}
     assert worker_env(source, 'j7-1', tmp_path) == {**kept, **added}
 
 
