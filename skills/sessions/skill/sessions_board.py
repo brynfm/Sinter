@@ -376,8 +376,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     requests (their job lines, never their text) and wait. The coordinator's own row is the header, with its own
     stuck line, requests and wait under it. Every line is cut at BOARD_LINE_MAX characters but the header's
     first lines, which may carry a long path. `brief` (j55 D4): the same rows and gone lines; the stuck work and
-    the projects at risk as one count line each (none when 0), merge candidates the same (j235); no empty-tab
-    line, no Jobs block."""
+    the projects at risk as one count line each (none when 0), merge candidates the same for the coordinator
+    (j235); no empty-tab line, no Jobs block."""
     coordinator = project_coordinator(caller.root)
     holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
     if coordinator is None:
@@ -391,7 +391,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     if mode != ATTENDED:  # attended: the header as before (j68 D2)
         day = coordinator.day if coordinator is not None else None
         lines.append(f'mode: {mode} · day: {"auto" if day is not None and day.open and day.auto else "normal"}')
-    if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
+    is_coordinator = holder is not None and caller.own is not None and holder.pid == caller.own.pid
+    if is_coordinator:
         lines.append(f'You are the coordinator: your instructions are {_coordinator_instructions()}')
         lines += [line for line in [notebook_line(caller.root)] if line]
     if coordinator is not None:
@@ -495,7 +496,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
             [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
-        lines += [line for line in [merge_brief_line(caller.root, now)] if line]  # j235: none without candidates
+        if is_coordinator:  # j235: the coordinator's alone (review M3); none without candidates
+            lines += [line for line in [merge_brief_line(caller.root, now)] if line]
         return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
     lines += _stuck_lines(stuck, owner)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)

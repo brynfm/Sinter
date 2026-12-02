@@ -9,7 +9,7 @@ import pytest
 import sessions
 import sessions_merge_suggest as suggest
 import sessions_store as store
-from helpers import NOW, SID_A, alive, cli, coordinated, coordinator_file, me, project, write_record
+from helpers import NOW, SID_A, START, alive, cli, coordinated, coordinator_file, me, project, write_record
 
 SID_COORD = 'c0c0c0c0-1111-4222-8333-444455556666'
 
@@ -159,6 +159,18 @@ def test_an_idle_session_goes_into_its_handover_partner(tmp_path):
     assert lines(tmp_path) == ['guns: idle 9 d: in sound: merge --from guns']
 
 
+def test_an_idle_session_goes_into_its_partner_of_all_time_past_the_window(tmp_path):  # review I1
+    conn = database(tmp_path)
+    guns = session(conn, 1, 'guns', 20)
+    sound = session(conn, 2, 'sound', 0)
+    ui = session(conn, 3, 'ui', 0)
+    handovers(conn, guns, sound, 3, days_ago=30)
+    handovers(conn, sound, guns, 2, days_ago=25)
+    handovers(conn, ui, guns, 1, days_ago=21)
+    done(conn)
+    assert lines(tmp_path) == ['guns: idle 20 d: in sound: merge --from guns']
+
+
 def test_an_idle_session_with_no_partner_says_related_or_close(tmp_path):
     conn = database(tmp_path)
     session(conn, 1, 'guns', 20)
@@ -257,9 +269,13 @@ def test_suggest_takes_no_other_merge_words(tmp_path, capsys):
 
 # -- the coordinator's brief ------------------------------------------------------------------------------------------
 
-def brief(root):
+def brief(root, coordinator=True):
+    """The brief board for SID_A (pid 100); `coordinator`: SID_A holds the role."""
     env = me(root, SID_A, 100)
     write_record(root, 100, SID_A)
+    if coordinator:
+        coordinated(root)
+        coordinator_file(root, SID_A, 100, START + 100)
     caller = sessions.find_caller(root, env)
     directory = sessions.build_directory(root, env, NOW, alive, caller=caller)
     files = sessions.load_session_files(caller.root)
@@ -279,3 +295,25 @@ def test_the_brief_has_no_line_without_candidates(tmp_path):
     session(conn, 1, 'guns', 0)
     done(conn)
     assert not [line for line in brief(tmp_path) if 'Merge candidates' in line]
+
+
+def never(*args, **kwargs):
+    raise AssertionError('merge --suggest read')
+
+
+def test_a_brief_for_another_session_does_no_suggest_read(tmp_path, monkeypatch):  # review M3
+    conn = database(tmp_path)
+    session(conn, 1, 'guns', 20)
+    done(conn)
+    monkeypatch.setattr(suggest, 'candidates', never)
+    assert not [line for line in brief(tmp_path, coordinator=False) if 'Merge candidates' in line]
+
+
+def test_the_digest_does_no_suggest_read(tmp_path, monkeypatch, capsys):  # review M4: digest untouched
+    conn = database(tmp_path)
+    session(conn, 1, 'guns', 20)
+    done(conn)
+    write_record(tmp_path, 100, SID_A)
+    monkeypatch.setattr(suggest, 'candidates', never)
+    assert sessions.run_digest(tmp_path, me(tmp_path), NOW, None, state_of=alive) == 0
+    assert 'Merge candidates' not in capsys.readouterr().out
