@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ntpath
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -40,9 +40,10 @@ JOB_LIST_ROOM = 64  # first buffer, in pids; grows on ERROR_MORE_DATA
 JOB_LIST_TRIES = 8
 PS = '/bin/ps'  # full path, fixed env: a worker's PATH or locale never changes the answer
 PS_SECONDS = 2
-# App execution aliases start their process outside the runner's Job Object (docs/evidence/j240-pi-live.md, case 6)
+# L1 live probe 2026-12-02: app execution aliases start outside the runner's Job Object (owner evidence)
 ALIAS_FOLDER = '\\microsoft\\windowsapps'  # normalized PATH entry or file folder ends so
 APPEXECLINK = 0x8000001B  # stat.IO_REPARSE_TAG_APPEXECLINK; stat defines it on Windows only
+FIRST_TOKEN = re.compile(r'\s*(?:"([^"]*)"|([^"\s]\S*))')  # cmd: "quoted" or up to whitespace; unclosed quote: none
 
 which: Callable[..., str | None] = shutil.which  # seams: tests fake an alias on any OS
 lstat: Callable[[str], Any] = os.lstat
@@ -95,20 +96,13 @@ def _is_alias(path: str) -> bool:
 
 
 def alias_program(command: str, path: str | None) -> str | None:
-    """Windows: the first program of `command` (as written, outer quotes off) when it is an app execution alias,
+    """Windows: the first program of `command` (as written, its quotes off) when it is an app execution alias,
     typed as a path or found on `path` (the dispatcher's PATH); else None. Unparsable, unresolvable, a shell builtin or
     unreadable: None (the worker PATH drops the alias folder, so such a command fails visibly in the run)."""
     if sys.platform != 'win32':
         return None
-    try:
-        tokens = shlex.split(command, posix=False)
-    except ValueError:
-        return None
-    if not tokens:
-        return None
-    program = tokens[0]
-    if len(program) >= 2 and program[0] == program[-1] and program[0] in '"\'':
-        program = program[1:-1]
+    first = FIRST_TOKEN.match(command)  # first token only: a later stray quote never hides the program
+    program = (first.group(1) or first.group(2)) if first is not None else None
     if not program:
         return None
     target = ntpath.expandvars(program)

@@ -36,7 +36,7 @@ def test_worker_path_drops_alias_folder(monkeypatch, tmp_path, alias):
     monkeypatch.setattr(sys, 'platform', 'win32')
     kept = [r'C:\Program Files\Git\cmd', r'C:\Python313\Scripts', r'C:\Program Files\WindowsApps\Pkg', r'D:\tools']
     path = ';'.join([kept[0], alias, '', kept[1], kept[2], ' ', kept[3]])
-    env = identity.worker_env({'PATH': path}, 'j7-1', tmp_path)
+    env = identity.worker_env({'PATH': path}, 'run-1', tmp_path)
     assert env['PATH'] == ';'.join(kept)
 
 
@@ -49,7 +49,7 @@ def test_runner_path_keeps_alias_folder(monkeypatch, tmp_path):
 def test_posix_worker_path_untouched(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'platform', 'linux')
     path = '/usr/bin::/mnt/c/Users/x/AppData/Local/Microsoft/WindowsApps'
-    assert identity.worker_env({'PATH': path}, 'j7-1', tmp_path)['PATH'] == path
+    assert identity.worker_env({'PATH': path}, 'run-1', tmp_path)['PATH'] == path
 
 
 @pytest.mark.parametrize('command, found, tag, program', [
@@ -58,10 +58,11 @@ def test_posix_worker_path_untouched(monkeypatch, tmp_path):
     ('py -m pytest', r'C:\Tools\py.exe', APPEXECLINK, 'py'),  # the reparse tag alone is enough
     (f'"{ALIAS_PY}" -m pytest', None, APPEXECLINK, ALIAS_PY),
     (f'{ALIAS_PY} -m pytest', None, 0, ALIAS_PY),
+    (f'"{ALIAS_PY}" -m pytest -k "a', None, APPEXECLINK, ALIAS_PY),  # a later stray quote hides nothing
     ('python -m pytest', REAL_PYTHON, 0, None),
     ('nosuchtool -x', None, APPEXECLINK, None),  # unresolvable: the run fails visibly instead
     ('cd sub && py -m pytest', None, 0, None),  # a shell builtin first
-    ('"unbalanced -m pytest', ALIAS_PY, APPEXECLINK, None),
+    ('"unbalanced -m pytest', ALIAS_PY, APPEXECLINK, None),  # no program: cmd quotes to the line end
     ('', ALIAS_PY, APPEXECLINK, None),
 ])
 def test_alias_program(monkeypatch, command, found, tag, program):
@@ -109,7 +110,7 @@ def test_run_refuses_alias_test_command(pi, monkeypatch, capsys, command, found,
     assert calls == ([] if found is None else [(program, os.environ.get('PATH'))])  # the dispatcher's PATH
     runs = pi.state / 'runs'
     assert not (runs.exists() and list(runs.glob('*.json'))) and pi_state.read_ledger(pi.state) == []
-    assert not (pi.state / 'work' / 'j7-1').exists() and not (pi.state / 'start.lock').exists()
+    assert not ((pi.state / 'work').exists() and any((pi.state / 'work').iterdir())) and not (pi.state / 'start.lock').exists()
 
 
 @windows_only
