@@ -12,6 +12,7 @@ import glob
 import os
 import re
 import stat
+import tempfile
 from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,9 +61,11 @@ LAND_CONFLICT = ('LAND_CONFLICT {branch} does not merge cleanly into {target}: m
 LAND_FAILED = 'LAND_FAILED {branch} into {target}: {detail}; {target} unchanged.'
 LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
+HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook refused commit {commit} ({detail}); {target} "
+                'unchanged. Its message comes from the job title: fix the title, then run the work again.')
 UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
             '(pi clean {run} --force).')
-UNJUDGED = ('UNJUDGED {runs}: done, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
+UNJUDGED = ('UNJUDGED {runs}: ended, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
             "user's terminal drops it otherwise (pi clean {run} --force).")
 CLEANED = 'Cleaned {run}: {removed}.'
 BRANCH_KEPT = 'kept branch {branch} in {repo}: {detail}'
@@ -353,6 +356,10 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
     if run_git(main, 'merge-base', '--is-ancestor', tip, before).returncode == 0:
         return _landed(state, run, record, branch, target, 'already in', before, tip, now)
+    refused = _hook_refusal(main, before, tip)
+    if refused is not None:
+        print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
+        return REFUSED
     if run_git(main, 'merge-base', '--is-ancestor', before, tip).returncode == 0:
         how, merged = 'fast-forward', run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', '--quiet', tip, mutating=True)
     else:
@@ -366,6 +373,24 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if after is None or (after != tip if how == 'fast-forward' else parents != [before, tip]):
         raise LandError(2, f'Main moved during the merge of {branch} (HEAD {after}): stop for the user.')
     return _landed(state, run, record, branch, target, how, after, tip, now)
+
+
+def _hook_refusal(main: Path, before: str, tip: str) -> tuple[str, str] | None:
+    """I3: the clone runs none of the project's hooks, so main's commit-msg (`git hook run`: core.hooksPath and the
+    platform's way of running it, as git commit does) checks each incoming commit's message, oldest first. (commit,
+    its output) for the first it refuses; None when it takes all, or there is no such hook."""
+    listed = run_git(main, 'rev-list', '--reverse', f'{before}..{tip}')
+    if listed.returncode != 0:
+        return tip, _err(listed) or 'git rev-list failed'
+    for commit in _out(listed).split():
+        message = run_git(main, 'log', '-1', '--format=%B', commit)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'COMMIT_EDITMSG'
+            path.write_bytes(bytes(message.stdout or b''))
+            ran = run_git(main, 'hook', 'run', '--ignore-missing', 'commit-msg', '--', str(path))
+        if message.returncode != 0 or ran.returncode != 0:
+            return commit, _err(ran if message.returncode == 0 else message) or f'exit {ran.returncode}'
+    return None
 
 
 def _failed(main: Path, branch: str, target: str, before: str, merged: Any) -> int:
@@ -499,7 +524,8 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
     if unlanded and not force:
         print(UNLANDED.format(runs=', '.join(unlanded), run=run))
         return REFUSED
-    unjudged = [other.run for other in group if other.record.get('state') == 'done' and other.run not in verdicts
+    unjudged = [other.run for other in group if other.record.get('state') in ENDED_STATES  # paid work: N2
+                and other.run not in verdicts and not other.record.get('cleaned')  # cleaned: nothing to lose (M7a.1)
                 and other.record.get('dispatcher') not in caller]
     if unjudged and not force:
         print(UNJUDGED.format(runs=', '.join(unjudged), run=run))
