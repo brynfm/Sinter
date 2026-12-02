@@ -386,6 +386,68 @@ def test_land_passes_a_commit_the_hook_accepts(rig, capsys):
     assert rig.verdict() == 0 and rig.land() == 0 and rig.head() == commit
 
 
+# -- pi diff (N7): the run's commit, fetched into the project and diffed there ----------------------------------------
+
+def diff_ref(rig, run='j7-1'):
+    done = subprocess.run(['git', '-C', str(rig.project), 'rev-parse', '--verify', '-q', f'refs/pi/{run}'],
+                          capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def test_diff_shows_the_runs_commit_without_running_git_in_the_clone(rig, tmp_path, capsys):
+    """The clone's config is the worker's to write: git diff there runs its diff.external. pi diff fetches the commit
+    into the project (refs/pi/<run>, no checkout) and diffs there."""
+    commit = rig.work({'app.txt': 'new\n', 'added.txt': 'added\n'})
+    marker = tmp_path / 'clone-config-ran'
+    git(rig.clone, 'config', 'diff.external', f"echo ran >> '{marker.as_posix()}' && true")
+    subprocess.run(['git', '-C', str(rig.clone), 'diff', 'HEAD~1', 'HEAD'], capture_output=True)
+    assert marker.exists()  # control: the trap fires for git diff in the clone
+    marker.unlink()
+    head = rig.head()
+    capsys.readouterr()
+    assert cli(rig.root, 'pi', 'diff', 'j7-1', **ME) == 0
+    out = capsys.readouterr().out
+    assert not marker.exists()
+    assert pi_land.OUTSIDE in out and 'app.txt' in out and 'added.txt' in out and '+new' in out and '-old' in out
+    assert diff_ref(rig) == commit and commit[:12] in out
+    rig.unchanged(head)
+
+
+def test_diff_shows_the_verdict_pin_not_a_later_commit(rig, capsys):
+    pinned = rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    write(rig.clone, {'app.txt': 'unreviewed\n'})
+    git(rig.clone, *WORKER, 'commit', '-q', '-am', 'later')
+    capsys.readouterr()
+    assert cli(rig.root, 'pi', 'diff', 'j7-1', **ME) == 0
+    out = capsys.readouterr().out
+    assert '+new' in out and 'unreviewed' not in out and 'verdict' in out
+    assert diff_ref(rig) == pinned
+
+
+def test_diff_without_a_run_commit_shows_the_branch_tip(rig, capsys):
+    tip = rig.work({'app.txt': 'new\n'})
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'commit': '--output=stolen.txt'})  # never an option
+    capsys.readouterr()
+    assert cli(rig.root, 'pi', 'diff', 'j7-1', **ME) == 0
+    out = capsys.readouterr().out
+    assert '+new' in out and 'branch tip' in out and diff_ref(rig) == tip
+    assert not (rig.project / 'stolen.txt').exists()
+
+
+def test_diff_of_a_run_whose_clone_is_gone_refuses(rig, capsys):
+    pi_state.write_record(rig.state, 'j7-1', {**rig.record, 'clone': str(rig.state / 'work' / 'gone')})
+    assert cli(rig.root, 'pi', 'diff', 'j7-1', **ME) == 2 and 'nothing to' in capsys.readouterr().out
+    assert diff_ref(rig) is None
+
+
+def test_clean_drops_the_diff_ref(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert cli(rig.root, 'pi', 'diff', 'j7-1', **ME) == 0 and diff_ref(rig) is not None
+    assert rig.clean() == 0
+    assert diff_ref(rig) is None and 'refs/pi/j7-1' in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('ended', ['failed', 'stopped', 'over-budget'])
 def test_clean_protects_any_ended_run_without_verdict(rig, capsys, ended):
     """N2: a failed, stopped or over-budget run is paid work too: only its dispatcher or the user drops it."""
