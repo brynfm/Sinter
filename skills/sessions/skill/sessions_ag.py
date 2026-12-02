@@ -17,6 +17,7 @@ from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import sessions_bridge  # bridge_state read at call time: the seam tests replace
 import sessions_directory  # its _markers_above read at call time: the seam tests replace
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
 import sessions_store as store
@@ -88,6 +89,7 @@ Board commands (T = one line of text, quoted; F = a file):
 - before you start a job: {prefix} ag go --entry j<id>
 - a job finished, your report in F: {prefix} ag done j<id> --note-file F
 - this chat stops working here: {prefix} ag leave"""
+BRIDGE_DUE = 'rules bridge {state}: a Claude session runs sessions.py bridge --apply in {project}'
 PASTE_LEAD = 'Paste this once into the Antigravity chat that takes the role:'
 PASTE_TEXT = 'Run `{prefix} ag join --role {role}` in this main chat, then read the cide-inbox skill and follow it.'
 
@@ -201,7 +203,7 @@ def run_join(caller: AgCaller, role: str, now: datetime) -> int:
         if name not in store.externals(conn):
             raise Refusal(UNKNOWN_ROLE.format(name=name))
         if caller.name == name:
-            print(briefing(name, command_prefix(PREFIX_FILE)))
+            _print_briefing(name, caller.project)
             return 0
         if caller.name is not None:
             raise Refusal(OTHER_NAME.format(held=_one_line(caller.name), name=name))
@@ -211,8 +213,20 @@ def run_join(caller: AgCaller, role: str, now: datetime) -> int:
         own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
         store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None, 'cwd': str(caller.project),
                                    'updatedAt': stamp}, stamp)
-    print(briefing(name, command_prefix(PREFIX_FILE)))
+    _print_briefing(name, caller.project)
     return 0
+
+
+def _print_briefing(name: str, project: Path) -> None:
+    """The briefing, then one line when the project's rules bridge is missing or stale (an Antigravity chat cannot
+    run bridge: it names who does)."""
+    print(briefing(name, command_prefix(PREFIX_FILE)))
+    try:
+        state = sessions_bridge.bridge_state(project)
+    except Exception:  # noqa: BLE001 -- join never fails on the bridge: an unreadable file leaves the line out
+        return
+    if state is not None:
+        print(BRIDGE_DUE.format(state=state, project=project.as_posix()))
 
 
 def run_leave(caller: AgCaller, now: datetime) -> int:

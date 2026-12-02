@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from cidelib import apply as applying
@@ -12,7 +13,6 @@ from cidelib import config, process
 from cidelib import plan as planning
 from cidelib.config import Refusal, Want, context_list_label, posix
 
-RULES_LIMIT_BYTES = 23000  # Antigravity cuts an always-on file at 24,000 bytes: headroom
 VALIDATE_TIMEOUT_S = 30
 PLUGIN_DESCRIPTION = "CIDE's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
@@ -45,24 +45,6 @@ PLUGIN_HOOK_DUE = ("The Antigravity plugin's board hook ({path}) differs from th
                    'the board, their notices and the protected-path guard at the next sessions database change.')
 APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File access read path: {read}')  # spec Approvals
 CLAUDE_COPY_DIFFERS = "The Claude tree's copy of this command prefix differs"
-# CIDE's own .md copied for Antigravity (spec D3): Claude paths to CIDE files -> the plugin's and its data dir's. In
-# order, literal. `$HOME/...` keeps `$HOME`: `~` does not expand inside quotes. Claude's own files (settings.json,
-# hooks, CLAUDE.md) stay: the text describes Claude there.
-ANTIGRAVITY_REWRITES: tuple[tuple[str, str], ...] = (
-    ('(`$CLAUDE_CONFIG_DIR/skills/...` when set; ', '('),
-    ('~/.claude/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('{claude}/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$CLAUDE_CONFIG_DIR/skills/', '~/.gemini/config/plugins/cide/skills/'),
-    ('$HOME/.claude/skills/', '$HOME/.gemini/config/plugins/cide/skills/'),
-    ('~/.claude/cide/', '~/.gemini/cide/'),
-    ('{claude}/cide/', '~/.gemini/cide/'),
-    ('<claude>/cide/', '~/.gemini/cide/'),  # skills/stacks/skill/contribute.md
-    ('$HOME/.claude/cide/', '$HOME/.gemini/cide/'),
-    ('<home>/.claude/cide/', '<home>/.gemini/cide/'),
-)
-# After the rewrite: a pointer at a CIDE file under a Claude path left -> the install refuses (a form the table lacks).
-CLAUDE_PATH_LEFTOVER = re.compile(r'~/\.claude/skills/|~/\.claude/cide/|\$HOME/\.claude/|<home>/\.claude/|\{claude\}/|'
-                                  r'<claude>/|\$CLAUDE_CONFIG_DIR/skills')
 CIDE_SKILL_TEXT = re.compile(r'skills/[^/]+/skill/.+\.md')  # CIDE's own skill text: rewritten; packs' copies are not
 COMMIT = re.compile(r'[0-9a-f]{7,64}')
 STORE_STUB_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # %LOCALAPPDATA%\Microsoft\WindowsApps: python.exe
@@ -106,26 +88,38 @@ def plugin_version(version: str) -> str:
     return '0.0.0-unknown' if commit == 'unknown' else f'0.0.0-g{commit}'
 
 
-def rewrite_for_antigravity(data: bytes) -> bytes:
-    """ANTIGRAVITY_REWRITES on bytes: no decode, so any encoding passes through."""
-    for old, new in ANTIGRAVITY_REWRITES:
-        data = data.replace(old.encode('utf-8'), new.encode('utf-8'))
-    return data
+_SHARED_TEXT = ('ANTIGRAVITY_REWRITES', 'CLAUDE_PATH_LEFTOVER', 'RULES_LIMIT_BYTES', 'leftover_lines',
+                'rewrite_for_antigravity')  # in the sessions skill's sessions_ag_text: one source with its bridge
 
 
-def leftover_lines(data: bytes) -> list[tuple[int, str]]:
-    """(1-based line, matched text) for each CLAUDE_PATH_LEFTOVER hit."""
-    return [(number, match.group(0))
-            for number, line in enumerate(data.decode('utf-8', 'replace').splitlines(), start=1)
-            for match in CLAUDE_PATH_LEFTOVER.finditer(line)]
+def _shared_text():
+    """sessions_ag_text from this checkout's sessions skill. Loaded on first use: the notice hook's installed copy of
+    cidelib has no skills folder beside it and never needs these."""
+    folder = str(Path(__file__).resolve().parents[1] / 'skills' / 'sessions' / 'skill')
+    if folder not in sys.path:
+        sys.path.append(folder)  # last: nothing already importable is shadowed
+    import sessions_ag_text
+    return sessions_ag_text
+
+
+def __getattr__(name: str):
+    """_SHARED_TEXT as antigravity.<name>: the same objects sessions_ag_text holds."""
+    if name in _SHARED_TEXT:
+        return getattr(_shared_text(), name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
+def _shared(name: str):
+    """A shared name as callers see it: a value set on this module (a test's stand-in) first."""
+    return globals()[name] if name in globals() else getattr(_shared_text(), name)
 
 
 def _rewritten(data: bytes, source: str) -> bytes:
     """Rewrite, then refuse on any Claude path left (`source`: CIDE-relative, named in the refusal)."""
-    data = rewrite_for_antigravity(data)
-    for line, text in leftover_lines(data):
+    data = _shared('rewrite_for_antigravity')(data)
+    for line, text in _shared('leftover_lines')(data):
         raise Refusal(f'{source} line {line} still points at a Claude path ({text}): add its form to '
-                      'antigravity.ANTIGRAVITY_REWRITES. Nothing was written.')
+                      'sessions_ag_text.ANTIGRAVITY_REWRITES. Nothing was written.')
     return data
 
 
@@ -140,10 +134,10 @@ def _harness_file(ctx, name: str) -> tuple[bytes, str]:
 
 def _rules(ctx) -> bytes:
     data = b''.join(_rewritten(part, f'rules/{name}.md') for name, part in config.rule_parts(ctx))
-    size = len(data)
-    if size > RULES_LIMIT_BYTES:
-        raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - RULES_LIMIT_BYTES:,} over the '
-                      f'23,000-byte limit (Antigravity cuts an always-on file at 24,000): install from the list made '
+    size, limit = len(data), _shared('RULES_LIMIT_BYTES')
+    if size > limit:
+        raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - limit:,} over the '
+                      f'{limit:,}-byte limit (Antigravity cuts an always-on file at 24,000): install from the list made '
                       f'for it (--machine-file harness/antigravity/machine-example.json, which leaves out the '
                       f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
                       f'written.')

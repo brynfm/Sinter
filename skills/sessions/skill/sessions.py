@@ -37,6 +37,7 @@ Design: docs/ in the source folder.
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
+    sessions.py bridge [--apply]                      this project's Claude rules as Antigravity's .agents/rules: a plan
     sessions.py day open (--total N | --unlimited) [--at-once N] [--auto]
     sessions.py day set [--at-once N] [--total N | --unlimited] [--auto | --normal]
     sessions.py day close
@@ -133,6 +134,9 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
     sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave,
                                 status, inbox, go (Claude go's go_decision), done
+    sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
+    sessions_bridge             bridge: a project's Claude rules -> .agents/rules files, unsafe lines dropped; join's
+                                missing or stale check
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
@@ -200,6 +204,7 @@ import sessions_key
 import sessions_fable
 import sessions_external
 import sessions_ag
+import sessions_bridge
 import sessions_seen
 import sessions_merge_proof
 import sessions_merge_suggest
@@ -614,6 +619,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_inbox(root, env, now, args.external, args.peek)
     if args.command == 'ag':
         return sessions_ag.run_ag(root, env, now, args)
+    if args.command == 'bridge':
+        return sessions_bridge.run_bridge(Path.cwd(), args.apply)
     if args.command == 'pi':
         return sessions_pi.run_pi(root, env, now, args)
     if args.command == 'queue':
@@ -942,6 +949,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                                          'lists')
     reading.add_argument('--peek', action='store_true', help='leave them unread')
     sessions_ag.add_ag_parser(commands)
+    sessions_bridge.add_bridge_parser(commands)
     sessions_pi.add_pi_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
