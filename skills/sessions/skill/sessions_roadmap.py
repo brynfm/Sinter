@@ -16,7 +16,7 @@ import sessions_projects
 import sessions_store as store
 from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
 from sessions_board import _agents_running, _stuck_job_view, _stuck_on_name, _stuck_work
-from sessions_pi_board import live_for
+from sessions_pi_board import pi_snapshot
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
@@ -53,6 +53,7 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
     for row in next_jobs:  # `statuses.next` is always '[]': next lines live in jobs.next_rank
         next_of.setdefault(current.get(row['conversation_id'], row['conversation_id']), row['title'])
     saved = {current.get(session, session): count for session, count in store.agents_counts(conn).items()}
+    pi = pi_snapshot()  # j240: the Pi runs, read once
     found: list[tuple[bool, str, str, dict]] = []  # not running, when, name, the session's data
     for session in {*running, *status_of} - tabs:
         status = status_of.get(session)
@@ -63,7 +64,7 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
                        'next': next_of.get(session, ''),
                        'stuck': status['stuck'] if status is not None else '',
                        'stuckOn': status['stuck_on'] if status is not None else None,
-                       'agents': _agents_running(running.get(session), saved.get(session)) + live_for(session)}))
+                       'agents': _agents_running(running.get(session), saved.get(session)) + pi.live(session)}))
     found.sort(key=lambda item: item[2])
     found.sort(key=lambda item: item[1], reverse=True)
     found.sort(key=lambda item: item[0])

@@ -109,3 +109,132 @@ def test_unreviewed_line_for_dispatcher(tmp_path, state):
     assert pi_board.unreviewed_for(SID_B) == []
     assert 'pi: j8-1 done, not reviewed: pi verdict RUN accepted|rejected, then pi land RUN or pi clean RUN.' \
         in text_board(tmp_path).splitlines()
+
+
+# -- review round 1 (j240 Task 7b) ---------------------------------------------------------------------------------
+
+
+def many(state, count=200, dispatcher=SID_B):
+    models(state)
+    for number in range(1, count + 1):
+        record(state, f'j{number}-1', 'done', dispatcher=dispatcher, ended=TWO_DAYS_AGO)
+        append_ledger(state, {'kind': 'verdict', 'run': f'j{number}-1', 'verdict': 'accepted', 'at': TWO_DAYS_AGO})
+
+
+def count_reads(monkeypatch):
+    """Every record read, by either module's name for pi_state.read_run."""
+    calls = []
+    real = pi_state.read_run
+
+    def counted(state, run):
+        calls.append(run)
+        return real(state, run)
+
+    monkeypatch.setattr(pi_state, 'read_run', counted)
+    monkeypatch.setattr(pi_board, 'read_run', counted, raising=False)
+    return calls
+
+
+def test_one_read_of_the_runs_per_text_board(tmp_path, monkeypatch, state):
+    crew(tmp_path)
+    many(state)
+    calls = count_reads(monkeypatch)
+    text_board(tmp_path)
+    assert len(calls) == 200
+
+
+def test_one_read_of_the_runs_per_board_json(tmp_path, monkeypatch, state):
+    crew(tmp_path)
+    many(state)
+    calls = count_reads(monkeypatch)
+    board_json(tmp_path)
+    assert len(calls) == 200
+
+
+def test_one_read_of_the_runs_per_merge_plan(tmp_path, monkeypatch, state):
+    merge_board(tmp_path, monkeypatch)
+    many(state)
+    calls = count_reads(monkeypatch)
+    plan(tmp_path)
+    assert len(calls) == 200
+
+
+def unreadable_record(monkeypatch, bad):
+    real = pi_state.read_run
+
+    def read(state, run):
+        if run == bad:
+            raise PermissionError('locked')
+        return real(state, run)
+
+    monkeypatch.setattr(pi_state, 'read_run', read)
+    monkeypatch.setattr(pi_board, 'read_run', read, raising=False)
+
+
+def test_one_unreadable_record_is_skipped_on_the_board(tmp_path, monkeypatch, state):
+    crew(tmp_path)
+    models(state)
+    record(state, 'j7-1', 'running', dispatcher=SID_B, live=True)
+    record(state, 'j8-1', 'running', dispatcher=SID_B, live=True)
+    unreadable_record(monkeypatch, 'j8-1')
+    ships = next(row for row in board_json(tmp_path)['sessions'] if row['id'] == SID_B)
+    assert ships['agents'] == 1  # j7-1 counted, j8-1 skipped: never the whole count zeroed
+    assert 'pi: 1 running (j7-1 haiku)' in text_board(tmp_path)
+
+
+def test_merge_refuses_when_pi_state_is_unreadable(tmp_path, monkeypatch, state):
+    merge_board(tmp_path, monkeypatch)
+    record(state, 'j7-1', 'done', dispatcher=SID_B, ended=MINUTE_AGO)
+    unreadable_record(monkeypatch, 'j7-1')
+    assert plan(tmp_path).refusals == ['effects has agents running', 'SFX has agents running',
+                                        'VFX has agents running']  # fails closed, not open
+
+
+def test_merge_refuses_when_the_state_folder_cannot_be_named(tmp_path, monkeypatch):
+    merge_board(tmp_path, monkeypatch)
+
+    def broken(env):
+        raise RuntimeError('no home')
+
+    monkeypatch.setattr(pi_board, 'state_dir', broken)
+    assert plan(tmp_path).refusals == ['effects has agents running', 'SFX has agents running',
+                                       'VFX has agents running']
+    assert 'pi:' not in text_board(tmp_path)  # the board display stays soft
+
+
+def test_board_uses_the_env_it_is_given(tmp_path, state):
+    crew(tmp_path)
+    other = tmp_path / 'other-pi'
+    models(other)
+    record(other, 'j7-1', 'running', dispatcher=SID_B, live=True)
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100',
+           'CIDE_PI_STATE': str(other)}
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    files = sessions.load_session_files(caller.root)
+    data = sessions.board_data(tmp_path, caller, directory, files, NOW, alive, env=env)
+    assert next(row for row in data['sessions'] if row['id'] == SID_B)['agents'] == 1
+    assert data['pi']['running'] == [{'run': 'j7-1', 'model': 'haiku', 'job': 'j7'}]
+    text = sessions.format_board(tmp_path, caller, directory, files, NOW, alive, env=env)
+    assert 'pi: 1 running (j7-1 haiku)' in text
+
+
+def test_a_run_without_a_model_prints_a_question_mark():
+    line = pi_board.pi_line({'running': [{'run': 'j7-1', 'model': None, 'job': 'j7'}], 'doneToday': 0,
+                             'failedToday': 0, 'spend': []})
+    assert line == 'pi: 1 running (j7-1 ?), 0 done, 0 failed today'
+
+
+def test_an_unreadable_runs_folder_leaves_the_board_standing(tmp_path, monkeypatch, state):
+    crew(tmp_path)
+    models(state)
+
+    def denied(folder):
+        raise PermissionError('denied')
+
+    monkeypatch.setattr(pi_board, '_run_names', denied, raising=False)
+    monkeypatch.setattr(pi_state, 'runs', denied)
+    text = text_board(tmp_path)
+    assert 'Traceback' not in text and 'guns' in text
+    assert board_json(tmp_path)['pi'] == {'running': [], 'doneToday': 0, 'failedToday': 0,
+                                          'spend': [{'provider': 'anthropic', 'usd': 0.0, 'budget': 20.0}]}

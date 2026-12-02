@@ -54,7 +54,7 @@ from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
-from sessions_pi_board import board_lines as pi_board_lines, board_summary as pi_board_summary, live_for
+from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_ag_rows import AG_HEADING, ag_cells, ag_item
 from sessions_day import (ag_places, _clearance_of, _dashboard_json, _item_row, past_share, _place, _place_name, _releases, reopen_failed,
                           reopen_pending, _spoken, _started_today, weighted_used, _working)
@@ -429,10 +429,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
     agents = project_agents(caller.root)
+    pi = pi_snapshot(env)  # j240: the Pi runs, read once for this board
     lookout = away_of(caller.root, now)
     closing = {row.session_id for row in rows if lookout.away and auto_close(
         row, directory.files.get(row.session_id), can_close(row, coordinator, directory, files,
-                                                            works.get(row.session_id, NO_WORK).work, now, agents),
+                                                            works.get(row.session_id, NO_WORK).work, now, agents, pi),
         lookout)}  # j169 D9
     unoffered = not_offered(coordinator, directory, holder.pid if holder is not None else None, caller.root,
                             now) if coordinator is not None else {}  # j191
@@ -484,11 +485,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
         record = row.record
         if record is not None and record.status_updated_at is not None and can_close(
-                row, coordinator, directory, files, works.get(row.session_id, NO_WORK).work, now, agents):
+                row, coordinator, directory, files, works.get(row.session_id, NO_WORK).work, now, agents, pi):
             idle = int((now - record.status_updated_at).total_seconds() // 60)
             lines.append(f'can close: {row.name or row.short_id} (nothing queued, idle {idle} min)')
     lines += _triage_lines(coordinator, directory, rows, works, now)
-    lines += pi_board_lines(caller.session_id, now, env)  # j240: the pi line, the caller's unreviewed runs
+    lines += pi.board_lines(caller.session_id, now)  # j240: the pi line, the caller's unreviewed runs
     stale = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c: brief too
     if stale:
         lines.append(f'{_plural(stale, "job")} look{"s" if stale == 1 else ""} finished: jobs --stale')
@@ -649,7 +650,7 @@ def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datet
 
 
 def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
-              work: int, now: datetime, agents: Mapping[str, tuple[int, str]]) -> bool:
+              work: int, now: datetime, agents: Mapping[str, tuple[int, str]], pi: PiSnapshot | None = None) -> bool:
     """A running session whose tab can close (j161 spec Part 1, ruling R5): not the coordinator, no work, no grant,
     idle CLOSE_IDLE_MINUTES+ (as place_holders reads idle: so not busy), no agent running (`agents`: project_agents;
     an idle main loop with agents at work is working, final review I3), no other running session waits on it, not
@@ -658,7 +659,7 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
     if (record is None or row.empty or row.coordinator or row.merged_into is not None
             or row.status.endswith(', unverified') or work):
         return False  # a merged source's tab: its row says to close it; never a retired name in can close (R9)
-    if _agents_running(record, agents.get(row.session_id)) or live_for(row.session_id):  # a live Pi run is an agent
+    if _agents_running(record, agents.get(row.session_id)) or (pi or pi_snapshot()).live(row.session_id):  # Pi run = agent
         return False
     if record.status != 'idle' or record.status_updated_at is None or (
             now - record.status_updated_at < timedelta(minutes=CLOSE_IDLE_MINUTES)):
@@ -987,7 +988,8 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
                  for row in sorted(shown, key=_project_order)]
 
 
-def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int, str]] | None = None) -> dict:
+def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int, str]] | None = None,
+                 pi: PiSnapshot | None = None) -> dict:
     """What a bar in the board's graph is drawn from: a session's, and the coordinator's (j381); a closed one's none.
     `agents`: each session's saved count (`project_agents`); one saved before its process started counts none (a
     reload restarts the session and its mod, and its agents died with the old process)."""
@@ -999,7 +1001,7 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
             'context': row.warmth.context if row is not None else None,
             'idleMinutes': None if busy or record is None else _minutes_since(record.status_updated_at, now),
             'agents': _agents_running(record, (agents or {}).get(row.session_id) if row is not None else None)
-            + (live_for(row.session_id) if row is not None else 0)}
+            + ((pi or pi_snapshot()).live(row.session_id) if row is not None else 0)}  # closed: no row, none shown
 
 
 def _agents_running(record: Record | None, saved: tuple[int, str] | None) -> int:
@@ -1135,7 +1137,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                        'folders': list(space.folders)} for space in spaces.spaces]
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
-    data['pi'] = pi_board_summary(now, env)  # j240: None without models.json
+    pi = pi_snapshot(env)  # j240: the Pi runs, read once for this board
+    data['pi'] = pi.summary(now)  # None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar
@@ -1178,7 +1181,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
             'stuckAnswered': answered_stuck(_file_status(own), own.asks if own is not None else ()),  # j142, j145
             'open': _requests_data(own), 'waitsOn': _wait_data(own, directory), 'asks': _asks_data(own, holder, now, same_as),
             **_graph_facts(next((row for row in directory.running
-                                 if holder is not None and row.session_id == holder.session_id), None), now, agents)}
+                                 if holder is not None and row.session_id == holder.session_id), None), now, agents, pi)}
         working = {row.session_id for row in _working(coordinator, directory, holder, now)}
         data['reopening'] = reopen_pending(directory, now)
         data['planNotRunning'] = _plan_not_running(coordinator, directory, files, works)
@@ -1225,13 +1228,13 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         spoken = _spoken(file, now)
         park = park_of(coordinator, row.session_id, file, now)
         work = works.get(row.session_id, NO_WORK)
-        closable = can_close(row, coordinator, directory, files, work.work, now, agents)
+        closable = can_close(row, coordinator, directory, files, work.work, now, agents, pi)
         started = record.started_at if record is not None else None
         data['sessions'].append({
             'name': row.name, 'id': row.session_id, 'shortId': row.short_id,
             'state': record.status if record is not None else row.status,
             'waitingFor': record.waiting_for if record is not None else None,
-            'unverified': row.status.endswith(', unverified'), **_graph_facts(row, now, agents),
+            'unverified': row.status.endswith(', unverified'), **_graph_facts(row, now, agents, pi),
             'limitedUntil': limits.get(row.session_id),
             'releasedAt': _stamp(released) if released is not None else None,
             'releaseHolds': row.session_id in release_holds, 'notReady': unoffered.get(row.session_id),
