@@ -8,7 +8,7 @@ the folder holding `cide.py`, wherever it is; keep the quotes.
    so the side bar's `term` keeps each session's shell alive between visits. macOS: Git comes with Apple's
    developer tools (`xcode-select --install`); install Python from python.org (the tools' `python3` is 3.9, too old).
 2. Clone or unpack CIDE, as the README says. macOS without a GitHub sign-in on that machine: docs/macos-clone.md. The first
-   clone of the shared repository (private on GitHub) opens a GitHub sign-in window.
+   clone of the shared repository opens a GitHub sign-in window.
 
 `python` below is `python3` on Ubuntu and macOS (neither has `python`; Ubuntu gets one from `python-is-python3`).
 The machine list's `"python"` is what the hooks run. A machine whose policy sandboxes Bash (a Team plan on Linux):
@@ -58,7 +58,7 @@ first"); leave it out everywhere else. An example, placeholders in angle bracket
    after step 5. `install` then `--apply` again after a fix, or
    `cide.py rollback` then `--apply` to undo the install (it refuses an item you edited since and names it). On a
    machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan says
-   so. Once the canary has installed it and shared `good`, `git fetch origin good` lets it through; `--unproven`
+   so. Once the canary has installed it and published it (`python cide.py publish`), `git fetch origin good` lets it through; `--unproven`
    installs it anyway, only when you mean to.
 5. `claude plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may not know it yet;
    harmless when added already); `claude plugin marketplace add "<cide>/mods"`; `claude plugin install guard@cide-mods`;
@@ -220,7 +220,7 @@ Put the settings on the agent, so the script and every shell see the same values
 resource "coder_agent" "main" {
   # ...
   env = {
-    CIDE_URL = "<CIDE's git URL>"
+    CIDE_URL = "<the shared repo's git URL>"
     CIDE_REF = "<the full 40-character commit id>"
     # CLAUDE_CONFIG_DIR = "<folder>"  only if the workspaces use one
   }
@@ -235,7 +235,8 @@ git clone <url> ~/cide && git -C ~/cide checkout <commit> && CIDE_URL=<url> CIDE
 ```
 
 `CIDE_REF` pins a commit, so a new CIDE reaches the workspaces only when that value changes. Take the commit from
-main's history, never from a pull request. The pin is your own choice, so the workspace installs it even when the
+the shared repository's main history, never from a pull request: a commit id from the owner's private repository does
+not exist there. The pin is your own choice, so the workspace installs it even when the
 canary machine has not installed that commit yet. Setting `CIDE_FOLLOW=main` instead takes, on every start, the newest
 commit the canary machine installed cleanly (the `good` branch), or the newest main when the repository has no `good`
 branch. Whatever reaches that branch then runs in every workspace at its next start, with that workspace's access, and

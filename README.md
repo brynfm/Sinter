@@ -70,8 +70,8 @@ session board and the sessions the project needs.
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get CIDE. Either clone it (the owner first adds you as a collaborator on the shared repository):
-   `git clone <the URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any folder works, a
+2. Get CIDE. Either clone the shared repository (the owner first adds you as a collaborator on it):
+   `git clone <the shared repo URL the owner gives you>`, or unpack a zip the owner made with `cide.py pack`. Any folder works, a
    path with a space too. Keep the folder: Claude Code reads the mods from it every time.
 3. Open Claude Code in the folder that holds `cide.py`: in a terminal, `cd` into that folder and run `claude`; or open
    the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `cide.py pack` zip unpacks
@@ -111,10 +111,11 @@ provides when Claude Code opens here. It changes nothing until the user answers,
 
 One machine installs each update before the others: the owner's home PC, marked with `"canary": true` in its
 `machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub, the install marks that
-commit as proven on the branch `good`. Share it with `git push origin good`.
+commit as proven on the branch `good`. Put it on the shared repository with `python cide.py publish` (a plan first,
+then `--apply`). Colleagues read the shared repository only.
 
 The other machines install only what the home PC installed cleanly. When a clone is ahead of that, the plan says so and
-`--apply` refuses. Once the home PC has installed the same commit and shared `good`, `git fetch origin good` (or a plain
+`--apply` refuses. Once the home PC has installed the same commit and published it, `git fetch origin good` (or a plain
 `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone that has
 never fetched a `good` branch installs as before.
 

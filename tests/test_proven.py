@@ -100,7 +100,7 @@ def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=
 
 
 def proven_line(sha: str) -> str:
-    return f'Proven: good = {sha[:7]} (share it: git push origin good).'
+    return f'Proven: good = {sha[:7]} (publish it: python cide.py publish).'
 
 
 # D2: the canary key.

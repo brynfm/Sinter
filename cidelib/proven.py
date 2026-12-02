@@ -1,6 +1,6 @@
 """j172 D3/D4: the proven branch `good`. A canary's clean install moves local `good` to the commit it installed (fast-
 forward only); other machines install only what origin/good holds, else --unproven. Every git call for it lives here.
-Never fetches, never pushes: sharing is the user's `git push origin good`."""
+Never fetches, never pushes: sharing is the user's `python cide.py publish`."""
 import subprocess
 from pathlib import Path
 
@@ -12,7 +12,7 @@ GOOD = 'refs/heads/good'
 ORIGIN_MAIN = 'refs/remotes/origin/main'  # full names: a local branch called origin/main never stands in
 ORIGIN_GOOD = 'refs/remotes/origin/good'
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
-PROVEN = 'Proven: good = {short} (share it: git push origin good).'
+PROVEN = 'Proven: good = {short} (publish it: python cide.py publish).'
 KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
