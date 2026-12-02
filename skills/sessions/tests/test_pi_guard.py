@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -271,6 +272,70 @@ def test_a_file_tool_without_a_path_is_denied(guard, tree, tool):
 def test_a_search_pattern_acting_as_a_path_is_denied(guard, tree, tool, key, value):
     tool_input = {'pattern': 'x', key: value}
     assert_denied(guard.judge({'toolName': tool, 'input': tool_input}, str(tree.clone), str(tree.brief)))
+
+
+@pytest.mark.parametrize('tool, key, value', [
+    ('grep', 'glob', '.git/**'), ('grep', 'glob', '!.git/**'), ('grep', 'glob', '*'), ('grep', 'glob', '.*'),
+    ('grep', 'glob', '**/.G*/config'), ('grep', 'glob', 'src/**'), ('grep', 'glob', '{src,.git}/*'),
+    ('grep', 'glob', '{src,{a,.p?}}/*'), ('grep', 'glob', '[^x]git/*'), ('grep', 'glob', '?pi/x'),
+    ('grep', 'glob', './.git/config'), ('grep', 'glob', 'src' + BACKSLASH + '.git'),
+    ('find', 'pattern', '.pi'), ('find', 'pattern', '**/.git/*')])
+def test_a_search_pattern_that_can_name_git_or_pi_is_denied(guard, tree, tool, key, value):
+    """rg --glob overrides ignore rules (Pi passes --hidden): a glob that matches the .git or .pi folder searches it."""
+    tool_input = {'pattern': 'x', key: value}
+    reason = assert_denied(guard.judge({'toolName': tool, 'input': tool_input}, str(tree.clone), str(tree.brief)))
+    assert '.git or .pi' in reason
+
+
+@pytest.mark.parametrize('value', ['*.py', '**/*.py', 'src/**/*.ts', '!*.min.js', '{src,tests}/*.py', '.github/*.yml'])
+def test_a_glob_that_cannot_name_git_or_pi_is_allowed(guard, tree, value):
+    assert ask(guard, tree, 'grep', pattern='x', glob=value)[0] is None
+    assert ask(guard, tree, 'find', pattern=value)[0] is None
+
+
+@windows_only
+@pytest.mark.parametrize('raw', ['src/x:stream', 'src/longdirectoryname/b:c.txt'])
+def test_a_one_letter_name_with_a_stream_is_denied_as_a_drive(guard, tree, raw):
+    """ntpath reads `x:` inside a name as a drive: the deny says so, not "outside the clone"."""
+    reason = assert_denied(ask(guard, tree, 'write', path=raw, content='x'))
+    assert 'one-letter name' in reason and 'outside' not in reason
+
+
+# --- the Pi extension shim (cide-guard.ts), run by node ---
+
+NODE = shutil.which('node')
+SHIM_FILE = GUARD_FILE.parent / 'cide-guard.ts'
+SHIM_KEYS = ('python', 'guard', 'clone', 'brief')
+SHIM_DRIVER = '''import { pathToFileURL } from "node:url";
+const shim = await import(pathToFileURL(process.argv[2]).href);
+const handlers = {};
+shim.default({ on: (name, handler) => { handlers[name] = handler; } });
+const result = handlers.tool_call({ toolName: "read", input: { path: "a.txt" } });
+process.stdout.write(JSON.stringify(result ?? null));
+'''
+
+
+def shim_answer(tmp_path: Path, config: dict) -> dict:
+    """One tool call through the shim loaded with `config`; node strips the TypeScript types."""
+    (tmp_path / 'guard.json').write_text(json.dumps(config), encoding='utf-8')
+    (tmp_path / 'driver.mjs').write_text(SHIM_DRIVER, encoding='utf-8')
+    env = {**os.environ, 'CIDE_PI_GUARD_CONFIG': str(tmp_path / 'guard.json')}
+    assert NODE is not None
+    done = subprocess.run([NODE, str(tmp_path / 'driver.mjs'), str(SHIM_FILE)], capture_output=True, text=True,
+                          env=env, timeout=60)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(NODE is None, reason='no node on PATH')
+@pytest.mark.parametrize('key', SHIM_KEYS)
+def test_the_shim_refuses_a_relative_config_path(tmp_path, key):
+    config = {name: str(tmp_path / name) for name in SHIM_KEYS}  # absolute; python missing -> spawn error
+    assert shim_answer(tmp_path, config)['reason'] != f'{UNAVAILABLE}: config'
+    config[key] = key
+    assert shim_answer(tmp_path, config) == {'block': True, 'reason': f'{UNAVAILABLE}: config'}
 
 
 # --- denied: shape ---
