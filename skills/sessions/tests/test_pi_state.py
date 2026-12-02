@@ -300,3 +300,82 @@ def test_ledger_torn_line_skipped(state):
     assert all(isinstance(line['at'], str) for line in lines)
     append_ledger(state, {'kind': 'verdict', 'run': 'j1-1', 'at': NOW.isoformat()})
     assert read_ledger(state)[-1]['at'] == NOW.isoformat()  # a given `at` is kept
+
+
+def test_provider_spend_counts_one_end_line_per_run(state):
+    """N1: a second end line for a run (the runner's fallback past the lock wait) is never counted twice."""
+    append_ledger(state, _end_line('j1-1', 'anthropic', 1.0))
+    append_ledger(state, _end_line('j1-1', 'anthropic', 1.0))
+    assert provider_spend(state, 'anthropic', NOW) == pytest.approx(1.0)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='a POSIX O_APPEND write is atomic')
+def test_ledger_append_holds_its_lock_while_it_writes(state, monkeypatch):
+    """M2.1: Windows emulates O_APPEND by seek + write: two appenders hold a byte-range lock past the data."""
+    import msvcrt
+    seen = []
+    real_write = os.write
+    where = getattr(pi_state, 'LEDGER_LOCK_AT', 1 << 40)
+
+    def write(handle, data):
+        other = os.open(state / 'ledger.jsonl', os.O_RDWR | getattr(os, 'O_BINARY', 0))
+        try:
+            os.lseek(other, where, os.SEEK_SET)
+            try:
+                msvcrt.locking(other, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                seen.append('held')
+            else:
+                os.lseek(other, where, os.SEEK_SET)
+                msvcrt.locking(other, msvcrt.LK_UNLCK, 1)
+                seen.append('free')
+        finally:
+            os.close(other)
+        return real_write(handle, data)
+    monkeypatch.setattr(pi_state.os, 'write', write)
+    append_ledger(state, {'kind': 'start', 'run': 'j1-1'})
+    monkeypatch.undo()
+    assert seen == ['held'] and [line['run'] for line in read_ledger(state)] == ['j1-1']
+
+
+@pytest.mark.parametrize('budget', ['{"monthlyUsd": NaN, "fixRounds": 1}', '{"maxRunUsd": Infinity, "fixRounds": 1}'])
+def test_budget_not_a_finite_number_refused(state, budget):
+    """M2.2: NaN compares false with every cap, so a NaN cap would never stop a run."""
+    state.mkdir()
+    (state / 'models.json').write_text('{"entries": [], "budgets": {"anthropic": ' + budget + '}}', encoding='utf-8')
+    with pytest.raises(Refusal, match='cannot be read'):
+        load_models(state)
+
+
+def test_budget_provider_named_as_model_ids_name_it():
+    """M2.4: one provider pattern: a provider a model id may carry can have a budget."""
+    assert pi_state.budget_from('vercel.ai-gateway', {'fixRounds': 1}).fix_rounds == 1
+    assert pi_state.entry_from({'name': 'v', 'model': 'vercel.ai-gateway/x', 'thinking': 'off', 'tiers': [],
+                                'atOnce': 1, 'projects': [], 'notes': ''}).provider == 'vercel.ai-gateway'
+    with pytest.raises(ValueError):
+        pi_state.budget_from('Anthropic', {'fixRounds': 1})
+
+
+def test_reconcile_finished_record_books_at_its_end(state):
+    """M2.3: a run that ended but whose runner died before its end line: the line carries the record's end time."""
+    dead_pid, dead_start = _dead()
+    ended = '2026-11-15T12:00:00+00:00'
+    write_record(state, 'j1-1', {'provider': 'anthropic', 'costUsd': 1.0, 'state': 'done', 'reason': '',
+                                 'ended': ended, 'runnerPid': dead_pid, 'runnerStart': dead_start})
+    assert reconcile(state, NOW) == ['j1-1']
+    [end] = [line for line in read_ledger(state) if line.get('kind') == 'end']
+    assert (end['status'], end['at'], end['costUsd']) == ('done', ended, 1.0)
+    assert read_run(state, 'j1-1').record['state'] == 'done'
+    assert provider_spend(state, 'anthropic', NOW) == 0  # booked in November
+
+
+def test_reconcile_unreadable_record(state):
+    """M2.3: a record a killed writer left broken: one end line at no cost, the file left as it is."""
+    (state / 'runs').mkdir(parents=True)
+    path = state / 'runs' / 'j1-1.json'
+    path.write_text('{', encoding='utf-8')
+    old = time.time() - 120
+    os.utime(path, (old, old))
+    assert reconcile(state, NOW) == ['j1-1'] and reconcile(state, NOW) == []
+    [end] = [line for line in read_ledger(state) if line.get('kind') == 'end']
+    assert (end['status'], end['costUsd']) == ('stopped', 0.0) and path.read_text(encoding='utf-8') == '{'
