@@ -47,6 +47,7 @@ class PiSnapshot:
         self.views: list[RunView] = []
         self.broken = state is None
         self._ledger: list[dict[str, Any]] | None = None
+        self._ledger_broken = False
         self.live_counts: Counter[Any] = Counter()
         self.ownerless = False
         if state is None:
@@ -69,23 +70,30 @@ class PiSnapshot:
 
     def live(self, session_id: str, strict: bool = False) -> int:
         """Live runs this session dispatched: each an agent of it. `strict` (merge): unreadable state, or a live run
-        with no dispatcher on record, counts as one more."""
+        with no dispatcher on record, counts as one more for every session (M7b.2): a flag for merge's any-agent test,
+        never a count of runs."""
         extra = 1 if strict and (self.broken or self.ownerless) else 0
         return self.live_counts.get(session_id, 0) + extra
 
-    def ledger(self) -> list[dict[str, Any]]:
-        if self._ledger is None:
+    def ledger(self) -> list[dict[str, Any]] | None:
+        """The ledger, read once; None when it cannot be read (M7b.1: never read as empty)."""
+        if self._ledger is None and not self._ledger_broken:
             try:
                 self._ledger = read_ledger(self.state) if self.state is not None else []
             except Exception:
-                self._ledger = []
+                self._ledger_broken = True
         return self._ledger
 
     def unreviewed(self, session_id: str) -> list[str]:
-        """Run ids this session dispatched that ended `done` with no verdict line in the ledger (not failed ones)."""
-        judged = {line.get('run') for line in self.ledger() if line.get('kind') == 'verdict'}
+        """Run ids this session dispatched that ended `done` with no verdict line in the ledger (not failed ones),
+        not cleaned (N3). A ledger that cannot be read: none (M7b.1)."""
+        lines = self.ledger()
+        if lines is None:
+            return []
+        judged = {line.get('run') for line in lines if line.get('kind') == 'verdict'}
         return [view.run for view in self.views if not view.live and view.record.get('state') == 'done'
-                and view.record.get('dispatcher') == session_id and view.run not in judged]
+                and not view.record.get('cleaned') and view.record.get('dispatcher') == session_id
+                and view.run not in judged]
 
     def summary(self, now: datetime) -> dict[str, Any] | None:
         """The board's Pi facts (`pi` of the board JSON); None without a models.json, or when it cannot be read."""
@@ -98,6 +106,8 @@ class PiSnapshot:
             models = load_models(state)
             providers = sorted({*models.budgets, *(entry.provider for entry in models.entries.values())})
             lines = self.ledger()
+            if lines is None:
+                return None
             spend = [{'provider': provider, 'usd': round(provider_spend(state, provider, now, self.views, lines), 6),
                       'budget': budget.monthly_usd if (budget := models.budgets.get(provider)) is not None else None}
                      for provider in providers]
