@@ -79,22 +79,28 @@ def _activity(conn: store.Connection, parties: Mapping[int, _Party]) -> None:
             parties[row[0]].queued = row[1]
 
 
-def _handovers(conn: store.Connection, parties: Mapping[int, _Party], since: datetime) -> Counter[tuple[int, int]]:
-    """Handovers in the window, (sender, receiver) -> count, between two parties; each one's traffic and newest
+def _handovers(conn: store.Connection, parties: Mapping[int, _Party],
+               since: datetime) -> tuple[Counter[tuple[int, int]], Counter[tuple[int, int]]]:
+    """Handovers between two parties, (sender, receiver) -> count: in the window (pair lines), and of all time (an
+    idle session's partner: idle means no recent handover, review I1). Each party's window traffic and newest
     activity from every handover it sent or received."""
     sent: Counter[tuple[int, int]] = Counter()
+    ever: Counter[tuple[int, int]] = Counter()
     for row in conn.execute("SELECT origin_from, owner, created_at FROM jobs WHERE origin = 'handover'"):
         sender, receiver, moment = row[0], row[1], _parse_moment(row[2])
         ends = [parties[key] for key in {sender, receiver} if key in parties]
         for party in ends:
             party.newer(moment)
+        between = sender != receiver and sender in parties and receiver in parties
+        if between:
+            ever[(sender, receiver)] += 1
         if moment is None or moment < since:
             continue
         for party in ends:
             party.traffic += 1
-        if sender != receiver and sender in parties and receiver in parties:
+        if between:
             sent[(sender, receiver)] += 1
-    return sent
+    return sent, ever
 
 
 def _rank(party: _Party) -> tuple[int, float, str]:
@@ -107,7 +113,7 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
     in a pair line is not repeated as idle. `holder`: the coordinator's conversation id, never listed."""
     parties = _parties(conn, holder)
     _activity(conn, parties)
-    sent = _handovers(conn, parties, now - timedelta(days=SUGGEST_WINDOW_DAYS))
+    sent, ever = _handovers(conn, parties, now - timedelta(days=SUGGEST_WINDOW_DAYS))
     for party in parties.values():
         party.last = party.last or party.updated
     totals: Counter[tuple[int, int]] = Counter()
@@ -128,7 +134,7 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
             if party.key not in paired and party.last is not None]
     for days, party in sorted((item for item in idle if item[0] >= SUGGEST_IDLE_DAYS),
                               key=lambda item: (-item[0], item[1].name.casefold())):
-        partners = [(sent[(party.key, key)] + sent[(key, party.key)], parties[key]) for key in parties
+        partners = [(ever[(party.key, key)] + ever[(key, party.key)], parties[key]) for key in parties
                     if key != party.key]
         partners = [item for item in partners if item[0]]
         partner = min(partners, key=lambda item: (-item[0], *_rank(item[1])))[1] if partners else None
