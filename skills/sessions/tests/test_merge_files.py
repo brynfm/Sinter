@@ -4,6 +4,7 @@ notebook and the sources' handoff notes. The planner writes nothing."""
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ import sessions
 import sessions_merge_files as merge_files
 from helpers import NOW, alive, project, with_spaces
 from sessions import Space
+from sessions_land_state import LandError
 from sessions_merge_files import SourceNames
 
 MARK = '<!-- /sessions agreement for: Robin -->\n# Working with the other sessions\n\nThe standard part.\n'
@@ -263,6 +265,74 @@ def test_wrapped_bullet_continuation_lines_get_the_same_rewrite(tmp_path):
         '  SFX after a blank line.\n')}
     assert 'mention, left as is: CLAUDE.md:3' not in result.mentions
     assert 'mention, left as is: CLAUDE.md:4' in result.mentions  # two parties: never half renamed silently
+
+
+def test_core_role_bullet_continuation_renames_routing_forms_only(tmp_path):
+    """j238 review I1: a core-role name is a common word, so its continuation lines take the rename in routing forms
+    only; prose stays, a mention."""
+    folder = board(tmp_path)
+    path = put(folder / 'CLAUDE.md', '- Test work -> tests session:\n  run the tests before each commit.\n'
+                                     '  then hand the run to the tests session.\n')
+    result = plan(tmp_path, sources=[SourceNames(('tests',), ('sid-tests',))], new='quality')
+    assert changed(result) == {path: '- Test work -> quality session:\n  run the tests before each commit.\n'
+                                     '  then hand the run to the quality session.\n'}
+    assert 'mention, left as is: CLAUDE.md:2' in result.mentions
+
+
+def test_continuation_keeps_paths_and_file_names(tmp_path):
+    """j238 review M2: a stand touching `/`, a backslash or `.`+word, or inside a backticked path, is a path or file
+    name: left as is, the line a mention; the rest of the line takes the rename."""
+    folder = board(tmp_path)
+    back = chr(92)
+    line = f'  see docs/SFX/notes.md, SFX.md, C:{back}Work{back}SFX, `tools/mix SFX`, http://x.test/SFX; SFX mixes.'
+    path = put(folder / 'CLAUDE.md', f'- Audible events -> SFX session:\n{line}\n')
+    result = plan(tmp_path)
+    assert changed(result) == {path: f'- Audible events -> effects session:\n{line[:-10]}effects mixes.\n'}
+    assert 'mention, left as is: CLAUDE.md:2' in result.mentions
+
+
+def test_hash_number_in_continuation_keeps_the_bullet(tmp_path):
+    """j238 review M3: `#123` at the start of a continuation line is no heading: the bullet goes on."""
+    folder = board(tmp_path)
+    path = put(folder / 'CLAUDE.md', '- Audible events -> SFX session:\n  #123 tracks it;\n'
+                                     '  send SFX one line per event.\n')
+    assert changed(plan(tmp_path)) == {path: '- Audible events -> effects session:\n  #123 tracks it;\n'
+                                             '  send effects one line per event.\n'}
+
+
+@pytest.mark.parametrize('line', ['Ask VFX about particles.', 'Then tell vfx.', 'Ping VFX when done.',
+                                  'Hand it to VFX now.'])
+def test_ask_tell_ping_hand_forms_are_session_references(tmp_path, line):
+    """j238 review M7: `ask|tell|ping|hand (it )?to <name>` refers to the session: a per-line mention."""
+    folder = board(tmp_path)
+    put(folder / 'CLAUDE.md', line + '\n')
+    assert merge_files.scan_mentions(folder, ['VFX']) == ['mention, left as is: CLAUDE.md:1']
+
+
+def test_core_role_name_after_ask_is_a_plain_word(tmp_path):
+    folder = board(tmp_path)
+    put(folder / 'CLAUDE.md', 'Ask security about tokens.\n')
+    assert merge_files.scan_mentions(folder, ['security']) == ['security: 1 plain-word use in 1 file left as is']
+
+
+def test_not_tracked_counts_a_file_tracked_when_git_cannot_run(tmp_path, monkeypatch):
+    """j238 review M5: no git (LandError) -> tracked, the commit advice as before."""
+    def no_git(*args, **kwargs):
+        raise LandError(2, 'Cannot run git')
+    monkeypatch.setattr(merge_files, 'run_git', no_git)
+    assert merge_files.not_tracked([merge_files.FileChange(tmp_path / 'a.md', tmp_path, '', 'x')]) == []
+
+
+def test_not_tracked_reads_the_path_literally(tmp_path):
+    """j238 review M6: `a[1].md` is a file name, never a glob: untracked while `a1.md` is tracked -> not tracked;
+    tracked itself -> tracked. Git runs in the test's temp root only."""
+    for name in ('a[1].md', 'a1.md', 'b[2].md'):
+        (tmp_path / name).write_bytes(b'x')
+    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(['git', '--literal-pathspecs', 'add', 'a1.md', 'b[2].md'], cwd=tmp_path, check=True,
+                   capture_output=True)
+    changes = [merge_files.FileChange(tmp_path / name, tmp_path, '', 'y') for name in ('a[1].md', 'b[2].md')]
+    assert merge_files.not_tracked(changes) == changes[:1]
 
 
 def test_session_references_listed_and_plain_word_uses_counted(tmp_path):
