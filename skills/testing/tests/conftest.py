@@ -26,7 +26,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
     # Repo discovery stops below tmp_path: a test outside a repo stays outside one.
     monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path))
-    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'CIDE_NODE'):
+    # CIDE_PI_RUN: a Pi worker running these tests would add 'pi' to every record's who (j240 I7).
+    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'CIDE_NODE', 'CIDE_PI_RUN'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('CIDE_TESTS_DIR', str(tmp_path / 'records'))
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude'))
