@@ -484,8 +484,8 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
     """One command, as the command line named it."""
-    if args.command != 'busy' and sessions_pi_identity.pi_worker_caller(env):  # j240 D4: a Pi worker's code
-        raise Refusal(sessions_pi_identity.PI_WORKER_ONLY)
+    if args.command != 'busy' and (worker := sessions_pi_identity.worker_refusal(env)):  # j240 D4: Pi worker code
+        raise Refusal(worker)
     if not outside_allowed(args) and antigravity_caller(env):  # j215 D3: before every command branch
         raise Refusal(OUTSIDE_VERBS)
     if args.command in (None, 'all'):

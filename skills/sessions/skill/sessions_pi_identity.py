@@ -27,6 +27,7 @@ RUN_ENV = 'CIDE_PI_RUN'
 RUNNER_MUTEX = 'Local\\cide-pi-runner-{pid}'
 RUNNER_ARGV = 'sessions_pi_runner'  # POSIX: the runner's command line names its module
 PI_WORKER_ONLY = 'a Pi worker: only `busy` runs from here'
+PI_QUERY_FAILED = 'cannot tell whether a Pi worker calls: the {query} failed ({error}); only `busy` runs'
 
 SYNCHRONIZE = 0x00100000  # least access that opens a mutex: its existence is the mark
 MUTEX_ABSENT = (2, 3)  # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND; any other failure (denied = it exists) -> held
@@ -85,17 +86,37 @@ def hold_runner_mark() -> RunnerMark | None:
 def pi_worker_caller(env: Mapping[str, str], ancestors: Callable[[], list[int]] | None = None,
                      job_members: Callable[[], list[int]] | None = None,
                      mutex_exists: Callable[[int], bool] | None = None) -> bool:
-    """True when this caller is a Pi worker: CIDE_PI_RUN set, or any ancestor or job member pid carries the runner
-    mark. Seams default to the kernel (conftest answers "not a worker"). A kernel query that fails -> True: no
-    error clears a caller."""
+    """True when worker_refusal refuses this caller."""
+    return worker_refusal(env, ancestors, job_members, mutex_exists) is not None
+
+
+def worker_refusal(env: Mapping[str, str], ancestors: Callable[[], list[int]] | None = None,
+                   job_members: Callable[[], list[int]] | None = None,
+                   mutex_exists: Callable[[int], bool] | None = None) -> str | None:
+    """PI_WORKER_ONLY when this caller is a Pi worker: CIDE_PI_RUN set, or any ancestor or job member pid carries
+    the runner mark. A kernel query that fails -> PI_QUERY_FAILED naming it: fail closed, no error clears a caller.
+    Seams default to the kernel (conftest answers "not a worker")."""
     if _run_in(env):
-        return True
+        return PI_WORKER_ONLY
+    candidates: list[int] = []
+    queries = (('ancestor walk', ancestors or _ancestor_pids), ('job member list', job_members or _job_member_pids))
+    for query, ask in queries:
+        try:
+            candidates.extend(ask())
+        except Exception as error:  # noqa: BLE001 - fail closed (C2)
+            return _query_failed(query, error)
     marked = mutex_exists or _runner_mark_at
-    try:
-        candidates = [*(ancestors or _ancestor_pids)(), *(job_members or _job_member_pids)()]
-        return any(marked(pid) for pid in dict.fromkeys(candidates))
-    except Exception:  # noqa: BLE001 - fail closed (C2)
-        return True
+    for pid in dict.fromkeys(candidates):
+        try:
+            if marked(pid):
+                return PI_WORKER_ONLY
+        except Exception as error:  # noqa: BLE001 - fail closed (C2)
+            return _query_failed(f'runner mark check (pid {pid})', error)
+    return None
+
+
+def _query_failed(query: str, error: Exception) -> str:
+    return PI_QUERY_FAILED.format(query=query, error=f'{type(error).__name__}: {error}')
 
 
 def chain_pids(start: int, parent_of: Callable[[int], int | None],
