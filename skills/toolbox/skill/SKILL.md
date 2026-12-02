@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: "Per-project outside tools: software without source (binary, APK, firmware) -> REA; working a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; an isometric explainer figure -> anatomy; a page that must not look AI-made -> Hallmark."
+description: "Per-project outside tools: software without source (binary, APK, firmware) -> REA; working a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; a checked HTML diagram -> archify; an isometric explainer figure -> anatomy; a page that must not look AI-made -> Hallmark; Blender asset checks and engine exports -> blender-skills."
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -16,6 +16,7 @@ CIDE lists it so a session that meets the need proposes it. Installing one is th
 | archify | a diagram or one-page explainer the user will open, keep or send | [tools/archify.md](tools/archify.md) |
 | anatomy | an illustrated isometric figure (interactive SVG, or a printed sheet) that explains a technical idea as a physical object, when hours of work are wanted | [tools/anatomy.md](tools/anatomy.md) |
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
+| blender-skills | a project makes or checks 3D assets in Blender with no pipeline of its own: headless scripts, mesh checks before delivery, exports to Unreal, Unity, Godot, Roblox or the web | [tools/blender-skills.md](tools/blender-skills.md) |
 
 Steps:
 1. Match: the task fits a row's "Use when" and not the entry's "Not for". The project's own source and tools come

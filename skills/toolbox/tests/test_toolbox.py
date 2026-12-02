@@ -100,3 +100,14 @@ def test_every_machine_installs_the_toolbox_and_no_tool_is_on_by_default():
         assert 'toolbox' in listed['skills'], machine.stem
         plugins = {**shared.get('enabledPlugins', {}), **listed.get('settings', {}).get('enabledPlugins', {})}
         assert not [plugin for plugin in tools if plugins.get(plugin)], machine.stem
+
+
+def test_blender_skills_copies_cides_checked_folders_and_never_runs_upstreams_installer():
+    # j247: upstream's installers write ~/.claude/skills and delete same-named folders there first
+    text = setup(SKILL / 'tools' / 'blender-skills.md')
+    assert 'third-party/blender/' in text and '.git/info/exclude' in text
+    assert 'install.ps1' not in text and 'install.sh' not in text and 'npx' not in text
+    for skill in ('blender-core', 'blender-asset-qa', 'blender-export-pipelines'):
+        assert skill in text, skill
+    trust = (SKILL / 'tools' / 'blender-skills.md').read_text(encoding='utf-8').split('\n## Cost and trust\n')[1]
+    assert 'run_in_blender.py' in trust and 'allow' in trust

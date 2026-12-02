@@ -2,11 +2,14 @@
 import hashlib
 import importlib.util
 import json
+import ntpath
 import os
+import posixpath
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -445,3 +448,55 @@ def test_no_cide_file_names_a_retired_mattpocock_skill():
         for path in (ROOT / folder).rglob('*.md'):
             text = path.read_text(encoding='utf-8')
             assert not [name for name in retired if name in text], path
+
+
+BLENDER = ROOT / 'third-party' / 'blender'
+
+
+def blender_guard() -> tuple[str, str]:
+    """The export guard's two expressions (which names, is one bad), from its `CIDE local change` lines."""
+    script = (BLENDER / 'blender-export-pipelines' / 'scripts' / 'export_asset.py').read_text(encoding='utf-8')
+    marked = [line.strip() for line in script.splitlines() if 'CIDE local change' in line]
+    used = next(line for line in marked if line.startswith('named = ')).split(' = ', 1)[1].split('  #')[0]
+    bad = next(line for line in marked if line.startswith('if ') and 'o.name' in line)[3:].split(':  #')[0]
+    return used, bad
+
+
+@pytest.mark.parametrize('path', [ntpath, posixpath])
+def test_the_blender_export_refuses_an_object_name_that_leaves_the_export_folder(path):
+    # j247 security read: upstream joins object names into the output path; a CIDE local change refuses those
+    _, bad = blender_guard()
+    def refused(name):
+        return eval(bad, {'os': SimpleNamespace(path=path)}, {'o': SimpleNamespace(name=name)})
+    for name in ('', '.', '..', 'a/b', '/abs', 'C:x'):
+        assert refused(name), name
+    assert refused(r'..\x') == (path is ntpath)  # a plain file name on POSIX
+    for name in ('Cube.001', 'Chair', 'SM_Crate_01'):
+        assert not refused(name), name
+
+
+def test_the_blender_export_checks_only_names_that_become_file_names():
+    # j247 review I1: with --out and no --batch no name reaches a path (`ns:Body` from Maya or Mixamo FBX is common)
+    used, _ = blender_guard()
+    def names(out, batch):
+        a, b, c = SimpleNamespace(name='a', parent=None), SimpleNamespace(name='b', parent=None), None
+        c = SimpleNamespace(name='c', parent=a)
+        obs = [a, b, c]
+        listed = eval(used, {}, {'obs': obs, 'out': out})
+        if batch:
+            listed += [o for o in obs if o.parent is None or o.parent not in obs]
+        return [o.name for o in listed]
+    assert names('', False) == ['a'] and names('x.fbx', False) == []
+    assert names('', True) == ['a', 'a', 'b'] and names('x.fbx', True) == ['a', 'b']
+    script = (BLENDER / 'blender-export-pipelines' / 'scripts' / 'export_asset.py').read_text(encoding='utf-8')
+    batch_line = '        named += [o for o in obs if o.parent is None or o.parent not in obs]  # CIDE local change'
+    assert batch_line in script and script.index(batch_line) < script.index('out = bpy.path.abspath(out)')
+
+
+def test_the_blender_pack_records_its_local_changes_and_no_machine_takes_it():
+    source = (BLENDER / 'SOURCE.md').read_text(encoding='utf-8')
+    assert '`blender-export-pipelines/scripts/export_asset.py`' in source and '`blender-core/SKILL.md`' in source
+    assert (BLENDER / 'blender-core' / 'SKILL.md').read_text(encoding='utf-8').count('CIDE local change') == 2
+    assert not (BLENDER / 'blender-workflow-recipes').exists()
+    for path in sorted((ROOT / 'machines').glob('*.json')):
+        assert 'blender' not in json.loads(path.read_text(encoding='utf-8')).get('third_party', []), path.name
