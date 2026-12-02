@@ -115,16 +115,30 @@ def test_claude_session_unaffected(tmp_path, monkeypatch, capsys):
     calls = seams(monkeypatch, ancestors=[os.getpid(), 8, 9], members=[], marked=[RUNNER])
     gated = cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=A_SESSION), capsys.readouterr().out
     assert 'ancestors' in calls and 'members' in calls and 'mark' in calls
-    patch_all(monkeypatch, 'pi_worker_caller', lambda *args, **given: False)
+    patch_all(monkeypatch, 'worker_refusal', lambda *args, **given: None)
     ungated = cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=A_SESSION), capsys.readouterr().out
     assert gated == ungated and PI_WORKER_ONLY not in gated[1]
 
 
 def test_a_failing_kernel_query_fails_closed():
-    def broken():
+    def broken(*args):
         raise OSError('no process snapshot')
     assert identity.pi_worker_caller({}, broken, lambda: [], lambda pid: False)
     assert identity.pi_worker_caller({}, lambda: [1], broken, lambda pid: False)
+    assert identity.pi_worker_caller({}, lambda: [1], lambda: [], broken)
+
+
+@pytest.mark.parametrize('seam, query', [('_ancestor_pids', 'ancestor walk'), ('_job_member_pids', 'job member list'),
+                                         ('_runner_mark_at', 'runner mark check')])
+def test_a_failing_kernel_query_refuses_naming_it(tmp_path, monkeypatch, capsys, seam, query):
+    """Still fail closed, but the refusal names the query that failed: a broken kernel query is no Pi worker."""
+    seams(monkeypatch, ancestors=[os.getpid()])
+
+    def broken(*args):
+        raise OSError('no process snapshot')
+    monkeypatch.setattr(identity, seam, broken)
+    code, out = cli(tmp_path, 'status', '--doing', 'x'), capsys.readouterr().out
+    assert code == 2 and query in out and 'no process snapshot' in out and PI_WORKER_ONLY not in out
 
 
 def test_chain_stops_at_a_reused_parent():
@@ -220,6 +234,8 @@ def test_real_mutex_round_trip(tmp_path, case):
     ancestors, members, mark_at = REAL_SEAMS
     if identity.pi_worker_caller({}, ancestors, members, mark_at):
         pytest.skip('a Pi worker runs these tests: every process here carries its mark')
+    if case == 'orphan' and sys.prefix != sys.base_prefix:
+        pytest.skip('venv redirector nests its own Job Object: the holder job no longer lists the orphan (known limit)')
     for name, text in (('holder.py', HOLDER), ('launch.py', LAUNCH), ('asker.py', ASKER)):
         (tmp_path / name).write_text(text, encoding='utf-8')
     with open(tmp_path / 'holder.err', 'wb') as errors:
@@ -228,7 +244,7 @@ def test_real_mutex_round_trip(tmp_path, case):
     try:
         expected = 'True True' if case == 'child' else 'True False'  # worker; holder on the asker's ancestor chain
         assert read_when_there(tmp_path / 'before', holder) == expected
-        holder_pid = holder.pid
+        holder_pid = int((tmp_path / 'holder').read_text())  # under a venv, holder.pid is its redirector's
         assert mark_at(holder_pid)
         (tmp_path / 'release').write_text('')
         holder.wait(timeout=30)
