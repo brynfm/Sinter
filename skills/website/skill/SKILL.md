@@ -39,8 +39,9 @@ Read for the job, only that:
 ## Build
 
 1. Pre-flight: read the project first: its design doc or brand files (they win over taste rules: waive with their
-   reason), the framework and how it builds, existing pages, the real product or game. Never start the user's app or
-   install packages without asking.
+   reason). A design system adopted (`.claude/design-system.json`): `design_system.py show <name>` first; its tokens
+   and guidance win over taste rules. Also read the framework and how it builds, existing pages, the real product or
+   game. Never start the user's app or install packages without asking.
 2. Ask once, in one message: the material (what real text, screenshots, art, video, facts exist), the audience, the
    one action a visitor should take, the tone. "Go ahead" = infer, state the inferences in one line, no more asks.
 3. Shape: a material inventory (real / slot / absent), the visitor's job, the sections it needs, one signature: the

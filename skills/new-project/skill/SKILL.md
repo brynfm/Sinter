@@ -21,7 +21,8 @@ Nothing is made, moved, renamed or deleted before the survey and the user's yes.
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
 - **An existing repo**: no scaffold. Read its README and CLAUDE.md, then propose only the missing parts, each on
-  yes: sessions (step 5), backup (step 6), test map (step 8, once it has a test command).
+  yes: look (step 4, a repo with screens), sessions (step 6), backup (step 7), test map (step 9, once it has a test
+  command).
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
   builders. Workspace, for many small or configuration repos run by one person, or for a colleague new to AI.
@@ -37,7 +38,7 @@ Then the branch the survey found:
     one CLAUDE.md over repos that each still get their own building sessions.
 - Inner repos are never moved, renamed or edited by the setup.
 
-Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 7 and 8):
+Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9):
 1. **Scaffold** (templates in `${CLAUDE_SKILL_DIR}/templates/`): `git init` unless already a repo; `.gitignore` from
    `gitignore-<kind>.txt` (web, python, desktop, unreal; combine when the project mixes them); `README.md` and
    `CLAUDE.md` from their templates, placeholders left for step 2. An existing README or CLAUDE.md is never
@@ -46,25 +47,29 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
    spec lands in this repo's `docs/`. Fill CLAUDE.md "What it is" and the README from it.
 3. **Stack:** the stacks skill: a starter stack for this kind of app, or the spec says why not. Language by the
    Languages rule (CIDE `rules/languages.md`): where the code runs decides.
-4. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
-5. **Sessions:** `/sessions setup --user <name>` (needs the git repo from step 1), its project part drafted from
+4. **Look:** a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
+   (`cide`), or its own started from CIDE's (`design_system.py new <name> --to <folder>`); none for a project
+   without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
+   then `--apply` (`python3` where `python` is absent).
+5. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
+6. **Sessions:** `/sessions setup --user <name>` (needs the git repo from step 1), its project part drafted from
    CLAUDE.md and README; one session. The stack's `## Sessions` map: show it once; roles open as their work arrives
    (`/sessions suggest`). A coordinator only once ~3+ sessions have steady work. Then `sessions.py
    check`: in a sandboxed Bash it says whether CIDE's sandbox rules are installed, and gives the user's command when
    not. Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
-6. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
+7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
    (`docs/backup.md`), run by the project's session.
-7. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run
+8. **First plan = walking skeleton + gates:** the thinnest end-to-end path plus gate scripts (build, test, run
    check) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
    suite-wide guard (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's
    folders (a red run executes the bug). The temp folder is the run's own and a passing run fails on anything
    left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command. Then
    the smallest feature the user can try.
-8. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
+9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (CIDE rule `testing`).
-9. Commit by pathspec.
+10. Commit by pathspec.
 
 Kind of project (mix where it spans two):
 
@@ -77,8 +82,8 @@ Split code by area from the start, one reason to change per file; `testing.py si
 then production-change for each rollout. Gates are the deployment's own checks: config lint, a test-environment
 run, a health check after rollout.
 
-**No code** (documents, records, office outputs, media): git, knowledge, sessions and backup as usual (steps 1, 4-6;
+**No code** (documents, records, office outputs, media): git, knowledge, sessions and backup as usual (steps 1, 5-7;
 `.gitignore` only for what the work makes). Step 3: the stack from the INDEX's office or media realm. Confidential
-data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 7's gates = the
+data: the private-data skill (a stand-in to build on; the real rows stay on the user's PC). Step 8's gates = the
 checker each deliverable's skill names (`check_record.py` for a change record, the website skill's `check.py`, a
 stack's review step); no walking skeleton and no test map until a script exists.

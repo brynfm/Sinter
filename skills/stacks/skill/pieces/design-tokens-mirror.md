@@ -10,6 +10,7 @@ description: CSS custom-property tokens + semantic CSS, mirrored by a Python the
 ## Pick it when
 
 - Dash app: HTML styled by CSS, DataTable and Plotly styled from Python. One palette for both.
+- A look shared across projects: adopt a design system (the design-systems skill); theme.py builds on its design_tokens.py.
 
 ## Pros
 

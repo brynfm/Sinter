@@ -17,7 +17,7 @@
       "variant": "chat/skills/website/SKILL.md",
       "variant_of": "skills/website/skill/SKILL.md",
       "pins": {
-        "skills/website/skill/SKILL.md": "21363aaa0da617e89b1c39802045fd14703e11076fa251ff5330b844f5d6366c",
+        "skills/website/skill/SKILL.md": "fd3ca7fea694a9572bf5cb70ad9eb67f718871724ecbf9bb94cf5daef8b1ddb4",
         "skills/website/skill/references/audit.md": "de3103e8fb842fbde35cf12b76fdb567630f564667b4e356b5a82b80854ba01c",
         "skills/website/skill/references/gates.md": "205aedebe2bedac93885f5fd96e42ff3a9843f8d6dae9bd1e5f8b0b32e0c83ed",
         "skills/website/skill/references/seo.md": "0c8212b8a5c33698c13a3fc6869d9c75b9d94f5cc72f4213b96f909084d4ea09"
@@ -711,7 +711,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "80cb9e8d22cae59bf7c200ab032c4e720b7fff1d6cef901f8a17333d7bbff6fd",
+        "skills/new-project/skill/SKILL.md": "8d25fa412fbd590225395e98e982cb9f3298b3a9cd767a0872b045af2f5bd8dd",
         "skills/new-project/skill/templates/CLAUDE.md": "ed6f69b70a98aaa3f23ad62173c1a82ed776685e41030af08e67122be315ffed",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
