@@ -17,7 +17,11 @@ Commands:
 - `check [--project ROOT]`: per adopted file `same`, `edited here`, `missing` (exit 1); the source newer, older or
   missing here only warns.
 - `register NAME FOLDER`: add a private system; its folder stays where it is. `forget NAME`: drop it (folder kept).
-- `new NAME --to PATH [--from cide]`: start one from a shipped system. `release NAME`: record edits as a new version.
+- `new NAME --to PATH [--from cide]`: start a private system from a shipped one (version 0.1.0, registered here);
+  PATH is a new or empty folder outside CIDE.
+- `release NAME`: after editing its build files, raise `version` in `design-system.json`, then release: rehashes
+  files and fonts, sets `released`. A file change with the same version, a lower version, or a dropped required token
+  refuses. CIDE's own is released by `mods/build/make_themes.py`.
 
 Rules:
 - Adopted (`.claude/design-system.json` in the project): `show` it, read its guidance before styling; its tokens win.
