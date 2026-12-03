@@ -20,9 +20,9 @@ Defaults for any project. The user's own instructions, or the project's, win whe
   Weight the process by risk: spec, review and plan for irreversible or hard-to-see work; else build, show, iterate.
   Lighter = fewer review rounds, never unverified claims.
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
-- Spend evenly: pick the method that does the job well at the lowest cost, never a costlier one because usage looks
-  plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
-  nor cheapen the model or effort.
+- Cheapest good method: pick the method that does the job well at the lowest cost, never a costlier one because
+  usage looks plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
+  nor cheapen the model or effort. Asked to halt for usage: say so, no pause; a hard limit stops by itself.
 
 ## Values live in one place
 
