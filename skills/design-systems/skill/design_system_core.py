@@ -250,7 +250,11 @@ def write_bytes(path: Path, data: bytes) -> None:
         os.chmod(temp, mode)
         os.replace(temp, path)
     except BaseException:
-        Path(temp).unlink(missing_ok=True)
+        try:
+            os.chmod(temp, stat.S_IREAD | stat.S_IWRITE)  # Windows will not delete a read-only temp
+            Path(temp).unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
 

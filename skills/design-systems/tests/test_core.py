@@ -87,3 +87,19 @@ def test_write_bytes_keeps_the_target_mode(tmp_path):
     fresh = tmp_path / 'fresh.txt'
     write_bytes(fresh, b'x')
     assert stat.S_IMODE(fresh.stat().st_mode) == 0o666 & ~umask
+
+
+def test_write_bytes_leaves_no_temp_when_replace_fails(tmp_path):
+    """A read-only target on Windows: replace fails; the read-only temp must still be removed."""
+    target = tmp_path / 'locked.txt'
+    target.write_bytes(b'old')
+    target.chmod(stat.S_IREAD)
+    try:
+        try:
+            write_bytes(target, b'new')
+        except PermissionError:
+            pass
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['locked.txt']
+    finally:
+        target.chmod(stat.S_IREAD | stat.S_IWRITE)
+
