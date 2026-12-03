@@ -34,7 +34,7 @@ def vscode(world, **installed):
 
 
 def board(world, version):
-    world.cide_file('mods/vscode-board/package.json', json.dumps({'name': 'claude-board', 'version': version}))
+    world.cide_file('mods/cide-extension/package.json', json.dumps({'name': 'claude-board', 'version': version}))
 
 
 class Calls:
@@ -120,7 +120,7 @@ def test_apply_installs_from_the_marketplace_and_cides_own_through_its_installer
     calls = Calls()
     fake(monkeypatch, calls)
     code, out = world.run('install', '--machine', 'home', '--apply')
-    installer = str(world.cide / 'mods' / 'vscode-board' / 'install.py')
+    installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
     assert code == 0
     assert calls.commands == [['code', '--install-extension', 'anthropic.claude-code'],
                               ['python', installer, '--part', 'board', '--code', 'code']]
@@ -258,7 +258,7 @@ def test_a_remote_hosts_plan_says_where_the_look_goes(tmp_path):
     remote_host(world)
     out = world.run('install', '--machine', 'home')[1]
     assert f'  look     {extensions.LOOK_ELSEWHERE}' in out
-    assert 'python mods/vscode-board/install.py --part look' in extensions.LOOK_ELSEWHERE
+    assert 'python mods/cide-extension/install.py --part look' in extensions.LOOK_ELSEWHERE
     assert 'whose VS Code window you look at' in extensions.LOOK_ELSEWHERE
     assert 'Reload Window' in extensions.LOOK_ELSEWHERE
 
@@ -348,7 +348,7 @@ def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
     assert '  install  code-server mechatroner.rainbow-csv' in out
     assert '  same     0 of 2 code-server extensions needed here' in out and 'VS Code' not in out
     code, out = world.run('install', '--machine', 'home', '--apply')
-    installer = str(world.cide / 'mods' / 'vscode-board' / 'install.py')
+    installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
     assert code == 0
     assert calls.commands == [['code-server', '--install-extension', 'mechatroner.rainbow-csv'],
                               ['python', installer, '--part', 'board', '--code', 'code-server']]
@@ -521,7 +521,7 @@ def test_code_server_without_a_command_line_names_its_own_commands_and_exits_0(t
     assert code == 0 and calls.commands == []
     assert "code-server's command line was not found" in out
     assert 'code-server --install-extension anthropic.claude-code@2.1.319' in out
-    assert 'python mods/vscode-board/install.py --part board --code code-server' in out
+    assert 'python mods/cide-extension/install.py --part board --code code-server' in out
     assert 'code-server --uninstall-extension redhat.java' in out
     assert 'Reload' not in out
 

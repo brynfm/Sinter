@@ -7,7 +7,7 @@ token -> role or role + alpha).
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
-vscode-board/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
+cide-extension/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
 Also writes the design system under design-system/cide/: build/tokens.css, build/design_tokens.py and the manifest
 design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
 file with the same palette.json design-system.version is refused (exit 2): raise the version, then run.
@@ -36,7 +36,7 @@ THEMES = (
 PAGES = ('coordinator/dashboard/style.css', 'coordinator/roadmap/style.css')
 # The board view's waiting page (no board folder yet, so no style.css to load): the same tokens, inside its style text.
 # It runs no script: the theme is read off the body as VS Code marks it, the same pick as the page's themeForVsCode.
-WAITING = 'vscode-board/extension.ts'
+WAITING = 'cide-extension/extension.ts'
 WAITING_SELECTORS = {'cide': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="CIDE Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'

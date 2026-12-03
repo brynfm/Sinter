@@ -77,7 +77,7 @@ def test_a_wrong_command_or_flag_is_caught_in_either_form():
     assert unknown_words(planted) == ({'chek-map'}, {'--trackd'})
 
 
-ROUTES = [('mods/vscode-board/tsconfig.json', 'build'),  # build.test.mts copies it into its tree
+ROUTES = [('mods/cide-extension/tsconfig.json', 'build'),  # build.test.mts copies it into its tree
           ('skills/sessions/docs/x.md', 'root'),  # tests/test_third_party.py: rglob('*.md') over skills/
           ('skills/sessions/tests/x.py', 'sessions'),
           ('mods/coordinator/hooks/board.ts', 'sessions')]  # board_contract.py reads it

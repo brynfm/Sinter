@@ -27,7 +27,7 @@ def test_a_second_linux_apply_writes_nothing(tmp_path):
     claude.mkdir(parents=True)
     working_python3(empty_bin)  # j172 D1: the apply checks "python3" runs (a Linux box has it); PATH holds only it
     # VS Code Server's list with both extensions current: no extension step, so no editor command line is ever looked for.
-    board = json.loads((cide / 'mods' / 'vscode-board' / 'package.json').read_text(encoding='utf-8'))['version']
+    board = json.loads((cide / 'mods' / 'cide-extension' / 'package.json').read_text(encoding='utf-8'))['version']
     listed = home / '.vscode-server' / 'extensions' / 'extensions.json'
     listed.parent.mkdir(parents=True)
     listed.write_text(json.dumps([{'identifier': {'id': 'anthropic.claude-code'}, 'version': '2.1.301'},

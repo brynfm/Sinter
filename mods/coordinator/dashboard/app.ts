@@ -6,7 +6,7 @@
 // Board page part, the entry (last): the test's exports, then the page's start.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
 
-// Loaded by a test (vscode-board/test/page.test.js): hand over the pure parts and draw nothing.
+// Loaded by a test (cide-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
   module.exports = { themeForVsCode, browserTheme, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf,
