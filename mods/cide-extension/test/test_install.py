@@ -250,6 +250,13 @@ def test_mac_and_linux_fonts_go_to_the_users_font_folder(tmp_path):
     assert runs == [['fc-cache', '-f', str(tmp_path / '.local' / 'share' / 'fonts')]]
 
 
+def test_the_look_line_says_once_and_where_to_pick_cide():
+    assert 'CIDE' in install.LOOK
+    assert 'once' in install.LOOK
+    assert 'restart VS Code' in install.LOOK
+    assert 'Preferences: Color Theme' in install.LOOK
+
+
 def test_installing_also_installs_the_fonts_and_says_how_to_use_the_look(capsys, fonts_installed):
     assert install.main([], run=Runs(), which=lambda name: '/usr/bin/code', platform='linux', env={}) == 0
     assert fonts_installed == [{'platform': 'linux', 'env': {}}]

@@ -123,7 +123,8 @@ def find_code(platform, which=shutil.which, exists=os.path.isfile, env=os.enviro
 
 FONTS = (('JetBrainsMono-Regular.ttf', 'JetBrains Mono Regular'), ('JetBrainsMono-Bold.ttf', 'JetBrains Mono Bold'))
 LOOK = ('The look: CIDE, and JetBrains Mono in the Claude chat, set themselves once when VS Code next starts or '
-        'reloads; change either as usual after that. A font just installed shows after you restart VS Code.')
+        'reloads, where you have not picked a theme or chat font yourself; otherwise pick CIDE in Preferences: '
+        'Color Theme. A font just installed shows after you restart VS Code.')
 
 
 def _register_windows(name, path):
