@@ -4,9 +4,11 @@ Adopt computes every action and refusal before any write; a project file is neve
 """
 import argparse
 import json
-from collections.abc import Mapping
+import os
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 import design_system_core as core
@@ -61,6 +63,36 @@ class AdoptPlan:
     claude_text: str = ''
 
 
+def _canonical(relative: object) -> bool:
+    """A record path as adopt writes it: posix, relative, no `.`/`..`/empty parts, no drive."""
+    if not isinstance(relative, str) or not relative or '\\' in relative or ':' in relative:
+        return False
+    path = PurePosixPath(relative)
+    return str(path) == relative and relative != '.' and not path.is_absolute() and '..' not in path.parts
+
+
+def _record_problem(project: Path, data: object) -> str | None:
+    """First reason a record cannot be trusted; every path checked, since removals and check act on them."""
+    if not isinstance(data, dict):
+        return 'not a design-system record'
+    for key in ('name', 'version', 'source'):
+        if not isinstance(data.get(key), str):
+            return f'{key} is missing or not text'
+    if not core.SEMVER.fullmatch(data['version']):
+        return f'version {data["version"]!r} is not MAJOR.MINOR.PATCH'
+    if not isinstance(data.get('files'), list):
+        return 'files is not a list'
+    for index, entry in enumerate(data['files']):
+        if not (isinstance(entry, dict) and all(isinstance(entry.get(key), str)
+                                                for key in ('path', 'platform', 'sha256'))):
+            return f'files entry {index} lacks a text path, platform or sha256'
+        if not _canonical(entry['path']):
+            return f'files entry {entry["path"]}: not a plain project-relative path'
+        if _inside(project, entry['path']) is None:
+            return f'files entry {entry["path"]}: outside the project'
+    return None
+
+
 def read_record(project: Path) -> dict | None:
     path = project / RECORD
     if not path.exists():
@@ -69,10 +101,8 @@ def read_record(project: Path) -> dict | None:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError, ValueError) as error:
         raise core.Refused(f'{RECORD.as_posix()} is unreadable ({error}): fix or delete it by hand') from None
-    if not (isinstance(data, dict) and isinstance(data.get('files'), list)
-            and all(isinstance(entry, dict) and {'path', 'platform', 'sha256'} <= entry.keys()
-                    for entry in data['files'])):
-        raise core.Refused(f'{RECORD.as_posix()} is not a design-system record: fix or delete it by hand')
+    if problem := _record_problem(project, data):
+        raise core.Refused(f'{RECORD.as_posix()}: {problem}: fix or delete it by hand')
     return data
 
 
@@ -125,6 +155,42 @@ def _inside(project: Path, given: str) -> str | None:
         return None
 
 
+def _write_path(project: Path, relative: str) -> Path | None:
+    """Where a write to project/relative lands, links followed (a linked CLAUDE.md stays a link); None = outside."""
+    resolved = (project / relative).resolve()
+    try:
+        resolved.relative_to(project.resolve())
+    except ValueError:
+        return None
+    return resolved
+
+
+def _blocked_by(project: Path, relative: str) -> str | None:
+    """The first ancestor folder of project/relative that exists as a file, project-relative; None = clear."""
+    for parent in reversed(PurePosixPath(relative).parents):
+        if str(parent) != '.' and (project / parent).exists() and not (project / parent).is_dir():
+            return parent.as_posix()
+    return None
+
+
+def _read_only(path: Path) -> bool:
+    return path.exists() and not os.access(path, os.W_OK)
+
+
+def _target_problem(project: Path, relative: str) -> str | None:
+    """Why the record or CLAUDE.md cannot be written where it is; None = writable."""
+    if blocked := _blocked_by(project, relative):
+        return f'{blocked}: a file is where a folder must be (for {relative})'
+    path = project / relative
+    if path.exists() and not path.is_file():
+        return f'{relative}: not a file'
+    if _write_path(project, relative) is None:
+        return f'{relative}: a link to outside the project'
+    if _read_only(path):
+        return f'{relative}: read-only: make it writable, then adopt again'
+    return None
+
+
 def _claude_text(project: Path, name: str) -> bytes | None:
     """CLAUDE.md's new bytes with the block in place; None when its markers are not one BEGIN then one END."""
     path = project / CLAUDE_MD
@@ -164,12 +230,21 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
             continue
         seen.add(relative)
         target, data = project / relative, (folder / origin).read_bytes()
-        files.append({'path': relative, 'platform': platform, 'from': origin, 'sha256': core.content_hash(data)})
+        digest = core.content_hash(data)
+        files.append({'path': relative, 'platform': platform, 'from': origin, 'sha256': digest})
+        if blocked := _blocked_by(project, relative):
+            refusals.append(f'{blocked}: a file is where a folder must be (for {relative})')
+            continue
         if target.is_dir():
             refusals.append(f'{relative}: a folder is in the way')
             continue
-        if target.exists() and not (relative in recorded
-                                    and core.content_hash(target.read_bytes()) == recorded[relative]['sha256']):
+        present = core.content_hash(target.read_bytes()) if target.exists() else None
+        # Unedited: the record's copy, or already the new source's bytes (a half-applied adopt run again).
+        unedited = present in (digest, recorded.get(relative, {}).get('sha256'))
+        if present is not None and unedited and _read_only(target):
+            refusals.append(f'{relative}: read-only: make it writable, then adopt again')
+            continue
+        if present is not None and not unedited:
             backup = target.with_name(target.name + '.pre-adopt')
             if backup.exists():
                 refusals.append(f'{relative}: present, and {relative}.pre-adopt already holds an earlier copy: '
@@ -187,13 +262,18 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
         target = project / relative
         if relative in seen or not target.is_file():
             continue
-        if core.content_hash(target.read_bytes()) == entry['sha256']:
+        if core.content_hash(target.read_bytes()) != entry['sha256']:
+            plan.left.append(f'left (edited here): {relative}')
+        elif _read_only(target):
+            refusals.append(f'{relative}: read-only: make it writable, then adopt again')
+        else:
             plan.removals.append(target)
             plan.actions.append(f'remove {relative}')
-        else:
-            plan.left.append(f'left (edited here): {relative}')
-    claude = _claude_text(project, name)
-    if claude is None:
+    record_problem = _target_problem(project, RECORD.as_posix())
+    claude_problem = _target_problem(project, CLAUDE_MD)
+    refusals += [problem for problem in (record_problem, claude_problem) if problem]
+    claude = None if claude_problem else _claude_text(project, name)
+    if claude is None and not claude_problem:
         refusals.append(f'{CLAUDE_MD}: its {BEGIN} / {END} markers are not one begin then one end: fix by hand')
     if refusals:
         raise core.Refused('\n'.join(refusals))
@@ -204,18 +284,43 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
     return plan
 
 
+def _copy(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    core.write_bytes(target, source.read_bytes())
+
+
+def _write_through_links(project: Path, relative: str, data: bytes) -> None:
+    """A link inside the project is written through, so it stays a link (the plan refused one leading outside)."""
+    path = _write_path(project, relative) or project / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    core.write_bytes(path, data)
+
+
 def apply_adopt(project: Path, plan: AdoptPlan) -> None:
-    """Order: renames, copies, removals, record, CLAUDE.md."""
-    for path, backup in plan.renames:
-        path.rename(backup)
-    for source, target in plan.copies:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        core.write_bytes(target, source.read_bytes())
-    for path in plan.removals:
-        path.unlink()
-    (project / RECORD).parent.mkdir(parents=True, exist_ok=True)
-    core.write_text(project / RECORD, json.dumps(plan.record, indent=2) + '\n')
-    core.write_bytes(project / CLAUDE_MD, plan.claude_text.encode('utf-8', 'surrogateescape'))
+    """Order: renames, copies, removals, record, CLAUDE.md. An OSError midway -> Refused naming the steps done, the
+    one that failed and its error; adopt run again takes copies already made as unedited."""
+    def relative(path: Path) -> str:
+        return path.relative_to(project).as_posix()
+    copy_labels = {action.rsplit(' -> ', 1)[1]: action for action in plan.actions if action.startswith('copy ')}
+    steps: list[tuple[str, Callable[[], object]]] = []
+    steps += [(f'rename {relative(path)} -> {relative(backup)}', partial(path.rename, backup))
+              for path, backup in plan.renames]
+    steps += [(copy_labels.get(relative(target), f'copy -> {relative(target)}'), partial(_copy, source, target))
+              for source, target in plan.copies]
+    steps += [(f'remove {relative(path)}', path.unlink) for path in plan.removals]
+    record = (json.dumps(plan.record, indent=2) + '\n').encode('utf-8')
+    claude = plan.claude_text.encode('utf-8', 'surrogateescape')
+    steps.append((f'write {RECORD.as_posix()}', partial(_write_through_links, project, RECORD.as_posix(), record)))
+    steps.append((f'{CLAUDE_MD}: design system line', partial(_write_through_links, project, CLAUDE_MD, claude)))
+    done: list[str] = []
+    for label, step in steps:
+        try:
+            step()
+        except OSError as error:
+            lines = [f'adopt stopped at: {label} ({error})', 'done before it:', *(f'  {line}' for line in done),
+                     'fix the cause, then adopt again: copies already made are taken as they are']
+            raise core.Refused('\n'.join(lines)) from None
+        done.append(label)
 
 
 def _source_line(record: dict, env: Mapping[str, str]) -> str:

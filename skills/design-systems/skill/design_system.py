@@ -131,6 +131,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     except core.Refused as error:
         print(error, file=sys.stderr)
         return 2
+    except OSError as error:  # a locked or unreadable file outside adopt's own step report
+        print(f'stopped: {error}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':
