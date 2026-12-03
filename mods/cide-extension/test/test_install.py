@@ -220,9 +220,9 @@ def test_cide_dark_takes_the_boards_palette():
 
 
 def test_the_fonts_ship_with_their_open_font_licence():
-    assert sorted(path.name for path in (LOOK / 'fonts').iterdir()) == [
+    assert sorted(path.name for path in (BOARD / 'fonts').iterdir()) == [
         'JetBrainsMono-Bold.ttf', 'JetBrainsMono-Regular.ttf', 'OFL.txt']
-    assert 'SIL Open Font License, Version 1.1' in (LOOK / 'fonts' / 'OFL.txt').read_text(encoding='utf-8')
+    assert 'SIL Open Font License, Version 1.1' in (BOARD / 'fonts' / 'OFL.txt').read_text(encoding='utf-8')
 
 
 def test_windows_fonts_go_to_the_users_font_folder_and_are_registered(tmp_path):
@@ -231,7 +231,7 @@ def test_windows_fonts_go_to_the_users_font_folder_and_are_registered(tmp_path):
                                register=lambda name, path: registered.append((name, path)))
     folder = tmp_path / 'Microsoft' / 'Windows' / 'Fonts'
     assert added == ['JetBrains Mono Regular', 'JetBrains Mono Bold']
-    assert (folder / 'JetBrainsMono-Regular.ttf').read_bytes() == (LOOK / 'fonts' / 'JetBrainsMono-Regular.ttf').read_bytes()
+    assert (folder / 'JetBrainsMono-Regular.ttf').read_bytes() == (BOARD / 'fonts' / 'JetBrainsMono-Regular.ttf').read_bytes()
     assert registered == [('JetBrains Mono Regular (TrueType)', str(folder / 'JetBrainsMono-Regular.ttf')),
                           ('JetBrains Mono Bold (TrueType)', str(folder / 'JetBrainsMono-Bold.ttf'))]
     registered.clear()

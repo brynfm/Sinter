@@ -41,7 +41,7 @@ WAITING_SELECTORS = {'cide': 'body', 'light': 'body.vscode-light', 'dark': 'body
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
 DESIGN_SYSTEM = 'design-system/cide'
-FONTS = 'cide-look/fonts'  # the design system's fonts: ship from here, never copied into design-system/
+FONTS = 'cide-extension/fonts'  # the design system's fonts: ship from here, never copied into design-system/
 # The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
 DS_SELECTORS = {'cide': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
 FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
