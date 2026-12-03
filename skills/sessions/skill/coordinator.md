@@ -35,8 +35,8 @@ unblocks others first.
 ## 3. Starting the day (on the user's word)
 
 Propose 2-6 items in order: the session, its tasks up to one that delivers, why
-now. First approved work in progress, then new design. The numbers: places at once (`--pace on`: the week's pace
-moves them) and the day's total, a number or unlimited, the user's choice. On their yes:
+now. First approved work in progress, then new design. The numbers: places at once (`--pace on`: weekly pace
+moves them, floor one) and the day's total, a number or unlimited, the user's choice. On their yes:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
 `plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task
 one, backlog or queued item one), then `advance`: send each `Send` line's text to its address,
@@ -69,7 +69,7 @@ no `notify_when_idle`.
   is 0 or the user moves it. A `triage:` line: that session's next grant is a triage turn ("triage your jobs: read
   triage.md") before new work. A wake costs its context (`Nk context`): give a big one several tasks per grant. Plugin
   reloads and VS Code restarts keep every cache.
-- Usage share spent: the day runs on. `day pause` only on the user's word or yours;
+- Usage and pace never pause work, cheapen models or effort. `day pause`: user's word only;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`account`).
 - A session holds a place while busy, cleared, or user-prompted within `ACTIVE_MINUTES`. Off the plan:
