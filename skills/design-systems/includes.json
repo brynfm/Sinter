@@ -1,0 +1,11 @@
+{
+  "systems/cide/design-system.json": "mods/design-system/cide/design-system.json",
+  "systems/cide/build/tokens.css": "mods/design-system/cide/build/tokens.css",
+  "systems/cide/build/design_tokens.py": "mods/design-system/cide/build/design_tokens.py",
+  "systems/cide/guidance/principles.md": "mods/design-system/cide/guidance/principles.md",
+  "systems/cide/guidance/components.md": "mods/design-system/cide/guidance/components.md",
+  "systems/cide/guidance/tone.md": "mods/design-system/cide/guidance/tone.md",
+  "systems/cide/fonts/JetBrainsMono-Regular.ttf": "mods/cide-look/fonts/JetBrainsMono-Regular.ttf",
+  "systems/cide/fonts/JetBrainsMono-Bold.ttf": "mods/cide-look/fonts/JetBrainsMono-Bold.ttf",
+  "systems/cide/fonts/OFL.txt": "mods/cide-look/fonts/OFL.txt"
+}

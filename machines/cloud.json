@@ -20,7 +20,8 @@
     "project-tracker",
     "security-test",
     "toolbox",
-    "website"
+    "website",
+    "design-systems"
   ],
   "third_party": [
     "mattpocock",

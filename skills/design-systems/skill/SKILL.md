@@ -1,0 +1,26 @@
+---
+name: design-systems
+description: "Use when a project should take a shared look (colours, type, spacing tokens, component and tone guidance): list, show, adopt or check drift of a design system, register a private one, or start one from CIDE's. Read the adopted one before styling."
+---
+
+# design-systems: one look, shared across projects
+
+`python "$HOME/.claude/skills/design-systems/design_system.py" <command>` (`python3` where `python` is absent).
+Exit 0 ok, 1 `check` found drift, 2 refused or usage: stderr names the file or name at fault.
+
+Commands:
+- `list`: every system here, `<name> <version> <shipped|registered> <platforms> <ok|missing: path|changed: problem>`.
+- `show NAME`: version, platforms, guidance files to read first, font licence.
+- `adopt NAME [--platform P] [--to DIR | --to P=DIR] [--take-over] [--project ROOT]`: plan only; `--apply` writes.
+  Never overwrites a project file silently.
+- `check [--project ROOT]`: adopted files vs their release: `edited here`, `missing`, newer version.
+- `register NAME FOLDER`: add a private system; its folder stays where it is. `forget NAME`: drop it (folder kept).
+- `new NAME --to PATH [--from cide]`: start one from a shipped system. `release NAME`: record edits as a new version.
+
+Rules:
+- Adopted (`.claude/design-system.json` in the project): `show` it, read its guidance before styling; its tokens win.
+- Private systems: machine list only (`<config>/cide/design-systems.json`); never copied into CIDE, never a template
+  for `new`.
+- Updates reach a project only by a deliberate re-adopt; `check` says when one is due.
+- Generated token files are never hand-edited: edit the source, then `release`.
+- claude.ai chat: no project folder to adopt into; not shipped there.
