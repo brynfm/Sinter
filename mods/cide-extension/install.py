@@ -2,7 +2,7 @@
 (`code --install-extension`), which registers it as any extension.
 
 - The look (../cide-look): CIDE, a UI extension, and JetBrains Mono (SIL Open Font License 1.1,
-  ../cide-look/fonts/OFL.txt) for this user. Goes where VS Code runs: the machine whose window you look at.
+  fonts/OFL.txt) for this user. Goes where VS Code runs: the machine whose window you look at.
 - The board (this folder): the session board side bar, a workspace extension. Goes where Claude Code runs: this
   machine, or a remote host from a VS Code terminal connected to it (its `code` installs there).
 
@@ -145,7 +145,7 @@ def install_fonts(platform=sys.platform, env=os.environ, home=None, register=_re
     folder.mkdir(parents=True, exist_ok=True)
     added = []
     for file, name in FONTS:
-        source, target = LOOK_DIR / 'fonts' / file, folder / file
+        source, target = HERE / 'fonts' / file, folder / file
         if not target.is_file() or target.read_bytes() != source.read_bytes():
             shutil.copyfile(source, target)
             added.append(name)

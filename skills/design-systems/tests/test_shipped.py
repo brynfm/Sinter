@@ -13,7 +13,7 @@ def test_shipped_cide_passes_verify_as_installed(shipped):
 
 def test_includes_cover_every_file_of_the_cide_folder():
     sources = set(includes().values())
-    files = [path for folder in ('mods/design-system/cide', 'mods/cide-look/fonts')
+    files = [path for folder in ('mods/design-system/cide', 'mods/cide-extension/fonts')
              for path in (REPO / folder).rglob('*') if path.is_file()]
     assert files
     assert [path.relative_to(REPO).as_posix() for path in files
