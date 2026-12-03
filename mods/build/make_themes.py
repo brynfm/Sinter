@@ -1,11 +1,18 @@
-"""CIDE, CIDE Light and CIDE Dark, and both pages' colour tokens, from one palette by role name.
+"""CIDE, CIDE Light and CIDE Dark, both pages' colour tokens, and CIDE's design system, from one palette by role name.
 
-palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha).
+palette.json: `roles` (role -> a colour per theme), `page` (CSS token -> role; a role per theme; or role + alpha),
+`type` (font `stacks`; per theme the `body` stack and `bold` weight), `general` (token -> value, the same in every
+theme: space, font size, radius), `design-system` (name, version, description, `tokens`: the design system's colour
+token -> role or role + alpha).
 A role without a #rrggbb colour for a theme, or one nothing reads, is refused (exit 2, nothing written).
 theme-template.json: the VS Code theme, each colour `{role}` or `{role}aa` (aa = alpha).
 Writes cide-look/themes/*.json and, in coordinator/dashboard/style.css, coordinator/roadmap/style.css and
-vscode-board/extension.ts (its waiting page's style), the text from the begin marker to the end marker. Run after
-changing the palette or the template, then build (extension.js is built from extension.ts); never edit an output.
+vscode-board/extension.ts (its waiting page's style), the text from the begin marker to the end marker.
+Also writes the design system under design-system/cide/: build/tokens.css, build/design_tokens.py and the manifest
+design-system.json (hashes of both build files and the fonts, the guidance file names). Version rule: a changed build
+file with the same palette.json design-system.version is refused (exit 2): raise the version, then run.
+Run after changing the palette or the template, then build (extension.js is built from extension.ts); never edit an
+output (guidance/*.md is hand-written, the one exception).
 
     python make_themes.py           write what changed
     python make_themes.py --check   write nothing; exit 1 when a file differs from what a run would write
@@ -13,6 +20,7 @@ changing the palette or the template, then build (extension.js is built from ext
 
 cide-look/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -32,11 +40,11 @@ WAITING = 'vscode-board/extension.ts'
 WAITING_SELECTORS = {'cide': 'body', 'light': 'body.vscode-light', 'dark': 'body[data-vscode-theme-name="CIDE Dark"]'}
 BEGIN = '/* tokens:begin (generated: make_themes.py) */'
 END = '/* tokens:end */'
-MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace'
-SANS = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif'
-# CIDE is the monospace look; the plain themes take the system's font and a lighter bold.
-TYPOGRAPHY = {'cide': {'--font': MONO, '--bold': '700'}, 'light': {'--font': SANS, '--bold': '600'},
-             'dark': {'--font': SANS, '--bold': '600'}}
+DESIGN_SYSTEM = 'design-system/cide'
+FONTS = 'cide-look/fonts'  # the design system's fonts: ship from here, never copied into design-system/
+# The design system's own selectors (D1): the default theme on :root, each further theme by data-theme.
+DS_SELECTORS = {'cide': ':root', 'light': '[data-theme="light"]', 'dark': '[data-theme="dark"]'}
+FONT_FACES = (('JetBrainsMono-Regular.ttf', '400'), ('JetBrainsMono-Bold.ttf', '700'))
 PLACEHOLDER = re.compile(r'\{([a-z]+)\}([0-9a-f]{2})?')
 HEX = re.compile(r'#[0-9a-f]{6}')
 
@@ -68,7 +76,7 @@ def coloured(node, roles: dict, theme: str):
 
 
 def roles_read(template, page: dict) -> set[str]:
-    """Every role the template or a page token names."""
+    """Every role the template or a token spec (`page`: any token -> spec) names."""
     if isinstance(template, dict):
         template = list(template.values())
     if isinstance(template, list):
@@ -101,6 +109,12 @@ def token_value(spec, roles: dict, theme: str, token: str) -> str:
     raise Refused(f'{where}: a role, a role per theme, or {{"role", "alpha"}}')
 
 
+def type_tokens(palette: dict, theme: str) -> tuple[str, str]:
+    """The theme's body font stack and bold weight, from palette `type` (checked by check_palette)."""
+    typed = palette['type']
+    return typed['stacks'][typed['body'][theme]], typed['bold'][theme]
+
+
 def token_block(palette: dict, selectors: dict | None = None) -> str:
     """A block, markers included: one rule per theme, the same tokens in each. `selectors`: theme -> selector, else
     both pages' own."""
@@ -108,7 +122,8 @@ def token_block(palette: dict, selectors: dict | None = None) -> str:
     for theme, _file, _name, kind, selector in THEMES:
         lines = [f'  {token}: {token_value(spec, palette["roles"], theme, token)};'
                  for token, spec in palette['page'].items()]
-        lines += [f'  {token}: {value};' for token, value in TYPOGRAPHY[theme].items()]
+        font, bold = type_tokens(palette, theme)
+        lines += [f'  --font: {font};', f'  --bold: {bold};']
         rules.append('\n'.join([f'{selectors[theme] if selectors else selector} {{', *lines, f'  color-scheme: {kind};', '}']))
     return '\n'.join([BEGIN, *rules, END])
 
@@ -118,6 +133,87 @@ def with_block(css: str, block: str, name: str) -> str:
     if css.count(BEGIN) != 1 or css.count(END) != 1 or css.index(BEGIN) > css.index(END):
         raise Refused(f'{name}: needs exactly one "{BEGIN}" and, after it, one "{END}"')
     return css[:css.index(BEGIN)] + block + css[css.index(END) + len(END):]
+
+
+def design_tokens(palette: dict, theme: str) -> dict[str, str]:
+    """The design system's tokens for a theme, in output order: colours, fonts, bold, then the general layer."""
+    system = palette['design-system']
+    made = {token: token_value(spec, palette['roles'], theme, f'design-system {token}')
+            for token, spec in system['tokens'].items()}
+    font, bold = type_tokens(palette, theme)
+    made['--font-body'], made['--font-mono'], made['--weight-bold'] = font, palette['type']['stacks']['mono'], bold
+    made.update(palette['general'])
+    return made
+
+
+def header(palette: dict) -> str:
+    return f'Design system {palette["design-system"]["name"]}: generated by mods/build/make_themes.py from mods/build/palette.json; never edit.'
+
+
+def tokens_css(palette: dict) -> str:
+    faces = [f'@font-face {{\n  font-family: "JetBrains Mono";\n  src: url("fonts/{file}") format("truetype");\n'
+             f'  font-weight: {weight};\n  font-display: swap;\n}}' for file, weight in FONT_FACES]
+    rules = []
+    for theme, _file, _name, kind, _selector in THEMES:
+        lines = [f'  {token}: {value};' for token, value in design_tokens(palette, theme).items()]
+        rules.append('\n'.join([f'{DS_SELECTORS[theme]} {{', *lines, f'  color-scheme: {kind};', '}']))
+    return '\n\n'.join([f'/* {header(palette)} */', *faces, *rules]) + '\n'
+
+
+def constant_name(token: str) -> str:
+    return token[2:].upper().replace('-', '_')
+
+
+def design_tokens_py(palette: dict) -> str:
+    themes = {theme: {constant_name(token): value for token, value in design_tokens(palette, theme).items()}
+              for theme, *_ in THEMES}
+    default = THEMES[0][0]
+    constants = [f'{name} = {value!r}' for name, value in themes[default].items()]
+    return '\n'.join([f'"""{header(palette)}"""', '', f'DEFAULT_THEME = {default!r}', '', *constants, '',
+                      f'THEMES = {json.dumps(themes, indent=4)}', ''])
+
+
+def content_hash(data: bytes) -> str:
+    """sha256 of the content with CRLF read as LF (core.autocrlf on Windows); one rule, kept in step with the skill's."""
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
+def manifest_text(root: Path, palette: dict, files: dict[str, str]) -> str:
+    system = palette['design-system']
+    guidance = sorted(path.name for path in (root / DESIGN_SYSTEM / 'guidance').glob('*.md'))
+    fonts = {f'fonts/{path.name}': content_hash(path.read_bytes())
+             for path in sorted((root / FONTS).glob('*')) if path.is_file()}
+    manifest = {
+        'name': system['name'], 'version': system['version'], 'description': system['description'], 'shipped': True,
+        'platforms': {'web': 'build/tokens.css', 'python': 'build/design_tokens.py'},
+        'files': files, 'released': system['version'],
+        'guidance': [f'guidance/{name}' for name in guidance],
+        'fonts': {'files': fonts, 'licence': 'fonts/OFL.txt'},
+    }
+    return json.dumps(manifest, indent=2) + '\n'
+
+
+def check_palette(palette: dict) -> None:
+    """The parts the design system and the pages read, or Refused naming the key at fault."""
+    if not all(isinstance(palette.get(part), dict) for part in ('roles', 'page', 'type', 'general', 'design-system')):
+        raise Refused('palette.json needs "roles", "page", "type", "general" and "design-system"')
+    typed, themes = palette['type'], [key for key, *_ in THEMES]
+    stacks = typed.get('stacks')
+    if not isinstance(stacks, dict) or not isinstance(stacks.get('mono'), str):
+        raise Refused('palette.json type.stacks: needs a "mono" stack')
+    for part in ('body', 'bold'):
+        if not isinstance(typed.get(part), dict) or any(not isinstance(typed[part].get(theme), str) for theme in themes):
+            raise Refused(f'palette.json type.{part}: needs a text for each of {", ".join(themes)}')
+    for theme in themes:
+        if typed['body'][theme] not in stacks or not isinstance(stacks[typed['body'][theme]], str):
+            raise Refused(f'palette.json type.body.{theme}: {typed["body"][theme]!r} names no stack in type.stacks')
+    for token, value in palette['general'].items():
+        if not isinstance(value, str) or any(mark in value for mark in ';{}'):
+            raise Refused(f'palette.json general {token}: needs a text value without ; {{ }}')
+    system = palette['design-system']
+    if not all(isinstance(system.get(key), str) for key in ('name', 'version', 'description')) \
+            or not isinstance(system.get('tokens'), dict):
+        raise Refused('palette.json design-system: needs name, version, description (texts) and tokens (an object)')
 
 
 def read(path: Path) -> str:
@@ -133,18 +229,39 @@ def outputs(root: Path) -> dict[str, str]:
         waiting = read(root / WAITING)
     except (OSError, ValueError) as error:
         raise Refused(f'cannot read an input: {error}') from error
-    if not all(isinstance(palette.get(part), dict) for part in ('roles', 'page')) or not isinstance(template, dict):
-        raise Refused('palette.json needs "roles" and "page"; theme-template.json an object')
+    if not isinstance(template, dict):
+        raise Refused('theme-template.json: needs an object')
+    check_palette(palette)
     made = {f'cide-look/themes/{file}': theme_text(template, palette['roles'], theme, name, kind)
             for theme, file, name, kind, _selector in THEMES}
     block = token_block(palette)
     made.update({page: with_block(css, block, page) for page, css in pages.items()})
     made[WAITING] = with_block(waiting, token_block(palette, WAITING_SELECTORS), WAITING)
     # A role nothing reads is a colour nobody will keep in step with the rest: out, or in use.
-    spare = sorted(set(palette['roles']) - roles_read(template, palette['page']))
+    named = {**palette['page'], **{f'design-system {token}': spec for token, spec in palette['design-system']['tokens'].items()}}
+    spare = sorted(set(palette['roles']) - roles_read(template, named))
     if spare:
         raise Refused(f'palette.json: role {spare[0]!r} is read by neither theme-template.json nor a page token')
+    made.update(design_system_outputs(root, palette))
     return made
+
+
+def design_system_outputs(root: Path, palette: dict) -> dict[str, str]:
+    """The design system's build files and manifest; refused when the build files changed under the same version."""
+    build = {f'{DESIGN_SYSTEM}/build/tokens.css': tokens_css(palette),
+             f'{DESIGN_SYSTEM}/build/design_tokens.py': design_tokens_py(palette)}
+    files = {name.removeprefix(f'{DESIGN_SYSTEM}/'): content_hash(text.encode('utf-8')) for name, text in build.items()}
+    version = palette['design-system']['version']
+    try:
+        released = json.loads(read(root / DESIGN_SYSTEM / 'design-system.json'))
+    except OSError:
+        released = None
+    except ValueError as error:
+        raise Refused(f'{DESIGN_SYSTEM}/design-system.json: cannot read: {error}') from error
+    if isinstance(released, dict) and released.get('version') == version and released.get('files') != files:
+        raise Refused(f'design-system {palette["design-system"]["name"]}: build files changed but palette.json '
+                      f'design-system.version is still {version}: raise it')
+    return {f'{DESIGN_SYSTEM}/design-system.json': manifest_text(root, palette, files), **build}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
                if not (options.root / name).is_file() or read(options.root / name) != text]
     for name, text in made.items():
         if name in drifted and not options.check:
+            (options.root / name).parent.mkdir(parents=True, exist_ok=True)
             (options.root / name).write_bytes(text.encode('utf-8'))
         print(f'{"same" if name not in drifted else "drifted" if options.check else "written"}: {name}')
     return 1 if drifted and options.check else 0

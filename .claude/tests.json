@@ -289,7 +289,7 @@
       "inputs": ["mods/build/make_themes.py", "mods/build/palette.json", "mods/build/theme-template.json",
                  "mods/coordinator/dashboard/style.css", "mods/coordinator/dashboard/*.ts", "mods/coordinator/dashboard/tsconfig.json",
                  "mods/coordinator/roadmap/style.css", "mods/coordinator/roadmap/app.ts",
-                 "mods/vscode-board/extension.ts"],
+                 "mods/vscode-board/extension.ts", "mods/design-system/**"],
       "command": ["{node}", "--test", "mods/cide-look/test/contrast.test.js", "mods/cide-look/test/look.test.js",
                   "mods/cide-look/test/tokens.test.js"],
       "one": ["{node}", "--test", "{test}"]
