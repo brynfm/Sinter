@@ -46,3 +46,13 @@ def test_chat_variants_leave_it_out():
     for skill in ('new-project', 'website'):
         text = read(REPO / 'chat' / 'skills' / skill / 'SKILL.md')
         assert 'design-systems' not in text and 'design_system.py' not in text, skill
+
+
+def test_brief_template_and_reference_name_no_old_token():
+    skill = SKILLS / 'redesign-page' / 'skill'
+    template = read(skill / 'templates' / 'brief_template.md')
+    assert '--surface-ground' in template
+    assert 'design_system.py show' in template
+    for text in (template, read(skill / 'REFERENCE.md')):
+        for old in ('--bg', '--surface:', '--surface-2', '--border', '--primary', '--radius:', '`--surface`'):
+            assert old not in text, old

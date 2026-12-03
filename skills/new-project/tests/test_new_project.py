@@ -111,6 +111,8 @@ def test_step_numbers_referenced_exist():
     assert steps == list(range(0, 11))  # 0 = Survey
     assert re.search(r'^4\. \*\*Look:\*\*', text, re.MULTILINE)
     assert 'look (step 4' in text
+    for phrase in ('sessions (step 6)', 'backup (step 7)', 'test map (step 9', "Step 8's gates"):
+        assert phrase in text, phrase
     mentions = re.findall(r'(?<!adopt )\b[Ss]teps? (\d+(?:-\d+)?(?:(?:, | and )\d+(?:-\d+)?)*)', text)
     assert mentions
     for mention in mentions:

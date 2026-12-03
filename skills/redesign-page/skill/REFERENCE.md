@@ -92,7 +92,7 @@ Not adopted: write `theme.py` with the same names as module constants of its own
 
 Reusable, **semantic**, page-agnostic. Add new ones to the shared CSS, never a
 per-page file. Examples that already exist or should: `.surface-card` (card on
-`--surface` w/ `--border`), `.metric-card`, `.metric-value`, `.nav-link-custom`,
+`--surface-raised` w/ `--line`), `.metric-card`, `.metric-value`, `.nav-link-custom`,
 `.section-header`. Name by role (`.metric-card`), NOT by page (`.data-page-box`).
 
 **Decision order when styling anything:** Bootstrap/dbc utility class → existing
