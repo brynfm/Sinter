@@ -1,0 +1,40 @@
+// The side bar's webview protocol (spec D5): what the extension posts to the board page, and the page to it. Types
+// only: the page (coordinator/dashboard/*.ts) and the extension both check against these.
+import type { BoardAsk, DashboardData } from '../coordinator/hooks/board'
+
+export type ExtensionMessage =
+  | { type: 'board'; data: DashboardData }
+  | { type: 'pending'; count: number } // request files waiting for the coordinator mod
+  | { type: 'openAll'; done: number; total: number } // open all's progress
+  | { type: 'terminals'; ids: string[] } // sessions with a terminal open
+
+// A control's click (the day's limit and total, its mode, the budget's week, an account): the fields `requestBody` takes.
+export type RequestPayload = {
+  atOnce?: number
+  total?: number | null
+  weekDays?: number
+  mode?: 'auto' | 'normal'
+  pace?: boolean // j440: the places at once follow the week's pace
+  account?: AccountRequest // alone in its request
+}
+
+// An account answer or change (j276 D3), as `sessions.py requests` applies it: `anchor` names the account (seconds into
+// the week of its weekly reset); `into`, for `moved`, the tracked account whose reset moved.
+export type AccountRequest = {
+  action: 'track' | 'set' | 'moved' | 'notNow' | 'never' | 'reset' | 'retire'
+  anchor: number
+  plan?: 'pro' | 'max' | 'ultra' | 'teams-standard' | 'teams-premium'
+  size?: number
+  name?: string
+  into?: number
+}
+
+export type PageMessage =
+  | { type: 'ready' }
+  | { type: 'open'; id: string; name: string | null }
+  | ({ type: 'request' } & RequestPayload)
+  | { type: 'terminal'; id: string }
+  | { type: 'run'; session: string; ask: Pick<BoardAsk, 'id' | 'at' | 'run'> }
+  | { type: 'reopen'; id: string }
+  | { type: 'close'; id: string } // j161: a canClose row's Claude tab; the extension checks again before it closes
+  | { type: 'openAll' }

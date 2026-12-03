@@ -11,7 +11,7 @@ import pytest
 from helpers import ROOT
 
 MANIFEST = 'build/built.json'
-SOURCE_FOLDERS = ('vscode-board', 'coordinator/dashboard', 'coordinator/roadmap')
+SOURCE_FOLDERS = ('cide-extension', 'coordinator/dashboard', 'coordinator/roadmap')
 COMMAND = ('ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" mods/build/build.mts from the CIDE root (Linux: '
            '/usr/share/code/code; or node mods/build/build.mts, Node >= 22.18)')
 # The word any as a type: not a property access (Promise.any), part of a name, or a key/parameter name (any: 1).
@@ -141,17 +141,17 @@ def problems(mods: Path) -> list:
 
 
 TS = 'const a: number = 1\n'
-BUILD_FILES = ('vscode-board/tsconfig.json', 'build/build.mts', 'build/lib.mts', 'build/lock.json')
+BUILD_FILES = ('cide-extension/tsconfig.json', 'build/build.mts', 'build/lib.mts', 'build/lock.json')
 
 
 def built_tree(tmp: Path, ts=TS, js=None, extra_inputs=()) -> Path:
-    """mods/ holding vscode-board/x.ts, its x.js (the source's own lines unless given) and a built.json that says
+    """mods/ holding cide-extension/x.ts, its x.js (the source's own lines unless given) and a built.json that says
     they match, with the inputs every output lists."""
     mods = tmp / 'mods'
     for name in BUILD_FILES:
         (mods / name).parent.mkdir(parents=True, exist_ok=True)
         (mods / name).write_text('{}\n', encoding='utf-8', newline='\n')
-    board = mods / 'vscode-board'
+    board = mods / 'cide-extension'
     (board / 'x.ts').write_text(ts, encoding='utf-8', newline='\n')
     (board / 'x.js').write_text(f"{header('x.ts')}\n{ts if js is None else js}", encoding='utf-8', newline='\n')
     rebuild_manifest(mods, extra_inputs)
@@ -159,10 +159,10 @@ def built_tree(tmp: Path, ts=TS, js=None, extra_inputs=()) -> Path:
 
 
 def rebuild_manifest(mods: Path, extra_inputs=(), leave_out=()):
-    names = [key for key in ('vscode-board/x.ts', *BUILD_FILES, *extra_inputs) if key not in leave_out]
+    names = [key for key in ('cide-extension/x.ts', *BUILD_FILES, *extra_inputs) if key not in leave_out]
     inputs = {key: hash_text(_read(mods / key)) for key in names}
-    output = {'sha256': hash_text(_read(mods / 'vscode-board/x.js')), 'inputs': inputs}
-    (mods / MANIFEST).write_text(json.dumps({'outputs': {'vscode-board/x.js': output}}), encoding='utf-8')
+    output = {'sha256': hash_text(_read(mods / 'cide-extension/x.js')), 'inputs': inputs}
+    (mods / MANIFEST).write_text(json.dumps({'outputs': {'cide-extension/x.js': output}}), encoding='utf-8')
 
 
 def test_fresh_pair_passes(tmp_path):
@@ -211,50 +211,50 @@ def test_joined_header_naming_parts_out_of_its_tsconfig_named(tmp_path, names):
 
 def test_hand_edited_output_named(tmp_path):
     mods = built_tree(tmp_path)
-    with open(mods / 'vscode-board/x.js', 'a', encoding='utf-8', newline='\n') as js:
+    with open(mods / 'cide-extension/x.js', 'a', encoding='utf-8', newline='\n') as js:
         js.write('a = 2\n')
     assert [p for p in problems(mods) if 'x.js edited by hand: edit x.ts and rebuild' in p]
 
 
 def test_stale_input_named_with_command(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/x.ts').write_text('const a: number = 2\n', encoding='utf-8')
+    (mods / 'cide-extension/x.ts').write_text('const a: number = 2\n', encoding='utf-8')
     found = problems(mods)
     assert len(found) == 1 and 'stale' in found[0] and 'mods/build/build.mts' in found[0]
 
 
 def test_crlf_checkout_still_fresh(tmp_path):
     mods = built_tree(tmp_path)
-    for path in [mods / 'vscode-board/x.ts', mods / 'vscode-board/x.js', mods / MANIFEST]:
+    for path in [mods / 'cide-extension/x.ts', mods / 'cide-extension/x.js', mods / MANIFEST]:
         path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
     assert problems(mods) == []
 
 
 def test_unlisted_ts_named(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/y.ts').write_text('export type Y = string\n', encoding='utf-8')
+    (mods / 'cide-extension/y.ts').write_text('export type Y = string\n', encoding='utf-8')
     found = problems(mods)
-    assert len(found) == 1 and 'vscode-board/y.ts: not built' in found[0]
+    assert len(found) == 1 and 'cide-extension/y.ts: not built' in found[0]
 
 
 def test_unlisted_ts_without_manifest_named(tmp_path):
     mods = built_tree(tmp_path)
     (mods / MANIFEST).unlink()
-    (mods / 'vscode-board/x.js').unlink()
+    (mods / 'cide-extension/x.js').unlink()
     found = problems(mods)
-    assert len(found) == 1 and 'vscode-board/x.ts: not built' in found[0]
+    assert len(found) == 1 and 'cide-extension/x.ts: not built' in found[0]
 
 
 def test_missing_header_named(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/x.js').write_text(f'{TS}\n', encoding='utf-8', newline='\n')
+    (mods / 'cide-extension/x.js').write_text(f'{TS}\n', encoding='utf-8', newline='\n')
     rebuild_manifest(mods)
-    assert [p for p in problems(mods) if 'vscode-board/x.js: first line is not the generated header' in p]
+    assert [p for p in problems(mods) if 'cide-extension/x.js: first line is not the generated header' in p]
 
 
 def test_any_type_named(tmp_path):
     mods = built_tree(tmp_path, ts='let v: any = 1\n')
-    assert [p for p in problems(mods) if 'vscode-board/x.ts:1: any type' in p]
+    assert [p for p in problems(mods) if 'cide-extension/x.ts:1: any type' in p]
 
 
 def test_any_in_comment_passes(tmp_path):
@@ -264,20 +264,20 @@ def test_any_in_comment_passes(tmp_path):
 
 def test_runtime_module_syntax_named(tmp_path):
     mods = built_tree(tmp_path, ts='const y = 1\n', js="import x from 'y'\n")
-    assert [p for p in problems(mods) if 'vscode-board/x.js:2: runtime import/export' in p]
+    assert [p for p in problems(mods) if 'cide-extension/x.js:2: runtime import/export' in p]
 
 
 def test_missing_output_named(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/x.js').unlink()
-    assert [p for p in problems(mods) if 'vscode-board/x.js: missing' in p]
+    (mods / 'cide-extension/x.js').unlink()
+    assert [p for p in problems(mods) if 'cide-extension/x.js: missing' in p]
 
 
 @pytest.mark.parametrize('declaration', ['let v: Record<string, any> = {}', 'let f: () => any', 'let u: string | any',
                                          'let m: Map<any, string>', 'let w: any[]', 'let c = 1 as any'])
 def test_any_forms_named(tmp_path, declaration):
     mods = built_tree(tmp_path, ts=f'{declaration}\n')
-    assert [p for p in problems(mods) if 'vscode-board/x.ts:1: any type' in p]
+    assert [p for p in problems(mods) if 'cide-extension/x.ts:1: any type' in p]
 
 
 def test_any_word_in_code_passes(tmp_path):
@@ -287,25 +287,25 @@ def test_any_word_in_code_passes(tmp_path):
 
 def test_unlisted_ts_in_subfolder_named(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/sub').mkdir()
-    (mods / 'vscode-board/sub/z.ts').write_text('export type Z = 1\n', encoding='utf-8')
-    assert [p for p in problems(mods) if 'vscode-board/sub/z.ts: not built' in p]
+    (mods / 'cide-extension/sub').mkdir()
+    (mods / 'cide-extension/sub/z.ts').write_text('export type Z = 1\n', encoding='utf-8')
+    assert [p for p in problems(mods) if 'cide-extension/sub/z.ts: not built' in p]
 
 
 def test_orphan_output_named(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/old.js').write_text(f"{header('old.ts')}\nconst o = 1\n", encoding='utf-8')
+    (mods / 'cide-extension/old.js').write_text(f"{header('old.ts')}\nconst o = 1\n", encoding='utf-8')
     found = problems(mods)
-    assert len(found) == 1 and 'vscode-board/old.js: generated, but no build lists it' in found[0]
+    assert len(found) == 1 and 'cide-extension/old.js: generated, but no build lists it' in found[0]
 
 
 def test_plain_js_passes(tmp_path):
     mods = built_tree(tmp_path)
-    (mods / 'vscode-board/vendor.js').write_text('// not generated\n', encoding='utf-8')
+    (mods / 'cide-extension/vendor.js').write_text('// not generated\n', encoding='utf-8')
     assert problems(mods) == []
 
 
-@pytest.mark.parametrize('name', ['vscode-board/x.ts', *BUILD_FILES])
+@pytest.mark.parametrize('name', ['cide-extension/x.ts', *BUILD_FILES])
 def test_missing_required_input_named(tmp_path, name):
     mods = built_tree(tmp_path)
     rebuild_manifest(mods, leave_out=(name,))
@@ -314,7 +314,7 @@ def test_missing_required_input_named(tmp_path, name):
 
 def test_line_count_mismatch_named(tmp_path):
     mods = built_tree(tmp_path, js=f'{TS}extra = 1\n')
-    assert [p for p in problems(mods) if 'vscode-board/x.js: 3 lines for 1 in vscode-board/x.ts' in p]
+    assert [p for p in problems(mods) if 'cide-extension/x.js: 3 lines for 1 in cide-extension/x.ts' in p]
 
 
 def test_repo_is_fresh():

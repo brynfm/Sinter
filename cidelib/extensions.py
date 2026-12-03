@@ -19,8 +19,8 @@ from cidelib.config import Refusal, context_list_label, posix, read_json
 from cidelib.process import run_bounded, which_outside_start
 
 INSTALL, UPDATE, EXTRA = 'install', 'update', 'extra'
-INSTALLER = 'mods/vscode-board/install.py'
-OWN = {'cide.claude-board': ('mods/vscode-board', 'board'), 'cide.cide-look': ('mods/cide-look', 'look')}
+INSTALLER = 'mods/cide-extension/install.py'
+OWN = {'cide.claude-board': ('mods/cide-extension', 'board'), 'cide.cide-look': ('mods/cide-look', 'look')}
 KEPT = ('google.google-antigravity',)  # j215 spec D1 [22]: never offered for removal, never removed (casefold)
 INSTALL_TIMEOUT_SECONDS = 600  # CIDE's own: builds its .vsix, then installs it
 MARKETPLACE_TIMEOUT_SECONDS = 120  # a marketplace id: blocked egress must not hold an unattended install (j48 2b)
@@ -34,7 +34,7 @@ TMP_CODE_SERVER = TMP_CODE_SERVER_ROOT + '/bin/code-server'
 # A remote host's install: the look is a ui extension and its fonts are the system's, so both go on the computer that
 # draws the window (CIDE j397: installed only on the host, the theme never showed). Said by install and --apply.
 LOOK_ELSEWHERE = ('This is a remote host (VS Code Remote): the look (CIDE, JetBrains Mono) goes on the computer '
-                  'whose VS Code window you look at. There, in its CIDE clone: python mods/vscode-board/install.py '
+                  'whose VS Code window you look at. There, in its CIDE clone: python mods/cide-extension/install.py '
                   '--part look, then Developer: Reload Window; the look sets itself once.')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 _OWN_UID = object()  # safe_tmp_binary's default: this process's uid, None where there is none (Windows)

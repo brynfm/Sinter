@@ -22,13 +22,13 @@ type BoardAccount = import('../hooks/board').BoardAccount
 type FableGuard = import('../hooks/board').BoardFableGuard
 type TokensSummary = import('../hooks/board').TokensSummary
 type TestsStatus = import('../hooks/board').TestsStatus
-type AccountRequest = import('../../vscode-board/messages').AccountRequest
+type AccountRequest = import('../../cide-extension/messages').AccountRequest
 type Usage = import('../hooks/board').Usage
 type ModState = import('../hooks/board').ModState
 type RequestResult = import('../hooks/board').RequestResult
-type PageMessage = import('../../vscode-board/messages').PageMessage
-type ExtensionMessage = import('../../vscode-board/messages').ExtensionMessage
-type RequestPayload = import('../../vscode-board/messages').RequestPayload
+type PageMessage = import('../../cide-extension/messages').PageMessage
+type ExtensionMessage = import('../../cide-extension/messages').ExtensionMessage
+type RequestPayload = import('../../cide-extension/messages').RequestPayload
 type AskRef = Extract<PageMessage, { type: 'run' }>['ask']
 // The webview's saved state: the motion switch, folded spaces, and each keptChoice field.
 type PageState = { still?: boolean; folded?: string[]; [field: string]: unknown }
