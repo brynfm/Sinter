@@ -2026,6 +2026,9 @@
     }
   },
   "dropped": {
+    "design-systems": {
+      "why": "copies a design system's files into a project folder on the user's machine: chat has no project folder"
+    },
     "backup": {
       "why": "backs up a machine's projects and Claude Code's own files: a local job, nothing to protect in chat or a cloud session"
     },

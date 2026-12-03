@@ -234,6 +234,16 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "design-systems",
+      "budget_seconds": 20,
+      "paths": ["skills/design-systems/**"],
+      "inputs": ["mods/design-system/**", "mods/cide-look/fonts/**", "machines/**"],
+      "command": ["{python}", "-m", "pytest", "skills/design-systems/tests", "-q", "-p", "no:cacheprovider",
+                  "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "website-render",
       "budget_seconds": 35,
       "paths": ["skills/website/skill/website_render.py", "skills/website/tests/test_render.py"],
