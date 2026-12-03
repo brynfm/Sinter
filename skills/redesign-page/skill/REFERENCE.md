@@ -13,7 +13,7 @@ Detail for the [SKILL.md](SKILL.md) workflow. Read the section for the mode you'
 | Sidebar nav | `gui/config.py` → `NAV_ITEMS`; active state in `app.py` → `update_nav_active_state()` |
 | Interactivity | `gui/callbacks/<page>_callbacks.py` (or `gui/callbacks/<page>/*.py`) → `register_callbacks(app)` |
 | Shared CSS | `gui/assets/*.css` (Dash auto-loads ALL files here; no import/build needed) |
-| Token mirror | `gui/theme.py` (after bootstrap) |
+| Python values | `gui/design_tokens.py` (generated, adopted) and `gui/theme.py` (after bootstrap) |
 | Bootstrap theme | `gui/config.py` → `BOOTSTRAP_THEME = dbc.themes.DARKLY`, `PLOTLY_TEMPLATE` |
 
 Resolve the app root by finding the dir that contains `gui/` (normally
@@ -25,55 +25,68 @@ the app's own folder). `redesign/` is created as a sibling of `gui/`.
 
 ### Tokens (`gui/assets/tokens.css`)
 
-The single source of truth. Derived from today's navy/blue dark theme:
+The single source of truth. The names are a design system's (D1); the values below are
+placeholders. A design-systems system supplies the real ones: adopted, this file is
+generated (never hand-edit) and app-only additions go in `tokens.local.css`.
 
 ```css
 :root{
   /* surfaces */
-  --bg:#1a1a2e; --surface:#16213e; --surface-2:#2a2a4a;
-  /* borders */
-  --border:#2a2a4a; --border-weak:rgba(42,42,74,.5); --border-strong:#3a3a5a;
+  --surface-ground:#14161a; --surface-raised:#1d2025; --surface-sunken:#101215;
+  --surface-hover:#262a30; --surface-selected:#2f3a46;
+  /* lines */
+  --line:#2a2e34; --line-strong:#3c424a;
   /* text */
-  --text:#e0e0e0; --text-muted:#adb5bd; --text-disabled:#6c757d;
-  /* brand / status */
-  --primary:#0d6efd; --primary-hover:#0b5ed7; --primary-active:#0a58ca;
-  --success:#26A69A; --danger:#EF5350; --warning:#FF9800; --info:#00BCD4;
-  --live:#dc3545; --demo:#28a745;
-  /* radii */ --radius-sm:4px; --radius:8px; --radius-lg:12px;
-  /* elevation */ --shadow-strong:rgba(0,0,0,.5); --shadow-weak:rgba(0,0,0,.3);
-  /* spacing (aligns to Bootstrap .25rem step) */
-  --space-1:.25rem; --space-2:.5rem; --space-3:1rem; --space-4:1.5rem; --space-5:3rem;
-  /* type */ --fs-label:.875rem; --fs-small:.75rem; --fs-metric:1.5rem;
+  --text-strong:#f4f5f6; --text:#cfd2d6; --text-muted:#9a9fa6; --text-faint:#8a8e94;
+  /* accent / status, each with a tint for backgrounds */
+  --accent:#7fb2e0; --accent-tint:rgba(127,178,224,.14);
+  --warning:#e8c15f; --warning-tint:rgba(232,193,95,.14);
+  --danger:#ee6f62; --danger-tint:rgba(238,111,98,.14);
+  --success:#86c99a; --success-tint:rgba(134,201,154,.14);
+  /* type */
+  --font-body:system-ui, sans-serif; --font-mono:ui-monospace, monospace;
+  --weight-regular:400; --weight-bold:700; --line-height:1.45;
+  --font-size-1:.75rem; --font-size-2:.8125rem; --font-size-3:.875rem;
+  --font-size-4:1rem; --font-size-5:1.125rem;
+  /* spacing */
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px;
+  /* radii */
+  --radius-1:2px; --radius-2:4px;
+}
+[data-theme="light"]{
+  --surface-ground:#ffffff; --surface-raised:#f4f5f7; /* ...the colour tokens again, light values */
 }
 ```
 
 Keep the existing `--Dash-*` variables (consumed by Dash 4.x internals) and point
 them at these tokens.
 
-### Python mirror (`gui/theme.py`)
+### Python values (`gui/design_tokens.py`, `gui/theme.py`)
 
-For the places Dash needs raw values in Python. Keep in lockstep with `tokens.css`;
-each constant names its CSS var.
+For the places Dash needs raw values in Python. `design_tokens.py` is generated with
+`tokens.css` (one constant per token: `SURFACE_GROUND`, `FONT_SIZE_1`, ...); `theme.py`
+imports it and holds only what is the app's own, so there is no second copy to keep in step.
 
 ```python
-# gui/theme.py — Python mirror of assets/tokens.css. ONE place for values Dash needs
-# in Python (DataTable style_*, Plotly figures). Keep in lockstep with tokens.css.
-BG="#1a1a2e"; SURFACE="#16213e"; SURFACE_2="#2a2a4a"       # --bg / --surface / --surface-2
-BORDER="#2a2a4a"; TEXT="#e0e0e0"; TEXT_MUTED="#adb5bd"     # --border / --text / --text-muted
-PRIMARY="#0d6efd"; SUCCESS="#26A69A"; DANGER="#EF5350"
-WARNING="#FF9800"; INFO="#00BCD4"
-PLOTLY_TEMPLATE="plotly_dark"
+# gui/theme.py: the app's own Dash/Plotly parts, built from the generated design_tokens.
+from gui.design_tokens import (ACCENT, DANGER, LINE, SUCCESS, SURFACE_GROUND, SURFACE_RAISED,
+                               SURFACE_SELECTED, TEXT)
+PLOTLY_TEMPLATE = "plotly_dark"
 
 # DataTable: import these instead of hardcoding hex in every layout.
-TABLE_HEADER={"backgroundColor":SURFACE,"color":TEXT,"fontWeight":"bold","textAlign":"left"}
-TABLE_CELL={"backgroundColor":BG,"color":TEXT,"border":f"1px solid {BORDER}",
-            "textAlign":"left","padding":"8px"}
-TABLE_SELECTED=[{"if":{"state":"selected"},"backgroundColor":PRIMARY,"border":f"1px solid {PRIMARY}"}]
+TABLE_HEADER = {"backgroundColor": SURFACE_RAISED, "color": TEXT, "fontWeight": "bold", "textAlign": "left"}
+TABLE_CELL = {"backgroundColor": SURFACE_GROUND, "color": TEXT, "border": f"1px solid {LINE}",
+              "textAlign": "left", "padding": "8px"}
+TABLE_SELECTED = [{"if": {"state": "selected"}, "backgroundColor": SURFACE_SELECTED,
+                   "border": f"1px solid {ACCENT}"}]
 
-CHART_COLORS={  # moved from the app's config; it re-imports for back-compat
-  "series_up":SUCCESS,"series_down":DANGER, ...
+CHART_COLORS = {  # the app's chart roles, each a token
+    "series_up": SUCCESS, "series_down": DANGER, ...
 }
 ```
+
+Not adopted: write `theme.py` with the same names as module constants of its own
+(`SURFACE_GROUND = "#14161a"`), so adopting later changes only the import line.
 
 ### Component classes (shared CSS)
 
@@ -83,7 +96,7 @@ per-page file. Examples that already exist or should: `.surface-card` (card on
 `.section-header`. Name by role (`.metric-card`), NOT by page (`.data-page-box`).
 
 **Decision order when styling anything:** Bootstrap/dbc utility class → existing
-shared component class → new token in `tokens.css` (+ mirror) → new shared class →
+shared component class → new token in `tokens.css` (`tokens.local.css` when adopted) → new shared class →
 inline `style=` only for truly one-off geometry. Never a new CSS file per page.
 
 ---
@@ -93,9 +106,12 @@ inline `style=` only for truly one-off geometry. Never a new CSS file per page.
 Run once when `tokens.css`/`theme.py` are absent. "Bootstrap once, then incremental":
 establish the architecture now; migrate remaining Python hex page-by-page at merge time.
 
-1. Create `gui/assets/tokens.css` with the `:root` block above (extract any extra hex
-   actually used in `gui/assets/style.css` into a token first).
-2. Create `gui/theme.py` as above. Move `CHART_COLORS` out of `gui/config.py` into
+1. Adopted design system (`design_system.py check` finds `.claude/design-system.json`):
+   skip creating `tokens.css`; it is in `gui/assets` already. Not adopted: create
+   `gui/assets/tokens.css` with the `:root` block above, the D1 names (extract any extra
+   hex actually used in `gui/assets/style.css` into a token first).
+2. Adopted: create `gui/theme.py` importing `design_tokens`. Not adopted: create it with
+   the same names as its own constants. Move `CHART_COLORS` out of `gui/config.py` into
    `theme.py`; in `config.py` re-export (`from gui.theme import CHART_COLORS`) so
    existing imports keep working.
 3. Refactor `gui/assets/style.css` to consume `var(--token)` instead of inline hex
@@ -104,9 +120,9 @@ establish the architecture now; migrate remaining Python hex page-by-page at mer
 4. Leave the per-page `DataTable` hex for incremental migration: each page that gets
    merged switches its `style_header`/`style_cell`/`style_data_conditional` to
    `theme.TABLE_*`.
-5. Write an ADR (next number in `docs/adr/`, e.g. `0049-design-tokens-and-theme-mirror.md`):
-   decision = one token source (`tokens.css`) mirrored in `theme.py`; pages reuse shared
-   semantic classes; no per-page CSS. This matches the repo's ADR convention.
+5. Write an ADR if the repo keeps them (next number in `docs/adr/`): decision = one
+   token source (`tokens.css`) that `theme.py` builds from; pages reuse shared semantic
+   classes; no per-page CSS.
 6. Verify import: `python -c "import gui.config, gui.theme"`. Then continue to the
    requested mode.
 
@@ -165,12 +181,12 @@ Goal: a brief that makes Claude Design return an HTML mockup that is (a) on-pale
      shared component, or a dynamic id). Don't drop them.
 2. **Reconcile visuals (adapt-to-palette default).** For each colour/space/radius in the
    mockup, map to the nearest token. Only when the design needs something genuinely new,
-   add a token (`tokens.css` + `theme.py`). If the mockup is a wholesale reskin that
+   add a token (`tokens.local.css` when adopted, else `tokens.css`; Python values via `theme.py`). If the mockup is a wholesale reskin that
    would change global tokens, STOP and confirm with the user (show the token diff).
 3. **Write `MERGE_NOTES.md`** before editing code:
    - Component map: each HTML block → `dbc`/`html` component (table below).
    - Styling: which shared classes are reused; any new shared class (with its CSS);
-     any new tokens (with values + mirror entry).
+     any new tokens (with values, and the `theme.py` entry if Python needs it).
    - Files touched (layout; shared CSS/theme only if tokens/classes added; app.py +
      config.py only for a new page).
    - Preserved-id list (the must-survive set) and where each lands.

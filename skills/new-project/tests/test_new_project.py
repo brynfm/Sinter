@@ -92,10 +92,30 @@ def test_each_gitignore_exists():
 
 def test_steps_in_spec_order():
     text = skill_text()
-    marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', 'superpowers:brainstorming', 'stacks skill', 'languages.md', 'knowledge skill',
+    marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', 'superpowers:brainstorming', 'stacks skill', 'languages.md', '**Look:**', 'knowledge skill',
              '/sessions setup', 'walking skeleton', 'testing skill']  # j446: the stack before the language rule
     places = [text.index(mark) for mark in marks]
     assert places == sorted(places)
+
+
+def test_look_step_offers_family_cide_own_none():
+    text = skill_text()
+    step = text[text.index('4. **Look:**'):text.index('5. **Knowledge:**')]
+    for word in ('design_system.py', 'cide', 'new', 'none', 'adopt'):
+        assert word in step, word
+
+
+def test_step_numbers_referenced_exist():
+    text = skill_text()
+    steps = [int(number) for number in re.findall(r'^(\d+)\. ', text, re.MULTILINE)]
+    assert steps == list(range(0, 11))  # 0 = Survey
+    assert re.search(r'^4\. \*\*Look:\*\*', text, re.MULTILINE)
+    assert 'look (step 4' in text
+    mentions = re.findall(r'(?<!adopt )\b[Ss]teps? (\d+(?:-\d+)?(?:(?:, | and )\d+(?:-\d+)?)*)', text)
+    assert mentions
+    for mention in mentions:
+        for number in re.findall(r'\d+', mention):
+            assert 1 <= int(number) <= 10, mention
 
 
 def test_survey_offers_each_leftover_and_branches_three_ways():
