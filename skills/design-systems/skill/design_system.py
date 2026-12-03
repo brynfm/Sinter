@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # siblings import from
 import design_system_core as core  # noqa: E402
 
 # Sibling modules with register_commands(subparsers): each subparser sets run=fn(options, env) -> int.
-COMMAND_MODULES: tuple[str, ...] = ()
+COMMAND_MODULES: tuple[str, ...] = ('design_system_adopt',)
 
 
 def platform_list(manifest: dict) -> list[str]:
