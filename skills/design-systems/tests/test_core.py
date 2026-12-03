@@ -1,12 +1,14 @@
 """design_system_core: hashing, token names, manifest checks, verify, checkout detection."""
 import importlib.util
 import json
+import os
+import stat
 
 import pytest
 
 from conftest import REPO
 from design_system_core import (REQUIRED_TOKENS, Refused, content_hash, inside_cide_checkout, python_name,
-                                read_manifest, verify)
+                                read_manifest, verify, write_bytes)
 
 
 def test_content_hash_ignores_crlf():
@@ -71,3 +73,17 @@ def test_hash_matches_make_themes():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.content_hash(b'x\r\ny') == content_hash(b'x\r\ny')
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX file modes')
+def test_write_bytes_keeps_the_target_mode(tmp_path):
+    kept = tmp_path / 'CLAUDE.md'
+    kept.write_bytes(b'old')
+    kept.chmod(0o640)
+    write_bytes(kept, b'new')
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o640
+    umask = os.umask(0)
+    os.umask(umask)
+    fresh = tmp_path / 'fresh.txt'
+    write_bytes(fresh, b'x')
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o666 & ~umask

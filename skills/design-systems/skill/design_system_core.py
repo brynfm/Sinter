@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
@@ -229,12 +230,24 @@ def inside_cide_checkout(path: Path) -> bool:
                for candidate in (path, *path.parents))
 
 
+def _mode(path: Path) -> int:
+    """The target's own mode, else a new file's usual one: mkstemp makes 0600, which os.replace would keep."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        return 0o666 & ~umask
+
+
 def write_bytes(path: Path, data: bytes) -> None:
-    """Temp file in the same folder, then os.replace: a reader never sees half a file."""
+    """Temp file in the same folder, then os.replace: a reader never sees half a file; the mode is kept."""
+    mode = _mode(path)
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
     try:
         with os.fdopen(handle, 'wb') as stream:
             stream.write(data)
+        os.chmod(temp, mode)
         os.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)

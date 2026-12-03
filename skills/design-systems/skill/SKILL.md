@@ -11,9 +11,11 @@ Exit 0 ok, 1 `check` found drift, 2 refused or usage: stderr names the file or n
 Commands:
 - `list`: every system here, `<name> <version> <shipped|registered> <platforms> <ok|missing: path|changed: problem>`.
 - `show NAME`: version, platforms, guidance files to read first, font licence.
-- `adopt NAME [--platform P] [--to DIR | --to P=DIR] [--take-over] [--project ROOT]`: plan only; `--apply` writes.
-  Never overwrites a project file silently.
-- `check [--project ROOT]`: adopted files vs their release: `edited here`, `missing`, newer version.
+- `adopt NAME [--platform P ...] [--to DIR | --to P=DIR ...] [--take-over] [--project ROOT] [--apply]`: plan only;
+  `--apply` writes. Never overwrites a project file silently: a present one refuses; `--take-over` keeps it as
+  `<file>.pre-adopt`. Re-adopt keeps the earlier platforms and folders. Project root: nearest `.git`.
+- `check [--project ROOT]`: per adopted file `same`, `edited here`, `missing` (exit 1); the source newer, older or
+  missing here only warns.
 - `register NAME FOLDER`: add a private system; its folder stays where it is. `forget NAME`: drop it (folder kept).
 - `new NAME --to PATH [--from cide]`: start one from a shipped system. `release NAME`: record edits as a new version.
 
