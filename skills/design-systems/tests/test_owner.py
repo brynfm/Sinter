@@ -180,3 +180,70 @@ def test_release_refuses_a_dropped_required_token(tmp_path, env, shipped, cli):
     assert code == 2
     assert '--radius-2' in err
     assert (folder / MANIFEST).read_bytes() == before
+
+
+def test_release_refuses_a_python_file_missing_a_constant(tmp_path, env, shipped, cli):
+    folder = _start(env, tmp_path, cli)
+    python_file = folder / 'build' / 'design_tokens.py'
+    lines = python_file.read_text(encoding='utf-8').splitlines(keepends=True)
+    python_file.write_text(''.join(line for line in lines if not line.startswith('RADIUS_2 = ')), encoding='utf-8')
+    _set_version(folder, '0.2.0')
+    before = (folder / MANIFEST).read_bytes()
+    code, _, err = cli(env, 'release', 'acme')
+    assert code == 2
+    assert 'build/design_tokens.py' in err and 'RADIUS_2' in err
+    assert (folder / MANIFEST).read_bytes() == before
+
+
+def test_release_skips_system_litter_in_fonts(tmp_path, env, shipped, cli):
+    folder = _start(env, tmp_path, cli)
+    for litter in ('.DS_Store', 'Thumbs.db', 'desktop.ini'):
+        (folder / 'fonts' / litter).write_bytes(b'litter')
+    _set_version(folder, '0.2.0')
+    code, _, err = cli(env, 'release', 'acme')
+    assert code == 0, err
+    assert sorted(_manifest(folder)['fonts']['files']) == sorted(
+        f'fonts/{path.name}' for path in (shipped / 'cide' / 'fonts').iterdir())
+    assert verify(folder) == []
+
+
+def test_release_keeps_non_ascii_text_unescaped(tmp_path, env, shipped, cli):
+    folder = _start(env, tmp_path, cli)
+    data = _manifest(folder)
+    word = 'caf' + chr(0xe9)  # non-ASCII, kept out of the source
+    data.update(description=f'acme: {word} colours', version='0.2.0')
+    (folder / MANIFEST).write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    assert cli(env, 'release', 'acme')[0] == 0
+    text = (folder / MANIFEST).read_text(encoding='utf-8')
+    assert f'{word} colours' in text and 'u00e9' not in text
+
+
+def test_new_into_an_existing_empty_folder(tmp_path, env, shipped, cli):
+    folder = tmp_path / 'own' / 'acme'
+    folder.mkdir(parents=True)
+    assert cli(env, 'new', 'acme', '--to', str(folder))[0] == 0
+    assert verify(folder) == []
+
+
+def test_new_rollback_restores_the_empty_folder(tmp_path, env, shipped, cli, monkeypatch):
+    import design_system_core
+
+    def fail(*_):
+        raise OSError('disk full')
+    monkeypatch.setattr(design_system_core, 'write_machine_list', fail)
+    folder = tmp_path / 'own' / 'acme'
+    folder.mkdir(parents=True)
+    code, _, err = cli(env, 'new', 'acme', '--to', str(folder))
+    assert code == 2 and 'disk full' in err
+    assert folder.is_dir() and list(folder.iterdir()) == []
+    assert read_machine_list(env) == {}
+
+
+def test_new_to_a_file_refused(tmp_path, env, shipped, cli):
+    target = tmp_path / 'own' / 'afile'
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b'mine')
+    code, _, err = cli(env, 'new', 'acme', '--to', str(target))
+    assert code == 2 and 'afile' in err and 'Traceback' not in err
+    assert target.read_bytes() == b'mine'
+    assert read_machine_list(env) == {}

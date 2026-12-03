@@ -174,7 +174,7 @@ def read_manifest(folder: Path) -> dict:
     return data
 
 
-def _token_problem(platform: str, relative: str, text: str) -> str | None:
+def token_problem(platform: str, relative: str, text: str) -> str | None:
     if platform == 'web':
         missing = [token for token in REQUIRED_TOKENS
                    if not re.search(r'(?<![\w-])' + re.escape(token) + r'\s*:', text)]
@@ -182,6 +182,11 @@ def _token_problem(platform: str, relative: str, text: str) -> str | None:
         missing = [python_name(token) for token in REQUIRED_TOKENS
                    if not re.search(r'^' + re.escape(python_name(token)) + ' = ', text, re.MULTILINE)]
     return f'{relative}: lacks required token(s) {", ".join(missing)}' if missing else None
+
+
+def is_litter(name: str) -> bool:
+    """A file the OS drops in a folder (dotfiles, Thumbs.db, desktop.ini): never a font, never hashed."""
+    return name.startswith('.') or name.lower() in ('thumbs.db', 'desktop.ini')
 
 
 def verify(folder: Path) -> list[str]:
@@ -203,8 +208,8 @@ def verify(folder: Path) -> list[str]:
         if relative not in manifest['files']:
             problems.append(f'{relative}: the {platform} file is not listed in files')
         path = folder / relative
-        if path.is_file() and (problem := _token_problem(platform, relative,
-                                                         path.read_text(encoding='utf-8', errors='replace'))):
+        if path.is_file() and (problem := token_problem(platform, relative,
+                                                        path.read_text(encoding='utf-8', errors='replace'))):
             problems.append(problem)
     return problems
 

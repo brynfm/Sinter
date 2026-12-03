@@ -21,12 +21,12 @@ Commands:
   PATH is a new or empty folder outside CIDE.
 - `release NAME`: after editing its build files, raise `version` in `design-system.json`, then release: rehashes
   files and fonts, sets `released`. A file change with the same version, a lower version, or a dropped required token
-  refuses. CIDE's own is released by `mods/build/make_themes.py`.
+  refuses; adding or removing a font needs a version bump too. CIDE's own is released by `mods/build/make_themes.py`.
 
 Rules:
 - Adopted (`.claude/design-system.json` in the project): `show` it, read its guidance before styling; its tokens win.
 - Private systems: machine list only (`<config>/cide/design-systems.json`); never copied into CIDE, never a template
   for `new`.
 - Updates reach a project only by a deliberate re-adopt; `check` says when one is due.
-- Generated token files are never hand-edited: edit the source, then `release`.
+- A project's adopted copies are never hand-edited: change the system (its build files; CIDE's: palette.json), release, re-adopt.
 - claude.ai chat: no project folder to adopt into; not shipped there.
