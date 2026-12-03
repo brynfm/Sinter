@@ -30,20 +30,25 @@ For a NEW page, list the controls/data the user described instead.}}
 
 Dark theme. Use these as CSS custom properties so the colours map straight into my
 codebase — reference them with `var(--token)`, do not invent new hex unless a token is
-genuinely missing (call those out):
+genuinely missing (call those out). {{TOKENS — paste the `:root` block of
+`gui/assets/tokens.css` here (adopted design system: `design_system.py show <name>`, and
+its guidance), else the names below with the project's live values.}}
 
 ```css
 :root{
-  --bg:#1a1a2e; --surface:#16213e; --surface-2:#2a2a4a;
-  --border:#2a2a4a; --text:#e0e0e0; --text-muted:#adb5bd;
-  --primary:#0d6efd; --success:#26A69A; --danger:#EF5350;
-  --warning:#FF9800; --info:#00BCD4;
-  --radius:8px; --radius-lg:12px;
+  --surface-ground:...; --surface-raised:...; --surface-sunken:...;
+  --surface-hover:...; --surface-selected:...;
+  --line:...; --line-strong:...;
+  --text-strong:...; --text:...; --text-muted:...; --text-faint:...;
+  --accent:...; --accent-tint:...; --success:...; --warning:...; --danger:...;
+  --space-1:...; /* ... --space-6 */  --font-size-1:...; /* ... --font-size-5 */
+  --radius-1:...; --radius-2:...;
 }
 ```
 
-- App chrome: app background `--bg`, cards/panels on `--surface` with `--border`,
-  primary actions in `--primary`. Positive/up = `--success`, negative/down = `--danger`.
+- App chrome: app background `--surface-ground`, cards/panels on `--surface-raised` with
+  `--line`, primary actions in `--accent`. Positive/up = `--success`, negative/down =
+  `--danger`; tints (`--success-tint`, `--danger-tint`, ...) for status backgrounds.
 - Typography: clean sans-serif (system stack is fine). Generous spacing, clear hierarchy.
 - Icons: Bootstrap Icons (`<i class="bi bi-...">`) loaded from
   `https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css`.
