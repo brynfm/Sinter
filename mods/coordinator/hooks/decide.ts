@@ -269,7 +269,7 @@ export const decide = (inputs: Inputs): Decision => {
     })
     reasons.push({
       key: 'budget',
-      text: `today's usage share is spent (${worth}): a warning, the day runs on; pause only on the user's word or your own call`,
+      text: `today's usage share is spent (${worth}): a warning, the day runs on; pause only on the user's word`,
       sig: budget.date,
     })
   }
