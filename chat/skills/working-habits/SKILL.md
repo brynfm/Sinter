@@ -21,7 +21,8 @@ Defaults for any project. The user's own instructions, or the project's, win whe
   Lighter = fewer review rounds, never unverified claims.
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
 - Spend evenly: pick the method that does the job well at the lowest cost, never a costlier one because usage looks
-  plentiful.
+  plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
+  nor cheapen the model or effort.
 
 ## Values live in one place
 

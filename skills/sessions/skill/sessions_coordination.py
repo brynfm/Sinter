@@ -131,7 +131,7 @@ class Budget:
 
 def _spent_text(ledger: Budget, now: datetime, used: float | None = None) -> str | None:
     """The warning once today's share of the week is used; None while it is not, or the budget is off. A warning,
-    never a pause: the user or the coordinator pauses on purpose (j275, the user 2026-10-18). Every change that can
+    never a pause: only the user pauses, on purpose (j275, the user 2026-10-18). Every change that can
     spend the share says it: a reading, a new day, a shorter week, the board. `used`: today's used weighted across
     tracked accounts (sessions_day.weighted_used), else the ledger's own."""
     share, used = ledger.share, ledger.used if used is None else used

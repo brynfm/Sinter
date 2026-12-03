@@ -976,7 +976,7 @@ describe("today's usage share spent: a warning, the day runs on", () => {
     const [first, second] = ticks(spent([]), 2)
     expect(first.toasts).toEqual([{ title: 'Usage share spent', text: "1.1 days' worth used today: the day runs on." }])
     expect(first.wake?.map(r => r.text)).toEqual([
-      "today's usage share is spent (1.1 days' worth): a warning, the day runs on; pause only on the user's word or your own call",
+      "today's usage share is spent (1.1 days' worth): a warning, the day runs on; pause only on the user's word",
     ])
     expect(second.toasts).toEqual([])
     expect(second.wake).toBeNull()

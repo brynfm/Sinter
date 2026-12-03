@@ -351,7 +351,7 @@ def test_a_new_day_opened_while_todays_share_is_spent_runs_with_a_warning(tmp_pa
     capsys.readouterr()
     day(tmp_path, 'open', unlimited=True, now=at)
     assert capsys.readouterr().out == (f'Day open: normal day, 3 working at once, unlimited tasks. {SPENT[0].upper()}'
-                                       f'{SPENT[1:]}; a warning, the day runs on.\n')
+                                       f'{SPENT[1:]}.\n')
     assert not role(tmp_path).day.paused_at(at)
 
 

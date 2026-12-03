@@ -74,7 +74,7 @@ no `notify_when_idle`.
   what the reason says (`account`).
 - A session holds a place while busy, cleared, or user-prompted within `ACTIVE_MINUTES`. Off the plan:
   `sessions.py grant SESSION --count 0` takes back the rest and its plan items; not ready for `ACTIVE_MINUTES`; to run
-  nothing: `day pause`.
+  nothing: user's `day pause`.
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `grant
   SESSION --count 0`; leave it, they answer
   in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
