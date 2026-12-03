@@ -221,3 +221,55 @@ def test_claude_md_symlink_outside_refused(tmp_path, env, shipped, cli, project)
     assert 'CLAUDE.md' in err
     assert outside.read_bytes() == b'# elsewhere\n'
     assert not (project / 'assets').exists()
+
+
+def test_preexisting_identical_file_is_kept_on_readopt(env, shipped, cli, project):
+    font = project / 'assets' / 'fonts' / 'OFL.txt'
+    font.parent.mkdir(parents=True)
+    font.write_bytes((shipped / 'cide' / 'fonts' / 'OFL.txt').read_bytes())
+    assert adopt(cli, env, project, 'cide', '--platform', 'web', '--apply')[0] == 0
+    entries = {entry['path']: entry for entry in json.loads((project / RECORD).read_text(encoding='utf-8'))['files']}
+    assert entries['assets/fonts/OFL.txt'].get('preexisting') is True
+    assert 'preexisting' not in entries['assets/tokens.css']
+    code, out, err = adopt(cli, env, project, 'cide', '--platform', 'python', '--apply')
+    assert (code, err) == (0, '')
+    assert font.is_file()
+    assert not (project / 'assets' / 'tokens.css').exists()
+    assert 'kept (in the project before adopt): assets/fonts/OFL.txt' in out.splitlines()
+
+
+def test_plan_names_the_project_first(env, shipped, cli, project):
+    code, out, _ = adopt(cli, env, project, 'cide')
+    assert code == 0
+    assert out.splitlines()[0] == f'project: {project.resolve().as_posix()}'
+
+
+@pytest.mark.parametrize('args', [('adopt', 'cide', '--apply'), ('check',)], ids=['adopt', 'check'])
+def test_project_that_is_not_a_folder_refused(tmp_path, env, shipped, cli, args):
+    missing = tmp_path / 'nowhere'
+    code, _, err = cli(env, *args, '--project', str(missing))
+    assert code == 2
+    assert 'nowhere' in err and 'Traceback' not in err
+    assert not missing.exists()
+    afile = tmp_path / 'afile'
+    afile.write_text('x', encoding='utf-8')
+    code, _, err = cli(env, *args, '--project', str(afile))
+    assert code == 2 and 'afile' in err
+
+
+def test_registered_system_refused_inside_a_cide_checkout(tmp_path, env, shipped, sample, cli):
+    acme = tmp_path / 'own' / 'acme'
+    sample.rename(acme)
+    manifest = json.loads((acme / 'design-system.json').read_text(encoding='utf-8'))
+    manifest['name'] = 'acme'
+    (acme / 'design-system.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    assert cli(env, 'register', 'acme', str(acme))[0] == 0
+    checkout = tmp_path / 'checkout'
+    (checkout / 'cidelib').mkdir(parents=True)
+    (checkout / 'cide.py').write_text('', encoding='utf-8')
+    (checkout / '.git').mkdir()
+    code, _, err = cli(env, 'adopt', 'acme', '--project', str(checkout), '--apply')
+    assert code == 2
+    assert 'CIDE checkout' in err
+    assert not (checkout / RECORD).exists() and not (checkout / 'CLAUDE.md').exists()
+    assert cli(env, 'adopt', 'cide', '--project', str(checkout))[0] == 0

@@ -178,11 +178,16 @@ def content_hash(data: bytes) -> str:
     return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
 
 
-def manifest_text(root: Path, palette: dict, files: dict[str, str]) -> str:
+def font_hashes(root: Path) -> dict[str, str]:
+    """The fonts folder as the manifest lists it; OS litter skipped, the same rule as the skill's is_litter."""
+    litter = ('thumbs.db', 'desktop.ini')
+    return {f'fonts/{path.name}': content_hash(path.read_bytes()) for path in sorted((root / FONTS).glob('*'))
+            if path.is_file() and not path.name.startswith('.') and path.name.lower() not in litter}
+
+
+def manifest_text(root: Path, palette: dict, files: dict[str, str], fonts: dict[str, str]) -> str:
     system = palette['design-system']
     guidance = sorted(path.name for path in (root / DESIGN_SYSTEM / 'guidance').glob('*.md'))
-    fonts = {f'fonts/{path.name}': content_hash(path.read_bytes())
-             for path in sorted((root / FONTS).glob('*')) if path.is_file()}
     manifest = {
         'name': system['name'], 'version': system['version'], 'description': system['description'], 'shipped': True,
         'platforms': {'web': 'build/tokens.css', 'python': 'build/design_tokens.py'},
@@ -247,10 +252,11 @@ def outputs(root: Path) -> dict[str, str]:
 
 
 def design_system_outputs(root: Path, palette: dict) -> dict[str, str]:
-    """The design system's build files and manifest; refused when the build files changed under the same version."""
+    """The design system's build files and manifest; refused when build files or fonts changed under the same version."""
     build = {f'{DESIGN_SYSTEM}/build/tokens.css': tokens_css(palette),
              f'{DESIGN_SYSTEM}/build/design_tokens.py': design_tokens_py(palette)}
     files = {name.removeprefix(f'{DESIGN_SYSTEM}/'): content_hash(text.encode('utf-8')) for name, text in build.items()}
+    fonts = font_hashes(root)
     version = palette['design-system']['version']
     try:
         released = json.loads(read(root / DESIGN_SYSTEM / 'design-system.json'))
@@ -258,10 +264,13 @@ def design_system_outputs(root: Path, palette: dict) -> dict[str, str]:
         released = None
     except ValueError as error:
         raise Refused(f'{DESIGN_SYSTEM}/design-system.json: cannot read: {error}') from error
-    if isinstance(released, dict) and released.get('version') == version and released.get('files') != files:
-        raise Refused(f'design-system {palette["design-system"]["name"]}: build files changed but palette.json '
-                      f'design-system.version is still {version}: raise it')
-    return {f'{DESIGN_SYSTEM}/design-system.json': manifest_text(root, palette, files), **build}
+    if isinstance(released, dict) and released.get('version') == version:
+        released_fonts = released.get('fonts')
+        released_fonts = released_fonts.get('files') if isinstance(released_fonts, dict) else None
+        if released.get('files') != files or released_fonts != fonts:
+            raise Refused(f'design-system {palette["design-system"]["name"]}: build files or fonts changed but '
+                          f'palette.json design-system.version is still {version}: raise it')
+    return {f'{DESIGN_SYSTEM}/design-system.json': manifest_text(root, palette, files, fonts), **build}
 
 
 def main(argv: list[str] | None = None) -> int:

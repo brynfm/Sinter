@@ -31,10 +31,10 @@ def _hash_files(folder: Path, relatives) -> dict[str, str]:
 
 
 def _font_files(folder: Path, manifest: dict) -> list[str]:
-    """Every file under fonts/ (the licence included), as the manifest names them."""
+    """Every file under fonts/ (the licence included), as the manifest names them; system litter skipped."""
     fonts = folder / 'fonts'
-    return [path.relative_to(folder).as_posix() for path in fonts.rglob('*') if path.is_file()] \
-        if 'fonts' in manifest and fonts.is_dir() else []
+    return [path.relative_to(folder).as_posix() for path in fonts.rglob('*')
+            if path.is_file() and not core.is_litter(path.name)] if 'fonts' in manifest and fonts.is_dir() else []
 
 
 def _check_new(name: str, to: Path, from_name: str, env: Mapping[str, str]) -> Path:
@@ -75,7 +75,7 @@ def new_system(name: str, to: Path, from_name: str, env: Mapping[str, str]) -> P
         manifest['files'] = _hash_files(to, manifest['platforms'].values())
         if 'fonts' in manifest:
             manifest['fonts']['files'] = _hash_files(to, _font_files(to, manifest))
-        core.write_text(to / core.MANIFEST, json.dumps(manifest, indent=2) + '\n')
+        core.write_text(to / core.MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
         problems = core.verify(to)
         if problems:
             raise core.Refused(f'{to.as_posix()}: the copy does not verify: ' + '; '.join(problems))
@@ -111,8 +111,8 @@ def release(name: str, env: Mapping[str, str]) -> str:
         raise core.Refused(f'{name}: {", ".join(changed)} changed since release {released} but version is still '
                            f'{version}: raise version in {core.MANIFEST}, then release')
     problems = [problem for platform, relative in manifest['platforms'].items()
-                if (problem := core._token_problem(platform, relative,
-                                                   (folder / relative).read_text(encoding='utf-8', errors='replace')))]
+                if (problem := core.token_problem(platform, relative,
+                                                  (folder / relative).read_text(encoding='utf-8', errors='replace')))]
     if problems:
         raise core.Refused(f'{name}: ' + '; '.join(problems) + ': a design system keeps every required token')
     if not changed and version == released:
@@ -121,7 +121,7 @@ def release(name: str, env: Mapping[str, str]) -> str:
     if 'fonts' in manifest:
         manifest['fonts']['files'] = new_fonts
     manifest['released'] = version
-    core.write_text(folder / core.MANIFEST, json.dumps(manifest, indent=2) + '\n')
+    core.write_text(folder / core.MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
     return f'released {name} {version}'
 
 

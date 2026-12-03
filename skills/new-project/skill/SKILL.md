@@ -50,7 +50,8 @@ Steps for an empty folder, in order (no code: its branch below changes steps 1, 
 4. **Look:** a project with screens: adopt a design system: a family one (registered on this machine), CIDE's
    (`cide`), or its own started from CIDE's (`design_system.py new <name> --to <folder>`); none for a project
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
-   then `--apply` (`python3` where `python` is absent).
+   then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
+   `--to web=gui/assets --to python=gui`).
 5. **Knowledge:** the knowledge skill's setup mode (`knowledge.py setup`, then the project part).
 6. **Sessions:** `/sessions setup --user <name>` (needs the git repo from step 1), its project part drafted from
    CLAUDE.md and README; one session. The stack's `## Sessions` map: show it once; roles open as their work arrives

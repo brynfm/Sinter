@@ -30,18 +30,21 @@ HTML→Dash mapping table.
 
 ## Invocation & mode detection
 
-`/redesign-page <page>` (e.g. `home`, `reports`, a new name) — pick the mode by state:
+`/redesign-page <page>` (e.g. `home`, `reports`, a new name) — pick the mode by state.
+
+Every run (INIT-THEME, BRIEF, MERGE) starts with
+`python "$HOME/.claude/skills/design-systems/design_system.py" check` (`python3` where
+`python` is absent). It says `edited here`, `missing` or a newer source: tell the user
+before BRIEF or MERGE; never hand-edit the generated files.
 
 1. **INIT-THEME** — run first if `gui/assets/tokens.css` + `gui/theme.py` don't exist
-   yet (or on `/redesign-page --init-theme`). Start with
-   `python "$HOME/.claude/skills/design-systems/design_system.py" check`
-   (`python3` where `python` is absent).
+   yet (or on `/redesign-page --init-theme`).
    - Adopted (a design system in `.claude/design-system.json`): no `tokens.css`
      bootstrap. The system's `tokens.css` and `design_tokens.py` are already in the
      project (adopt with `--to web=gui/assets --to python=gui`). `gui/theme.py` imports
      `design_tokens` and keeps only the app's own parts (table styles, chart colours,
-     Plotly template). `check` drift (`edited here`, `missing`): tell the user, never
-     hand-edit the generated files.
+     Plotly template). `check` lists them elsewhere: re-adopt with those `--to` (moves
+     unedited copies).
    - Not adopted: bootstrap the token architecture once with the D1 token names, then
      continue. See [REFERENCE.md](REFERENCE.md) § Bootstrap.
 2. **BRIEF** — no `redesign/<page>/design.html` yet → write the brief.

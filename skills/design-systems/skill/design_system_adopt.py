@@ -212,6 +212,9 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
                take_over: bool, env: Mapping[str, str], today: str) -> AdoptPlan:
     """Every action and every refusal, nothing written; Refused lists all refusals at once."""
     kind, folder = core.find_source(name, env)
+    if kind == 'registered' and core.inside_cide_checkout(project):
+        raise core.Refused(f'{project.as_posix()} is inside a CIDE checkout: a registered (private) design system '
+                           'is never adopted into CIDE')
     manifest = core.read_manifest(folder)
     if problems := core.verify(folder):
         raise core.Refused(f"{name}'s files differ from its manifest: its owner runs release ("
@@ -231,7 +234,8 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
         seen.add(relative)
         target, data = project / relative, (folder / origin).read_bytes()
         digest = core.content_hash(data)
-        files.append({'path': relative, 'platform': platform, 'from': origin, 'sha256': digest})
+        entry = {'path': relative, 'platform': platform, 'from': origin, 'sha256': digest}
+        files.append(entry)
         if blocked := _blocked_by(project, relative):
             refusals.append(f'{blocked}: a file is where a folder must be (for {relative})')
             continue
@@ -241,6 +245,9 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
         present = core.content_hash(target.read_bytes()) if target.exists() else None
         # Unedited: the record's copy, or already the new source's bytes (a half-applied adopt run again).
         unedited = present in (digest, recorded.get(relative, {}).get('sha256'))
+        # Already the source's bytes but not adopt's: the project's own file, never removed by a later re-adopt.
+        if recorded.get(relative, {}).get('preexisting') or (present == digest and relative not in recorded):
+            entry['preexisting'] = True
         if present is not None and unedited and _read_only(target):
             refusals.append(f'{relative}: read-only: make it writable, then adopt again')
             continue
@@ -262,7 +269,9 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
         target = project / relative
         if relative in seen or not target.is_file():
             continue
-        if core.content_hash(target.read_bytes()) != entry['sha256']:
+        if entry.get('preexisting'):
+            plan.left.append(f'kept (in the project before adopt): {relative}')
+        elif core.content_hash(target.read_bytes()) != entry['sha256']:
             plan.left.append(f'left (edited here): {relative}')
         elif _read_only(target):
             refusals.append(f'{relative}: read-only: make it writable, then adopt again')
@@ -357,7 +366,12 @@ def check_project(project: Path, env: Mapping[str, str]) -> tuple[int, list[str]
 
 
 def _project(options: argparse.Namespace) -> Path:
-    return Path(options.project) if options.project else project_root(Path.cwd())
+    if not options.project:
+        return project_root(Path.cwd())
+    project = Path(options.project)
+    if not project.is_dir():
+        raise core.Refused(f'--project {project.as_posix()}: not an existing folder')
+    return project
 
 
 def run_adopt(options: argparse.Namespace, env: Mapping[str, str]) -> int:
@@ -368,7 +382,7 @@ def run_adopt(options: argparse.Namespace, env: Mapping[str, str]) -> int:
     destinations = parse_destinations(options.to or [], platforms)
     plan = plan_adopt(project, options.name, platforms, destinations, options.take_over, env,
                       date.today().isoformat())
-    print('\n'.join(plan.actions + plan.left))
+    print('\n'.join([f'project: {project.resolve().as_posix()}', *plan.actions, *plan.left]))
     if not options.apply:
         print('plan only: add --apply to write')
         return 0

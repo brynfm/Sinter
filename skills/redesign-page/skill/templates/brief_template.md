@@ -41,6 +41,8 @@ its guidance), else the names below with the project's live values.}}
   --line:...; --line-strong:...;
   --text-strong:...; --text:...; --text-muted:...; --text-faint:...;
   --accent:...; --accent-tint:...; --success:...; --warning:...; --danger:...;
+  --success-tint:...; --warning-tint:...; --danger-tint:...;
+  --font-body:...; --font-mono:...; --weight-regular:...; --weight-bold:...; --line-height:...;
   --space-1:...; /* ... --space-6 */  --font-size-1:...; /* ... --font-size-5 */
   --radius-1:...; --radius-2:...;
 }
