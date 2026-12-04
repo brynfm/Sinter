@@ -16,7 +16,7 @@ GRANT = {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7', 'granted'
          'procStart': str(START + 100)}
 UNTIL = '2026-10-06T23:00:00Z'  # three hours after NOW
 PAUSED = {**DAY, 'pausedUntil': UNTIL, 'pauseReason': 'Robin is playing'}
-SPENT = "today's usage share is spent (1.1 days' worth): a warning, the day runs on"
+SPENT = "today's usage share is spent (1.1 days' worth): a warning, the day runs on; usage never pauses work"
 
 
 def paced(root, day=DAY, grants=None):
@@ -364,7 +364,7 @@ def test_a_shorter_week_that_spends_todays_share_warns(tmp_path, capsys):
     ask(tmp_path, '1791316800000-0000', {'at': int(at.timestamp() * 1000), 'weekDays': 7})
     assert requests(tmp_path, capsys, now=at)[0]['said'] == (
         "Usage budget: a 7-day week, 14.3% a day; today's usage share is spent (1.1 days' worth): a warning, the day "
-        'runs on.')
+        'runs on; usage never pauses work.')
     assert not role(tmp_path).day.paused_at(at)
 
 
@@ -495,7 +495,7 @@ def test_week_days_set_the_budget_and_say_when_today_is_spent(tmp_path, capsys):
     replies = requests(tmp_path, capsys)
     assert [reply['said'] for reply in replies] == [
         "Usage budget: a 7-day week, 14.3% a day; today's usage share is spent (1.5 days' worth): a warning, the day "
-        'runs on.', 'Usage budget off.']
+        'runs on; usage never pauses work.', 'Usage budget off.']
     assert ledger(tmp_path)['weekDays'] == 0 and not role(tmp_path).day.paused_at(NOW)
 
 

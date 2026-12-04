@@ -156,7 +156,7 @@ In the side bar the header's gauges are controls: the day's limit and total (`âˆ
 total). The System fold holds the daily usage budget (`5 d` `7 d` `off`: a fifth or a seventh of the seven-day
 window a day, or none). Each click writes a request beside the page; the coordinator mod applies it within ten seconds
 (`sessions.py requests`), and the side bar says `pending` until it has. Once today's share is spent, the coordinator
-mod tells you and the coordinator once: a warning, the day runs on; only you or the coordinator pause it. Every
+mod tells you and the coordinator once: a warning, the day runs on; usage never pauses it. Every
 session's mod saves its usage reading for this in the project's sessions database (`sessions.py usage`).
 
 More than one Claude account: a switch to an account the board does not track shows a row to track it (with its
