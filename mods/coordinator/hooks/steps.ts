@@ -174,7 +174,7 @@ export async function budget($: EngineInterface, tick: Tick): Promise<number | u
     const worth = typeof reply.used === 'number' && typeof reply.budget === 'number' && reply.budget > 0
       ? `${(reply.used / reply.budget).toFixed(1)} days' worth`
       : `${String(reply.used)}% used`
-    await note($, `today's usage share spent (${worth}): a warning, the day runs on`)
+    await note($, `today's usage share spent (${worth}): a warning, the day runs on; usage never pauses work`)
   }
   return undefined
 }

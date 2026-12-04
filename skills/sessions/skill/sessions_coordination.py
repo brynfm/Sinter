@@ -139,7 +139,7 @@ def _spent_text(ledger: Budget, now: datetime, used: float | None = None) -> str
         return None
     # Halves up, as toFixed(1) in the mod and side bar: format rounds 1.25 to even, 1.2 against their 1.3.
     days = Decimal(used / share).quantize(Decimal('0.1'), ROUND_HALF_UP)
-    return f"today's usage share is spent ({days} days' worth): a warning, the day runs on"
+    return f"today's usage share is spent ({days} days' worth): a warning, the day runs on; usage never pauses work"
 
 
 def _percent(value: object) -> float | None:

@@ -257,7 +257,7 @@ export const decide = (inputs: Inputs): Decision => {
   const pausedUntil = day?.open && day.pausedUntil ? Date.parse(day.pausedUntil) : NaN
   const paused = now < pausedUntil
   // Today's share of the week spent (sessions.py budget): told once a day to the user and to the coordinator, as a
-  // warning; the day runs on (j275, the user 2026-10-18). Pausing is the user's word or the coordinator's call.
+  // warning; the day runs on (j275, the user 2026-10-18). Usage never pauses work (rules/budget.md, j253).
   const budget = board.budget
   if (day?.open && budget?.budget != null && budget.date && budget.usedToday >= budget.budget) {
     const worth = `${(budget.usedToday / budget.budget).toFixed(1)} days' worth` // as sessions.py's _spent_text
@@ -269,7 +269,7 @@ export const decide = (inputs: Inputs): Decision => {
     })
     reasons.push({
       key: 'budget',
-      text: `today's usage share is spent (${worth}): a warning, the day runs on; pause only on the user's word`,
+      text: `today's usage share is spent (${worth}): a warning, the day runs on; usage never pauses work`,
       sig: budget.date,
     })
   }
