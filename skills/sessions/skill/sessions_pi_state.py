@@ -18,13 +18,16 @@ import re
 import sys
 import time
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, State, process_creation_time, process_state
 from sessions_land_state import pid_view
+
+if TYPE_CHECKING:
+    from sessions_pi_local import LocalProvider
 
 STATE_ENV = 'CIDE_PI_STATE'
 TIERS = ('mechanical', 'bounded', 'hard')
@@ -111,6 +114,7 @@ class Budget:
 class Models:
     entries: dict[str, ModelEntry]
     budgets: dict[str, Budget]
+    local: dict[str, LocalProvider] = field(default_factory=dict)  # j272: local-model providers (sessions_pi_local)
 
 
 USD_KEYS = (('monthlyUsd', 'monthly_usd'), ('maxRunUsd', 'max_run_usd'))
@@ -197,13 +201,15 @@ def models_from(data: object) -> Models:
         raise ValueError('entries: not a list')
     if not isinstance(budgets, dict):
         raise ValueError('budgets: not an object')
+    from sessions_pi_local import local_from  # lazy: that module imports nothing from here
+    local = local_from(data.get('local', {}))
     entries: dict[str, ModelEntry] = {}
     for item in listed:
         entry = entry_from(item)
         if entry.name in entries:
             raise ValueError(f'{entry.name}: listed twice')
         entries[entry.name] = entry
-    return Models(entries, {provider: budget_from(provider, value) for provider, value in budgets.items()})
+    return Models(entries, {provider: budget_from(provider, value) for provider, value in budgets.items()}, local)
 
 
 def load_models(state: Path) -> Models:
@@ -223,6 +229,9 @@ def load_models(state: Path) -> Models:
 def save_models(state: Path, models: Models) -> None:
     data = {'entries': [entry_data(models.entries[name]) for name in sorted(models.entries)],
             'budgets': {provider: budget_data(models.budgets[provider]) for provider in sorted(models.budgets)}}
+    if models.local:
+        from sessions_pi_local import local_data  # lazy: that module imports nothing from here
+        data['local'] = local_data(models.local)
     _write_atomic(state / MODELS_FILE, json.dumps(data, indent=2) + '\n')
 
 
