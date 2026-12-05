@@ -68,6 +68,8 @@ NO_GIT = 'no git'  # the record's version when CIDE has neither a clone's commit
 CLAUDE, ANTIGRAVITY = 'claude', 'antigravity'  # harness: what CIDE installs into (j56)
 HARNESSES = (CLAUDE, ANTIGRAVITY)
 CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
+ONLY_ANTIGRAVITY = ('Only an Antigravity install is recorded here, so this plans for Antigravity. For Claude Code, '
+                    'pass --harness claude; to update Antigravity, --harness antigravity.')
 
 
 class Refusal(Exception):

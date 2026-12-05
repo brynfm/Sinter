@@ -221,6 +221,12 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
     made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
     try:
         choice = config.select_harness(getattr(args, 'harness', None), env)
+        if args.command == 'install' and not args.harness and choice.name == config.ANTIGRAVITY:
+            # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
+            if args.apply:
+                raise config.Refusal(config.ONLY_ANTIGRAVITY.replace('this plans for', 'an install with no --harness '
+                                                                     'would go to') + ' Nothing was written.')
+            choice = dataclasses.replace(choice, note=config.ONLY_ANTIGRAVITY)
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
         # final M5: rollback reads the record as bytes alone: a damaged one is what it may put back
