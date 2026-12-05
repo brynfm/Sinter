@@ -276,3 +276,15 @@ def test_adopt_sections_and_rules():
     for word in ('delete', 'reformat'):
         assert word not in before_never, word
         assert word in text[positions[-1]:], word
+
+
+def test_adopt_names_no_job_id():
+    # shipped text: an installed machine cannot resolve a job id
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    assert not re.search(r'\bj\d+\b', text)
+
+
+def test_adopt_sessions_always_set_up_and_unknown_running_state_asks_the_user():
+    text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
+    assert 'sessions (step 6) always, not on yes' in text
+    assert 'Running state unknown -> ask the user whether that session is still open before resuming it' in text
