@@ -482,7 +482,7 @@ def test_skill_points_at_merge_md():  # j219 task 11: SKILL.md at its cap; the m
     # the session-count rule by the shipped text (review I1: docs/ is owner-only); the notes only as evidence
     assert 'How many sessions a project keeps: `${CLAUDE_SKILL_DIR}/suggest.md`' in merge
     assert '`Core roles by style`' in merge and 'Core roles by style' in text('suggest.md')
-    assert 'Evidence, owner machine only' in merge
+    assert "Evidence: the owner's decision notes on session counts" in merge and 'docs/knowledge/' not in merge
     for words in ('`Merge proposal`', 'never applies', '--suggest', 'not listed', '`sessions.py list`', 'former:',
                   'manifest.json', 'relay', "user's own word"):
         assert words in merge
