@@ -1,0 +1,123 @@
+# Design phase
+
+Step 2 of new-project, read when the phase starts and again after any compaction or in a new session (SKILL.md is re-attached, this file is not). Output: one design document, `docs/design/design.md`, built to the outline in `templates/design.md` beside this file. Steps 3-10 start only after the user's yes on it.
+
+Do not invoke the brainstorming skill: its gate ends in a plan and its spec path is its own. Brainstorming and grilling are sources of the method (Method), never run as skills here.
+
+Place: the survey settled the code name; step 1 made the scaffold and copied any brought document; the knowledge core ran; then this phase.
+
+## Inputs
+
+One mechanism for every input: the user's idea in their words, a brought document, or notes and a brief.
+- Pick the outline for the chosen depth (Depth). Sections the input covers: played back, one screen, for the user to confirm or correct. Sections it does not cover and contradictions: gaps.
+- The input covers a section = it answers it, not only mentions it. Treat the input's silence as open, never as agreement.
+- Gaps: ranked by build impact, asked one at a time, never re-ask what the input answers. Gaps are measured against the chosen depth's outline: uncovered sections are gaps; sections of a deeper outline are not.
+- User says "enough": the remaining sections go to Open questions.
+- A brought document: Brought document. Reading it (PDF by page ranges, DOCX via `docx_text.py` beside this file, text whole; part by part when long) is SKILL.md step 2.
+
+## Depth
+
+- Claude recommends a depth by kind in one line, for an idea and a brought document alike. A document's length is evidence, never the rule. The user picks and may switch at any time.
+- full: a game; a product others use; several feature areas.
+- one page: a tool for the user or a small team; a script; a document or media job.
+- companion: the user brought a design document (Brought document). Its depth is the companion outline; the user may still ask for the full outline or the one page.
+- Floor: one page. No skip for a new project: setup reads names, scope and How from the document.
+- Existing repo or adopt: offered, skippable.
+- Depth lives in the status line under the title, `Status: draft (<depth>), section <k> of <n>`, with `<depth>` = `full`, `one page` or `companion`. Update it after each section. Resume reads it there; no separate depth comment.
+
+## Size and pace
+
+- At the start, say the chosen depth's expected size: full about 30 questions, about 60 minutes; one page: one draft and one correcting reply, about 10 minutes (estimate 2026-12-05, unmeasured: the dry run replaces it). Replace the estimate with the dated measurement when the dry run has one.
+- Each question carries "section k of n".
+- The user may answer "Take your recommendations for this section": that one reply settles every open point of that section with Claude's recommended answers, marked as such in the document.
+- one page = draft then confirm: draft the whole page from the user's first message and any brought document, recommended answers marked; the user corrects in one reply; ask more only where a correction leaves a contradiction.
+
+## Method
+
+Full depth:
+- Flow from brainstorming (context, one question at a time, approaches where a real choice exists) at grilling depth: each question carries Claude's recommended answer and its reason in one line. Follow each answer's branches until nothing the first build or setup depends on is open.
+- Rounds on the user's word: grilling through the Skill tool when it is listed, else the user types `/grilling`. In claude.ai chat: Claude asks the section's open points as one numbered round.
+- Start at In one line and What it is. Ask the product name after What and who, with one plain line on why there are two names (Names). Names stays first in the document.
+- Write to the file section by section as each settles; update the status line each time (Resume).
+- Never invent. No answer = a line in Open questions.
+- Kind words per section. Game: pillars, core loop, mechanics, content, progression, art direction, audio, UI. App or tool: problem, flows, look. No code: deliverables, audience, format, sources.
+- Work system or deployment: project-analysis is this phase (need, options, decision). `design.md` is the one-page outline, each section citing the analysis's section; setup reads `design.md` as for any project.
+- Features by area: an area is a part one building session owns. Per feature: what the user does and sees; must or later.
+- Scope: the first build is the smallest thing the user can try (step 8's walking skeleton). Later work as groups; no dates, no effort.
+- How: where it runs (decides the language), stack leaning or "the stacks skill picks", data kept and where, outside services and accounts, how it reaches people, how we know it works (checks the user can see).
+
+one page: the draft-then-confirm flow (Size and pace). companion: Brought document.
+
+At the end of every depth: Claude's own pass for contradictions across sections, before End of phase.
+
+## Output
+
+- The design document is text for people (the user, colleagues, a friend): plain words, nothing the reader must decode. Never: "not X but Y" contrasts; em dashes as connectors; a bold label on every list item; staged openers. Run the humanizer skill on it when it is a page or more.
+- Claude reads the same file in later steps: no terse copy, no second wording elsewhere.
+- The title line is `# <Product name>`; a working title is allowed, marked so.
+- Template: `templates/design.md` beside this file holds three outlines marked `<!-- outline: full|one page|companion -->`. Keep the chosen one, delete the other two and every comment. Fill the title and status line first.
+- Until step 8 moves the product name into one code source, the document's Names section is its only source.
+
+## Names
+
+Every new project has a code name and a product name, two separate words, both settled in the document's Names section.
+- Code name: neutral (says nothing of the product's name, genre or features); short; lowercase ASCII letters and digits, starting with a letter. The same word, in the stack's case convention (PascalCase for modules, upper case for the env var prefix), is the folder, repo, package, module, env var prefix and session name.
+- Offer a few unrelated candidates; the user's own scheme (numbering, a theme) wins. Checked against the stack's registry at step 3 and re-asked only on a clash. A code-name change is a planned job; a folder rename goes through the sessions skill's rename-project.
+- Product name: what people see. A working title is allowed, marked so; it changes freely.
+- Where each is used: the code name in the project folder, repo, packages, modules, namespaces, executables, file names, env vars, config keys, data, cache and log folders, session names and board label, CLAUDE.md title and Names, doc file names. The product name in one source (the document's Names until step 8, then one source in the code: the stack's display-name setting, else one constant or string resource) read by the UI, window title, installer display name and about box; plus the README title and first line, the document title, `docs/project-overview.md` first line, site, store pages and release notes.
+- Never: the product name in a file, folder, module, identifier, env var or config key name, or typed in code outside its source. The design document's file name is fixed: `docs/design/design.md`.
+- CLAUDE.md `## Names` holds the code name and a pointer to the product name's source; never a copy of the product name.
+- Product rename: a rename changes the code source, the README, and the design document's Names and title; nothing else is renamed. Also the `docs/project-overview.md` first line and people pages (site, store); grep living people docs for the old name; one `knowledge.py decide` note. No file, folder, module, env var, session or repo is renamed.
+- Adopt: code name = the name the code uses now; product name = what users see now; one word today is fine. Nothing renamed.
+
+## Brought document
+
+- The user's document stays the authority on intent and is never edited, here or by any later step. It sits at `docs/design/source/<its name>` after step 1.
+- `docs/design/design.md` is the companion, outline `companion`: Names (as the sources give them, or the pair agreed now); Source map (each source document's path and its sections, one line each); Playback summary; Gap answers, each citing its source section; How, filled only where the source is silent and "see" plus the source section elsewhere; Changes since (what differs from the sources after the playback).
+- When `docs/design/design.md` already exists and is the user's own (an adopted repo, or a brought document at that path): never overwrite it. The companion goes to `docs/design/companion.md`, same outline, and every later mention of the design document means that path.
+- Later changes to the product go to the companion's Changes since, never into the source.
+- Full depth on a brought source: the independent review reads the companion and the cited source sections, never the whole source again.
+
+## Confidential
+
+When step 1's source is gitignored, or the user calls the idea confidential:
+- `design.md` (and the companion, and `design.html` once rendered) are gitignored beside the source by default, before any commit; their paths recorded in CLAUDE.md.
+- Committed only on the user's yes. Setup reads them locally.
+- CLAUDE.md and README lines drawn from the document are shown to the user before their commit.
+- The v1 decision note names the path only, never the content.
+- Data the product keeps and that is confidential: the private-data skill, named at step 3.
+
+## End of phase
+
+1. Claude's own pass for contradictions across sections.
+2. Review. The one-screen playback and the user's yes are the document's review: it is the user's own intent, not a spec under the working-with-the-user rule's independent review. Full depth adds one independent review through the agents table's spec-review row; on a brought source it reads the companion and the cited source sections. A surface without an Agent tool (claude.ai chat): Claude's own separate review pass, said so. One page: no agent review. Findings are asked as gaps; the user decides.
+3. Playback on one screen: each heading with one line. Wait for the user's yes. Then the status line reads `Status: v1 agreed <date>`.
+4. `knowledge.py decide`: one note, decision = the document at v1 at its path. Answers given inside the phase live in the document, not in notes. Later changes: a note each. Chat: no note (no knowledge store); the status line records the yes.
+5. CLAUDE.md "What it is" and `## Names`, README title and one line: written from the document (confidential: shown first, Confidential).
+6. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, CLAUDE.md, README.md, `.gitignore`. Give the user a markdown link to the document.
+
+## Resume
+
+- Trigger: `docs/design/design.md` holds a line starting exactly `Status: draft (` or `Status: v1 agreed`, and `.claude/rules/sessions.md` is absent. Any other `Status:` line (an adopted repo's own document) is not a setup draft: no resume.
+- `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, and continue at the first open section. Do not re-ask what the document answers.
+- `Status: v1 agreed`: setup from step 3. Each step checks its own output first and skips what is done.
+- Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.
+
+## Setup reads the document
+
+Setup reads the file, never the chat. Each step names the section it reads. The table names the full outline's sections.
+
+| Step | Reads |
+|---|---|
+| 1 Scaffold | How: the `.gitignore` kind. Kind unknown at step 1: step 3 completes it |
+| 3 Stack | How: where it runs, stack leaning, data kept, how it reaches people. Writes the pick back into How. Code-name registry check |
+| Skills named in setup | How and kind: design-systems (screens), website (a site), private-data (confidential data), production-change (a deployment), a security audit plan (data, accounts, services) |
+| 4 Look | Look and feel; none when the product has no screens. Writes the design system back into Look and feel |
+| 5 Knowledge project part | one row: `docs/design/` (what, who, scope, names; will NOT answer: current behaviour) |
+| 6 Sessions | Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing; "with work now" is kept); stack roles; the coordinator's project part; starter prompts cite sections; the project manager's prompt names the document |
+| 7 Backup | How: data kept |
+| 8 First plan | Scope: first build; How: how we know it works becomes the gates; the product name moves into one code source |
+
+A section the chosen outline lacks: one page -> First build / Must-do features / How; companion -> the source section its Source map names. Picks are written back: one page -> How; companion -> Changes since; never the source. Steps never edit the brought document.
+
+The setup session writes the document until step 10 (picks from steps 3 and 4 written back, committed again); then the project manager.

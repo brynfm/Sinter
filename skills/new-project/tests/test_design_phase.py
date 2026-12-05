@@ -1,0 +1,86 @@
+"""design-phase.md: the new-project design phase flow. Marks pin what a person relies on (headings, rules, refusals)."""
+import re
+from pathlib import Path
+
+TEXT_PATH = Path(__file__).resolve().parent.parent / 'skill' / 'design-phase.md'
+HEADINGS = ['# Design phase', '## Inputs', '## Depth', '## Size and pace', '## Method', '## Output', '## Names',
+            '## Brought document', '## Confidential', '## End of phase', '## Resume', '## Setup reads the document']
+
+
+def text() -> str:
+    return TEXT_PATH.read_text(encoding='utf-8')
+
+
+def section(heading: str) -> str:
+    """Flattened text from `heading` to the next `## ` heading."""
+    body = text().split(f'\n{heading}\n', 1)[1] if heading != HEADINGS[0] else text().split(f'{heading}\n', 1)[1]
+    return ' '.join(re.split(r'^## .*$', body, maxsplit=1, flags=re.M)[0].split())
+
+
+def assert_marks(heading: str, marks: tuple[str, ...]) -> None:
+    body = section(heading)
+    missing = [mark for mark in marks if mark not in body]
+    assert not missing, f'{heading}: missing {missing}'
+
+
+def test_sections_in_order():
+    assert re.findall(r'^#{1,2} .*$', text(), re.M) == HEADINGS
+
+
+def test_the_brainstorming_skill_is_not_invoked():
+    assert_marks('# Design phase', ('Do not invoke the brainstorming skill',))
+
+
+def test_depth_is_the_users_choice_floored_and_kept_in_the_status_line():
+    assert_marks('## Depth', ('Floor: one page', 'Existing repo or adopt: offered, skippable',
+                              'Status: draft (<depth>), section <k> of <n>'))
+
+
+def test_inputs_are_played_back_and_uncovered_sections_asked():
+    assert_marks('## Inputs', ('uncovered sections are gaps',))
+
+
+def test_size_and_pace_keep_the_phase_short():
+    assert_marks('## Size and pace', ('"Take your recommendations for this section"', 'unmeasured'))
+
+
+def test_method_asks_with_recommended_answers_and_never_invents():
+    assert_marks('## Method', ('one question at a time', 'Never invent', 'project-analysis is this phase'))
+
+
+def test_output_is_plain_text_for_people_with_no_second_copy():
+    assert_marks('## Output', ('for people', 'humanizer', 'no terse copy'))
+
+
+def test_names_rule_keeps_the_product_name_out_of_files():
+    assert_marks('## Names', ('lowercase ASCII letters and digits, starting with a letter',
+                              'Never: the product name in a file, folder, module, identifier, env var or config key name',
+                              'Product rename'))
+
+
+def test_a_brought_document_gets_a_companion_and_is_never_edited():
+    assert_marks('## Brought document', ('never edited', '`docs/design/companion.md`'))
+
+
+def test_confidential_design_documents_stay_out_of_git():
+    assert_marks('## Confidential', ('gitignored beside the source', 'before any commit'))
+
+
+def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
+    assert_marks('## End of phase', ("the user's yes", '`knowledge.py decide`', 'Later changes: a note each',
+                                     'Chat: no note'))
+
+
+def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
+    assert_marks('## Resume', ('first open section', 'never overwrite an existing `docs/design/design.md`',
+                               'Status: draft (', 'Status: v1 agreed'))
+
+
+def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
+    assert_marks('## Setup reads the document', ('never the chat', 'the source section its Source map names',
+                                                 'never the source'))
+
+
+def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():
+    assert not re.search(r'\bj\d+\b|://|[A-Za-z]:[\\/]|/home/|Users/', text())
+    assert '${CLAUDE_SKILL_DIR}' not in text()

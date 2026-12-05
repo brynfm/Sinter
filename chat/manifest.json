@@ -790,6 +790,11 @@
           "source": "skills/new-project/skill/adopt.md",
           "action": "drop",
           "why": "adopting a project made without CIDE needs the sessions script and repo access: chat has neither"
+        },
+        {
+          "source": "skills/new-project/skill/design-phase.md",
+          "action": "drop",
+          "why": "names CIDE's session, decision-note and review-agent machinery; the chat variant's step 1 carries the phase in chat form"
         }
       ],
       "project_files": {
