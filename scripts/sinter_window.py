@@ -536,11 +536,10 @@ def preconditions(roots: Roots, env: Mapping[str, str]) -> list[Blocker]:
         own = own_pids(procs, os.getpid())
         blockers += [Blocker(text, True) for text in ancestor_apps(procs, os.getpid())]
         blockers += [Blocker(text, True) for text in quiet_blockers(roots, procs, own, env=env)]
-    held = _holding(roots, Path.cwd())
-    if held is not None:  # the shell is an exempt ancestor and Windows lists no cwd: this is the only check
-        blockers.append(Blocker(f'this terminal works in {held}: run from a folder outside the checkout and the state '
-                                'folders', False))
-    if _under(Path(sys.executable).resolve(), roots.checkout):
+    # the shell is an exempt ancestor and Windows lists no cwd: this is the only cwd check
+    blockers += [Blocker(text, False) for text in cwd_blockers(roots)]
+    python = Path(sys.executable).resolve()
+    if _under(python, roots.checkout) or _under(python, roots.checkout.resolve()):  # a linked checkout too (W1-r3)
         blockers.append(Blocker(f'Python runs from inside the checkout ({sys.executable}): use one installed '
                                 'outside it', False))
     blockers += [Blocker(text, False) for text in held_dones(roots.claude)]
@@ -596,6 +595,28 @@ def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+RECORD_TEXTS = ('stamp', 'checkout', 'new_checkout')  # window.json fields that must be text
+RECORD_OPTIONAL_TEXTS = ('answer', 'machine', 'rehearse')  # text or null
+
+
+def _checked(record: Any, path: Path) -> dict[str, Any]:
+    """Every field the window reads has its type, else ValueError: refused, never a traceback (W1-r1)."""
+    if not isinstance(record, dict):
+        raise ValueError(f'{path} holds no object')
+    wrong = [key for key in RECORD_TEXTS if not isinstance(record.get(key), str)]
+    wrong += [key for key in RECORD_OPTIONAL_TEXTS if not isinstance(record.get(key), (str, type(None)))]
+    marks = record.get('marks')
+    if not (isinstance(marks, dict) and all(isinstance(each, dict) and all(isinstance(time, str)
+                                                                          for time in each.values())
+                                            for each in marks.values())):
+        wrong.append('marks')
+    if not isinstance(record.get('data'), dict):
+        wrong.append('data')
+    if wrong:
+        raise ValueError(f'{path}: wrong type in {", ".join(wrong)}')
+    return record
+
+
 class Window:
     """`<claude>/sinter-migration/<stamp>/window.json`: {stamp, checkout, new_checkout, answer, marks, data}."""
 
@@ -608,10 +629,7 @@ class Window:
         """The stamp's record, read when present, else a new one (written at its first mark)."""
         path = roots.stamp_folder(stamp) / WINDOW_FILE
         if path.is_file():
-            record = json.loads(path.read_text(encoding='utf-8'))
-            if not isinstance(record, dict):
-                raise ValueError(f'{path} holds no object')
-            return cls(path, record)
+            return cls(path, _checked(json.loads(path.read_text(encoding='utf-8')), path))
         return cls(path, {'stamp': stamp, 'checkout': str(roots.checkout), 'new_checkout': str(roots.new_checkout),
                           'answer': None, 'marks': {}, 'data': {}})
 
@@ -666,9 +684,15 @@ def _new_stamp(roots: Roots) -> str:
     return stamp
 
 
-def _holding(roots: Roots, here: Path) -> Path | None:
-    """The checkout or state folder `here` lies in, if any: a cwd there holds it (Windows cannot move it)."""
-    return next((folder for folder in (roots.checkout, *roots.state_folders()) if _under(here, folder)), None)
+def cwd_blockers(roots: Roots) -> list[str]:
+    """This terminal's folder: gone (W1-r4), or inside the checkout or a state folder (Windows cannot move it then)."""
+    try:
+        here = Path.cwd()
+    except OSError as error:
+        return [f"this terminal's folder is gone ({error}): run from an existing folder outside the checkout"]
+    held = next((folder for folder in (roots.checkout, *roots.state_folders()) if _under(here, folder)), None)
+    return [] if held is None else [f'this terminal works in {held}: run from a folder outside the checkout and the '
+                                    'state folders']
 
 
 def _rerun_line(roots: Roots, stamp: str) -> str:
@@ -682,10 +706,9 @@ def _first_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     if not (roots.checkout / '.git').exists():
         print(f'Refused: {roots.checkout} is not a git checkout. Nothing changed.')
         return 1
-    held = _holding(roots, Path.cwd())
-    if held is not None:
-        print(f'Refused: this terminal works in {held}; run from a folder outside the checkout and the state '
-              'folders. Nothing changed.')
+    held = cwd_blockers(roots)
+    if held:
+        print(f'Refused: {held[0]}. Nothing changed.')
         return 1
     stamp = _new_stamp(roots)
     window = Window.at(roots, stamp)
@@ -721,7 +744,7 @@ def _stamp_run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         print(f'Refused: no window record at {path} and no --checkout. Nothing changed.')
         return 1
     roots = Roots.from_env(env, Path(args.checkout or recorded))
-    window = Window.at(roots, args.stamp)
+    window = window if path.is_file() else Window.at(roots, args.stamp)  # read once: checked above
     if Path(__file__).resolve().parent != roots.stamp_folder(args.stamp).resolve():
         print(f'Refused: a rerun or rollback runs the copy in the stamp folder, not {Path(__file__)}. Nothing '
               'changed. Run:')

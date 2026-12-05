@@ -569,3 +569,61 @@ def test_full_tier_reads_the_tests_dir_env(tmp_path):
     (folder / 'runs.jsonl').write_text(json.dumps(line) + '\n', encoding='utf-8')
     assert not sw.full_tier_passed(claude, 'abc', env={})
     assert sw.full_tier_passed(claude, 'abc', env={'CIDE_TESTS_DIR': str(elsewhere)})
+
+
+# -- W1 re-review minors -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('field,value', [('checkout', 5), ('marks', []), ('answer', 3), ('data', 'x'),
+                                         ('marks', {'F1': {'before': 1}})])
+def test_window_record_with_a_wrong_type_is_refused(field, value, fake, capsys):
+    as_stamp_copy(fake)
+    window = sw.Window.at(fake.roots, STAMP)
+    window.mark('F0', 'before')
+    record = json.loads(window.path.read_text(encoding='utf-8'))
+    record[field] = value
+    window.path.write_text(json.dumps(record), encoding='utf-8')
+    text = window.path.read_text(encoding='utf-8')
+    for extra in ((), ('--rollback',)):
+        code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), *extra], fake.env)
+        out = capsys.readouterr().out
+        assert code == 1 and f'Refused: window record unreadable: {window.path}. Nothing changed.' in out, out
+    assert window.path.read_text(encoding='utf-8') == text
+
+
+def test_rollback_from_the_wrong_folder_is_refused_before_any_mark(fake, capsys):
+    record = fake.roots.stamp_folder(STAMP) / 'window.json'
+    code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), '--rollback'], fake.env)
+    assert code == 1 and 'Refused' in capsys.readouterr().out and not record.exists()
+    window = sw.Window.at(fake.roots, STAMP)
+    window.mark('F2', 'before')
+    text = record.read_text(encoding='utf-8')
+    code = sw.main(['--stamp', STAMP, '--checkout', str(fake.checkout), '--rollback'], fake.env)
+    assert code == 1 and 'Refused' in capsys.readouterr().out and record.read_text(encoding='utf-8') == text
+
+
+def test_python_inside_the_checkout_through_a_link_blocks(fake, monkeypatch, tmp_path):
+    link = tmp_path / 'link'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(fake.checkout.parent), str(link))
+    else:
+        link.symlink_to(fake.checkout.parent, target_is_directory=True)
+    try:
+        roots = sw.Roots.from_env(fake.env, link / 'CIDE')
+        monkeypatch.setattr(sys, 'executable', str(fake.checkout / '.venv' / 'Scripts' / 'python.exe'))
+        texts = [blocker.text for blocker in sw.preconditions(roots, fake.env)]
+        assert any('Python runs from inside the checkout' in text for text in texts), texts
+    finally:
+        os.unlink(link) if sys.platform != 'win32' else os.rmdir(link)
+
+
+def test_deleted_cwd_is_a_listed_blocker(fake, monkeypatch, capsys):
+    def gone(cls):
+        raise FileNotFoundError(2, 'No such folder')
+
+    monkeypatch.setattr(Path, 'cwd', classmethod(gone))
+    texts = [blocker.text for blocker in sw.preconditions(fake.roots, fake.env)]
+    assert len(texts) == 1 and "this terminal's folder is gone" in texts[0], texts
+    assert sw.main(['--checkout', str(fake.checkout)], fake.env) == 1
+    assert "this terminal's folder is gone" in capsys.readouterr().out
