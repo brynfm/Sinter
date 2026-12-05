@@ -24,7 +24,7 @@ Runs after step 6: `register` is refused before setup.
 - Running: user names it with `/rename` in its tab, pastes a register prompt (`sessions.py register --note "<part>"`). Prompt given to the user; never typed into another session.
 - Closed: resume with the printed command in the printed folder, then register; or leave it closed.
 - Workspace style: a session of an inner repo registers to that repo's own board (`sessions.py check` flags it) -> leave it closed; its title only informs roles.
-- Merges (`merge.md`): only between registered sessions, dry run first.
+- Merges (the sessions skill's `merge.md`): only between registered sessions, dry run first.
 - `sessions.py adopt`: only a registered closed session.
 
 ## Apply
@@ -40,4 +40,5 @@ One list shown; each item on yes, except sessions (step 6) always, not on yes: o
 - Move, rename, reformat or delete code.
 - Touch other agents' rule files (`AGENTS.md`, `.cursor/rules`, `GEMINI.md`, `.github/copilot-instructions.md`) beyond reading them.
 - Delete a transcript.
+- Read a transcript's messages: title, date, size and folder only; a session with no title is picked by date, size, folder, or left closed.
 - Act in another session's window: give the user a prompt to paste.

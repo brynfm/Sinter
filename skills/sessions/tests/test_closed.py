@@ -254,3 +254,39 @@ def test_closed_with_foreign_records_says_running_unknown(claude, tmp_path, caps
     write_record(claude, 100, SID_B, pidDomain='win32:some-other-pc', cwd=str(folder))
     code, out = run_closed(claude, capsys)
     assert code == 0 and SID_A in out and UNKNOWN in out
+
+
+def test_resume_names_the_folder_the_session_started_in(claude, app):
+    inner = app / 'infra' / 'vm'
+    (inner / 'src').mkdir(parents=True)
+    (inner / '.git').mkdir()
+    (app / 'src').mkdir()
+    transcript(claude, SID_A, app, cwd=inner / 'src', folder=sessions_closed.transcript_folder_name(inner / 'src'))
+    transcript(claude, SID_B, app, cwd=app / 'src', folder=sessions_closed.transcript_folder_name(app / 'src'))
+    found = listed(claude, app)
+    assert {s.session_id: (s.folder, s.run_in) for s in found} == {SID_A: ('infra/vm', 'infra/vm/src'),
+                                                                   SID_B: ('', 'src')}
+    text = sessions_closed.format_closed(app, found, running_known=True)
+    assert '[infra/vm]' in text
+    assert f'resume: claude --resume {SID_A}  (run in infra/vm/src)' in text
+    assert f'resume: claude --resume {SID_B}  (run in src)' in text
+
+
+def test_closed_with_an_unreadable_record_says_running_unknown(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_B, folder)
+    live_record(claude, SID_A, cwd=str(folder))
+    (claude / 'sessions' / '101.json').write_text('{', encoding='utf-8')
+    code, out = run_closed(claude, capsys)
+    assert code == 0 and SID_B in out and UNKNOWN in out
+
+
+def test_closed_skips_the_callers_own_session_when_records_are_unavailable(claude, tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    monkeypatch.chdir(folder)
+    transcript(claude, SID_A, folder)
+    transcript(claude, SID_B, folder)
+    code = cli(claude, 'closed', CLAUDE_CODE_SESSION_ID=SID_A)
+    out = capsys.readouterr().out
+    assert code == 0 and SID_B in out and SID_A not in out and UNKNOWN in out

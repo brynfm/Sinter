@@ -288,3 +288,10 @@ def test_adopt_sessions_always_set_up_and_unknown_running_state_asks_the_user():
     text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
     assert 'sessions (step 6) always, not on yes' in text
     assert 'Running state unknown -> ask the user whether that session is still open before resuming it' in text
+
+
+def test_adopt_never_reads_transcript_messages_and_names_merge_md_by_skill():
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    never = flat(text[text.index('## Never'):])
+    assert "Read a transcript's messages: title, date, size and folder only" in never
+    assert "the sessions skill's `merge.md`" in flat(text)
