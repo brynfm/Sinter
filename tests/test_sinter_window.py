@@ -126,9 +126,11 @@ def make_fake(tmp_path: Path, templates, crlf: bool = False, record: bool = True
     return fake
 
 
-def _editor(stub: Path):
-    def run_editor(*args: str) -> subprocess.CompletedProcess:
+def _editor(stub: Path, seen: list | None = None):
+    def run_editor(*args: str, env=None) -> subprocess.CompletedProcess:
         assert args == ('--list-extensions',), args
+        if seen is not None:
+            seen.append(env)
         return subprocess.CompletedProcess(args, 0, (stub / 'editor.txt').read_text(encoding='utf-8'), '')
     return run_editor
 
@@ -1760,16 +1762,17 @@ def test_rehearse_refuses_without_old_record(fake, tmp_path, capsys):
     assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
 
 
+@pytest.mark.parametrize('key', ['projects_folder', 'root'])
 @pytest.mark.parametrize('value', [ABSENT, ''])
-def test_rehearse_refuses_record_without_projects_folder(value, fake, tmp_path, capsys):
-    """R3 M-1: no fall back to the default projects folder: refused at F1."""
-    folder = rehearsal(fake, tmp_path, projects_folder=value)
+def test_rehearse_refuses_record_without_projects_folder(value, key, fake, tmp_path, capsys):
+    """R3 M-1: no fall back to the default projects folder: refused at F1; a missing `root` likewise (W3 fix m3)."""
+    folder = rehearsal(fake, tmp_path, **{key: value})
 
     code, out = run_window(fake, capsys, '--rehearse', str(folder))
 
     listed = [line for line in out.splitlines() if line.startswith('  - ')]
     assert code == 1 and listed == [f'  - rehearsal: {fake.claude / "cide" / "installed.json"} names no '
-                                    'projects_folder'], out
+                                    f'{key}'], out
     assert stub_log(fake) == [] and 'F2' not in record_of(fake)['marks']
 
 
@@ -1803,6 +1806,21 @@ def test_rehearse_refuses_dir_ancestor_of_real_roots(real, fake, tmp_path, monke
     out = capsys.readouterr().out
     assert code == 1 and f'holds the real {real.removesuffix(" cide").removesuffix(" sinter")}' in out, out
     assert no_window(fake)
+
+
+@pytest.mark.parametrize('form', ['case', 'dotdot'])
+def test_rehearse_dir_ancestor_refused_in_another_spelling(form, tmp_path, monkeypatch):
+    """W3 fix m6: DIR in another case, or through `..`, naming the real home's ancestor: refused all the same."""
+    real_home = tmp_path / 'account'
+    (tmp_path / 'scratch').mkdir()
+    monkeypatch.setattr(sw, 'REAL_HOME', lambda: real_home)
+    if form == 'case' and sys.platform != 'win32':
+        pytest.skip('case-insensitive paths: Windows only')
+    folder = Path(str(tmp_path).swapcase()) if form == 'case' else tmp_path / 'scratch' / '..'
+
+    refused = sw.dir_refusals(folder)
+
+    assert [text.split(' holds the real ')[1].split(' ')[0] for text in refused] == ['home', 'config'], refused
 
 
 def rehearsed_argvs(fake, folder: Path) -> list[tuple[str, bool]]:
@@ -1939,3 +1957,93 @@ def test_rehearse_children_env_drops_inherited_cide_and_claude_vars(fake, tmp_pa
     assert not set(upper) & set(inherited) and upper['CLAUDE_CONFIG_DIR'] == str(fake.claude)
     assert set(upper) <= {name.upper() for name in (*sw.REHEARSE_CHILD_ENV_KEEP, *ROOT_NAMES)}, sorted(upper)
     assert 'PATH' in upper and STUB_ENV not in upper
+
+
+def test_rehearse_editor_list_gets_the_child_env(fake, tmp_path, monkeypatch, capsys):
+    """W3 fix I1: `code --list-extensions` (the undo's old installer step) runs with the rehearsal env, never the
+    parent's: no inherited CIDE_*/CLAUDE_* name reaches it."""
+    folder = rehearsal(fake, tmp_path)
+    at_f1_done(fake, rehearse=folder)
+    fail_at(fake, 'install_ag 1')
+    seen: list = []
+    monkeypatch.setattr(sw, 'RUN_EDITOR', _editor(fake.stub, seen))
+    fake.env = {**fake.env, 'CIDE_ACCOUNTS': 'a,b', 'CLAUDE_PID': '4242'}
+
+    code, out = run_window(fake, capsys, '--rehearse', str(folder))
+
+    assert code == 1 and 'Undone' in out, out
+    (env,) = seen
+    upper = {name.upper(): value for name, value in (env or {}).items()}
+    assert upper and set(upper) <= {name.upper() for name in (*sw.REHEARSE_CHILD_ENV_KEEP, *ROOT_NAMES)}, upper
+    assert upper['CLAUDE_CONFIG_DIR'] == str(fake.claude)
+
+
+def test_run_editor_finds_code_on_the_given_path_only(tmp_path, monkeypatch):
+    """W3 fix I1: `code` looked up on the given env's PATH and run with that env."""
+    ran = []
+    monkeypatch.setattr(sw, 'RUN', lambda args, env=None: ran.append((args, env)) or
+                        subprocess.CompletedProcess(args, 0, '', ''))
+    (tmp_path / 'empty').mkdir()
+    assert sw._run_editor('--list-extensions', env={'PATH': str(tmp_path / 'empty')}).returncode == 127
+    assert ran == []
+    (tmp_path / 'tools').mkdir()
+    exe = tmp_path / 'tools' / ('code.exe' if sys.platform == 'win32' else 'code')
+    exe.write_text('', encoding='utf-8')
+    exe.chmod(0o755)
+    env = {'PATH': str(tmp_path / 'tools')}
+
+    sw._run_editor('--list-extensions', env=env)
+
+    (args, given), = ran
+    assert Path(args[0]) == exe and args[1:] == ['--list-extensions'] and given is env
+
+
+def test_rehearse_refuses_checkout_equal_to_dir(tmp_path):
+    """W3 fix m1: the new checkout (a sibling of the checkout) is a root too: DIR = checkout leaves it outside."""
+    folder = tmp_path / 'scratch'
+    home = folder / 'home'
+    env = {'USERPROFILE': str(home), 'HOME': str(home), 'LOCALAPPDATA': str(folder / 'local')}
+    roots = sw.Roots.from_env(env, folder)
+
+    assert sw.roots_outside(roots, folder) == [f'the new checkout {roots.new_checkout} is outside {folder}']
+
+
+PATH_CASES = {'win32': ([r'C:\x\y', r'"C:\a b"', r'\\srv\share\f', r'stamp:C:\x'],
+                        [r'C:\x\y', r'C:\a', r'\\srv\share\f', r'C:\x']),
+              'posix': (['/home/x', '"/a b"', 'key:/home/x'], ['/home/x', '/a', '/home/x'])}
+
+
+@pytest.mark.parametrize('system', ['win32', 'posix'])
+def test_plan_path_patterns_both_systems(system, tmp_path):
+    """W3 fix m2: each system's pattern catches its absolute paths, colon-glued ones too (fail closed); never a
+    fraction, a relative folder or a URL."""
+    pattern = sw.re.compile(sw.ABSOLUTE_PATHS[system])
+    caught, tokens = PATH_CASES[system]
+
+    assert [sw.plan_outside(f'  write {text}\n', tmp_path, pattern) for text in caught] == [[token] for token in tokens]
+    assert sw.plan_outside('  ratio 3/4 under tests/ from https://example.org/a\n', tmp_path, pattern) == []
+
+
+def test_plan_path_with_parent_segment_is_outside(tmp_path):
+    """W3 fix m2: a path under DIR holding a `..` segment may climb out of it: listed."""
+    climbing, plain = tmp_path / 'x' / '..' / '..' / 'y', tmp_path / 'a..b' / 'x'
+
+    assert sw.plan_outside(f'  write {climbing}\n  write {plain}\n', tmp_path) == [str(climbing)]
+
+
+def test_folded_strips_the_long_path_prefix():
+    """W3 fix m4: `\\\\?\\C:\\...` and `\\\\?\\UNC\\server\\share` compare as the plain forms."""
+    assert sw._folded('\\\\?\\C:\\Dev\\X') == sw._folded('//?/c:/dev/x') == sw._folded('c:/dev/x')
+    assert sw._under(r'\\?\UNC\srv\share\a', r'\\srv\share') and not sw._under(r'\\?\UNC\srv\share', r'C:\srv')
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows known-folder call')
+def test_real_home_frees_the_folder_text_on_failure(monkeypatch):
+    """W3 fix m5: SHGetKnownFolderPath's text is freed whether or not the call succeeds."""
+    import ctypes
+    freed = []
+    shell = SimpleNamespace(SHGetKnownFolderPath=lambda *args: 1)
+    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(shell32=shell, ole32=SimpleNamespace(
+        CoTaskMemFree=freed.append)))
+
+    assert sw._real_home() == Path.home() and len(freed) == 1

@@ -210,9 +210,10 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _run_editor(*args: str) -> subprocess.CompletedProcess[str]:
-    exe = shutil.which('code')
-    return RUN([exe, *args]) if exe else subprocess.CompletedProcess(['code', *args], 127, '', 'code not found')
+def _run_editor(*args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """`code` found on, and run with, the child env (a rehearsal's: allowlist + five roots)."""
+    exe = shutil.which('code', path=(os.environ if env is None else env).get('PATH'))
+    return RUN([exe, *args], env=env) if exe else subprocess.CompletedProcess(['code', *args], 127, '', 'no code')
 
 
 def _real_home() -> Path:
@@ -224,11 +225,11 @@ def _real_home() -> Path:
             import uuid
             folder = ctypes.create_string_buffer(uuid.UUID(PROFILE_FOLDER_ID).bytes_le, 16)
             found = ctypes.c_wchar_p()
-            if ctypes.windll.shell32.SHGetKnownFolderPath(folder, 0, None, ctypes.byref(found)) == 0:
-                try:
+            try:  # the text is freed whether or not the call succeeds
+                if ctypes.windll.shell32.SHGetKnownFolderPath(folder, 0, None, ctypes.byref(found)) == 0:
                     return Path(found.value) if found.value else Path.home()
-                finally:
-                    ctypes.windll.ole32.CoTaskMemFree(found)
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(found)
         else:
             import pwd
             return Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -379,7 +380,9 @@ def _app_kind(proc: Proc) -> str | None:
 
 
 def _folded(path: str | Path) -> str:
-    return os.path.normpath(str(path)).replace('\\', '/').casefold().rstrip('/')
+    """Compare form: `\\\\?\\C:\\x` -> `c:/x`, `\\\\?\\UNC\\srv\\share` -> `//srv/share`; slashes, case folded."""
+    text = re.sub(r'^[\\/]{2}[?.][\\/](UNC[\\/])?', lambda found: '//' if found[1] else '', str(path), flags=re.I)
+    return os.path.normpath(text).replace('\\', '/').casefold().rstrip('/')
 
 
 def _under(path: str | Path, folder: str | Path) -> bool:
@@ -697,14 +700,15 @@ def dir_refusals(rehearse: Path) -> list[str]:
 
 
 def roots_outside(roots: Roots, rehearse: Path) -> list[str]:
-    named = {'checkout': roots.checkout, 'config dir': roots.claude, 'home': roots.home, 'local folder': roots.local}
+    named = {'checkout': roots.checkout, 'new checkout': roots.new_checkout, 'config dir': roots.claude,
+             'home': roots.home, 'local folder': roots.local}
     return [f'the {name} {path or "(unset)"} is outside {rehearse}' for name, path in named.items()
             if path is None or not _within(path, rehearse)]
 
 
 def record_outside(claude: Path, rehearse: Path) -> list[str]:
     """F1 in a rehearsal (R2-C1 b, R3 M-1): the old record `<claude>/cide/installed.json` read as JSON; its `root` and
-    `projects_folder` under DIR; absent, or no `projects_folder`, refused: never a fall back to the default folder."""
+    `projects_folder` under DIR; absent, or either unset, refused: never a fall back to the default folder."""
     path = claude / OLD_STATE / 'installed.json'
     try:
         record = json.loads(path.read_text(encoding='utf-8'))
@@ -712,8 +716,8 @@ def record_outside(claude: Path, rehearse: Path) -> list[str]:
         return [f'rehearsal: no readable old install record at {path}']
     if not isinstance(record, dict):
         return [f'rehearsal: {path} holds no object']
-    wrong = [] if record.get('projects_folder') else [f'rehearsal: {path} names no projects_folder']
-    return wrong + [f'rehearsal: {path} {key} {record[key]} is outside {rehearse}'
+    wrong = [f'rehearsal: {path} names no {key}' for key in ('root', 'projects_folder') if not record.get(key)]
+    return wrong +[f'rehearsal: {path} {key} {record[key]} is outside {rehearse}'
                     for key in ('root', 'projects_folder')
                     if record.get(key) and not (isinstance(record[key], str) and _within(record[key], rehearse))]
 
@@ -739,18 +743,23 @@ def _rehearsal(roots: Roots, env: Mapping[str, str], rehearse: Path | None) -> M
     return rehearse_env(env, roots, rehearse)
 
 
-ABSOLUTE_PATH = re.compile(r'(?<![\w/\\:])(?:[A-Za-z]:[\\/]|[\\/]{2}(?=[^\s\\/]))' if sys.platform == 'win32'
-                           else r'(?<![^\s"\'=(\[,])/(?=[^\s/])')  # where an absolute path starts in plan text
+# Where an absolute path starts in plan text. Glued after a colon (`stamp:C:\x`, `key:/home/x`) still caught: fail
+# closed; `https://` never (`//` after a colon, a `/` followed by `/`).
+ABSOLUTE_PATHS = {'win32': r'(?<![\w/\\])[A-Za-z]:[\\/]|(?<![\w/\\:])[\\/]{2}(?=[^\s\\/])',
+                  'posix': r'(?<![^\s"\'=(\[,:])/(?=[^\s/])'}
+ABSOLUTE_PATH = re.compile(ABSOLUTE_PATHS['win32' if sys.platform == 'win32' else 'posix'])
+CLIMBS = re.compile(r'/\.\.(?=$|[/\s,;)\]])')  # a `..` segment: may leave DIR whatever the prefix
 
 
-def plan_outside(text: str, rehearse: Path) -> list[str]:
+def plan_outside(text: str, rehearse: Path, pattern: re.Pattern[str] = ABSOLUTE_PATH) -> list[str]:
     """The third line (after F4): absolute paths in the migrate plan outside DIR (T14 pins the plan naming each write
-    path absolute). DIR matched as a prefix, so a space in a path under it never splits it."""
+    path absolute), or climbing out through `..`. DIR matched as a prefix: a space under it never splits a path."""
     inside = [re.escape(_folded(folder)) + r'(?=$|[/"\'\s,;)\]])' for folder in (rehearse, rehearse.resolve())]
     outside: dict[str, None] = {}
-    for match in ABSOLUTE_PATH.finditer(text):
+    for match in pattern.finditer(text):
         rest = text[match.start():]
-        if not any(re.match(pattern, rest.replace('\\', '/').casefold()) for pattern in inside):
+        folded = re.match(r'[^"\'\n]*', rest.replace('\\', '/').casefold()).group()
+        if CLIMBS.search(folded) or not any(re.match(prefix, folded) for prefix in inside):
             outside[re.match(r'[^\s"\']+', rest).group()] = None
     return list(outside)
 
@@ -1437,7 +1446,7 @@ def old_install_last_step(roots: Roots, machine: str, env: Mapping[str, str] | N
         print(f'Stopped at the old installer last step: {why}. Nothing applied; check, then run it by hand from '
               f'{roots.checkout}: python {subprocess.list2cmdline(fill(OLD_COMMANDS["old_apply"], values))}')
         return 1
-    listed = RUN_EDITOR('--list-extensions')
+    listed = RUN_EDITOR('--list-extensions', env=env)
     names = {line.strip().casefold() for line in listed.stdout.splitlines()} if listed.returncode == 0 else set()
     key = 'old_apply_remove' if NEW_EXTENSION in names else 'old_apply'
     return 0 if _child(roots.checkout, fill(OLD_COMMANDS[key], values), env).returncode == 0 else 1
