@@ -561,8 +561,8 @@ def test_the_board_carries_the_context_size_a_session_compacts_at(tmp_path):
 
 
 def test_the_sessions_models_auto_window_beats_the_top_level_one(tmp_path):
-    """j255: CIDE sets `\"auto\"` per alias (top-level takes numbers only); sessions run opus, so its entry wins and
-    `auto` reads as Claude Code's tuned window."""
+    """j255: CIDE sets its window per alias; sessions run opus, so that entry wins; `auto` (Claude Code's own
+    prompt writes it) reads as Claude Code's tuned window."""
     crew(tmp_path)
     for settings, cap in (({'modelSettings': {'opus': {'autoCompactWindow': 'auto'}}}, sessions_board.AUTO_WINDOW_TOKENS),
                           ({'autoCompactWindow': 200000, 'modelSettings': {'opus': {'autoCompactWindow': 300000}}}, 300000),
