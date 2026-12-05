@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import testing
+import testing_argv
 
 WINDOWS = os.name == 'nt'
 T0 = '2026-10-01T12:00:00Z'
@@ -350,7 +351,7 @@ def test_cannot_run_exit_3(project, monkeypatch):
     real_which = shutil.which
     monkeypatch.setattr(testing.shutil, 'which', lambda cmd, mode=os.F_OK | os.X_OK, path=None:
                         None if cmd in ('node', 'code') else real_which(cmd, mode, path))
-    monkeypatch.setattr(testing, 'NODE_FALLBACKS', ())
+    monkeypatch.setattr(testing_argv, 'NODE_FALLBACKS', ())
     project.data['targets'][0]['command'] = ['{node}', 'a/t.js']
     project.set_map()
     node = project.run('--since', 'HEAD')
@@ -386,6 +387,20 @@ def test_a_junit_report_with_no_test_cases_is_a_failure_never_reused(project):
     project.repo.write('a/t.py', script('a', body=JUNIT_BODY))  # tests exist now: it runs and passes
     ok = project.run('--since', 'HEAD')
     assert ok.code == 0 and line_of('PASS', 'a', ok.out), ok.out
+
+
+def test_each_target_gets_its_own_basetemp_under_the_record_folder(project):
+    # j304: pytest's shared temp cleanup was billed to whichever target ran next; each target now owns one folder.
+    body = "open(os.environ['RAN_LOG'] + '.' + sys.argv[1], 'w', encoding='utf-8').write(sys.argv[2])"
+    for name in ('a', 'b'):
+        project.repo.write(f'{name}/t.py', script(name, body=body))
+    for target in project.data['targets']:
+        target['command'] = ['{python}', f'{target["name"]}/t.py', target['name'], '{basetemp}']
+    project.set_map()
+    result = project.run('--full')
+    assert result.code == 0, result.out + result.err
+    seen = {name: (project.tmp / f'ran.txt.{name}').read_text(encoding='utf-8') for name in ('a', 'b')}
+    assert seen == {name: str(project.folder / 'tmp' / name) for name in ('a', 'b')}
 
 
 @pytest.mark.skipif(not testing.WINDOWS, reason='a .sh script runs directly elsewhere')

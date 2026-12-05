@@ -6,8 +6,9 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
 
 1. Read the stack's layout, not the code: packages, crates, plugins, modules, each test folder, the gate scripts.
 2. Targets: one per package/crate/plugin/module with tests. `command` = argv list, run from the project root, no
-   shell, no globs (list files); `{python}`, `{node}`, `{junit}` placeholders. Pytest: `--junitxml={junit}` +
-   `"junit": true` (per-test times feed `slowest`).
+   shell, no globs (list files); `{python}`, `{node}`, `{junit}`, `{basetemp}` placeholders. Pytest:
+   `--junitxml={junit}` + `"junit": true` (per-test times feed `slowest`); `--basetemp {basetemp}` (own temp
+   folder per target: pytest's shared temp cleanup otherwise bills the next run).
 3. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
    parent paths, `require(`, imports, fixtures. A doc a test reads goes in that target's `paths`/`inputs`, never
    `no_tests`. A gitignored file never keys an id or selects a target: a test reading one -> un-ignore it, or carry

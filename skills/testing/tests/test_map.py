@@ -7,6 +7,7 @@ import sys
 import pytest
 
 import testing
+import testing_argv
 
 WINDOWS = os.name == 'nt'
 
@@ -283,17 +284,33 @@ def test_resolve_argv(monkeypatch, tmp_path):
 
     real_which = shutil.which
     monkeypatch.setattr(testing.shutil, 'which', lambda cmd, mode=os.F_OK | os.X_OK, path=None: None)
-    monkeypatch.setattr(testing, 'NODE_FALLBACKS', ())
+    monkeypatch.setattr(testing_argv, 'NODE_FALLBACKS', ())
     assert testing.resolve_argv(['{node}', 'x.mjs'], env, None) is None
 
     # The VS Code fallback: found by absolute path, runs as node only with ELECTRON_RUN_AS_NODE.
     monkeypatch.setattr(testing.shutil, 'which',
                         lambda cmd, mode=os.F_OK | os.X_OK, path=None:
                         real_which(cmd, mode, path) if os.path.isabs(cmd) else None)
-    monkeypatch.setattr(testing, 'NODE_FALLBACKS', (str(tmp_path / 'missing.exe'), sys.executable))
+    monkeypatch.setattr(testing_argv, 'NODE_FALLBACKS', (str(tmp_path / 'missing.exe'), sys.executable))
     argv, extra = testing.resolve_argv(['{node}', 'x.mjs'], env, None)
     assert os.path.normcase(argv[0]) == os.path.normcase(sys.executable)
     assert extra == {'ELECTRON_RUN_AS_NODE': '1'}
+
+
+def test_basetemp_placeholder_expands_and_is_needed(tmp_path):
+    env = dict(os.environ)
+    base = tmp_path / 'tmp' / 'a'
+    argv, _ = testing.resolve_argv(['{python}', '--basetemp', '{basetemp}'], env, None, basetemp=base)
+    assert argv[1:] == ['--basetemp', str(base)]
+    assert testing.resolve_argv(['{python}', '{basetemp}'], env, None) is None
+
+
+def test_basetemp_is_refused_in_tool_versions(repo, simple_map):
+    data = simple_map()
+    data['tool_versions'] = [['{python}', '--basetemp', '{basetemp}']]
+    repo.write_map(data)
+    with pytest.raises(testing.ConfigError, match='basetemp'):
+        testing.load_config(repo.path)
 
 
 def _mapped_repo(repo, simple_map, **overrides):

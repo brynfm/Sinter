@@ -8,7 +8,7 @@
       "budget_seconds": 150,
       "paths": ["skills/testing/**", ".claude/tests.json"],
       "inputs": ["machines/**", "mods/cide-extension/test/**", "mods/build/*.test.mts"],
-      "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "-n", "4", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -21,7 +21,7 @@
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
                  "mods/build/**",
                  "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**", "mods/cide-extension/**"],
-      "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py", "--ignore=tests/test_chat_pins.py",
                   "--ignore=tests/test_publish.py", "--ignore=tests/test_publish_checks.py", "--ignore=tests/test_join_lines.py",
                   "-n", "4", "--junitxml={junit}"],
@@ -35,7 +35,7 @@
                 "tests/test_join_lines.py", ".gitattributes", "skills/sessions/skill/prepush_scan.py"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_publish.py", "tests/test_publish_checks.py",
-                  "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--junitxml={junit}"],
+                  "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
@@ -46,7 +46,7 @@
       "paths": ["chat/**", "cidelib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py", "skills/testing/**"],
       "inputs": ["cidelib/**", "cide.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json"],
-      "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -57,7 +57,7 @@
       "paths": ["tests/test_chat_pins.py", "chat/manifest.json", "cidelib/chat_pack.py",
                 ".claude/lane-rules.json", "skills/testing/skill/SKILL.md", "skills/testing/skill/adopt.md"],
       "inputs": ["skills/**", "third-party/**", "rules/**", "chat/**", "tests/helpers.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_chat_pins.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "tests/test_chat_pins.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -69,7 +69,7 @@
       "paths": ["scripts/**", "tests/test_coder_start.py", "tests/helpers.py"],
       "inputs": ["cide.py", "cidelib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
                  "skills/**", "mods/**", "tests/helpers.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "-n", "4", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -78,7 +78,7 @@
       "name": "benchmark",
       "budget_seconds": 10,
       "paths": ["benchmark/**"],
-      "command": ["{python}", "-m", "pytest", "benchmark/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "benchmark/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -87,7 +87,7 @@
       "name": "backup",
       "budget_seconds": 20,
       "paths": ["skills/backup/**"],
-      "command": ["{python}", "-m", "pytest", "skills/backup/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/backup/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -96,7 +96,7 @@
       "name": "token-audit",
       "budget_seconds": 20,
       "paths": ["skills/token-audit/**"],
-      "command": ["{python}", "-m", "pytest", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -105,7 +105,7 @@
       "name": "knowledge",
       "budget_seconds": 20,
       "paths": ["skills/knowledge/**"],
-      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/knowledge/tests/test_decision_scale.py", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -116,7 +116,7 @@
       "tier": "full",
       "paths": ["skills/knowledge/**"],
       "command": ["{python}", "-m", "pytest", "skills/knowledge/tests/test_decision_scale.py", "-q", "-p",
-                  "no:cacheprovider", "--junitxml={junit}"],
+                  "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
@@ -124,7 +124,7 @@
       "name": "new-project",
       "budget_seconds": 10,
       "paths": ["skills/new-project/**"],
-      "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -140,7 +140,7 @@
                  "skills/production-change/skill/**", "skills/project-report/skill/**",
                  "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
                  "hooks/worktree-create.py", "settings/shared.json"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_land_flow.py",
                   "--ignore=skills/sessions/tests/test_land_run.py", "--ignore=skills/sessions/tests/test_worktrees.py",
                   "--ignore=skills/sessions/tests/test_pi_run.py", "--ignore=skills/sessions/tests/test_land_prepare.py",
@@ -152,7 +152,7 @@
     },
     {
       "name": "sessions-git",
-      "budget_seconds": 120,
+      "budget_seconds": 150,
       "tier": "full",
       "paths": ["skills/sessions/tests/test_land_run.py", "skills/sessions/tests/test_worktrees.py",
                 "skills/sessions/tests/test_pi_run.py", "skills/sessions/tests/test_land_prepare.py",
@@ -170,7 +170,7 @@
                   "skills/sessions/tests/test_worktrees.py", "skills/sessions/tests/test_pi_run.py",
                   "skills/sessions/tests/test_land_prepare.py", "skills/sessions/tests/test_land_commands.py",
                   "skills/sessions/tests/test_pi_land.py", "skills/sessions/tests/test_land_accept_close.py",
-                  "-q", "-p", "no:cacheprovider", "-n", "4", "--junitxml={junit}"],
+                  "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
@@ -182,7 +182,7 @@
       "inputs": ["skills/sessions/skill/**", "skills/sessions/tests/land_helpers.py",
                  "skills/sessions/tests/helpers.py", "skills/sessions/tests/conftest.py"],
       "command": ["{python}", "-m", "pytest", "skills/sessions/tests/test_land_flow.py", "-q", "-p",
-                  "no:cacheprovider", "--junitxml={junit}"],
+                  "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
@@ -190,7 +190,7 @@
       "name": "stacks",
       "budget_seconds": 10,
       "paths": ["skills/stacks/**"],
-      "command": ["{python}", "-m", "pytest", "skills/stacks/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/stacks/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -200,7 +200,7 @@
       "budget_seconds": 10,
       "paths": ["skills/security-test/**"],
       "inputs": ["skills/stacks/skill/pieces/security-scanners.md"],
-      "command": ["{python}", "-m", "pytest", "skills/security-test/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/security-test/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -210,7 +210,7 @@
       "budget_seconds": 20,
       "paths": ["skills/private-data/**"],
       "inputs": ["third-party/sheetjs/**", "machines/**", "cidelib/chat_pack.py"],
-      "command": ["{python}", "-m", "pytest", "skills/private-data/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/private-data/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/private-data/tests/test_browser.py", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -220,7 +220,7 @@
       "budget_seconds": 20,
       "paths": ["skills/routine/**"],
       "inputs": ["cidelib/chat_pack.py", "cidelib/pack.py", "machines/**", "skills/token-audit/skill/SKILL.md"],
-      "command": ["{python}", "-m", "pytest", "skills/routine/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/routine/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -229,7 +229,7 @@
       "name": "private-names",
       "budget_seconds": 20,
       "paths": ["**"],
-      "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "-k",
+      "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-k",
                   "private_name", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -248,7 +248,7 @@
       "paths": ["skills/private-data/skill/stand-in-maker.html", "skills/private-data/tests/test_browser.py"],
       "inputs": ["skills/private-data/skill/**", "skills/private-data/tests/fixtures/**",
                  "skills/private-data/tests/make_fixtures.py"],
-      "command": ["{python}", "-m", "pytest", "skills/private-data/tests/test_browser.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/private-data/tests/test_browser.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -258,7 +258,7 @@
       "budget_seconds": 15,
       "paths": ["skills/website/**"],
       "inputs": ["machines/**"],
-      "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/website/tests/test_render.py", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -270,7 +270,7 @@
       "inputs": ["mods/design-system/**", "mods/cide-extension/fonts/**", "machines/**",
                  "skills/new-project/skill/SKILL.md", "skills/redesign-page/skill/**",
                  "skills/website/skill/SKILL.md", "skills/stacks/skill/pieces/design-tokens-mirror.md"],
-      "command": ["{python}", "-m", "pytest", "skills/design-systems/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/design-systems/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -280,7 +280,7 @@
       "budget_seconds": 35,
       "paths": ["skills/website/skill/website_render.py", "skills/website/tests/test_render.py"],
       "inputs": ["skills/website/skill/**"],
-      "command": ["{python}", "-m", "pytest", "skills/website/tests/test_render.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/website/tests/test_render.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -290,7 +290,7 @@
       "budget_seconds": 10,
       "paths": ["skills/toolbox/**"],
       "inputs": ["settings/shared.json", "machines/**"],
-      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
@@ -341,7 +341,7 @@
       "budget_seconds": 10,
       "paths": ["mods/cide-extension/**"],
       "inputs": ["mods/coordinator/dashboard/style.css"],
-      "command": ["{python}", "-m", "pytest", "mods/cide-extension/test/test_install.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "mods/cide-extension/test/test_install.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
