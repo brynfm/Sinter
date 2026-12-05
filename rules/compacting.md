@@ -1,7 +1,8 @@
 # Compacting a session
 
-Compacts two ways: the user types a bare `/compact`, or the app at `autoCompactWindow` (top-level in
-`~/.claude/settings.json`, from CIDE `settings/shared.json`: every model; `/autocompact <n>` writes a per-model override: change CIDE instead). A session
+Compacts two ways: the user types a bare `/compact`, or the app at `autoCompactWindow`: `"auto"`, the window Claude Code
+tunes per model, set per alias under `modelSettings` from CIDE `settings/shared.json` (top-level takes numbers only);
+`/autocompact <n>` writes a per-model override: change CIDE instead. A session
 reads the window at start: a change needs a restart; `/autocompact` alone shows it. An agent inherits its session's
 window, can only lower it. A session cannot run `/compact`: never hand the user a `/compact` line to
 paste. Each turn re-reads the context; idle past the cache's hour re-writes it.

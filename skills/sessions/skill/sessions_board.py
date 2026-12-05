@@ -1014,11 +1014,22 @@ def _agents_running(record: Record | None, saved: tuple[int, str] | None) -> int
     return count
 
 
+# Claude Code's `"auto"` window: 400k (2.1.336 prompt "Autocompact now defaults to 400k", 2026-12-05). Graph fill only.
+AUTO_WINDOW_TOKENS = 400_000
+
+
 def _context_cap(root: Path) -> int | None:
-    """The context size a session compacts at (j382): the top-level `autoCompactWindow` in the user's Claude Code
-    settings; a `modelSettings.<model>` entry overrides it for one model and is not read. None when unset or unreadable."""
+    """The context size a session compacts at (j382): `modelSettings.opus.autoCompactWindow` (sessions run opus; j255:
+    CIDE sets `"auto"` there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
     _, settings, _ = read_settings(root)
-    value = settings.get('autoCompactWindow') if isinstance(settings, dict) else None
+    if not isinstance(settings, dict):
+        return None
+    per_model = settings.get('modelSettings')
+    opus = per_model.get('opus') if isinstance(per_model, dict) else None
+    value = opus.get('autoCompactWindow') if isinstance(opus, dict) else None
+    value = settings.get('autoCompactWindow') if value is None else value
+    if value == 'auto':
+        return AUTO_WINDOW_TOKENS
     return value if type(value) is int and value > 0 else None
 
 

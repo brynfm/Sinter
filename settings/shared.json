@@ -147,7 +147,12 @@
     "tdd": "off",
     "grill-with-docs": "off"
   },
-  "autoCompactWindow": 400000,
+  "modelSettings": {
+    "opus": {"autoCompactWindow": "auto"},
+    "fable": {"autoCompactWindow": "auto"},
+    "sonnet": {"autoCompactWindow": "auto"},
+    "haiku": {"autoCompactWindow": "auto"}
+  },
   "outputStyle": "Concise",
   "cide:retire": {
     "hooks": [
