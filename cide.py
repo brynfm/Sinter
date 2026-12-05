@@ -224,8 +224,7 @@ def main(argv=None, env=None, cide_dir=None, now=None, python_ok=None) -> int:
         if args.command == 'install' and not args.harness and choice.name == config.ANTIGRAVITY:
             # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
             if args.apply:
-                raise config.Refusal(config.ONLY_ANTIGRAVITY.replace('this plans for', 'an install with no --harness '
-                                                                     'would go to') + ' Nothing was written.')
+                raise config.Refusal(config.ONLY_ANTIGRAVITY_APPLY)
             choice = dataclasses.replace(choice, note=config.ONLY_ANTIGRAVITY)
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))

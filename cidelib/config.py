@@ -70,6 +70,9 @@ HARNESSES = (CLAUDE, ANTIGRAVITY)
 CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
 ONLY_ANTIGRAVITY = ('Only an Antigravity install is recorded here, so this plans for Antigravity. For Claude Code, '
                     'pass --harness claude; to update Antigravity, --harness antigravity.')
+ONLY_ANTIGRAVITY_APPLY = ('Only an Antigravity install is recorded here, so an install with no --harness would go to '
+                          'Antigravity. For Claude Code, pass --harness claude; to update Antigravity, --harness '
+                          'antigravity. Nothing was written.')
 
 
 class Refusal(Exception):

@@ -154,7 +154,8 @@ Run, once the plan shows no unanswered `edited` line:
   with d's list) and screen-share when chosen, and each official plugin `settings/shared.json` `enabledPlugins` turns
   on. Copies path: skip all of it; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
   step 5).
-- `N userConfig options not yet set` after a plugin install: nothing to do, its defaults hold; say so.
+- `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure
+  <plugin>` later); say so.
 - VS Code: "Developer: Reload Window" in each window, once, after the plugins (not at the apply's reload line).
 - `<py> "<cide>/cide.py" status` until it reads "This machine matches CIDE.". Each `here but unknown to CIDE` path
   (their own skills, hooks, agents) they keep: `<py> "<cide>/cide.py" keep-local "<path>"` (sandboxed: their terminal).

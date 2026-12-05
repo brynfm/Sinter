@@ -126,8 +126,11 @@ def test_bare_install_with_only_an_antigravity_record_plans_with_a_note_and_neve
     code, out = world.run('install', '--machine', 'home')
     assert code == 0 and out.splitlines()[0] == config.ONLY_ANTIGRAVITY, out
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
-    assert code == 1 and 'pass --harness claude' in out and 'Nothing was written.' in out, out
+    assert code == 1 and out.strip() == config.ONLY_ANTIGRAVITY_APPLY, out
     assert not (world.claude / 'cide').exists()
+    code, out = world.run('install', '--machine', 'home', '--harness', 'claude')
+    # --harness claude passes this guard; the Antigravity-keyed list then refuses on its own terms
+    assert code == 1 and config.ONLY_ANTIGRAVITY not in out and 'but this install is for claude' in out, out
 
 
 def test_select_default_claude(tmp_path):

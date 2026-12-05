@@ -495,7 +495,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
     if any(item.id.startswith('settings:extraKnownMarketplaces') or item.id.startswith('settings:enabledPlugins')
            for item in changing):
         out.append('A marketplace or plugin changed: in VS Code run "Developer: Reload Window" (or restart each open '
-                   'session); /reload-plugins can miss a newly installed mod (CIDE #14).')
+                   'session) once, after the plugins of INSTALL.md step 5; /reload-plugins can miss a newly installed mod (CIDE #14).')
     return out, folder
 
 
