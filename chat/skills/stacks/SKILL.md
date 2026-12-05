@@ -52,7 +52,7 @@ missing here = not packed; say so, never guess its content.
      not in chat).
      An app that takes payments or sign-ins, one researched set (suggested): [nextjs](pieces/nextjs.md),
      [postgres-drizzle](pieces/postgres-drizzle.md), [better-auth](pieces/better-auth.md),
-     [stripe-connect](pieces/stripe-connect.md).
+     [stripe-connect](pieces/stripe-connect.md). Installs and works offline as an app: [pwa](pieces/pwa.md).
    - A small web app with stored data: [python](pieces/python.md) +
      [sqlite-sqlalchemy-alembic](pieces/sqlite-sqlalchemy-alembic.md); hosting is the org's (below).
    - Python data work or a script that runs anywhere: [python](pieces/python.md),
@@ -68,7 +68,8 @@ missing here = not packed; say so, never guess its content.
      [review-queue-page](pieces/review-queue-page.md), taste [reference-sets](pieces/reference-sets.md) (ffmpeg, Unreal
      and Playwright need a machine; not in chat).
    - A desktop app for one user: [local-desktop-app](stacks/local-desktop-app.md) (status `gap`: read its Gaps and
-     say so); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with
+     say so); a web UI in a desktop shell (researched, suggested): [tauri](pieces/tauri.md) or
+     [electron](pieces/electron.md); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with
      [rust](pieces/rust.md); background jobs in a local GUI: [daemon-thread-jobs](pieces/daemon-thread-jobs.md);
      login or raw HTTP beside a Dash app: [flask-routes](pieces/flask-routes.md) (the Dash entries are not in this
      pack).
