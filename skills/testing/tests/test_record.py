@@ -308,3 +308,28 @@ def test_a_few_milliseconds_more_is_never_slower(repo, simple_map, monkeypatch):
                 [checked_line(10), *[run_line('b', days, seconds=0.5) for days in (9, 8, 7, 6, 5, 4)],
                  run_line('b', 3, seconds=1.6)])
     assert json.loads(repo.cli('status', '--json').out)['flags']['slower'] == ['b']
+
+
+def written_runs(repo) -> list[dict]:
+    return [r for r in testing.read_records(testing.record_dir(repo.path, os.environ)) if r['kind'] == 'run']
+
+
+def test_record_line_marks_fresh_run(repo, simple_map):
+    """`run --fresh` reused nothing: every line it records, the full line too, says so."""
+    repo.write_map(simple_map())
+    repo.write('a/x.py')
+    repo.commit()
+    assert repo.cli('run', '--full', '--fresh').code == 0
+    runs = written_runs(repo)
+    assert 'full' in {r['target'] for r in runs} and runs
+    assert all(r['fresh'] is True for r in runs), runs
+
+
+def test_record_line_not_fresh_by_default(repo, simple_map):
+    repo.write_map(simple_map())
+    repo.write('a/x.py')
+    repo.commit()
+    assert repo.cli('run', '--full').code == 0
+    runs = written_runs(repo)
+    assert 'full' in {r['target'] for r in runs} and runs
+    assert all(r['fresh'] is False for r in runs), runs

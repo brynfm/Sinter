@@ -1630,7 +1630,7 @@ def _run(args: argparse.Namespace) -> int:
             report.note(note)
             if recordable:
                 done = [u for u in to_run if u in outcomes and outcomes[u].word in ('PASS', 'FAIL')]
-                lines = [*_record_lines(config, root, plan, done, outcomes, report, tier_line=False),
+                lines = [*_record_lines(config, root, plan, done, outcomes, report, tier_line=False, fresh=args.fresh),
                          _paused_line(unit, reason)]
                 if _append_lines(folder, lines):
                     rebuild_status(folder, config, main_root(root), now)
@@ -1669,7 +1669,7 @@ def _run(args: argparse.Namespace) -> int:
                     report.note(f'STOPPED: {unit} timed out; not run: {", ".join(skipped)}')
                     del to_run[index + 1:]
                 break
-        lines = _record_lines(config, root, plan, to_run, outcomes, report)
+        lines = _record_lines(config, root, plan, to_run, outcomes, report, fresh=args.fresh)
 
     main_folder = main_root(root)
     if recordable and (not lines or _append_lines(folder, lines)):
@@ -1729,7 +1729,8 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
 
 
 def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[str],
-                  outcomes: Mapping[str, Outcome], report: _Report, tier_line: bool = True) -> list[dict[str, Any]]:
+                  outcomes: Mapping[str, Outcome], report: _Report, tier_line: bool = True,
+                  fresh: bool = False) -> list[dict[str, Any]]:
     """A line per executed target, and a full line when the full tier executed a command. An id whose content
     changed while the tests ran (another session's edit) is recorded as None: that run is never reused."""
     executed = [outcomes[u] for u in to_run if outcomes[u].word in ('PASS', 'FAIL')]
@@ -1755,7 +1756,7 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
                 'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
-                'sizeFlags': plan.size_flags}
+                'sizeFlags': plan.size_flags, 'fresh': fresh}
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
