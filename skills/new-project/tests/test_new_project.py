@@ -111,7 +111,7 @@ def test_step_numbers_referenced_exist():
     assert steps == list(range(0, 11))  # 0 = Survey
     assert re.search(r'^4\. \*\*Look:\*\*', text, re.MULTILINE)
     assert 'look (step 4' in text
-    for phrase in ('sessions (step 6)', 'backup (step 7)', 'test map (step 9', "Step 8's gates"):
+    for phrase in ('Sessions (step 6)', 'backup (step 7)', 'test map (step 9', "Step 8's gates"):
         assert phrase in text, phrase
     mentions = re.findall(r'(?<!adopt )\b[Ss]teps? (\d+(?:-\d+)?(?:(?:, | and )\d+(?:-\d+)?)*)', text)
     assert mentions
@@ -178,3 +178,14 @@ def test_template_names_both_test_tiers():
     # D9 (test strategy): targeted while working, the full suite at key gates.
     template = (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
     assert 'testing.py run --since' in template and 'key gate' in template
+
+
+def test_every_setup_gets_the_board_and_the_core_session_set():
+    # j259 (owner decision 2026-11-29, core five from the start): the coordinator writes the board, so setup always
+    # adds it; the existing-repo branch no longer asks; the last step refuses "ready" without a coordinator.
+    text = ' '.join(skill_text().split())
+    assert '`/sessions setup --user <name> --coordinator`' in text and '`sessions.py register --coordinator`' in text
+    assert '(coordinator, project manager, tests, security, backup;' in text and 'never the coordinator' in text
+    assert "Sessions (step 6) always, not on yes: only the session count is the user's to trim." in text
+    assert 'never report the project ready while it prints `no coordinator` or no `coordinator section` line' in text
+    assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text
