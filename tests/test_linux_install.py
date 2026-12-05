@@ -31,7 +31,7 @@ def test_a_second_linux_apply_writes_nothing(tmp_path):
     listed = home / '.vscode-server' / 'extensions' / 'extensions.json'
     listed.parent.mkdir(parents=True)
     listed.write_text(json.dumps([{'identifier': {'id': 'anthropic.claude-code'}, 'version': '2.1.301'},
-                                  {'identifier': {'id': 'cide.claude-board'}, 'version': board}]), encoding='utf-8')
+                                  {'identifier': {'id': 'cide.cide'}, 'version': board}]), encoding='utf-8')
     env = {'HOME': str(home), 'USERPROFILE': str(home), 'CLAUDE_CONFIG_DIR': str(claude), 'PATH': str(empty_bin)}
     if 'SYSTEMROOT' in os.environ:  # Windows: Python needs it to start
         env['SYSTEMROOT'] = os.environ['SYSTEMROOT']

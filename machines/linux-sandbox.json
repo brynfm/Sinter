@@ -28,7 +28,7 @@
   ],
   "vscode_extensions": [
     "anthropic.claude-code",
-    "cide.claude-board"
+    "cide.cide"
   ],
   "rules": [
     "profile",

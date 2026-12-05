@@ -34,7 +34,7 @@ def vscode(world, **installed):
 
 
 def board(world, version):
-    world.cide_file('mods/cide-extension/package.json', json.dumps({'name': 'claude-board', 'version': version}))
+    world.cide_file('mods/cide-extension/package.json', json.dumps({'name': 'cide', 'version': version}))
 
 
 class Calls:
@@ -86,12 +86,11 @@ def test_ids_match_whatever_their_case(tmp_path):
 
 def test_cides_own_extension_older_than_cides_is_updated_and_a_newer_one_left(tmp_path):
     world = World(tmp_path)
-    machine(world, needed=('cide.claude-board',))
-    board(world, '0.10.0')
-    vscode(world, **{'cide.claude-board': '0.9.2'})
-    assert '  update   VS Code cide.claude-board (0.9.2 here; CIDE has 0.10.0)' in world.run('install', '--machine',
-                                                                                           'home')[1]
-    vscode(world, **{'cide.claude-board': '0.11.0'})
+    machine(world, needed=('cide.cide',))
+    board(world, '1.0.0')
+    vscode(world, **{'cide.cide': '0.9.2'})
+    assert '  update   VS Code cide.cide (0.9.2 here; CIDE has 1.0.0)' in world.run('install', '--machine', 'home')[1]
+    vscode(world, **{'cide.cide': '1.1.0'})
     assert 'update' not in world.run('install', '--machine', 'home')[1]
 
 
@@ -114,16 +113,16 @@ def test_a_remote_hosts_list_counts_when_vscode_has_none_here(tmp_path):
 
 def test_apply_installs_from_the_marketplace_and_cides_own_through_its_installer(tmp_path, monkeypatch):
     world = World(tmp_path)
-    machine(world, needed=('anthropic.claude-code', 'cide.claude-board', 'cide.cide-look'))
-    board(world, '0.10.0')
-    vscode(world, **{'cide.cide-look': '0.1.0'})
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world)
     calls = Calls()
     fake(monkeypatch, calls)
     code, out = world.run('install', '--machine', 'home', '--apply')
     installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
     assert code == 0
     assert calls.commands == [['code', '--install-extension', 'anthropic.claude-code'],
-                              ['python', installer, '--part', 'board', '--code', 'code']]
+                              ['python', installer, '--part', 'both', '--code', 'code']]  # this machine: the fonts too
     assert 'Installed VS Code anthropic.claude-code' in out and 'Reload each VS Code window' in out
 
 
@@ -155,12 +154,12 @@ def test_removing_one_that_is_no_extra_is_refused_before_anything_is_written(tmp
 
 def test_a_failed_install_of_cides_own_says_so_and_exits_1(tmp_path, monkeypatch):
     world = World(tmp_path)
-    machine(world, needed=('cide.claude-board',))
-    board(world, '0.10.0')
+    machine(world, needed=('cide.cide',))
+    board(world, '1.0.0')
     vscode(world)
-    fake(monkeypatch, Calls(codes={'code': 3}))  # the board installer's command ends `--code code`
+    fake(monkeypatch, Calls(codes={'code': 3}))  # the installer's command ends `--code code`
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 1 and 'VS Code could not install cide.claude-board (exit 3)' in out
+    assert code == 1 and 'VS Code could not install cide.cide (exit 3)' in out
     # j172 review M3: an unattended caller reads the last line, so the failed step is a cause of Check: FAIL
     assert out.splitlines()[-2:] == ['Extensions: a step above failed (its line says which).', 'Check: FAIL']
 
@@ -179,8 +178,8 @@ def test_a_marketplace_extension_that_fails_is_a_line_and_exit_0(tmp_path, monke
 
 def test_marketplace_installs_use_the_short_timeout(tmp_path, monkeypatch):
     world = World(tmp_path)
-    machine(world, needed=('anthropic.claude-code', 'cide.claude-board'))
-    board(world, '0.10.0')
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
     vscode(world)
     real = extensions.run_command
     calls = Calls()
@@ -205,17 +204,16 @@ def test_no_command_line_names_the_commands_to_run_and_exits_0(tmp_path, monkeyp
     assert 'code --install-extension anthropic.claude-code' in out
 
 
-def test_every_machine_needs_claude_code_and_cides_own_two():
-    # A remote host ("remote": true: VS Code Remote-SSH) leaves out the look: a ui extension, it installs on the
-    # VS Code machine (README step 6), and listed it showed in every plan as still to install (CIDE #4).
+def test_every_machine_needs_claude_code_and_cide():
+    # spec D6: one package, cide.cide, on every machine; the retired two never listed again.
     for path in sorted((ROOT / 'machines').glob('*.json')):
         machine = json.loads(path.read_text(encoding='utf-8'))
         if machine.get('install') == 'files':  # j131 cloud: no VS Code there, so no extension list at all
             assert 'vscode_extensions' not in machine, path.name
             continue
         needed = {name.lower() for name in machine['vscode_extensions']}
-        assert {'anthropic.claude-code', 'cide.claude-board'} <= needed, path.name
-        assert ('cide.cide-look' in needed) is not bool(machine.get('remote')), path.name
+        assert {'anthropic.claude-code', 'cide.cide'} <= needed, path.name
+        assert not needed & {'cide.claude-board', 'cide.cide-look'}, path.name
 
 
 def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
@@ -237,13 +235,13 @@ def test_linux_machine_list_is_the_sandbox_list_without_the_sandbox():
     expected['skills'].remove('redesign-page')  # review A-F11: one project's Dash GUI skill
     assert set(linux['settings'].pop('hooks')) == {'WorktreeCreate', 'WorktreeRemove'}  # j188: not on the sandbox list
     assert linux == expected
-    assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.claude-board']
+    assert linux['vscode_extensions'] == ['anthropic.claude-code', 'cide.cide']
 
 
 # -- CIDE j397: on a remote host (VS Code Remote) the look goes on the computer whose window you look at, and an
 # install there never put it anywhere or said so: the theme never showed
 
-def remote_host(world, marked=True, needed=('anthropic.claude-code', 'cide.claude-board')):
+def remote_host(world, marked=True, needed=('anthropic.claude-code', 'cide.cide')):
     """A remote host's machine list (`"remote": true` unless `marked` is False) and VS Code Server's list there."""
     world.machine({'root': '/data', 'skills': [], 'rules': ['one'], 'vscode_extensions': list(needed),
                    **({'remote': True} if marked else {})})
@@ -258,7 +256,7 @@ def test_a_remote_hosts_plan_says_where_the_look_goes(tmp_path):
     remote_host(world)
     out = world.run('install', '--machine', 'home')[1]
     assert f'  look     {extensions.LOOK_ELSEWHERE}' in out
-    assert 'python mods/cide-extension/install.py --part look' in extensions.LOOK_ELSEWHERE
+    assert 'python mods/cide-extension/install.py' in extensions.LOOK_ELSEWHERE
     assert 'whose VS Code window you look at' in extensions.LOOK_ELSEWHERE
     assert 'Reload Window' in extensions.LOOK_ELSEWHERE
 
@@ -287,10 +285,12 @@ def test_a_machine_with_vscode_here_says_nothing_of_the_look_elsewhere(tmp_path)
 def test_apply_on_a_remote_host_ends_with_where_the_look_goes(tmp_path, monkeypatch):
     world = World(tmp_path)
     remote_host(world)
-    board(world, '0.10.0')
-    fake(monkeypatch, Calls())
+    board(world, '1.0.0')
+    calls = Calls()
+    fake(monkeypatch, calls)
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 0 and 'Installed VS Code cide.claude-board' in out
+    assert code == 0 and 'Installed VS Code cide.cide' in out
+    assert calls.commands[-1][2:4] == ['--part', 'board']  # a remote host: no fonts there
     assert out.rstrip().splitlines()[-2:] == [extensions.LOOK_ELSEWHERE, 'Check: pass']  # j172 D1: check line last
 
 
@@ -339,8 +339,8 @@ def trusted(stat, env=None, uid=1000) -> bool:
 
 def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
     world = World(tmp_path)
-    machine(world, needed=('mechatroner.rainbow-csv', 'cide.claude-board'))
-    board(world, '0.10.0')
+    machine(world, needed=('mechatroner.rainbow-csv', 'cide.cide'))
+    board(world, '1.0.0')
     code_server(world)
     calls = Calls()
     clis(monkeypatch, calls)
@@ -352,7 +352,7 @@ def test_code_server_list_installs_through_code_server(tmp_path, monkeypatch):
     assert code == 0
     assert calls.commands == [['code-server', '--install-extension', 'mechatroner.rainbow-csv'],
                               ['python', installer, '--part', 'board', '--code', 'code-server']]
-    assert 'Installed code-server mechatroner.rainbow-csv' in out and 'Installed code-server cide.claude-board' in out
+    assert 'Installed code-server mechatroner.rainbow-csv' in out and 'Installed code-server cide.cide' in out
     assert 'Reload each code-server window to start or stop them.' in out
 
 
@@ -512,8 +512,8 @@ def test_a_named_removal_with_no_command_line_names_the_uninstall_and_exits_0(tm
 
 def test_code_server_without_a_command_line_names_its_own_commands_and_exits_0(tmp_path, monkeypatch):
     world = World(tmp_path)
-    machine(world, needed=('anthropic.claude-code', 'cide.claude-board'))
-    board(world, '0.10.0')
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
     code_server(world, **{'redhat.java': '1.0'})
     calls = Calls()
     clis(monkeypatch, calls, server=None)
@@ -546,14 +546,125 @@ def test_a_code_server_only_host_says_nothing_of_the_look_elsewhere(tmp_path, mo
     # Ledger T2-M4: linux.json is marked remote; with code-server the only editor there is no VS Code window elsewhere.
     world = World(tmp_path)
     world.machine({'root': '/data', 'skills': [], 'rules': ['one'], 'remote': True,
-                   'vscode_extensions': ['anthropic.claude-code', 'cide.claude-board']})
-    board(world, '0.10.0')
+                   'vscode_extensions': ['anthropic.claude-code', 'cide.cide']})
+    board(world, '1.0.0')
     code_server(world)
     clis(monkeypatch, Calls())
     assert extensions.LOOK_ELSEWHERE not in world.run('install', '--machine', 'home')[1]
     code, out = world.run('install', '--machine', 'home', '--apply')
-    assert code == 0 and 'Installed code-server cide.claude-board' in out
+    assert code == 0 and 'Installed code-server cide.cide' in out
     assert extensions.LOOK_ELSEWHERE not in out
+
+
+# -- spec D6: cide.cide replaces cide.claude-board and cide.cide-look; an install removes the two once, unnamed
+
+INSTALLED_OLD = {'cide.claude-board': '0.10.0', 'cide.cide-look': '0.5.0', 'anthropic.claude-code': '2.1.301'}
+
+
+def test_apply_retires_the_old_ids_before_installing_cide(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    calls = Calls()
+    fake(monkeypatch, calls)
+    out = world.run('install', '--machine', 'home')[1]
+    assert '  retire   VS Code cide.claude-board: replaced by cide.cide' in out
+    assert '  retire   VS Code cide.cide-look: replaced by cide.cide' in out
+    assert 'extra    VS Code cide.claude-board' not in out and 'Write it: cide.py install --machine home --apply' in out
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    installer = str(world.cide / 'mods' / 'cide-extension' / 'install.py')
+    assert code == 0
+    assert calls.commands == [['code', '--uninstall-extension', 'cide.claude-board'],
+                              ['code', '--uninstall-extension', 'cide.cide-look'],
+                              ['python', installer, '--part', 'both', '--code', 'code']]
+    assert 'Removed VS Code cide.claude-board (replaced by cide.cide)' in out
+
+
+def test_a_leftover_look_alone_is_removed_once(tmp_path, monkeypatch):
+    # Review I4: a machine already on cide.cide with the old look still there gets its removal, nothing else.
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **{'cide.cide': '1.0.0', 'cide.cide-look': '0.5.0', 'anthropic.claude-code': '2.1.301'})
+    calls = Calls()
+    fake(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 0 and calls.commands == [['code', '--uninstall-extension', 'cide.cide-look']]
+    assert 'Reload each VS Code window' in out
+
+
+def test_a_failed_board_retirement_skips_cide_in_that_editor_and_exits_1(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    calls = Calls(codes={'cide.claude-board': 3})
+    fake(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1 and not [command for command in calls.commands if '--part' in command]
+    assert ('VS Code could not remove cide.claude-board (exit 3); remove it by hand: code --uninstall-extension '
+            'cide.claude-board') in out
+
+
+def test_a_failed_look_retirement_still_installs_cide(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    calls = Calls(codes={'cide.cide-look': 3})
+    fake(monkeypatch, calls)
+    code, out = world.run('install', '--machine', 'home', '--apply')
+    assert code == 1 and [command for command in calls.commands if '--part' in command]
+    assert 'code --uninstall-extension cide.cide-look' in out
+
+
+def test_without_a_command_line_the_retirements_come_first(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code', 'cide.cide'))
+    board(world, '1.0.0')
+    vscode(world, **INSTALLED_OLD)
+    monkeypatch.setattr(extensions, 'code_command', lambda ctx: None)
+    out = world.run('install', '--machine', 'home', '--apply')[1]
+    assert ("VS Code's command line (`code`) was not found; run these where it is: code --uninstall-extension "
+            'cide.claude-board; code --uninstall-extension cide.cide-look; python mods/cide-extension/install.py '
+            '--part both') in out.splitlines()
+    server = World(tmp_path / 'server')
+    machine(server, needed=('anthropic.claude-code', 'cide.cide'))
+    board(server, '1.0.0')
+    code_server(server, **{'cide.claude-board': '0.10.0', 'anthropic.claude-code': '2.1.319'})
+    clis(monkeypatch, Calls(), server=None)
+    out = server.run('install', '--machine', 'home', '--apply')[1]
+    line = next(each for each in out.splitlines() if each.startswith("code-server's command line was not found"))
+    assert line.endswith('run these where it is: code-server --uninstall-extension cide.claude-board; python '
+                         'mods/cide-extension/install.py --part board --code code-server')
+
+
+def test_an_old_id_in_a_list_means_cide_cide(tmp_path):
+    world = World(tmp_path)
+    machine(world, needed=('cide.claude-board', 'cide.cide-look'))
+    board(world, '1.0.0')
+    vscode(world)
+    out = world.run('install', '--machine', 'home')[1]
+    lines = out.splitlines()
+    assert lines.count('  install  VS Code cide.cide') == 1 and 'install  VS Code cide.claude-board' not in out
+    assert '  same     0 of 1 VS Code extensions needed here' in out
+
+
+def test_old_ids_stay_extras_when_cide_is_not_needed(tmp_path):
+    world = World(tmp_path)
+    machine(world, needed=('anthropic.claude-code',))
+    vscode(world, **{'cide.claude-board': '0.10.0', 'anthropic.claude-code': '2.1.301'})
+    out = world.run('install', '--machine', 'home')[1]
+    assert '  extra    VS Code cide.claude-board' in out and 'retire' not in out
+
+
+def test_install_py_and_cidelib_retire_the_same_ids():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('cide_extension_installer', ROOT / extensions.INSTALLER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.RETIRED == extensions.RETIRED and module.CLASHING == extensions.CLASHING
 
 
 HOLDER = ('import subprocess, sys, time\n'
