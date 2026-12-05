@@ -1,0 +1,43 @@
+# Adopt a project not made with CIDE
+
+## When
+- Code present, no `.claude/rules/sessions.md`.
+- Folder of repos without CIDE: SKILL.md's style question first, then adopt per style: workspace -> once, at the folder; per project -> once per repo.
+
+## Who runs it
+- Setup runs in a fresh session opened for it; that session becomes the coordinator (step 6).
+- Tell the user first: start it in a new tab, not in a session busy with work.
+
+## Detect
+Read only. Report in plain lines:
+- Build files, test commands.
+- CI config: `.github/workflows`, `.gitlab-ci.yml`.
+- Agent rule files: `CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, `GEMINI.md`, `.github/copilot-instructions.md`.
+- Folders of docs, specs, plans.
+- Design documents (SKILL.md step 0).
+
+## Sessions already here
+Runs after step 6: `register` is refused before setup.
+- Running ones: `sessions.py` (bare listing).
+- Closed ones: `sessions.py closed` (title only: title, date, size, id, resume line).
+- Map each to a role by title. No title -> pick by date, size, folder; else leave it closed.
+- Running: user names it with `/rename` in its tab, pastes a register prompt (`sessions.py register --note "<part>"`). Prompt given to the user; never typed into another session.
+- Closed: resume with the printed command in the printed folder, then register; or leave it closed.
+- Workspace style: a session of an inner repo registers to that repo's own board (j226's check flags it) -> leave it closed; its title only informs roles.
+- Merges (`merge.md`): only between registered sessions, dry run first.
+- `sessions.py adopt`: only a registered closed session.
+
+## Apply
+One list shown; each item on yes.
+- CLAUDE.md: theirs kept; missing template sections appended; diff shown. One pointer line to the other agents' rule files when present.
+- Knowledge: setup; existing docs indexed in place.
+- Tests: adopt mode of the test map on the existing test command. Step 8's gates only where none exist.
+- Look (screens): design-systems `check` report; adopt only on yes.
+- Backup, security audit plan, sessions (step 6): as for a new project.
+- Then step 10's check.
+
+## Never
+- Move, rename, reformat or delete code.
+- Touch other agents' rule files (`AGENTS.md`, `.cursor/rules`, `GEMINI.md`, `.github/copilot-instructions.md`) beyond reading them.
+- Delete a transcript.
+- Act in another session's window: give the user a prompt to paste.

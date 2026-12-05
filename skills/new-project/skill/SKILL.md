@@ -28,6 +28,7 @@ Then the branch the survey found:
   yes: look (step 4, a repo with screens), backup (step 7), test map (step 9, once it has a test command).
   Sessions (step 6) always, not on yes: only the session count is the user's to trim.
   A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default).
+  A repo not made with CIDE (no `.claude/rules/sessions.md`): `${CLAUDE_SKILL_DIR}/adopt.md` has the detect, existing-session and apply steps.
 - **A folder of repos**, not itself a repo: list the repos and ask which style, one message, no default and no
   recommendation. One plain line each: Per project, for development that needs its own context and parallel
   builders. Workspace, for many small or configuration repos run by one person, or for a colleague new to AI.
@@ -42,6 +43,7 @@ Then the branch the survey found:
     `testing.py run --since`, the guard's worktree checks and backup all work per inner repo, by hand
     (`git -C <repo>`), as one session working across two repos does today. Gain: one board and
     one CLAUDE.md over repos that each still get their own building sessions.
+  - Repos without CIDE: `${CLAUDE_SKILL_DIR}/adopt.md`, once at the folder (workspace) or per repo (per project).
 - Inner repos are never moved, renamed or edited by the setup.
 
 Steps for an empty folder, in order (no code: its branch below changes steps 1, 3, 8 and 9). With a design document,
