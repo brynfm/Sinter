@@ -118,7 +118,7 @@ When the listing says this project is not set up:
 2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and README; none applies: omit it. Write it to a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`. Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style` overrides.
 4. On their yes, again without `--dry-run`: writes `.claude/rules/sessions.md` and gitignored `.claude/session-roles/` in this session's project.
-5. Register (§5). Then offer to make this session coordinator and suggest others (§8).
+5. Register (§5). Then offer coordinator (new-project: always) and suggest others (§8).
 
 `sessions.py check` flags the agreement or retention: `setup --refresh --dry-run`, show the user; on their yes, without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply`.
 
