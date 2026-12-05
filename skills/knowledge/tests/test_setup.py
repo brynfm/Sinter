@@ -45,7 +45,7 @@ def test_new_rule_file_layout(project):
     knowledge_setup.setup(project)
     text = (project / RULE).read_bytes().decode('utf-8')
     template = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
-    marker = '<!-- knowledge standard part v2' + MARKER_TAIL
+    marker = '<!-- knowledge standard part v3' + MARKER_TAIL
     assert text == (marker + '\n' + template.strip('\n') + '\n<!-- knowledge project part -->\n'
                     '## This project\n\n(no other stores yet)\n')
     assert '\r' not in text
@@ -98,7 +98,7 @@ def test_refresh_keeps_project_part_bytes(project, write):
     data = path.read_bytes()
     assert data.endswith(project_part.encode('utf-8'))
     assert data.startswith(b'before the marker\n' + knowledge_setup.standard_part().encode('utf-8'))
-    assert b'old rules' not in data and b'knowledge standard part v2' in data
+    assert b'old rules' not in data and b'knowledge standard part v3' in data
     assert knowledge_setup.setup(project, refresh=True) == ['nothing to do']
 
 
@@ -204,7 +204,19 @@ def test_template_names_the_decision_lookup_and_the_record_moment():
     assert ('Owner decides (picks, approves, rejects, sets direction) -> `knowledge.py decide` before the turn ends; '
             'the answer ends `Recorded: <path>`') in text
     assert '--by coordinator' in text and 'sessions.py decided' in text and '--where <note path>' in text
-    assert knowledge_setup.STANDARD_VERSION == 2
+    assert knowledge_setup.STANDARD_VERSION == 3
+
+
+CLAUSE = ('Exception: an answer written into a design document during its design phase: the document holds it; '
+          'one note when the user accepts the document.')
+CHAT_RULE = Path(__file__).resolve().parents[3] / 'chat' / 'skills' / 'knowledge' / 'templates' / 'knowledge-rule.md'
+
+
+def test_template_lets_a_design_document_hold_its_phase_answers():
+    for path in (TEMPLATES / 'knowledge-rule.md', CHAT_RULE):
+        text = path.read_text(encoding='utf-8')
+        owner = next(line for line in text.splitlines() if line.startswith('- Owner decides'))
+        assert owner.endswith(CLAUSE), path
 
 
 def test_templates_hold_no_machine_path():
