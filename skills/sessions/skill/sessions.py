@@ -144,6 +144,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
     sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
+    sessions_closed             a folder's closed Claude Code conversations: title, id, date, size; no transcript text (j257)
     sessions_merge_fold         merge: the database fold, one source's rows into the target by SQL (j219)
     sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
     sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
