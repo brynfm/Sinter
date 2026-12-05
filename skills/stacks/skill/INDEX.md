@@ -13,6 +13,7 @@
 - [playwright-python](pieces/playwright-python.md) piece, proven: Playwright through Python bindings: page checks, JS unit tests, end-to-end; no Node needed.
 - [plotly](pieces/plotly.md) piece, proven: Plotly charts in Dash apps with one shared template; matplotlib only in offline scripts.
 - [postgres-drizzle](pieces/postgres-drizzle.md) piece, suggested: PostgreSQL everywhere (local and production) with Drizzle; two test tiers: PGlite in-process, embedded real Postgres for locks.
+- [pwa](pieces/pwa.md) piece, suggested: Progressive web app: a web app that installs from the browser, works offline through a service worker and updates itself; one codebase, no store.
 - [security-scanners](pieces/security-scanners.md) piece, tried: Free web scanners run from the PC: Nuclei, OWASP ZAP with a portable JRE, sslyze; attack scans on a local copy only, read-only graders on live.
 - [stripe-connect](pieces/stripe-connect.md) piece, suggested: Stripe Connect destination charges + manual payouts: a marketplace holds a seller's share until a release rule pays it out.
 - [thin-callbacks-pure-core](pieces/thin-callbacks-pure-core.md) piece, proven: Logic in a pure core behind named functions; GUI callbacks only wire inputs to it.
@@ -23,6 +24,8 @@
 
 - [local-desktop-app](stacks/local-desktop-app.md) stack, gap: Desktop app for the user: proven only as a local web app in the browser; one native route tried, not proven.
 - [egui-eframe-tray](pieces/egui-eframe-tray.md) piece, tried: Native Windows tray tool in Rust: eframe + tray-icon, one exe, no web view or runtime, light when idle.
+- [electron](pieces/electron.md) piece, suggested: Electron: desktop app from a TypeScript web UI with its own Chromium and Node; same rendering on every OS, large install, signing and updates to plan.
+- [tauri](pieces/tauri.md) piece, suggested: Tauri v2: desktop (and mobile) app with a web UI on the OS's own web view and a Rust core; small installer, permission model, web view differs per OS.
 
 ## game
 
