@@ -238,3 +238,14 @@ def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
     assert '`docs/sessions/<name>.md`' in step
     assert 'Without the coordinator mod or CIDE extension' in step and '`sessions.py board --publish` once' in step
     assert '`--loop`' in step and 'never a ready condition' in step
+    assert '`.claude/session-roles/dashboard/index.html`' in step
+
+
+def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
+    # j262 review M5: the survey asks in every branch; the existing repo gets no scaffold but still the copy rule
+    text = skill_text()
+    existing = flat(text[text.index('**An existing repo**'):text.index('**A folder of repos**')])
+    assert "A design document: step 1's copy rule (`docs/design/source/<name>`, committed by default)." in existing
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    look_first = chat[chat.index('Look first:'):chat.index('After the scaffold:')]
+    assert "a design document still goes in `docs/design/source/<name>` (step 3's rule)" in look_first
